@@ -171,6 +171,7 @@ fn build_move_edit(
             target_start,
             target_end,
         }],
+        paste_floor: None,
     }
 }
 
@@ -582,6 +583,7 @@ namespace App {
                 replacements: vec![TextReplacement::new(fr.start, fr.end, "int target = 999;")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
 
         let out = run_exact_path(
@@ -756,6 +758,7 @@ namespace N {
                 )],
             }],
             moves: vec![],
+            paste_floor: None,
         };
 
         let out = run_exact_path(
@@ -893,6 +896,7 @@ namespace E {
                     replacements: vec![TextReplacement::new(0, 999_999, "")],
                 }],
                 moves: vec![],
+                paste_floor: None,
             },
             |_| (),
         )
@@ -915,6 +919,7 @@ namespace E {
                     ],
                 }],
                 moves: vec![],
+                paste_floor: None,
             },
             |_| (),
         )
@@ -934,6 +939,7 @@ namespace E {
                     FileEdit { path: main_path.clone(), replacements: vec![] },
                 ],
                 moves: vec![],
+                paste_floor: None,
             },
             |_| (),
         )
@@ -955,6 +961,7 @@ namespace E {
                     target_start: 0,
                     target_end: 1,
                 }],
+                paste_floor: None,
             },
             |_| (),
         )
@@ -992,6 +999,7 @@ namespace E {
                 target_start: orphan_target_start,
                 target_end: orphan_target_end,
             }],
+            paste_floor: None,
         };
 
         let out =
@@ -1071,6 +1079,7 @@ namespace E {
                     target_end,
                 },
             ],
+            paste_floor: None,
         };
         let out = run_exact_path(
             fe_p.ast,
@@ -1419,6 +1428,7 @@ int main_var = 0;
                 target_start,
                 target_end,
             }],
+            paste_floor: None,
         };
 
         let out =
@@ -1720,6 +1730,7 @@ int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
                 replacements: vec![TextReplacement::new(fr.start, fr.end, "int edited = 99;")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
         let res = run_exact_path(
             fe_p.ast,
@@ -2152,6 +2163,7 @@ namespace Dst {
                 target_start,
                 target_end,
             }],
+            paste_floor: None,
         };
         let err4 = run_exact_path(
             p_ast,
@@ -2244,6 +2256,7 @@ fn swapped_overloads_and_moved_decl_signature_checks() {
                     target_end: int_end,
                 },
             ],
+            paste_floor: None,
         };
         let out = run_exact_path(
             p_ast,
@@ -2257,10 +2270,13 @@ fn swapped_overloads_and_moved_decl_signature_checks() {
                 u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
                 assert_eq!(u.decl_map.get(f_int), None, "f(int) must NOT map to f(double)");
                 assert_eq!(u.decl_map.get(f_double), None, "f(double) must NOT map to f(int)");
-                assert_eq!(u.decl_map.unmapped_reason(f_int), Some(UnmappedReason::NoCounterpart));
+                assert_eq!(
+                    u.decl_map.unmapped_reason(f_int),
+                    Some(UnmappedReason::SignatureChanged)
+                );
                 assert_eq!(
                     u.decl_map.unmapped_reason(f_double),
-                    Some(UnmappedReason::NoCounterpart)
+                    Some(UnmappedReason::SignatureChanged)
                 );
             },
         )
@@ -2291,6 +2307,7 @@ fn swapped_overloads_and_moved_decl_signature_checks() {
                     target_end: dbl_end,
                 },
             ],
+            paste_floor: None,
         };
         let ok = run_exact_path(
             p_ast,
@@ -2400,6 +2417,7 @@ namespace B {}
                     target_end: e0,
                 },
             ],
+            paste_floor: None,
         };
         let out_tmpl = run_exact_path(
             p_ast,
@@ -2413,11 +2431,11 @@ namespace B {}
                 u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
                 assert_eq!(
                     u.decl_map.unmapped_reason(g_tmpls[0]),
-                    Some(UnmappedReason::NoCounterpart)
+                    Some(UnmappedReason::SignatureChanged)
                 );
                 assert_eq!(
                     u.decl_map.unmapped_reason(g_tmpls[1]),
-                    Some(UnmappedReason::NoCounterpart)
+                    Some(UnmappedReason::SignatureChanged)
                 );
             },
         )
@@ -2473,6 +2491,7 @@ namespace B {}
                 target_start: h_start,
                 target_end: h_end,
             }],
+            paste_floor: None,
         };
         let out_h = run_exact_path(
             p_ast,
@@ -2551,6 +2570,7 @@ namespace App {
                 replacements: vec![TextReplacement::new(fr.start, fr.end, "int editable = 42;")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
 
         let out = run_exact_path(
@@ -2658,7 +2678,8 @@ namespace Impl {
                 replacements: vec![TextReplacement::new(fr.start, fr.end, "int edit_target = 7;")],
             }],
             moves: vec![],
-        };
+        paste_floor: None,
+};
 
         let out = run_exact_path(
             p_ast,
@@ -2865,15 +2886,40 @@ namespace BenchDst {
     ];
 
     eprintln!(
-        "\n{:<44} | {:>9} | {:>10} | {:>10} | {:>9} | {:>9} | {:>9}",
-        "Case", "P decls", "Mapped", "Unmapped", "Wall ms", "RSS dKiB", "HWM MiB"
+        "\n{:<44} | {:>9} | {:>10} | {:>7} | {:>10} | {:>9} | {:>9} | {:>9}",
+        "Case", "P decls", "Mapped", "Map %", "Unmapped", "Wall ms", "RSS dKiB", "HWM MiB"
     );
-    eprintln!("{}", "-".repeat(118));
+    eprintln!("{}", "-".repeat(128));
 
     for c in cases {
         let mut cl_vec: Vec<String> = vec!["-fsyntax-only".to_owned()];
         cl_vec.extend(c.extra_flags.iter().map(|s| (*s).to_owned()));
         cl_vec.push(c.path.to_str().unwrap().to_owned());
+
+        // Measure `record_lookups` (false vs true) overhead on P first.
+        let mut opts_plain = opts_with_extents();
+        opts_plain.record_lookups = false;
+        let plain_rss_start = read_proc_status_kib("VmRSS:");
+        let plain_t0 = Instant::now();
+        let plain_rss_peak =
+            run_front_end("kiln++", &cl_vec, opts_plain, |_| read_proc_status_kib("VmRSS:"))
+                .unwrap()
+                .value
+                .unwrap();
+        let ms_plain = plain_t0.elapsed().as_secs_f64() * 1000.0;
+
+        let mut opts_logged = opts_with_extents();
+        opts_logged.record_lookups = true;
+        let logged_rss_start = read_proc_status_kib("VmRSS:");
+        let logged_t0 = Instant::now();
+        let (logged_rss_peak, log_entries) = run_front_end("kiln++", &cl_vec, opts_logged, |fe| {
+            let n = fe.lookups.map_or(0, |l| l.lookups.len());
+            (read_proc_status_kib("VmRSS:"), n)
+        })
+        .unwrap()
+        .value
+        .unwrap();
+        let ms_logged = logged_t0.elapsed().as_secs_f64() * 1000.0;
 
         let r = run_front_end("kiln++", &cl_vec, opts_with_extents(), |fe_p| {
             let p_ast = fe_p.ast;
@@ -2900,30 +2946,92 @@ namespace BenchDst {
                     let res = u
                         .lookup_ns_qualified_from_p(dst_ns, c.fn_name, NsLookupKind::Ordinary)
                         .unwrap();
-                    assert_eq!(res.single().unwrap().pre_image, Some(moved));
-                    read_proc_status_kib("VmRSS:")
+                    if c.fn_name == "make_index" {
+                        // Stage 1 (R = forward): `make_index` returns `std::map<std::string, ...>`,
+                        // where `std::string` references `std::__cxx11::basic_string` inside
+                        // macro-opened `namespace __cxx11` (`MacroExpansion` -> `OwnerUnmapped` ->
+                        // `ReferentUnmapped`). Stage 3 (R wider than forward) restores mapping.
+                        assert_eq!(res.single().unwrap().pre_image, None);
+                        assert_eq!(
+                            u.decl_map.unmapped_reason(moved),
+                            Some(UnmappedReason::ReferentUnmapped)
+                        );
+                    } else {
+                        assert_eq!(res.single().unwrap().pre_image, Some(moved));
+                    }
+                    let rss_peak_inside = read_proc_status_kib("VmRSS:");
+                    let exact_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    // Also measure DeclMap certifier sweep stats on this real unit.
+                    let file_ident = kiln_ast::exact_map::file_identity_of_path(c.path);
+                    let orig_bytes = std::fs::read(c.path).unwrap();
+                    let (_, sorted_reps) = kiln_ast::exact_map::validate_and_apply_replacements(
+                        &orig_bytes,
+                        &edit.file_edits[0].replacements,
+                    )
+                    .unwrap();
+                    let r_edits = vec![kiln_ast::exact_map::ResolvedFileEdit {
+                        file: file_ident.clone(),
+                        replacements: sorted_reps,
+                    }];
+                    let r_moves = vec![kiln_ast::exact_map::ResolvedMove {
+                        decl: moved,
+                        target_file: file_ident,
+                        target_start: edit.moves[0].target_start,
+                        target_end: edit.moves[0].target_end,
+                    }];
+                    let t_dm = Instant::now();
+                    let (_dm2, stats) = DeclMap::build_with_hooks_and_stats(
+                        p_ast,
+                        p_sm,
+                        u.front_end.ast,
+                        u.front_end.sm,
+                        &r_edits,
+                        &r_moves,
+                        kiln_ast::exact_map::BuildTestHooks::default(),
+                    );
+                    let dm_ms = t_dm.elapsed().as_secs_f64() * 1000.0;
+                    (rss_peak_inside, exact_ms, stats, dm_ms)
                 },
             )
             .unwrap();
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let rss_peak_inside = out.report.value.unwrap();
+            let (rss_peak_inside, elapsed_ms, stats, dm_ms) = out.report.value.unwrap();
             let dm = out.decl_map.unwrap();
             let (total, mapped, unmapped) = (dm.total_len(), dm.mapped_len(), dm.unmapped_len());
+            let mut hist: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            for reason in dm.unmapped().values() {
+                *hist.entry(format!("{reason:?}")).or_default() += 1;
+            }
             drop(dm);
             let rss_after_drop = read_proc_status_kib("VmRSS:");
             let hwm_kib = read_proc_status_kib("VmHWM:");
             let delta_kib = rss_peak_inside.saturating_sub(rss_before);
             let post_drop_delta = rss_after_drop as i64 - rss_before as i64;
+            let map_pct = if total == 0 { 0.0 } else { (mapped as f64 / total as f64) * 100.0 };
             eprintln!(
-                "{:<44} | {:>9} | {:>10} | {:>10} | {:>9.2} | {:>9} | {:>9.1}  (post-drop dKiB: {:+})",
+                "{:<44} | {:>9} | {:>10} | {:>6.2}% | {:>10} | {:>9.2} | {:>9} | {:>9.1}  (post-drop dKiB: {:+})",
                 c.label,
                 total,
                 mapped,
+                map_pct,
                 unmapped,
                 elapsed_ms,
                 delta_kib,
                 hwm_kib as f64 / 1024.0,
                 post_drop_delta,
+            );
+            let hist_str: Vec<String> =
+                hist.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            eprintln!(
+                "    DeclMap::build={dm_ms:.2}ms (sweeps={}, entity_rounds={}) | unmapped: {}",
+                stats.sweeps,
+                stats.entity_rounds,
+                hist_str.join(", ")
+            );
+            eprintln!(
+                "    record_lookups: false={ms_plain:.2}ms (dRSS={}KiB), true={ms_logged:.2}ms (dRSS={}KiB, entries={log_entries})",
+                plain_rss_peak.saturating_sub(plain_rss_start),
+                logged_rss_peak.saturating_sub(logged_rss_start),
             );
         })
         .unwrap();

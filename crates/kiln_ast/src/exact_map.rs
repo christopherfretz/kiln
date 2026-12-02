@@ -2,33 +2,45 @@
 //! annotation for exact-path re-parsing of edited translation units
 //! (spec/ast.md §4.3.3, WP-3994).
 //!
+//! Construction follows the **propose-then-certify** architecture:
+//! 1. Purely structural proposers (Passes 0, 1A, 1B, 1C, 2) build a functional
+//!    candidate relation `C` from shifted byte extents, byte equality, kinds,
+//!    portable names, inclusion ordinals, and implicit owner/role rules without
+//!    consulting semantic equivalence.
+//! 2. A single monotone certifier refines `R := C` to the greatest relation
+//!    satisfying Invariant I (`I-anchor`, `I-owner`, `I-sig`, and stratified
+//!    `I-entity`), certifying every surviving pair against the exact final
+//!    relation returned.
+//!
 //! Plain namespace-qualified lookup and its ambiguity classification live in
 //! [`crate::lookup`] (spec/ast.md §4.3.2); this module re-exports
 //! [`NsLookupKind`], [`NsLookupEntry`], and [`NsLookupResult`] and owns only
-//! `DeclMap` construction and pre-image annotation.
+//! `DeclMap` construction, floor validation, invariant verification, and
+//! pre-image annotation.
 //!
 //! Zero global mutable state; every output collection uses deterministic
 //! `DeclId` ordering (`BTreeMap` / sorted `Vec`).
 #![warn(missing_docs)]
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use kiln_source::{FileId, SourceManager};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
-use crate::exact_map_equiv::moved_decl_compatible;
-use crate::ids::DeclId;
+use crate::exact_map_equiv::{SigCheck, TypeMemoSlot, certify_decl_pair};
+use crate::ids::{DeclId, RawId};
 pub use crate::lookup::{LookupKind as NsLookupKind, NsLookupEntry, NsLookupResult};
 use crate::names::{DeclName, DeclNameView, OverloadedOperator};
 use crate::types::{TypeNames, TypeView};
 
 // ---------------------------------------------------------------------------
-// §4.3.3 Exact-path edits, closed UnmappedReason, DeclMap, and mapped lookup
+// §4.3.3 Exact-path edits, closed UnmappedReason, FloorViolation, DeclMap
 // ---------------------------------------------------------------------------
 
 /// One half-open byte-range replacement `[start, end) -> text` in a file.
@@ -231,8 +243,78 @@ pub fn file_identity_in_sm(sm: &SourceManager, file: FileId) -> Option<FileIdent
     Some(FileIdentity::Virtual(name.to_owned()))
 }
 
+/// Why a caller-supplied WP-4032 paste floor (`paste_floor: Some(F)`) was
+/// violated by the edit or the real `P'` (spec/ast.md §4.3.3).
+///
+/// Closed enum: every floor refusal names the exact condition violated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FloorViolation {
+    /// The floor declaration `floor` is invalid in `P` (out of range, implicit,
+    /// template specialization/instantiation, not at namespace scope, or lacks
+    /// a contiguous non-macro source extent).
+    InvalidFloor {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
+        /// Human-readable explanation.
+        detail: String,
+    },
+    /// A pasted non-whitespace/non-comment token in an edited file precedes
+    /// `floor`'s first token in translation-unit source order.
+    PastedTokenBeforeFloor {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
+        /// File containing the pasted token.
+        file: PathBuf,
+        /// Byte offset of the offending replacement in that file.
+        offset: u32,
+    },
+    /// An explicit [`MovedDecl`]'s pasted target range precedes `floor`'s first
+    /// token in `P'`.
+    MovedDeclBeforeFloor {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
+        /// The moved declaration id in `P`.
+        decl: DeclId,
+    },
+    /// An opening of a new namespace in `P'` (having no counterpart in `P`)
+    /// precedes `floor`'s first token in `P'`.
+    NewNamespaceBeforeFloor {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
+        /// The offending new namespace opening in `P'`.
+        namespace: DeclId,
+    },
+}
+
+impl fmt::Display for FloorViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFloor { floor, detail } => {
+                write!(f, "invalid paste floor {floor:?}: {detail}")
+            }
+            Self::PastedTokenBeforeFloor { floor, file, offset } => write!(
+                f,
+                "pasted token at '{}':{} precedes paste floor {floor:?}",
+                file.display(),
+                offset
+            ),
+            Self::MovedDeclBeforeFloor { floor, decl } => {
+                write!(f, "moved declaration {decl:?} target precedes paste floor {floor:?}")
+            }
+            Self::NewNamespaceBeforeFloor { floor, namespace } => {
+                write!(
+                    f,
+                    "new namespace opening {namespace:?} in P' precedes paste floor {floor:?}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for FloorViolation {}
+
 /// Why a declaration from `P` has no counterpart in `P'`'s [`DeclMap`]
-/// (spec/ast.md §4.3.2).
+/// (spec/ast.md §4.3.3).
 ///
 /// This enum is closed (no catch-all `Other` variant): every unmapped
 /// declaration carries a specific, actionable reason.
@@ -265,18 +347,32 @@ pub enum UnmappedReason {
     /// and it was not listed as a moved declaration.
     DeletedByEdit,
     /// The declaration's expected file/extent/kind/name in `P'` matched no
-    /// declaration in `P'` (including moved declarations whose pasted range
-    /// did not yield a matching declaration in `P'`).
+    /// positional candidate in `P'` (including moved declarations whose pasted
+    /// range did not yield a matching declaration in `P'`).
     NoCounterpart,
-    /// More than one declaration in `P'` matched the expected key, or more
-    /// than one declaration in `P` competed for the same declaration in `P'`.
-    /// Rather than guessing, all competing declarations are left unmapped.
+    /// More than one candidate in `P'` matched the expected key, more than one
+    /// declaration in `P` competed for the same `P'` declaration, or
+    /// redeclaration-group entity coherence (`I-entity`) was violated (split
+    /// or merge). Rather than guessing, all competing declarations are left
+    /// unmapped.
     Ambiguous,
     /// The declaration's owning declaration in `P` did not map to its
-    /// candidate's owning declaration in `P'` (for example, an interior
-    /// declaration of a rejected or unmapped moved block, or a parameter,
-    /// template pattern, member, or local whose owner was unmapped or evicted).
+    /// candidate's owning declaration in `P'` (`I-owner`: for example, an
+    /// interior declaration of a rejected or unmapped moved block, or a
+    /// parameter, template pattern, member, or local whose owner was unmapped
+    /// or evicted).
     OwnerUnmapped,
+    /// The declaration sits at its certified place (`I-anchor` and `I-owner`
+    /// hold), but its declared interface (`I-sig`, Tier 1) differs between `P`
+    /// and `P'` (for example, an unmoved declaration silently rebound, or a
+    /// moved declaration's signature changed). For tooling clients this is a
+    /// semantic finding, distinct from a refusal.
+    SignatureChanged,
+    /// The declaration's signature depends on an entity in `P` that has no
+    /// correspondence in `R` (or exceeded the comparator's recursion depth cap
+    /// or named an uncertifiable construct). For tooling clients this is a
+    /// refusal, distinct from [`Self::SignatureChanged`].
+    ReferentUnmapped,
 }
 
 impl UnmappedReason {
@@ -292,6 +388,8 @@ impl UnmappedReason {
             Self::NoCounterpart => "NoCounterpart",
             Self::Ambiguous => "Ambiguous",
             Self::OwnerUnmapped => "OwnerUnmapped",
+            Self::SignatureChanged => "SignatureChanged",
+            Self::ReferentUnmapped => "ReferentUnmapped",
         }
     }
 }
@@ -385,19 +483,57 @@ pub struct ResolvedMove {
     pub target_end: u32,
 }
 
+/// Test-only hooks for verifying order-independence of [`DeclMap::build`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuildTestHooks {
+    /// Sweep `R` in descending `P` `DeclId` order instead of ascending order.
+    pub reverse_sweep: bool,
+    /// Permute proposer phase order and reverse per-pass candidate order.
+    pub permute_proposers: bool,
+}
+
+/// Diagnostic certification statistics returned by
+/// [`DeclMap::build_with_hooks_and_stats`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuildStats {
+    /// Total certification sweeps executed (including the final certificate sweep).
+    pub sweeps: u32,
+    /// Number of `I-entity` poisoning rounds that evicted at least one pair.
+    pub entity_rounds: u32,
+    /// Size of the initial candidate relation `C` before certification.
+    pub initial_candidates: usize,
+}
+
 /// Total, 1-to-1 declaration map from `P`'s [`Ast`] to `P'`'s [`Ast`]
-/// (spec/ast.md §4.3.2, WP-3994).
+/// (spec/ast.md §4.3.3, WP-3994).
 ///
 /// Every `DeclId` in `P` appears in **either** `forward` **or** `unmapped`
 /// (disjoint, exhaustive partition). Every `P'` `DeclId` in `inverse` has
 /// exactly one pre-image in `P` (`forward` and `inverse` are exact inverses).
-/// Stored in `BTreeMap`s for deterministic iteration and serialization.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Every surviving pair satisfies Invariant I (`I-anchor`, `I-owner`, `I-sig`,
+/// `I-entity`). Stored in `BTreeMap`s for deterministic iteration and
+/// serialization.
+#[derive(Clone, Debug)]
 pub struct DeclMap {
     forward: BTreeMap<DeclId, DeclId>,
     inverse: BTreeMap<DeclId, DeclId>,
     unmapped: BTreeMap<DeclId, UnmappedReason>,
+    /// Explicitly moved `P` declaration roots (needed by [`Self::verify_invariants`]
+    /// to allow owner change on explicit moves only).
+    explicit_moves: BTreeSet<DeclId>,
 }
+
+impl PartialEq for DeclMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.forward == other.forward
+            && self.inverse == other.inverse
+            && self.unmapped == other.unmapped
+    }
+}
+
+impl Eq for DeclMap {}
 
 impl DeclMap {
     /// The counterpart of `P` declaration `d` in `P'`, if mapped.
@@ -489,8 +625,11 @@ impl DeclMap {
         self.annotate_lookup(pp_ast.lookup_ns_qualified_name(ns_in_p_prime, name, kind))
     }
 
-    /// Verifies totality and 1-to-1 bijection invariants against `old_ast` (`P`)
-    /// and `new_ast` (`P'`). Returns `Ok(())` when every invariant holds.
+    /// Verifies totality, 1-to-1 bijection, and full AST-level Invariant I
+    /// (`I-anchor` kind/name/TU, `I-owner`, `I-sig`, and `I-entity`) against
+    /// `old_ast` (`P`) and `new_ast` (`P'`). Returns `Ok(())` when every
+    /// invariant holds.
+    #[allow(clippy::too_many_lines, reason = "full Invariant I verifier")]
     pub fn verify_invariants(&self, old_ast: &Ast, new_ast: &Ast) -> Result<(), String> {
         if self.forward.len() != self.inverse.len() {
             return Err(format!(
@@ -506,6 +645,7 @@ impl DeclMap {
                 self.total_len()
             ));
         }
+        let mut r_fwd = vec![0u32; old_ast.decls.len() + 1];
         for d in old_ast.decls.ids() {
             let in_fwd = self.forward.get(&d).copied();
             let in_unm = self.unmapped.get(&d).copied();
@@ -522,6 +662,7 @@ impl DeclMap {
                             self.inverse.get(&d_prime)
                         ));
                     }
+                    r_fwd[d.index() as usize] = d_prime.index();
                 }
                 (None, Some(_)) => {}
                 (Some(_), Some(r)) => {
@@ -537,6 +678,225 @@ impl DeclMap {
                 return Err(format!("orphan inverse entry {d_prime:?} -> {d:?}"));
             }
         }
+
+        // Full Invariant I checks over the dense relation `r_fwd`.
+        let old_owners = build_decl_owners(old_ast);
+        let new_owners = build_decl_owners(new_ast);
+        let mut type_memo = vec![TypeMemoSlot::EMPTY; old_ast.types.len() + 1];
+
+        for (&d, &d_prime) in &self.forward {
+            // I-anchor (AST-level): TU root, kind, portable name.
+            if d == old_ast.tu {
+                if d_prime != new_ast.tu {
+                    return Err(format!("TU {d:?} mapped to non-TU {d_prime:?}"));
+                }
+                continue;
+            }
+            let ok = old_ast.decls.get(d).kind();
+            let nk = new_ast.decls.get(d_prime).kind();
+            if ok != nk {
+                return Err(format!(
+                    "I-anchor kind mismatch for {d:?} -> {d_prime:?}: {ok:?} != {nk:?}"
+                ));
+            }
+            let on = portable_name(old_ast, d);
+            let nn = portable_name(new_ast, d_prime);
+            if on != nn {
+                return Err(format!(
+                    "I-anchor name mismatch for {d:?} -> {d_prime:?}: {on:?} != {nn:?}"
+                ));
+            }
+
+            // I-owner (for all non-explicitly-moved declarations + template<->pattern).
+            if !self.explicit_moves.contains(&d)
+                && !owner_corresponds(&old_owners, &new_owners, &r_fwd, d, d_prime)
+            {
+                return Err(format!("I-owner violation for {d:?} -> {d_prime:?}"));
+            }
+            if let Some(ti_old) = old_ast.template_info(d)
+                && let Some(pat_old) = ti_old.pattern
+            {
+                let pat_new_actual = new_ast.template_info(d_prime).and_then(|t| t.pattern);
+                let pat_new_mapped = DeclId::from_raw(r_fwd[pat_old.index() as usize]);
+                if pat_new_mapped.is_none() || pat_new_actual != pat_new_mapped {
+                    return Err(format!(
+                        "I-owner template/pattern mismatch for {d:?} -> {d_prime:?}: pattern {pat_old:?} mapped to {pat_new_mapped:?}, expected {pat_new_actual:?}"
+                    ));
+                }
+            }
+
+            // I-sig.
+            let sig = certify_decl_pair(old_ast, new_ast, &r_fwd, &mut type_memo, 1, d, d_prime);
+            if sig != SigCheck::Equal {
+                return Err(format!("I-sig violation ({sig:?}) for {d:?} ({ok:?}) -> {d_prime:?}"));
+            }
+        }
+
+        // I-entity: redeclaration-group bijection both ways.
+        let violations = find_entity_violations(old_ast, new_ast, &r_fwd);
+        if !violations.is_empty() {
+            return Err(format!(
+                "I-entity redeclaration-group violation involving {} declarations (first: {:?})",
+                violations.len(),
+                violations[0]
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// Verifies full Invariant I including source-level `I-anchor` checks:
+    /// shifted extents, byte equality, and source-order preservation within
+    /// each file instance for kept declarations, plus pasted target ranges for
+    /// moved declarations.
+    #[allow(clippy::too_many_lines, reason = "full source-level I-anchor verifier")]
+    pub fn verify_invariants_with_sources(
+        &self,
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        new_ast: &Ast,
+        new_sm: &SourceManager,
+        edits: &[ResolvedFileEdit],
+        moves: &[ResolvedMove],
+    ) -> Result<(), String> {
+        type KeptOrderRow = (u32, u32, u32, u32, DeclId, DeclId);
+
+        self.verify_invariants(old_ast, new_ast)?;
+
+        let edit_map: BTreeMap<&FileIdentity, &[TextReplacement]> =
+            edits.iter().map(|e| (&e.file, e.replacements.as_slice())).collect();
+        let move_map: BTreeMap<DeclId, &ResolvedMove> = moves.iter().map(|m| (m.decl, m)).collect();
+        let old_files = build_file_id_map(old_sm);
+        let new_files = build_file_id_map(new_sm);
+        let old_inc_ranks = build_inclusion_ranks(old_ast, old_sm, &old_files);
+        let new_inc_ranks = build_inclusion_ranks(new_ast, new_sm, &new_files);
+        let moved_blocks = MovedBlockIndex::build(old_ast, old_sm, &old_files, moves);
+
+        // Per-(file, inc_ord) list of `(old_start, old_end, new_start, new_end, old_d, new_d)`
+        // for kept declarations to verify source-order preservation.
+        let mut kept_per_inst: BTreeMap<(FileIdentity, u32), Vec<KeptOrderRow>> = BTreeMap::new();
+
+        for (&d, &d_prime) in &self.forward {
+            if d == old_ast.tu {
+                continue;
+            }
+            let Some(old_ext) = old_ast.decl_extents.get(d) else {
+                continue;
+            };
+            let Ok(old_fr) = old_ast.decl_extents.decl_file_range(d, old_sm) else {
+                continue;
+            };
+            let Some(orig_file) = old_files.get(&old_fr.file) else {
+                continue;
+            };
+            let new_fr = new_ast.decl_extents.decl_file_range(d_prime, new_sm).map_err(|e| {
+                format!("I-anchor: mapped {d:?} -> {d_prime:?} missing P' file range ({e:?})")
+            })?;
+            let new_file = new_files
+                .get(&new_fr.file)
+                .ok_or_else(|| format!("I-anchor: P' file missing identity for {d_prime:?}"))?;
+
+            if let Some(&m) = move_map.get(&d) {
+                if new_file != &m.target_file
+                    || new_fr.start != m.target_start
+                    || new_fr.end != m.target_end
+                {
+                    return Err(format!(
+                        "I-anchor: moved {d:?} -> {d_prime:?} at {:?}:{}..{}, expected {:?}:{}..{}",
+                        new_file,
+                        new_fr.start,
+                        new_fr.end,
+                        m.target_file,
+                        m.target_start,
+                        m.target_end
+                    ));
+                }
+                continue;
+            }
+            if let Some(blk) = moved_blocks.find_containing(d, orig_file, old_fr.start, old_fr.end)
+            {
+                let delta = blk.rigid_delta.ok_or_else(|| {
+                    format!("I-anchor: moved interior {d:?} inside non-rigid block {:?}", blk.decl)
+                })?;
+                let exp_s = shift_u32(old_fr.start, delta);
+                let exp_e = shift_u32(old_fr.end, delta);
+                if new_file != &blk.target_file
+                    || Some(new_fr.start) != exp_s
+                    || Some(new_fr.end) != exp_e
+                {
+                    return Err(format!(
+                        "I-anchor: moved interior {d:?} -> {d_prime:?} range mismatch"
+                    ));
+                }
+                continue;
+            }
+
+            // Kept declaration: check same file, same inclusion instance,
+            // exact shifted extent, and byte equality.
+            if new_file != orig_file {
+                return Err(format!(
+                    "I-anchor: kept {d:?} -> {d_prime:?} changed file ({orig_file:?} -> {new_file:?})"
+                ));
+            }
+            let kind = old_ast.decls.get(d).kind();
+            let (exp_s, exp_e) = if let Some(&reps) = edit_map.get(orig_file) {
+                match shift_decl_extent(kind, old_fr.start, old_fr.end, old_ext, old_sm, reps) {
+                    ShiftOutcome::Shifted(s, e) => (s, e),
+                    other => {
+                        return Err(format!(
+                            "I-anchor: kept {d:?} -> {d_prime:?} extent was {other:?}"
+                        ));
+                    }
+                }
+            } else {
+                (old_fr.start, old_fr.end)
+            };
+            if new_fr.start != exp_s || new_fr.end != exp_e {
+                return Err(format!(
+                    "I-anchor: kept {d:?} -> {d_prime:?} at {}..{}, expected shifted {exp_s}..{exp_e}",
+                    new_fr.start, new_fr.end
+                ));
+            }
+            let old_inc =
+                inclusion_ord_of(old_sm, old_ext, old_fr.start, orig_file, &old_inc_ranks)
+                    .unwrap_or(0);
+            let new_ext = new_ast.decl_extents.get(d_prime).ok_or_else(|| {
+                format!("I-anchor: kept {d:?} -> {d_prime:?} missing P' DeclExtent")
+            })?;
+            let new_inc = inclusion_ord_of(new_sm, new_ext, new_fr.start, new_file, &new_inc_ranks)
+                .unwrap_or(0);
+            if old_inc != new_inc {
+                return Err(format!(
+                    "I-anchor: kept {d:?} -> {d_prime:?} changed inclusion instance ({old_inc} -> {new_inc})"
+                ));
+            }
+            if !kept_bytes_match(old_ast, old_sm, d, old_ext, old_fr, new_sm, new_ext, new_fr) {
+                return Err(format!("I-anchor: kept {d:?} -> {d_prime:?} source bytes differ"));
+            }
+            kept_per_inst.entry((orig_file.clone(), old_inc)).or_default().push((
+                old_fr.start,
+                old_fr.end,
+                new_fr.start,
+                new_fr.end,
+                d,
+                d_prime,
+            ));
+        }
+
+        // Source-order preservation within each file instance.
+        for ((file, inc), mut entries) in kept_per_inst {
+            entries.sort_by_key(|&(os, oe, _, _, od, _)| (os, oe, od));
+            for w in entries.windows(2) {
+                let (os1, _, ns1, _, d1, dp1) = w[0];
+                let (os2, _, ns2, _, d2, dp2) = w[1];
+                if os1 < os2 && ns1 >= ns2 {
+                    return Err(format!(
+                        "I-anchor source order violated in {file:?}#{inc}: {d1:?}({os1}->{ns1}) vs {d2:?}({os2}->{ns2}) -> ({dp1:?},{dp2:?})"
+                    ));
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -557,6 +917,20 @@ impl DeclMap {
         true
     }
 
+    /// Test-only helper: forces an unmapped `P` declaration `p` to map to an
+    /// unmapped `P'` declaration `pp` (used as a permanent oracle positive
+    /// control after Stage 1 fixes H1).
+    #[doc(hidden)]
+    pub fn inject_mapped_for_test(&mut self, p: DeclId, pp: DeclId) -> bool {
+        if self.forward.contains_key(&p) || self.inverse.contains_key(&pp) {
+            return false;
+        }
+        self.unmapped.remove(&p);
+        self.forward.insert(p, pp);
+        self.inverse.insert(pp, p);
+        true
+    }
+
     /// Deterministic canonical text representation of this map (for
     /// byte-identical determinism checks).
     pub fn to_canonical_string(&self) -> String {
@@ -573,7 +947,6 @@ impl DeclMap {
 
     /// Builds a total, 1-to-1 [`DeclMap`] from `(old_ast, old_sm)` (`P`) to
     /// `(new_ast, new_sm)` (`P'`) given pre-resolved edits and moves.
-    #[allow(clippy::too_many_lines, reason = "top-level multi-pass DeclMap construction pipeline")]
     pub fn build(
         old_ast: &Ast,
         old_sm: &SourceManager,
@@ -582,125 +955,371 @@ impl DeclMap {
         edits: &[ResolvedFileEdit],
         moves: &[ResolvedMove],
     ) -> DeclMap {
+        Self::build_with_hooks_and_stats(
+            old_ast,
+            old_sm,
+            new_ast,
+            new_sm,
+            edits,
+            moves,
+            BuildTestHooks::default(),
+        )
+        .0
+    }
+
+    /// Builds a [`DeclMap`] under test hooks and returns certification stats.
+    #[doc(hidden)]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "propose-then-certify DeclMap pipeline"
+    )]
+    pub fn build_with_hooks_and_stats(
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        new_ast: &Ast,
+        new_sm: &SourceManager,
+        edits: &[ResolvedFileEdit],
+        moves: &[ResolvedMove],
+        hooks: BuildTestHooks,
+    ) -> (DeclMap, BuildStats) {
+        let old_len = old_ast.decls.len();
+        let new_len = new_ast.decls.len();
+
         let edit_map: BTreeMap<&FileIdentity, &[TextReplacement]> =
             edits.iter().map(|e| (&e.file, e.replacements.as_slice())).collect();
         let move_map: BTreeMap<DeclId, &ResolvedMove> = moves.iter().map(|m| (m.decl, m)).collect();
+        let mut is_explicit_move = vec![false; old_len + 1];
+        for m in moves {
+            if m.decl.index() as usize <= old_len {
+                is_explicit_move[m.decl.index() as usize] = true;
+            }
+        }
 
         let old_files = build_file_id_map(old_sm);
         let new_files = build_file_id_map(new_sm);
+        let file_intern = FileInterner::build(&old_files, &new_files, moves);
+
         let old_inc_ranks = build_inclusion_ranks(old_ast, old_sm, &old_files);
         let new_inc_ranks = build_inclusion_ranks(new_ast, new_sm, &new_files);
-        let new_index = build_new_index(new_ast, new_sm, &new_files, &new_inc_ranks);
-        let moved_blocks = collect_moved_blocks(old_ast, old_sm, &old_files, moves);
+        let moved_blocks = MovedBlockIndex::build(old_ast, old_sm, &old_files, moves);
         let old_owners = build_decl_owners(old_ast);
         let new_owners = build_decl_owners(new_ast);
 
-        let mut forward: BTreeMap<DeclId, DeclId> = BTreeMap::new();
-        let mut inverse: BTreeMap<DeclId, DeclId> = BTreeMap::new();
-        let mut unmapped: BTreeMap<DeclId, UnmappedReason> = BTreeMap::new();
-        let mut conflicted: BTreeSet<DeclId> = BTreeSet::new();
+        // Build sorted extent table of P' (M1: no per-key String/FileIdentity clones).
+        let new_extents =
+            build_new_extent_table(new_ast, new_sm, &new_files, &file_intern, &new_inc_ranks);
 
-        // Pass 0: TranslationUnit root.
-        forward.insert(old_ast.tu, new_ast.tu);
-        inverse.insert(new_ast.tu, old_ast.tu);
+        // Dense candidate state for Proposers:
+        // c_fwd[old_idx] = new_idx (0 = unmapped)
+        // c_inv[new_idx] = old_idx (0 = unmapped)
+        // prop_unmapped[old_idx] = reason assigned by proposer (None if in C)
+        let mut c_fwd = vec![0u32; old_len + 1];
+        let mut c_inv = vec![0u32; new_len + 1];
+        let mut prop_unmapped: Vec<Option<UnmappedReason>> = vec![None; old_len + 1];
+        let mut conflicted = vec![false; new_len + 1];
 
-        let ctx = Pass1Ctx {
-            old_ast,
-            old_sm,
-            old_files: &old_files,
-            old_inc_ranks: &old_inc_ranks,
-            old_owners: &old_owners,
-            new_ast,
-            new_owners: &new_owners,
-            new_index: &new_index,
-            edit_map: &edit_map,
-            move_map: &move_map,
-            moved_blocks: &moved_blocks,
-        };
-
-        // Pass 1A: Unmoved (kept) declarations first so all untouched prelude
-        // declarations (tags, concepts, namespaces, unnamed structs, primary
-        // templates, etc.) are already in `forward` when Pass 1B/1C check
-        // semantic identity of moved declarations.
-        let mut kept_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+        // -------------------------------------------------------------------
+        // Stage A: Partition P declarations purely structurally (no semantics)
+        // -------------------------------------------------------------------
+        let mut kept_recs: Vec<OldKeptRec> = Vec::new();
         let mut explicit_moved: Vec<DeclId> = Vec::new();
         let mut moved_interior: Vec<MovedInteriorItem> = Vec::new();
         let mut deferred_implicit: Vec<DeclId> = Vec::new();
+
         for d in old_ast.decls.ids() {
             if d == old_ast.tu {
                 continue;
             }
-            match ctx.classify_kept_or_partition(d) {
-                PartitionDecision::Propose(d_prime) => {
-                    kept_proposals.entry(d_prime).or_default().push(d);
-                }
-                PartitionDecision::Unmapped(reason) => {
-                    unmapped.insert(d, reason);
-                }
-                PartitionDecision::ExplicitMove => explicit_moved.push(d),
-                PartitionDecision::MovedInterior(item) => moved_interior.push(item),
-                PartitionDecision::DeferImplicit => deferred_implicit.push(d),
+            if is_explicit_move[d.index() as usize] {
+                explicit_moved.push(d);
+                continue;
             }
-        }
-        commit_proposals(
-            kept_proposals,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
-            &mut conflicted,
-        );
-
-        // Pre-map unique TU-scope implicit builtins before Pass 1B so moved
-        // declarations referencing compiler builtins resolve via `forward`.
-        let p2_idx = build_pass2_index(old_ast, new_ast);
-        let mut builtin_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
-        let mut remaining_implicit: Vec<DeclId> = Vec::with_capacity(deferred_implicit.len());
-        for d in deferred_implicit {
-            if let Some(bk) = is_tu_builtin_decl(old_ast, d)
-                && let (Some(old_b), Some(new_b)) =
-                    (p2_idx.old_builtins.get(&bk), p2_idx.new_builtins.get(&bk))
-                && old_b.len() == 1
-                && new_b.len() == 1
-                && !inverse.contains_key(&new_b[0])
+            let kind = old_ast.decls.get(d).kind();
+            let Some(ext) = old_ast.decl_extents.get(d) else {
+                deferred_implicit.push(d);
+                continue;
+            };
+            if is_macro_made(old_ast, d, ext) {
+                prop_unmapped[d.index() as usize] = Some(UnmappedReason::MacroExpansion);
+                continue;
+            }
+            let fr = match old_ast.decl_extents.decl_file_range(d, old_sm) {
+                Ok(fr) => fr,
+                Err(FileRangeError::NoExtent) => {
+                    deferred_implicit.push(d);
+                    continue;
+                }
+                Err(FileRangeError::MacroSpansFiles) => {
+                    prop_unmapped[d.index() as usize] = Some(UnmappedReason::MacroExpansion);
+                    continue;
+                }
+                Err(
+                    FileRangeError::SpansFiles
+                    | FileRangeError::Synthetic
+                    | FileRangeError::Imported
+                    | FileRangeError::StaleFile,
+                ) => {
+                    prop_unmapped[d.index() as usize] = Some(if is_synthesized_decl(old_ast, d) {
+                        UnmappedReason::Synthesized
+                    } else {
+                        UnmappedReason::NonContiguousExtent
+                    });
+                    continue;
+                }
+            };
+            let Some(orig_file) = old_files.get(&fr.file) else {
+                prop_unmapped[d.index() as usize] = Some(if is_synthesized_decl(old_ast, d) {
+                    UnmappedReason::Synthesized
+                } else {
+                    UnmappedReason::NonContiguousExtent
+                });
+                continue;
+            };
+            // M1: O(log K) interval lookup for moved-block containment.
+            if let Some(blk_idx) = moved_blocks.find_containing_idx(d, orig_file, fr.start, fr.end)
             {
-                builtin_proposals.entry(new_b[0]).or_default().push(d);
+                moved_interior.push(MovedInteriorItem {
+                    decl: d,
+                    start: fr.start,
+                    end: fr.end,
+                    kind,
+                    blk_idx,
+                });
+                continue;
+            }
+            let Some(file_idx) = file_intern.get(orig_file) else {
+                prop_unmapped[d.index() as usize] = Some(UnmappedReason::NoCounterpart);
+                continue;
+            };
+            let inc_ord =
+                inclusion_ord_of(old_sm, ext, fr.start, orig_file, &old_inc_ranks).unwrap_or(0);
+            let (new_s, new_e, subs) = if let Some(&reps) = edit_map.get(orig_file) {
+                let (ns, ne) = match shift_decl_extent(kind, fr.start, fr.end, ext, old_sm, reps) {
+                    ShiftOutcome::Shifted(s, e) => (s, e),
+                    ShiftOutcome::Deleted => {
+                        prop_unmapped[d.index() as usize] = Some(UnmappedReason::DeletedByEdit);
+                        continue;
+                    }
+                    ShiftOutcome::Changed => {
+                        prop_unmapped[d.index() as usize] =
+                            Some(UnmappedReason::ExtentChangedByEdit);
+                        continue;
+                    }
+                };
+                let subs = SubRanges {
+                    own: own_file_range(ext, old_sm).and_then(|(s, e)| {
+                        match shift_range(s, e, reps) {
+                            ShiftOutcome::Shifted(a, b) => Some((a, b)),
+                            _ => None,
+                        }
+                    }),
+                    name: name_file_range(ext, old_sm).and_then(|(s, e)| {
+                        match shift_range(s, e, reps) {
+                            ShiftOutcome::Shifted(a, b) => Some((a, b)),
+                            _ => None,
+                        }
+                    }),
+                };
+                (ns, ne, subs)
+            } else {
+                (
+                    fr.start,
+                    fr.end,
+                    SubRanges {
+                        own: own_file_range(ext, old_sm),
+                        name: name_file_range(ext, old_sm),
+                    },
+                )
+            };
+            kept_recs.push(OldKeptRec {
+                file_idx,
+                inc_ord,
+                new_start: new_s,
+                new_end: new_e,
+                kind: kind as u8,
+                decl: d,
+                old_fr: fr,
+                subs,
+            });
+        }
+
+        // -------------------------------------------------------------------
+        // Stage B: Run purely structural Proposers (Passes 0, 1A, 1B, 1C, builtins)
+        //          Zero equivalence calls! Order-independent!
+        // -------------------------------------------------------------------
+        let p2_idx = build_pass2_index(old_ast, new_ast);
+        let mut remaining_implicit: Vec<DeclId> = Vec::with_capacity(deferred_implicit.len());
+        let mut tu_builtins: Vec<DeclId> = Vec::new();
+        for d in deferred_implicit {
+            if is_tu_builtin_decl(old_ast, d).is_some() {
+                tu_builtins.push(d);
             } else {
                 remaining_implicit.push(d);
             }
         }
-        commit_proposals(
-            builtin_proposals,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
+
+        let phase_order: [u8; 5] =
+            if hooks.permute_proposers { [3, 4, 2, 1, 0] } else { [0, 1, 2, 3, 4] };
+
+        let mut phase1_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+        for phase in phase_order {
+            match phase {
+                0 => {
+                    // Pass 0: TranslationUnit root.
+                    phase1_proposals.entry(new_ast.tu).or_default().push(old_ast.tu);
+                }
+                1 => {
+                    // Pass 1A: Kept declarations via sorted extent merge + byte equality.
+                    propose_kept_via_merge(
+                        old_ast,
+                        old_sm,
+                        new_ast,
+                        new_sm,
+                        &mut kept_recs,
+                        &new_extents,
+                        hooks.permute_proposers,
+                        &mut phase1_proposals,
+                        &mut prop_unmapped,
+                    );
+                }
+                2 => {
+                    // Unique TU-scope implicit builtins.
+                    let iter_builtins: Vec<DeclId> = if hooks.permute_proposers {
+                        tu_builtins.iter().rev().copied().collect()
+                    } else {
+                        tu_builtins.clone()
+                    };
+                    for d in iter_builtins {
+                        if let Some(bk) = is_tu_builtin_decl(old_ast, d)
+                            && let (Some(old_b), Some(new_b)) =
+                                (p2_idx.old_builtins.get(&bk), p2_idx.new_builtins.get(&bk))
+                            && old_b.len() == 1
+                            && new_b.len() == 1
+                        {
+                            phase1_proposals.entry(new_b[0]).or_default().push(d);
+                        } else {
+                            remaining_implicit.push(d);
+                        }
+                    }
+                }
+                3 => {
+                    // Pass 1B: Explicit moves (purely positional/kind/name, NO equivalence).
+                    let iter_moves: Vec<DeclId> = if hooks.permute_proposers {
+                        explicit_moved.iter().rev().copied().collect()
+                    } else {
+                        explicit_moved.clone()
+                    };
+                    for d in iter_moves {
+                        let m = move_map[&d];
+                        let Some(file_idx) = file_intern.get(&m.target_file) else {
+                            prop_unmapped[d.index() as usize] = Some(UnmappedReason::NoCounterpart);
+                            continue;
+                        };
+                        let subs = shifted_subranges_for_explicit_move(old_ast, old_sm, d, m);
+                        let kind = old_ast.decls.get(d).kind() as u8;
+                        let pname = portable_name(old_ast, d);
+                        match resolve_in_extent_table(
+                            new_ast,
+                            &new_extents,
+                            file_idx,
+                            None,
+                            m.target_start,
+                            m.target_end,
+                            kind,
+                            &pname,
+                            subs,
+                        ) {
+                            MatchOutcome::Unique(d_prime) => {
+                                phase1_proposals.entry(d_prime).or_default().push(d);
+                            }
+                            MatchOutcome::Ambiguous => {
+                                prop_unmapped[d.index() as usize] = Some(UnmappedReason::Ambiguous);
+                            }
+                            MatchOutcome::None => {
+                                prop_unmapped[d.index() as usize] =
+                                    Some(UnmappedReason::NoCounterpart);
+                            }
+                        }
+                    }
+                }
+                4 => {
+                    // Pass 1C: Moved interiors (rigid shift only, NO equivalence).
+                    let iter_int: Vec<&MovedInteriorItem> = if hooks.permute_proposers {
+                        moved_interior.iter().rev().collect()
+                    } else {
+                        moved_interior.iter().collect()
+                    };
+                    for item in iter_int {
+                        let blk = moved_blocks.block(item.blk_idx);
+                        let Some(delta) = blk.rigid_delta else {
+                            prop_unmapped[item.decl.index() as usize] =
+                                Some(UnmappedReason::ExtentChangedByEdit);
+                            continue;
+                        };
+                        let (Some(new_s), Some(new_e)) =
+                            (shift_u32(item.start, delta), shift_u32(item.end, delta))
+                        else {
+                            prop_unmapped[item.decl.index() as usize] =
+                                Some(UnmappedReason::ExtentChangedByEdit);
+                            continue;
+                        };
+                        let Some(file_idx) = file_intern.get(&blk.target_file) else {
+                            prop_unmapped[item.decl.index() as usize] =
+                                Some(UnmappedReason::NoCounterpart);
+                            continue;
+                        };
+                        let ext = old_ast.decl_extents.get(item.decl);
+                        let subs = ext.map_or_else(SubRanges::default, |ext| SubRanges {
+                            own: own_file_range(ext, old_sm).and_then(|(s, e)| {
+                                Some((shift_u32(s, delta)?, shift_u32(e, delta)?))
+                            }),
+                            name: name_file_range(ext, old_sm).and_then(|(s, e)| {
+                                Some((shift_u32(s, delta)?, shift_u32(e, delta)?))
+                            }),
+                        });
+                        let pname = portable_name(old_ast, item.decl);
+                        match resolve_in_extent_table(
+                            new_ast,
+                            &new_extents,
+                            file_idx,
+                            None,
+                            new_s,
+                            new_e,
+                            item.kind as u8,
+                            &pname,
+                            subs,
+                        ) {
+                            MatchOutcome::Unique(d_prime) => {
+                                phase1_proposals.entry(d_prime).or_default().push(item.decl);
+                            }
+                            MatchOutcome::Ambiguous => {
+                                prop_unmapped[item.decl.index() as usize] =
+                                    Some(UnmappedReason::Ambiguous);
+                            }
+                            MatchOutcome::None => {
+                                prop_unmapped[item.decl.index() as usize] =
+                                    Some(UnmappedReason::NoCounterpart);
+                            }
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+        commit_proposals_dense(
+            phase1_proposals,
+            &mut c_fwd,
+            &mut c_inv,
+            &mut prop_unmapped,
             &mut conflicted,
         );
 
-        // Pass 1B: Explicitly moved declarations (fixed-point up to 4 rounds so
-        // mutually dependent declarations moved in the same edit, e.g. a moved
-        // struct and a moved function using it, resolve cleanly).
-        ctx.run_pass1b_explicit_moves(
-            explicit_moved,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
-            &mut conflicted,
-        );
-
-        // Pass 1C: Interior declarations of moved blocks — strictly gated on
-        // the enclosing explicit MovedDecl being mapped in `forward` (HIGH-1)
-        // and checked by deny-by-default semantic compatibility (MED-1).
-        ctx.run_pass1c_moved_interior(
-            moved_interior,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
-            &mut conflicted,
-        );
-
-        // Pass 2: Owner-mapped implicit/synthesized declarations (fixed-point,
-        // up to 5 iterations: class implicits, using shadows, deduction guides,
-        // lambdas -> call_op / guide patterns / template params / implicit params).
+        // Pass 2: Owner-mapped implicit/synthesized candidates (fixed-point,
+        // purely structural owner/role/index matching, zero equivalence calls).
+        if hooks.permute_proposers {
+            remaining_implicit.reverse();
+        }
         let p2_ctx = Pass2Ctx {
             old_ast,
             old_sm,
@@ -711,47 +1330,585 @@ impl DeclMap {
             edit_map: &edit_map,
             moved_blocks: &moved_blocks,
         };
-        run_pass2_implicits(
+        run_pass2_implicits_dense(
             &p2_ctx,
             &p2_idx,
             remaining_implicit,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
+            &mut c_fwd,
+            &mut c_inv,
+            &mut prop_unmapped,
             &mut conflicted,
         );
 
-        // Pass 3: Universal owner-coherence fixed-point (HIGH-1). Every mapped
-        // non-TU, non-explicitly-moved declaration must have its owner in `P`
-        // mapped to its counterpart's owner in `P'`, and template/pattern pairs
-        // must remain mutually coherent.
-        enforce_owner_coherence(
-            old_ast,
-            new_ast,
-            &old_owners,
-            &new_owners,
-            &move_map,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
-        );
+        // Snapshot initial candidate relation `C` for deterministic final reason
+        // classification after certification completes.
+        let initial_c_fwd = c_fwd.clone();
+        let initial_candidates = c_fwd.iter().filter(|&&x| x != 0).count();
 
-        DeclMap { forward, inverse, unmapped }
+        // -------------------------------------------------------------------
+        // Stage C: Single Monotone Certifier (R := C -> gfp(I))
+        // -------------------------------------------------------------------
+        let mut r_fwd = c_fwd;
+        let mut r_inv = c_inv;
+        let mut entity_poisoned = vec![false; old_len + 1];
+        let mut type_memo = vec![TypeMemoSlot::EMPTY; old_ast.types.len() + 1];
+        let mut memo_gen: u32 = 0;
+        let mut sweeps: u32 = 0;
+        let mut entity_rounds: u32 = 0;
+
+        loop {
+            // Inner loop: local fixed point for I-owner + template/pattern + I-sig.
+            loop {
+                sweeps += 1;
+                memo_gen = memo_gen.wrapping_add(1);
+                if memo_gen == 0 {
+                    type_memo.fill(TypeMemoSlot::EMPTY);
+                    memo_gen = 1;
+                }
+                let mut deleted_any = false;
+                let total = old_len as u32;
+                for step in 0..total {
+                    let idx = if hooks.reverse_sweep { total - step } else { step + 1 };
+                    let new_raw = r_fwd[idx as usize];
+                    if new_raw == 0 {
+                        continue;
+                    }
+                    let old_d = DeclId::new(idx);
+                    let new_d = DeclId::new(new_raw);
+                    if old_d == old_ast.tu {
+                        if new_d != new_ast.tu {
+                            r_fwd[idx as usize] = 0;
+                            r_inv[new_raw as usize] = 0;
+                            deleted_any = true;
+                        }
+                        continue;
+                    }
+
+                    // 1. I-owner (for non-explicitly-moved declarations).
+                    if !is_explicit_move[idx as usize]
+                        && !owner_corresponds(&old_owners, &new_owners, &r_fwd, old_d, new_d)
+                    {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                        continue;
+                    }
+
+                    // 2. Bidirectional template <-> pattern coherence.
+                    if let Some(ti_old) = old_ast.template_info(old_d)
+                        && let Some(pat_old) = ti_old.pattern
+                    {
+                        let pat_new_actual = new_ast.template_info(new_d).and_then(|t| t.pattern);
+                        let pat_new_mapped = DeclId::from_raw(r_fwd[pat_old.index() as usize]);
+                        if pat_new_mapped.is_none() || pat_new_actual != pat_new_mapped {
+                            r_fwd[idx as usize] = 0;
+                            r_inv[new_raw as usize] = 0;
+                            deleted_any = true;
+                            continue;
+                        }
+                    }
+
+                    // 3. I-sig (exhaustive deny-by-default structural comparator).
+                    if certify_decl_pair(
+                        old_ast,
+                        new_ast,
+                        &r_fwd,
+                        &mut type_memo,
+                        memo_gen,
+                        old_d,
+                        new_d,
+                    ) != SigCheck::Equal
+                    {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                    }
+                }
+                if !deleted_any {
+                    break;
+                }
+            }
+
+            // Outer loop: stratified I-entity check on the unique local fixed point.
+            let violations = find_entity_violations(old_ast, new_ast, &r_fwd);
+            if violations.is_empty() {
+                break;
+            }
+            entity_rounds += 1;
+            for old_d in violations {
+                let idx = old_d.index() as usize;
+                let new_raw = r_fwd[idx];
+                if new_raw != 0 {
+                    r_fwd[idx] = 0;
+                    r_inv[new_raw as usize] = 0;
+                    entity_poisoned[idx] = true;
+                }
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Stage D: Deterministic final UnmappedReason classification against
+        //          the FINAL certified `R` (order-independent!).
+        // -------------------------------------------------------------------
+        memo_gen = memo_gen.wrapping_add(1);
+        if memo_gen == 0 {
+            type_memo.fill(TypeMemoSlot::EMPTY);
+            memo_gen = 1;
+        }
+        let mut forward = BTreeMap::new();
+        let mut inverse = BTreeMap::new();
+        let mut unmapped = BTreeMap::new();
+        let mut explicit_moves_out = BTreeSet::new();
+
+        for d in old_ast.decls.ids() {
+            let idx = d.index() as usize;
+            let final_new = r_fwd[idx];
+            if final_new != 0 {
+                let d_prime = DeclId::new(final_new);
+                forward.insert(d, d_prime);
+                inverse.insert(d_prime, d);
+                if is_explicit_move[idx] {
+                    explicit_moves_out.insert(d);
+                }
+                continue;
+            }
+            if let Some(reason) = prop_unmapped[idx] {
+                unmapped.insert(d, reason);
+                continue;
+            }
+            // `d` was proposed in `C` (`initial_c_fwd[idx] != 0`) and evicted
+            // during certification: classify deterministically against FINAL `R`.
+            let cand_raw = initial_c_fwd[idx];
+            if cand_raw == 0 {
+                unmapped.insert(
+                    d,
+                    if is_synthesized_decl(old_ast, d) {
+                        UnmappedReason::Synthesized
+                    } else {
+                        UnmappedReason::NoExtent
+                    },
+                );
+                continue;
+            }
+            let cand = DeclId::new(cand_raw);
+            let reason = classify_evicted_reason(
+                old_ast,
+                new_ast,
+                &old_owners,
+                &new_owners,
+                &is_explicit_move,
+                &r_fwd,
+                &entity_poisoned,
+                &mut type_memo,
+                memo_gen,
+                d,
+                cand,
+            );
+            unmapped.insert(d, reason);
+        }
+
+        let map = DeclMap { forward, inverse, unmapped, explicit_moves: explicit_moves_out };
+        let stats = BuildStats { sweeps, entity_rounds, initial_candidates };
+        (map, stats)
     }
 }
 
-struct Pass1Ctx<'a> {
-    old_ast: &'a Ast,
-    old_sm: &'a SourceManager,
-    old_files: &'a BTreeMap<FileId, FileIdentity>,
-    old_inc_ranks: &'a BTreeMap<(FileIdentity, u32), u32>,
-    old_owners: &'a [Option<DeclId>],
-    new_ast: &'a Ast,
-    new_owners: &'a [Option<DeclId>],
-    new_index: &'a NewIndex,
-    edit_map: &'a BTreeMap<&'a FileIdentity, &'a [TextReplacement]>,
-    move_map: &'a BTreeMap<DeclId, &'a ResolvedMove>,
-    moved_blocks: &'a [MovedBlock],
+#[allow(clippy::too_many_arguments)]
+fn classify_evicted_reason(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    old_owners: &[Option<DeclId>],
+    new_owners: &[Option<DeclId>],
+    is_explicit_move: &[bool],
+    final_r_fwd: &[u32],
+    entity_poisoned: &[bool],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    d: DeclId,
+    cand: DeclId,
+) -> UnmappedReason {
+    let idx = d.index() as usize;
+    if !is_explicit_move[idx] && !owner_corresponds(old_owners, new_owners, final_r_fwd, d, cand) {
+        return UnmappedReason::OwnerUnmapped;
+    }
+    match certify_decl_pair(old_ast, new_ast, final_r_fwd, type_memo, memo_gen, d, cand) {
+        SigCheck::SignatureChanged => UnmappedReason::SignatureChanged,
+        SigCheck::ReferentUnmapped => UnmappedReason::ReferentUnmapped,
+        SigCheck::Equal => {
+            if entity_poisoned[idx] {
+                UnmappedReason::Ambiguous
+            } else if let Some(ti) = old_ast.template_info(d)
+                && let Some(pat) = ti.pattern
+                && entity_poisoned[pat.index() as usize]
+            {
+                UnmappedReason::Ambiguous
+            } else {
+                UnmappedReason::OwnerUnmapped
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-4032 condition (d): paste-floor validation
+// ---------------------------------------------------------------------------
+
+/// Compares two file locations in exact translation-unit token order
+/// (analogous to clang's `SourceManager::isBeforeInTranslationUnit`).
+/// Returns `true` iff `a` strictly precedes `b`.
+pub(crate) fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
+    let ea = sm.expansion_loc(a);
+    let eb = sm.expansion_loc(b);
+    if !ea.is_file() || !eb.is_file() || ea == eb {
+        return false;
+    }
+    let mut ca = include_chain(sm, ea);
+    let mut cb = include_chain(sm, eb);
+    ca.reverse();
+    cb.reverse();
+    for (&la, &lb) in ca.iter().zip(&cb) {
+        if la != lb {
+            return la.to_raw() < lb.to_raw();
+        }
+    }
+    ca.len() < cb.len()
+}
+
+fn include_chain(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {
+    let mut chain = Vec::with_capacity(4);
+    for _ in 0..128 {
+        if !loc.is_file() {
+            break;
+        }
+        chain.push(loc);
+        let inc = sm.include_loc(loc);
+        if !inc.is_file() || inc == loc {
+            break;
+        }
+        loc = inc;
+    }
+    chain
+}
+
+/// True if `text` contains at least one C++ preprocessing token (i.e., is not
+/// exclusively ASCII whitespace and `//` or `/* ... */` comments).
+fn contains_cpp_token(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                // Unterminated block comment counts as a token hazard.
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Enumerates every file range base `Loc` in `sm` paired with its `FileIdentity`.
+fn all_file_range_bases(
+    sm: &SourceManager,
+    files: &BTreeMap<FileId, FileIdentity>,
+) -> BTreeMap<FileIdentity, Vec<Loc>> {
+    let mut out: BTreeMap<FileIdentity, Vec<Loc>> = BTreeMap::new();
+    let limit = sm.file_loc_space_used();
+    let mut cur: u64 = 1;
+    while cur < limit {
+        let Some(loc_raw) = u32::try_from(cur).ok() else {
+            break;
+        };
+        let probe = Loc::from_raw(loc_raw);
+        let Some((lo, hi)) = sm.entry_bounds(probe) else {
+            cur += 1;
+            continue;
+        };
+        if let Some((fid, _)) = sm.offset_of(lo)
+            && let Some(ident) = files.get(&fid)
+        {
+            out.entry(ident.clone()).or_default().push(lo);
+        }
+        cur = u64::from(hi.to_raw()) + 1;
+    }
+    out
+}
+
+/// Validates a caller-supplied WP-4032 paste floor `floor` against `P` and the
+/// requested `file_edits` (pre-parse). Returns `floor`'s first-token `Loc` in
+/// `old_sm`.
+pub fn validate_paste_floor_in_p(
+    old_ast: &Ast,
+    old_sm: &SourceManager,
+    floor: DeclId,
+    edits: &[(FileIdentity, PathBuf, &[TextReplacement])],
+) -> Result<Loc, FloorViolation> {
+    if floor.index() == 0 || floor.index() as usize > old_ast.decls.len() {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: format!("declaration id out of range (1..={})", old_ast.decls.len()),
+        });
+    }
+    let n = old_ast.decls.get(floor);
+    if n.kind() == DeclKind::TranslationUnit {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "TranslationUnit cannot be a paste floor".to_owned(),
+        });
+    }
+    if n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INJECTED) {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "implicit or synthesized declaration cannot be a paste floor".to_owned(),
+        });
+    }
+    if matches!(
+        old_ast.templ_link(floor).get(),
+        Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
+    ) {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "template specialization/instantiation cannot be a paste floor".to_owned(),
+        });
+    }
+    let lex_ctx = old_ast.decls.lexical_ctx(floor).or_else(|| n.ctx());
+    let at_ns_scope = lex_ctx.is_some_and(|c| {
+        matches!(
+            old_ast.decls.get(c).kind(),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        )
+    });
+    if !at_ns_scope {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "paste floor must be a namespace-scope declaration".to_owned(),
+        });
+    }
+    let Some(ext) = old_ast.decl_extents.get(floor) else {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "paste floor declaration has no recorded §19 extent".to_owned(),
+        });
+    };
+    if is_macro_made(old_ast, floor, ext) {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "macro-expanded declaration cannot be a paste floor".to_owned(),
+        });
+    }
+    if let Err(e) = old_ast.decl_extents.decl_file_range(floor, old_sm) {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: format!("paste floor lacks a contiguous file extent ({e:?})"),
+        });
+    }
+    let floor_loc_p = old_sm.expansion_loc(ext.full.lo);
+    if !floor_loc_p.is_file() {
+        return Err(FloorViolation::InvalidFloor {
+            floor,
+            detail: "paste floor start location is not a valid file location".to_owned(),
+        });
+    }
+
+    // Condition (d) pre-check on P: no pasted token may precede F's first token.
+    let old_files = build_file_id_map(old_sm);
+    let old_bases = all_file_range_bases(old_sm, &old_files);
+    for (ident, path, reps) in edits {
+        let Some(bases) = old_bases.get(ident) else {
+            continue;
+        };
+        for r in *reps {
+            if !contains_cpp_token(&r.text) {
+                continue;
+            }
+            for &base in bases {
+                if let Some(ins_loc) = old_sm.loc_in_range_of(base, r.start)
+                    && is_before_in_tu(old_sm, ins_loc, floor_loc_p)
+                {
+                    return Err(FloorViolation::PastedTokenBeforeFloor {
+                        floor,
+                        file: path.clone(),
+                        offset: r.start,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(floor_loc_p)
+}
+
+/// Validates WP-4032 condition (d) on the real `P'` after parsing and building
+/// [`DeclMap`]: no moved declaration target and no opening of a new namespace
+/// in `P'` may precede `floor`'s first token in `P'`.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_paste_floor_in_p_prime(
+    old_ast: &Ast,
+    old_sm: &SourceManager,
+    new_ast: &Ast,
+    new_sm: &SourceManager,
+    decl_map: &DeclMap,
+    edits: &[ResolvedFileEdit],
+    moves: &[ResolvedMove],
+    floor: DeclId,
+) -> Result<(), FloorViolation> {
+    let old_files = build_file_id_map(old_sm);
+    let new_files = build_file_id_map(new_sm);
+    let new_bases = all_file_range_bases(new_sm, &new_files);
+
+    // Determine F's first-token Loc in P': prefer mapped F's actual extent,
+    // else fall back to F's shifted offset in P' if F itself was edited/unmapped.
+    let floor_loc_pp = if let Some(f_prime) = decl_map.get(floor)
+        && let Some(ext) = new_ast.decl_extents.get(f_prime)
+    {
+        Some(new_sm.expansion_loc(ext.full.lo))
+    } else if let Ok(old_fr) = old_ast.decl_extents.decl_file_range(floor, old_sm)
+        && let Some(orig_file) = old_files.get(&old_fr.file)
+    {
+        let shifted_start = edits
+            .iter()
+            .find(|e| &e.file == orig_file)
+            .map_or(old_fr.start, |e| shift_point_before(old_fr.start, &e.replacements));
+        let old_inc_ranks = build_inclusion_ranks(old_ast, old_sm, &old_files);
+        let old_inc = old_ast
+            .decl_extents
+            .get(floor)
+            .and_then(|ext| inclusion_ord_of(old_sm, ext, old_fr.start, orig_file, &old_inc_ranks))
+            .unwrap_or(0) as usize;
+        new_bases
+            .get(orig_file)
+            .and_then(|v| v.get(old_inc).or_else(|| v.first()))
+            .and_then(|&base| new_sm.loc_in_range_of(base, shifted_start))
+    } else {
+        None
+    };
+
+    let Some(floor_loc_pp) = floor_loc_pp.filter(|l| l.is_file()) else {
+        return Ok(());
+    };
+
+    // 1. Check every explicit MovedDecl target in P'.
+    for m in moves {
+        if let Some(bases) = new_bases.get(&m.target_file) {
+            for &base in bases {
+                if let Some(target_loc) = new_sm.loc_in_range_of(base, m.target_start)
+                    && is_before_in_tu(new_sm, target_loc, floor_loc_pp)
+                {
+                    return Err(FloorViolation::MovedDeclBeforeFloor { floor, decl: m.decl });
+                }
+            }
+        }
+    }
+
+    // 2. Check every new namespace opening in P' (absent from P).
+    for ns_prime in new_ast.decls.ids() {
+        if new_ast.decls.get(ns_prime).kind() != DeclKind::Namespace {
+            continue;
+        }
+        if decl_map.pre_image(ns_prime).is_some() {
+            continue;
+        }
+        if new_ast.decls.get(ns_prime).has(DeclFlags::IMPLICIT) {
+            continue;
+        }
+        let Some(ext) = new_ast.decl_extents.get(ns_prime) else {
+            continue;
+        };
+        let ns_loc = new_sm.expansion_loc(ext.full.lo);
+        if ns_loc.is_file() && is_before_in_tu(new_sm, ns_loc, floor_loc_pp) {
+            return Err(FloorViolation::NewNamespaceBeforeFloor { floor, namespace: ns_prime });
+        }
+    }
+
+    Ok(())
+}
+
+fn shift_point_before(pt: u32, reps: &[TextReplacement]) -> u32 {
+    let mut delta: i64 = 0;
+    for r in reps {
+        if r.end <= pt {
+            delta += (r.text.len() as i64) - i64::from(r.end - r.start);
+        } else {
+            break;
+        }
+    }
+    shift_u32(pt, delta).unwrap_or(pt)
+}
+
+// ---------------------------------------------------------------------------
+// Dense file interner, sorted extent merge (M1), and moved-block index (M1)
+// ---------------------------------------------------------------------------
+
+struct FileInterner {
+    by_ident: BTreeMap<FileIdentity, u32>,
+}
+
+impl FileInterner {
+    fn build(
+        old_files: &BTreeMap<FileId, FileIdentity>,
+        new_files: &BTreeMap<FileId, FileIdentity>,
+        moves: &[ResolvedMove],
+    ) -> Self {
+        let mut all: BTreeSet<FileIdentity> = BTreeSet::new();
+        for f in old_files.values() {
+            all.insert(f.clone());
+        }
+        for f in new_files.values() {
+            all.insert(f.clone());
+        }
+        for m in moves {
+            all.insert(m.target_file.clone());
+        }
+        let by_ident = all.into_iter().enumerate().map(|(i, f)| (f, i as u32)).collect();
+        Self { by_ident }
+    }
+
+    fn get(&self, ident: &FileIdentity) -> Option<u32> {
+        self.by_ident.get(ident).copied()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NewExtentRec {
+    file_idx: u32,
+    inc_ord: u32,
+    start: u32,
+    end: u32,
+    kind: u8,
+    decl: DeclId,
+    own: Option<ByteRange>,
+    name_range: Option<ByteRange>,
+    fr_file: FileId,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OldKeptRec {
+    file_idx: u32,
+    inc_ord: u32,
+    new_start: u32,
+    new_end: u32,
+    kind: u8,
+    decl: DeclId,
+    old_fr: crate::decl_extents::FileRange,
+    subs: SubRanges,
 }
 
 struct MovedInteriorItem {
@@ -759,330 +1916,449 @@ struct MovedInteriorItem {
     start: u32,
     end: u32,
     kind: DeclKind,
-    name: PortableName,
     blk_idx: usize,
 }
 
-enum PartitionDecision {
-    Propose(DeclId),
-    Unmapped(UnmappedReason),
-    ExplicitMove,
-    MovedInterior(MovedInteriorItem),
-    DeferImplicit,
+#[derive(Clone, Copy)]
+enum MatchOutcome {
+    Unique(DeclId),
+    None,
+    Ambiguous,
 }
 
-impl Pass1Ctx<'_> {
-    fn from_match(m: MatchOutcome) -> PartitionDecision {
-        match m {
-            MatchOutcome::Unique(d_prime) => PartitionDecision::Propose(d_prime),
-            MatchOutcome::None => PartitionDecision::Unmapped(UnmappedReason::NoCounterpart),
-            MatchOutcome::Ambiguous => PartitionDecision::Unmapped(UnmappedReason::Ambiguous),
+fn build_new_extent_table(
+    new_ast: &Ast,
+    new_sm: &SourceManager,
+    new_files: &BTreeMap<FileId, FileIdentity>,
+    file_intern: &FileInterner,
+    new_inc_ranks: &BTreeMap<(FileIdentity, u32), u32>,
+) -> Vec<NewExtentRec> {
+    let mut recs = Vec::with_capacity(new_ast.decls.len());
+    for d in new_ast.decls.ids() {
+        if d == new_ast.tu {
+            continue;
+        }
+        let Some(ext) = new_ast.decl_extents.get(d) else {
+            continue;
+        };
+        if is_macro_made(new_ast, d, ext) {
+            continue;
+        }
+        let Ok(fr) = new_ast.decl_extents.decl_file_range(d, new_sm) else {
+            continue;
+        };
+        let Some(file) = new_files.get(&fr.file) else {
+            continue;
+        };
+        let Some(file_idx) = file_intern.get(file) else {
+            continue;
+        };
+        let inc_ord = inclusion_ord_of(new_sm, ext, fr.start, file, new_inc_ranks).unwrap_or(0);
+        recs.push(NewExtentRec {
+            file_idx,
+            inc_ord,
+            start: fr.start,
+            end: fr.end,
+            kind: new_ast.decls.get(d).kind() as u8,
+            decl: d,
+            own: own_file_range(ext, new_sm),
+            name_range: name_file_range(ext, new_sm),
+            fr_file: fr.file,
+        });
+    }
+    recs.sort_unstable_by_key(|r| (r.file_idx, r.start, r.end, r.kind, r.inc_ord, r.decl));
+    recs
+}
+
+/// Checks byte equality (`I-anchor`) for a kept declaration: exact extent
+/// bytes for normal declarations; header `[start..lbrace_end]` and closing `}`
+/// for braced scopes (`Namespace`/`LinkageSpec`/`Export`) whose interior was
+/// edited.
+#[allow(clippy::too_many_arguments)]
+fn kept_bytes_match(
+    old_ast: &Ast,
+    old_sm: &SourceManager,
+    old_d: DeclId,
+    old_ext: &DeclExtent,
+    old_fr: crate::decl_extents::FileRange,
+    new_sm: &SourceManager,
+    new_ext: &DeclExtent,
+    new_fr: crate::decl_extents::FileRange,
+) -> bool {
+    let old_src = old_sm.text(old_fr.file).as_bytes();
+    let new_src = new_sm.text(new_fr.file).as_bytes();
+    let (os, oe) = (old_fr.start as usize, old_fr.end as usize);
+    let (ns, ne) = (new_fr.start as usize, new_fr.end as usize);
+    if oe > old_src.len() || ne > new_src.len() || os > oe || ns > ne {
+        return false;
+    }
+    let kind = old_ast.decls.get(old_d).kind();
+    if matches!(kind, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
+        && old_ext.body.lo.is_valid()
+        && old_ext.body.hi.is_valid()
+        && new_ext.body.lo.is_valid()
+        && new_ext.body.hi.is_valid()
+        && let (Ok(ob), Ok(nb)) = (
+            crate::decl_extents::DeclExtents::span_file_range(old_ext.body, old_sm),
+            crate::decl_extents::DeclExtents::span_file_range(new_ext.body, new_sm),
+        )
+    {
+        let olb = ob.start.saturating_add(1) as usize;
+        let orb = ob.end.saturating_sub(1) as usize;
+        let nlb = nb.start.saturating_add(1) as usize;
+        let nrb = nb.end.saturating_sub(1) as usize;
+        if os <= olb && olb <= orb && orb <= oe && ns <= nlb && nlb <= nrb && nrb <= ne {
+            return old_src[os..olb] == new_src[ns..nlb] && old_src[orb..oe] == new_src[nrb..ne];
+        }
+    }
+    old_src[os..oe] == new_src[ns..ne]
+}
+
+/// Linear two-pointer merge of sorted kept `P` extents against sorted `P'`
+/// extents (M1 fix), verifying portable name, inclusion ordinal, exact source
+/// bytes (`I-anchor`), and narrowing sub-ranges.
+#[allow(clippy::too_many_arguments)]
+fn propose_kept_via_merge(
+    old_ast: &Ast,
+    old_sm: &SourceManager,
+    new_ast: &Ast,
+    new_sm: &SourceManager,
+    kept_recs: &mut [OldKeptRec],
+    new_extents: &[NewExtentRec],
+    reverse_order: bool,
+    proposals: &mut BTreeMap<DeclId, Vec<DeclId>>,
+    prop_unmapped: &mut [Option<UnmappedReason>],
+) {
+    kept_recs
+        .sort_unstable_by_key(|r| (r.file_idx, r.new_start, r.new_end, r.kind, r.inc_ord, r.decl));
+
+    // Two-pointer linear merge on `(file_idx, start, end, kind)`.
+    let mut j = 0usize;
+    let mut matched_buckets: Vec<(usize, usize, usize)> = Vec::with_capacity(kept_recs.len());
+    let mut i = 0usize;
+    while i < kept_recs.len() {
+        let key = (
+            kept_recs[i].file_idx,
+            kept_recs[i].new_start,
+            kept_recs[i].new_end,
+            kept_recs[i].kind,
+        );
+        let i_start = i;
+        while i < kept_recs.len()
+            && (
+                kept_recs[i].file_idx,
+                kept_recs[i].new_start,
+                kept_recs[i].new_end,
+                kept_recs[i].kind,
+            ) == key
+        {
+            i += 1;
+        }
+        while j < new_extents.len()
+            && (
+                new_extents[j].file_idx,
+                new_extents[j].start,
+                new_extents[j].end,
+                new_extents[j].kind,
+            ) < key
+        {
+            j += 1;
+        }
+        let j_start = j;
+        while j < new_extents.len()
+            && (
+                new_extents[j].file_idx,
+                new_extents[j].start,
+                new_extents[j].end,
+                new_extents[j].kind,
+            ) == key
+        {
+            j += 1;
+        }
+        for k in i_start..i {
+            matched_buckets.push((k, j_start, j));
         }
     }
 
-    fn classify_kept_or_partition(&self, d: DeclId) -> PartitionDecision {
-        if self.move_map.contains_key(&d) {
-            return PartitionDecision::ExplicitMove;
-        }
-
-        let kind = self.old_ast.decls.get(d).kind();
-        let name = portable_name(self.old_ast, d);
-
-        let Some(ext) = self.old_ast.decl_extents.get(d) else {
-            return PartitionDecision::DeferImplicit;
-        };
-        if is_macro_made(self.old_ast, d, ext) {
-            return PartitionDecision::Unmapped(UnmappedReason::MacroExpansion);
-        }
-
-        let fr = match self.old_ast.decl_extents.decl_file_range(d, self.old_sm) {
-            Ok(fr) => fr,
-            Err(FileRangeError::NoExtent) => return PartitionDecision::DeferImplicit,
-            Err(FileRangeError::MacroSpansFiles) => {
-                return PartitionDecision::Unmapped(UnmappedReason::MacroExpansion);
-            }
-            Err(
-                FileRangeError::SpansFiles
-                | FileRangeError::Synthetic
-                | FileRangeError::Imported
-                | FileRangeError::StaleFile,
-            ) => {
-                return PartitionDecision::Unmapped(if is_synthesized_decl(self.old_ast, d) {
-                    UnmappedReason::Synthesized
-                } else {
-                    UnmappedReason::NonContiguousExtent
-                });
-            }
-        };
-
-        let Some(orig_file) = self.old_files.get(&fr.file) else {
-            return PartitionDecision::Unmapped(if is_synthesized_decl(self.old_ast, d) {
-                UnmappedReason::Synthesized
-            } else {
-                UnmappedReason::NonContiguousExtent
-            });
-        };
-
-        if let Some(blk_idx) = self.moved_blocks.iter().position(|b| {
-            b.decl != d
-                && &b.orig_file == orig_file
-                && b.orig_start <= fr.start
-                && fr.end <= b.orig_end
-        }) {
-            return PartitionDecision::MovedInterior(MovedInteriorItem {
-                decl: d,
-                start: fr.start,
-                end: fr.end,
-                kind,
-                name,
-                blk_idx,
-            });
-        }
-
-        self.match_kept_decl(d, ext, orig_file, fr.start, fr.end, kind, name)
+    if reverse_order {
+        matched_buckets.reverse();
     }
 
-    fn run_pass1b_explicit_moves(
-        &self,
-        mut remaining: Vec<DeclId>,
-        forward: &mut BTreeMap<DeclId, DeclId>,
-        inverse: &mut BTreeMap<DeclId, DeclId>,
-        unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
-        conflicted: &mut BTreeSet<DeclId>,
-    ) {
-        let mut ambiguous_seen: BTreeSet<DeclId> = BTreeSet::new();
-        for _ in 0..4 {
-            let mut proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
-            let mut next_remaining = Vec::new();
-            for &d in &remaining {
-                if forward.contains_key(&d) || unmapped.contains_key(&d) {
-                    continue;
-                }
-                let m = self.move_map[&d];
-                let key = PrimaryKey {
-                    file: m.target_file.clone(),
-                    start: m.target_start,
-                    end: m.target_end,
-                    kind: self.old_ast.decls.get(d).kind() as u8,
-                    name: portable_name(self.old_ast, d),
-                };
-                let subs = shifted_subranges_for_explicit_move(self.old_ast, self.old_sm, d, m);
-                let outcome = self.new_index.resolve_with_filter(&key, subs, None, None, |cand| {
-                    moved_decl_compatible(self.old_ast, self.new_ast, forward, d, cand)
-                });
-                match outcome {
-                    MatchOutcome::Unique(d_prime) => {
-                        proposals.entry(d_prime).or_default().push(d);
-                    }
-                    MatchOutcome::Ambiguous => {
-                        ambiguous_seen.insert(d);
-                    }
-                    MatchOutcome::None => {
-                        next_remaining.push(d);
-                    }
-                }
-            }
-            let progressed = !proposals.is_empty();
-            commit_proposals(proposals, forward, inverse, unmapped, conflicted);
-            remaining = next_remaining;
-            if !progressed {
-                break;
-            }
+    for (k, j_start, j_end) in matched_buckets {
+        let rec = &kept_recs[k];
+        if j_start == j_end {
+            prop_unmapped[rec.decl.index() as usize] = Some(UnmappedReason::NoCounterpart);
+            continue;
         }
-        for d in ambiguous_seen {
-            if !forward.contains_key(&d) {
-                unmapped.entry(d).or_insert(UnmappedReason::Ambiguous);
+        let slice = &new_extents[j_start..j_end];
+        let old_ext = old_ast.decl_extents.get(rec.decl).expect("kept rec has extent");
+        let pname = portable_name(old_ast, rec.decl);
+        let mut cands: Vec<&NewExtentRec> = slice
+            .iter()
+            .filter(|ne| {
+                ne.inc_ord == rec.inc_ord
+                    && portable_name(new_ast, ne.decl) == pname
+                    && new_ast.decl_extents.get(ne.decl).is_some_and(|new_ext| {
+                        let new_fr = crate::decl_extents::FileRange {
+                            file: ne.fr_file,
+                            start: ne.start,
+                            end: ne.end,
+                        };
+                        kept_bytes_match(
+                            old_ast, old_sm, rec.decl, old_ext, rec.old_fr, new_sm, new_ext, new_fr,
+                        )
+                    })
+            })
+            .collect();
+        narrow_candidates(&mut cands, rec.subs);
+        match cands.as_slice() {
+            [] => {
+                prop_unmapped[rec.decl.index() as usize] = Some(UnmappedReason::NoCounterpart);
             }
-        }
-        for d in remaining {
-            if !forward.contains_key(&d) {
-                unmapped.entry(d).or_insert(UnmappedReason::NoCounterpart);
+            [one] => {
+                proposals.entry(one.decl).or_default().push(rec.decl);
+            }
+            _ => {
+                prop_unmapped[rec.decl.index() as usize] = Some(UnmappedReason::Ambiguous);
             }
         }
     }
+}
 
-    #[allow(clippy::too_many_lines, reason = "gated moved-block interior fixed-point loop")]
-    fn run_pass1c_moved_interior(
-        &self,
-        items: Vec<MovedInteriorItem>,
-        forward: &mut BTreeMap<DeclId, DeclId>,
-        inverse: &mut BTreeMap<DeclId, DeclId>,
-        unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
-        conflicted: &mut BTreeSet<DeclId>,
-    ) {
-        let mut active: Vec<MovedInteriorItem> = Vec::with_capacity(items.len());
-        for item in items {
-            let blk = &self.moved_blocks[item.blk_idx];
-            // HIGH-1 gate: interior declarations of a rejected/unmapped moved
-            // block are NEVER eligible to map.
-            if !forward.contains_key(&blk.decl) {
-                unmapped.insert(item.decl, UnmappedReason::OwnerUnmapped);
+#[allow(clippy::too_many_arguments)]
+fn resolve_in_extent_table(
+    new_ast: &Ast,
+    new_extents: &[NewExtentRec],
+    file_idx: u32,
+    want_inc: Option<u32>,
+    start: u32,
+    end: u32,
+    kind: u8,
+    want_name: &PortableName,
+    want_subs: SubRanges,
+) -> MatchOutcome {
+    let key = (file_idx, start, end, kind);
+    let lo = new_extents.partition_point(|r| (r.file_idx, r.start, r.end, r.kind) < key);
+    if lo >= new_extents.len() {
+        return MatchOutcome::None;
+    }
+    let mut hi = lo;
+    while hi < new_extents.len()
+        && (
+            new_extents[hi].file_idx,
+            new_extents[hi].start,
+            new_extents[hi].end,
+            new_extents[hi].kind,
+        ) == key
+    {
+        hi += 1;
+    }
+    if lo == hi {
+        return MatchOutcome::None;
+    }
+    let mut cands: Vec<&NewExtentRec> = new_extents[lo..hi]
+        .iter()
+        .filter(|ne| {
+            want_inc.is_none_or(|inc| ne.inc_ord == inc)
+                && &portable_name(new_ast, ne.decl) == want_name
+        })
+        .collect();
+    narrow_candidates(&mut cands, want_subs);
+    match cands.as_slice() {
+        [] => MatchOutcome::None,
+        [one] => MatchOutcome::Unique(one.decl),
+        _ => MatchOutcome::Ambiguous,
+    }
+}
+
+fn narrow_candidates(cands: &mut Vec<&NewExtentRec>, want: SubRanges) {
+    if cands.len() > 1
+        && let Some(own) = want.own
+    {
+        let narrowed: Vec<&NewExtentRec> =
+            cands.iter().copied().filter(|e| e.own == Some(own)).collect();
+        if !narrowed.is_empty() {
+            *cands = narrowed;
+        }
+    }
+    if cands.len() > 1
+        && let Some(nr) = want.name
+    {
+        let narrowed: Vec<&NewExtentRec> =
+            cands.iter().copied().filter(|e| e.name_range == Some(nr)).collect();
+        if !narrowed.is_empty() {
+            *cands = narrowed;
+        }
+    }
+}
+
+/// M1 fix: per-file sorted moved-block interval list with prefix-max `end`,
+/// supporting O(log K) innermost-containing-block lookup instead of O(K).
+struct MovedBlock {
+    decl: DeclId,
+    orig_start: u32,
+    orig_end: u32,
+    target_file: FileIdentity,
+    rigid_delta: Option<i64>,
+}
+
+struct PerFileBlocks {
+    /// Indices into `MovedBlockIndex::blocks`, sorted by `(orig_start, orig_end)`.
+    entries: Vec<(u32, u32, usize)>,
+    /// `prefix_max_end[i] = max_{j <= i} entries[j].1`.
+    prefix_max_end: Vec<u32>,
+}
+
+struct MovedBlockIndex {
+    blocks: Vec<MovedBlock>,
+    by_file: BTreeMap<FileIdentity, PerFileBlocks>,
+}
+
+impl MovedBlockIndex {
+    fn build(
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        old_files: &BTreeMap<FileId, FileIdentity>,
+        moves: &[ResolvedMove],
+    ) -> Self {
+        let mut raw: Vec<(FileIdentity, MovedBlock)> = Vec::with_capacity(moves.len());
+        for m in moves {
+            if m.decl.index() == 0 || m.decl.index() as usize > old_ast.decls.len() {
                 continue;
             }
-            if blk.rigid_delta.is_none() {
-                unmapped.insert(item.decl, UnmappedReason::ExtentChangedByEdit);
-                continue;
-            }
-            active.push(item);
-        }
-
-        let mut ambiguous_seen: BTreeSet<DeclId> = BTreeSet::new();
-        for _ in 0..4 {
-            let mut proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
-            let mut next_active = Vec::new();
-            for item in active {
-                if forward.contains_key(&item.decl) || unmapped.contains_key(&item.decl) {
-                    continue;
-                }
-                let blk = &self.moved_blocks[item.blk_idx];
-                if !forward.contains_key(&blk.decl) {
-                    unmapped.insert(item.decl, UnmappedReason::OwnerUnmapped);
-                    continue;
-                }
-                let old_owner = self.old_owners.get(item.decl.index() as usize).copied().flatten();
-                if let Some(oo) = old_owner
-                    && unmapped.contains_key(&oo)
-                {
-                    unmapped.insert(item.decl, UnmappedReason::OwnerUnmapped);
-                    continue;
-                }
-                let want_new_owner = old_owner.and_then(|oo| forward.get(&oo).copied());
-                let Some(delta) = blk.rigid_delta else {
-                    unmapped.insert(item.decl, UnmappedReason::ExtentChangedByEdit);
-                    continue;
-                };
-                let (Some(new_s), Some(new_e)) =
-                    (shift_u32(item.start, delta), shift_u32(item.end, delta))
-                else {
-                    unmapped.insert(item.decl, UnmappedReason::ExtentChangedByEdit);
-                    continue;
-                };
-                let ext = self.old_ast.decl_extents.get(item.decl);
-                let subs = ext.map_or_else(SubRanges::default, |ext| SubRanges {
-                    own: own_file_range(ext, self.old_sm)
-                        .and_then(|(s, e)| Some((shift_u32(s, delta)?, shift_u32(e, delta)?))),
-                    name: name_file_range(ext, self.old_sm)
-                        .and_then(|(s, e)| Some((shift_u32(s, delta)?, shift_u32(e, delta)?))),
-                });
-                let key = PrimaryKey {
-                    file: blk.target_file.clone(),
-                    start: new_s,
-                    end: new_e,
-                    kind: item.kind as u8,
-                    name: item.name.clone(),
-                };
-                let outcome = self.new_index.resolve_with_filter(&key, subs, None, None, |cand| {
-                    if let Some(expected_owner) = want_new_owner
-                        && self.new_owners.get(cand.index() as usize).copied().flatten()
-                            != Some(expected_owner)
-                    {
-                        return false;
-                    }
-                    moved_decl_compatible(self.old_ast, self.new_ast, forward, item.decl, cand)
-                });
-                match outcome {
-                    MatchOutcome::Unique(d_prime) => {
-                        proposals.entry(d_prime).or_default().push(item.decl);
-                    }
-                    MatchOutcome::Ambiguous => {
-                        ambiguous_seen.insert(item.decl);
-                    }
-                    MatchOutcome::None => {
-                        next_active.push(item);
-                    }
-                }
-            }
-            let progressed = !proposals.is_empty();
-            commit_proposals(proposals, forward, inverse, unmapped, conflicted);
-            active = next_active;
-            if !progressed {
-                break;
+            if let Some(ext) = old_ast.decl_extents.get(m.decl)
+                && !is_macro_made(old_ast, m.decl, ext)
+                && let Ok(fr) = old_ast.decl_extents.decl_file_range(m.decl, old_sm)
+                && let Some(orig_file) = old_files.get(&fr.file)
+            {
+                let orig_len = fr.end.saturating_sub(fr.start);
+                let target_len = m.target_end.saturating_sub(m.target_start);
+                let rigid_delta = (orig_len == target_len)
+                    .then(|| i64::from(m.target_start) - i64::from(fr.start));
+                raw.push((
+                    orig_file.clone(),
+                    MovedBlock {
+                        decl: m.decl,
+                        orig_start: fr.start,
+                        orig_end: fr.end,
+                        target_file: m.target_file.clone(),
+                        rigid_delta,
+                    },
+                ));
             }
         }
-        for d in ambiguous_seen {
-            if !forward.contains_key(&d) {
-                unmapped.entry(d).or_insert(UnmappedReason::Ambiguous);
-            }
+        // Sort blocks by span length ascending so innermost wins on tie-break.
+        raw.sort_by_key(|(_, b)| (b.orig_end - b.orig_start, b.orig_start, b.decl));
+        let mut blocks = Vec::with_capacity(raw.len());
+        let mut per_file_entries: BTreeMap<FileIdentity, Vec<(u32, u32, usize)>> = BTreeMap::new();
+        for (file, blk) in raw {
+            let idx = blocks.len();
+            per_file_entries.entry(file).or_default().push((blk.orig_start, blk.orig_end, idx));
+            blocks.push(blk);
         }
-        for item in active {
-            if !forward.contains_key(&item.decl) {
-                let reason = self
-                    .old_owners
-                    .get(item.decl.index() as usize)
-                    .copied()
-                    .flatten()
-                    .filter(|oo| !forward.contains_key(oo))
-                    .map_or(UnmappedReason::NoCounterpart, |_| UnmappedReason::OwnerUnmapped);
-                unmapped.entry(item.decl).or_insert(reason);
+        let mut by_file = BTreeMap::new();
+        for (file, mut entries) in per_file_entries {
+            entries.sort_unstable_by_key(|&(s, e, idx)| (s, e, idx));
+            let mut prefix_max_end = Vec::with_capacity(entries.len());
+            let mut cur_max = 0u32;
+            for &(_, e, _) in &entries {
+                cur_max = cur_max.max(e);
+                prefix_max_end.push(cur_max);
             }
+            by_file.insert(file, PerFileBlocks { entries, prefix_max_end });
         }
+        Self { blocks, by_file }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn match_kept_decl(
+    fn block(&self, idx: usize) -> &MovedBlock {
+        &self.blocks[idx]
+    }
+
+    /// Finds the innermost moved block strictly containing `(orig_file, start..end)`
+    /// (excluding `d` itself) in `O(log K + nesting_depth)`.
+    fn find_containing_idx(
         &self,
         d: DeclId,
-        ext: &DeclExtent,
         orig_file: &FileIdentity,
         start: u32,
         end: u32,
-        kind: DeclKind,
-        name: PortableName,
-    ) -> PartitionDecision {
-        let owner = owner_path(self.old_ast, d);
-        let inc_ord = inclusion_ord_of(self.old_sm, ext, start, orig_file, self.old_inc_ranks);
-        let (new_s, new_e, subs) = if let Some(&reps) = self.edit_map.get(orig_file) {
-            let (ns, ne) = match shift_decl_extent(kind, start, end, ext, self.old_sm, reps) {
-                ShiftOutcome::Shifted(s, e) => (s, e),
-                ShiftOutcome::Deleted => {
-                    return PartitionDecision::Unmapped(UnmappedReason::DeletedByEdit);
-                }
-                ShiftOutcome::Changed => {
-                    return PartitionDecision::Unmapped(UnmappedReason::ExtentChangedByEdit);
-                }
-            };
-            let subs = SubRanges {
-                own: own_file_range(ext, self.old_sm).and_then(|(s, e)| {
-                    match shift_range(s, e, reps) {
-                        ShiftOutcome::Shifted(a, b) => Some((a, b)),
-                        _ => None,
+    ) -> Option<usize> {
+        let pf = self.by_file.get(orig_file)?;
+        // First entry with `orig_start > start`.
+        let hi = pf.entries.partition_point(|&(s, _, _)| s <= start);
+        if hi == 0 {
+            return None;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        let mut i = hi;
+        while i > 0 {
+            i -= 1;
+            if pf.prefix_max_end[i] < end {
+                break;
+            }
+            let (bs, be, idx) = pf.entries[i];
+            if bs <= start && end <= be {
+                let blk = &self.blocks[idx];
+                if blk.decl != d {
+                    let span = be - bs;
+                    if best.is_none_or(|(best_span, best_idx)| {
+                        span < best_span || (span == best_span && idx < best_idx)
+                    }) {
+                        best = Some((span, idx));
                     }
-                }),
-                name: name_file_range(ext, self.old_sm).and_then(|(s, e)| {
-                    match shift_range(s, e, reps) {
-                        ShiftOutcome::Shifted(a, b) => Some((a, b)),
-                        _ => None,
-                    }
-                }),
-            };
-            (ns, ne, subs)
-        } else {
-            (
-                start,
-                end,
-                SubRanges {
-                    own: own_file_range(ext, self.old_sm),
-                    name: name_file_range(ext, self.old_sm),
-                },
-            )
-        };
-        let key = PrimaryKey {
-            file: orig_file.clone(),
-            start: new_s,
-            end: new_e,
-            kind: kind as u8,
-            name,
-        };
-        Self::from_match(self.new_index.resolve(&key, subs, Some(&owner), inc_ord))
+                }
+            }
+        }
+        best.map(|(_, idx)| idx)
+    }
+
+    fn find_containing(
+        &self,
+        d: DeclId,
+        orig_file: &FileIdentity,
+        start: u32,
+        end: u32,
+    ) -> Option<&MovedBlock> {
+        self.find_containing_idx(d, orig_file, start, end).map(|i| &self.blocks[i])
+    }
+
+    fn find_containing_offset(&self, orig_file: &FileIdentity, off: u32) -> Option<&MovedBlock> {
+        let pf = self.by_file.get(orig_file)?;
+        let hi = pf.entries.partition_point(|&(s, _, _)| s <= off);
+        if hi == 0 {
+            return None;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        let mut i = hi;
+        while i > 0 {
+            i -= 1;
+            if pf.prefix_max_end[i] < off {
+                break;
+            }
+            let (bs, be, idx) = pf.entries[i];
+            if bs <= off && off <= be {
+                let span = be - bs;
+                if best.is_none_or(|(best_span, best_idx)| {
+                    span < best_span || (span == best_span && idx < best_idx)
+                }) {
+                    best = Some((span, idx));
+                }
+            }
+        }
+        best.map(|(_, idx)| &self.blocks[idx])
     }
 }
+
+// ---------------------------------------------------------------------------
+// Owner table, I-owner, and stratified I-entity checks
+// ---------------------------------------------------------------------------
 
 /// Builds the direct semantic owner table (`decl_index -> Option<owner>`) for
 /// every declaration in `ast`, covering all structural ownership edges in
 /// Kiln's AST (template -> pattern, template/partial-spec/TTP -> template
 /// params, function -> params, using -> shadows, lambda closure -> owner,
 /// structured binding -> decomposition var, implicit deduction guide -> class
-/// template, and lexical/semantic `ctx` for members, locals, and scopes).
+/// template, TU builtins -> TU, and semantic/lexical `ctx`).
 fn build_decl_owners(ast: &Ast) -> Vec<Option<DeclId>> {
     let mut owners = vec![None; ast.decls.len() + 1];
 
@@ -1145,105 +2421,78 @@ fn build_decl_owners(ast: &Ast) -> Vec<Option<DeclId>> {
     owners
 }
 
-/// Fixed-point owner-coherence eviction (HIGH-1): after all mapping passes and
-/// collision evictions, every mapped non-TU, non-explicitly-moved declaration
-/// `d -> d'` must have `owner_P'(d') == forward(owner_P(d))`, and any template
-/// whose pattern was rejected as `NoCounterpart` or `Ambiguous` is evicted as
-/// well. Runs to a fixed point so evictions cascade monotonically from outer
-/// owners to all nested patterns, parameters, members, shadows, and locals.
-#[allow(clippy::too_many_arguments)]
-fn enforce_owner_coherence(
-    old_ast: &Ast,
-    new_ast: &Ast,
+#[inline]
+fn owner_corresponds(
     old_owners: &[Option<DeclId>],
     new_owners: &[Option<DeclId>],
-    move_map: &BTreeMap<DeclId, &ResolvedMove>,
-    forward: &mut BTreeMap<DeclId, DeclId>,
-    inverse: &mut BTreeMap<DeclId, DeclId>,
-    unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
-) {
-    loop {
-        let mut to_evict: Vec<DeclId> = Vec::new();
-        for (&d, &d_prime) in forward.iter() {
-            if d == old_ast.tu {
-                continue;
-            }
-            // Explicit MovedDecl entries legitimately move from one lexical
-            // scope to another (e.g. namespace A -> namespace B).
-            if !move_map.contains_key(&d)
-                && let Some(old_owner) = old_owners.get(d.index() as usize).copied().flatten()
-            {
-                let expected_new_owner = forward.get(&old_owner).copied();
-                let actual_new_owner = new_owners.get(d_prime.index() as usize).copied().flatten();
-                if expected_new_owner.is_none() || actual_new_owner != expected_new_owner {
-                    to_evict.push(d);
-                    continue;
-                }
-            }
-            // Bidirectional template <-> pattern coherence: if a template's
-            // pattern was rejected as incompatible/ambiguous (or mapped to a
-            // different template's pattern), the template must not stay mapped.
-            if let Some(ti_old) = old_ast.template_info(d)
-                && let Some(pat_old) = ti_old.pattern
-            {
-                let expected_pat_new = new_ast.template_info(d_prime).and_then(|t| t.pattern);
-                if let Some(&pat_new) = forward.get(&pat_old) {
-                    if expected_pat_new != Some(pat_new) {
-                        to_evict.push(d);
-                    }
-                } else if matches!(
-                    unmapped.get(&pat_old),
-                    Some(UnmappedReason::NoCounterpart | UnmappedReason::Ambiguous)
-                ) {
-                    to_evict.push(d);
-                }
-            }
-        }
-        if to_evict.is_empty() {
-            break;
-        }
-        for d in to_evict {
-            if let Some(d_prime) = forward.remove(&d) {
-                inverse.remove(&d_prime);
-                unmapped.insert(d, UnmappedReason::OwnerUnmapped);
-            }
-        }
-    }
+    r_fwd: &[u32],
+    old_d: DeclId,
+    new_d: DeclId,
+) -> bool {
+    let Some(old_owner) = old_owners.get(old_d.index() as usize).copied().flatten() else {
+        return new_owners.get(new_d.index() as usize).copied().flatten().is_none();
+    };
+    let expected = DeclId::from_raw(r_fwd.get(old_owner.index() as usize).copied().unwrap_or(0));
+    let actual = new_owners.get(new_d.index() as usize).copied().flatten();
+    expected.is_some() && actual == expected
 }
 
-fn collect_moved_blocks(
-    old_ast: &Ast,
-    old_sm: &SourceManager,
-    old_files: &BTreeMap<FileId, FileIdentity>,
-    moves: &[ResolvedMove],
-) -> Vec<MovedBlock> {
-    let mut moved_blocks = Vec::new();
-    for m in moves {
-        if m.decl.index() == 0 || m.decl.index() as usize > old_ast.decls.len() {
+/// Checks `I-entity` on the current relation `r_fwd`: at redeclaration-group
+/// level (`Ast::first`), every `P` entity's mapped declarations must land in
+/// one `P'` entity, and every `P'` entity must receive from at most one `P`
+/// entity. Returns all surviving `P` `DeclId`s belonging to any violating group
+/// (in ascending `DeclId` order).
+fn find_entity_violations(old_ast: &Ast, new_ast: &Ast, r_fwd: &[u32]) -> Vec<DeclId> {
+    let mut p_group_to_pp: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
+    let mut pp_group_to_p: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
+
+    for (idx, &new_raw) in r_fwd.iter().enumerate().skip(1) {
+        if new_raw == 0 {
             continue;
         }
-        if let Some(ext) = old_ast.decl_extents.get(m.decl)
-            && !is_macro_made(old_ast, m.decl, ext)
-            && let Ok(fr) = old_ast.decl_extents.decl_file_range(m.decl, old_sm)
-            && let Some(orig_file) = old_files.get(&fr.file)
-        {
-            let orig_len = fr.end.saturating_sub(fr.start);
-            let target_len = m.target_end.saturating_sub(m.target_start);
-            let rigid_delta =
-                (orig_len == target_len).then(|| i64::from(m.target_start) - i64::from(fr.start));
-            moved_blocks.push(MovedBlock {
-                decl: m.decl,
-                orig_file: orig_file.clone(),
-                orig_start: fr.start,
-                orig_end: fr.end,
-                target_file: m.target_file.clone(),
-                rigid_delta,
-            });
+        let old_d = DeclId::new(idx as u32);
+        let new_d = DeclId::new(new_raw);
+        let old_first = old_ast.first(old_d);
+        let new_first = new_ast.first(new_d);
+        p_group_to_pp.entry(old_first).or_default().insert(new_first);
+        pp_group_to_p.entry(new_first).or_default().insert(old_first);
+    }
+
+    let mut bad_old_groups: BTreeSet<DeclId> = BTreeSet::new();
+    let mut bad_new_groups: BTreeSet<DeclId> = BTreeSet::new();
+    for (old_first, new_set) in &p_group_to_pp {
+        if new_set.len() > 1 {
+            bad_old_groups.insert(*old_first);
         }
     }
-    moved_blocks.sort_by_key(|b| (b.orig_end - b.orig_start, b.orig_start, b.decl));
-    moved_blocks
+    for (new_first, old_set) in &pp_group_to_p {
+        if old_set.len() > 1 {
+            bad_new_groups.insert(*new_first);
+        }
+    }
+    if bad_old_groups.is_empty() && bad_new_groups.is_empty() {
+        return Vec::new();
+    }
+
+    let mut poisoned = Vec::new();
+    for (idx, &new_raw) in r_fwd.iter().enumerate().skip(1) {
+        if new_raw == 0 {
+            continue;
+        }
+        let old_d = DeclId::new(idx as u32);
+        let new_d = DeclId::new(new_raw);
+        if bad_old_groups.contains(&old_ast.first(old_d))
+            || bad_new_groups.contains(&new_ast.first(new_d))
+        {
+            poisoned.push(old_d);
+        }
+    }
+    poisoned
 }
+
+// ---------------------------------------------------------------------------
+// Pass 2: Owner-mapped implicit / synthesized candidates (purely structural)
+// ---------------------------------------------------------------------------
 
 struct Pass2Ctx<'a> {
     old_ast: &'a Ast,
@@ -1253,7 +2502,7 @@ struct Pass2Ctx<'a> {
     new_sm: &'a SourceManager,
     new_files: &'a BTreeMap<FileId, FileIdentity>,
     edit_map: &'a BTreeMap<&'a FileIdentity, &'a [TextReplacement]>,
-    moved_blocks: &'a [MovedBlock],
+    moved_blocks: &'a MovedBlockIndex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1367,20 +2616,13 @@ fn build_pass2_index(old_ast: &Ast, new_ast: &Ast) -> Pass2Index {
     Pass2Index { old_guides, new_guides, old_lambdas, new_lambdas, old_builtins, new_builtins }
 }
 
-fn shifted_loc_in_p_prime(
-    ctx: &Pass2Ctx<'_>,
-    loc: kiln_source::Loc,
-) -> Option<(FileIdentity, u32)> {
+fn shifted_loc_in_p_prime(ctx: &Pass2Ctx<'_>, loc: Loc) -> Option<(FileIdentity, u32)> {
     if !loc.is_valid() || loc.is_macro() {
         return None;
     }
     let (fid, off) = ctx.old_sm.offset_of(loc)?;
     let orig_file = ctx.old_files.get(&fid)?;
-    if let Some(blk) = ctx
-        .moved_blocks
-        .iter()
-        .find(|b| &b.orig_file == orig_file && b.orig_start <= off && off <= b.orig_end)
-    {
+    if let Some(blk) = ctx.moved_blocks.find_containing_offset(orig_file, off) {
         let delta = blk.rigid_delta?;
         return Some((blk.target_file.clone(), shift_u32(off, delta)?));
     }
@@ -1395,7 +2637,7 @@ fn shifted_loc_in_p_prime(
     Some((orig_file.clone(), new_off))
 }
 
-fn loc_in_new_sm(ctx: &Pass2Ctx<'_>, loc: kiln_source::Loc) -> Option<(FileIdentity, u32)> {
+fn loc_in_new_sm(ctx: &Pass2Ctx<'_>, loc: Loc) -> Option<(FileIdentity, u32)> {
     if !loc.is_valid() || loc.is_macro() {
         return None;
     }
@@ -1403,24 +2645,25 @@ fn loc_in_new_sm(ctx: &Pass2Ctx<'_>, loc: kiln_source::Loc) -> Option<(FileIdent
     Some((ctx.new_files.get(&fid)?.clone(), off))
 }
 
-fn run_pass2_implicits(
+fn run_pass2_implicits_dense(
     ctx: &Pass2Ctx<'_>,
     idx: &Pass2Index,
     mut remaining: Vec<DeclId>,
-    forward: &mut BTreeMap<DeclId, DeclId>,
-    inverse: &mut BTreeMap<DeclId, DeclId>,
-    unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
-    conflicted: &mut BTreeSet<DeclId>,
+    c_fwd: &mut [u32],
+    c_inv: &mut [u32],
+    prop_unmapped: &mut [Option<UnmappedReason>],
+    conflicted: &mut [bool],
 ) {
     let mut ambiguous_deferred: BTreeSet<DeclId> = BTreeSet::new();
     for _ in 0..5 {
         let mut pass_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
         let mut next_remaining = Vec::new();
         for &d in &remaining {
-            if forward.contains_key(&d) || unmapped.contains_key(&d) {
+            let di = d.index() as usize;
+            if c_fwd[di] != 0 || prop_unmapped[di].is_some() {
                 continue;
             }
-            match match_owner_mapped_implicit(ctx, idx, d, forward, inverse) {
+            match match_owner_mapped_implicit(ctx, idx, d, c_fwd) {
                 ImplicitMatch::Unique(d_prime) => {
                     pass_proposals.entry(d_prime).or_default().push(d);
                 }
@@ -1433,27 +2676,360 @@ fn run_pass2_implicits(
             }
         }
         let progressed = !pass_proposals.is_empty();
-        commit_proposals(pass_proposals, forward, inverse, unmapped, conflicted);
+        commit_proposals_dense(pass_proposals, c_fwd, c_inv, prop_unmapped, conflicted);
         remaining = next_remaining;
         if !progressed {
             break;
         }
     }
     for d in ambiguous_deferred {
-        if !forward.contains_key(&d) {
-            unmapped.entry(d).or_insert(UnmappedReason::Ambiguous);
+        let di = d.index() as usize;
+        if c_fwd[di] == 0 && prop_unmapped[di].is_none() {
+            prop_unmapped[di] = Some(UnmappedReason::Ambiguous);
         }
     }
     for d in remaining {
-        if !forward.contains_key(&d) && !unmapped.contains_key(&d) {
-            let reason = if is_synthesized_decl(ctx.old_ast, d) {
+        let di = d.index() as usize;
+        if c_fwd[di] == 0 && prop_unmapped[di].is_none() {
+            prop_unmapped[di] = Some(if is_synthesized_decl(ctx.old_ast, d) {
                 UnmappedReason::Synthesized
             } else {
                 UnmappedReason::NoExtent
-            };
-            unmapped.insert(d, reason);
+            });
         }
     }
+}
+
+fn commit_proposals_dense(
+    proposals: BTreeMap<DeclId, Vec<DeclId>>,
+    c_fwd: &mut [u32],
+    c_inv: &mut [u32],
+    prop_unmapped: &mut [Option<UnmappedReason>],
+    conflicted: &mut [bool],
+) {
+    for (d_prime, proposers) in proposals {
+        if proposers.is_empty() {
+            continue;
+        }
+        let np = d_prime.index() as usize;
+        let existing_p = c_inv[np];
+        if existing_p != 0 || conflicted[np] || proposers.len() > 1 {
+            conflicted[np] = true;
+            if existing_p != 0 {
+                c_inv[np] = 0;
+                c_fwd[existing_p as usize] = 0;
+                prop_unmapped[existing_p as usize] = Some(UnmappedReason::Ambiguous);
+            }
+            for p_decl in proposers {
+                prop_unmapped[p_decl.index() as usize] = Some(UnmappedReason::Ambiguous);
+            }
+        } else if let [p_decl] = proposers.as_slice() {
+            c_fwd[p_decl.index() as usize] = d_prime.index();
+            c_inv[np] = p_decl.index();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImplicitClassMemberRole {
+    InjectedClassName,
+    DefaultCtor,
+    CopyCtor,
+    MoveCtor,
+    CopyAssign,
+    MoveAssign,
+    Destructor,
+}
+
+fn classify_implicit_class_member(
+    ast: &Ast,
+    owner: DeclId,
+    d: DeclId,
+) -> Option<ImplicitClassMemberRole> {
+    let n = ast.decls.get(d);
+    if !n.has(DeclFlags::IMPLICIT) {
+        return None;
+    }
+    match n.kind() {
+        DeclKind::CXXRecord if n.name() == ast.decls.get(owner).name() => {
+            Some(ImplicitClassMemberRole::InjectedClassName)
+        }
+        DeclKind::CXXDestructor => Some(ImplicitClassMemberRole::Destructor),
+        DeclKind::CXXConstructor => {
+            let proto = n.ty().and_then(|t| ast.types.proto(t))?;
+            let params = ast.types.params(proto);
+            match params {
+                [] => Some(ImplicitClassMemberRole::DefaultCtor),
+                [p0] => {
+                    let canon = ast.types.canonical(*p0).ty();
+                    match ast.types.view(canon) {
+                        TypeView::LValueRef(_) => Some(ImplicitClassMemberRole::CopyCtor),
+                        TypeView::RValueRef(_) => Some(ImplicitClassMemberRole::MoveCtor),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        DeclKind::CXXMethod if n.name() == DeclName::operator(OverloadedOperator::Equal) => {
+            let proto = n.ty().and_then(|t| ast.types.proto(t))?;
+            let params = ast.types.params(proto);
+            match params {
+                [p0] => {
+                    let canon = ast.types.canonical(*p0).ty();
+                    match ast.types.view(canon) {
+                        TypeView::LValueRef(_) => Some(ImplicitClassMemberRole::CopyAssign),
+                        TypeView::RValueRef(_) => Some(ImplicitClassMemberRole::MoveAssign),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+enum ImplicitMatch {
+    Unique(DeclId),
+    None,
+    Ambiguous,
+}
+
+#[inline]
+fn dense_get(c_fwd: &[u32], d: DeclId) -> Option<DeclId> {
+    DeclId::from_raw(c_fwd.get(d.index() as usize).copied().unwrap_or(0))
+}
+
+#[allow(clippy::too_many_lines)]
+fn match_owner_mapped_implicit(
+    ctx: &Pass2Ctx<'_>,
+    idx: &Pass2Index,
+    d: DeclId,
+    c_fwd: &[u32],
+) -> ImplicitMatch {
+    let old_ast = ctx.old_ast;
+    let new_ast = ctx.new_ast;
+    let n = old_ast.decls.get(d);
+    let kind = n.kind();
+
+    // 1. Implicit class special members & injected-class-name.
+    if let Some(owner) = n.ctx()
+        && matches!(
+            old_ast.decls.get(owner).kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        )
+        && let Some(owner_prime) = dense_get(c_fwd, owner)
+        && let Some(role) = classify_implicit_class_member(old_ast, owner, d)
+    {
+        let cands: Vec<DeclId> = new_ast
+            .members(owner_prime)
+            .filter(|&m| {
+                new_ast.decl_extents.get(m).is_none()
+                    && new_ast.decls.get(m).kind() == kind
+                    && classify_implicit_class_member(new_ast, owner_prime, m) == Some(role)
+            })
+            .collect();
+        return match cands.as_slice() {
+            [] => ImplicitMatch::None,
+            [one] => ImplicitMatch::Unique(*one),
+            _ => ImplicitMatch::Ambiguous,
+        };
+    }
+
+    // 2. Implicit UsingShadow / ConstructorUsingShadow of a mapped Using decl.
+    if matches!(kind, DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
+        && let Some(using_decl) = old_ast.shadow_using(d)
+        && let Some(using_prime) = dense_get(c_fwd, using_decl)
+        && let Some(target) = old_ast.using_target(d)
+    {
+        let mapped_target =
+            dense_get(c_fwd, target).or_else(|| dense_get(c_fwd, old_ast.first(target)));
+        if let Some(target_prime) = mapped_target {
+            let target_first = new_ast.first(target_prime);
+            let cands: Vec<DeclId> = new_ast
+                .using_shadows(using_prime)
+                .filter(|&s| {
+                    new_ast.decls.get(s).kind() == kind
+                        && new_ast.using_target(s).is_some_and(|t| new_ast.first(t) == target_first)
+                })
+                .collect();
+            return match cands.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+    }
+
+    // 3. Implicit ParmVar of a mapped function.
+    if kind == DeclKind::ParmVar
+        && let Some(owner_fn) = n.ctx()
+        && let Some(owner_fn_prime) = dense_get(c_fwd, owner_fn)
+        && let (Some(fn_old), Some(fn_new)) =
+            (old_ast.decls.function(owner_fn), new_ast.decls.function(owner_fn_prime))
+    {
+        let params_old = old_ast.lists.get(fn_old.params);
+        let params_new = new_ast.lists.get(fn_new.params);
+        if params_old.len() == params_new.len()
+            && let Some(pos) = params_old.iter().position(|&raw| DeclId::new(raw) == d)
+        {
+            let cand = DeclId::new(params_new[pos]);
+            if new_ast.decl_extents.get(cand).is_none()
+                && new_ast.decls.get(cand).kind() == DeclKind::ParmVar
+                && portable_name(old_ast, d) == portable_name(new_ast, cand)
+            {
+                return ImplicitMatch::Unique(cand);
+            }
+        }
+    }
+
+    // 4. Implicit deduction guides (CXXDeductionGuide & wrapping FunctionTemplate).
+    if kind == DeclKind::CXXDeductionGuide
+        && let Some(ft) = old_ast.described_template(d)
+        && let Some(ft_prime) = dense_get(c_fwd, ft)
+        && let Some(pat_prime) = new_ast.template_info(ft_prime).and_then(|t| t.pattern)
+        && new_ast.decls.get(pat_prime).kind() == DeclKind::CXXDeductionGuide
+    {
+        return ImplicitMatch::Unique(pat_prime);
+    }
+    if let Some((tmpl, sig_key)) = implicit_guide_target(old_ast, d)
+        && let Some(tmpl_prime_raw) = dense_get(c_fwd, tmpl)
+    {
+        let tmpl_prime = new_ast.first(tmpl_prime_raw);
+        if let (Some(old_bucket), Some(new_bucket)) =
+            (idx.old_guides.get(&(tmpl, sig_key)), idx.new_guides.get(&(tmpl_prime, sig_key)))
+            && old_bucket.len() == new_bucket.len()
+            && let Some(pos) = old_bucket.iter().position(|&x| x == d)
+        {
+            return ImplicitMatch::Unique(new_bucket[pos]);
+        }
+    }
+
+    // 5. Implicit template parameters of a mapped template.
+    if matches!(
+        kind,
+        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
+    ) && let Some(owner_ctx) = n.ctx()
+    {
+        let owner_tmpl = old_ast.described_template(owner_ctx).unwrap_or(owner_ctx);
+        if let Some(tmpl_prime) = dense_get(c_fwd, owner_tmpl)
+            && let (Some(ti_old), Some(ti_new)) =
+                (old_ast.template_info(owner_tmpl), new_ast.template_info(tmpl_prime))
+        {
+            let (pl_old, pl_new) = (ti_old.params, ti_new.params);
+            let old_tparams = old_ast.lists.get(old_ast.templates.param_list(pl_old).params);
+            let new_tparams = new_ast.lists.get(new_ast.templates.param_list(pl_new).params);
+            if old_tparams.len() == new_tparams.len()
+                && let Some(pos) = old_tparams.iter().position(|&raw| DeclId::new(raw) == d)
+            {
+                let cand = DeclId::new(new_tparams[pos]);
+                if new_ast.decl_extents.get(cand).is_none()
+                    && new_ast.decls.get(cand).kind() == kind
+                    && portable_name(old_ast, d) == portable_name(new_ast, cand)
+                {
+                    return ImplicitMatch::Unique(cand);
+                }
+            }
+        }
+    }
+
+    // 6. Lambda closure CXXRecord through its mapped enclosing owner.
+    if kind == DeclKind::CXXRecord
+        && let Some(lam_id) = old_ast.closure_lambda(d)
+        && let Some(owner) = old_ast.closure_owner(d)
+        && let Some(owner_prime) = dense_get(c_fwd, owner)
+    {
+        let owner_kind = old_ast.decls.get(owner).kind();
+        let owner_is_open_scope = matches!(
+            owner_kind,
+            DeclKind::Namespace
+                | DeclKind::TranslationUnit
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        );
+        if let (Some(old_list), Some(new_list)) =
+            (idx.old_lambdas.get(&owner), idx.new_lambdas.get(&owner_prime))
+        {
+            if !owner_is_open_scope
+                && old_list.len() == new_list.len()
+                && let Some(pos) = old_list.iter().position(|&x| x == d)
+            {
+                return ImplicitMatch::Unique(new_list[pos]);
+            }
+            if let Some(want_loc) =
+                shifted_loc_in_p_prime(ctx, old_ast.exprs.lambdas.get(lam_id).lbracket)
+            {
+                let cands: Vec<DeclId> = new_list
+                    .iter()
+                    .copied()
+                    .filter(|&c| {
+                        new_ast.closure_lambda(c).is_some_and(|nl| {
+                            loc_in_new_sm(ctx, new_ast.exprs.lambdas.get(nl).lbracket).as_ref()
+                                == Some(&want_loc)
+                        })
+                    })
+                    .collect();
+                return match cands.as_slice() {
+                    [] => ImplicitMatch::None,
+                    [one] => ImplicitMatch::Unique(*one),
+                    _ => ImplicitMatch::Ambiguous,
+                };
+            }
+        }
+    }
+
+    // 7. Lambda closure members.
+    if let Some(owner) = n.ctx()
+        && let Some(lam_old) = old_ast.closure_lambda(owner)
+        && let Some(owner_prime) = dense_get(c_fwd, owner)
+        && let Some(lam_new) = new_ast.closure_lambda(owner_prime)
+    {
+        let ld_old = old_ast.exprs.lambdas.get(lam_old);
+        let ld_new = new_ast.exprs.lambdas.get(lam_new);
+        if ld_old.call_op == Some(d)
+            && let Some(new_op) = ld_new.call_op
+        {
+            return ImplicitMatch::Unique(new_op);
+        }
+        if kind == DeclKind::FunctionTemplate
+            && let Some(old_op) = ld_old.call_op
+            && old_ast.described_template(old_op) == Some(d)
+            && let Some(new_op) = ld_new.call_op
+            && let Some(new_ft) = new_ast.described_template(new_op)
+        {
+            return ImplicitMatch::Unique(new_ft);
+        }
+        if kind == DeclKind::Field
+            && n.has(DeclFlags::IMPLICIT)
+            && ld_old.captures.len() == ld_new.captures.len()
+            && let Some(pos) = ld_old.captures.iter().position(|c| c.field == Some(d))
+            && let Some(cand) = ld_new.captures[pos].field
+        {
+            return ImplicitMatch::Unique(cand);
+        }
+        if matches!(
+            kind,
+            DeclKind::CXXConversion | DeclKind::CXXMethod | DeclKind::FunctionTemplate
+        ) {
+            let pname = portable_name(old_ast, d);
+            let cands: Vec<DeclId> = new_ast
+                .members(owner_prime)
+                .filter(|&m| {
+                    new_ast.decls.get(m).kind() == kind && portable_name(new_ast, m) == pname
+                })
+                .collect();
+            return match cands.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+    }
+
+    ImplicitMatch::None
 }
 
 // ---------------------------------------------------------------------------
@@ -1494,24 +3070,6 @@ fn portable_name(ast: &Ast, d: DeclId) -> PortableName {
             PortableName::DeductionGuide(s)
         }
     }
-}
-
-type OwnerPath = Vec<(DeclKind, PortableName)>;
-
-fn owner_path(ast: &Ast, d: DeclId) -> OwnerPath {
-    let mut path = Vec::new();
-    let mut cur = ast.decls.get(d).ctx();
-    for _ in 0..256 {
-        let Some(c) = cur else { break };
-        let k = ast.decls.get(c).kind();
-        if k == DeclKind::TranslationUnit {
-            break;
-        }
-        path.push((k, portable_name(ast, c)));
-        cur = ast.decls.get(c).ctx();
-    }
-    path.reverse();
-    path
 }
 
 fn build_file_id_map(sm: &SourceManager) -> BTreeMap<FileId, FileIdentity> {
@@ -1627,96 +3185,6 @@ fn shifted_subranges_for_explicit_move(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct PrimaryKey {
-    file: FileIdentity,
-    start: u32,
-    end: u32,
-    kind: u8,
-    name: PortableName,
-}
-
-#[derive(Clone, Debug)]
-struct NewEntry {
-    decl: DeclId,
-    own: Option<ByteRange>,
-    name_range: Option<ByteRange>,
-    owner: OwnerPath,
-    inclusion_ord: Option<u32>,
-}
-
-struct NewIndex {
-    by_key: BTreeMap<PrimaryKey, Vec<NewEntry>>,
-}
-
-#[derive(Clone, Copy)]
-enum MatchOutcome {
-    Unique(DeclId),
-    None,
-    Ambiguous,
-}
-
-impl NewIndex {
-    fn resolve(
-        &self,
-        key: &PrimaryKey,
-        want: SubRanges,
-        want_owner: Option<&OwnerPath>,
-        want_inclusion: Option<u32>,
-    ) -> MatchOutcome {
-        self.resolve_with_filter(key, want, want_owner, want_inclusion, |_| true)
-    }
-
-    fn resolve_with_filter(
-        &self,
-        key: &PrimaryKey,
-        want: SubRanges,
-        want_owner: Option<&OwnerPath>,
-        want_inclusion: Option<u32>,
-        mut allow: impl FnMut(DeclId) -> bool,
-    ) -> MatchOutcome {
-        let Some(entries) = self.by_key.get(key) else {
-            return MatchOutcome::None;
-        };
-        let mut cands: Vec<&NewEntry> = entries
-            .iter()
-            .filter(|e| want_owner.is_none_or(|o| &e.owner == o) && allow(e.decl))
-            .collect();
-        if cands.len() > 1
-            && let Some(inc) = want_inclusion
-        {
-            let narrowed: Vec<&NewEntry> =
-                cands.iter().copied().filter(|e| e.inclusion_ord == Some(inc)).collect();
-            if !narrowed.is_empty() {
-                cands = narrowed;
-            }
-        }
-        if cands.len() > 1
-            && let Some(own) = want.own
-        {
-            let narrowed: Vec<&NewEntry> =
-                cands.iter().copied().filter(|e| e.own == Some(own)).collect();
-            if !narrowed.is_empty() {
-                cands = narrowed;
-            }
-        }
-        if cands.len() > 1
-            && let Some(nr) = want.name
-        {
-            let narrowed: Vec<&NewEntry> =
-                cands.iter().copied().filter(|e| e.name_range == Some(nr)).collect();
-            if !narrowed.is_empty() {
-                cands = narrowed;
-            }
-        }
-        match cands.as_slice() {
-            [] => MatchOutcome::None,
-            [one] => MatchOutcome::Unique(one.decl),
-            _ => MatchOutcome::Ambiguous,
-        }
-    }
-}
-
 fn inclusion_range_base(sm: &SourceManager, ext: &DeclExtent, start: u32) -> u32 {
     sm.expansion_loc(ext.full.lo).to_raw().saturating_sub(start)
 }
@@ -1764,57 +3232,6 @@ fn inclusion_ord_of(
 ) -> Option<u32> {
     let base = inclusion_range_base(sm, ext, start);
     ranks.get(&(file.clone(), base)).copied()
-}
-
-fn build_new_index(
-    new_ast: &Ast,
-    new_sm: &SourceManager,
-    new_files: &BTreeMap<FileId, FileIdentity>,
-    new_inc_ranks: &BTreeMap<(FileIdentity, u32), u32>,
-) -> NewIndex {
-    let mut by_key: BTreeMap<PrimaryKey, Vec<NewEntry>> = BTreeMap::new();
-    for d in new_ast.decls.ids() {
-        if d == new_ast.tu {
-            continue;
-        }
-        let Some(ext) = new_ast.decl_extents.get(d) else {
-            continue;
-        };
-        if is_macro_made(new_ast, d, ext) {
-            continue;
-        }
-        let Ok(fr) = new_ast.decl_extents.decl_file_range(d, new_sm) else {
-            continue;
-        };
-        let Some(file) = new_files.get(&fr.file) else {
-            continue;
-        };
-        let key = PrimaryKey {
-            file: file.clone(),
-            start: fr.start,
-            end: fr.end,
-            kind: new_ast.decls.get(d).kind() as u8,
-            name: portable_name(new_ast, d),
-        };
-        let entry = NewEntry {
-            decl: d,
-            own: own_file_range(ext, new_sm),
-            name_range: name_file_range(ext, new_sm),
-            owner: owner_path(new_ast, d),
-            inclusion_ord: inclusion_ord_of(new_sm, ext, fr.start, file, new_inc_ranks),
-        };
-        by_key.entry(key).or_default().push(entry);
-    }
-    NewIndex { by_key }
-}
-
-struct MovedBlock {
-    decl: DeclId,
-    orig_file: FileIdentity,
-    orig_start: u32,
-    orig_end: u32,
-    target_file: FileIdentity,
-    rigid_delta: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1900,365 +3317,9 @@ fn shift_decl_extent(
     shift_range(s, e, reps)
 }
 
-fn commit_proposals(
-    proposals: BTreeMap<DeclId, Vec<DeclId>>,
-    forward: &mut BTreeMap<DeclId, DeclId>,
-    inverse: &mut BTreeMap<DeclId, DeclId>,
-    unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
-    conflicted: &mut BTreeSet<DeclId>,
-) {
-    for (d_prime, proposers) in proposals {
-        if proposers.is_empty() {
-            continue;
-        }
-        let already_mapped = inverse.remove(&d_prime);
-        let already_conflicted = conflicted.contains(&d_prime);
-        if already_mapped.is_some() || already_conflicted || proposers.len() > 1 {
-            conflicted.insert(d_prime);
-            if let Some(existing_p) = already_mapped {
-                forward.remove(&existing_p);
-                unmapped.insert(existing_p, UnmappedReason::Ambiguous);
-            }
-            for p_decl in proposers {
-                unmapped.insert(p_decl, UnmappedReason::Ambiguous);
-            }
-        } else if let [p_decl] = proposers.as_slice() {
-            forward.insert(*p_decl, d_prime);
-            inverse.insert(d_prime, *p_decl);
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ImplicitClassMemberRole {
-    InjectedClassName,
-    DefaultCtor,
-    CopyCtor,
-    MoveCtor,
-    CopyAssign,
-    MoveAssign,
-    Destructor,
-}
-
-fn classify_implicit_class_member(
-    ast: &Ast,
-    owner: DeclId,
-    d: DeclId,
-) -> Option<ImplicitClassMemberRole> {
-    let n = ast.decls.get(d);
-    if !n.has(DeclFlags::IMPLICIT) {
-        return None;
-    }
-    match n.kind() {
-        DeclKind::CXXRecord if n.name() == ast.decls.get(owner).name() => {
-            Some(ImplicitClassMemberRole::InjectedClassName)
-        }
-        DeclKind::CXXDestructor => Some(ImplicitClassMemberRole::Destructor),
-        DeclKind::CXXConstructor => {
-            let proto = n.ty().and_then(|t| ast.types.proto(t))?;
-            let params = ast.types.params(proto);
-            match params {
-                [] => Some(ImplicitClassMemberRole::DefaultCtor),
-                [p0] => {
-                    let canon = ast.types.canonical(*p0).ty();
-                    match ast.types.view(canon) {
-                        TypeView::LValueRef(_) => Some(ImplicitClassMemberRole::CopyCtor),
-                        TypeView::RValueRef(_) => Some(ImplicitClassMemberRole::MoveCtor),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            }
-        }
-        DeclKind::CXXMethod if n.name() == DeclName::operator(OverloadedOperator::Equal) => {
-            let proto = n.ty().and_then(|t| ast.types.proto(t))?;
-            let params = ast.types.params(proto);
-            match params {
-                [p0] => {
-                    let canon = ast.types.canonical(*p0).ty();
-                    match ast.types.view(canon) {
-                        TypeView::LValueRef(_) => Some(ImplicitClassMemberRole::CopyAssign),
-                        TypeView::RValueRef(_) => Some(ImplicitClassMemberRole::MoveAssign),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-enum ImplicitMatch {
-    Unique(DeclId),
-    None,
-    Ambiguous,
-}
-
-#[allow(clippy::too_many_lines)]
-fn match_owner_mapped_implicit(
-    ctx: &Pass2Ctx<'_>,
-    idx: &Pass2Index,
-    d: DeclId,
-    forward: &BTreeMap<DeclId, DeclId>,
-    inverse: &BTreeMap<DeclId, DeclId>,
-) -> ImplicitMatch {
-    let old_ast = ctx.old_ast;
-    let new_ast = ctx.new_ast;
-    let n = old_ast.decls.get(d);
-    let kind = n.kind();
-
-    // 1. Implicit class special members & injected-class-name.
-    if let Some(owner) = n.ctx()
-        && matches!(
-            old_ast.decls.get(owner).kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-        )
-        && let Some(&owner_prime) = forward.get(&owner)
-        && let Some(role) = classify_implicit_class_member(old_ast, owner, d)
-    {
-        let cands: Vec<DeclId> = new_ast
-            .members(owner_prime)
-            .filter(|&m| {
-                !inverse.contains_key(&m)
-                    && new_ast.decl_extents.get(m).is_none()
-                    && new_ast.decls.get(m).kind() == kind
-                    && classify_implicit_class_member(new_ast, owner_prime, m) == Some(role)
-            })
-            .collect();
-        return match cands.as_slice() {
-            [] => ImplicitMatch::None,
-            [one] => ImplicitMatch::Unique(*one),
-            _ => ImplicitMatch::Ambiguous,
-        };
-    }
-
-    // 2. Implicit UsingShadow / ConstructorUsingShadow of a mapped Using decl.
-    if matches!(kind, DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
-        && let Some(using_decl) = old_ast.shadow_using(d)
-        && let Some(&using_prime) = forward.get(&using_decl)
-        && let Some(target) = old_ast.using_target(d)
-    {
-        let mapped_target =
-            forward.get(&target).or_else(|| forward.get(&old_ast.first(target))).copied();
-        if let Some(target_prime) = mapped_target {
-            let target_first = new_ast.first(target_prime);
-            let cands: Vec<DeclId> = new_ast
-                .using_shadows(using_prime)
-                .filter(|&s| {
-                    !inverse.contains_key(&s)
-                        && new_ast.decls.get(s).kind() == kind
-                        && new_ast.using_target(s).is_some_and(|t| new_ast.first(t) == target_first)
-                })
-                .collect();
-            return match cands.as_slice() {
-                [] => ImplicitMatch::None,
-                [one] => ImplicitMatch::Unique(*one),
-                _ => ImplicitMatch::Ambiguous,
-            };
-        }
-    }
-
-    // 3. Implicit ParmVar of a mapped function (e.g. implicit copy/move ctor,
-    //    lambda call_op, deduction guide, or builtin param).
-    if kind == DeclKind::ParmVar
-        && let Some(owner_fn) = n.ctx()
-        && let Some(&owner_fn_prime) = forward.get(&owner_fn)
-        && let (Some(fn_old), Some(fn_new)) =
-            (old_ast.decls.function(owner_fn), new_ast.decls.function(owner_fn_prime))
-    {
-        let params_old = old_ast.lists.get(fn_old.params);
-        let params_new = new_ast.lists.get(fn_new.params);
-        if params_old.len() == params_new.len()
-            && let Some(pos) = params_old.iter().position(|&raw| DeclId::new(raw) == d)
-        {
-            let cand = DeclId::new(params_new[pos]);
-            if !inverse.contains_key(&cand)
-                && new_ast.decl_extents.get(cand).is_none()
-                && new_ast.decls.get(cand).kind() == DeclKind::ParmVar
-                && portable_name(old_ast, d) == portable_name(new_ast, cand)
-            {
-                return ImplicitMatch::Unique(cand);
-            }
-        }
-    }
-
-    // 4. Implicit deduction guides (CXXDeductionGuide & wrapping
-    //    FunctionTemplate) through their mapped ClassTemplate owner.
-    if kind == DeclKind::CXXDeductionGuide
-        && let Some(ft) = old_ast.described_template(d)
-        && let Some(&ft_prime) = forward.get(&ft)
-        && let Some(pat_prime) = new_ast.template_info(ft_prime).and_then(|t| t.pattern)
-        && !inverse.contains_key(&pat_prime)
-        && new_ast.decls.get(pat_prime).kind() == DeclKind::CXXDeductionGuide
-    {
-        return ImplicitMatch::Unique(pat_prime);
-    }
-    if let Some((tmpl, sig_key)) = implicit_guide_target(old_ast, d)
-        && let Some(&tmpl_prime_raw) = forward.get(&tmpl)
-    {
-        let tmpl_prime = new_ast.first(tmpl_prime_raw);
-        if let (Some(old_bucket), Some(new_bucket)) =
-            (idx.old_guides.get(&(tmpl, sig_key)), idx.new_guides.get(&(tmpl_prime, sig_key)))
-            && old_bucket.len() == new_bucket.len()
-            && let Some(pos) = old_bucket.iter().position(|&x| x == d)
-        {
-            let cand = new_bucket[pos];
-            if !inverse.contains_key(&cand) {
-                return ImplicitMatch::Unique(cand);
-            }
-        }
-    }
-
-    // 5. Implicit template parameters of a mapped template (e.g. implicit
-    //    deduction guide FunctionTemplate or generic lambda call_op template).
-    if matches!(
-        kind,
-        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
-    ) && let Some(owner_ctx) = n.ctx()
-    {
-        let owner_tmpl = old_ast.described_template(owner_ctx).unwrap_or(owner_ctx);
-        if let Some(&tmpl_prime) = forward.get(&owner_tmpl)
-            && let (Some(ti_old), Some(ti_new)) =
-                (old_ast.template_info(owner_tmpl), new_ast.template_info(tmpl_prime))
-        {
-            let (pl_old, pl_new) = (ti_old.params, ti_new.params);
-            let old_tparams = old_ast.lists.get(old_ast.templates.param_list(pl_old).params);
-            let new_tparams = new_ast.lists.get(new_ast.templates.param_list(pl_new).params);
-            if old_tparams.len() == new_tparams.len()
-                && let Some(pos) = old_tparams.iter().position(|&raw| DeclId::new(raw) == d)
-            {
-                let cand = DeclId::new(new_tparams[pos]);
-                if !inverse.contains_key(&cand)
-                    && new_ast.decl_extents.get(cand).is_none()
-                    && new_ast.decls.get(cand).kind() == kind
-                    && portable_name(old_ast, d) == portable_name(new_ast, cand)
-                {
-                    return ImplicitMatch::Unique(cand);
-                }
-            }
-        }
-    }
-
-    // 6. Lambda closure CXXRecord through its mapped enclosing owner.
-    if kind == DeclKind::CXXRecord
-        && let Some(lam_id) = old_ast.closure_lambda(d)
-        && let Some(owner) = old_ast.closure_owner(d)
-        && let Some(&owner_prime) = forward.get(&owner)
-    {
-        let owner_kind = old_ast.decls.get(owner).kind();
-        let owner_is_open_scope = matches!(
-            owner_kind,
-            DeclKind::Namespace
-                | DeclKind::TranslationUnit
-                | DeclKind::LinkageSpec
-                | DeclKind::Export
-        );
-        if let (Some(old_list), Some(new_list)) =
-            (idx.old_lambdas.get(&owner), idx.new_lambdas.get(&owner_prime))
-        {
-            if !owner_is_open_scope
-                && old_list.len() == new_list.len()
-                && let Some(pos) = old_list.iter().position(|&x| x == d)
-            {
-                let cand = new_list[pos];
-                if !inverse.contains_key(&cand) {
-                    return ImplicitMatch::Unique(cand);
-                }
-            }
-            if let Some(want_loc) =
-                shifted_loc_in_p_prime(ctx, old_ast.exprs.lambdas.get(lam_id).lbracket)
-            {
-                let cands: Vec<DeclId> = new_list
-                    .iter()
-                    .copied()
-                    .filter(|&c| {
-                        !inverse.contains_key(&c)
-                            && new_ast.closure_lambda(c).is_some_and(|nl| {
-                                loc_in_new_sm(ctx, new_ast.exprs.lambdas.get(nl).lbracket).as_ref()
-                                    == Some(&want_loc)
-                            })
-                    })
-                    .collect();
-                return match cands.as_slice() {
-                    [] => ImplicitMatch::None,
-                    [one] => ImplicitMatch::Unique(*one),
-                    _ => ImplicitMatch::Ambiguous,
-                };
-            }
-        }
-    }
-
-    // 7. Lambda closure members: operator() (and its wrapping FunctionTemplate),
-    //    conversion operators, static invokers, and implicit capture fields.
-    if let Some(owner) = n.ctx()
-        && let Some(lam_old) = old_ast.closure_lambda(owner)
-        && let Some(&owner_prime) = forward.get(&owner)
-        && let Some(lam_new) = new_ast.closure_lambda(owner_prime)
-    {
-        let ld_old = old_ast.exprs.lambdas.get(lam_old);
-        let ld_new = new_ast.exprs.lambdas.get(lam_new);
-        if ld_old.call_op == Some(d)
-            && let Some(new_op) = ld_new.call_op
-            && !inverse.contains_key(&new_op)
-        {
-            return ImplicitMatch::Unique(new_op);
-        }
-        if kind == DeclKind::FunctionTemplate
-            && let Some(old_op) = ld_old.call_op
-            && old_ast.described_template(old_op) == Some(d)
-            && let Some(new_op) = ld_new.call_op
-            && let Some(new_ft) = new_ast.described_template(new_op)
-            && !inverse.contains_key(&new_ft)
-        {
-            return ImplicitMatch::Unique(new_ft);
-        }
-        if kind == DeclKind::Field
-            && n.has(DeclFlags::IMPLICIT)
-            && ld_old.captures.len() == ld_new.captures.len()
-            && let Some(pos) = ld_old.captures.iter().position(|c| c.field == Some(d))
-            && let Some(cand) = ld_new.captures[pos].field
-            && !inverse.contains_key(&cand)
-        {
-            return ImplicitMatch::Unique(cand);
-        }
-        if matches!(
-            kind,
-            DeclKind::CXXConversion | DeclKind::CXXMethod | DeclKind::FunctionTemplate
-        ) {
-            let pname = portable_name(old_ast, d);
-            let cands: Vec<DeclId> = new_ast
-                .members(owner_prime)
-                .filter(|&m| {
-                    !inverse.contains_key(&m)
-                        && new_ast.decls.get(m).kind() == kind
-                        && portable_name(new_ast, m) == pname
-                })
-                .collect();
-            return match cands.as_slice() {
-                [] => ImplicitMatch::None,
-                [one] => ImplicitMatch::Unique(*one),
-                _ => ImplicitMatch::Ambiguous,
-            };
-        }
-    }
-
-    // 8. Unique TU-scope implicit builtins (__builtin_*, BuiltinTemplate, and
-    //    predefined compiler declarations with invalid source location).
-    if let Some(bk) = is_tu_builtin_decl(old_ast, d)
-        && let (Some(old_b), Some(new_b)) = (idx.old_builtins.get(&bk), idx.new_builtins.get(&bk))
-        && old_b.len() == 1
-        && new_b.len() == 1
-    {
-        let cand = new_b[0];
-        if !inverse.contains_key(&cand) {
-            return ImplicitMatch::Unique(cand);
-        }
-    }
-
-    ImplicitMatch::None
+#[allow(dead_code)]
+fn _cmp_u32_pair(a: (u32, u32), b: (u32, u32)) -> Ordering {
+    a.cmp(&b)
 }
 
 #[cfg(test)]
@@ -2350,11 +3411,21 @@ mod tests {
     }
 
     #[test]
-    fn commit_proposals_evicts_cross_pass_collisions() {
-        let mut forward = BTreeMap::new();
-        let mut inverse = BTreeMap::new();
-        let mut unmapped = BTreeMap::new();
-        let mut conflicted = BTreeSet::new();
+    fn contains_cpp_token_ignores_comments_and_whitespace() {
+        assert!(!contains_cpp_token(""));
+        assert!(!contains_cpp_token("   \n\t  "));
+        assert!(!contains_cpp_token("// line comment\n  /* block comment */ \n"));
+        assert!(contains_cpp_token("  int x;"));
+        assert!(contains_cpp_token("// c\nnamespace N {}"));
+        assert!(contains_cpp_token("/* unterminated"));
+    }
+
+    #[test]
+    fn commit_proposals_dense_evicts_cross_pass_collisions() {
+        let mut c_fwd = vec![0u32; 50];
+        let mut c_inv = vec![0u32; 250];
+        let mut prop_unmapped = vec![None; 50];
+        let mut conflicted = vec![false; 250];
 
         let p1 = DeclId::new(10);
         let p2 = DeclId::new(20);
@@ -2367,29 +3438,27 @@ mod tests {
         let mut pass1 = BTreeMap::new();
         pass1.insert(target, vec![p1]);
         pass1.insert(target_ok, vec![p_ok]);
-        commit_proposals(pass1, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
-        assert_eq!(forward.get(&p1), Some(&target));
-        assert_eq!(inverse.get(&target), Some(&p1));
+        commit_proposals_dense(pass1, &mut c_fwd, &mut c_inv, &mut prop_unmapped, &mut conflicted);
+        assert_eq!(c_fwd[10], 100);
+        assert_eq!(c_inv[100], 10);
 
-        // Pass 2 proposes p2 -> target: BOTH p1 (from pass 1) and p2 must be
-        // unmapped as Ambiguous, leaving target unmapped in inverse!
+        // Pass 2 proposes p2 -> target: BOTH p1 and p2 must be evicted as Ambiguous!
         let mut pass2 = BTreeMap::new();
         pass2.insert(target, vec![p2]);
-        commit_proposals(pass2, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
-        assert!(!forward.contains_key(&p1));
-        assert!(!forward.contains_key(&p2));
-        assert!(!inverse.contains_key(&target));
-        assert_eq!(unmapped.get(&p1), Some(&UnmappedReason::Ambiguous));
-        assert_eq!(unmapped.get(&p2), Some(&UnmappedReason::Ambiguous));
-        assert_eq!(forward.get(&p_ok), Some(&target_ok));
+        commit_proposals_dense(pass2, &mut c_fwd, &mut c_inv, &mut prop_unmapped, &mut conflicted);
+        assert_eq!(c_fwd[10], 0);
+        assert_eq!(c_fwd[20], 0);
+        assert_eq!(c_inv[100], 0);
+        assert_eq!(prop_unmapped[10], Some(UnmappedReason::Ambiguous));
+        assert_eq!(prop_unmapped[20], Some(UnmappedReason::Ambiguous));
 
-        // A later Pass 3 proposing p3 -> target also sees target as conflicted
-        // and cannot silently steal it!
+        // Pass 3 proposes p3 -> target: target stays permanently conflicted!
         let mut pass3 = BTreeMap::new();
         pass3.insert(target, vec![p3]);
-        commit_proposals(pass3, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
-        assert!(!forward.contains_key(&p3));
-        assert!(!inverse.contains_key(&target));
-        assert_eq!(unmapped.get(&p3), Some(&UnmappedReason::Ambiguous));
+        commit_proposals_dense(pass3, &mut c_fwd, &mut c_inv, &mut prop_unmapped, &mut conflicted);
+        assert_eq!(c_fwd[30], 0);
+        assert_eq!(c_inv[100], 0);
+        assert_eq!(prop_unmapped[30], Some(UnmappedReason::Ambiguous));
+        assert_eq!(c_fwd[40], 200);
     }
 }

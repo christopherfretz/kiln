@@ -1976,15 +1976,16 @@ supports tooling clients that fall back from an incremental view query by
 applying the edit for real and running Kiln's unified namespace-qualified
 lookup on the edited program `P'`:
 
-- **Overlay application and strict edit/move validation:** `ExactPathEdit`
-  carries per-file byte-range replacements (`FileEdit` / `TextReplacement`)
-  and explicitly moved declarations (`MovedDecl`: `P` `DeclId` plus
-  destination file and pasted §19 byte range in `P'`). Every replacement is
-  validated for bounds and non-overlap (duplicate file edits, out-of-bounds
-  ranges, overlapping ranges, and duplicate empty insertions at one offset
-  return structured `ExactPathError` variants without panicking), applied to
-  each file's decoded bytes (preferring `P`'s loaded `SourceManager` text,
-  then any base `options.overlay`, then disk), and mounted into a fresh
+- **Overlay application, strict edit/move validation, and optional paste floor:**
+  `ExactPathEdit` carries per-file byte-range replacements
+  (`FileEdit` / `TextReplacement`), explicitly moved declarations (`MovedDecl`:
+  `P` `DeclId` plus destination file and pasted §19 byte range in `P'`), and an
+  optional `paste_floor: Option<DeclId>` (WP-4032 condition (d)). Every
+  replacement is validated for bounds and non-overlap (duplicate file edits,
+  out-of-bounds ranges, overlapping ranges, and duplicate empty insertions at
+  one offset return structured `ExactPathError` variants without panicking),
+  applied to each file's decoded bytes (preferring `P`'s loaded `SourceManager`
+  text, then any base `options.overlay`, then disk), and mounted into a fresh
   `kiln_source::Overlay` passed to `run_front_end`. Every `MovedDecl` is
   strictly validated (`ExactPathError::InvalidMove` on failure, never silently
   `NoCounterpart`): the declaration id must be in range and unique, its
@@ -1992,15 +1993,21 @@ lookup on the edited program `P'`:
   target file must exist and be loaded in `P'`, and `[target_start,
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
-  valid UTF-8, non-whitespace, non-mid-identifier boundaries. Inside
-  `DeclMap::build`, moved declarations and moved-block interiors undergo
-  strictly deny-by-default structural semantic compatibility checks (covering
-  canonical types, qualifiers, constraints, template heads, specializations,
-  using targets/qualifiers, and entity identity via `forward`, with no
-  verbatim-bytes bypass) plus fixed-point owner coherence so swapped or
-  rebound declarations and their interior patterns/parameters/members yield
-  `UnmappedReason::NoCounterpart` / `UnmappedReason::OwnerUnmapped` instead of
-  cross-mapping.
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries. When
+  `paste_floor: Some(floor)` is supplied, `run_exact_path` enforces WP-4032
+  condition (d) both pre-parse (via `validate_paste_floor_in_p`) and post-parse
+  on the real `P'` (via `validate_paste_floor_in_p_prime`), refusing invalid
+  floors or any non-comment pasted token, moved declaration target, or new
+  namespace opening preceding `floor`'s first token in TU translation order
+  with `ExactPathError::FloorViolation(FloorViolation)`. Inside
+  `DeclMap::build`, purely structural proposers feed a single monotone
+  fixed-point certifier enforcing full Invariant I (`I-anchor`, `I-owner`,
+  `I-sig`, stratified `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved,
+  interior, and implicit declaration—so rebound, swapped, or split/merged
+  declarations yield `UnmappedReason::SignatureChanged`, declarations whose
+  signatures depend on an uncorresponded entity yield
+  `UnmappedReason::ReferentUnmapped`, and declarations whose owner failed to
+  map yield `UnmappedReason::OwnerUnmapped`.
 - **Mandatory configuration equivalence, input-drift detection, and PCH refusal:**
   `P'` runs through `run_front_end` with the exact `argv0`, expanded
   `command_line`, `options.environment`, `options.working_directory`, and

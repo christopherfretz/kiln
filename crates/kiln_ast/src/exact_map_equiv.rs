@@ -1,56 +1,176 @@
-//! Strictly deny-by-default structural semantic compatibility comparator for
-//! moved declarations in [`crate::exact_map::DeclMap`] (spec/ast.md §4.3.3,
-//! WP-3994).
+//! Strictly deny-by-default structural signature certifier for
+//! [`crate::exact_map::DeclMap`] (spec/ast.md §4.3.3, WP-3994 Stage 1).
 //!
-//! Compares a candidate declaration pair `(old_d in P, new_d in P')` directly
-//! on canonical AST structure (types, qualifiers, template parameter lists,
-//! constraints, specialization arguments, using targets/qualifiers, constant
-//! values, and constraint expressions) using the already-committed `forward`
-//! map (`P -> P'`) for referenced declaration identity — never relying on
-//! printed text equality or verbatim source bytes, and denying every kind or
-//! construct without an explicit proof of semantic equivalence.
+//! Compares every candidate declaration pair `(old_d in P, new_d in P')`
+//! directly on canonical AST structure (Tier-1 identity: declared types,
+//! qualifiers, storage/linkage/specifier bits, `abi_tag`, template parameter
+//! lists, constraints, specialization arguments, using target sets and
+//! qualifiers, constant values, and dependent signature expressions) against
+//! the current dense correspondence `R` (`r_fwd: &[u32]`), with per-sweep
+//! dense type memoization.
+//!
+//! Every [`DeclKind`], [`TypeView`], [`ExprKind`], [`ArgView`], and [`Nns`]
+//! match is strictly deny-by-default: nothing without an explicit proof of
+//! equivalence returns [`SigCheck::Equal`].
 #![warn(missing_docs)]
 
-use std::collections::BTreeMap;
-
 use crate::Ast;
+use crate::attr::AttrKind;
 use crate::consts::{ConstValue, PtrBase, Scalar};
-use crate::decl::{DeclKind, EnumData, FnStorage, FriendTarget};
+use crate::decl::{
+    DeclFlags, DeclKind, EnumData, FieldData, FnStorage, FriendTarget, NamespaceData, ParamData,
+    VarStorage,
+};
 use crate::expr::{ExprFlags, ExprKind as EK, TypeidOperand};
 use crate::ids::{
-    ArgListId, ConstValueId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType, RawId,
+    ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType, RawId,
     TemplateNameId, TemplateParamListId,
 };
 use crate::names::DeclNameView;
-use crate::templates::Requirement;
+use crate::templates::{Requirement, SpecKind};
 use crate::types::{ArgView, ExprOperand, Nns, TemplateName, TypeOfOperand, TypeView};
+use kiln_source::symbol::Symbol;
 
-const MAX_DEPTH: u32 = 48;
+/// Maximum structural recursion depth before denying as
+/// [`SigCheck::ReferentUnmapped`].
+pub(crate) const MAX_DEPTH: u32 = 48;
 
-/// Returns `true` iff moved declaration `old_d` in `old_ast` (`P`) is
-/// semantically compatible with candidate `new_d` in `new_ast` (`P'`) under
-/// the already-committed entity mapping `forward` (`P -> P'`).
-///
-/// Strictly deny-by-default: every [`DeclKind`] is handled exhaustively,
-/// referenced declarations (including unnamed/anonymous structs/enums,
-/// concepts, namespaces, and tags) must resolve to the same entity via
-/// `forward` (or canonical template/specialization structure), and unknown or
-/// unresolvable constructs return `false`.
-pub(crate) fn moved_decl_compatible(
+/// Maximum depth at which canonical type pairs are read/written in the
+/// per-sweep dense type memo (safe margin below [`MAX_DEPTH`]).
+const MEMO_MAX_DEPTH: u32 = 8;
+
+/// Three-valued outcome of certifying `I-sig` for a candidate pair `(old_d, new_d)`
+/// against the current correspondence `R`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SigCheck {
+    /// Signatures are structurally identical under `R`.
+    Equal,
+    /// Concrete semantic/structural difference between `P` and `P'` (or a
+    /// referenced entity `e` in `P` IS in `R` with an image `!= e'`).
+    SignatureChanged,
+    /// Could not certify equivalence because a referenced entity in `P` has no
+    /// correspondence in `R`, or the recursion depth cap / an uncertifiable
+    /// construct was reached.
+    ReferentUnmapped,
+}
+
+impl SigCheck {
+    #[inline]
+    pub(crate) const fn from_bool(ok: bool) -> Self {
+        if ok { Self::Equal } else { Self::SignatureChanged }
+    }
+
+    /// Combines two independent checks: [`Self::SignatureChanged`] wins over
+    /// [`Self::ReferentUnmapped`], which wins over [`Self::Equal`].
+    #[inline]
+    pub(crate) const fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::SignatureChanged, _) | (_, Self::SignatureChanged) => Self::SignatureChanged,
+            (Self::ReferentUnmapped, _) | (_, Self::ReferentUnmapped) => Self::ReferentUnmapped,
+            (Self::Equal, Self::Equal) => Self::Equal,
+        }
+    }
+
+    #[inline]
+    fn to_u8(self) -> u8 {
+        match self {
+            Self::Equal => 1,
+            Self::SignatureChanged => 2,
+            Self::ReferentUnmapped => 3,
+        }
+    }
+
+    #[inline]
+    fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Equal),
+            2 => Some(Self::SignatureChanged),
+            3 => Some(Self::ReferentUnmapped),
+            _ => None,
+        }
+    }
+}
+
+/// One slot in the per-sweep dense canonical-type memo table, indexed by `P`
+/// canonical `TypeId` raw index.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TypeMemoSlot {
+    /// Sweep generation stamp (`0` = empty).
+    epoch: u32,
+    /// Canonical `P'` `TypeId` raw value compared against this `P` `TypeId`.
+    new_ty: u32,
+    /// Cached [`SigCheck`] encoded via [`SigCheck::to_u8`].
+    verdict: u8,
+}
+
+impl TypeMemoSlot {
+    pub(crate) const EMPTY: Self = Self { epoch: 0, new_ty: 0, verdict: 0 };
+}
+
+/// Certifies `I-sig` for candidate pair `(old_d, new_d)` under the current
+/// dense correspondence `r_fwd` (`old_d.index() -> new_d.index()`, `0` = absent)
+/// using per-sweep `type_memo` stamped with `memo_gen`.
+pub(crate) fn certify_decl_pair(
     old_ast: &Ast,
     new_ast: &Ast,
-    forward: &BTreeMap<DeclId, DeclId>,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
     old_d: DeclId,
     new_d: DeclId,
-) -> bool {
-    let mut eq = SemEquiv { old_ast, new_ast, forward, active_fn: None, active_pairs: Vec::new() };
+) -> SigCheck {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+    };
     eq.decl_compatible(old_d, new_d, 0)
+}
+
+/// Returns the sorted `abi_tag` strings attached directly to declaration `d`
+/// (O(1) fast path when the TU contains no `abi_tag` attributes).
+pub(crate) fn decl_abi_tags<'a>(ast: &'a Ast, d: DeclId) -> Vec<&'a str> {
+    if !ast.attrs.has_kind(AttrKind::ABI_TAG) {
+        return Vec::new();
+    }
+    let mut tags: Vec<&'a str> = ast
+        .lists
+        .iter::<AttrId>(ast.attrs.of_decl(d))
+        .filter_map(|aid| {
+            let n = ast.attrs.get(aid);
+            if n.kind != AttrKind::ABI_TAG || n.a == 0 {
+                return None;
+            }
+            Some(ast.symbols().as_str(Symbol::from_index(n.a)))
+        })
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    tags
+}
+
+/// True if `d` is a compiler-predeclared implicit ABI record with no source
+/// location (such as aarch64 `std::__va_list` underlying `__builtin_va_list`),
+/// fixed by the verified target configuration.
+fn is_predeclared_abi_record(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.kind() != DeclKind::CXXRecord || !n.has(DeclFlags::IMPLICIT) || n.loc().is_valid() {
+        return false;
+    }
+    n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s).starts_with("__"))
 }
 
 struct SemEquiv<'a> {
     old_ast: &'a Ast,
     new_ast: &'a Ast,
-    forward: &'a BTreeMap<DeclId, DeclId>,
+    r_fwd: &'a [u32],
+    type_memo: &'a mut [TypeMemoSlot],
+    memo_gen: u32,
     /// The function pair currently being compared, so references to its own
     /// `ParmVar`s inside trailing `requires`-clauses or `decltype(param)`
     /// match by parameter index.
@@ -58,21 +178,50 @@ struct SemEquiv<'a> {
     /// Scoped local parameter pairs currently in scope (e.g. `requires (T x)`
     /// parameters inside a `RequiresExpr`).
     active_pairs: Vec<(DeclId, DeclId)>,
+    /// Set if any recursive check hit [`MAX_DEPTH`] during the current call.
+    hit_depth_cap: bool,
+}
+
+macro_rules! seq_check {
+    ($acc:expr, $next:expr) => {{
+        let next = $next;
+        $acc = $acc.combine(next);
+        if $acc == SigCheck::SignatureChanged {
+            return SigCheck::SignatureChanged;
+        }
+    }};
 }
 
 impl SemEquiv<'_> {
+    fn same_abi_tags(&self, old_d: DeclId, new_d: DeclId) -> SigCheck {
+        if !self.old_ast.attrs.has_kind(AttrKind::ABI_TAG)
+            && !self.new_ast.attrs.has_kind(AttrKind::ABI_TAG)
+        {
+            return SigCheck::Equal;
+        }
+        SigCheck::from_bool(
+            decl_abi_tags(self.old_ast, old_d) == decl_abi_tags(self.new_ast, new_d),
+        )
+    }
+
     #[allow(clippy::too_many_lines, reason = "exhaustive deny-by-default match over all DeclKinds")]
-    fn decl_compatible(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+    fn decl_compatible(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let old_n = self.old_ast.decls.get(old_d);
         let new_n = self.new_ast.decls.get(new_d);
         if old_n.kind() != new_n.kind() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
         match old_n.kind() {
-            // ---- Functions and member functions ----
+            // ---- TranslationUnit ----
+            DeclKind::TranslationUnit => {
+                SigCheck::from_bool(old_d == self.old_ast.tu && new_d == self.new_ast.tu)
+            }
+
+            // ---- Functions, methods, constructors, destructors, conversions, guides ----
             DeclKind::Function
             | DeclKind::CXXMethod
             | DeclKind::CXXConstructor
@@ -80,40 +229,68 @@ impl SemEquiv<'_> {
             | DeclKind::CXXConversion
             | DeclKind::CXXDeductionGuide => {
                 let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                if old_n.kind() == DeclKind::CXXMethod {
-                    let (Some(ofn), Some(nfn)) =
-                        (self.old_ast.decls.function(old_d), self.new_ast.decls.function(new_d))
-                    else {
-                        return false;
-                    };
-                    if (ofn.spec.storage() == FnStorage::Static)
-                        != (nfn.spec.storage() == FnStorage::Static)
-                    {
-                        return false;
-                    }
+                let (Some(ofn), Some(nfn)) =
+                    (self.old_ast.decls.function(old_d), self.new_ast.decls.function(new_d))
+                else {
+                    return SigCheck::SignatureChanged;
+                };
+                if (ofn.spec.storage() == FnStorage::Static)
+                    != (nfn.spec.storage() == FnStorage::Static)
+                    || ofn.spec.constexpr_kind() != nfn.spec.constexpr_kind()
+                    || ofn.spec.is_inline() != nfn.spec.is_inline()
+                    || ofn.spec.is_virtual() != nfn.spec.is_virtual()
+                    || ofn.spec.is_pure() != nfn.spec.is_pure()
+                    || ofn.spec.is_deleted() != nfn.spec.is_deleted()
+                    || ofn.spec.defaulted() != nfn.spec.defaulted()
+                    || ofn.spec.is_explicit() != nfn.spec.is_explicit()
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_abi_tags(old_d, new_d);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
                 if old_n.kind() == DeclKind::CXXDeductionGuide {
-                    let (Some(ofn), Some(nfn)) =
-                        (self.old_ast.decls.function(old_d), self.new_ast.decls.function(new_d))
-                    else {
-                        return false;
-                    };
-                    if ofn.spec.is_explicit() != nfn.spec.is_explicit() {
-                        return false;
+                    match (
+                        self.old_ast.names.view(old_n.name()),
+                        self.new_ast.names.view(new_n.name()),
+                    ) {
+                        (DeclNameView::DeductionGuide(og), DeclNameView::DeductionGuide(ng)) => {
+                            seq_check!(acc, self.same_entity(og, ng, depth + 1));
+                        }
+                        _ => return SigCheck::SignatureChanged,
+                    }
+                }
+                if old_n.kind() == DeclKind::CXXConversion {
+                    match (
+                        self.old_ast.names.view(old_n.name()),
+                        self.new_ast.names.view(new_n.name()),
+                    ) {
+                        (DeclNameView::Conversion(oc), DeclNameView::Conversion(nc)) => {
+                            seq_check!(acc, self.same_type(oc, nc, depth + 1));
+                        }
+                        _ => return SigCheck::SignatureChanged,
                     }
                 }
                 let prev_fn = self.active_fn.replace((old_d, new_d));
-                let ok = self.same_type(ot, nt, depth + 1)
-                    && self.same_opt_expr(
+                let r1 = self.same_type(ot, nt, depth + 1);
+                acc = acc.combine(r1);
+                if acc != SigCheck::SignatureChanged {
+                    let r2 = self.same_opt_expr(
                         self.old_ast.templates.trailing_requires.get(old_d).copied(),
                         self.new_ast.templates.trailing_requires.get(new_d).copied(),
                         depth + 1,
-                    )
-                    && self.same_opt_spec_info(old_d, new_d, depth + 1);
+                    );
+                    acc = acc.combine(r2);
+                }
+                if acc != SigCheck::SignatureChanged {
+                    let r3 = self.same_opt_spec_info(old_d, new_d, depth + 1);
+                    acc = acc.combine(r3);
+                }
                 self.active_fn = prev_fn;
-                ok
+                acc
             }
 
             // ---- Primary templates ----
@@ -124,15 +301,17 @@ impl SemEquiv<'_> {
                 let (Some(oti), Some(nti)) =
                     (self.old_ast.template_info(old_d), self.new_ast.template_info(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                if !self.same_template_param_list(oti.params, nti.params, depth + 1) {
-                    return false;
-                }
                 let (Some(opat), Some(npat)) = (oti.pattern, nti.pattern) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                self.decl_compatible(opat, npat, depth + 1)
+                let mut acc = self.same_template_param_list(oti.params, nti.params, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.decl_compatible(opat, npat, depth + 1));
+                acc
             }
 
             // ---- Concepts ----
@@ -140,42 +319,48 @@ impl SemEquiv<'_> {
                 let (Some(oti), Some(nti)) =
                     (self.old_ast.template_info(old_d), self.new_ast.template_info(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 let (Some(oc), Some(nc)) = (oti.constraint, nti.constraint) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                self.same_template_param_list(oti.params, nti.params, depth + 1)
-                    && self.same_expr(oc, nc, depth + 1)
+                let mut acc = self.same_template_param_list(oti.params, nti.params, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr(oc, nc, depth + 1));
+                acc
             }
 
             // ---- Partial specializations ----
             DeclKind::ClassTemplatePartialSpecialization
             | DeclKind::VarTemplatePartialSpecialization => {
-                if !self.same_partial_spec_info(old_d, new_d, depth + 1) {
-                    return false;
+                let mut acc = self.same_partial_spec_info(old_d, new_d, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
                 if old_n.kind() == DeclKind::VarTemplatePartialSpecialization {
                     let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                        return false;
+                        return SigCheck::SignatureChanged;
                     };
-                    return self.same_type(ot, nt, depth + 1);
+                    seq_check!(acc, self.same_type(ot, nt, depth + 1));
                 }
-                true
+                acc
             }
 
             // ---- Explicit / full specializations ----
             DeclKind::ClassTemplateSpecialization | DeclKind::VarTemplateSpecialization => {
-                if !self.same_spec_info_required(old_d, new_d, depth + 1) {
-                    return false;
+                let mut acc = self.same_spec_info_required(old_d, new_d, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
                 if old_n.kind() == DeclKind::VarTemplateSpecialization {
                     let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                        return false;
+                        return SigCheck::SignatureChanged;
                     };
-                    return self.same_type(ot, nt, depth + 1);
+                    seq_check!(acc, self.same_type(ot, nt, depth + 1));
                 }
-                true
+                acc
             }
 
             // ---- Template parameters ----
@@ -183,40 +368,51 @@ impl SemEquiv<'_> {
                 let (Some(otp), Some(ntp)) =
                     (self.old_ast.template_parm(old_d), self.new_ast.template_parm(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                otp.depth == ntp.depth
-                    && otp.index == ntp.index
-                    && otp.pack == ntp.pack
-                    && self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1)
+                if otp.depth != ntp.depth || otp.index != ntp.index || otp.pack != ntp.pack {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1)
             }
             DeclKind::NonTypeTemplateParm => {
                 let (Some(otp), Some(ntp)) =
                     (self.old_ast.template_parm(old_d), self.new_ast.template_parm(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
+                if otp.depth != ntp.depth || otp.index != ntp.index || otp.pack != ntp.pack {
+                    return SigCheck::SignatureChanged;
+                }
                 let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                otp.depth == ntp.depth
-                    && otp.index == ntp.index
-                    && otp.pack == ntp.pack
-                    && self.same_type(ot, nt, depth + 1)
-                    && self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1)
+                let mut acc = self.same_type(ot, nt, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1));
+                acc
             }
             DeclKind::TemplateTemplateParm => {
                 let (Some(otp), Some(ntp)) =
                     (self.old_ast.template_parm(old_d), self.new_ast.template_parm(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                otp.depth == ntp.depth
-                    && otp.index == ntp.index
-                    && otp.pack == ntp.pack
-                    && otp.ttp_kind == ntp.ttp_kind
-                    && self.same_opt_template_param_list(otp.params, ntp.params, depth + 1)
-                    && self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1)
+                if otp.depth != ntp.depth
+                    || otp.index != ntp.index
+                    || otp.pack != ntp.pack
+                    || otp.ttp_kind != ntp.ttp_kind
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_template_param_list(otp.params, ntp.params, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_opt_expr(otp.constraint, ntp.constraint, depth + 1));
+                acc
             }
 
             // ---- Using family and namespace aliases ----
@@ -224,33 +420,33 @@ impl SemEquiv<'_> {
                 let (Some(oq), Some(nq)) =
                     (self.old_ast.using_qualifier(old_d), self.new_ast.using_qualifier(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                if !self.same_nns(oq, nq, depth + 1) {
-                    return false;
+                let mut acc = self.same_nns(oq, nq, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
-                let old_shadows: Vec<DeclId> = self.old_ast.using_shadows(old_d).collect();
-                let new_shadows: Vec<DeclId> = self.new_ast.using_shadows(new_d).collect();
-                if old_shadows.len() != new_shadows.len() {
-                    return false;
-                }
-                for (&os, &ns) in old_shadows.iter().zip(&new_shadows) {
-                    let (Some(ot), Some(nt)) =
-                        (self.old_ast.using_target(os), self.new_ast.using_target(ns))
-                    else {
-                        return false;
-                    };
-                    if !self.same_entity(ot, nt, depth + 1) {
-                        return false;
-                    }
-                }
-                true
+                let old_targets: Option<Vec<DeclId>> = self
+                    .old_ast
+                    .using_shadows(old_d)
+                    .map(|os| self.old_ast.using_target(os))
+                    .collect();
+                let new_targets: Option<Vec<DeclId>> = self
+                    .new_ast
+                    .using_shadows(new_d)
+                    .map(|ns| self.new_ast.using_target(ns))
+                    .collect();
+                let (Some(ot), Some(nt)) = (old_targets, new_targets) else {
+                    return SigCheck::SignatureChanged;
+                };
+                seq_check!(acc, self.same_entity_set_bijection(&ot, &nt, depth + 1));
+                acc
             }
             DeclKind::UsingEnum | DeclKind::UsingDirective => {
                 let (Some(ot), Some(nt)) =
                     (self.old_ast.using_target(old_d), self.new_ast.using_target(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 self.same_entity(ot, nt, depth + 1)
             }
@@ -258,7 +454,7 @@ impl SemEquiv<'_> {
                 if self.old_ast.using_target(old_d).is_none()
                     || self.new_ast.using_target(new_d).is_none()
                 {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 self.same_entity(
                     self.old_ast.resolve_alias(old_d),
@@ -266,11 +462,13 @@ impl SemEquiv<'_> {
                     depth + 1,
                 )
             }
-            DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
+            DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename
+            | DeclKind::UnresolvedUsingIfExists => {
                 let (Some(oq), Some(nq)) =
                     (self.old_ast.using_qualifier(old_d), self.new_ast.using_qualifier(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 self.same_nns(oq, nq, depth + 1)
             }
@@ -278,75 +476,115 @@ impl SemEquiv<'_> {
                 let (Some(ou), Some(nu)) =
                     (self.old_ast.shadow_using(old_d), self.new_ast.shadow_using(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 let (Some(ot), Some(nt)) =
                     (self.old_ast.using_target(old_d), self.new_ast.using_target(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                self.same_entity(ou, nu, depth + 1) && self.same_entity(ot, nt, depth + 1)
+                let mut acc = self.same_entity(ou, nu, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_entity(ot, nt, depth + 1));
+                acc
             }
 
             // ---- Typed value and alias declarations ----
             DeclKind::Var => {
                 let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                // Kiln stores variable template partial and explicit
-                // specializations as `DeclKind::Var` with `TemplLink`.
+                if let (Some(ov), Some(nv)) =
+                    (self.old_ast.decls.var(old_d), self.new_ast.decls.var(new_d))
+                    && ((ov.spec.storage() == VarStorage::Static)
+                        != (nv.spec.storage() == VarStorage::Static)
+                        || ov.spec.tls() != nv.spec.tls()
+                        || ov.spec.is_constexpr() != nv.spec.is_constexpr()
+                        || ov.spec.is_constinit() != nv.spec.is_constinit()
+                        || ov.spec.is_inline() != nv.spec.is_inline())
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_abi_tags(old_d, new_d);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
                 if self.old_ast.partial_spec_info(old_d).is_some()
                     || self.new_ast.partial_spec_info(new_d).is_some()
                 {
-                    return self.same_partial_spec_info(old_d, new_d, depth + 1)
-                        && self.same_type(ot, nt, depth + 1);
-                }
-                if self.old_ast.spec_info(old_d).is_some()
+                    seq_check!(acc, self.same_partial_spec_info(old_d, new_d, depth + 1));
+                } else if self.old_ast.spec_info(old_d).is_some()
                     || self.new_ast.spec_info(new_d).is_some()
                 {
-                    return self.same_spec_info_required(old_d, new_d, depth + 1)
-                        && self.same_type(ot, nt, depth + 1);
+                    seq_check!(acc, self.same_spec_info_required(old_d, new_d, depth + 1));
+                }
+                seq_check!(acc, self.same_type(ot, nt, depth + 1));
+                acc
+            }
+            DeclKind::Field => {
+                let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
+                    return SigCheck::SignatureChanged;
+                };
+                let mut acc = self.same_type(ot, nt, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                if let (Some(of), Some(nf)) =
+                    (self.old_ast.decls.field(old_d), self.new_ast.decls.field(new_d))
+                {
+                    if (of.flags & FieldData::MUTABLE) != (nf.flags & FieldData::MUTABLE) {
+                        return SigCheck::SignatureChanged;
+                    }
+                    seq_check!(acc, self.same_opt_expr(of.bit_width, nf.bit_width, depth + 1));
+                }
+                acc
+            }
+            DeclKind::ParmVar => {
+                let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
+                    return SigCheck::SignatureChanged;
+                };
+                if let (Some(op), Some(np)) =
+                    (self.old_ast.decls.param(old_d), self.new_ast.decls.param(new_d))
+                {
+                    let flag_mask = ParamData::PACK | ParamData::EXPLICIT_OBJECT;
+                    if op.index != np.index || (op.flags & flag_mask) != (np.flags & flag_mask) {
+                        return SigCheck::SignatureChanged;
+                    }
                 }
                 self.same_type(ot, nt, depth + 1)
             }
-            DeclKind::Field
-            | DeclKind::ParmVar
-            | DeclKind::Typedef
-            | DeclKind::TypeAlias
-            | DeclKind::Binding => {
-                let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                    return false;
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let ot =
+                    self.old_ast.decls.typedef(old_d).map(|t| t.underlying).or_else(|| old_n.ty());
+                let nt =
+                    self.new_ast.decls.typedef(new_d).map(|t| t.underlying).or_else(|| new_n.ty());
+                let (Some(ot), Some(nt)) = (ot, nt) else {
+                    return SigCheck::SignatureChanged;
                 };
                 self.same_type(ot, nt, depth + 1)
             }
-            DeclKind::EnumConstant => {
+            DeclKind::Binding | DeclKind::EnumConstant => {
+                // Tier 3: enumerator values are definition content (their
+                // effects on signatures such as array bounds are caught via
+                // those signatures' canonical types).
                 let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                if !self.same_type(ot, nt, depth + 1) {
-                    return false;
-                }
-                let (Some(oe), Some(ne)) =
-                    (self.old_ast.decls.enumerator(old_d), self.new_ast.decls.enumerator(new_d))
-                else {
-                    return false;
-                };
-                match (oe.value, ne.value) {
-                    (Some(ov), Some(nv)) => self.same_const_value(ov, nv, depth + 1),
-                    (None, None) => self.same_opt_expr(oe.init, ne.init, depth + 1),
-                    _ => false,
-                }
+                self.same_type(ot, nt, depth + 1)
             }
 
-            // ---- Explicit allow-list for primary named tags & structural scopes ----
+            // ---- Primary tags & structural scopes ----
             DeclKind::CXXRecord => {
-                if self.old_ast.closure_lambda(old_d).is_some()
-                    || self.new_ast.closure_lambda(new_d).is_some()
-                {
-                    return false;
+                let ol = self.old_ast.closure_lambda(old_d).is_some();
+                let nl = self.new_ast.closure_lambda(new_d).is_some();
+                if ol != nl {
+                    return SigCheck::SignatureChanged;
                 }
-                // Kiln stores class template partial and explicit
-                // specializations as `DeclKind::CXXRecord` with `TemplLink`.
+                if ol {
+                    return SigCheck::Equal;
+                }
                 if self.old_ast.partial_spec_info(old_d).is_some()
                     || self.new_ast.partial_spec_info(new_d).is_some()
                 {
@@ -357,63 +595,72 @@ impl SemEquiv<'_> {
                 {
                     return self.same_spec_info_required(old_d, new_d, depth + 1);
                 }
-                if old_n.name().is_empty() || new_n.name().is_empty() {
-                    return false;
+                if old_n.name().is_empty() != new_n.name().is_empty() {
+                    return SigCheck::SignatureChanged;
                 }
                 if self.old_ast.described_template(old_d).is_some()
                     != self.new_ast.described_template(new_d).is_some()
                 {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 let (Some(or), Some(nr)) =
                     (self.old_ast.decls.record(old_d), self.new_ast.decls.record(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                or.tag == nr.tag
+                if or.tag != nr.tag {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_abi_tags(old_d, new_d)
             }
             DeclKind::Enum => {
-                if old_n.name().is_empty() || new_n.name().is_empty() {
-                    return false;
+                if old_n.name().is_empty() != new_n.name().is_empty() {
+                    return SigCheck::SignatureChanged;
                 }
                 let (Some(oe), Some(ne)) =
                     (self.old_ast.decls.enumeration(old_d), self.new_ast.decls.enumeration(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 let mask = EnumData::SCOPED | EnumData::FIXED;
                 if (oe.flags & mask) != (ne.flags & mask) {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 if (oe.flags & EnumData::FIXED) != 0 {
                     self.same_opt_type(oe.int_type, ne.int_type, depth + 1)
                 } else {
-                    true
+                    SigCheck::Equal
                 }
             }
             DeclKind::Namespace => {
-                if old_n.name().is_empty() || new_n.name().is_empty() {
-                    return false;
+                if old_n.name().is_empty() != new_n.name().is_empty() {
+                    return SigCheck::SignatureChanged;
                 }
                 let (Some(ons), Some(nns)) =
                     (self.old_ast.decls.namespace(old_d), self.new_ast.decls.namespace(new_d))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                ons.is_inline() == nns.is_inline()
+                let mask = NamespaceData::INLINE | NamespaceData::ANONYMOUS;
+                if (ons.flags & mask) != (nns.flags & mask) {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_abi_tags(old_d, new_d)
             }
-            DeclKind::LinkageSpec => {
+            DeclKind::LinkageSpec => SigCheck::from_bool(
                 self.old_ast.decls.scope(old_d).map(|s| s.aux)
-                    == self.new_ast.decls.scope(new_d).map(|s| s.aux)
+                    == self.new_ast.decls.scope(new_d).map(|s| s.aux),
+            ),
+            DeclKind::Export | DeclKind::Empty => SigCheck::Equal,
+            DeclKind::AccessSpec => {
+                SigCheck::from_bool(old_n.misc().access() == new_n.misc().access())
             }
-            DeclKind::Export => true,
-            DeclKind::AccessSpec => old_n.misc().access() == new_n.misc().access(),
             DeclKind::StaticAssert => {
                 let (Some(osa), Some(nsa)) = (
                     self.old_ast.decls.static_assert(old_d),
                     self.new_ast.decls.static_assert(new_d),
                 ) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 self.same_expr(osa.cond, nsa.cond, depth + 1)
             }
@@ -427,106 +674,179 @@ impl SemEquiv<'_> {
                 (FriendTarget::Type { ty: ot, .. }, FriendTarget::Type { ty: nt, .. }) => {
                     self.same_type(ot, nt, depth + 1)
                 }
-                _ => false,
+                _ => SigCheck::SignatureChanged,
             },
+            DeclKind::BuiltinTemplate | DeclKind::Label => {
+                SigCheck::from_bool(self.same_decl_name_raw(Some(old_n.name()), Some(new_n.name())))
+            }
+            DeclKind::FileScopeAsm => self.same_opt_expr(
+                self.old_ast.file_scope_asm_string(old_d),
+                self.new_ast.file_scope_asm_string(new_d),
+                depth + 1,
+            ),
+            DeclKind::IndirectField => {
+                let oc = self.old_ast.lists.get(self.old_ast.indirect_field_chain(old_d));
+                let nc = self.new_ast.lists.get(self.new_ast.indirect_field_chain(new_d));
+                if oc.len() != nc.len() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = SigCheck::Equal;
+                for (&a, &b) in oc.iter().zip(nc) {
+                    seq_check!(acc, self.same_entity(DeclId::new(a), DeclId::new(b), depth + 1));
+                }
+                acc
+            }
+            DeclKind::ImplicitParam => self.same_opt_type(old_n.ty(), new_n.ty(), depth + 1),
 
-            // ---- Strictly denied by default ----
-            DeclKind::TranslationUnit
-            | DeclKind::Empty
-            | DeclKind::FileScopeAsm
-            | DeclKind::UsingPack
-            | DeclKind::UnresolvedUsingIfExists
-            | DeclKind::IndirectField
+            // ---- Uncertifiable / strictly denied by default ----
+            DeclKind::UsingPack
             | DeclKind::FriendTemplate
-            | DeclKind::ImplicitParam
-            | DeclKind::BuiltinTemplate
             | DeclKind::ImplicitConceptSpecialization
             | DeclKind::RequiresExprBody
             | DeclKind::LifetimeExtendedTemporary
             | DeclKind::TemplateParamObject
-            | DeclKind::Label
             | DeclKind::ContractResultName
-            | DeclKind::ConstevalBlock => false,
+            | DeclKind::ConstevalBlock => SigCheck::ReferentUnmapped,
         }
     }
 
-    fn same_partial_spec_info(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+    fn same_entity_set_bijection(
+        &mut self,
+        old_targets: &[DeclId],
+        new_targets: &[DeclId],
+        depth: u32,
+    ) -> SigCheck {
+        if old_targets.len() != new_targets.len() {
+            return SigCheck::SignatureChanged;
+        }
+        let mut used = vec![false; new_targets.len()];
+        let mut acc = SigCheck::Equal;
+        for &ot in old_targets {
+            let mut matched = false;
+            let mut saw_unmapped = false;
+            for (j, &nt) in new_targets.iter().enumerate() {
+                if used[j] {
+                    continue;
+                }
+                match self.same_entity(ot, nt, depth + 1) {
+                    SigCheck::Equal => {
+                        used[j] = true;
+                        matched = true;
+                        break;
+                    }
+                    SigCheck::ReferentUnmapped => {
+                        saw_unmapped = true;
+                    }
+                    SigCheck::SignatureChanged => {}
+                }
+            }
+            if !matched {
+                if saw_unmapped {
+                    acc = acc.combine(SigCheck::ReferentUnmapped);
+                } else {
+                    return SigCheck::SignatureChanged;
+                }
+            }
+        }
+        acc
+    }
+
+    fn same_partial_spec_info(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> SigCheck {
         let (Some((_, ops)), Some((_, nps))) =
             (self.old_ast.partial_spec_info(old_d), self.new_ast.partial_spec_info(new_d))
         else {
-            return false;
+            return SigCheck::SignatureChanged;
         };
-        self.same_entity(ops.template, nps.template, depth + 1)
-            && self.same_template_param_list(ops.params, nps.params, depth + 1)
-            && self.same_arg_list(ops.canonical, nps.canonical, depth + 1)
+        let mut acc = self.same_entity(ops.template, nps.template, depth + 1);
+        if acc == SigCheck::SignatureChanged {
+            return SigCheck::SignatureChanged;
+        }
+        seq_check!(acc, self.same_template_param_list(ops.params, nps.params, depth + 1));
+        seq_check!(acc, self.same_arg_list(ops.canonical, nps.canonical, depth + 1));
+        acc
     }
 
-    fn same_spec_info_required(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+    fn same_spec_info_required(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> SigCheck {
         let (Some((_, osp)), Some((_, nsp))) =
             (self.old_ast.spec_info(old_d), self.new_ast.spec_info(new_d))
         else {
-            return false;
+            return SigCheck::SignatureChanged;
         };
-        osp.kind == nsp.kind
-            && self.same_entity(osp.template, nsp.template, depth + 1)
-            && self.same_arg_list(
+        if osp.kind != nsp.kind {
+            return SigCheck::SignatureChanged;
+        }
+        let mut acc = self.same_entity(osp.template, nsp.template, depth + 1);
+        if acc == SigCheck::SignatureChanged {
+            return SigCheck::SignatureChanged;
+        }
+        seq_check!(
+            acc,
+            self.same_arg_list(
                 self.old_ast.types.canonical_args(osp.args),
                 self.new_ast.types.canonical_args(nsp.args),
                 depth + 1,
             )
+        );
+        acc
     }
 
-    fn same_opt_spec_info(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+    fn same_opt_spec_info(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> SigCheck {
         match (self.old_ast.spec_info(old_d), self.new_ast.spec_info(new_d)) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(_), Some(_)) => self.same_spec_info_required(old_d, new_d, depth + 1),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
-    fn map_entity_first(&self, old_d: DeclId) -> Option<DeclId> {
+    #[inline]
+    fn r_get(&self, d: DeclId) -> Option<DeclId> {
+        let raw = self.r_fwd.get(d.index() as usize).copied().unwrap_or(0);
+        DeclId::from_raw(raw)
+    }
+
+    fn map_entity_first(&self, old_d: DeclId) -> EntityMapLookup {
         let first = self.old_ast.first(old_d);
-        if let Some(&mapped) = self.forward.get(&first) {
-            return Some(self.new_ast.first(mapped));
-        }
-        if old_d != first
-            && let Some(&mapped) = self.forward.get(&old_d)
-        {
-            return Some(self.new_ast.first(mapped));
-        }
         let mut found: Option<DeclId> = None;
-        for r in self.old_ast.redecls_of(old_d) {
-            if let Some(&mapped) = self.forward.get(&r) {
+        for r in self.old_ast.redecls_of(first) {
+            if let Some(mapped) = self.r_get(r) {
                 let nf = self.new_ast.first(mapped);
                 if let Some(prev) = found
                     && prev != nf
                 {
-                    return None;
+                    return EntityMapLookup::Split;
                 }
                 found = Some(nf);
             }
         }
-        found
+        if found.is_none()
+            && let Some(mapped) = self.r_get(old_d)
+        {
+            found = Some(self.new_ast.first(mapped));
+        }
+        match found {
+            Some(nf) => EntityMapLookup::Mapped(nf),
+            None => EntityMapLookup::Unmapped,
+        }
     }
 
-    /// True iff `old_d` (in `P`) and `new_d` (in `P'`) designate the same
-    /// semantic entity under `self.forward`.
-    fn same_entity(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+    /// Compares referenced entity `old_d` (in `P`) with `new_d` (in `P'`)
+    /// against the dense correspondence `R`.
+    #[allow(clippy::too_many_lines)]
+    fn same_entity(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let ok = self.old_ast.decls.get(old_d).kind();
         let nk = self.new_ast.decls.get(new_d).kind();
         if ok != nk {
-            return false;
+            return SigCheck::SignatureChanged;
         }
 
         // Template parameters referenced inside types or constraint expressions
-        // compare by canonical position `(kind, depth, index, pack)` (and
-        // `ttp_kind` for TTPs) without re-entering `tp.constraint`, avoiding
-        // cycles like `template<C auto N>` whose constraint is `C<decltype(N)>`
-        // (the parameter's own type & constraint are checked at the template
-        // parameter list level in `decl_compatible`).
+        // compare by canonical position `(kind, depth, index, pack, ttp_kind)`
+        // without re-entering `tp.constraint`, avoiding cycles such as
+        // `template<C auto N>` whose constraint is `C<decltype(N)>`.
         if matches!(
             ok,
             DeclKind::TemplateTypeParm
@@ -536,17 +856,19 @@ impl SemEquiv<'_> {
             let (Some(otp), Some(ntp)) =
                 (self.old_ast.template_parm(old_d), self.new_ast.template_parm(new_d))
             else {
-                return false;
+                return SigCheck::SignatureChanged;
             };
-            return otp.depth == ntp.depth
-                && otp.index == ntp.index
-                && otp.pack == ntp.pack
-                && otp.ttp_kind == ntp.ttp_kind;
+            return SigCheck::from_bool(
+                otp.depth == ntp.depth
+                    && otp.index == ntp.index
+                    && otp.pack == ntp.pack
+                    && otp.ttp_kind == ntp.ttp_kind,
+            );
         }
 
         // Scoped parameter pairs (e.g. `RequiresExpr` parameters).
         if self.active_pairs.iter().rev().any(|&(oa, na)| oa == old_d && na == new_d) {
-            return true;
+            return SigCheck::Equal;
         }
 
         // Function parameters of the active function compare by position and type.
@@ -561,21 +883,51 @@ impl SemEquiv<'_> {
                 ops.iter().position(|&raw| DeclId::new(raw) == old_d),
                 nps.iter().position(|&raw| DeclId::new(raw) == new_d),
             ) {
-                return oi == ni
-                    && self.same_opt_type(
-                        self.old_ast.decls.get(old_d).ty(),
-                        self.new_ast.decls.get(new_d).ty(),
-                        depth + 1,
-                    );
+                if oi != ni {
+                    return SigCheck::SignatureChanged;
+                }
+                return self.same_opt_type(
+                    self.old_ast.decls.get(old_d).ty(),
+                    self.new_ast.decls.get(new_d).ty(),
+                    depth + 1,
+                );
             }
         }
 
-        // Primary check: entity identity via `forward`.
-        if let Some(mapped_first) = self.map_entity_first(old_d) {
-            return mapped_first == self.new_ast.first(new_d);
+        // Primary check: entity identity via `R`.
+        match self.map_entity_first(old_d) {
+            EntityMapLookup::Mapped(mapped_first) => {
+                return SigCheck::from_bool(mapped_first == self.new_ast.first(new_d));
+            }
+            EntityMapLookup::Split => {
+                return SigCheck::SignatureChanged;
+            }
+            EntityMapLookup::Unmapped => {}
         }
 
-        // Template pattern whose enclosing template is already mapped (e.g.
+        // Compiler-predeclared implicit ABI record (e.g. aarch64 `std::__va_list`).
+        if is_predeclared_abi_record(self.old_ast, old_d)
+            && is_predeclared_abi_record(self.new_ast, new_d)
+        {
+            let same_name = self.same_decl_name_raw(
+                Some(self.old_ast.decls.get(old_d).name()),
+                Some(self.new_ast.decls.get(new_d).name()),
+            );
+            let same_ctx =
+                match (self.old_ast.decls.get(old_d).ctx(), self.new_ast.decls.get(new_d).ctx()) {
+                    (Some(oc), Some(nc)) => {
+                        let on = self.old_ast.decls.get(oc);
+                        let nn = self.new_ast.decls.get(nc);
+                        on.kind() == nn.kind()
+                            && self.same_decl_name_raw(Some(on.name()), Some(nn.name()))
+                    }
+                    (None, None) => true,
+                    _ => false,
+                };
+            return SigCheck::from_bool(same_name && same_ctx);
+        }
+
+        // Template pattern whose enclosing template is in `R` (e.g.
         // InjectedClassName referencing its template's CXXRecord pattern).
         if let (Some(ot), Some(nt)) =
             (self.old_ast.described_template(old_d), self.new_ast.described_template(new_d))
@@ -583,32 +935,78 @@ impl SemEquiv<'_> {
             return self.same_entity(ot, nt, depth + 1);
         }
 
-        // Implicit or synthesized template specialization: compare by primary
-        // template entity + canonical template arguments.
+        // Implicit or undeclared template specialization (never in `R`):
+        // compare structurally by primary template entity + canonical template
+        // arguments. Explicit specializations/instantiations MUST be matched
+        // through `R`, never bypassed structurally if unmapped!
         if let (Some((_, osp)), Some((_, nsp))) =
             (self.old_ast.spec_info(old_d), self.new_ast.spec_info(new_d))
         {
-            return self.same_entity(osp.template, nsp.template, depth + 1)
-                && self.same_arg_list(
-                    self.old_ast.types.canonical_args(osp.args),
-                    self.new_ast.types.canonical_args(nsp.args),
-                    depth + 1,
+            let o_implicit =
+                matches!(osp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                    && !self.old_ast.redecls_of(old_d).any(|r| {
+                        self.old_ast
+                            .spec_info(r)
+                            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                    });
+            let n_implicit =
+                matches!(nsp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                    && !self.new_ast.redecls_of(new_d).any(|r| {
+                        self.new_ast
+                            .spec_info(r)
+                            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                    });
+            if o_implicit && n_implicit {
+                let mut acc = self.same_entity(osp.template, nsp.template, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_arg_list(
+                        self.old_ast.types.canonical_args(osp.args),
+                        self.new_ast.types.canonical_args(nsp.args),
+                        depth + 1,
+                    )
                 );
+                return acc;
+            }
+            if o_implicit != n_implicit {
+                return SigCheck::SignatureChanged;
+            }
+            return SigCheck::ReferentUnmapped;
         }
 
-        // Member of a template specialization: compare by enclosing
+        // Member of an implicit template specialization: compare by enclosing
         // specialization + pattern member it was instantiated from.
         if let (Some((_, oms)), Some((_, nms))) =
             (self.old_ast.member_spec_info(old_d), self.new_ast.member_spec_info(new_d))
             && let (Some(oc), Some(nc)) =
                 (self.old_ast.decls.get(old_d).ctx(), self.new_ast.decls.get(new_d).ctx())
         {
-            return self.same_entity(oc, nc, depth + 1)
-                && self.same_entity(oms.instantiated_from, nms.instantiated_from, depth + 1);
+            let o_implicit =
+                matches!(oms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
+            let n_implicit =
+                matches!(nms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
+            if o_implicit && n_implicit {
+                let mut acc = self.same_entity(oc, nc, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_entity(oms.instantiated_from, nms.instantiated_from, depth + 1)
+                );
+                return acc;
+            }
+            if o_implicit != n_implicit {
+                return SigCheck::SignatureChanged;
+            }
+            return SigCheck::ReferentUnmapped;
         }
 
-        // Unmapped entity (including unmapped unnamed structs/enums): deny!
-        false
+        // Referenced entity in `P` has no correspondence in `R`: refuse!
+        SigCheck::ReferentUnmapped
     }
 
     fn same_opt_template_param_list(
@@ -616,11 +1014,11 @@ impl SemEquiv<'_> {
         old_l: Option<TemplateParamListId>,
         new_l: Option<TemplateParamListId>,
         depth: u32,
-    ) -> bool {
+    ) -> SigCheck {
         match (old_l, new_l) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(ol), Some(nl)) => self.same_template_param_list(ol, nl, depth + 1),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
@@ -629,23 +1027,27 @@ impl SemEquiv<'_> {
         old_l: TemplateParamListId,
         new_l: TemplateParamListId,
         depth: u32,
-    ) -> bool {
+    ) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let ol = *self.old_ast.templates.param_list(old_l);
         let nl = *self.new_ast.templates.param_list(new_l);
         let op = self.old_ast.lists.get(ol.params);
         let np = self.new_ast.lists.get(nl.params);
         if op.len() != np.len() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
+        let mut acc = SigCheck::Equal;
         for (&raw_o, &raw_n) in op.iter().zip(np) {
-            if !self.decl_compatible(DeclId::new(raw_o), DeclId::new(raw_n), depth + 1) {
-                return false;
-            }
+            seq_check!(
+                acc,
+                self.decl_compatible(DeclId::new(raw_o), DeclId::new(raw_n), depth + 1)
+            );
         }
-        self.same_opt_expr(ol.requires, nl.requires, depth + 1)
+        seq_check!(acc, self.same_opt_expr(ol.requires, nl.requires, depth + 1));
+        acc
     }
 
     fn same_opt_type(
@@ -653,34 +1055,78 @@ impl SemEquiv<'_> {
         old_t: Option<QualType>,
         new_t: Option<QualType>,
         depth: u32,
-    ) -> bool {
+    ) -> SigCheck {
         match (old_t, new_t) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(ot), Some(nt)) => self.same_type(ot, nt, depth + 1),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
     #[allow(clippy::too_many_lines, reason = "exhaustive canonical TypeView comparator")]
-    fn same_type(&mut self, old_t: QualType, new_t: QualType, depth: u32) -> bool {
+    fn same_type(&mut self, old_t: QualType, new_t: QualType, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let oc = self.old_ast.types.canonical(old_t);
         let nc = self.new_ast.types.canonical(new_t);
         if oc.quals() != nc.quals() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
-        match (self.old_ast.types.view(oc.ty()), self.new_ast.types.view(nc.ty())) {
-            (TypeView::Builtin(a), TypeView::Builtin(b)) => a == b,
+
+        let memo_idx = oc.ty().raw() as usize;
+        let can_memo = depth <= MEMO_MAX_DEPTH
+            && self.active_fn.is_none()
+            && self.active_pairs.is_empty()
+            && memo_idx < self.type_memo.len();
+        if can_memo {
+            let slot = self.type_memo[memo_idx];
+            if slot.epoch == self.memo_gen
+                && slot.new_ty == nc.ty().raw()
+                && let Some(cached) = SigCheck::from_u8(slot.verdict)
+            {
+                return cached;
+            }
+        }
+
+        let saved_cap = self.hit_depth_cap;
+        self.hit_depth_cap = false;
+
+        let res = self.same_canon_type_inner(oc.ty(), nc.ty(), depth);
+
+        let sub_hit_cap = self.hit_depth_cap;
+        self.hit_depth_cap = saved_cap || sub_hit_cap;
+
+        if can_memo && !sub_hit_cap {
+            self.type_memo[memo_idx] =
+                TypeMemoSlot { epoch: self.memo_gen, new_ty: nc.ty().raw(), verdict: res.to_u8() };
+        }
+        res
+    }
+
+    #[allow(clippy::too_many_lines, reason = "exhaustive canonical TypeView comparator")]
+    fn same_canon_type_inner(
+        &mut self,
+        oc: crate::ids::TypeId,
+        nc: crate::ids::TypeId,
+        depth: u32,
+    ) -> SigCheck {
+        match (self.old_ast.types.view(oc), self.new_ast.types.view(nc)) {
+            (TypeView::Builtin(a), TypeView::Builtin(b)) => SigCheck::from_bool(a == b),
             (
                 TypeView::BitInt { signed: sa, width: wa, .. },
                 TypeView::BitInt { signed: sb, width: wb, .. },
-            ) => sa == sb && wa == wb,
+            ) => SigCheck::from_bool(sa == sb && wa == wb),
             (
                 TypeView::DependentBitInt { signed: sa, width: wa },
                 TypeView::DependentBitInt { signed: sb, width: wb },
-            ) => sa == sb && self.same_expr_operand(wa, wb, depth + 1),
+            ) => {
+                if sa != sb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_expr_operand(wa, wb, depth + 1)
+            }
             (TypeView::Pointer(a), TypeView::Pointer(b))
             | (TypeView::LValueRef(a), TypeView::LValueRef(b))
             | (TypeView::RValueRef(a), TypeView::RValueRef(b))
@@ -692,24 +1138,47 @@ impl SemEquiv<'_> {
                 TypeView::MemberPointer { pointee: pa, class: ca },
                 TypeView::MemberPointer { pointee: pb, class: cb },
             ) => {
-                self.same_type(pa, pb, depth + 1)
-                    && self.same_type(QualType::unqual(ca), QualType::unqual(cb), depth + 1)
+                let mut acc = self.same_type(pa, pb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_type(QualType::unqual(ca), QualType::unqual(cb), depth + 1)
+                );
+                acc
             }
             (TypeView::ConstantArray(a), TypeView::ConstantArray(b)) => {
-                a.size == b.size && self.same_type(a.elem, b.elem, depth + 1)
+                if a.size != b.size {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(a.elem, b.elem, depth + 1)
             }
             (
                 TypeView::VariableArray { elem: ea, size: sa },
                 TypeView::VariableArray { elem: eb, size: sb },
-            ) => self.same_type(ea, eb, depth + 1) && self.same_expr(sa, sb, depth + 1),
+            ) => {
+                let mut acc = self.same_type(ea, eb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr(sa, sb, depth + 1));
+                acc
+            }
             (
                 TypeView::DependentSizedArray { elem: ea, size: sa },
                 TypeView::DependentSizedArray { elem: eb, size: sb },
-            ) => self.same_type(ea, eb, depth + 1) && self.same_expr_operand(sa, sb, depth + 1),
+            ) => {
+                let mut acc = self.same_type(ea, eb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                acc
+            }
             (TypeView::Function(fa), TypeView::Function(fb)) => {
                 let ia = fa.info();
                 let ib = fb.info();
-                // Compare all semantic FuncInfo bits (ignoring trailing_return sugar).
                 let semantic_bits = |i: crate::types::FuncInfo| {
                     (
                         i.variadic(),
@@ -724,31 +1193,36 @@ impl SemEquiv<'_> {
                     )
                 };
                 if semantic_bits(ia) != semantic_bits(ib) {
-                    return false;
-                }
-                if !self.same_type(fa.ret(), fb.ret(), depth + 1) {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 let pa = self.old_ast.types.params(&fa);
                 let pb = self.new_ast.types.params(&fb);
                 if pa.len() != pb.len() {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
-                for (idx, (&a, &b)) in pa.iter().zip(pb).enumerate() {
+                for idx in 0..pa.len() {
                     if self.old_ast.types.param_abi(ia, idx)
                         != self.new_ast.types.param_abi(ib, idx)
                     {
-                        return false;
-                    }
-                    if !self.same_type(a, b, depth + 1) {
-                        return false;
+                        return SigCheck::SignatureChanged;
                     }
                 }
-                self.same_exc_spec(
-                    self.old_ast.types.exc_spec(&fa),
-                    self.new_ast.types.exc_spec(&fb),
-                    depth + 1,
-                )
+                let mut acc = self.same_type(fa.ret(), fb.ret(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                for (&a, &b) in pa.iter().zip(pb) {
+                    seq_check!(acc, self.same_type(a, b, depth + 1));
+                }
+                seq_check!(
+                    acc,
+                    self.same_exc_spec(
+                        self.old_ast.types.exc_spec(&fa),
+                        self.new_ast.types.exc_spec(&fb),
+                        depth + 1,
+                    )
+                );
+                acc
             }
             (TypeView::Record(a), TypeView::Record(b))
             | (TypeView::Enum(a), TypeView::Enum(b))
@@ -759,77 +1233,147 @@ impl SemEquiv<'_> {
             (
                 TypeView::Vector { elem: ea, count: ca, kind: ka, .. },
                 TypeView::Vector { elem: eb, count: cb, kind: kb, .. },
-            ) => ca == cb && ka == kb && self.same_type(ea, eb, depth + 1),
+            ) => {
+                if ca != cb || ka != kb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(ea, eb, depth + 1)
+            }
             (
                 TypeView::DependentVector { elem: ea, size: sa, kind: ka },
                 TypeView::DependentVector { elem: eb, size: sb, kind: kb },
             ) => {
-                ka == kb
-                    && self.same_type(ea, eb, depth + 1)
-                    && self.same_expr_operand(sa, sb, depth + 1)
+                if ka != kb {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_type(ea, eb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                acc
             }
             (
                 TypeView::ExtQual { base: ba, word: wa },
                 TypeView::ExtQual { base: bb, word: wb },
-            ) => wa == wb && self.same_type(ba, bb, depth + 1),
+            ) => {
+                if wa != wb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(ba, bb, depth + 1)
+            }
             (
                 TypeView::DependentAddrSpace { pointee: pa, space: sa },
                 TypeView::DependentAddrSpace { pointee: pb, space: sb },
-            ) => self.same_type(pa, pb, depth + 1) && self.same_expr_operand(sa, sb, depth + 1),
+            ) => {
+                let mut acc = self.same_type(pa, pb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                acc
+            }
             (
                 TypeView::QualifiedArray { quals: qa, base: ba },
                 TypeView::QualifiedArray { quals: qb, base: bb },
-            ) => qa == qb && self.same_type(QualType::unqual(ba), QualType::unqual(bb), depth + 1),
+            ) => {
+                if qa != qb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(QualType::unqual(ba), QualType::unqual(bb), depth + 1)
+            }
             (
                 TypeView::CanonTemplateTypeParm { depth: da, index: ia, pack: pa },
                 TypeView::CanonTemplateTypeParm { depth: db, index: ib, pack: pb },
-            ) => da == db && ia == ib && pa == pb,
+            ) => SigCheck::from_bool(da == db && ia == ib && pa == pb),
             (
                 TypeView::SubstTemplateTypeParmPack { index: ia, pack: pa, .. },
                 TypeView::SubstTemplateTypeParmPack { index: ib, pack: pb, .. },
-            ) => ia == ib && self.same_arg_list(pa, pb, depth + 1),
+            ) => {
+                if ia != ib {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_arg_list(pa, pb, depth + 1)
+            }
             (
                 TypeView::TemplateSpecialization { name: na, args: aa, .. },
                 TypeView::TemplateSpecialization { name: nb, args: ab, .. },
             ) => {
-                self.same_template_name(na, nb, depth + 1)
-                    && self.same_arg_list(
+                let mut acc = self.same_template_name(na, nb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_arg_list(
                         self.old_ast.types.canonical_args(aa),
                         self.new_ast.types.canonical_args(ab),
                         depth + 1,
                     )
+                );
+                acc
             }
             (
                 TypeView::InjectedClassName { pattern: pa, injected: ia },
                 TypeView::InjectedClassName { pattern: pb, injected: ib },
-            ) => self.same_entity(pa, pb, depth + 1) && self.same_type(ia, ib, depth + 1),
+            ) => {
+                let mut acc = self.same_entity(pa, pb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_type(ia, ib, depth + 1));
+                acc
+            }
             (
                 TypeView::DependentName { nns: na, name: sa, .. },
                 TypeView::DependentName { nns: nb, name: sb, .. },
             ) => {
-                self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb)
-                    && self.same_nns(na, nb, depth + 1)
+                if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_nns(na, nb, depth + 1)
             }
             (
                 TypeView::DependentTemplateSpecialization { nns: na, name: sa, args: aa, .. },
                 TypeView::DependentTemplateSpecialization { nns: nb, name: sb, args: ab, .. },
             ) => {
-                self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb)
-                    && self.same_nns(na, nb, depth + 1)
-                    && self.same_arg_list(
+                if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_nns(na, nb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_arg_list(
                         self.old_ast.types.canonical_args(aa),
                         self.new_ast.types.canonical_args(ab),
                         depth + 1,
                     )
+                );
+                acc
             }
             (
                 TypeView::PackExpansion { pattern: pa, num_expansions: na },
                 TypeView::PackExpansion { pattern: pb, num_expansions: nb },
-            ) => na == nb && self.same_type(pa, pb, depth + 1),
+            ) => {
+                if na != nb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(pa, pb, depth + 1)
+            }
             (
                 TypeView::PackIndexing { pattern: pa, index: ia, .. },
                 TypeView::PackIndexing { pattern: pb, index: ib, .. },
-            ) => self.same_type(pa, pb, depth + 1) && self.same_expr_operand(ia, ib, depth + 1),
+            ) => {
+                let mut acc = self.same_type(pa, pb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr_operand(ia, ib, depth + 1));
+                acc
+            }
             (TypeView::DependentDecltype(pa), TypeView::DependentDecltype(pb)) => {
                 self.same_profile(pa, pb, depth + 1)
             }
@@ -840,46 +1384,111 @@ impl SemEquiv<'_> {
                 TypeView::TypeOf { operand: oa, unqual: ua, .. },
                 TypeView::TypeOf { operand: ob, unqual: ub, .. },
             ) => {
-                ua == ub
-                    && match (oa, ob) {
-                        (TypeOfOperand::Type(a), TypeOfOperand::Type(b)) => {
-                            self.same_type(a, b, depth + 1)
-                        }
-                        (TypeOfOperand::Expr(a), TypeOfOperand::Expr(b)) => {
-                            self.same_expr(a, b, depth + 1)
-                        }
-                        _ => false,
+                if ua != ub {
+                    return SigCheck::SignatureChanged;
+                }
+                match (oa, ob) {
+                    (TypeOfOperand::Type(a), TypeOfOperand::Type(b)) => {
+                        self.same_type(a, b, depth + 1)
                     }
+                    (TypeOfOperand::Expr(a), TypeOfOperand::Expr(b)) => {
+                        self.same_expr(a, b, depth + 1)
+                    }
+                    _ => SigCheck::SignatureChanged,
+                }
             }
             (
                 TypeView::UnaryTransform { kind: ka, base: ba, .. },
                 TypeView::UnaryTransform { kind: kb, base: bb, .. },
-            ) => ka == kb && self.same_type(ba, bb, depth + 1),
+            ) => {
+                if ka != kb {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(ba, bb, depth + 1)
+            }
             (
                 TypeView::Auto { keyword: ka, deduced: da, concept: ca, args: aa, pack: pa },
                 TypeView::Auto { keyword: kb, deduced: db, concept: cb, args: ab, pack: pb },
             ) => {
-                ka == kb
-                    && pa == pb
-                    && self.same_opt_type(da, db, depth + 1)
-                    && match (ca, cb) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => self.same_entity(a, b, depth + 1),
-                        _ => false,
-                    }
-                    && self.same_opt_arg_list(aa, ab, depth + 1)
+                if ka != kb || pa != pb {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_type(da, db, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                match (ca, cb) {
+                    (None, None) => {}
+                    (Some(a), Some(b)) => seq_check!(acc, self.same_entity(a, b, depth + 1)),
+                    _ => return SigCheck::SignatureChanged,
+                }
+                seq_check!(acc, self.same_opt_arg_list(aa, ab, depth + 1));
+                acc
             }
             (
                 TypeView::DeducedTemplateSpecialization { name: na, deduced: da },
                 TypeView::DeducedTemplateSpecialization { name: nb, deduced: db },
             ) => {
-                self.same_template_name(na, nb, depth + 1) && self.same_opt_type(da, db, depth + 1)
+                let mut acc = self.same_template_name(na, nb, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_opt_type(da, db, depth + 1));
+                acc
             }
             (TypeView::Splice { operand: oa, .. }, TypeView::Splice { operand: ob, .. }) => {
                 self.same_expr_operand(oa, ob, depth + 1)
             }
-            // Sugar forms should already have been canonicalized; deny any mismatch/unexpected form.
-            _ => false,
+            // Different canonical type constructors (or unexpected sugar): unequal.
+            (
+                TypeView::Builtin(_)
+                | TypeView::BitInt { .. }
+                | TypeView::DependentBitInt { .. }
+                | TypeView::Pointer(_)
+                | TypeView::LValueRef(_)
+                | TypeView::RValueRef(_)
+                | TypeView::MemberPointer { .. }
+                | TypeView::ConstantArray(_)
+                | TypeView::IncompleteArray(_)
+                | TypeView::VariableArray { .. }
+                | TypeView::DependentSizedArray { .. }
+                | TypeView::Function(_)
+                | TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::UnresolvedUsing(_)
+                | TypeView::Complex(_)
+                | TypeView::Vector { .. }
+                | TypeView::DependentVector { .. }
+                | TypeView::Atomic(_)
+                | TypeView::ExtQual { .. }
+                | TypeView::DependentAddrSpace { .. }
+                | TypeView::QualifiedArray { .. }
+                | TypeView::TemplateTypeParm(_)
+                | TypeView::CanonTemplateTypeParm { .. }
+                | TypeView::SubstTemplateTypeParmPack { .. }
+                | TypeView::TemplateSpecialization { .. }
+                | TypeView::InjectedClassName { .. }
+                | TypeView::DependentName { .. }
+                | TypeView::DependentTemplateSpecialization { .. }
+                | TypeView::PackExpansion { .. }
+                | TypeView::PackIndexing { .. }
+                | TypeView::DependentDecltype(_)
+                | TypeView::Decltype { .. }
+                | TypeView::TypeOf { .. }
+                | TypeView::UnaryTransform { .. }
+                | TypeView::Auto { .. }
+                | TypeView::DeducedTemplateSpecialization { .. }
+                | TypeView::Splice { .. }
+                | TypeView::Paren(_)
+                | TypeView::Typedef { .. }
+                | TypeView::Using { .. }
+                | TypeView::Elaborated { .. }
+                | TypeView::Decayed { .. }
+                | TypeView::Attributed { .. }
+                | TypeView::SubstTemplateTypeParm { .. }
+                | TypeView::Invalid,
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
@@ -888,14 +1497,14 @@ impl SemEquiv<'_> {
         a: crate::types::ExcSpec,
         b: crate::types::ExcSpec,
         depth: u32,
-    ) -> bool {
+    ) -> SigCheck {
         use crate::types::{ExcSpec, NoexceptValue};
         match (a, b) {
             (ExcSpec::None, ExcSpec::None)
             | (ExcSpec::Nothrow, ExcSpec::Nothrow)
             | (ExcSpec::DynamicNone, ExcSpec::DynamicNone)
             | (ExcSpec::NothrowAttr, ExcSpec::NothrowAttr)
-            | (ExcSpec::BasicNoexcept, ExcSpec::BasicNoexcept) => true,
+            | (ExcSpec::BasicNoexcept, ExcSpec::BasicNoexcept) => SigCheck::Equal,
             (ExcSpec::DependentNoexcept(pa), ExcSpec::DependentNoexcept(pb)) => {
                 self.same_profile(pa, pb, depth + 1)
             }
@@ -904,17 +1513,47 @@ impl SemEquiv<'_> {
                 ExcSpec::NoexceptExpr { expr: eb, value: vb },
             ) => match (va, vb) {
                 (NoexceptValue::True, NoexceptValue::True)
-                | (NoexceptValue::False, NoexceptValue::False) => true,
+                | (NoexceptValue::False, NoexceptValue::False) => SigCheck::Equal,
                 (NoexceptValue::Dependent(pa), NoexceptValue::Dependent(pb)) => {
                     self.same_profile(pa, pb, depth + 1)
                 }
                 _ => self.same_expr(ea, eb, depth + 1),
             },
-            _ => false,
+            (ExcSpec::Dynamic(la), ExcSpec::Dynamic(lb)) => {
+                let ta = self.old_ast.types.type_list_types(la);
+                let tb = self.new_ast.types.type_list_types(lb);
+                if ta.len() != tb.len() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = SigCheck::Equal;
+                for (&x, &y) in ta.iter().zip(tb) {
+                    seq_check!(acc, self.same_type(x, y, depth + 1));
+                }
+                acc
+            }
+            (ExcSpec::Deferred(da), ExcSpec::Deferred(db)) => {
+                if self.active_fn == Some((da, db)) {
+                    SigCheck::Equal
+                } else {
+                    self.same_entity(da, db, depth + 1)
+                }
+            }
+            (
+                ExcSpec::None
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+                | ExcSpec::BasicNoexcept
+                | ExcSpec::NoexceptExpr { .. }
+                | ExcSpec::Dynamic(_)
+                | ExcSpec::DependentNoexcept(_)
+                | ExcSpec::Deferred(_),
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_expr_operand(&mut self, a: ExprOperand, b: ExprOperand, depth: u32) -> bool {
+    fn same_expr_operand(&mut self, a: ExprOperand, b: ExprOperand, depth: u32) -> SigCheck {
         match (a, b) {
             (ExprOperand::Expr(ea), ExprOperand::Expr(eb)) => self.same_expr(ea, eb, depth + 1),
             (ExprOperand::Profile(pa), ExprOperand::Profile(pb)) => {
@@ -924,32 +1563,33 @@ impl SemEquiv<'_> {
                 .new_ast
                 .types
                 .profile_expr(pb)
-                .is_some_and(|eb| self.same_expr(ea, eb, depth + 1)),
+                .map_or(SigCheck::ReferentUnmapped, |eb| self.same_expr(ea, eb, depth + 1)),
             (ExprOperand::Profile(pa), ExprOperand::Expr(eb)) => self
                 .old_ast
                 .types
                 .profile_expr(pa)
-                .is_some_and(|ea| self.same_expr(ea, eb, depth + 1)),
+                .map_or(SigCheck::ReferentUnmapped, |ea| self.same_expr(ea, eb, depth + 1)),
         }
     }
 
-    fn same_profile(&mut self, a: ProfileId, b: ProfileId, depth: u32) -> bool {
+    fn same_profile(&mut self, a: ProfileId, b: ProfileId, depth: u32) -> SigCheck {
         let (Some(ea), Some(eb)) =
             (self.old_ast.types.profile_expr(a), self.new_ast.types.profile_expr(b))
         else {
-            return false;
+            return SigCheck::ReferentUnmapped;
         };
         self.same_expr(ea, eb, depth + 1)
     }
 
-    fn same_nns(&mut self, a: NnsId, b: NnsId, depth: u32) -> bool {
+    fn same_nns(&mut self, a: NnsId, b: NnsId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let ca = self.old_ast.types.canonical_nns(a);
         let cb = self.new_ast.types.canonical_nns(b);
         match (self.old_ast.types.nns_view(ca), self.new_ast.types.nns_view(cb)) {
-            (Nns::Global, Nns::Global) => true,
+            (Nns::Global, Nns::Global) => SigCheck::Equal,
             (Nns::Namespace { ns: na, .. }, Nns::Namespace { ns: nb, .. })
             | (Nns::NamespaceAlias { ns: na, .. }, Nns::NamespaceAlias { ns: nb, .. })
             | (Nns::Namespace { ns: na, .. }, Nns::NamespaceAlias { ns: nb, .. })
@@ -963,25 +1603,36 @@ impl SemEquiv<'_> {
                 Nns::Identifier { prefix: pa, name: sa },
                 Nns::Identifier { prefix: pb, name: sb },
             ) => {
-                self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb)
-                    && self.same_opt_nns(pa, pb, depth + 1)
+                if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_opt_nns(pa, pb, depth + 1)
             }
             (Nns::Splice(ea), Nns::Splice(eb)) => self.same_expr(ea, eb, depth + 1),
-            _ => false,
+            (
+                Nns::Global
+                | Nns::Namespace { .. }
+                | Nns::NamespaceAlias { .. }
+                | Nns::Type { .. }
+                | Nns::Identifier { .. }
+                | Nns::Splice(_),
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_opt_nns(&mut self, a: Option<NnsId>, b: Option<NnsId>, depth: u32) -> bool {
+    fn same_opt_nns(&mut self, a: Option<NnsId>, b: Option<NnsId>, depth: u32) -> SigCheck {
         match (a, b) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(a), Some(b)) => self.same_nns(a, b, depth + 1),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_template_name(&mut self, a: TemplateNameId, b: TemplateNameId, depth: u32) -> bool {
+    fn same_template_name(&mut self, a: TemplateNameId, b: TemplateNameId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let ca = self.old_ast.types.canonical_template_name(a);
         let cb = self.new_ast.types.canonical_template_name(b);
@@ -994,13 +1645,20 @@ impl SemEquiv<'_> {
                 TemplateName::DependentIdentifier { nns: na, name: sa },
                 TemplateName::DependentIdentifier { nns: nb, name: sb },
             ) => {
-                self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb)
-                    && self.same_nns(na, nb, depth + 1)
+                if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_nns(na, nb, depth + 1)
             }
             (
                 TemplateName::DependentOperator { nns: na, op: oa },
                 TemplateName::DependentOperator { nns: nb, op: ob },
-            ) => oa == ob && self.same_nns(na, nb, depth + 1),
+            ) => {
+                if oa != ob {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_nns(na, nb, depth + 1)
+            }
             (
                 TemplateName::CanonTemplateTemplateParm { depth: da, index: ia, pack: pa },
                 TemplateName::CanonTemplateTemplateParm { depth: db, index: ib, pack: pb },
@@ -1008,16 +1666,20 @@ impl SemEquiv<'_> {
             | (
                 TemplateName::TemplateTemplateParm { depth: da, index: ia, pack: pa, .. },
                 TemplateName::TemplateTemplateParm { depth: db, index: ib, pack: pb, .. },
-            ) => da == db && ia == ib && pa == pb,
+            ) => SigCheck::from_bool(da == db && ia == ib && pa == pb),
             (
                 TemplateName::SubstTemplateTemplateParmPack { index: ia, args: aa, .. },
                 TemplateName::SubstTemplateTemplateParmPack { index: ib, args: ab, .. },
-            ) => ia == ib && self.same_arg_list(aa, ab, depth + 1),
+            ) => {
+                if ia != ib {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_arg_list(aa, ab, depth + 1)
+            }
             (TemplateName::Overloaded(sa), TemplateName::Overloaded(sb)) => {
                 let da = self.old_ast.types.name_decls(sa);
                 let db = self.new_ast.types.name_decls(sb);
-                da.len() == db.len()
-                    && da.iter().zip(db).all(|(&x, &y)| self.same_entity(x, y, depth + 1))
+                self.same_entity_set_bijection(da, db, depth + 1)
             }
             (TemplateName::SpliceProfile(pa), TemplateName::SpliceProfile(pb)) => {
                 self.same_profile(pa, pb, depth + 1)
@@ -1025,7 +1687,7 @@ impl SemEquiv<'_> {
             (TemplateName::Splice { expr: ea, .. }, TemplateName::Splice { expr: eb, .. }) => {
                 self.same_expr(ea, eb, depth + 1)
             }
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
@@ -1034,35 +1696,42 @@ impl SemEquiv<'_> {
         a: Option<ArgListId>,
         b: Option<ArgListId>,
         depth: u32,
-    ) -> bool {
+    ) -> SigCheck {
         match (a, b) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(a), Some(b)) => self.same_arg_list(
                 self.old_ast.types.canonical_args(a),
                 self.new_ast.types.canonical_args(b),
                 depth + 1,
             ),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_arg_list(&mut self, a: ArgListId, b: ArgListId, depth: u32) -> bool {
+    fn same_arg_list(&mut self, a: ArgListId, b: ArgListId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let aa = self.old_ast.types.args(a);
         let ab = self.new_ast.types.args(b);
         if aa.len() != ab.len() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
+        let mut acc = SigCheck::Equal;
         for (&x, &y) in aa.iter().zip(ab) {
             let cx = self.old_ast.types.canonical_arg(x);
             let cy = self.new_ast.types.canonical_arg(y);
-            let ok = match (cx.view(), cy.view()) {
-                (ArgView::Null, ArgView::Null) => true,
+            let step = match (cx.view(), cy.view()) {
+                (ArgView::Null, ArgView::Null) => SigCheck::Equal,
                 (ArgView::Type(ta), ArgView::Type(tb)) => self.same_type(ta, tb, depth + 1),
                 (ArgView::Value { ty: ta, value: va }, ArgView::Value { ty: tb, value: vb }) => {
-                    self.same_type(ta, tb, depth + 1) && self.same_const_value(va, vb, depth + 1)
+                    let t = self.same_type(ta, tb, depth + 1);
+                    if t == SigCheck::SignatureChanged {
+                        SigCheck::SignatureChanged
+                    } else {
+                        t.combine(self.same_const_value(va, vb, depth + 1))
+                    }
                 }
                 (ArgView::Template(na), ArgView::Template(nb)) => {
                     self.same_template_name(na, nb, depth + 1)
@@ -1070,7 +1739,13 @@ impl SemEquiv<'_> {
                 (
                     ArgView::TemplateExpansion { name: na, num_expansions: xa },
                     ArgView::TemplateExpansion { name: nb, num_expansions: xb },
-                ) => xa == xb && self.same_template_name(na, nb, depth + 1),
+                ) => {
+                    if xa == xb {
+                        self.same_template_name(na, nb, depth + 1)
+                    } else {
+                        SigCheck::SignatureChanged
+                    }
+                }
                 (ArgView::Profile(pa), ArgView::Profile(pb)) => {
                     self.same_profile(pa, pb, depth + 1)
                 }
@@ -1081,25 +1756,35 @@ impl SemEquiv<'_> {
                     .new_ast
                     .types
                     .profile_expr(pb)
-                    .is_some_and(|eb| self.same_expr(ea, eb, depth + 1)),
+                    .map_or(SigCheck::ReferentUnmapped, |eb| self.same_expr(ea, eb, depth + 1)),
                 (ArgView::Profile(pa), ArgView::Expr { expr: eb, .. }) => self
                     .old_ast
                     .types
                     .profile_expr(pa)
-                    .is_some_and(|ea| self.same_expr(ea, eb, depth + 1)),
+                    .map_or(SigCheck::ReferentUnmapped, |ea| self.same_expr(ea, eb, depth + 1)),
                 (ArgView::Pack(pa), ArgView::Pack(pb)) => self.same_arg_list(pa, pb, depth + 1),
-                _ => false,
+                (
+                    ArgView::Null
+                    | ArgView::Type(_)
+                    | ArgView::Value { .. }
+                    | ArgView::Template(_)
+                    | ArgView::TemplateExpansion { .. }
+                    | ArgView::Profile(_)
+                    | ArgView::Expr { .. }
+                    | ArgView::Pack(_),
+                    _,
+                ) => SigCheck::SignatureChanged,
             };
-            if !ok {
-                return false;
-            }
+            seq_check!(acc, step);
         }
-        true
+        acc
     }
 
-    fn same_const_value(&mut self, a: ConstValueId, b: ConstValueId, depth: u32) -> bool {
+    #[allow(clippy::too_many_lines)]
+    fn same_const_value(&mut self, a: ConstValueId, b: ConstValueId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         match (self.old_ast.consts.get(a), self.new_ast.consts.get(b)) {
             (ConstValue::Scalar(sa), ConstValue::Scalar(sb)) => match (sa, sb) {
@@ -1107,20 +1792,31 @@ impl SemEquiv<'_> {
                     Scalar::Int { ty: ta, signed: sga, bits: ba },
                     Scalar::Int { ty: tb, signed: sgb, bits: bb },
                 ) => {
-                    sga == sgb
-                        && ba.width() == bb.width()
-                        && ba.words() == bb.words()
-                        && self.same_type(ta, tb, depth + 1)
+                    if sga != sgb || ba.width() != bb.width() || ba.words() != bb.words() {
+                        return SigCheck::SignatureChanged;
+                    }
+                    self.same_type(ta, tb, depth + 1)
                 }
                 (Scalar::Bool { ty: ta, value: va }, Scalar::Bool { ty: tb, value: vb }) => {
-                    va == vb && self.same_type(ta, tb, depth + 1)
+                    if va != vb {
+                        return SigCheck::SignatureChanged;
+                    }
+                    self.same_type(ta, tb, depth + 1)
                 }
                 (
                     Scalar::Float { ty: ta, kind: ka, bits: ba },
                     Scalar::Float { ty: tb, kind: kb, bits: bb },
-                ) => ka == kb && ba == bb && self.same_type(ta, tb, depth + 1),
+                ) => {
+                    if ka != kb || ba != bb {
+                        return SigCheck::SignatureChanged;
+                    }
+                    self.same_type(ta, tb, depth + 1)
+                }
                 (Scalar::Null { ty: ta, kind: ka }, Scalar::Null { ty: tb, kind: kb }) => {
-                    ka == kb && self.same_type(ta, tb, depth + 1)
+                    if ka != kb {
+                        return SigCheck::SignatureChanged;
+                    }
+                    self.same_type(ta, tb, depth + 1)
                 }
                 (
                     Scalar::Pointer {
@@ -1140,59 +1836,89 @@ impl SemEquiv<'_> {
                         unions: ub,
                     },
                 ) => {
-                    oa == ob
-                        && pa == pb
-                        && ua.is_none() == ub.is_none()
-                        && (ua.is_none()
-                            || self
-                                .old_ast
-                                .consts
-                                .union_path(ua)
-                                .iter()
-                                .zip(self.new_ast.consts.union_path(ub))
-                                .all(|(&fa, &fb)| self.same_entity(fa, fb, depth + 1)))
-                        && self.same_type(ta, tb, depth + 1)
-                        && self.same_opt_type(da, db, depth + 1)
-                        && self.same_ptr_base(ba, bb, depth + 1)
+                    if oa != ob || pa != pb || ua.is_none() != ub.is_none() {
+                        return SigCheck::SignatureChanged;
+                    }
+                    let mut acc = SigCheck::Equal;
+                    if !ua.is_none() {
+                        // L3 fix: check union_path slice lengths before zipping.
+                        let up_a = self.old_ast.consts.union_path(ua);
+                        let up_b = self.new_ast.consts.union_path(ub);
+                        if up_a.len() != up_b.len() {
+                            return SigCheck::SignatureChanged;
+                        }
+                        for (&fa, &fb) in up_a.iter().zip(up_b) {
+                            seq_check!(acc, self.same_entity(fa, fb, depth + 1));
+                        }
+                    }
+                    seq_check!(acc, self.same_type(ta, tb, depth + 1));
+                    seq_check!(acc, self.same_opt_type(da, db, depth + 1));
+                    seq_check!(acc, self.same_ptr_base(ba, bb, depth + 1));
+                    acc
                 }
                 (
                     Scalar::MemberPtr { ty: ta, member: ma, kind: ka, derived: da, path: pa },
                     Scalar::MemberPtr { ty: tb, member: mb, kind: kb, derived: db, path: pb },
                 ) => {
-                    ka == kb
-                        && da == db
-                        && pa.len() == pb.len()
-                        && self.same_type(ta, tb, depth + 1)
-                        && self.same_entity(ma, mb, depth + 1)
-                        && pa.iter().zip(pb).all(|(&x, &y)| self.same_entity(x, y, depth + 1))
+                    if ka != kb || da != db || pa.len() != pb.len() {
+                        return SigCheck::SignatureChanged;
+                    }
+                    let mut acc = self.same_type(ta, tb, depth + 1);
+                    if acc == SigCheck::SignatureChanged {
+                        return SigCheck::SignatureChanged;
+                    }
+                    seq_check!(acc, self.same_entity(ma, mb, depth + 1));
+                    for (&x, &y) in pa.iter().zip(pb) {
+                        seq_check!(acc, self.same_entity(x, y, depth + 1));
+                    }
+                    acc
                 }
-                _ => false,
+                (Scalar::Reflection { .. }, Scalar::Reflection { .. }) => {
+                    // C++26 `std::meta::info` constant values are not yet
+                    // projected across ASTs: refuse rather than guessing equal
+                    // or falsely reporting a signature change.
+                    SigCheck::ReferentUnmapped
+                }
+                _ => SigCheck::SignatureChanged,
             },
             (ConstValue::Aggregate(ia), ConstValue::Aggregate(ib)) => {
-                ia.bytes == ib.bytes
-                    && ia.padding == ib.padding
-                    && ia.relocs.len() == ib.relocs.len()
-                    && ia.unions.len() == ib.unions.len()
-                    && self.same_type(ia.ty, ib.ty, depth + 1)
-                    && ia.relocs.iter().zip(ib.relocs).all(|(ra, rb)| {
-                        ra.at == rb.at && self.same_const_value(ra.value, rb.value, depth + 1)
-                    })
-                    && ia.unions.iter().zip(ib.unions).all(|(ua, ub)| {
-                        ua.at == ub.at && self.same_entity(ua.field, ub.field, depth + 1)
-                    })
+                if ia.bytes != ib.bytes
+                    || ia.padding != ib.padding
+                    || ia.relocs.len() != ib.relocs.len()
+                    || ia.unions.len() != ib.unions.len()
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_type(ia.ty, ib.ty, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                for (ra, rb) in ia.relocs.iter().zip(ib.relocs) {
+                    if ra.at != rb.at {
+                        return SigCheck::SignatureChanged;
+                    }
+                    seq_check!(acc, self.same_const_value(ra.value, rb.value, depth + 1));
+                }
+                for (ua, ub) in ia.unions.iter().zip(ib.unions) {
+                    if ua.at != ub.at {
+                        return SigCheck::SignatureChanged;
+                    }
+                    seq_check!(acc, self.same_entity(ua.field, ub.field, depth + 1));
+                }
+                acc
             }
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_ptr_base(&mut self, a: PtrBase, b: PtrBase, depth: u32) -> bool {
+    fn same_ptr_base(&mut self, a: PtrBase, b: PtrBase, depth: u32) -> SigCheck {
         match (a, b) {
             (PtrBase::Decl(da), PtrBase::Decl(db))
             | (PtrBase::Function(da), PtrBase::Function(db)) => self.same_entity(da, db, depth + 1),
             (PtrBase::Const(ca), PtrBase::Const(cb)) => self.same_const_value(ca, cb, depth + 1),
             (PtrBase::TypeInfo(ta), PtrBase::TypeInfo(tb)) => self.same_type(ta, tb, depth + 1),
-            (PtrBase::Absolute, PtrBase::Absolute) => true,
-            _ => false,
+            (PtrBase::Absolute, PtrBase::Absolute) => SigCheck::Equal,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
@@ -1218,21 +1944,25 @@ impl SemEquiv<'_> {
         e
     }
 
-    fn same_opt_expr(&mut self, a: Option<ExprId>, b: Option<ExprId>, depth: u32) -> bool {
+    fn same_opt_expr(&mut self, a: Option<ExprId>, b: Option<ExprId>, depth: u32) -> SigCheck {
         match (a, b) {
-            (None, None) => true,
+            (None, None) => SigCheck::Equal,
             (Some(a), Some(b)) => self.same_expr(a, b, depth + 1),
-            _ => false,
+            _ => SigCheck::SignatureChanged,
         }
     }
 
-    fn same_expr_list(&mut self, a: ListId, b: ListId, depth: u32) -> bool {
+    fn same_expr_list(&mut self, a: ListId, b: ListId, depth: u32) -> SigCheck {
         let la = self.old_ast.lists.get(a);
         let lb = self.new_ast.lists.get(b);
         if la.len() != lb.len() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
-        la.iter().zip(lb).all(|(&x, &y)| self.same_expr(ExprId::new(x), ExprId::new(y), depth + 1))
+        let mut acc = SigCheck::Equal;
+        for (&x, &y) in la.iter().zip(lb) {
+            seq_check!(acc, self.same_expr(ExprId::new(x), ExprId::new(y), depth + 1));
+        }
+        acc
     }
 
     fn same_decl_name_raw(
@@ -1258,9 +1988,10 @@ impl SemEquiv<'_> {
         clippy::too_many_lines,
         reason = "structural expression comparator for constraints and dependent exprs"
     )]
-    fn same_expr(&mut self, old_e: ExprId, new_e: ExprId, depth: u32) -> bool {
+    fn same_expr(&mut self, old_e: ExprId, new_e: ExprId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
-            return false;
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
         }
         let oe = Self::unwrap_transparent_expr(self.old_ast, old_e);
         let ne = Self::unwrap_transparent_expr(self.new_ast, new_e);
@@ -1269,148 +2000,217 @@ impl SemEquiv<'_> {
         let on = *ox.get(oe);
         let nn = *nx.get(ne);
         if on.kind() != nn.kind() {
-            return false;
+            return SigCheck::SignatureChanged;
         }
         match on.kind() {
             EK::ConceptSpecializationExpr => {
                 let (Some(oc), Some(nc)) = (DeclId::from_raw(on.a()), DeclId::from_raw(nn.a()))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                self.same_entity(oc, nc, depth + 1)
-                    && self.same_opt_arg_list(
+                let mut acc = self.same_entity(oc, nc, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         ArgListId::from_raw(on.b()),
                         ArgListId::from_raw(nn.b()),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::DeclRefExpr => {
-                self.same_entity(ox.decl(oe), nx.decl(ne), depth + 1)
-                    && self.same_opt_arg_list(
+                let mut acc = self.same_entity(ox.decl(oe), nx.decl(ne), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         ox.decl_ref_extra(oe).and_then(|r| r.template_args),
                         nx.decl_ref_extra(ne).and_then(|r| r.template_args),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::MemberExpr => {
-                on.has(ExprFlags::ARROW) == nn.has(ExprFlags::ARROW)
-                    && self.same_entity(ox.decl(oe), nx.decl(ne), depth + 1)
-                    && self.same_opt_arg_list(
+                if on.has(ExprFlags::ARROW) != nn.has(ExprFlags::ARROW) {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_entity(ox.decl(oe), nx.decl(ne), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         ox.decl_ref_extra(oe).and_then(|r| r.template_args),
                         nx.decl_ref_extra(ne).and_then(|r| r.template_args),
                         depth + 1,
                     )
-                    && self.same_opt_expr(
+                );
+                seq_check!(
+                    acc,
+                    self.same_opt_expr(
                         ExprId::from_raw(on.a()),
                         ExprId::from_raw(nn.a()),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::DependentScopeDeclRefExpr => {
-                self.same_opt_nns(NnsId::from_raw(on.a()), NnsId::from_raw(nn.a()), depth + 1)
-                    && self.same_decl_name_raw(
-                        crate::names::DeclName::from_raw(on.b()),
-                        crate::names::DeclName::from_raw(nn.b()),
-                    )
-                    && self.same_opt_arg_list(
+                if !self.same_decl_name_raw(
+                    crate::names::DeclName::from_raw(on.b()),
+                    crate::names::DeclName::from_raw(nn.b()),
+                ) {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc =
+                    self.same_opt_nns(NnsId::from_raw(on.a()), NnsId::from_raw(nn.a()), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         self.old_ast.templates.expr_targs.get(oe).copied(),
                         self.new_ast.templates.expr_targs.get(ne).copied(),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::UnresolvedLookupExpr => {
-                (on.aux() & 1) == (nn.aux() & 1)
-                    && self.same_decl_name_raw(
+                if (on.aux() & 1) != (nn.aux() & 1)
+                    || !self.same_decl_name_raw(
                         crate::names::DeclName::from_raw(on.a()),
                         crate::names::DeclName::from_raw(nn.a()),
                     )
-                    && self.same_opt_nns(
-                        self.old_ast.templates.expr_nns.get(oe).copied(),
-                        self.new_ast.templates.expr_nns.get(ne).copied(),
-                        depth + 1,
-                    )
-                    && self.same_opt_arg_list(
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_nns(
+                    self.old_ast.templates.expr_nns.get(oe).copied(),
+                    self.new_ast.templates.expr_nns.get(ne).copied(),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         self.old_ast.templates.expr_targs.get(oe).copied(),
                         self.new_ast.templates.expr_targs.get(ne).copied(),
                         depth + 1,
                     )
+                );
+                let old_cands = self.old_ast.unresolved_decls(oe);
+                let new_cands = self.new_ast.unresolved_decls(ne);
+                if !old_cands.is_empty() || !new_cands.is_empty() {
+                    seq_check!(
+                        acc,
+                        self.same_entity_set_bijection(&old_cands, &new_cands, depth + 1)
+                    );
+                }
+                acc
             }
             EK::CXXDependentScopeMemberExpr => {
                 let ob = ExprId::from_raw(on.a());
                 let nb = ExprId::from_raw(nn.a());
                 let o_arrow = ob.is_some() && (on.aux() & 1) != 0;
                 let n_arrow = nb.is_some() && (nn.aux() & 1) != 0;
-                o_arrow == n_arrow
-                    && self.same_decl_name_raw(
+                if o_arrow != n_arrow
+                    || !self.same_decl_name_raw(
                         crate::names::DeclName::from_raw(on.b()),
                         crate::names::DeclName::from_raw(nn.b()),
                     )
-                    && self.same_opt_nns(
-                        self.old_ast.templates.expr_nns.get(oe).copied(),
-                        self.new_ast.templates.expr_nns.get(ne).copied(),
-                        depth + 1,
-                    )
-                    && self.same_opt_arg_list(
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_nns(
+                    self.old_ast.templates.expr_nns.get(oe).copied(),
+                    self.new_ast.templates.expr_nns.get(ne).copied(),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_arg_list(
                         self.old_ast.templates.expr_targs.get(oe).copied(),
                         self.new_ast.templates.expr_targs.get(ne).copied(),
                         depth + 1,
                     )
-                    && self.same_opt_expr(ob, nb, depth + 1)
+                );
+                seq_check!(acc, self.same_opt_expr(ob, nb, depth + 1));
+                acc
             }
-            EK::CXXThisExpr => ox.this_is_implicit(oe) == nx.this_is_implicit(ne),
+            EK::CXXThisExpr => {
+                SigCheck::from_bool(ox.this_is_implicit(oe) == nx.this_is_implicit(ne))
+            }
             EK::IntegerLiteral => {
-                if !self.same_type(on.ty(), nn.ty(), depth + 1) {
-                    return false;
+                let acc = self.same_type(on.ty(), nn.ty(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
-                match (ox.int_value(oe), nx.int_value(ne)) {
-                    (Some(a), Some(b)) => a == b,
+                let val_res = match (ox.int_value(oe), nx.int_value(ne)) {
+                    (Some(a), Some(b)) => SigCheck::from_bool(a == b),
                     (None, None) => match (ox.literal_const(oe), nx.literal_const(ne)) {
                         (Some(a), Some(b)) => self.same_const_value(a, b, depth + 1),
-                        _ => false,
+                        _ => SigCheck::SignatureChanged,
                     },
-                    _ => false,
-                }
+                    _ => SigCheck::SignatureChanged,
+                };
+                acc.combine(val_res)
             }
             EK::FloatingLiteral => {
-                if !self.same_type(on.ty(), nn.ty(), depth + 1) {
-                    return false;
+                let acc = self.same_type(on.ty(), nn.ty(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
                 match (ox.literal_const(oe), nx.literal_const(ne)) {
-                    (Some(a), Some(b)) => self.same_const_value(a, b, depth + 1),
-                    _ => false,
+                    (Some(a), Some(b)) => acc.combine(self.same_const_value(a, b, depth + 1)),
+                    _ => SigCheck::SignatureChanged,
                 }
             }
             EK::CharacterLiteral => {
-                on.aux() == nn.aux()
-                    && on.a() == nn.a()
-                    && self.same_type(on.ty(), nn.ty(), depth + 1)
+                if on.aux() != nn.aux() || on.a() != nn.a() {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_type(on.ty(), nn.ty(), depth + 1)
             }
-            EK::CXXBoolLiteralExpr => ox.bool_value(oe) == nx.bool_value(ne),
+            EK::CXXBoolLiteralExpr => SigCheck::from_bool(ox.bool_value(oe) == nx.bool_value(ne)),
             EK::CXXNullPtrLiteralExpr
             | EK::GNUNullExpr
             | EK::ImplicitValueInitExpr
             | EK::CXXScalarValueInitExpr => self.same_type(on.ty(), nn.ty(), depth + 1),
             EK::StringLiteral => {
-                if !self.same_type(on.ty(), nn.ty(), depth + 1) {
-                    return false;
+                let acc = self.same_type(on.ty(), nn.ty(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
                 }
                 let (Some(sa), Some(sb)) = (
                     crate::ids::StringLitId::try_new(on.a()),
                     crate::ids::StringLitId::try_new(nn.a()),
                 ) else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
-                let la = self.old_ast.strings.get(sa);
-                let lb = self.new_ast.strings.get(sb);
-                la == lb
+                acc.combine(SigCheck::from_bool(
+                    self.old_ast.strings.get(sa) == self.new_ast.strings.get(sb),
+                ))
             }
             EK::UnaryOperator => {
-                on.aux() == nn.aux()
-                    && self.same_opt_expr(
-                        ExprId::from_raw(on.a()),
-                        ExprId::from_raw(nn.a()),
-                        depth + 1,
-                    )
+                if on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_opt_expr(ExprId::from_raw(on.a()), ExprId::from_raw(nn.a()), depth + 1)
             }
             EK::ParenExpr | EK::PackExpansionExpr | EK::CXXNoexceptExpr => {
                 self.same_opt_expr(ExprId::from_raw(on.a()), ExprId::from_raw(nn.a()), depth + 1)
@@ -1419,51 +2219,89 @@ impl SemEquiv<'_> {
             | EK::ArraySubscriptExpr
             | EK::PackIndexingExpr
             | EK::CXXFoldExpr => {
-                on.aux() == nn.aux()
-                    && self.same_opt_expr(
-                        ExprId::from_raw(on.a()),
-                        ExprId::from_raw(nn.a()),
-                        depth + 1,
-                    )
-                    && self.same_opt_expr(
+                if on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_expr(
+                    ExprId::from_raw(on.a()),
+                    ExprId::from_raw(nn.a()),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_expr(
                         ExprId::from_raw(on.b()),
                         ExprId::from_raw(nn.b()),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::CompoundAssignOperator => {
-                on.aux() == nn.aux()
-                    && self.same_opt_expr(
-                        ExprId::from_raw(on.a()),
-                        ExprId::from_raw(nn.a()),
-                        depth + 1,
-                    )
-                    && self.same_expr(
+                if on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_expr(
+                    ExprId::from_raw(on.a()),
+                    ExprId::from_raw(nn.a()),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_expr(
                         ox.compound_assign(oe).rhs,
                         nx.compound_assign(ne).rhs,
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::ConditionalOperator => {
                 let [ot, of_] = ox.cond_arms(oe);
                 let [nt, nf_] = nx.cond_arms(ne);
-                self.same_opt_expr(ExprId::from_raw(on.a()), ExprId::from_raw(nn.a()), depth + 1)
-                    && self.same_expr(ot, nt, depth + 1)
-                    && self.same_expr(of_, nf_, depth + 1)
+                let mut acc = self.same_opt_expr(
+                    ExprId::from_raw(on.a()),
+                    ExprId::from_raw(nn.a()),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr(ot, nt, depth + 1));
+                seq_check!(acc, self.same_expr(of_, nf_, depth + 1));
+                acc
             }
             EK::CallExpr | EK::CXXMemberCallExpr | EK::CXXOperatorCallExpr => {
-                (on.kind() != EK::CXXOperatorCallExpr || on.aux() == nn.aux())
-                    && self.same_opt_expr(
-                        ExprId::from_raw(on.a()),
-                        ExprId::from_raw(nn.a()),
-                        depth + 1,
-                    )
-                    && self.same_expr_list(ListId::new(on.b()), ListId::new(nn.b()), depth + 1)
+                if on.kind() == EK::CXXOperatorCallExpr && on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_opt_expr(
+                    ExprId::from_raw(on.a()),
+                    ExprId::from_raw(nn.a()),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_expr_list(ListId::new(on.b()), ListId::new(nn.b()), depth + 1)
+                );
+                acc
             }
             EK::CXXRewrittenBinaryOperator => {
                 let (oop, ow) = ox.rewritten_written(oe);
                 let (nop, nw) = nx.rewritten_written(ne);
-                oop == nop && self.same_expr_list(ow, nw, depth + 1)
+                if oop != nop {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_expr_list(ow, nw, depth + 1)
             }
             EK::InitListExpr | EK::ParenListExpr | EK::BinaryConditionalOperator => {
                 self.same_expr_list(ListId::new(on.a()), ListId::new(nn.a()), depth + 1)
@@ -1475,34 +2313,61 @@ impl SemEquiv<'_> {
             | EK::CXXReinterpretCastExpr
             | EK::CXXDynamicCastExpr
             | EK::BuiltinBitCastExpr => {
-                on.aux() == nn.aux()
-                    && on.value_category() == nn.value_category()
-                    && self.same_type(on.ty(), nn.ty(), depth + 1)
-                    && self.same_opt_expr(
+                if on.aux() != nn.aux() || on.value_category() != nn.value_category() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_type(on.ty(), nn.ty(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_expr(
                         ExprId::from_raw(on.a()),
                         ExprId::from_raw(nn.a()),
                         depth + 1,
                     )
+                );
+                acc
             }
             EK::CXXUnresolvedConstructExpr => {
-                (on.aux() & 1) == (nn.aux() & 1)
-                    && self.same_type(
-                        ox.unresolved_construct_type(oe),
-                        nx.unresolved_construct_type(ne),
-                        depth + 1,
-                    )
-                    && self.same_expr_list(ListId::new(on.a()), ListId::new(nn.a()), depth + 1)
+                if (on.aux() & 1) != (nn.aux() & 1) {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_type(
+                    ox.unresolved_construct_type(oe),
+                    nx.unresolved_construct_type(ne),
+                    depth + 1,
+                );
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_expr_list(ListId::new(on.a()), ListId::new(nn.a()), depth + 1)
+                );
+                acc
             }
             EK::CXXConstructExpr | EK::CXXTemporaryObjectExpr => {
-                self.same_type(on.ty(), nn.ty(), depth + 1)
-                    && self.same_entity(ox.constructor(oe), nx.constructor(ne), depth + 1)
-                    && self.same_expr_list(ListId::new(on.b()), ListId::new(nn.b()), depth + 1)
+                let mut acc = self.same_type(on.ty(), nn.ty(), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_entity(ox.constructor(oe), nx.constructor(ne), depth + 1)
+                );
+                seq_check!(
+                    acc,
+                    self.same_expr_list(ListId::new(on.b()), ListId::new(nn.b()), depth + 1)
+                );
+                acc
             }
             EK::UnaryExprOrTypeTraitExpr => {
                 if on.aux() != nn.aux()
                     || on.has(ExprFlags::ARG_IS_TYPE) != nn.has(ExprFlags::ARG_IS_TYPE)
                 {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 if on.has(ExprFlags::ARG_IS_TYPE) {
                     self.same_opt_type(ox.trait_type_arg(oe), nx.trait_type_arg(ne), depth + 1)
@@ -1516,55 +2381,76 @@ impl SemEquiv<'_> {
             }
             EK::TypeTraitExpr => {
                 if on.aux() != nn.aux() {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 let oa: Vec<QualType> = self.old_ast.lists.iter(ox.type_trait_args(oe)).collect();
                 let na: Vec<QualType> = self.new_ast.lists.iter(nx.type_trait_args(ne)).collect();
-                oa.len() == na.len()
-                    && oa.into_iter().zip(na).all(|(a, b)| self.same_type(a, b, depth + 1))
+                if oa.len() != na.len() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = SigCheck::Equal;
+                for (a, b) in oa.into_iter().zip(na) {
+                    seq_check!(acc, self.same_type(a, b, depth + 1));
+                }
+                acc
             }
             EK::ArrayTypeTraitExpr => {
-                on.aux() == nn.aux()
-                    && self.same_type(ox.array_trait_type(oe), nx.array_trait_type(ne), depth + 1)
-                    && self.same_opt_expr(ox.array_trait(oe).dim, nx.array_trait(ne).dim, depth + 1)
+                if on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc =
+                    self.same_type(ox.array_trait_type(oe), nx.array_trait_type(ne), depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(
+                    acc,
+                    self.same_opt_expr(ox.array_trait(oe).dim, nx.array_trait(ne).dim, depth + 1,)
+                );
+                acc
             }
             EK::ExpressionTraitExpr => {
-                on.aux() == nn.aux()
-                    && self.same_expr(
-                        ox.expression_trait_operand(oe),
-                        nx.expression_trait_operand(ne),
-                        depth + 1,
-                    )
+                if on.aux() != nn.aux() {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_expr(
+                    ox.expression_trait_operand(oe),
+                    nx.expression_trait_operand(ne),
+                    depth + 1,
+                )
             }
             EK::SizeOfPackExpr => match (DeclId::from_raw(on.a()), DeclId::from_raw(nn.a())) {
                 (Some(a), Some(b)) => self.same_entity(a, b, depth + 1),
-                _ => false,
+                _ => SigCheck::SignatureChanged,
             },
             EK::CXXTypeidExpr => match (ox.typeid_operand(oe), nx.typeid_operand(ne)) {
                 (TypeidOperand::Type(a), TypeidOperand::Type(b)) => self.same_type(a, b, depth + 1),
                 (TypeidOperand::Expr(a), TypeidOperand::Expr(b)) => self.same_expr(a, b, depth + 1),
-                _ => false,
+                _ => SigCheck::SignatureChanged,
             },
             EK::RequiresExpr => {
                 let (Some(or), Some(nr)) =
                     (self.old_ast.requires_of(oe), self.new_ast.requires_of(ne))
                 else {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 };
                 let op: Vec<DeclId> = self.old_ast.lists.iter(or.params).collect();
                 let np: Vec<DeclId> = self.new_ast.lists.iter(nr.params).collect();
                 if op.len() != np.len() {
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
                 let saved_len = self.active_pairs.len();
+                let mut acc = SigCheck::Equal;
                 for (&a, &b) in op.iter().zip(&np) {
-                    if !self.same_opt_type(
+                    let step = self.same_opt_type(
                         self.old_ast.decls.get(a).ty(),
                         self.new_ast.decls.get(b).ty(),
                         depth + 1,
-                    ) {
+                    );
+                    acc = acc.combine(step);
+                    if acc == SigCheck::SignatureChanged {
                         self.active_pairs.truncate(saved_len);
-                        return false;
+                        return SigCheck::SignatureChanged;
                     }
                     self.active_pairs.push((a, b));
                 }
@@ -1572,11 +2458,10 @@ impl SemEquiv<'_> {
                 let nreqs = self.new_ast.templates.requirements(nr);
                 if oreqs.len() != nreqs.len() {
                     self.active_pairs.truncate(saved_len);
-                    return false;
+                    return SigCheck::SignatureChanged;
                 }
-                let mut all_ok = true;
                 for (a, b) in oreqs.iter().zip(nreqs) {
-                    let ok = match (*a, *b) {
+                    let step = match (*a, *b) {
                         (Requirement::Simple(ea), Requirement::Simple(eb))
                         | (Requirement::Nested(ea), Requirement::Nested(eb)) => {
                             self.same_expr(ea, eb, depth + 1)
@@ -1588,23 +2473,36 @@ impl SemEquiv<'_> {
                             Requirement::Compound { expr: ea, noexcept: na, constraint: ca },
                             Requirement::Compound { expr: eb, noexcept: nb, constraint: cb },
                         ) => {
-                            na.is_some() == nb.is_some()
-                                && self.same_expr(ea, eb, depth + 1)
-                                && self.same_opt_expr(ca, cb, depth + 1)
+                            if na.is_some() == nb.is_some() {
+                                let r1 = self.same_expr(ea, eb, depth + 1);
+                                if r1 == SigCheck::SignatureChanged {
+                                    SigCheck::SignatureChanged
+                                } else {
+                                    r1.combine(self.same_opt_expr(ca, cb, depth + 1))
+                                }
+                            } else {
+                                SigCheck::SignatureChanged
+                            }
                         }
-                        _ => false,
+                        _ => SigCheck::SignatureChanged,
                     };
-                    if !ok {
-                        all_ok = false;
+                    acc = acc.combine(step);
+                    if acc == SigCheck::SignatureChanged {
                         break;
                     }
                 }
                 self.active_pairs.truncate(saved_len);
-                all_ok
+                acc
             }
-            // All remaining expression kinds (lambdas, recovery, stmt-exprs, etc.)
-            // are strictly denied by default.
-            _ => false,
+            // Any other expression kind (lambdas, new/delete, coroutines,
+            // reflection splices, GNU extensions, etc.) is uncertifiable -> deny.
+            _ => SigCheck::ReferentUnmapped,
         }
     }
+}
+
+enum EntityMapLookup {
+    Mapped(DeclId),
+    Split,
+    Unmapped,
 }

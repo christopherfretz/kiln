@@ -160,6 +160,7 @@ fn run_case(
         let edit = ExactPathEdit {
             file_edits: vec![FileEdit { path: main.clone(), replacements: reps }],
             moves,
+            paste_floor: None,
         };
 
         let out = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts(), &edit, |u| {
@@ -258,8 +259,8 @@ fn assert_all_rejected(
         );
         assert_eq!(
             *reason,
-            Some(UnmappedReason::NoCounterpart),
-            "[{label}] moved root #{i} ({kind:?}) expected NoCounterpart, got {reason:?}"
+            Some(UnmappedReason::SignatureChanged),
+            "[{label}] moved root #{i} ({kind:?}) expected SignatureChanged, got {reason:?}"
         );
     }
     assert_eq!(
@@ -630,6 +631,7 @@ fn assert_header_drift_refused(label: &str, via_overlay: bool) {
                 replacements: vec![TextReplacement::insert(at, "// c\n")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
         let err = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, o, &edit, |_| ())
             .expect_err("header drift MUST be refused with ExactPathError::InputDrift");
@@ -677,6 +679,7 @@ fn attack_med2_edited_file_base_overlay_drift_refused() {
                 replacements: vec![TextReplacement::insert(at, "// edit\n")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
         let err = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, o, &edit, |_| ())
             .expect_err("edited-file base-overlay drift MUST be refused");
@@ -759,6 +762,7 @@ fn attack_med2_bmi_content_drift_refused() {
                 replacements: vec![TextReplacement::insert(at, "// edit\n")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
         let err = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts(), &edit, |_| ())
             .expect_err("BMI content drift at same path MUST be refused");

@@ -1778,20 +1778,73 @@ and read-only tooling queries on a finished `Ast`:
 #### 4.3.3 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
 When a tooling client applies a text edit for real and re-parses the edited
 program `P'` (spec/driver.md "Exact-path edited re-run"), `DeclMap`
-(`crates/kiln_ast/src/exact_map.rs`) maps every declaration in `P`'s `Ast`
-to `P'`'s `Ast`:
+(`crates/kiln_ast/src/exact_map.rs`, `crates/kiln_ast/src/exact_map_equiv.rs`)
+maps every declaration in `P`'s `Ast` to `P'`'s `Ast` via a **propose-then-certify**
+architecture enforcing **Invariant I**:
 
 - **Totality and 1-to-1 bijection:** every `DeclId` in `P` (`p_ast.decls.ids()`,
   including `p_ast.tu -> pp_ast.tu`) appears in **either** `forward`
   (`P DeclId -> P' DeclId`) **or** `unmapped` (`P DeclId -> UnmappedReason`),
   never both and never neither. `inverse` (`P' DeclId -> P DeclId`) is the
   exact inverse of `forward`. Whenever two `P` declarations compete for the
-  same `P'` declaration—within one pass or across passes (for example, a
-  pass-2 proposer colliding with a pass-1 mapping)—or multiple `P'`
-  declarations match one `P` declaration, none is guessed: any existing
-  mapping to that `P'` declaration is evicted and every competing `P`
-  declaration is marked `UnmappedReason::Ambiguous`. `DeclMap::verify_invariants`
-  checks both invariants.
+  same `P'` declaration—within one proposer or across proposers—or multiple
+  `P'` declarations match one `P` declaration, none is guessed: every
+  competing `P` declaration is evicted and marked `UnmappedReason::Ambiguous`.
+- **Invariant I (certified on EVERY mapped pair `(d, d') ∈ forward`):**
+  Every mapped pair `(d, d')` — whether kept, moved, interior, or implicit —
+  simultaneously satisfies:
+  1. **I-anchor:** `d` and `d'` have the same `DeclKind`, portable name, and
+     (for source-anchored declarations) valid corresponding physical anchor:
+     same `(file, shifted_extent)` and byte-equal source text for kept
+     declarations, the explicit `MovedDecl` target span for moved declarations,
+     or rigid shifted offset inside a mapped enclosing `MovedDecl` for moved
+     interiors; for Pass 2 implicit declarations, unique structural role
+     (special member kind, lambda ordinal, parameter index, `UsingShadow`
+     target, or unique TU-scope builtin).
+  2. **I-owner:** for every non-TU, non-explicitly-moved declaration,
+     `owner_P'(d') == forward(owner_P(d))` across all AST ownership edges
+     (template -> pattern/tparams, partial-spec/TTP -> tparams, function ->
+     params, using -> shadows, closure -> owner, binding -> decomp, implicit
+     guide -> class template, and `ctx`/lexical parent), and template/pattern
+     pairs are mutually coherent.
+  3. **I-sig (Tier-1 declared interface, strictly deny-by-default):**
+     `d` and `d'` have identical canonical declared interface under the final
+     `forward` relation across exhaustive matches with zero wildcard allow-alls
+     on `DeclKind`, `TypeView`, `ExprKind`, `ArgView`, `Nns`, and `ExcSpec`:
+     canonical types and qualifiers, function specifiers (`static`, `inline`,
+     `virtual`, pure, `deleted`, `defaulted`, `constexpr`/`consteval`,
+     `explicit`, exception specification, `abi_tag`, trailing `requires`),
+     variable specifiers (`static`, `thread_local`, `constexpr`, `constinit`,
+     `inline`, `abi_tag`), enum fixed underlying types and scoped bit, field
+     types/bit-width/mutable/unnamed bits, template parameter lists (depths,
+     indices, packs, NTTP types, nested TTP parameter lists, constraints,
+     template-head `requires`), concepts, partial and explicit specialization
+     primary templates and canonical arguments, `Using` target-set bijections
+     and qualifiers, `UsingDirective` / `NamespaceAlias` / `UsingEnum` targets,
+     `Friend` targets, `CXXDeductionGuide` and `CXXConversion` targets,
+     constant values (including pointer member/union paths), and dependent
+     signature expressions (`sizeof`, `alignof`, `decltype`, `noexcept`,
+     `UnresolvedLookupExpr` candidate-set bijections, etc.). Referenced
+     entities must correspond via `forward` (or canonical structure for
+     unmapped implicit/undeclared template specializations and target-fixed
+     compiler-predeclared ABI records such as `std::__va_list` on aarch64).
+     Recursion past the depth cap is denied as `ReferentUnmapped`.
+  4. **I-entity (redeclaration-group coherence):** for every `P` redeclaration
+     group `G`, all mapped members of `G` land in a single `P'` redeclaration
+     group `G'`; and for every `P'` redeclaration group `G'`, all mapped
+     pre-images of `G'` come from a single `P` redeclaration group `G` (no
+     entity splits and no entity merges).
+  `DeclMap::verify_invariants` verifies totality, bounds, bijection, I-anchor
+  (kind/name/role), I-owner, I-sig, and I-entity on every mapped pair;
+  `DeclMap::verify_invariants_with_sources` additionally verifies source-level
+  kept-extent byte equality and edit/move anchor consistency.
+- **Tier-1 vs Tier-3 identity boundary:** `"mapped"` certifies place, entity,
+  and declared interface (Tier 1) — **not** definition content (Tier 3:
+  function bodies, variable initializers, default argument expressions, class
+  member layouts). Body-only, initializer-only, and default-argument-only
+  changes on a declaration whose declared interface is unchanged remain
+  mapped; definition content is covered only through the written-reference
+  projection verdicts.
 - **Closed `UnmappedReason` enum (no `Other` catch-all):**
   - `NoExtent`: no §19 extent row recorded in `P` (non-implicit).
   - `MacroExpansion`: §19 full bounds, declared name, or namespace header
@@ -1808,8 +1861,9 @@ to `P'`'s `Ast`:
     contiguous file byte range (`SpansFiles`, `Synthetic`, `Imported`, or
     `StaleFile`).
   - `ExtentChangedByEdit`: a text replacement overlapped or modified the
-    declaration's extent (or a moved compound declaration changed byte
-    length so an interior declaration could not be shifted rigidly).
+    declaration's extent, kept source bytes differed between `P` and `P'`, or
+    a moved compound declaration changed byte length so an interior
+    declaration could not be shifted rigidly.
   - `DeletedByEdit`: a text replacement with empty or whitespace-only
     replacement text covered the declaration's entire extent and the
     declaration was not listed as moved.
@@ -1817,76 +1871,69 @@ to `P'`'s `Ast`:
     matched no declaration in `P'`.
   - `Ambiguous`: multiple `P'` candidates matched or multiple `P`
     declarations competed for the same `P'` declaration.
-  - `OwnerUnmapped`: the declaration's semantic owner in `P` did not map to
-    its candidate's semantic owner in `P'` (including interior declarations of
-    a rejected/unmapped moved block, or parameters, template patterns,
-    members, shadows, and locals evicted by the owner-coherence fixed-point).
-- **Mapping rules:**
-  1. `TranslationUnit`: `p_ast.tu -> pp_ast.tu`.
-  2. **Kept declarations in unedited and edited files (Pass 1A, plus unique
-     TU-scope builtins):** matched first so all untouched prelude entities
-     (namespaces, tags, unnamed structs/enums, concepts, primary templates,
-     builtins) are already in `forward` before moved declarations are checked.
-     Unedited files (untouched headers included) match by physical file
-     identity (`(dev, ino)` on Unix, normalized path elsewhere), exact §19
-     byte range, `DeclKind`, portable name, and matching semantic owner path
-     (narrowed by per-file inclusion ordinal for headers included multiple
-     times, plus `own`/`name` spans). Edited files shift byte ranges through
-     that file's sorted, non-overlapping `TextReplacement`s; any replacement
-     overlapping a declaration's extent yields `DeletedByEdit` or
-     `ExtentChangedByEdit` (for braced `Namespace`, `LinkageSpec`, and
-     `Export` scopes, edits strictly inside `{ ... }` that leave the header
-     and closing `}` untouched shift the closing offset cleanly so enclosing
-     namespaces remain mapped across member moves).
-  3. **Moved declarations (Pass 1B & Pass 1C, strictly deny-by-default):**
-     explicit `MovedDecl`s match by `(target_file, target_start, target_end,
-     DeclKind, portable_name)` in `P'` (narrowed by shifted `own`/`name` spans
-     when length is unchanged) and are filtered by structural semantic
-     compatibility (`crates/kiln_ast/src/exact_map_equiv.rs`) against
-     `forward`—with no verbatim-bytes bypass and no default-allow fallback:
-     every `DeclKind` is handled exhaustively, verifying canonical function
-     signatures (parameter/return types, cv/ref qualifiers, variadic/static/
-     exception-spec bits, trailing `requires`-clauses, specialization args),
-     template heads (parameter kinds, packs, NTTP types and constrained `auto`
-     concepts, nested TTP parameter lists, type-constraints, template-head
-     `requires`-clauses, and pattern compatibility), concepts, partial and
-     explicit specialization primary templates and canonical arguments,
-     `Using`/`UsingEnum`/`UsingDirective`/`NamespaceAlias`/unresolved-using
-     qualifiers and shadow targets, typed value/alias declarations, and an
-     explicit allow-list of named primary tags/scopes. Referenced entities
-     (including unnamed structs/enums, concepts, tags, and namespaces) must
-     resolve to the same entity via `forward` (or canonical specialization
-     structure), rejecting swapped overloads, swapped constraints/specializations,
-     unnamed-type swaps, and verbatim moves that silently rebind names (`Tag`
-     rebinding from `A::Tag` to `B::Tag`) while mapping valid moves (such as
-     requalifying `Tag -> A::Tag`). Interior declarations of a moved compound
-     declaration are strictly gated on their enclosing explicit `MovedDecl`
-     being mapped in `forward` (yielding `OwnerUnmapped` otherwise), shift
-     rigidly when length is preserved (`ExtentChangedByEdit` otherwise), and
-     undergo the same deny-by-default semantic compatibility and owner checks.
-  4. **Owner-mapped implicits and builtins (Pass 2, fixed-point):** implicit
-     class special members (injected-class-name, default/copy/move
-     constructor, copy/move assignment, destructor) of a mapped class map by
-     unique role; implicit `UsingShadow` / `ConstructorUsingShadow`
-     declarations of a mapped `Using` declaration map by mapped target entity
-     (`Ast::first`); implicit deduction guides (`CXXDeductionGuide` and
-     wrapping `FunctionTemplate`) map through their mapped `ClassTemplate`
-     owner by signature bucket and declaration order; lambda closure classes
-     (`Ast::closure_lambda` / `Ast::closure_owner`) map through their mapped
-     enclosing owner (by ordinal inside intact owners or shifted `[` offset
-     inside open scopes) together with their `operator()`, conversion
-     operators, static invokers, and implicit capture fields; implicit
-     `ParmVar`s and template parameters map by index through their mapped
-     owner; unique TU-scope implicit `__builtin_*` / `BuiltinTemplate` /
-     predefined compiler declarations map by `(DeclKind, name)`.
-  5. **Universal owner-coherence fixed-point (Pass 3):** after Pass 2 and all
-     collision evictions, every mapped non-TU, non-explicitly-moved declaration
-     `d -> d'` must satisfy `owner_P'(d') == forward(owner_P(d))` across all
-     AST ownership edges (template -> pattern/tparams, partial-spec/TTP ->
-     tparams, function -> params, using -> shadows, closure -> owner,
-     binding -> decomp, implicit guide -> class template, and `ctx`/lexical
-     parent), and template/pattern pairs remain mutually coherent. Violations
-     are evicted to a fixed point with `UnmappedReason::OwnerUnmapped`.
+  - `OwnerUnmapped`: `I-owner` failed — the declaration's semantic owner in
+    `P` did not map to its candidate's semantic owner in `P'` (including
+    interior declarations of a rejected/unmapped moved block, or declarations
+    evicted during certification because their owner was evicted).
+  - `SignatureChanged`: place was certified, but `I-sig` or `I-entity` failed
+    — the declared interface differs between `P` and `P'` (e.g., a kept or
+    moved declaration rebound a referenced type/value/concept/overload, an
+    overload collapsed, a `using` target set changed, or a redeclaration
+    group split/merged). For tooling clients, `SignatureChanged` is a finding.
+  - `ReferentUnmapped`: place was certified, but `I-sig` could not be proved
+    because the declared interface depends on an entity that has no
+    correspondence in `forward` (e.g., a macro-generated, edited, deleted, or
+    collision-evicted type, or a type nested past the comparator depth cap).
+    Kept strictly separate from `SignatureChanged` because for tooling clients
+    `ReferentUnmapped` is a refusal rather than a finding.
+- **Two-phase propose-then-certify algorithm:**
+  1. **Phase 1 — Proposers (candidate relation `C`, zero equivalence calls):**
+     Purely structural proposers build a 1-to-1 candidate bijection `C` (with
+     `Ambiguous` on any collision on either side) using sorted `(file, start,
+     end)` extent tables merged in O(N log N) and moved blocks stored in a
+     sorted interval index looked up in O(log K):
+     - *Pass 0:* `p_ast.tu -> pp_ast.tu`.
+     - *Pass 1A (kept declarations + unique TU-scope builtins):* unedited and
+       edited files match by physical file identity (`(dev, ino)` on Unix,
+       normalized path elsewhere), shifted §19 byte range, byte-equal kept
+       source text (for non-open scopes), `DeclKind`, portable name, and
+       inclusion ordinal. Braced `Namespace`, `LinkageSpec`, and `Export`
+       scopes whose header and closing `}` are untouched shift their closing
+       offset across interior edits.
+     - *Pass 1B & 1C (explicit `MovedDecl`s and rigid moved interiors):* match
+       by `(target_file, target_start, target_end, DeclKind, portable_name)`
+       in `P'` (and rigid shifted offsets inside length-preserving moved
+       blocks), with zero signature comparisons during proposal.
+     - *Pass 2 (owner-mapped implicits):* structural role proposals for
+       implicit class special members, `UsingShadow` / `ConstructorUsingShadow`,
+       implicit deduction guides, lambda closures and their members, implicit
+       `ParmVar`s and template parameters, and unique TU-scope builtins.
+  2. **Phase 2 — Single Certifier (`R := C` monotone greatest fixed point):**
+     Stores `R` and its inverse in dense `u32` vectors indexed by `DeclId`
+     with a fresh epoch-reset dense `TypeMemo` per sweep:
+     - *Inner loop:* sweeps `R` checking `I-owner` and `I-sig`, deleting any
+       failing pair immediately and repeating until a full sweep deletes
+       nothing. Because `I-owner` and `I-sig` are monotone in `R`, the inner
+       loop converges to the unique greatest local fixed point regardless of
+       sweep order.
+     - *Outer loop (stratified `I-entity`):* at each local fixed point,
+       checks redeclaration-group coherence across all mapped groups; poisons
+       (deletes) EVERY pair of EVERY splitting or merging group and repeats
+       the inner loop until a full inner+outer pass deletes nothing.
+     - *Reason classification:* every pair in `C \ R` is classified against
+       the final `R` (`OwnerUnmapped` -> `SignatureChanged` for entity-poisoned
+       or differing signature -> `ReferentUnmapped` for uncorresponded
+       referent/depth cap), guaranteeing byte-identical `forward` AND
+       `unmapped` regardless of proposer order or sweep order.
+- **Paste-floor validation (WP-4032 condition (d)):**
+  `validate_paste_floor_in_p` and `validate_paste_floor_in_p_prime` certify an
+  optional namespace-scope floor declaration `F` in `P` against `ExactPathEdit`
+  and the real `P'`: no non-whitespace/non-comment pasted token, no moved
+  declaration target, and no opening of a new namespace in `P'` may precede
+  `F`'s first token in TU translation order (including across `#include`
+  boundaries via `SourceManager::include_loc`). Violations return a closed
+  `FloorViolation` enum (`InvalidFloor`, `PastedTokenBeforeFloor`,
+  `MovedDeclBeforeFloor`, `NewNamespaceBeforeFloor`).
 - **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
   `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
   `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /
@@ -1894,10 +1941,10 @@ to `P'`'s `Ast`:
   carries `decl` (`P'` `DeclId`), `found` (`P'` `DeclId`),
   `pre_image: Option<DeclId>` (`DeclMap::pre_image(decl)`), and
   `found_pre_image: Option<DeclId>` (`DeclMap::pre_image(found)`).
-- **Determinism:** every map and index uses `BTreeMap` / `BTreeSet` in
-  `DeclId` order; `DeclMap::to_canonical_string` produces byte-identical
-  output across sequential and multi-threaded runs. Zero PCH/BMI schema
-  change.
+- **Determinism:** every map and index uses deterministic `DeclId` order;
+  `DeclMap::to_canonical_string` produces byte-identical output across
+  sequential, multi-threaded, reverse-sweep, and permuted-proposer runs.
+  Zero PCH/BMI schema change.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

@@ -22,13 +22,13 @@ use std::sync::Arc;
 
 use kiln_ast::Ast;
 pub use kiln_ast::exact_map::{
-    DeclMap, EditValidationError, FileEdit, FileIdentity, MappedNsLookupEntry,
+    DeclMap, EditValidationError, FileEdit, FileIdentity, FloorViolation, MappedNsLookupEntry,
     MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind, NsLookupResult, TextReplacement,
     UnmappedReason,
 };
 use kiln_ast::exact_map::{
     ResolvedFileEdit, ResolvedMove, file_identity_in_sm, file_identity_of_path,
-    validate_and_apply_replacements,
+    validate_and_apply_replacements, validate_paste_floor_in_p, validate_paste_floor_in_p_prime,
 };
 use kiln_ast::ids::DeclId;
 use kiln_ast::names::DeclName;
@@ -277,6 +277,11 @@ pub struct ExactPathEdit {
     /// Declarations explicitly moved from `P` to a pasted §19 byte range in
     /// `P'`.
     pub moves: Vec<MovedDecl>,
+    /// Optional WP-4032 paste floor (`F` in `P`): when `Some(F)`, certifies
+    /// that `F` is a valid namespace-scope declaration in `P` and that in `P'`
+    /// no pasted token, moved target, or new namespace opening precedes `F`'s
+    /// first token (refusing violations with [`ExactPathError::FloorViolation`]).
+    pub paste_floor: Option<DeclId>,
 }
 
 /// Why [`run_exact_path`] refused to run or failed before producing `P'`.
@@ -345,6 +350,10 @@ pub enum ExactPathError {
         /// Human-readable reason.
         detail: String,
     },
+    /// A caller-supplied WP-4032 paste floor (`ExactPathEdit::paste_floor`)
+    /// was invalid or violated by a pasted token, moved target, or new
+    /// namespace opening preceding the floor's first token.
+    FloorViolation(FloorViolation),
     /// Reading an edited file's original bytes or updating the source overlay
     /// failed.
     OverlayIo {
@@ -393,6 +402,7 @@ impl fmt::Display for ExactPathError {
             Self::InvalidMove { decl, detail } => {
                 write!(f, "invalid moved declaration {decl:?}: {detail}")
             }
+            Self::FloorViolation(v) => write!(f, "paste floor violation: {v}"),
             Self::OverlayIo { path, source } => {
                 write!(f, "cannot apply overlay edit for '{}': {source}", path.display())
             }
@@ -404,6 +414,7 @@ impl fmt::Display for ExactPathError {
 impl std::error::Error for ExactPathError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::FloorViolation(v) => Some(v),
             Self::OverlayIo { source, .. } => Some(source),
             Self::FrontEnd(e) => Some(e),
             _ => None,
@@ -516,6 +527,7 @@ pub struct ExactPathReport<R> {
 #[allow(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "matches run_front_end: options own the caller's base overlay and environment"
 )]
 pub fn run_exact_path<R: Send>(
@@ -568,6 +580,15 @@ pub fn run_exact_path<R: Send>(
         apply_file_edits(p_sm, &args.work_dir, base_overlay, &mut overlay, &edit.file_edits)?;
     let resolved_moves =
         resolve_moves(p_ast, p_sm, &args.work_dir, &resolved_edits, &edited_meta, &edit.moves)?;
+    if let Some(floor) = edit.paste_floor {
+        let floor_edits: Vec<(FileIdentity, PathBuf, &[TextReplacement])> = resolved_edits
+            .iter()
+            .zip(&edit.file_edits)
+            .map(|(re, fe)| (re.file.clone(), fe.path.clone(), re.replacements.as_slice()))
+            .collect();
+        validate_paste_floor_in_p(p_ast, p_sm, floor, &floor_edits)
+            .map_err(ExactPathError::FloorViolation)?;
+    }
 
     let mut p_prime_options = options;
     p_prime_options.response_files = false;
@@ -586,6 +607,19 @@ pub fn run_exact_path<R: Send>(
             &resolved_edits,
             &resolved_moves,
         );
+        if let Some(floor) = edit.paste_floor {
+            validate_paste_floor_in_p_prime(
+                p_ast,
+                p_sm,
+                fe_prime.ast,
+                fe_prime.sm,
+                &decl_map,
+                &resolved_edits,
+                &resolved_moves,
+                floor,
+            )
+            .map_err(ExactPathError::FloorViolation)?;
+        }
         let unit = ExactPathUnit { front_end: fe_prime, decl_map: &decl_map };
         let value = f(&unit);
         Ok::<(R, DeclMap), ExactPathError>((value, decl_map))

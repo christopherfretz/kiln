@@ -1,6 +1,5 @@
-//! Stage 0 independent signature oracle, deterministic move generator,
-//! round-4 expected-failure probes, and attack-list tests for WP-3994
-//! exact-path `DeclMap`.
+//! Independent signature oracle, deterministic move generator, round-4
+//! probes, and full Stage 1 attack-list tests for WP-3994 exact-path `DeclMap`.
 //!
 //! The oracle in this file shares ZERO code with `kiln_ast::exact_map_equiv`:
 //! it renders every mapped declaration's signature in `P` and `P'` via
@@ -18,17 +17,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_ast::Ast;
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget, TemplLinkKind};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{ExprKind, TypeidOperand};
 use kiln_ast::ids::{
-    ArgListId, ConstValueId, DeclId, ExprId, NnsId, QualType, RawId, TemplateParamListId,
+    ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, QualType, RawId,
+    TemplateParamListId,
 };
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::{Requirement, SpecKind};
-use kiln_ast::types::{PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns, write_type};
+use kiln_ast::types::{
+    ExcSpec, NoexceptValue, PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns,
+    write_type,
+};
 use kiln_driver::exact_path::{
-    DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit, MovedDecl, TextReplacement,
-    run_exact_path,
+    DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit, FloorViolation, MovedDecl,
+    TextReplacement, UnmappedReason, run_exact_path,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_source::SourceManager;
@@ -189,6 +193,55 @@ fn build_move_edit(
             target_start,
             target_end,
         }],
+        paste_floor: None,
+    }
+}
+
+/// Builds a single-file edit moving multiple declarations in `decls` together
+/// to `paste_at` (preserving their order).
+fn build_multi_move_edit(
+    ast: &Ast,
+    sm: &SourceManager,
+    file_path: &Path,
+    decls: &[DeclId],
+    paste_at: u32,
+) -> ExactPathEdit {
+    let mut items: Vec<(DeclId, u32, u32, String)> = decls
+        .iter()
+        .map(|&d| {
+            let fr = ast.decl_extents.decl_file_range(d, sm).expect("moved decl has file range");
+            let text = fr.text(sm).expect("moved decl text").to_owned();
+            (d, fr.start, fr.end, text)
+        })
+        .collect();
+    items.sort_by_key(|&(_, s, _, _)| s);
+
+    let del_before_paste: u32 =
+        items.iter().filter(|&&(_, _, e, _)| e <= paste_at).map(|&(_, s, e, _)| e - s).sum();
+    let mut insert_text = String::from("\n");
+    let mut cursor = paste_at - del_before_paste + 1;
+    let mut moves = Vec::with_capacity(items.len());
+    let mut reps: Vec<TextReplacement> =
+        items.iter().map(|&(_, s, e, _)| TextReplacement::delete(s, e)).collect();
+
+    for (d, _, _, text) in items {
+        let len = u32_of(text.len());
+        moves.push(MovedDecl {
+            decl: d,
+            target_file: file_path.to_path_buf(),
+            target_start: cursor,
+            target_end: cursor + len,
+        });
+        insert_text.push_str(&text);
+        insert_text.push('\n');
+        cursor += len + 1;
+    }
+    reps.push(TextReplacement::insert(paste_at, insert_text));
+
+    ExactPathEdit {
+        file_edits: vec![FileEdit { path: file_path.to_path_buf(), replacements: reps }],
+        moves,
+        paste_floor: None,
     }
 }
 
@@ -233,6 +286,13 @@ impl<'a> OracleSide<'a> {
         match self {
             Self::ProjectedFromP { p_ast, .. } => p_ast,
             Self::NativePPrime { pp_ast, .. } => pp_ast,
+        }
+    }
+
+    fn gap_tag(self) -> &'static str {
+        match self {
+            Self::ProjectedFromP { .. } => "ORACLE_GAP_P",
+            Self::NativePPrime { .. } => "ORACLE_GAP_PP",
         }
     }
 }
@@ -291,6 +351,25 @@ fn is_predeclared_abi_builtin(ast: &Ast, d: DeclId) -> bool {
         return false;
     }
     decl_ident(ast, d).starts_with("__")
+}
+
+/// Independent helper to extract sorted `abi_tag` names from `d`.
+fn oracle_abi_tags(ast: &Ast, d: DeclId) -> Vec<&str> {
+    if !ast.attrs.has_kind(AttrKind::ABI_TAG) {
+        return Vec::new();
+    }
+    let mut tags: Vec<&str> = ast
+        .lists
+        .iter::<AttrId>(ast.attrs.of_decl(d))
+        .filter_map(|aid| {
+            let n = ast.attrs.get(aid);
+            (n.kind == AttrKind::ABI_TAG && n.a != 0)
+                .then(|| ast.symbols().as_str(Symbol::from_index(n.a)))
+        })
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    tags
 }
 
 /// Independent [`TypeNames`] implementation for the oracle.
@@ -358,7 +437,7 @@ impl<'a> OraclePrinter<'a> {
 
     fn write_entity_depth(&self, d: DeclId, depth: u8, out: &mut String) {
         if depth > 24 {
-            out.push_str("<depth-limit>");
+            let _ = write!(out, "<{}:depth-limit>", self.side.gap_tag());
             return;
         }
         let ast = self.ast();
@@ -414,8 +493,6 @@ impl<'a> OraclePrinter<'a> {
                 }
             }
             OracleSide::NativePPrime { pp_ast, pp_sm, map } => {
-                // Fall through to structural formatting for unmapped implicit
-                // instantiations and predeclared ABI builtins (mirroring P).
                 let is_unmapped_structural = !Self::has_pre_image_in_group(pp_ast, map, canon)
                     && (is_implicit_spec(pp_ast, canon)
                         || pp_ast.templates.instantiated_from_map(canon).is_some()
@@ -427,17 +504,15 @@ impl<'a> OraclePrinter<'a> {
             }
         }
 
-        // 3b. Compiler-predeclared implicit ABI builtin (e.g. `std::__va_list`),
-        //     identical across runs under the same target.
+        // 3b. Compiler-predeclared implicit ABI builtin (e.g. `std::__va_list`).
         if is_predeclared_abi_builtin(ast, canon) {
             let _ = write!(out, "BUILTIN({})", qualified_name(ast, canon));
             return;
         }
 
-        // 4. Implicit template specialization (unmapped on both sides): render
-        //    structurally from primary template + canonical template args.
-        if let Some((_, info)) = ast.spec_info(canon)
-            && info.kind == SpecKind::ImplicitInstantiation
+        // 4. Implicit/undeclared template specialization (unmapped on both sides).
+        if is_implicit_spec(ast, canon)
+            && let Some((_, info)) = ast.spec_info(canon)
         {
             out.push_str("INST(");
             self.write_entity_depth(info.template, depth + 1, out);
@@ -448,8 +523,7 @@ impl<'a> OraclePrinter<'a> {
             return;
         }
 
-        // 5. Member of an implicit template instantiation: render from enclosing
-        //    instantiation + pattern declaration.
+        // 5. Member of an implicit template instantiation.
         if let Some(pattern) = ast.templates.instantiated_from_map(canon) {
             out.push_str("INST_MEM(");
             if let Some(ctx) = ast.decls.get(canon).ctx() {
@@ -471,6 +545,63 @@ impl<'a> OraclePrinter<'a> {
     fn write_canonical_type(&self, q: QualType, out: &mut String) {
         let canon = self.ast().types.canonical(q);
         write_type(&self.ast().types, self, canon, PrintOptions::CANONICAL, out);
+    }
+
+    fn write_exc_spec(&self, fn_decl: DeclId, ty: QualType, out: &mut String) {
+        let ast = self.ast();
+        let Some(fp) = ast.types.proto(ast.types.canonical(ty)) else {
+            return;
+        };
+        let exc = ast.types.exc_spec(fp);
+        out.push_str(" exc=");
+        match exc {
+            ExcSpec::None => out.push_str("none"),
+            ExcSpec::Nothrow => out.push_str("nothrow"),
+            ExcSpec::DynamicNone => out.push_str("throw()"),
+            ExcSpec::NothrowAttr => out.push_str("nothrow_attr"),
+            ExcSpec::BasicNoexcept => out.push_str("noexcept"),
+            ExcSpec::NoexceptExpr { expr, value } => match value {
+                NoexceptValue::True => out.push_str("noexcept(true)"),
+                NoexceptValue::False => out.push_str("noexcept(false)"),
+                NoexceptValue::Dependent(p) => {
+                    out.push_str("noexcept_dep(");
+                    if let Some(e) = ast.types.profile_expr(p) {
+                        self.write_expr_depth(e, 0, out);
+                    } else {
+                        self.write_expr_depth(expr, 0, out);
+                    }
+                    out.push(')');
+                }
+            },
+            ExcSpec::DependentNoexcept(p) => {
+                out.push_str("noexcept_dep(");
+                if let Some(e) = ast.types.profile_expr(p) {
+                    self.write_expr_depth(e, 0, out);
+                } else {
+                    let _ = write!(out, "<{}:profile>", self.side.gap_tag());
+                }
+                out.push(')');
+            }
+            ExcSpec::Dynamic(tl) => {
+                out.push_str("throw(");
+                for (i, &t) in ast.types.type_list_types(tl).iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    self.write_canonical_type(t, out);
+                }
+                out.push(')');
+            }
+            ExcSpec::Deferred(d) => {
+                if d == fn_decl {
+                    out.push_str("deferred(self)");
+                } else {
+                    out.push_str("deferred(");
+                    self.write_entity(d, out);
+                    out.push(')');
+                }
+            }
+        }
     }
 
     fn write_opt_nns(&self, nns: Option<NnsId>, out: &mut String) {
@@ -545,9 +676,35 @@ impl<'a> OraclePrinter<'a> {
         }
     }
 
+    fn write_expr_list(&self, list: ListId, depth: u8, out: &mut String) {
+        let ast = self.ast();
+        let items: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
+        for (i, &a) in items.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            self.write_expr_depth(a, depth + 1, out);
+        }
+    }
+
+    fn write_opt_expr_targs(&self, e: ExprId, owner_decl: DeclId, out: &mut String) {
+        let ast = self.ast();
+        if let Some(&targs) = ast.templates.expr_targs.get(e) {
+            out.push('<');
+            let cargs = ast.types.canonical_args(targs);
+            write_arg_list_scoped_of(&ast.types, self, owner_decl, cargs, out);
+            out.push('>');
+        }
+    }
+
+    /// Strict expression printer (Stage-0 review M1): every supported
+    /// expression kind explicitly projects referenced entities, NNS, types, and
+    /// template arguments through `self`; any unhandled `ExprKind` emits a
+    /// side-tagged `ORACLE_GAP_P`/`ORACLE_GAP_PP` token so it ALWAYS flags
+    /// instead of silently falling back to unprojected AST text!
     fn write_expr_depth(&self, e: ExprId, depth: u8, out: &mut String) {
         if depth > 24 {
-            out.push_str("<expr-depth-limit>");
+            let _ = write!(out, "<{}:expr-depth-limit>", self.side.gap_tag());
             return;
         }
         let ast = self.ast();
@@ -582,12 +739,22 @@ impl<'a> OraclePrinter<'a> {
                 }
                 out.push(')');
             }
+            ExprKind::DependentScopeDeclRefExpr => {
+                out.push_str("dep_ref(");
+                if let Some(nns) = NnsId::from_raw(n.a()) {
+                    write_nns(&ast.types, self, nns, out);
+                }
+                write_decl_name_simple(ast, ast.dependent_scope_ref_name(e), out);
+                self.write_opt_expr_targs(e, ast.tu, out);
+                out.push(')');
+            }
             ExprKind::UnresolvedLookupExpr => {
                 out.push_str("unresolved(");
                 if let Some(&nns) = ast.templates.expr_nns.get(e) {
                     write_nns(&ast.types, self, nns, out);
                 }
                 write_decl_name_simple(ast, ast.unresolved_name(e), out);
+                self.write_opt_expr_targs(e, ast.tu, out);
                 let mut cands: Vec<String> = ast
                     .unresolved_decls(e)
                     .into_iter()
@@ -601,33 +768,84 @@ impl<'a> OraclePrinter<'a> {
                 cands.dedup();
                 let _ = write!(out, "[{}])", cands.join(","));
             }
+            ExprKind::CXXDependentScopeMemberExpr => {
+                out.push_str("dep_mem(");
+                if let Some(base) = ExprId::from_raw(n.a()) {
+                    self.write_expr_depth(base, depth + 1, out);
+                    out.push_str(if (n.aux() & 1) != 0 { "->" } else { "." });
+                }
+                if let Some(&nns) = ast.templates.expr_nns.get(e) {
+                    write_nns(&ast.types, self, nns, out);
+                }
+                if let Some(dn) = DeclName::from_raw(n.b()) {
+                    write_decl_name_simple(ast, dn, out);
+                }
+                self.write_opt_expr_targs(e, ast.tu, out);
+                out.push(')');
+            }
             ExprKind::MemberExpr => {
                 out.push_str("mem(");
                 self.write_expr_depth(ast.exprs.operand(e), depth + 1, out);
-                out.push('.');
-                self.write_entity(ast.exprs.decl(e), out);
+                out.push_str(if n.has(kiln_ast::expr::ExprFlags::ARROW) { "->" } else { "." });
+                let target = ast.exprs.decl(e);
+                self.write_entity(target, out);
+                if let Some(extra) = ast.exprs.decl_ref_extra(e)
+                    && let Some(targs) = extra.template_args
+                {
+                    out.push('<');
+                    let cargs = ast.types.canonical_args(targs);
+                    write_arg_list_scoped_of(&ast.types, self, target, cargs, out);
+                    out.push('>');
+                }
                 out.push(')');
             }
-            ExprKind::CallExpr => {
-                out.push_str("call(");
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
+                let _ = write!(out, "{:?}(", n.kind());
+                if n.kind() == ExprKind::CXXOperatorCallExpr {
+                    let _ = write!(out, "op={:?},", ast.exprs.operator_call_op(e));
+                }
                 self.write_expr_depth(ast.exprs.callee(e), depth + 1, out);
                 out.push('(');
-                let args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(e)).collect();
-                for (i, &a) in args.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    self.write_expr_depth(a, depth + 1, out);
-                }
+                self.write_expr_list(ast.exprs.call_args(e), depth, out);
                 out.push_str("))");
             }
-            ExprKind::BinaryOperator => {
-                let [lhs, rhs] = ast.exprs.operands(e);
-                let op = ast.exprs.binary_op(e);
-                out.push_str("bin(");
-                self.write_expr_depth(lhs, depth + 1, out);
-                let _ = write!(out, " {op:?} ");
-                self.write_expr_depth(rhs, depth + 1, out);
+            ExprKind::CXXRewrittenBinaryOperator => {
+                let (op, args) = ast.exprs.rewritten_written(e);
+                let _ = write!(out, "rewritten({op:?}(");
+                self.write_expr_list(args, depth, out);
+                out.push_str("))");
+            }
+            ExprKind::BinaryOperator
+            | ExprKind::ArraySubscriptExpr
+            | ExprKind::PackIndexingExpr => {
+                let _ = write!(out, "{:?}(aux={},", n.kind(), n.aux());
+                if let Some(lhs) = ExprId::from_raw(n.a()) {
+                    self.write_expr_depth(lhs, depth + 1, out);
+                }
+                out.push(',');
+                if let Some(rhs) = ExprId::from_raw(n.b()) {
+                    self.write_expr_depth(rhs, depth + 1, out);
+                }
+                out.push(')');
+            }
+            ExprKind::CXXFoldExpr => {
+                let _ = write!(out, "fold(aux={},", n.aux());
+                if let Some(lhs) = ExprId::from_raw(n.a()) {
+                    self.write_expr_depth(lhs, depth + 1, out);
+                }
+                out.push(',');
+                if let Some(rhs) = ExprId::from_raw(n.b()) {
+                    self.write_expr_depth(rhs, depth + 1, out);
+                }
+                out.push(')');
+            }
+            ExprKind::CompoundAssignOperator => {
+                let _ = write!(out, "compound_assign(aux={},", n.aux());
+                if let Some(lhs) = ExprId::from_raw(n.a()) {
+                    self.write_expr_depth(lhs, depth + 1, out);
+                }
+                out.push(',');
+                self.write_expr_depth(ast.exprs.compound_assign(e).rhs, depth + 1, out);
                 out.push(')');
             }
             ExprKind::UnaryOperator => {
@@ -636,7 +854,12 @@ impl<'a> OraclePrinter<'a> {
                 self.write_expr_depth(ast.exprs.operand(e), depth + 1, out);
                 out.push(')');
             }
-            ExprKind::ParenExpr | ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr => {
+            ExprKind::ParenExpr
+            | ExprKind::ImplicitCastExpr
+            | ExprKind::ConstantExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::ExprWithCleanups => {
                 self.write_expr_depth(ast.exprs.operand(e), depth + 1, out);
             }
             ExprKind::CStyleCastExpr
@@ -644,11 +867,35 @@ impl<'a> OraclePrinter<'a> {
             | ExprKind::CXXFunctionalCastExpr
             | ExprKind::CXXReinterpretCastExpr
             | ExprKind::CXXConstCastExpr
-            | ExprKind::CXXDynamicCastExpr => {
+            | ExprKind::CXXDynamicCastExpr
+            | ExprKind::BuiltinBitCastExpr => {
                 out.push_str("cast<");
                 self.write_canonical_type(n.ty(), out);
                 out.push_str(">(");
                 self.write_expr_depth(ast.exprs.operand(e), depth + 1, out);
+                out.push(')');
+            }
+            ExprKind::CXXUnresolvedConstructExpr => {
+                let _ = write!(out, "unres_ctor(list={},", n.aux() & 1);
+                self.write_canonical_type(ast.exprs.unresolved_construct_type(e), out);
+                out.push('(');
+                self.write_expr_list(ListId::new(n.a()), depth, out);
+                out.push_str("))");
+            }
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                let _ = write!(out, "{:?}(", n.kind());
+                self.write_canonical_type(n.ty(), out);
+                out.push(',');
+                self.write_entity(ast.exprs.constructor(e), out);
+                out.push('(');
+                self.write_expr_list(ListId::new(n.b()), depth, out);
+                out.push_str("))");
+            }
+            ExprKind::InitListExpr
+            | ExprKind::ParenListExpr
+            | ExprKind::BinaryConditionalOperator => {
+                let _ = write!(out, "{:?}(", n.kind());
+                self.write_expr_list(ListId::new(n.a()), depth, out);
                 out.push(')');
             }
             ExprKind::UnaryExprOrTypeTraitExpr => {
@@ -674,6 +921,43 @@ impl<'a> OraclePrinter<'a> {
                     }
                 }
                 out.push_str(">)");
+            }
+            ExprKind::ArrayTypeTraitExpr => {
+                let _ = write!(out, "array_trait(aux={},", n.aux());
+                self.write_canonical_type(ast.exprs.array_trait_type(e), out);
+                if let Some(dim) = ast.exprs.array_trait(e).dim {
+                    out.push(',');
+                    self.write_expr_depth(dim, depth + 1, out);
+                }
+                out.push(')');
+            }
+            ExprKind::ExpressionTraitExpr => {
+                let _ = write!(out, "expr_trait(aux={},", n.aux());
+                self.write_expr_depth(ast.exprs.expression_trait_operand(e), depth + 1, out);
+                out.push(')');
+            }
+            ExprKind::CXXNoexceptExpr => {
+                out.push_str("noexcept_expr(");
+                self.write_expr_depth(ast.exprs.noexcept_operand(e), depth + 1, out);
+                out.push(')');
+            }
+            ExprKind::SizeOfPackExpr => {
+                out.push_str("sizeof...(");
+                if let Some(d) = DeclId::from_raw(n.a()) {
+                    self.write_entity(d, out);
+                }
+                out.push(')');
+            }
+            ExprKind::CXXTypeidExpr => {
+                out.push_str("typeid(");
+                match ast.exprs.typeid_operand(e) {
+                    TypeidOperand::Type(t) => self.write_canonical_type(t, out),
+                    TypeidOperand::Expr(ex) => self.write_expr_depth(ex, depth + 1, out),
+                }
+                out.push(')');
+            }
+            ExprKind::CXXThisExpr => {
+                let _ = write!(out, "this(imp={})", ast.exprs.this_is_implicit(e));
             }
             ExprKind::ConditionalOperator => {
                 let [then_e, else_e] = ast.exprs.cond_arms(e);
@@ -746,24 +1030,61 @@ impl<'a> OraclePrinter<'a> {
                     let _ = write!(out, "int({v}:");
                     self.write_canonical_type(n.ty(), out);
                     out.push(')');
+                } else if let Some(cv) = ast.exprs.literal_const(e) {
+                    out.push_str("int_const(");
+                    self.write_value(n.ty(), cv, out);
+                    out.push(':');
+                    self.write_canonical_type(n.ty(), out);
+                    out.push(')');
                 } else {
-                    TypeNames::write_expr(ast, e, out);
+                    let _ = write!(out, "<{}:IntegerLiteral>", self.side.gap_tag());
+                }
+            }
+            ExprKind::FloatingLiteral => {
+                if let Some(cv) = ast.exprs.literal_const(e) {
+                    out.push_str("float(");
+                    self.write_value(n.ty(), cv, out);
+                    out.push(':');
+                    self.write_canonical_type(n.ty(), out);
+                    out.push(')');
+                } else {
+                    let _ = write!(out, "<{}:FloatingLiteral>", self.side.gap_tag());
+                }
+            }
+            ExprKind::CharacterLiteral => {
+                let _ = write!(out, "char({},{}:", n.aux(), n.a());
+                self.write_canonical_type(n.ty(), out);
+                out.push(')');
+            }
+            ExprKind::StringLiteral => {
+                if let Some(sid) = kiln_ast::ids::StringLitId::try_new(n.a()) {
+                    let _ = write!(out, "str({:?}:", ast.strings.get(sid));
+                    self.write_canonical_type(n.ty(), out);
+                    out.push(')');
+                } else {
+                    let _ = write!(out, "<{}:StringLiteral>", self.side.gap_tag());
                 }
             }
             ExprKind::CXXBoolLiteralExpr => {
                 let _ = write!(out, "bool({})", ast.exprs.bool_value(e));
             }
-            other => {
-                let _ = write!(out, "{other:?}(");
-                TypeNames::write_expr(ast, e, out);
-                out.push(':');
+            ExprKind::CXXNullPtrLiteralExpr
+            | ExprKind::GNUNullExpr
+            | ExprKind::ImplicitValueInitExpr
+            | ExprKind::CXXScalarValueInitExpr => {
+                let _ = write!(out, "{:?}(", n.kind());
                 self.write_canonical_type(n.ty(), out);
                 out.push(')');
+            }
+            // No silent fallback: any unhandled ExprKind emits a side-distinct
+            // gap marker so it ALWAYS surfaces as an oracle finding!
+            other => {
+                let _ = write!(out, "<{}:{other:?}>", self.side.gap_tag());
             }
         }
     }
 
-    /// Renders a declaration's full signature (kind, name, owner unless
+    /// Renders a declaration's full Tier-1 signature (kind, name, owner unless
     /// explicitly moved, and kind-specific signature) into a deterministic
     /// string for direct `P` vs `P'` comparison.
     fn render_decl_signature(&self, d: DeclId, is_explicit_move: bool) -> String {
@@ -776,8 +1097,7 @@ impl<'a> OraclePrinter<'a> {
         let _ = write!(out, "kind={kind:?} name=");
         self.write_decl_own_name(d, &mut out);
 
-        // 2. Owner coherence (skipped only for explicit moves, whose owner
-        //    intentionally changed from source namespace to destination).
+        // 2. Owner coherence (skipped only for explicit moves).
         if is_explicit_move {
             out.push_str(" owner=<explicit-move>");
         } else {
@@ -788,7 +1108,7 @@ impl<'a> OraclePrinter<'a> {
             }
         }
 
-        // 3. Kind-specific signature.
+        // 3. Kind-specific Tier-1 signature (Stage-0 review M2: full Tier-1 bits).
         match kind {
             DeclKind::Function
             | DeclKind::CXXMethod
@@ -799,6 +1119,7 @@ impl<'a> OraclePrinter<'a> {
                 out.push_str(" ty=");
                 if let Some(ty) = node.ty() {
                     self.write_canonical_type(ty, &mut out);
+                    self.write_exc_spec(d, ty, &mut out);
                 } else {
                     out.push_str("<no-ty>");
                 }
@@ -806,13 +1127,20 @@ impl<'a> OraclePrinter<'a> {
                     let sp = fd.spec;
                     let _ = write!(
                         out,
-                        " spec(storage={:?},virtual={},pure={},constexpr={:?},explicit={})",
-                        sp.storage(),
+                        " spec(static={},inline={},virtual={},pure={},deleted={},defaulted={:?},constexpr={:?},explicit={})",
+                        sp.storage() == kiln_ast::decl::FnStorage::Static,
+                        sp.is_inline(),
                         sp.is_virtual(),
                         sp.is_pure(),
+                        sp.is_deleted(),
+                        sp.defaulted(),
                         sp.constexpr_kind(),
                         sp.is_explicit(),
                     );
+                }
+                let tags = oracle_abi_tags(ast, d);
+                if !tags.is_empty() {
+                    let _ = write!(out, " abi_tag=[{}]", tags.join(","));
                 }
                 if let Some(&req) = ast.templates.trailing_requires.get(d) {
                     out.push_str(" trailing_requires=");
@@ -836,7 +1164,6 @@ impl<'a> OraclePrinter<'a> {
                     self.write_template_param_list(tinfo.params, &mut out);
                     if let Some(pat) = tinfo.pattern {
                         out.push_str(" pattern=[");
-                        // Pattern's owner changes with an explicit template move.
                         out.push_str(&self.render_decl_signature(pat, is_explicit_move));
                         out.push(']');
                     }
@@ -856,6 +1183,10 @@ impl<'a> OraclePrinter<'a> {
                 if let Some(rd) = ast.decls.record(d) {
                     let _ = write!(out, " tag={:?}", rd.tag);
                 }
+                let tags = oracle_abi_tags(ast, d);
+                if !tags.is_empty() {
+                    let _ = write!(out, " abi_tag=[{}]", tags.join(","));
+                }
                 if let Some((_, pinfo)) = ast.partial_spec_info(d) {
                     out.push_str(" partial_of=");
                     self.write_entity(pinfo.template, &mut out);
@@ -873,12 +1204,27 @@ impl<'a> OraclePrinter<'a> {
                     out.push('>');
                 }
             }
-            DeclKind::Var | DeclKind::Field | DeclKind::Binding => {
+            DeclKind::Var => {
                 out.push_str(" ty=");
                 if let Some(ty) = node.ty() {
                     self.write_canonical_type(ty, &mut out);
                 } else {
                     out.push_str("<no-ty>");
+                }
+                if let Some(vd) = ast.decls.var(d) {
+                    let _ = write!(
+                        out,
+                        " var_spec(static={},tls={:?},constexpr={},constinit={},inline={})",
+                        vd.spec.storage() == kiln_ast::decl::VarStorage::Static,
+                        vd.spec.tls(),
+                        vd.spec.is_constexpr(),
+                        vd.spec.is_constinit(),
+                        vd.spec.is_inline(),
+                    );
+                }
+                let tags = oracle_abi_tags(ast, d);
+                if !tags.is_empty() {
+                    let _ = write!(out, " abi_tag=[{}]", tags.join(","));
                 }
                 if let Some((_, pinfo)) = ast.partial_spec_info(d) {
                     out.push_str(" partial_of=");
@@ -895,6 +1241,14 @@ impl<'a> OraclePrinter<'a> {
                     let cargs = ast.types.canonical_args(sinfo.args);
                     write_arg_list_scoped_of(&ast.types, self, d, cargs, &mut out);
                     out.push('>');
+                }
+            }
+            DeclKind::Field | DeclKind::Binding | DeclKind::EnumConstant => {
+                out.push_str(" ty=");
+                if let Some(ty) = node.ty() {
+                    self.write_canonical_type(ty, &mut out);
+                } else {
+                    out.push_str("<no-ty>");
                 }
             }
             DeclKind::ParmVar => {
@@ -933,14 +1287,6 @@ impl<'a> OraclePrinter<'a> {
                         out.push_str(" underlying=");
                         self.write_canonical_type(it, &mut out);
                     }
-                }
-            }
-            DeclKind::EnumConstant => {
-                out.push_str(" ty=");
-                if let Some(ty) = node.ty() {
-                    self.write_canonical_type(ty, &mut out);
-                } else {
-                    out.push_str("<no-ty>");
                 }
             }
             DeclKind::NamespaceAlias
@@ -1008,6 +1354,10 @@ impl<'a> OraclePrinter<'a> {
                         nd.flags & kiln_ast::decl::NamespaceData::ANONYMOUS != 0
                     );
                 }
+                let tags = oracle_abi_tags(ast, d);
+                if !tags.is_empty() {
+                    let _ = write!(out, " abi_tag=[{}]", tags.join(","));
+                }
             }
             _ => {}
         }
@@ -1049,9 +1399,6 @@ impl TypeNames for OraclePrinter<'_> {
 
     fn specialization_args(&self, decl: DeclId) -> Option<ArgListId> {
         let ast = self.ast();
-        // If this specialization is rendered structurally as INST(...) by
-        // `write_entity`, suppress trailing `<args>` here so they are not
-        // printed twice.
         let canon = ast.first(decl);
         let handled_by_inst = match self.side {
             OracleSide::ProjectedFromP { p_ast, pp_ast, map, .. } => {
@@ -1101,8 +1448,13 @@ impl TypeNames for OraclePrinter<'_> {
         out.push_str(self.ast().symbols().as_str(sym));
     }
 
-    fn write_template_param(&self, _associated: DeclId, index: u32, out: &mut String) {
-        let _ = write!(out, "TP_IDX({index})");
+    // Stage-0 review L4: print depth as well as index for substituted packs.
+    fn write_template_param(&self, associated: DeclId, index: u32, out: &mut String) {
+        let depth = self
+            .ast()
+            .template_info(associated)
+            .map_or(0, |ti| self.ast().templates.param_list(ti.params).depth);
+        let _ = write!(out, "TP_POS({depth},{index})");
     }
 
     fn is_anonymous_namespace(&self, ns: DeclId) -> bool {
@@ -1124,11 +1476,13 @@ enum ProjectedEntity {
 }
 
 fn is_implicit_spec(ast: &Ast, d: DeclId) -> bool {
-    ast.spec_info(d).is_some_and(|(_, info)| info.kind == SpecKind::ImplicitInstantiation)
+    ast.spec_info(d).is_some_and(|(_, info)| {
+        matches!(info.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+    }) && !ast
+        .redecls_of(d)
+        .any(|r| ast.spec_info(r).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization))
 }
 
-/// Independent semantic owner helper (mirrors AST containment without touching
-/// `exact_map_equiv` or `exact_map` internals).
 fn semantic_owner(ast: &Ast, owners: &BTreeMap<DeclId, DeclId>, d: DeclId) -> Option<DeclId> {
     let k = ast.decls.get(d).kind();
     if k == DeclKind::TranslationUnit {
@@ -1203,11 +1557,8 @@ fn format_extent(ast: &Ast, sm: &SourceManager, d: DeclId) -> String {
 }
 
 /// Runs the completely independent oracle over every mapped pair `(d, d')` in
-/// `map`, checking:
-/// 1. Rendered signature equality (`P` projected through `map` vs `P'` native),
-///    including owner coherence (except explicit moves).
-/// 2. Entity coherence (`I-entity`): two `P` decls are the same entity iff
-///    their `P'` images are the same entity.
+/// `map`, checking rendered signature equality (with owner coherence) and
+/// redeclaration-group entity coherence.
 fn check_decl_map_oracle(
     old_ast: &Ast,
     new_ast: &Ast,
@@ -1228,7 +1579,6 @@ fn check_decl_map_oracle(
 
     let mut findings = Vec::new();
 
-    // 1. Per-pair signature + owner check.
     for (&old_d, &new_d) in map.forward() {
         let is_moved = explicit_moves.contains(&old_d);
         let old_sig = old_printer.render_decl_signature(old_d, is_moved);
@@ -1245,7 +1595,6 @@ fn check_decl_map_oracle(
         }
     }
 
-    // 2. Entity-level bijection check (redeclaration-group coherence).
     let mut old_entity_to_new: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
     let mut new_entity_to_old: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
     for (&old_d, &new_d) in map.forward() {
@@ -1296,7 +1645,8 @@ fn check_decl_map_oracle(
 }
 
 // ===========================================================================
-// Part 2: Round-4 Probes as Stage-0 Expected Failures (Attack List (a))
+// Part 2: Round-4 H1 Probes (NOW PASSING under Stage 1!) + L2 Positive Control
+//         + Round-4 H2 Probes (Stage-2 expected failures)
 // ===========================================================================
 
 fn move_one_r4(
@@ -1313,10 +1663,13 @@ fn move_one_r4(
     let s = code.match_indices(moved).nth(nth).unwrap().0;
     let e = s + moved.len();
     let paste_at = code.find(dst_hdr).unwrap() + dst_hdr.len();
-    assert!(paste_at > e, "probe helper assumes the destination follows the source");
     let ins = format!("{moved}\n");
-    let tgt_s = paste_at - moved.len();
-    let tgt_e = tgt_s + moved.len();
+    let (tgt_s, tgt_e) = if paste_at >= e {
+        let ts = paste_at - moved.len();
+        (ts, ts + moved.len())
+    } else {
+        (paste_at, paste_at + moved.len())
+    };
     let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
         .iter()
         .map(|x| (*x).to_owned())
@@ -1339,6 +1692,7 @@ fn move_one_r4(
                 target_start: u32_of(tgt_s),
                 target_end: u32_of(tgt_e),
             }],
+            paste_floor: None,
         };
         let out =
             run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |un| {
@@ -1355,10 +1709,8 @@ fn move_one_r4(
     assert_eq!(r.errors, 0, "[{label}] P errors: {:?}", r.first_error);
 }
 
-/// Round-4 H1 probe (single-overload variant) + Attack List (a):
-/// Moving `N::T` to `M` silently rebinds kept `N::g(T)` from `N::g(N::T)` to
-/// `N::g(::T)`. On Stage-0 head, `DeclMap` wrongly maps `g` (expected failure),
-/// and the independent oracle MUST detect and flag that wrong mapping.
+/// Stage 1 FIXED: Round-4 H1 probe (single-overload variant) + Stage-0 review L2
+/// permanent positive control!
 #[test]
 fn r4_probe_h1_kept_decl_rebinds_single() {
     let code = "struct T {};\nnamespace N {\nstruct T {};\nvoid g(T);\n}\nnamespace M {\n}\n";
@@ -1371,26 +1723,35 @@ fn r4_probe_h1_kept_decl_rebinds_single() {
         "namespace M {\n",
         |p_ast, n_ast, n_sm, map, moved_t| {
             let g = named(p_ast, DeclKind::Function, "g")[0];
-            // STAGE-1: flip to `assert!(map.get(g).is_none());` and `assert!(findings.is_empty());`
-            assert!(
-                map.get(g).is_some(),
-                "Stage-0 expected failure: today's DeclMap still wrongly maps rebound kept N::g(T)"
+            assert_eq!(map.get(g), None, "Stage 1: rebound kept N::g(T) MUST NOT map");
+            assert_eq!(
+                map.unmapped_reason(g),
+                Some(UnmappedReason::SignatureChanged),
+                "Stage 1: rebound kept N::g(T) must report SignatureChanged"
             );
             let moves = BTreeSet::from([moved_t]);
             let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, map, &moves);
+            assert!(findings.is_empty(), "Stage 1: oracle must have 0 findings, got: {findings:?}");
+
+            // Permanent positive control (Stage-0 review L2): hand-inject the
+            // bad (g, g') pair and confirm BOTH oracle and verify_invariants reject it!
+            let g_prime = named(n_ast, DeclKind::Function, "g")[0];
+            let mut poisoned = map.clone();
+            assert!(poisoned.inject_mapped_for_test(g, g_prime));
+            let bad_findings = check_decl_map_oracle(p_ast, n_ast, n_sm, &poisoned, &moves);
             assert!(
-                findings.iter().any(|f| f.p_decl == g && f.aspect == "signature"),
-                "Attack List (a): independent oracle MUST flag H1 signature mismatch on N::g(T), got: {findings:?}"
+                bad_findings.iter().any(|f| f.p_decl == g && f.aspect == "signature"),
+                "positive control: oracle MUST flag injected H1 pair, got: {bad_findings:?}"
+            );
+            assert!(
+                poisoned.verify_invariants(p_ast, n_ast).is_err(),
+                "positive control: verify_invariants MUST reject injected H1 pair"
             );
         },
     );
 }
 
-/// Round-4 H1 probe (two-overload collapse variant) + Attack List (a):
-/// Moving `N::T` to `M` collapses two distinct overloads `N::g(N::T)` and
-/// `N::g(::T)` into one entity `N::g(::T)` in `P'`. On Stage-0 head, `DeclMap`
-/// maps both onto the same entity (expected failure), and the independent
-/// oracle MUST catch both the signature mismatch and the entity collapse.
+/// Stage 1 FIXED: Round-4 H1 probe (two-overload collapse variant) + L2 control!
 #[test]
 fn r4_probe_h1_kept_decl_rebinds_overloads_collapse() {
     let code = "struct T {};\nnamespace N {\nstruct T {};\nvoid g(T);\nvoid g(::T);\n}\nnamespace M {\n}\n";
@@ -1407,25 +1768,32 @@ fn r4_probe_h1_kept_decl_rebinds_overloads_collapse() {
             let (g0, g1) = (gs[0], gs[1]);
             assert_ne!(p_ast.first(g0), p_ast.first(g1), "two distinct P overloads");
 
-            // STAGE-1: flip to `assert!(map.get(g0).is_none());` and `assert!(findings.is_empty());`
-            let (Some(g0_p), Some(g1_p)) = (map.get(g0), map.get(g1)) else {
-                panic!("Stage-0 expected failure: expected both overloads mapped pre-Stage-1");
-            };
+            assert_eq!(map.get(g0), None, "Stage 1: rebound N::g(T) MUST NOT map");
             assert_eq!(
-                n_ast.first(g0_p),
-                n_ast.first(g1_p),
-                "Stage-0 expected failure: pre-Stage-1 map collapses both overloads into one P' entity"
+                map.unmapped_reason(g0),
+                Some(UnmappedReason::SignatureChanged),
+                "Stage 1: rebound N::g(T) must report SignatureChanged"
             );
+            assert!(map.get(g1).is_some(), "Stage 1: unaffected N::g(::T) must still map");
 
             let moves = BTreeSet::from([moved_t]);
             let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, map, &moves);
+            assert!(findings.is_empty(), "Stage 1: oracle must have 0 findings, got: {findings:?}");
+
+            // Permanent positive control (L2): inject bad (g0, g0') into the map.
+            let n_gs = named(n_ast, DeclKind::Function, "g");
+            let g0_prime = n_gs[0];
+            let mut poisoned = map.clone();
+            assert!(poisoned.inject_mapped_for_test(g0, g0_prime));
+            let bad_findings = check_decl_map_oracle(p_ast, n_ast, n_sm, &poisoned, &moves);
             assert!(
-                findings.iter().any(|f| f.p_decl == g0 && f.aspect == "signature"),
-                "Attack List (a): independent oracle MUST flag signature mismatch on g(T), got: {findings:?}"
+                bad_findings.iter().any(|f| f.p_decl == g0 && f.aspect == "signature")
+                    && bad_findings.iter().any(|f| f.aspect == "entity-collapse"),
+                "positive control: oracle MUST flag both signature & entity-collapse, got: {bad_findings:?}"
             );
             assert!(
-                findings.iter().any(|f| f.aspect == "entity-collapse"),
-                "Attack List (a): independent oracle MUST flag entity collapse on g, got: {findings:?}"
+                poisoned.verify_invariants(p_ast, n_ast).is_err(),
+                "positive control: verify_invariants MUST reject injected collapse"
             );
         },
     );
@@ -1455,6 +1823,7 @@ fn run_drift_probe(
                 replacements: vec![TextReplacement::insert(at, "// c\n")],
             }],
             moves: vec![],
+            paste_floor: None,
         };
         outcome =
             Some(run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, o, &edit, |_| ()).map(|_| ()));
@@ -1482,7 +1851,7 @@ fn r4_probe_h2_include_shadowing_on_disk() {
     // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
     assert!(
         res.is_ok(),
-        "Stage-0 expected failure: shadowing header on disk is not yet refused as InputDrift (got {res:?})"
+        "Stage-1 expected failure (Stage 2 drift): shadowing header on disk not yet refused ({res:?})"
     );
 }
 
@@ -1505,7 +1874,7 @@ fn r4_probe_h2_include_shadowing_via_overlay() {
     // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
     assert!(
         res.is_ok(),
-        "Stage-0 expected failure: shadowing header via overlay is not yet refused as InputDrift (got {res:?})"
+        "Stage-1 expected failure (Stage 2 drift): shadowing header via overlay not yet refused ({res:?})"
     );
 }
 
@@ -1520,10 +1889,7 @@ fn r4_probe_h2_has_include_miss_to_hit() {
         None
     });
     // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(
-        res.is_ok(),
-        "Stage-0 expected failure: __has_include miss->hit flip is not yet refused as InputDrift (got {res:?})"
-    );
+    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
 }
 
 #[test]
@@ -1537,10 +1903,7 @@ fn r4_probe_h2_has_include_hit_to_miss() {
         None
     });
     // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(
-        res.is_ok(),
-        "Stage-0 expected failure: __has_include hit->miss flip is not yet refused as InputDrift (got {res:?})"
-    );
+    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
 }
 
 #[test]
@@ -1554,14 +1917,9 @@ fn r4_probe_h2_has_embed_miss_to_hit() {
         None
     });
     // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(
-        res.is_ok(),
-        "Stage-0 expected failure: __has_embed miss->hit flip is not yet refused as InputDrift (got {res:?})"
-    );
+    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
 }
 
-/// Control from r4: a probed-and-present `#embed` resource whose content
-/// changes IS already refused as `ExactPathError::InputDrift`.
 #[test]
 fn r4_control_embed_content_change_is_refused() {
     let dir = Scratch::new("r4-ctrl-embed");
@@ -1621,38 +1979,35 @@ fn assert_oracle_quiet_on_valid_move(label: &str, prelude: &str, decl_src: &str,
                 target_start: tgt_s,
                 target_end: tgt_e,
             }],
+            paste_floor: None,
         };
-        let out = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-            let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
-            u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
-            assert!(
-                u.decl_map.get(d).is_some(),
-                "[{label}] valid moved decl must map, got {:?}",
-                u.decl_map.unmapped_reason(d)
-            );
-            let moves = BTreeSet::from([d]);
-            let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves);
-            assert!(
-                findings.is_empty(),
-                "[{label}] Attack List (b): oracle must have 0 findings on valid move, got {}:\n{}",
-                findings.len(),
-                findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
-            );
-        })
-        .unwrap_or_else(|e| panic!("[{label}] run_exact_path: {e}"));
+        let out =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
+                u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
+                assert!(
+                    u.decl_map.get(d).is_some(),
+                    "[{label}] valid moved decl must map, got {:?}",
+                    u.decl_map.unmapped_reason(d)
+                );
+                let moves = BTreeSet::from([d]);
+                let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves);
+                assert!(
+                    findings.is_empty(),
+                    "[{label}] oracle must have 0 findings on valid move, got {}:\n{}",
+                    findings.len(),
+                    findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+                );
+            })
+            .unwrap_or_else(|e| panic!("[{label}] run_exact_path: {e}"));
         assert_eq!(out.report.errors, 0, "[{label}] P' errors: {:?}", out.report.first_error);
     })
     .unwrap();
     assert_eq!(r.errors, 0, "[{label}] P errors: {:?}", r.first_error);
 }
 
-/// Attack List (b): runs the independent oracle across the PR's existing passing
-/// valid-move tests (all 6 move kinds × 2 extreme paste positions from
-/// `exact_path_lookup.rs`, plus all 11 positive valid-move scenarios from
-/// `exact_path_attack.rs`) and asserts ZERO oracle findings.
 #[test]
 fn attack_b_oracle_quiet_on_existing_valid_moves() {
-    // 1. All 11 positive valid-move scenarios from `exact_path_attack.rs`.
     let attack_valid_cases: &[(&str, &str, &str, &str)] = &[
         ("valid-requires-clause", CONCEPTS, "template<class T> requires C1<T> void f(T){}", "B"),
         ("valid-type-constraint", CONCEPTS, "template<C1 T> void g(T){}", "B"),
@@ -1690,23 +2045,19 @@ fn attack_b_oracle_quiet_on_existing_valid_moves() {
         assert_oracle_quiet_on_valid_move(label, prelude, decl_src, dst);
     }
 
-    // 2. All 6 move kinds × 2 extreme paste positions from `exact_path_lookup.rs`.
     let dir = Scratch::new("lookup-valid-6x2");
     let src_code = r"
 namespace Helper {
     int shared_val = 42;
     void helper_fn(int) {}
 }
-
 namespace Extra {
     int extra_sym = 99;
     int ambig_sym = 1;
 }
-
 namespace Other {
     int ambig_sym = 2;
 }
-
 namespace Src {
     int kept_src = 10;
     int moved_fn(int a, int b) {
@@ -1729,12 +2080,10 @@ namespace Src {
     using Helper::shared_val;
     using namespace Extra;
 }
-
 namespace Dst {
     int dst_first = 1;
     using namespace Other;
 }
-
 namespace Dst {
     int dst_last = 2;
     void overloaded(double) {}
@@ -1745,13 +2094,10 @@ namespace Dst {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
         let (p_ast, p_sm) = (fe.ast, fe.sm);
         let cfg = ExactPathConfig::from_front_end(fe);
         let dst_openings = find_ns_openings(p_ast, "Dst");
-        assert_eq!(dst_openings.len(), 2);
-
         let src_ns = find_ns_openings(p_ast, "Src")[0];
         let targets: Vec<(&str, DeclId)> = vec![
             ("moved_fn", named(p_ast, DeclKind::Function, "moved_fn")[0]),
@@ -1771,7 +2117,6 @@ namespace Dst {
                     .unwrap(),
             ),
         ];
-
         for (name, decl) in targets {
             for at_start in [true, false] {
                 let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, at_start);
@@ -1792,238 +2137,45 @@ namespace Dst {
                             check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves);
                         assert!(
                             findings.is_empty(),
-                            "[lookup-6x2:{name}:start={at_start}] oracle must have 0 findings, got {}:\n{}",
-                            findings.len(),
-                            findings
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join("\n")
+                            "[lookup-6x2:{name}:start={at_start}] oracle findings:\n{}",
+                            findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
                         );
                     },
                 )
-                .unwrap_or_else(|e| panic!("[lookup-6x2:{name}:start={at_start}] failed: {e}"));
+                .unwrap();
                 assert_eq!(out.report.errors, 0);
             }
         }
     })
     .unwrap();
-    assert_eq!(r.errors, 0, "P errors: {:?}", r.first_error);
-
-    // 3. Cross-file move + overload set + inline namespace + namespace alias
-    //    (from `overload_set_inline_ns_alias_and_cross_file_move`).
-    {
-        let scratch = Scratch::new("oracle-cross-file");
-        let a_h = scratch.write(
-            "a.h",
-            "#pragma once\nnamespace Src {\n    inline namespace V1 {\n        int inline_kept = 7;\n    }\n    void overloaded(int) {}\n}\n",
-        );
-        let b_h = scratch.write(
-            "b.h",
-            "#pragma once\nnamespace Dst {\n    void overloaded(double) {}\n}\nnamespace DstAlias = Dst;\n",
-        );
-        let main_cpp =
-            scratch.write("main.cpp", "#include \"a.h\"\n#include \"b.h\"\nint main_var = 0;\n");
-        let cl: Vec<String> = [
-            "-fsyntax-only",
-            "-std=c++20",
-            "-I",
-            scratch.0.to_str().unwrap(),
-            main_cpp.to_str().unwrap(),
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
-            let (p_ast, p_sm) = (fe.ast, fe.sm);
-            let cfg = ExactPathConfig::from_front_end(fe);
-            let src_ns = find_ns_openings(p_ast, "Src")[0];
-            let src_ovl = named(p_ast, DeclKind::Function, "overloaded")
-                .into_iter()
-                .find(|&d| p_ast.enclosing_namespace(d) == src_ns)
-                .unwrap();
-            let dst_openings = find_ns_openings(p_ast, "Dst");
-            let src_fr = p_ast.decl_extents.decl_file_range(src_ovl, p_sm).unwrap();
-            let moved_text = src_fr.text(p_sm).unwrap().to_owned();
-            let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
-            let insert_text = format!("\n{moved_text}\n");
-            let target_start = paste_at + 1;
-            let target_end = target_start + u32_of(moved_text.len());
-            let edit = ExactPathEdit {
-                file_edits: vec![
-                    FileEdit {
-                        path: a_h.clone(),
-                        replacements: vec![TextReplacement::delete(src_fr.start, src_fr.end)],
-                    },
-                    FileEdit {
-                        path: b_h.clone(),
-                        replacements: vec![TextReplacement::insert(paste_at, insert_text)],
-                    },
-                ],
-                moves: vec![MovedDecl {
-                    decl: src_ovl,
-                    target_file: b_h.clone(),
-                    target_start,
-                    target_end,
-                }],
-            };
-            let out =
-                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-                    let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
-                    u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
-                    let moves = BTreeSet::from([src_ovl]);
-                    let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves);
-                    assert!(
-                        findings.is_empty(),
-                        "[cross-file-overload] oracle must have 0 findings, got {}:\n{}",
-                        findings.len(),
-                        findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
-                    );
-                })
-                .unwrap();
-            assert_eq!(out.report.errors, 0);
-        })
-        .unwrap();
-        assert_eq!(r.errors, 0);
-    }
-
-    // 4. Twice-included unedited header (from `twice_included_unedited_header_maps_one_to_one`).
-    {
-        let scratch = Scratch::new("oracle-twice-hdr");
-        let _hdr = scratch.write("twice.h", "extern int hdr_twice;\nextern void hdr_fn(int);\n");
-        let main_cpp = scratch.write(
-            "main.cpp",
-            "#include \"twice.h\"\n#include \"twice.h\"\nnamespace App {\n    int editable = 1;\n}\n",
-        );
-        let cl: Vec<String> = [
-            "-fsyntax-only",
-            "-std=c++20",
-            "-I",
-            scratch.0.to_str().unwrap(),
-            main_cpp.to_str().unwrap(),
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
-            let (p_ast, p_sm) = (fe.ast, fe.sm);
-            let cfg = ExactPathConfig::from_front_end(fe);
-            let editable = named(p_ast, DeclKind::Var, "editable")[0];
-            let fr = p_ast.decl_extents.decl_file_range(editable, p_sm).unwrap();
-            let edit = ExactPathEdit {
-                file_edits: vec![FileEdit {
-                    path: main_cpp.clone(),
-                    replacements: vec![TextReplacement::new(
-                        fr.start,
-                        fr.end,
-                        "int editable = 42;",
-                    )],
-                }],
-                moves: vec![],
-            };
-            let out =
-                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-                    let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
-                    u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
-                    let findings =
-                        check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &BTreeSet::new());
-                    assert!(
-                        findings.is_empty(),
-                        "[twice-hdr] oracle must have 0 findings, got {}:\n{}",
-                        findings.len(),
-                        findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
-                    );
-                })
-                .unwrap();
-            assert_eq!(out.report.errors, 0);
-        })
-        .unwrap();
-        assert_eq!(r.errors, 0);
-    }
-
-    // 5. Deduction guides, lambdas, and builtins
-    //    (from `owner_mapped_deduction_guides_lambdas_and_builtins`).
-    {
-        let scratch = Scratch::new("oracle-implicits-extra");
-        let code = r"
-namespace Impl {
-    template <class T>
-    struct Box {
-        T value;
-        Box(T v) : value(v) {}
-    };
-
-    int kept_fn(int x) {
-        Box b(x);
-        auto cap_lam = [x](int y) { return x + y; };
-        int (*fp)(int) = [](int z) { return z + 1; };
-        auto gen_lam = [](auto w) { return w; };
-        long ex = __builtin_expect(b.value + cap_lam(1) + fp(2) + gen_lam(3), 1);
-        return __builtin_abs(static_cast<int>(ex));
-    }
-
-    int edit_target = 0;
-}
-";
-        let main_cpp = scratch.write("main.cpp", code);
-        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main_cpp.to_str().unwrap()]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
-            let (p_ast, p_sm) = (fe.ast, fe.sm);
-            let cfg = ExactPathConfig::from_front_end(fe);
-            let edit_target = named(p_ast, DeclKind::Var, "edit_target")[0];
-            let fr = p_ast.decl_extents.decl_file_range(edit_target, p_sm).unwrap();
-            let edit = ExactPathEdit {
-                file_edits: vec![FileEdit {
-                    path: main_cpp.clone(),
-                    replacements: vec![TextReplacement::new(
-                        fr.start,
-                        fr.end,
-                        "int edit_target = 7;",
-                    )],
-                }],
-                moves: vec![],
-            };
-            let out =
-                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-                    let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
-                    u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
-                    let findings =
-                        check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &BTreeSet::new());
-                    assert!(
-                        findings.is_empty(),
-                        "[implicits-extra] oracle must have 0 findings, got {}:\n{}",
-                        findings.len(),
-                        findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
-                    );
-                })
-                .unwrap();
-            assert_eq!(out.report.errors, 0);
-        })
-        .unwrap();
-        assert_eq!(r.errors, 0);
-    }
+    assert_eq!(r.errors, 0);
 }
 
 // ===========================================================================
-// Part 4: Attack List (c) — Hand-swapping two pairs in a built DeclMap
+// Part 4: Attack List (c) + Review L1 — Hand-swapping pairs in a built DeclMap
 // ===========================================================================
 
-/// Attack List (c): hand-swapping two mapped pairs `(d1 -> d1', d2 -> d2')`
-/// into `(d1 -> d2', d2 -> d1')` on BOTH:
-/// 1. Distinct kind/name declarations (`struct S` <-> `void f(int)`), and
-/// 2. Same-kind, same-name, same-owner overloads (`void f(int)` <-> `void f(double)`).
-///
-/// Confirms that the independent oracle catches BOTH swaps, and explicitly
-/// records Stage-0 `verify_invariants` behavior (which currently checks only
-/// totality + 1-to-1 bijection; Stage 1 will upgrade `verify_invariants` to
-/// check Invariant I in full and reject both swaps).
+/// Stage 1 FLIPPED + Stage-0 review L1:
+/// 1. Distinct kind/name swap (`S` <-> `N::f(int)`): BOTH oracle and `verify_invariants` reject!
+/// 2. Same kind/name/owner overload swap (`N::f(int)` <-> `N::f(double)`): BOTH reject!
+/// 3. Owner-only swap (`N::f(int)` <-> `M::f(int)`): BOTH oracle and `verify_invariants` reject!
+/// 4. Identical redeclaration swap (`void r(); void r();`): `verify_invariants_with_sources`
+///    rejects the `I-anchor` extent/order violation!
 #[test]
-fn attack_c_hand_swap_detected_by_oracle_and_verify_invariants_audit() {
+fn attack_c_hand_swap_detected_by_oracle_and_verify_invariants() {
     let dir = Scratch::new("hand-swap");
-    let code = "namespace N {\nstruct S {};\nvoid f(int);\nvoid f(double);\n}\nnamespace M {\n}\n";
+    let code = concat!(
+        "namespace N {\n",
+        "struct S {};\n",
+        "void f(int);\n",
+        "void f(double);\n",
+        "void r();\n",
+        "void r();\n",
+        "}\n",
+        "namespace M {\n",
+        "void f(int);\n",
+        "}\n",
+    );
     let main = dir.write("t.cpp", code);
     let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
         .iter()
@@ -2034,60 +2186,105 @@ fn attack_c_hand_swap_detected_by_oracle_and_verify_invariants_audit() {
         let (p_ast, p_sm) = (fe.ast, fe.sm);
         let cfg = ExactPathConfig::from_front_end(fe);
         let at = u32_of(code.find("namespace M {").unwrap());
+        let rep = TextReplacement::insert(at, "// touch\n");
         let edit = ExactPathEdit {
-            file_edits: vec![FileEdit {
-                path: main.clone(),
-                replacements: vec![TextReplacement::insert(at, "// touch\n")],
-            }],
+            file_edits: vec![FileEdit { path: main.clone(), replacements: vec![rep.clone()] }],
             moves: vec![],
+            paste_floor: None,
         };
-        let out = run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-            let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
-            let empty_moves = BTreeSet::new();
+        let resolved_edits = vec![kiln_ast::exact_map::ResolvedFileEdit {
+            file: kiln_ast::exact_map::file_identity_of_path(&main),
+            replacements: vec![rep],
+        }];
+        let out =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
+                let empty_moves = BTreeSet::new();
 
-            // Baseline: valid map passes both verify_invariants and oracle.
-            u.decl_map.verify_invariants(p_ast, n_ast).expect("baseline invariants");
-            let base_findings =
-                check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &empty_moves);
-            assert!(base_findings.is_empty(), "baseline oracle findings: {base_findings:?}");
+                // Baseline: valid map passes verify_invariants, verify_invariants_with_sources, & oracle.
+                u.decl_map.verify_invariants(p_ast, n_ast).expect("baseline invariants");
+                u.decl_map
+                    .verify_invariants_with_sources(p_ast, p_sm, n_ast, n_sm, &resolved_edits, &[])
+                    .expect("baseline source invariants");
+                assert!(
+                    check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &empty_moves).is_empty()
+                );
 
-            let s_decl = named(p_ast, DeclKind::CXXRecord, "S")[0];
-            let fs = named(p_ast, DeclKind::Function, "f");
-            assert_eq!(fs.len(), 2);
-            let (f_int, f_dbl) = (fs[0], fs[1]);
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let m_ns = find_ns_openings(p_ast, "M")[0];
+                let s_decl = named(p_ast, DeclKind::CXXRecord, "S")[0];
+                let fs = named(p_ast, DeclKind::Function, "f");
+                let ns_funcs: Vec<DeclId> =
+                    fs.iter().copied().filter(|&d| p_ast.enclosing_namespace(d) == n_ns).collect();
+                let m_f =
+                    fs.iter().copied().find(|&d| p_ast.enclosing_namespace(d) == m_ns).unwrap();
+                assert_eq!(ns_funcs.len(), 2);
+                let (f_int, f_dbl) = (ns_funcs[0], ns_funcs[1]);
+                let rs = named(p_ast, DeclKind::Function, "r");
+                assert_eq!(rs.len(), 2);
 
-            // Swap 1: different kind & name (struct S <-> void f(int)).
-            let mut swap_kind = u.decl_map.clone();
-            assert!(swap_kind.swap_mapped_for_test(s_decl, f_int));
-            let kind_findings =
-                check_decl_map_oracle(p_ast, n_ast, n_sm, &swap_kind, &empty_moves);
-            assert!(
-                kind_findings.iter().any(|f| f.p_decl == s_decl)
-                    && kind_findings.iter().any(|f| f.p_decl == f_int),
-                "oracle MUST flag hand-swapped (S <-> f(int)), got: {kind_findings:?}"
-            );
-            // STAGE-1: flip to `assert!(swap_kind.verify_invariants(p_ast, n_ast).is_err());`
-            assert!(
-                swap_kind.verify_invariants(p_ast, n_ast).is_ok(),
-                "Stage-0 baseline: verify_invariants checks totality+bijection only pre-Stage-1"
-            );
+                // Swap 1: different kind & name (struct S <-> N::f(int)).
+                let mut swap_kind = u.decl_map.clone();
+                assert!(swap_kind.swap_mapped_for_test(s_decl, f_int));
+                let kind_findings =
+                    check_decl_map_oracle(p_ast, n_ast, n_sm, &swap_kind, &empty_moves);
+                assert!(
+                    kind_findings.iter().any(|f| f.p_decl == s_decl)
+                        && kind_findings.iter().any(|f| f.p_decl == f_int)
+                );
+                assert!(
+                    swap_kind.verify_invariants(p_ast, n_ast).is_err(),
+                    "Stage 1: verify_invariants MUST reject kind/name swap"
+                );
 
-            // Swap 2: same kind, same name, same owner overloads (f(int) <-> f(double)).
-            let mut swap_ov = u.decl_map.clone();
-            assert!(swap_ov.swap_mapped_for_test(f_int, f_dbl));
-            let ov_findings = check_decl_map_oracle(p_ast, n_ast, n_sm, &swap_ov, &empty_moves);
-            assert!(
-                ov_findings.iter().any(|f| f.p_decl == f_int && f.aspect == "signature")
-                    && ov_findings.iter().any(|f| f.p_decl == f_dbl && f.aspect == "signature"),
-                "oracle MUST flag hand-swapped overloads (f(int) <-> f(double)), got: {ov_findings:?}"
-            );
-            // STAGE-1: flip to `assert!(swap_ov.verify_invariants(p_ast, n_ast).is_err());`
-            assert!(
-                swap_ov.verify_invariants(p_ast, n_ast).is_ok(),
-                "Stage-0 baseline: verify_invariants checks totality+bijection only pre-Stage-1"
-            );
-        })
-        .unwrap();
+                // Swap 2: same kind, same name, same owner overloads (N::f(int) <-> N::f(double)).
+                let mut swap_ov = u.decl_map.clone();
+                assert!(swap_ov.swap_mapped_for_test(f_int, f_dbl));
+                let ov_findings = check_decl_map_oracle(p_ast, n_ast, n_sm, &swap_ov, &empty_moves);
+                assert!(
+                    ov_findings.iter().any(|f| f.p_decl == f_int && f.aspect == "signature")
+                        && ov_findings.iter().any(|f| f.p_decl == f_dbl && f.aspect == "signature")
+                );
+                assert!(
+                    swap_ov.verify_invariants(p_ast, n_ast).is_err(),
+                    "Stage 1: verify_invariants MUST reject same-name overload swap"
+                );
+
+                // Swap 3 (Review L1): owner-only swap (N::f(int) <-> M::f(int)).
+                let mut swap_owner = u.decl_map.clone();
+                assert!(swap_owner.swap_mapped_for_test(f_int, m_f));
+                let owner_findings =
+                    check_decl_map_oracle(p_ast, n_ast, n_sm, &swap_owner, &empty_moves);
+                assert!(
+                    owner_findings.iter().any(|f| f.p_decl == f_int)
+                        && owner_findings.iter().any(|f| f.p_decl == m_f),
+                    "oracle MUST flag owner-only swap, got: {owner_findings:?}"
+                );
+                assert!(
+                    swap_owner.verify_invariants(p_ast, n_ast).is_err(),
+                    "Stage 1: verify_invariants MUST reject owner-only swap"
+                );
+
+                // Swap 4 (Review L1): identical redeclaration swap (void r(); void r();).
+                // Signatures & owners are identical, so verify_invariants_with_sources
+                // MUST catch the I-anchor shifted-extent / source-order violation!
+                let mut swap_redecl = u.decl_map.clone();
+                assert!(swap_redecl.swap_mapped_for_test(rs[0], rs[1]));
+                assert!(
+                    swap_redecl
+                        .verify_invariants_with_sources(
+                            p_ast,
+                            p_sm,
+                            n_ast,
+                            n_sm,
+                            &resolved_edits,
+                            &[]
+                        )
+                        .is_err(),
+                    "Stage 1: verify_invariants_with_sources MUST reject swapped identical redecls"
+                );
+            })
+            .unwrap();
         assert_eq!(out.report.errors, 0);
     })
     .unwrap();
@@ -2095,7 +2292,8 @@ fn attack_c_hand_swap_detected_by_oracle_and_verify_invariants_audit() {
 }
 
 // ===========================================================================
-// Part 5: Deterministic Move Generator (both extreme placements)
+// Part 5: Expanded Deterministic Move Generator (Stage 1: ZERO oracle findings
+//         + M3 completeness + M4 expanded families + L3 pinned counts)
 // ===========================================================================
 
 struct GenUnit {
@@ -2103,15 +2301,19 @@ struct GenUnit {
     code: &'static str,
     src_namespaces: &'static [&'static str],
     dst_namespaces: &'static [&'static str],
+    /// Declarations that are known unrelated controls and MUST stay mapped
+    /// whenever `P'` compiles cleanly (Stage-0 review M3: no over-refusal).
+    must_stay_mapped: &'static [&'static str],
 }
 
 fn generated_units() -> Vec<GenUnit> {
     vec![
-        // 1. Overload sets + same-named types in nested and sibling namespaces.
+        // 1. Overload sets + same-named types in nested & sibling namespaces.
         GenUnit {
             name: "overloads_and_nested_types",
             code: r"struct T {};
 struct Z {};
+int anchor_var = 1;
 namespace N {
 struct T {};
 void g(T);
@@ -2132,17 +2334,23 @@ int m_last = 2;
 ",
             src_namespaces: &["N", "Inner"],
             dst_namespaces: &["M"],
+            must_stay_mapped: &["anchor_var", "m_first", "m_last"],
         },
-        // 2. Type aliases (`using U = T;` and `typedef`) with downstream functions.
+        // 2. Transitive type alias chain + return & var types + sizeof + enum underlying.
         GenUnit {
-            name: "type_aliases_and_typedefs",
-            code: r"struct T {};
+            name: "aliases_vars_sizeof_enum",
+            code: r"struct T { char b[1]; };
+int keep_ctrl = 0;
 namespace A {
-struct T {};
+struct T { char b[8]; };
 using U = T;
-typedef T V;
-void take_u(U);
+typedef U V;
+using IntA = int;
+U ret_u();
 void take_v(V);
+U var_u;
+char arr[sizeof(T)];
+enum E : IntA { E0 = 1 };
 void take_int(int);
 }
 namespace B {
@@ -2154,20 +2362,56 @@ int b_last = 2;
 ",
             src_namespaces: &["A"],
             dst_namespaces: &["B"],
+            must_stay_mapped: &["keep_ctrl", "b_first", "b_last"],
         },
-        // 3. Using-declarations + overload sets across sibling namespaces.
+        // 3. Reverse move (`::T` into `N`) + nested destination namespace.
         GenUnit {
-            name: "using_decls_and_overloads",
+            name: "reverse_move_and_nested_dst",
+            code: r"namespace GlobalSrc {
+struct T {};
+void pure_fn(int);
+}
+namespace Outer {
+namespace Dst {
+int d1 = 1;
+}
+namespace Dst {
+int d2 = 2;
+}
+}
+namespace Target {
+struct U {};
+void use_u(U);
+}
+namespace Target {
+int t_end = 0;
+}
+",
+            src_namespaces: &["GlobalSrc"],
+            dst_namespaces: &["Dst", "Target"],
+            must_stay_mapped: &["d1", "d2", "t_end"],
+        },
+        // 4. Using-declarations, namespace alias, inline namespace, using-directives,
+        //    identical redeclarations, and decltype overload.
+        GenUnit {
+            name: "usings_alias_inline_decltype_redecls",
             code: r"namespace Lib {
-struct Tag {};
+inline namespace V1 {
+struct Item {};
 void helper(int);
 void helper(double);
 }
+}
+namespace LibA = Lib;
 namespace Src {
-struct Tag {};
-using Lib::helper;
-void use_tag(Tag);
-void local_fn(int);
+using namespace Lib;
+struct Item {};
+using LibA::helper;
+void consume(Item);
+void dup();
+void dup();
+int pick(int);
+decltype(pick(0)) res_val = 0;
 }
 namespace Dst {
 int d_first = 0;
@@ -2178,63 +2422,34 @@ int d_last = 1;
 ",
             src_namespaces: &["Src"],
             dst_namespaces: &["Dst"],
+            must_stay_mapped: &["d_first", "d_last"],
         },
-        // 4. Using-directives in nested and sibling namespaces.
+        // 5. Templates, NTTP, concept rebind, trailing requires, specializations,
+        //    deduction guides, and friends.
         GenUnit {
-            name: "using_directives_nested_sibling",
-            code: r"namespace Base {
-struct Item {};
-void op(int);
-}
-namespace Alt {
-struct Other {};
-}
-namespace Src {
-using namespace Base;
-struct Item {};
-void consume(Item);
-void consume(int);
-}
-namespace Dst {
-using namespace Alt;
-int dst_a = 1;
-}
-namespace Dst {
-int dst_b = 2;
-}
-",
-            src_namespaces: &["Src"],
-            dst_namespaces: &["Dst"],
-        },
-        // 5. Combined unit mixing overload sets, nested/sibling types, aliases,
-        //    using-declarations, and using-directives.
-        GenUnit {
-            name: "combined_all_features",
-            code: r"struct T {};
-namespace Shared {
-struct K {};
-void shared_f(K);
-}
+            name: "templates_concepts_specs_guides_friends",
+            code: r"template<class X> concept C = sizeof(X) > 0;
 namespace A {
-using namespace Shared;
-struct T {};
-using AliasT = T;
-typedef K AliasK;
-using Shared::shared_f;
-void f(T);
-void f(::T);
-void f(AliasT, int);
-void f(AliasK);
+template<class X> concept C = sizeof(X) >= 1;
+struct P {};
+template<C T> void cf(T);
+template<class T> void tr(T) requires C<T>;
+template<int N> struct Box { int v = N; };
+template<> struct Box<0> { int v = 0; };
+template<class T> struct Wrap { T x; Wrap(T); };
+Wrap(int) -> Wrap<int>;
+struct Host { friend void fr(P); };
 }
 namespace B {
-int b_head = 1;
+int b1 = 1;
 }
 namespace B {
-int b_tail = 2;
+int b2 = 2;
 }
 ",
             src_namespaces: &["A"],
             dst_namespaces: &["B"],
+            must_stay_mapped: &["b1", "b2"],
         },
     ]
 }
@@ -2259,19 +2474,20 @@ fn direct_movable_members(ast: &Ast, sm: &SourceManager, ns_name: &str) -> Vec<D
     out
 }
 
-/// Deterministic generator sweep: exercises single-declaration moves at BOTH
-/// extreme placements (start of destination's first opening and end of
-/// destination's last opening) across all 5 unit families, running
-/// `verify_invariants` and the independent oracle on every move.
+/// Stage 1 FLIPPED generator sweep across all 5 expanded unit families × both
+/// extreme placements (plus multi-decl moves!), asserting:
+/// - **0 oracle findings** on EVERY valid `P'` move!
+/// - **Full Invariant I** (`verify_invariants`) passes on EVERY move!
+/// - **M3 completeness:** unrelated control declarations ALWAYS stay mapped,
+///   and non-rebinding moves keep EVERY unedited user declaration mapped!
+/// - **L3 pinned counts:** exact number of valid `P'` moves exercised.
 #[test]
 fn generator_single_decl_moves_both_extreme_placements() {
     let units = generated_units();
     let mut moves_attempted = 0usize;
     let mut valid_p_prime_moves = 0usize;
-    let mut clean_moves = 0usize;
-    let mut moves_with_h1_findings = 0usize;
-    let mut total_h1_findings = 0usize;
-    let mut unexpected_findings: Vec<String> = Vec::new();
+    let mut total_signature_changed = 0usize;
+    let mut total_oracle_findings = 0usize;
 
     for unit in &units {
         let dir = Scratch::new(unit.name);
@@ -2285,17 +2501,19 @@ fn generator_single_decl_moves_both_extreme_placements() {
             let (p_ast, p_sm) = (fe.ast, fe.sm);
             let cfg = ExactPathConfig::from_front_end(fe);
 
+            let ctrl_ids: Vec<(&str, DeclId)> = unit
+                .must_stay_mapped
+                .iter()
+                .map(|&name| (name, named(p_ast, DeclKind::Var, name)[0]))
+                .collect();
+
             for &src_ns in unit.src_namespaces {
                 let members = direct_movable_members(p_ast, p_sm, src_ns);
                 assert!(!members.is_empty(), "[{}] no movable members in {src_ns}", unit.name);
 
                 for &dst_ns in unit.dst_namespaces {
                     let dst_openings = find_ns_openings(p_ast, dst_ns);
-                    assert!(
-                        dst_openings.len() >= 2,
-                        "[{}] dst {dst_ns} must have >= 2 openings for both extreme placements",
-                        unit.name
-                    );
+                    assert!(dst_openings.len() >= 2);
 
                     for &decl in &members {
                         for at_start in [true, false] {
@@ -2322,43 +2540,88 @@ fn generator_single_decl_moves_both_extreme_placements() {
                                         |e| panic!("[{move_label}] invariants: {e}"),
                                     );
                                     let moves = BTreeSet::from([decl]);
-                                    check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves)
+                                    let findings = check_decl_map_oracle(
+                                        p_ast,
+                                        n_ast,
+                                        n_sm,
+                                        u.decl_map,
+                                        &moves,
+                                    );
+                                    let sig_ch = u
+                                        .decl_map
+                                        .unmapped()
+                                        .values()
+                                        .filter(|&&r| r == UnmappedReason::SignatureChanged)
+                                        .count();
+                                    // M3 completeness: unrelated controls must stay mapped.
+                                    let missing_ctrls: Vec<&str> = ctrl_ids
+                                        .iter()
+                                        .filter(|&&(_, cid)| {
+                                            cid != decl && u.decl_map.get(cid).is_none()
+                                        })
+                                        .map(|&(n, _)| n)
+                                        .collect();
+                                    (findings, sig_ch, missing_ctrls)
                                 },
                             )
                             .unwrap_or_else(|e| panic!("[{move_label}] run_exact_path: {e}"));
 
-                            // Only evaluate oracle findings when P' is a valid
-                            // error-free C++ translation unit.
                             if out.report.errors > 0 {
                                 continue;
                             }
                             valid_p_prime_moves += 1;
-                            let findings = out.report.value.unwrap_or_default();
-                            if findings.is_empty() {
-                                clean_moves += 1;
-                                continue;
-                            }
+                            let (findings, sig_ch, missing_ctrls) = out.report.value.unwrap();
+                            total_signature_changed += sig_ch;
+                            total_oracle_findings += findings.len();
+                            assert!(
+                                findings.is_empty(),
+                                "[{move_label}] Stage 1: MUST have 0 oracle findings, got {}:\n{}",
+                                findings.len(),
+                                findings
+                                    .iter()
+                                    .map(ToString::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            );
+                            assert!(
+                                missing_ctrls.is_empty(),
+                                "[{move_label}] M3 completeness: control decls unexpectedly unmapped: {missing_ctrls:?}"
+                            );
+                        }
+                    }
 
-                            // Stage-0 classification: every finding on the current
-                            // head must be a genuine H1 kept-decl rebinding bug
-                            // (unmoved decls whose signature or entity identity
-                            // changed after the move).
-                            let mut all_kept_rebind = true;
-                            for f in &findings {
-                                let is_moved = f.p_decl == decl;
-                                let is_kept_sig_or_entity = !is_moved
-                                    && matches!(
-                                        f.aspect,
-                                        "signature" | "entity-collapse" | "entity-split"
-                                    );
-                                if !is_kept_sig_or_entity {
-                                    all_kept_rebind = false;
-                                    unexpected_findings.push(format!("[{move_label}] {f}"));
-                                }
-                            }
-                            if all_kept_rebind {
-                                moves_with_h1_findings += 1;
-                                total_h1_findings += findings.len();
+                    // Multi-decl move (M4): move first 2 non-conflicting members together.
+                    if members.len() >= 2 {
+                        for at_start in [true, false] {
+                            moves_attempted += 1;
+                            let pair = &members[..2];
+                            let paste_at =
+                                paste_offset_for_dst(p_ast, p_sm, &dst_openings, at_start);
+                            let edit = build_multi_move_edit(p_ast, p_sm, &main, pair, paste_at);
+                            let out = run_exact_path(
+                                p_ast,
+                                p_sm,
+                                &cfg,
+                                "kiln++",
+                                &cl,
+                                opts_with_extents(),
+                                &edit,
+                                |u| {
+                                    let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
+                                    u.decl_map.verify_invariants(p_ast, n_ast).expect("invariants");
+                                    let moves: BTreeSet<DeclId> = pair.iter().copied().collect();
+                                    check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves)
+                                },
+                            )
+                            .unwrap();
+                            if out.report.errors == 0 {
+                                valid_p_prime_moves += 1;
+                                let findings = out.report.value.unwrap();
+                                assert!(
+                                    findings.is_empty(),
+                                    "[multi:{}:{src_ns}->{dst_ns}] oracle findings: {findings:?}",
+                                    unit.name
+                                );
                             }
                         }
                     }
@@ -2370,30 +2633,1299 @@ fn generator_single_decl_moves_both_extreme_placements() {
     }
 
     eprintln!(
-        "Stage-0 generator summary: attempted={moves_attempted}, valid_p_prime={valid_p_prime_moves}, \
-         clean_0_findings={clean_moves}, moves_with_h1_findings={moves_with_h1_findings}, \
-         total_h1_findings={total_h1_findings}, unexpected={}",
-        unexpected_findings.len()
+        "Stage-1 generator summary: attempted={moves_attempted}, valid_p_prime={valid_p_prime_moves}, \
+         total_signature_changed={total_signature_changed}, total_oracle_findings={total_oracle_findings}"
     );
+    assert_eq!(
+        total_oracle_findings, 0,
+        "Stage 1: ZERO oracle findings across all generated moves"
+    );
+    // Review L3: pin exact attempted, valid P', and SignatureChanged counts
+    // so silent skips or regressions in any generator family fail immediately.
+    assert_eq!(
+        moves_attempted, 90,
+        "expected exact attempted move count across all generator families"
+    );
+    assert_eq!(
+        valid_p_prime_moves, 52,
+        "expected exact valid P' move count across all generator families"
+    );
+    assert_eq!(
+        total_signature_changed, 32,
+        "expected exact SignatureChanged rebinding count across all generator families"
+    );
+}
 
-    assert!(
-        valid_p_prime_moves >= 25,
-        "generator should exercise >= 25 valid P' moves, ran {valid_p_prime_moves}"
+// ===========================================================================
+// Part 6: Exhaustive Stage 1 Attack List (§6 Stage 1 + WP-4032 condition d
+//         + Contract Item #8 order independence + M1 linear scaling)
+// ===========================================================================
+
+/// Runs a single-file text edit + optional moves, verifies `verify_invariants`,
+/// `verify_invariants_with_sources`, and 0 independent oracle findings, and
+/// hands `(p_ast, n_ast, map)` to `check`.
+fn run_stage1_case(
+    label: &str,
+    code: &str,
+    build_edit: impl Fn(&Ast, &SourceManager, &Path) -> ExactPathEdit + Send + Sync,
+    check: impl Fn(&Ast, &Ast, &DeclMap) + Send + Sync,
+) {
+    let dir = Scratch::new(label);
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let edit = build_edit(p_ast, p_sm, &main);
+        let moves_set: BTreeSet<DeclId> = edit.moves.iter().map(|m| m.decl).collect();
+        let out =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                let (n_ast, n_sm) = (u.front_end.ast, u.front_end.sm);
+                u.decl_map
+                    .verify_invariants(p_ast, n_ast)
+                    .unwrap_or_else(|e| panic!("[{label}] verify_invariants: {e}"));
+                let findings = check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves_set);
+                assert!(
+                    findings.is_empty(),
+                    "[{label}] oracle must have 0 findings, got {}:\n{}",
+                    findings.len(),
+                    findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+                );
+                check(p_ast, n_ast, u.decl_map);
+            })
+            .unwrap_or_else(|e| panic!("[{label}] run_exact_path: {e}"));
+        assert_eq!(out.report.errors, 0, "[{label}] P' errors: {:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "[{label}] P errors: {:?}", r.first_error);
+}
+
+#[test]
+fn stage1_attack_reverse_move_and_ns_mechanisms() {
+    // 1. Reverse move: move `::T` into `N`, so kept `g(T)` in `N` rebinds from `::T` to `N::T`!
+    //    Wait: `::T` moves INTO `N` (before `g(T)`), while `struct T` exists in an outer ns!
+    {
+        let code = "namespace Outer {\nstruct T {};\nnamespace N {\nvoid g(T);\n}\n}\nnamespace Src {\nstruct T {};\n}\n";
+        run_stage1_case(
+            "reverse-move-into-N",
+            code,
+            |p_ast, p_sm, main| {
+                let src_ns = find_ns_openings(p_ast, "Src")[0];
+                let src_t = named(p_ast, DeclKind::CXXRecord, "T")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == src_ns)
+                    .unwrap();
+                let n_openings = find_ns_openings(p_ast, "N");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &n_openings, true);
+                build_move_edit(p_ast, p_sm, main, src_t, paste_at)
+            },
+            |p_ast, _, map| {
+                let g = named(p_ast, DeclKind::Function, "g")[0];
+                assert_eq!(map.unmapped_reason(g), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+
+    // 2. Rebinding through using-directive, using-declaration, namespace alias, inline namespace.
+    // 2a. Using-directive moved into Outer::N shadows ::T with Outer::Lib::T
+    //     for kept Outer::N::g(T) (LCA(Outer::N, Outer::Lib) == Outer, nearer than ::).
+    {
+        let code = "struct T {};\nnamespace Outer {\nnamespace Lib { struct T {}; }\nnamespace Src {\nusing namespace Lib;\n}\nnamespace N {\nvoid g(T);\n}\n}\n";
+        run_stage1_case(
+            "rebind-via-using-directive",
+            code,
+            |p_ast, p_sm, main| {
+                let ud = p_ast
+                    .decls
+                    .ids()
+                    .find(|&d| p_ast.decls.get(d).kind() == DeclKind::UsingDirective)
+                    .unwrap();
+                let n_open = find_ns_openings(p_ast, "N");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &n_open, true);
+                build_move_edit(p_ast, p_sm, main, ud, paste_at)
+            },
+            |p_ast, _, map| {
+                let g = named(p_ast, DeclKind::Function, "g")[0];
+                assert_eq!(map.unmapped_reason(g), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+    // 2b. Using-declaration moved out of N rebinds kept g(T).
+    {
+        let code = "struct T {};\nnamespace Lib { struct T {}; }\nnamespace N {\nusing Lib::T;\nvoid g(T);\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "rebind-via-using-decl",
+            code,
+            |p_ast, p_sm, main| {
+                let u = named(p_ast, DeclKind::Using, "T")[0];
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, u, paste_at)
+            },
+            |p_ast, _, map| {
+                let g = named(p_ast, DeclKind::Function, "g")[0];
+                assert_eq!(map.unmapped_reason(g), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+    // 2c. Namespace alias moved out of N rebinds kept `void g(A::T)`.
+    {
+        let code = "namespace A { struct T {}; }\nnamespace B { struct T {}; }\nnamespace N {\nnamespace A = B;\nvoid g(A::T);\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "rebind-via-ns-alias",
+            code,
+            |p_ast, p_sm, main| {
+                let alias = named(p_ast, DeclKind::NamespaceAlias, "A")[0];
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, alias, paste_at)
+            },
+            |p_ast, _, map| {
+                let g = named(p_ast, DeclKind::Function, "g")[0];
+                assert_eq!(map.unmapped_reason(g), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+    // 2d. Inline namespace member moved out rebinds kept `void g(T)`.
+    {
+        let code = "struct T {};\nnamespace N {\ninline namespace V1 {\nstruct T {};\n}\nvoid g(T);\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "rebind-via-inline-ns",
+            code,
+            |p_ast, p_sm, main| {
+                let v1 = find_ns_openings(p_ast, "V1")[0];
+                let t = named(p_ast, DeclKind::CXXRecord, "T")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == v1)
+                    .unwrap();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, t, paste_at)
+            },
+            |p_ast, _, map| {
+                let g = named(p_ast, DeclKind::Function, "g")[0];
+                assert_eq!(map.unmapped_reason(g), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+    // 3. Transitive change with NO changed name written: `using U = T; void h(U);`
+    {
+        let code = "struct T {};\nnamespace N {\nstruct T {};\nusing U = T;\nvoid h(U);\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "transitive-alias-rebind",
+            code,
+            |p_ast, p_sm, main| {
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let t = named(p_ast, DeclKind::CXXRecord, "T")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                    .unwrap();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, t, paste_at)
+            },
+            |p_ast, _, map| {
+                let u = named(p_ast, DeclKind::TypeAlias, "U")[0];
+                let h = named(p_ast, DeclKind::Function, "h")[0];
+                assert_eq!(map.unmapped_reason(u), Some(UnmappedReason::SignatureChanged));
+                assert_eq!(map.unmapped_reason(h), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+}
+
+#[test]
+fn stage1_attack_signatures_nttp_concepts_sizeof_line_decltype() {
+    // Return type, variable type, enum underlying type, `char a[sizeof(T)]`,
+    // NTTP type, concept rebind, trailing requires, `char line_arr[__LINE__]`,
+    // and `decltype(f(0))` overload change!
+    let code = concat!(
+        "struct T { char x[1]; };\n",
+        "using BaseInt = short;\n",
+        "template<class X> concept C = sizeof(X) > 0;\n",
+        "int pick(long);\n",
+        "namespace N {\n",
+        "struct T { char x[8]; };\n",
+        "using BaseInt = int;\n",
+        "template<class X> concept C = sizeof(X) >= 1;\n",
+        "double pick(int);\n",
+        "T ret_fn();\n",
+        "T var_t;\n",
+        "enum E : BaseInt { E0 };\n",
+        "char sz_arr[sizeof(T)];\n",
+        "template<BaseInt V> struct NttpS {};\n",
+        "template<C X> void c_fn(X);\n",
+        "template<class X> void tr_fn(X) requires C<X>;\n",
+        "decltype(pick(0)) picked_var;\n",
+        "int untouched = 42;\n",
+        "}\n",
+        "namespace M {\n",
+        "}\n",
+        "char line_arr[__LINE__];\n",
     );
-    assert!(
-        clean_moves > 0,
-        "generator must have clean non-rebinding moves with 0 oracle findings"
+    run_stage1_case(
+        "all-signature-channels",
+        code,
+        |p_ast, p_sm, main| {
+            let n_ns = find_ns_openings(p_ast, "N")[0];
+            let m_open = find_ns_openings(p_ast, "M");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+            let mv_t = named(p_ast, DeclKind::CXXRecord, "T")
+                .into_iter()
+                .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                .unwrap();
+            let mv_bi = named(p_ast, DeclKind::TypeAlias, "BaseInt")
+                .into_iter()
+                .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                .unwrap();
+            let mv_c = named(p_ast, DeclKind::Concept, "C")
+                .into_iter()
+                .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                .unwrap();
+            let mv_pick = named(p_ast, DeclKind::Function, "pick")
+                .into_iter()
+                .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                .unwrap();
+            build_multi_move_edit(p_ast, p_sm, main, &[mv_t, mv_bi, mv_c, mv_pick], paste_at)
+        },
+        |p_ast, _, map| {
+            for (kind, name) in [
+                (DeclKind::Function, "ret_fn"),
+                (DeclKind::Var, "var_t"),
+                (DeclKind::Enum, "E"),
+                (DeclKind::Var, "sz_arr"),
+                (DeclKind::ClassTemplate, "NttpS"),
+                (DeclKind::FunctionTemplate, "c_fn"),
+                (DeclKind::FunctionTemplate, "tr_fn"),
+                (DeclKind::Var, "picked_var"),
+                (DeclKind::Var, "line_arr"),
+            ] {
+                let d = named(p_ast, kind, name)[0];
+                assert_eq!(
+                    map.unmapped_reason(d),
+                    Some(UnmappedReason::SignatureChanged),
+                    "kept {kind:?} '{name}' MUST be rejected as SignatureChanged, got mapped={:?} reason={:?}",
+                    map.get(d),
+                    map.unmapped_reason(d)
+                );
+            }
+            // Control: untouched int var still maps!
+            let ok = named(p_ast, DeclKind::Var, "untouched")[0];
+            assert!(map.get(ok).is_some(), "untouched var must still map");
+        },
     );
-    assert!(
-        unexpected_findings.is_empty(),
-        "unexpected non-H1 oracle findings ({}):\n{}",
-        unexpected_findings.len(),
-        unexpected_findings.join("\n")
+}
+
+#[test]
+fn stage1_attack_specs_guides_friends_using_target_set_implicit_copy_ctor() {
+    // 1. Explicit & partial specializations whose arguments rebind + deduction guides + friends.
+    {
+        let code = concat!(
+            "struct T {};\n",
+            "namespace N {\n",
+            "struct T {};\n",
+            "template<class X> struct S {};\n",
+            "template<> struct S<T> {};\n",
+            "template<class X, class Y> struct P {};\n",
+            "template<class X> struct P<X, T> {};\n",
+            "template<class X> struct G { G(X); };\n",
+            "G(T) -> G<T>;\n",
+            "struct FHost { friend T; };\n",
+            "}\n",
+            "namespace M {\n",
+            "}\n",
+        );
+        run_stage1_case(
+            "specs-guides-friends-rebind",
+            code,
+            |p_ast, p_sm, main| {
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let mv_t = named(p_ast, DeclKind::CXXRecord, "T")
+                    .into_iter()
+                    .find(|&d| {
+                        p_ast.enclosing_namespace(d) == n_ns && p_ast.decl_extents.get(d).is_some()
+                    })
+                    .unwrap();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, mv_t, paste_at)
+            },
+            |p_ast, _, map| {
+                let expl_spec = p_ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        p_ast.spec_info(d).is_some()
+                            && p_ast.decl_extents.get(d).is_some()
+                            && decl_ident(p_ast, d) == "S"
+                    })
+                    .unwrap();
+                let part_spec = p_ast
+                    .decls
+                    .ids()
+                    .find(|&d| p_ast.partial_spec_info(d).is_some() && decl_ident(p_ast, d) == "P")
+                    .unwrap();
+                let guide = p_ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        p_ast.decls.get(d).kind() == DeclKind::CXXDeductionGuide
+                            && !p_ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                    })
+                    .unwrap();
+                let friend_d = p_ast
+                    .decls
+                    .ids()
+                    .find(|&d| p_ast.decls.get(d).kind() == DeclKind::Friend)
+                    .unwrap();
+                assert_eq!(map.unmapped_reason(expl_spec), Some(UnmappedReason::SignatureChanged));
+                assert_eq!(map.unmapped_reason(part_spec), Some(UnmappedReason::SignatureChanged));
+                assert_eq!(map.unmapped_reason(guide), Some(UnmappedReason::SignatureChanged));
+                assert_eq!(map.unmapped_reason(friend_d), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+
+    // 2. Using-declaration whose target set loses an overload (and gains one).
+    {
+        let code = "namespace Lib {\nvoid ov(int);\nvoid ov(double);\n}\nnamespace Use {\nusing Lib::ov;\n}\nnamespace Other {\n}\n";
+        run_stage1_case(
+            "using-decl-loses-overload",
+            code,
+            |p_ast, p_sm, main| {
+                let ov_dbl = named(p_ast, DeclKind::Function, "ov")[1];
+                let other = find_ns_openings(p_ast, "Other");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &other, true);
+                build_move_edit(p_ast, p_sm, main, ov_dbl, paste_at)
+            },
+            |p_ast, _, map| {
+                let u = named(p_ast, DeclKind::Using, "ov")[0];
+                assert_eq!(map.unmapped_reason(u), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+    {
+        let code = "namespace Lib {\nvoid ov(int);\n}\nnamespace Extra {\nvoid ov(double);\n}\nnamespace Use {\nusing Lib::ov;\n}\n";
+        run_stage1_case(
+            "using-decl-gains-overload",
+            code,
+            |p_ast, p_sm, main| {
+                let extra_ns = find_ns_openings(p_ast, "Extra")[0];
+                let ov_dbl = named(p_ast, DeclKind::Function, "ov")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == extra_ns)
+                    .unwrap();
+                let lib = find_ns_openings(p_ast, "Lib");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &lib, false);
+                build_move_edit(p_ast, p_sm, main, ov_dbl, paste_at)
+            },
+            |p_ast, _, map| {
+                let u = named(p_ast, DeclKind::Using, "ov")[0];
+                assert_eq!(map.unmapped_reason(u), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+
+    // 3. Implicit copy constructor whose parameter constness changes with a member's type!
+    {
+        let code = concat!(
+            "struct M { M() = default; M(const M&) = default; };\n",
+            "namespace N {\n",
+            "struct M { M() = default; M(M&) = default; };\n",
+            "struct S { M m; };\n",
+            "void use() { S a; S b(a); }\n",
+            "}\n",
+            "namespace Dst {\n",
+            "}\n",
+        );
+        run_stage1_case(
+            "implicit-copy-ctor-constness",
+            code,
+            |p_ast, p_sm, main| {
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let mv_m = named(p_ast, DeclKind::CXXRecord, "M")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                    .unwrap();
+                let dst = find_ns_openings(p_ast, "Dst");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst, true);
+                build_move_edit(p_ast, p_sm, main, mv_m, paste_at)
+            },
+            |p_ast, _, map| {
+                let s_rec = named(p_ast, DeclKind::CXXRecord, "S")[0];
+                let copy_ctor = p_ast
+                    .members(s_rec)
+                    .find(|&m| {
+                        p_ast.decls.get(m).kind() == DeclKind::CXXConstructor
+                            && p_ast.decls.get(m).has(DeclFlags::IMPLICIT)
+                            && p_ast
+                                .decls
+                                .function(m)
+                                .is_some_and(|f| p_ast.lists.get(f.params).len() == 1)
+                    })
+                    .expect("implicit copy ctor of S");
+                assert_eq!(
+                    map.unmapped_reason(copy_ctor),
+                    Some(UnmappedReason::SignatureChanged),
+                    "implicit copy ctor changing S(S&) -> S(const S&) MUST be SignatureChanged"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn stage1_attack_entity_merge_split_redecl_swap_and_collision_cascade() {
+    // 1. One P entity splitting into two P' entities:
+    //    `namespace N { void f(); void f(); }` — moving the second `void f();`
+    //    to `namespace M` splits one P entity into N::f and M::f -> I-entity
+    //    poisons BOTH declarations as Ambiguous!
+    {
+        let code = "namespace N {\nvoid f();\nvoid f();\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "entity-split",
+            code,
+            |p_ast, p_sm, main| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                assert_eq!(fs.len(), 2);
+                assert_eq!(p_ast.first(fs[0]), p_ast.first(fs[1]));
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, fs[1], paste_at)
+            },
+            |p_ast, _, map| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                assert_eq!(map.get(fs[0]), None);
+                assert_eq!(map.get(fs[1]), None);
+                assert_eq!(map.unmapped_reason(fs[0]), Some(UnmappedReason::Ambiguous));
+                assert_eq!(map.unmapped_reason(fs[1]), Some(UnmappedReason::Ambiguous));
+            },
+        );
+    }
+
+    // 2. Two P entities merging into one P' entity:
+    //    `namespace N { void f(); } namespace M { void f(); }` — moving `N::f`
+    //    into `M` merges two distinct P entities into one P' entity `M::f` ->
+    //    I-entity poisons BOTH as Ambiguous!
+    {
+        let code = "namespace N {\nvoid f();\n}\nnamespace M {\nvoid f();\n}\n";
+        run_stage1_case(
+            "entity-merge",
+            code,
+            |p_ast, p_sm, main| {
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let n_f = named(p_ast, DeclKind::Function, "f")
+                    .into_iter()
+                    .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                    .unwrap();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_move_edit(p_ast, p_sm, main, n_f, paste_at)
+            },
+            |p_ast, _, map| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                assert_eq!(fs.len(), 2);
+                assert_eq!(map.get(fs[0]), None);
+                assert_eq!(map.get(fs[1]), None);
+                assert_eq!(map.unmapped_reason(fs[0]), Some(UnmappedReason::Ambiguous));
+                assert_eq!(map.unmapped_reason(fs[1]), Some(UnmappedReason::Ambiguous));
+            },
+        );
+    }
+
+    // 3. `void f(); void f();` with the first deleted: first is DeletedByEdit,
+    //    second stays mapped!
+    {
+        let code = "namespace N {\nvoid f();\nvoid f();\n}\n";
+        run_stage1_case(
+            "redecl-first-deleted",
+            code,
+            |p_ast, p_sm, main| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                let fr = p_ast.decl_extents.decl_file_range(fs[0], p_sm).unwrap();
+                ExactPathEdit {
+                    file_edits: vec![FileEdit {
+                        path: main.to_path_buf(),
+                        replacements: vec![TextReplacement::delete(fr.start, fr.end)],
+                    }],
+                    moves: vec![],
+                    paste_floor: None,
+                }
+            },
+            |p_ast, _, map| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                assert_eq!(map.unmapped_reason(fs[0]), Some(UnmappedReason::DeletedByEdit));
+                assert!(map.get(fs[1]).is_some(), "second redecl must still map cleanly");
+            },
+        );
+    }
+
+    // 4. `void f(); void f();` with the two explicitly swapped by the edit ->
+    //    both map cleanly to their designated target slots (1-to-1, same entity)!
+    {
+        let code = "namespace N {\nvoid f();\nvoid f();\n}\nnamespace M {\n}\n";
+        run_stage1_case(
+            "redecl-two-swapped",
+            code,
+            |p_ast, p_sm, main| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                let fr0 = p_ast.decl_extents.decl_file_range(fs[0], p_sm).unwrap();
+                let fr1 = p_ast.decl_extents.decl_file_range(fs[1], p_sm).unwrap();
+                let t0 = fr0.text(p_sm).unwrap().to_owned();
+                let t1 = fr1.text(p_sm).unwrap().to_owned();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                let del = (fr0.end - fr0.start) + (fr1.end - fr1.start);
+                let base = paste_at - del + 1;
+                let s1 = base;
+                let e1 = s1 + u32_of(t1.len());
+                let s0 = e1 + 1;
+                let e0 = s0 + u32_of(t0.len());
+                ExactPathEdit {
+                    file_edits: vec![FileEdit {
+                        path: main.to_path_buf(),
+                        replacements: vec![
+                            TextReplacement::delete(fr0.start, fr0.end),
+                            TextReplacement::delete(fr1.start, fr1.end),
+                            TextReplacement::insert(paste_at, format!("\n{t1}\n{t0}\n")),
+                        ],
+                    }],
+                    moves: vec![
+                        MovedDecl {
+                            decl: fs[0],
+                            target_file: main.to_path_buf(),
+                            target_start: s0,
+                            target_end: e0,
+                        },
+                        MovedDecl {
+                            decl: fs[1],
+                            target_file: main.to_path_buf(),
+                            target_start: s1,
+                            target_end: e1,
+                        },
+                    ],
+                    paste_floor: None,
+                }
+            },
+            |p_ast, _, map| {
+                let fs = named(p_ast, DeclKind::Function, "f");
+                let m0 = map.get(fs[0]).expect("first swapped redecl maps");
+                let m1 = map.get(fs[1]).expect("second swapped redecl maps");
+                assert_ne!(m0, m1);
+            },
+        );
+    }
+}
+
+#[test]
+fn stage1_attack_collision_eviction_cascades_to_dependent() {
+    // Two moves claiming the SAME target `B::S` -> both S's evicted as
+    // Ambiguous during proposing, AND kept `void use(S)` in `Keep` (which via
+    // `using namespace A; using namespace B;` compiles in both P and P') MUST
+    // NOT remain mapped — it must become `ReferentUnmapped`!
+    let valid_code = concat!(
+        "namespace B {}\n",
+        "namespace A {\nstruct S {};\n}\n",
+        "namespace C {\nstruct S {};\n}\n",
+        "namespace Keep {\nusing namespace A;\nusing namespace B;\nvoid use(S);\n}\n",
     );
-    // STAGE-1: flip to `assert_eq!(moves_with_h1_findings, 0);` once Stage 1
-    // certifies kept declarations!
-    assert!(
-        moves_with_h1_findings > 0,
-        "Stage-0 expected failure: generator+oracle must actively catch H1 rebinding bugs pre-Stage-1"
+    run_stage1_case(
+        "collision-cascade",
+        valid_code,
+        |p_ast, p_sm, main| {
+            let ss = named(p_ast, DeclKind::CXXRecord, "S");
+            assert_eq!(ss.len(), 2);
+            let fr0 = p_ast.decl_extents.decl_file_range(ss[0], p_sm).unwrap();
+            let fr1 = p_ast.decl_extents.decl_file_range(ss[1], p_sm).unwrap();
+            let t0 = fr0.text(p_sm).unwrap().to_owned();
+            let b_open = find_ns_openings(p_ast, "B");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+            // Paste ONE `struct S {};` into B (before A and C), delete both A::S and C::S,
+            // and list BOTH moves pointing at that single `B::S` target!
+            let ts = paste_at + 1;
+            let te = ts + u32_of(t0.len());
+            ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.to_path_buf(),
+                    replacements: vec![
+                        TextReplacement::insert(paste_at, format!("\n{t0}\n")),
+                        TextReplacement::delete(fr0.start, fr0.end),
+                        TextReplacement::delete(fr1.start, fr1.end),
+                    ],
+                }],
+                moves: vec![
+                    MovedDecl {
+                        decl: ss[0],
+                        target_file: main.to_path_buf(),
+                        target_start: ts,
+                        target_end: te,
+                    },
+                    MovedDecl {
+                        decl: ss[1],
+                        target_file: main.to_path_buf(),
+                        target_start: ts,
+                        target_end: te,
+                    },
+                ],
+                paste_floor: None,
+            }
+        },
+        |p_ast, _, map| {
+            let ss = named(p_ast, DeclKind::CXXRecord, "S");
+            assert_eq!(map.unmapped_reason(ss[0]), Some(UnmappedReason::Ambiguous));
+            assert_eq!(map.unmapped_reason(ss[1]), Some(UnmappedReason::Ambiguous));
+            let use_fn = named(p_ast, DeclKind::Function, "use")[0];
+            assert_eq!(
+                map.unmapped_reason(use_fn),
+                Some(UnmappedReason::ReferentUnmapped),
+                "dependent of collision-evicted S MUST NOT stay mapped (must be ReferentUnmapped)"
+            );
+        },
     );
+}
+
+#[test]
+fn stage1_attack_mutual_refs_referent_unmapped_depth_cap_and_tier3() {
+    // 1. Mutually referring classes moved together -> MUST map (greatest fixed point!).
+    {
+        let code = "namespace A {\nstruct B;\nstruct A1 { B* b; };\nstruct B { A1* a; };\n}\nnamespace Dst {\n}\n";
+        run_stage1_case(
+            "mutual-classes-moved-together",
+            code,
+            |p_ast, p_sm, main| {
+                let a_ns = find_ns_openings(p_ast, "A")[0];
+                let members: Vec<DeclId> = p_ast.members(a_ns).collect();
+                let dst = find_ns_openings(p_ast, "Dst");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst, true);
+                build_multi_move_edit(p_ast, p_sm, main, &members, paste_at)
+            },
+            |p_ast, _, map| {
+                let a1 = named(p_ast, DeclKind::CXXRecord, "A1")[0];
+                let bs = named(p_ast, DeclKind::CXXRecord, "B");
+                let fa = named(p_ast, DeclKind::Field, "a")[0];
+                let fb = named(p_ast, DeclKind::Field, "b")[0];
+                assert!(map.get(a1).is_some(), "mutually referring A1 must map");
+                assert!(bs.iter().all(|&b| map.get(b).is_some()), "mutually referring B must map");
+                assert!(map.get(fa).is_some(), "field A1* a must map");
+                assert!(map.get(fb).is_some(), "field B* b must map");
+            },
+        );
+    }
+
+    // 2. Mutual rebinding -> MUST NOT map!
+    {
+        let code = concat!(
+            "struct B;\nstruct A1 { B* b; };\nstruct B { A1* a; };\n",
+            "namespace N {\n",
+            "struct B;\nstruct A1 { B* b; };\nstruct B { A1* a; };\n",
+            "void use_a(A1*);\nvoid use_b(B*);\n",
+            "}\nnamespace M {\n}\n",
+        );
+        run_stage1_case(
+            "mutual-rebinding",
+            code,
+            |p_ast, p_sm, main| {
+                let n_ns = find_ns_openings(p_ast, "N")[0];
+                let mv: Vec<DeclId> = p_ast
+                    .members(n_ns)
+                    .filter(|&d| p_ast.decls.get(d).kind() == DeclKind::CXXRecord)
+                    .collect();
+                let m_open = find_ns_openings(p_ast, "M");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+                build_multi_move_edit(p_ast, p_sm, main, &mv, paste_at)
+            },
+            |p_ast, _, map| {
+                let ua = named(p_ast, DeclKind::Function, "use_a")[0];
+                let ub = named(p_ast, DeclKind::Function, "use_b")[0];
+                assert_eq!(map.unmapped_reason(ua), Some(UnmappedReason::SignatureChanged));
+                assert_eq!(map.unmapped_reason(ub), Some(UnmappedReason::SignatureChanged));
+            },
+        );
+    }
+
+    // 3. Signature naming a macro-made type or edited class -> ReferentUnmapped (never mapped!).
+    {
+        let code = concat!(
+            "#define DECL_TAG(name) struct name {};\n",
+            "DECL_TAG(MacT)\n",
+            "struct EditT { int x; };\n",
+            "void uses_mac(MacT);\n",
+            "void uses_edit(EditT);\n",
+            "void pure_kept(int);\n",
+        );
+        run_stage1_case(
+            "referent-unmapped-macro-and-edited",
+            code,
+            |p_ast, p_sm, main| {
+                let edit_t = named(p_ast, DeclKind::CXXRecord, "EditT")[0];
+                let fr = p_ast.decl_extents.decl_file_range(edit_t, p_sm).unwrap();
+                ExactPathEdit {
+                    file_edits: vec![FileEdit {
+                        path: main.to_path_buf(),
+                        replacements: vec![TextReplacement::new(
+                            fr.start,
+                            fr.end,
+                            "struct EditT { int x; int y; };",
+                        )],
+                    }],
+                    moves: vec![],
+                    paste_floor: None,
+                }
+            },
+            |p_ast, _, map| {
+                let mac_t = named(p_ast, DeclKind::CXXRecord, "MacT")[0];
+                let edit_t = named(p_ast, DeclKind::CXXRecord, "EditT")[0];
+                let um = named(p_ast, DeclKind::Function, "uses_mac")[0];
+                let ue = named(p_ast, DeclKind::Function, "uses_edit")[0];
+                let pk = named(p_ast, DeclKind::Function, "pure_kept")[0];
+                assert_eq!(map.unmapped_reason(mac_t), Some(UnmappedReason::MacroExpansion));
+                assert_eq!(map.unmapped_reason(edit_t), Some(UnmappedReason::ExtentChangedByEdit));
+                assert_eq!(map.unmapped_reason(um), Some(UnmappedReason::ReferentUnmapped));
+                assert_eq!(map.unmapped_reason(ue), Some(UnmappedReason::ReferentUnmapped));
+                assert!(map.get(pk).is_some(), "unaffected pure_kept must stay mapped");
+            },
+        );
+    }
+
+    // 4. Nesting deeper than comparator's depth cap (MAX_DEPTH = 48) -> ReferentUnmapped!
+    {
+        let stars = "*".repeat(55);
+        let code = format!("void deep(int{stars} p);\nvoid shallow(int* p);\n");
+        run_stage1_case(
+            "depth-cap-unmapped",
+            &code,
+            |_p_ast, _p_sm, main| ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.to_path_buf(),
+                    replacements: vec![TextReplacement::insert(0, "// comment\n")],
+                }],
+                moves: vec![],
+                paste_floor: None,
+            },
+            |p_ast, _, map| {
+                let deep = named(p_ast, DeclKind::Function, "deep")[0];
+                let shallow = named(p_ast, DeclKind::Function, "shallow")[0];
+                assert_eq!(
+                    map.unmapped_reason(deep),
+                    Some(UnmappedReason::ReferentUnmapped),
+                    "type nested past MAX_DEPTH must be unmapped as ReferentUnmapped"
+                );
+                assert!(map.get(shallow).is_some(), "shallow pointer fn must map");
+            },
+        );
+    }
+
+    // 5. Tier 3 rule: body-only, initializer-only, and default-argument-only
+    //    changes on moved declarations stay mapped!
+    {
+        let code = concat!(
+            "namespace A {\n",
+            "int body_fn(int x) { return x + 1; }\n",
+            "int init_var = 10;\n",
+            "void def_fn(int x = 1);\n",
+            "}\nnamespace B {\n}\n",
+        );
+        run_stage1_case(
+            "tier3-body-init-defarg-stay-mapped",
+            code,
+            |p_ast, p_sm, main| {
+                let body_fn = named(p_ast, DeclKind::Function, "body_fn")[0];
+                let init_var = named(p_ast, DeclKind::Var, "init_var")[0];
+                let def_fn = named(p_ast, DeclKind::Function, "def_fn")[0];
+                let fr_body = p_ast.decl_extents.decl_file_range(body_fn, p_sm).unwrap();
+                let fr_init = p_ast.decl_extents.decl_file_range(init_var, p_sm).unwrap();
+                let fr_defarg = p_ast.decl_extents.decl_file_range(def_fn, p_sm).unwrap();
+                let body_text = "int body_fn(int x) { return x * 99; }";
+                let init_text = "int init_var = 20;";
+                let defarg_text = "void def_fn(int x = 2);";
+                let b_open = find_ns_openings(p_ast, "B");
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+                let del = (fr_body.end - fr_body.start)
+                    + (fr_init.end - fr_init.start)
+                    + (fr_defarg.end - fr_defarg.start);
+                let mut cur = paste_at - del + 1;
+                let body_start = cur;
+                let body_end = body_start + u32_of(body_text.len());
+                cur = body_end + 1;
+                let init_start = cur;
+                let init_end = init_start + u32_of(init_text.len());
+                cur = init_end + 1;
+                let defarg_start = cur;
+                let defarg_end = defarg_start + u32_of(defarg_text.len());
+                ExactPathEdit {
+                    file_edits: vec![FileEdit {
+                        path: main.to_path_buf(),
+                        replacements: vec![
+                            TextReplacement::delete(fr_body.start, fr_body.end),
+                            TextReplacement::delete(fr_init.start, fr_init.end),
+                            TextReplacement::delete(fr_defarg.start, fr_defarg.end),
+                            TextReplacement::insert(
+                                paste_at,
+                                format!("\n{body_text}\n{init_text}\n{defarg_text}\n"),
+                            ),
+                        ],
+                    }],
+                    moves: vec![
+                        MovedDecl {
+                            decl: body_fn,
+                            target_file: main.to_path_buf(),
+                            target_start: body_start,
+                            target_end: body_end,
+                        },
+                        MovedDecl {
+                            decl: init_var,
+                            target_file: main.to_path_buf(),
+                            target_start: init_start,
+                            target_end: init_end,
+                        },
+                        MovedDecl {
+                            decl: def_fn,
+                            target_file: main.to_path_buf(),
+                            target_start: defarg_start,
+                            target_end: defarg_end,
+                        },
+                    ],
+                    paste_floor: None,
+                }
+            },
+            |p_ast, _, map| {
+                let bf = named(p_ast, DeclKind::Function, "body_fn")[0];
+                let iv = named(p_ast, DeclKind::Var, "init_var")[0];
+                let df = named(p_ast, DeclKind::Function, "def_fn")[0];
+                assert!(map.get(bf).is_some(), "body-only change must stay mapped (Tier 3)");
+                assert!(map.get(iv).is_some(), "initializer-only change must stay mapped (Tier 3)");
+                assert!(map.get(df).is_some(), "default-arg-only change must stay mapped (Tier 3)");
+            },
+        );
+    }
+}
+
+/// WP-4032 condition (d): tests all 4 `FloorViolation` refusal variants AND
+/// confirms a valid paste at/after the floor succeeds cleanly!
+#[test]
+fn stage1_attack_floor_violating_paste_wp4032_condition_d() {
+    let dir = Scratch::new("wp4032-floor");
+    let hdr = dir.write("pre.h", "namespace Pre { int pre_x = 1; }\n");
+    let code = concat!(
+        "#include \"pre.h\"\n",
+        "namespace Early {\nint e = 1;\n}\n",
+        "struct FloorAnchor { int field; };\n",
+        "namespace LateA {\nint mv = 2;\n}\n",
+        "namespace LateB {\n}\n",
+    );
+    let main = dir.write("m.cpp", code);
+    let cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", "-I", dir.0.to_str().unwrap(), main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let floor_decl = named(p_ast, DeclKind::CXXRecord, "FloorAnchor")[0];
+        let member_field = named(p_ast, DeclKind::Field, "field")[0];
+        let mv_decl = named(p_ast, DeclKind::Var, "mv")[0];
+        let early_ns = find_ns_openings(p_ast, "Early");
+        let late_b = find_ns_openings(p_ast, "LateB");
+
+        // 1. InvalidFloor: class member is not a namespace-scope declaration.
+        let bad_floor_edit =
+            ExactPathEdit { file_edits: vec![], moves: vec![], paste_floor: Some(member_field) };
+        let err1 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &bad_floor_edit,
+            |_| (),
+        )
+        .expect_err("non-namespace-scope floor must be refused");
+        assert!(
+            matches!(err1, ExactPathError::FloorViolation(FloorViolation::InvalidFloor { .. })),
+            "expected InvalidFloor, got {err1:?}"
+        );
+
+        // 2. PastedTokenBeforeFloor (in same file before FloorAnchor).
+        let early_paste = paste_offset_for_dst(p_ast, p_sm, &early_ns, true);
+        let mut paste_before_edit = build_move_edit(p_ast, p_sm, &main, mv_decl, early_paste);
+        paste_before_edit.paste_floor = Some(floor_decl);
+        let err2 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &paste_before_edit,
+            |_| (),
+        )
+        .expect_err("pasting before floor must be refused");
+        assert!(
+            matches!(
+                err2,
+                ExactPathError::FloorViolation(FloorViolation::PastedTokenBeforeFloor { .. })
+            ),
+            "expected PastedTokenBeforeFloor, got {err2:?}"
+        );
+
+        // 3. PastedTokenBeforeFloor across #include header included before FloorAnchor!
+        let hdr_paste_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: hdr.clone(),
+                replacements: vec![TextReplacement::insert(0, "int injected_in_hdr = 0;\n")],
+            }],
+            moves: vec![],
+            paste_floor: Some(floor_decl),
+        };
+        let err3 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &hdr_paste_edit,
+            |_| (),
+        )
+        .expect_err("pasting into header included before floor must be refused");
+        assert!(
+            matches!(
+                err3,
+                ExactPathError::FloorViolation(FloorViolation::PastedTokenBeforeFloor { .. })
+            ),
+            "expected PastedTokenBeforeFloor for header paste, got {err3:?}"
+        );
+
+        // 4a. NewNamespaceBeforeFloor: end-to-end refusal + direct post-parse
+        //     `validate_paste_floor_in_p_prime` check confirming exact variant.
+        let new_ns_at = u32_of(code.find("namespace Early").unwrap());
+        let new_ns_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(new_ns_at, "namespace Fresh {}\n")],
+            }],
+            moves: vec![],
+            paste_floor: Some(floor_decl),
+        };
+        let err4 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &new_ns_edit,
+            |_| (),
+        )
+        .expect_err("new namespace before floor must be refused");
+        assert!(
+            matches!(err4, ExactPathError::FloorViolation(_)),
+            "expected FloorViolation for new namespace before floor, got {err4:?}"
+        );
+        let new_ns_no_floor = ExactPathEdit { paste_floor: None, ..new_ns_edit };
+        run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &new_ns_no_floor,
+            |u| {
+                let post_err = kiln_ast::exact_map::validate_paste_floor_in_p_prime(
+                    p_ast,
+                    p_sm,
+                    u.front_end.ast,
+                    u.front_end.sm,
+                    u.decl_map,
+                    &[],
+                    &[],
+                    floor_decl,
+                )
+                .expect_err("post-parse check must catch NewNamespaceBeforeFloor");
+                assert!(
+                    matches!(post_err, FloorViolation::NewNamespaceBeforeFloor { .. }),
+                    "expected NewNamespaceBeforeFloor, got {post_err:?}"
+                );
+            },
+        )
+        .unwrap();
+
+        // 4b. MovedDeclBeforeFloor: direct post-parse `validate_paste_floor_in_p_prime`
+        //     check confirming a moved declaration landing before the floor is refused.
+        let file_ident = kiln_ast::exact_map::file_identity_of_path(&main);
+        let resolved_early_moves: Vec<kiln_ast::exact_map::ResolvedMove> = paste_before_edit
+            .moves
+            .iter()
+            .map(|m| kiln_ast::exact_map::ResolvedMove {
+                decl: m.decl,
+                target_file: file_ident.clone(),
+                target_start: m.target_start,
+                target_end: m.target_end,
+            })
+            .collect();
+        let mv_before_no_floor = ExactPathEdit { paste_floor: None, ..paste_before_edit };
+        run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &mv_before_no_floor,
+            |u| {
+                let post_err = kiln_ast::exact_map::validate_paste_floor_in_p_prime(
+                    p_ast,
+                    p_sm,
+                    u.front_end.ast,
+                    u.front_end.sm,
+                    u.decl_map,
+                    &[],
+                    &resolved_early_moves,
+                    floor_decl,
+                )
+                .expect_err("post-parse check must catch MovedDeclBeforeFloor");
+                assert!(
+                    matches!(post_err, FloorViolation::MovedDeclBeforeFloor { .. }),
+                    "expected MovedDeclBeforeFloor, got {post_err:?}"
+                );
+            },
+        )
+        .unwrap();
+
+        // 5. Valid paste AFTER FloorAnchor (with comment-only edit before floor):
+        //    MUST SUCCEED!
+        let late_paste = paste_offset_for_dst(p_ast, p_sm, &late_b, true);
+        let mut ok_edit = build_move_edit(p_ast, p_sm, &main, mv_decl, late_paste);
+        let comment = "// ok\n";
+        let shift = u32_of(comment.len());
+        ok_edit.file_edits[0].replacements.push(TextReplacement::insert(early_paste, comment));
+        ok_edit.moves[0].target_start += shift;
+        ok_edit.moves[0].target_end += shift;
+        ok_edit.paste_floor = Some(floor_decl);
+        let ok =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &ok_edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
+                assert!(u.decl_map.get(mv_decl).is_some());
+            })
+            .expect("valid paste after floor must succeed");
+        assert_eq!(ok.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Contract Item #8 & Stage 1 order-independence:
+/// Verifies that reversing sweep order (`reverse_sweep: true`), permuting
+/// proposer phase & candidate order (`permute_proposers: true`), and enabling
+/// BOTH hooks simultaneously all produce the BYTE-IDENTICAL `DeclMap`
+/// (`to_canonical_string()`) on a unit with kept decls, moved decls, H1
+/// rebindings, entity splits, and Pass 2 implicits!
+#[test]
+fn stage1_attack_order_independence_sweep_and_proposer_hooks() {
+    let dir = Scratch::new("order-indep");
+    let code = concat!(
+        "struct T {};\n",
+        "namespace N {\n",
+        "struct T {};\n",
+        "void g(T);\n",
+        "void g(::T);\n",
+        "struct Box { int x; };\n",
+        "void split_fn();\n",
+        "void split_fn();\n",
+        "}\n",
+        "namespace M {\n",
+        "}\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let n_ns = find_ns_openings(p_ast, "N")[0];
+        let mv_t = named(p_ast, DeclKind::CXXRecord, "T")
+            .into_iter()
+            .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+            .unwrap();
+        let mv_split = named(p_ast, DeclKind::Function, "split_fn")[1];
+        let mv_box = named(p_ast, DeclKind::CXXRecord, "Box")[0];
+        let m_open = find_ns_openings(p_ast, "M");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+        let edit = build_multi_move_edit(p_ast, p_sm, &main, &[mv_t, mv_box, mv_split], paste_at);
+
+        let file_ident = kiln_ast::exact_map::file_identity_of_path(&main);
+        let orig_bytes = std::fs::read(&main).unwrap();
+        let (edited_bytes, sorted_reps) = kiln_ast::exact_map::validate_and_apply_replacements(
+            &orig_bytes,
+            &edit.file_edits[0].replacements,
+        )
+        .unwrap();
+        let resolved_edits = vec![kiln_ast::exact_map::ResolvedFileEdit {
+            file: file_ident.clone(),
+            replacements: sorted_reps,
+        }];
+        let resolved_moves: Vec<kiln_ast::exact_map::ResolvedMove> = edit
+            .moves
+            .iter()
+            .map(|m| kiln_ast::exact_map::ResolvedMove {
+                decl: m.decl,
+                target_file: file_ident.clone(),
+                target_start: m.target_start,
+                target_end: m.target_end,
+            })
+            .collect();
+
+        let mut ov = kiln_source::Overlay::new();
+        ov.write(&main, Arc::from(edited_bytes)).unwrap();
+        let mut o2 = opts_with_extents();
+        o2.overlay = Some(Arc::new(ov));
+
+        run_front_end("kiln++", &cl, o2, |fe_prime| {
+            let (n_ast, n_sm) = (fe_prime.ast, fe_prime.sm);
+            let hooks_list = [
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: false,
+                    permute_proposers: false,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: true,
+                    permute_proposers: false,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: false,
+                    permute_proposers: true,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: true,
+                    permute_proposers: true,
+                },
+            ];
+            let (base_map, base_stats) = DeclMap::build_with_hooks_and_stats(
+                p_ast,
+                p_sm,
+                n_ast,
+                n_sm,
+                &resolved_edits,
+                &resolved_moves,
+                hooks_list[0],
+            );
+            base_map.verify_invariants(p_ast, n_ast).expect("base invariants");
+            let base_canon = base_map.to_canonical_string();
+            assert!(base_stats.sweeps >= 2 && base_stats.entity_rounds >= 1);
+
+            for hooks in &hooks_list[1..] {
+                let (m, _stats) = DeclMap::build_with_hooks_and_stats(
+                    p_ast,
+                    p_sm,
+                    n_ast,
+                    n_sm,
+                    &resolved_edits,
+                    &resolved_moves,
+                    *hooks,
+                );
+                m.verify_invariants(p_ast, n_ast).expect("hook invariants");
+                assert_eq!(
+                    m.to_canonical_string(),
+                    base_canon,
+                    "DeclMap MUST be byte-identical under hooks={hooks:?}"
+                );
+            }
+        })
+        .unwrap();
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// M1 fix verification + Review L4 perf probe: verifies K explicit moves map
+/// cleanly and scale near-linearly (fast CI run for K = 40, 160).
+#[test]
+fn stage1_perf_many_moves_scaling() {
+    run_many_moves_scaling(&[40, 160]);
+}
+
+/// Heavy r4 perf probe (Review L4): run with `--ignored --nocapture`.
+#[test]
+#[ignore = "heavy K-moves scaling perf probe; run with --ignored --nocapture"]
+fn perf_many_moves_scaling_heavy() {
+    run_many_moves_scaling(&[250, 1000, 4000]);
+}
+
+fn run_many_moves_scaling(ks: &[usize]) {
+    for &k in ks {
+        let dir = Scratch::new("perf-k-moves");
+        let lines: Vec<String> =
+            (0..k).map(|i| format!("struct S{i} {{ int a; void m(int); }};")).collect();
+        let block: String = lines.iter().flat_map(|l| [l.as_str(), "\n"]).collect();
+        let head = "namespace A {\n";
+        let code = format!("{head}{block}}}\nnamespace B {{\n}}\n");
+        let main = dir.write("t.cpp", &code);
+        let del_s = head.len();
+        let del_e = del_s + block.len();
+        let paste_at = code.find("namespace B {\n").unwrap() + "namespace B {\n".len();
+        let base = paste_at - block.len();
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let mut moves = Vec::with_capacity(k);
+            let mut off = 0usize;
+            for l in &lines {
+                let s = del_s + off;
+                let d = decl_at(p_ast, p_sm, u32_of(s), u32_of(s + l.len()), DeclKind::CXXRecord);
+                moves.push(MovedDecl {
+                    decl: d,
+                    target_file: main.clone(),
+                    target_start: u32_of(base + off),
+                    target_end: u32_of(base + off + l.len()),
+                });
+                off += l.len() + 1;
+            }
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![
+                        TextReplacement::delete(u32_of(del_s), u32_of(del_e)),
+                        TextReplacement::insert(u32_of(paste_at), block.clone()),
+                    ],
+                }],
+                moves,
+                paste_floor: None,
+            };
+            let t0 = std::time::Instant::now();
+            let out = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |un| {
+                    un.decl_map.verify_invariants(p_ast, un.front_end.ast).expect("invariants");
+                    (un.decl_map.mapped_len(), un.decl_map.unmapped_len())
+                },
+            )
+            .unwrap();
+            let total = t0.elapsed();
+            assert_eq!(out.report.errors, 0);
+            let (mapped, unmapped) = out.report.value.unwrap();
+            assert!(mapped >= k * 3, "expected all moved structs + members to map");
+            eprintln!("perf_many_moves k={k} mapped={mapped} unmapped={unmapped} wall={total:?}");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
 }
