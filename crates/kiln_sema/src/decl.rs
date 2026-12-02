@@ -12117,7 +12117,7 @@ impl Sema<'_, '_> {
         // `friend class Ts...;` expands no pack. Tag lookup does not find
         // a non-type parameter: `friend struct T;` then declares `::T`.
         self.check_template_param_shadow_in(n, nloc, true);
-        if let Some(d) = self.act_on_local_friend_tag(keyword, n, loc, nloc) {
+        if let Some(d) = self.act_on_local_friend_tag(keyword, n, loc, nloc, false) {
             return d;
         }
         let (selected, ambiguous) = self.lookup_friend_tag(ns, n, nloc);
