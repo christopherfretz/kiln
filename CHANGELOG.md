@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4061)
+
+- Replaying a class-scope variable template specialization during qualifier
+  lookup preserves the template heads of the out-of-line specialization
+  being declared.
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class
