@@ -17,6 +17,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references and declaration extents enabled, `Ast::macro_state_at`
   exposes the original translation's macro state at a file location.
 
+### Added (WP-4054)
+
+- `VisibilityQuery::lv` exposes a declaration's computed symbol
+  visibility and whether an attribute or pragma supplied it.
+
 ### Fixed (WP-4032 stage 0)
 
 - Namespace lookup views refuse a new namespace when an inline enclosing
