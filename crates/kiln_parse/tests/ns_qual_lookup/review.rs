@@ -490,9 +490,18 @@ fn round_four_kept() {
         &[("S", "Fresh", R("N"))],
         &[(R(""), "Fresh"), (R("N"), "Fresh")],
     );
+    // The leading return type is looked up before the declarator-id
+    // qualifier. The trailing return type is inside that lookup scope.
+    let source = "namespace N { struct Fresh; struct Fresh* g(); }\n\
+                  namespace S { struct Other; }\n\
+                  struct Fresh* N::g() { return nullptr; }";
+    let Err(errors) = parse_checked(source, true) else {
+        panic!("the leading return type introduces a different tag");
+    };
+    assert!(errors.iter().any(|d| d.contains("differ only in their return type")), "{errors:?}");
     review_probe(
-        "K6s_qualified_ool_fn_ret",
-        "namespace N { struct Fresh; struct Fresh* g(); }\nnamespace S { struct Other; }\nstruct Fresh* N::g() { return nullptr; }\n",
+        "qualified_out_of_line_trailing_return",
+        &source.replace("struct Fresh* N::g()", "auto N::g() -> struct Fresh*"),
         none,
         &[],
         &[("S", "Other", R("N"))],
