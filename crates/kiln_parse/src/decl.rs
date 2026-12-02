@@ -4341,7 +4341,7 @@ impl Parser<'_, '_> {
             d.invalid = true;
         }
         self.parse_declarator_suffixes(d, abstract_ok);
-        self.s.act_on_exit_declarator_scope(entered);
+        self.s.act_on_exit_declarator_scope_for(entered, d);
     }
 
     /// `declarator-id attribute-specifier-seq(opt)` ([dcl.decl.general]/4,
