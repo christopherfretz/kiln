@@ -128,6 +128,9 @@ impl Preprocessor<'_, '_> {
             self.push_stream(v, true);
             return Some(t);
         }
+        if self.is_position_literal(s.tok.span.lo) {
+            self.macro_history_position_use(at.lo);
+        }
         let text = destringize(&self.spelling(&s.tok));
         let old = self.rec_cur;
         let mut exp = u32::MAX;

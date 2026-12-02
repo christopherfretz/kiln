@@ -1048,6 +1048,7 @@ impl Preprocessor<'_, '_> {
         // The builtin-macro literal table: the first operand that is (or
         // was pasted from) a builtin's result (WP-2821).
         let mut mark = None;
+        let mut shifted = self.is_position_literal(start);
         let mut buf = std::mem::take(&mut self.paste_buf);
         // While recording: the operands' locations before pasting.
         let mut invalid = false;
@@ -1093,6 +1094,7 @@ impl Preprocessor<'_, '_> {
                     .into_iter()
                     .find(|&l| self.builtin_literal_of(l).is_some());
             }
+            shifted |= self.is_position_literal(rhs.tok.span.lo);
             let Some(t) = res else {
                 invalid = true;
                 let l = self.add_exp(op.lo, 2, cx.exp, ExpansionKind::Macro { name: cx.name_span });
@@ -1136,6 +1138,10 @@ impl Preprocessor<'_, '_> {
         }
         if let Some(m) = mark {
             self.inherit_builtin_literal(l, &[m]);
+        }
+        if shifted {
+            self.note_position_literal(l);
+            self.macro_history_position_use(l);
         }
         lhs.tok.span = Span::new(l, l.with_offset(len));
         if let Some(name) = lhs.ident() {
@@ -1221,6 +1227,14 @@ impl Preprocessor<'_, '_> {
             let ops: Vec<Loc> =
                 toks.iter().take_while(|t| !t.is_eof()).map(|t| t.tok.span.lo).collect();
             self.inherit_builtin_literal(r.span.lo, &ops);
+        }
+        if self.macro_history.is_some()
+            && toks
+                .iter()
+                .take_while(|t| !t.is_eof())
+                .any(|t| self.is_position_literal(t.tok.span.lo))
+        {
+            self.note_position_literal(r.span.lo);
         }
         PpTok::new(r)
     }
@@ -1544,6 +1558,9 @@ impl Preprocessor<'_, '_> {
         }
         let mut r = PpTok::new(self.scratch_tok(&text, kind, at, name_span, EntryKind::Builtin));
         self.rec_cur = old;
+        if b.is_position_sensitive() {
+            self.note_position_literal(r.tok.span.lo);
+        }
         // The builtin-macro literal table (WP-2821): the builtins whose
         // value is a property of the place, order or time of the
         // expansion, or of the target; not the feature queries.

@@ -39,7 +39,7 @@ pub use marks::{
     RefDirective,
 };
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
-pub(crate) use ns_layout::{MacroIntervals, NsLayout};
+pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,

@@ -20,6 +20,10 @@ pub enum MacroState {
 pub struct MacroRun {
     /// Inclusive endpoints of the source positions in this piece.
     pub span: Span,
+    /// Start of the file instance that owns this piece.
+    pub file: Loc,
+    /// Include directive that entered this file instance, if any.
+    pub included_from: Loc,
     /// State epoch on entry to the piece.
     pub initial: u32,
     /// Indices of the macro state changes inside this piece.
@@ -33,8 +37,6 @@ pub struct MacroRun {
 pub struct PositionUse {
     /// File location of the outermost invocation.
     pub at: Loc,
-    /// A counter use or a position-dependent token used during preprocessing.
-    pub always_refuse: bool,
     /// Deleting this expansion changes the expansion order of kept text.
     pub counter: bool,
 }
@@ -58,14 +60,31 @@ pub struct MacroHistory {
     pub definition_names: Vec<Vec<Symbol>>,
     /// Position-sensitive expansions, sorted by file location.
     pub positions: Vec<PositionUse>,
+    /// Shift-sensitive pastes and directives, by file instance and source order.
+    pub kept_hazards: FxHashMap<Loc, Vec<Loc>>,
+    /// Identifier for the generated `namespace` token, if ever a macro.
+    pub namespace_macro: Option<Symbol>,
+    /// Identifier for the generated `inline` token, if ever a macro.
+    pub inline_macro: Option<Symbol>,
 }
 
 impl MacroHistory {
     /// Finds the epoch at an ordinary file-text location.
     pub fn epoch_at(&self, at: Loc) -> Option<u32> {
+        Some(self.epoch_in(self.run_at(at)?, at))
+    }
+
+    /// The active file piece containing a source position.
+    pub fn run_at(&self, at: Loc) -> Option<&MacroRun> {
         let i = self.runs.partition_point(|r| r.span.lo <= at).checked_sub(1)?;
         let run = &self.runs[i];
-        (at <= run.span.hi).then(|| self.epoch_in(run, at))
+        (at <= run.span.hi).then_some(run)
+    }
+
+    /// Position-dependent preprocessing sites at or after a file position.
+    pub fn hazards_after(&self, file: Loc, at: Loc) -> &[Loc] {
+        let Some(sites) = self.kept_hazards.get(&file) else { return &[] };
+        &sites[sites.partition_point(|&site| site < at)..]
     }
 
     /// Finds the epoch at a point in a known file piece.

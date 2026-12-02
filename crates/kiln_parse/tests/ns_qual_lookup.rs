@@ -1640,7 +1640,7 @@ fn counterfactual_written_names() {
     let unrelated =
         [NewNs { parent: NsRef::Real(bare.ns("acme")), name: bare.sym("other"), inline: false }];
     let cf = NsCounterfactual { new_ns: &unrelated, ..Default::default() };
-    let no_evidence = NsViewError::NotPlainText(bare.ns("acme"));
+    let no_evidence = NsViewError::MacroStateUnknown;
     assert_eq!(bare.qe("acme", "f", &cf), no_evidence);
     assert_eq!(bare.qe("acme2", "f", &cf), no_evidence);
     // A change no nested-name-specifier sees is answerable with source
@@ -4491,6 +4491,9 @@ const GATED_RULES: &[&str] = &[
     "-C:T",
     "-L1:inline-ancestor",
     "-layout:elaborated-tag",
+    "-layout:plain-text",
+    "-layout:macro-state",
+    "-layout:position-builtin",
 ];
 
 /// Extra namespaces in every fourth generated source. Moving the marker
@@ -4657,10 +4660,87 @@ fn generated_tag_hazard(unit: &Unit, shape: usize) {
 
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
 /// seed: the accept arms of matched answers and the refusal rules.
+/// Cycle through directives in an extent, visibility and identity changes
+/// between openings, transitive expansion, and position-dependent literals.
+const GEN_PP_HAZARDS: [(&str, &str, &str, &str); 11] = [
+    ("namespace S { void f() {\n#include \"part.h\"\n} } namespace T {}", "return;\n", "", "plain"),
+    ("namespace S { void f() {\n#if 1\nreturn;\n#endif\n} } namespace T {}", "", "", "plain"),
+    ("namespace S { void f() {\n#pragma message \"view\"\n} } namespace T {}", "", "", "plain"),
+    ("namespace S { void f(); }\n#define f g\nnamespace T {}", "", "f", "macro"),
+    ("namespace T {}\n#define N f\nnamespace S { void N(); }", "", "N", "macro"),
+    (
+        "namespace S { void f(); }\n#include \"part.h\"\nnamespace T {}",
+        "#define f g\n",
+        "f",
+        "macro",
+    ),
+    (
+        "#define N f\nnamespace S { void N(); }\n#include \"part.h\"\nnamespace T {}",
+        "#define N f\n",
+        "",
+        "ok",
+    ),
+    (
+        "#define N f\nnamespace S { void N(); }\nnamespace T {\n#pragma push_macro(\"N\")\n#undef N\n#define N g\nint m;\n#pragma pop_macro(\"N\")\n}",
+        "",
+        "N",
+        "macro",
+    ),
+    (
+        "#define CAT(a,b) a##b\n#define WRAP CAT(f,)\nnamespace S { void WRAP(); }\n#define f g\nnamespace T {}",
+        "",
+        "f",
+        "macro",
+    ),
+    ("namespace S { int f(int = __LINE__); } namespace T {}", "", "", "position"),
+    ("namespace S { int f() { return __LINE__; } } namespace T {}", "", "", "ok"),
+];
+
+fn generated_pp_hazard(shape: usize) {
+    let (src, header, name, result) = GEN_PP_HAZARDS[shape];
+    let headers = [("part.h", header)];
+    let unit = parse_checked_with_headers(src, true, &headers).unwrap();
+    let (add, remove) = move_view(&unit, "S", "T", &["f"]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let t = NsRef::Real(unit.ns("T"));
+    if result == "ok" && !header.is_empty() {
+        // The generic differential harness has no header resolver.
+        let answer = pp_move(&unit, "f").unwrap();
+        let viewed = unit.canonical(&answer, &cf).unwrap();
+        for src in moved_sources(&unit, &cf).unwrap() {
+            let moved = parse_checked_with_headers(&src, true, &headers).unwrap();
+            let plain = lookup_in_namespace(
+                &moved.ast,
+                NsRef::Real(moved.ns("T")),
+                moved.id("f"),
+                &NsCounterfactual::NONE,
+            )
+            .unwrap();
+            assert_eq!(viewed, moved.canonical(&plain, &NsCounterfactual::NONE).unwrap());
+        }
+        return;
+    }
+    let answer = unit.view(t, unit.id("f"), &cf);
+    match result {
+        "ok" => assert_eq!(answer.unwrap().found.len(), 1, "PP gadget {shape}"),
+        "plain" => {
+            assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "PP gadget {shape}")
+        }
+        "macro" => assert_eq!(
+            answer,
+            Err(NsViewError::MacroStateDiffers(unit.sym(name))),
+            "PP gadget {shape}"
+        ),
+        "position" => assert_eq!(answer, Err(NsViewError::PositionBuiltin), "PP gadget {shape}"),
+        _ => unreachable!(),
+    }
+}
+
 fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     let mut g = Gen { r: GenRng(seed), k: 0 };
     let (mut cases, mut rejected) = (0u32, 0u32);
     let mut tag_hazards = [0; GEN_TAG_HAZARDS.len()];
+    let mut pp_hazards = [0; GEN_PP_HAZARDS.len()];
     harness_take();
     tally_take();
     while cases < target {
@@ -4685,6 +4765,11 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
             }
             continue;
         };
+        if cases.is_multiple_of(8) {
+            let shape = (cases as usize / 8) % GEN_PP_HAZARDS.len();
+            generated_pp_hazard(shape);
+            pp_hazards[shape] += 1;
+        }
         cases += 1;
         let (ns_a, ns_b, nk) = (u.ns("A"), u.ns("B"), u.ns("Nk"));
         let members: Vec<DeclId> = u
@@ -4744,6 +4829,8 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     println!(
         "  tag cases (directive, friend, macro, carrier, outer, kept find, kept declare, unrelated macro): {tag_hazards:?}"
     );
+    println!("  preprocessing cases: {pp_hazards:?}");
+    assert!(pp_hazards.into_iter().all(|count| count >= cases / 100), "{pp_hazards:?}");
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
     assert!(tag_hazards.into_iter().all(|count| count >= cases / 40), "{tag_hazards:?}");
@@ -5103,11 +5190,13 @@ fn moved_declaration_macro_state_checks_all_points_in_an_opening() {
         "#define NAME f\n\
          namespace S { void NAME(); }\n\
          namespace T {\n\
+         int before;\n\
          #pragma push_macro(\"NAME\")\n\
          #undef NAME\n\
          #define NAME g\n\
          int anchor;\n\
          #pragma pop_macro(\"NAME\")\n\
+         int after;\n\
          }\n",
     );
     let moved =
@@ -5115,11 +5204,13 @@ fn moved_declaration_macro_state_checks_all_points_in_an_opening() {
     let m = parse(&moved);
     assert_eq!(m.qi("T", "f"), "");
     assert!(m.qi("T", "g").ends_with(" own"));
-    assert!(
-        format!("{:?}", pp_move(&u, "f")).starts_with("Err(MacroStateDiffers("),
-        "{:?}",
-        pp_move(&u, "f")
-    );
+    let state_at = |member| {
+        let at = u.ast.decl_extent(u.decl("T", member)).unwrap().full.lo;
+        u.ast.macro_state_at(u.sym("NAME"), at).unwrap()
+    };
+    assert_eq!(state_at("before"), state_at("after"));
+    assert_ne!(state_at("before"), state_at("anchor"));
+    assert_eq!(pp_move(&u, "f"), Err(NsViewError::MacroStateDiffers(u.sym("NAME"))));
 }
 
 #[test]
@@ -5144,7 +5235,7 @@ int after;
         if expected {
             assert_eq!(answer.unwrap().found.len(), 1, "{header}");
         } else {
-            assert!(format!("{answer:?}").starts_with("Err(MacroStateDiffers("), "{answer:?}");
+            assert_eq!(answer, Err(NsViewError::MacroStateDiffers(u.sym("NAME"))));
         }
     }
 }
@@ -5165,7 +5256,7 @@ fn moved_declaration_macro_state_includes_nested_expansions_and_pastes() {
     ] {
         let u = parse(src);
         let answer = pp_move(&u, macro_name);
-        assert!(format!("{answer:?}").starts_with("Err(MacroStateDiffers("), "{answer:?}");
+        assert_eq!(answer, Err(NsViewError::MacroStateDiffers(u.sym(macro_name))));
     }
 }
 
@@ -5182,10 +5273,132 @@ namespace S { int f() { return CAT(item,__LINE__); } }
 namespace T {}",
     ] {
         let answer = pp_move(&parse(src), "f");
-        assert_eq!(format!("{answer:?}"), "Err(PositionBuiltin)", "{src}");
+        assert_eq!(answer, Err(NsViewError::PositionBuiltin), "{src}");
     }
-    let u = parse("namespace S { int f() { return __LINE__; } } namespace T {}");
-    assert_eq!(pp_move(&u, "f").unwrap().found.len(), 1);
+    for body in ["__LINE__", "ID(__LINE__)"] {
+        let u = parse(&format!(
+            "#define ID(x) x\nnamespace S {{ int f() {{ return {body}; }} }} namespace T {{}}"
+        ));
+        assert_eq!(pp_move(&u, "f").unwrap().found.len(), 1);
+    }
+}
+
+#[test]
+fn kept_position_expansions_can_change_after_a_paste() {
+    for (src, name) in [
+        (
+            "#define CAT0(a,b) a##b\n#define CAT(a,b) CAT0(a,b)\nnamespace S { void moved(); }\nnamespace T {\nvoid CAT(f,__LINE__)();\n}",
+            "f5",
+        ),
+        (
+            "namespace S { void moved(); }\nnamespace T {\n#if __LINE__ == 3\nvoid kept();\n#endif\n}",
+            "kept",
+        ),
+    ] {
+        let unit = parse(src);
+        let (add, remove) = move_view(&unit, "S", "T", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        let moved = moved_sources(&unit, &cf).unwrap();
+        assert!(unit.qi("T", name).ends_with("own"), "{src}");
+        assert_eq!(parse(&moved[0]).qi("T", name), "", "{src}");
+        assert!(parse(moved.last().unwrap()).qi("T", name).ends_with("own"), "{src}");
+        assert_eq!(unit.qe("T", name, &cf), NsViewError::PositionBuiltin, "{src}");
+    }
+    let control = parse(
+        "#define CAT0(a,b) a##b\n#define CAT(a,b) CAT0(a,b)\nvoid CAT(f,__LINE__)();\nnamespace S { void f(); } namespace T {}",
+    );
+    assert_eq!(pp_move(&control, "f").unwrap().found.len(), 1);
+}
+
+#[test]
+fn counter_removal_would_shift_an_expansion_in_a_later_header() {
+    let src = "namespace S { int f() { return __COUNTER__; } }\n#include \"counter.h\"\nstatic_assert(observed == 1);";
+    let headers = [("counter.h", "constexpr int observed = __COUNTER__;")];
+    let unit = parse_checked_with_headers(src, true, &headers).unwrap();
+    let from = NsRef::Real(unit.ns("S"));
+    let removed = unit.decl("S", "f");
+    let cf = NsCounterfactual { remove: &[(from, removed)], ..Default::default() };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+    let moved = src.replace("int f() { return __COUNTER__; }", "").replace("== 1", "== 0");
+    parse_checked_with_headers(&moved, true, &headers).unwrap();
+}
+
+#[test]
+fn a_header_inside_a_namespace_is_not_a_translation_unit_destination() {
+    for wrapped in [false, true] {
+        let include = "#include \"toggle.h\"\n";
+        let src = if wrapped {
+            format!("namespace S {{ void f(); }}\nnamespace N {{\n{include}}}")
+        } else {
+            format!("namespace S {{ void f(); }}\n{include}")
+        };
+        let headers = [("toggle.h", "#define f g\nint anchor;\n#undef f\n")];
+        let unit = parse_checked_with_headers(&src, true, &headers).unwrap();
+        let from = NsRef::Real(unit.ns("S"));
+        let f = unit.decl("S", "f");
+        let to = NsRef::New(0);
+        let cf = NsCounterfactual {
+            add: &[(to, f)],
+            remove: &[(from, f)],
+            new_ns: &[NewNs {
+                parent: NsRef::Real(unit.ast.tu),
+                name: unit.sym("T"),
+                inline: false,
+            }],
+            ..Default::default()
+        };
+        let result = lookup_in_namespace(&unit.ast, to, unit.id("f"), &cf);
+        if wrapped {
+            assert_eq!(result.unwrap().found.len(), 1);
+        } else {
+            assert_eq!(result, Err(NsViewError::MacroStateDiffers(unit.sym("f"))));
+        }
+    }
+}
+
+#[test]
+fn a_generated_namespace_checks_its_opening_tokens() {
+    for (directive, inline, name) in [
+        ("#define Fresh Changed", false, "Fresh"),
+        ("#define namespace namespace", false, "namespace"),
+        ("#define inline", true, "inline"),
+    ] {
+        let src = format!("namespace S {{ void moved(); }}\nnamespace T {{\n{directive}\n}}");
+        let unit = parse(&src);
+        let parent = NsRef::Real(unit.ns("T"));
+        let from = NsRef::Real(unit.ns("S"));
+        let d = unit.decl("S", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::New(0), d)],
+            remove: &[(from, d)],
+            new_ns: &[NewNs { parent, name: unit.sym("Fresh"), inline }],
+            ..Default::default()
+        };
+        if name == "Fresh" {
+            let placements = moved_sources(&unit, &cf).unwrap();
+            assert!(parse(&placements[0]).qi("T", "Fresh").ends_with("own"));
+            let late = parse(placements.last().unwrap());
+            assert_eq!(late.qi("T", "Fresh"), "");
+            assert!(late.qi("T::Changed", "moved").ends_with("own"));
+        }
+        assert_eq!(
+            unit.view(parent, unit.id("Fresh"), &cf),
+            Err(NsViewError::MacroStateDiffers(unit.sym(name))),
+        );
+    }
+    let unit = parse("namespace T {}");
+    let cf = NsCounterfactual {
+        new_ns: &[NewNs {
+            parent: NsRef::Real(unit.ns("T")),
+            name: unit.sym("Fresh"),
+            inline: false,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(unit.view(NsRef::Real(unit.ns("T")), unit.id("Fresh"), &cf).unwrap().found.len(), 1);
 }
 
 /// `moved` (members of namespace `from` by name; `#i` is its `i`-th

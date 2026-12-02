@@ -916,8 +916,13 @@ pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
-                       NotPlainText(DeclId), Unanswerable(DeclId),
+                       NotPlainText(DeclId), MacroStateDiffers(Symbol),
+                       PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
                        UsingNamesNothing(DeclId) }
+impl Ast {
+    pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState>;
+}
+pub enum MacroState { Undefined, Defined(u32) }
 ```
 
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
@@ -995,11 +1000,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   cannot: a refused using-declaration set is flagged
   (`NsUsingSet::NotRecomputed`), a refused lookup is
   `NsViewError::Unanswerable`, a view that makes the program ill-formed
-  is `NsViewError::UsingNamesNothing`. It never returns a stale or
-  approximated answer unflagged.
+  is `NsViewError::UsingNamesNothing`. Preprocessing checks have the
+  closed refusals below. Every unflagged answer is exact.
 - **Contract.** Let P be the unit and V a view, and P′ any program
   obtained by pasting each added declaration's text anywhere in an
-  opening of its destination and deleting each removed one.
+  member gap of an opening of its destination and deleting each removed
+  one. A namespace created by the view opens at a member gap of its
+  parent. Text inside an existing member belongs to that member's scope.
   "Well-formed" means kiln's own front end accepts the program with no
   error. If P′ is well-formed apart from the outcomes of the queried
   lookups themselves, and the view returns `Ok` with no `NotRecomputed`
@@ -1021,6 +1028,24 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   there, the reported declaration by its text and its ordinal among
   them, a namespace by its path, and `how` by namespace paths and the
   text and namespace of the using-declaration or directive taken.
+- **Pasted text.** The pasted text of an added declaration is its extent's
+  file text. Comments and whitespace may vary if the preprocessing
+  tokens and their whitespace separation are preserved. P′ uses these
+  extents.
+- **Declarative bindings (V-decl).** An answer reads the declarative
+  references of a paste: signatures, using-declarators, using-directives,
+  namespace aliases, specialization and friend targets, and elaborated
+  type specifiers that can declare. It checks that each such reference
+  used in the answer names the image of its original entity at every
+  placement. The answer does not read the bindings of a function body,
+  initializer or default argument.
+- **Requalified pastes.** The same answer holds after inserting namespace
+  qualifiers before the first tokens of written names if every insertion
+  is admissible and exact certification of that paste assigns every
+  requalified reference a written-reference projection verdict of
+  `Same` against the unit. Admissibility and certification of such
+  insertions are separate operations; namespace view lookup currently
+  certifies the original extents and keeps its refusals.
 - **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
   the plain answer, on the plain path (the unit's tables and shadows,
   `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
@@ -1058,12 +1083,47 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
-    A nonempty view without complete source evidence also returns
-    `NotPlainText`. This includes a continued or restored PCH prefix and
-    a unit with an imported declaration image. Empty views still read
-    the finished AST.
-    Macro definitions and position-dependent builtins across paste locations
-    are the separate PP2 and PP3 rules.
+  - Every identifier used by pasted text needs the same macro state as
+    in the original extent at every placement (L-pp, PP2). This includes
+    identifiers spelled in the text, macro names and replacement-list
+    identifiers at every expansion depth, and the identifiers produced
+    by expansion, including `##` results. Two active definitions match
+    by parameter and replacement-token identity ([cpp.replace]/2),
+    including inter-token whitespace separation. A definition may be
+    repeated or restored without changing the state checked. Macro
+    events come from actual preprocessing in translation order,
+    including entering and returning from headers, `#undef` and
+    `pop_macro`. A state entered only in a header while its includer
+    is suspended does not apply to member gaps in that includer.
+    A new namespace is spelled as `namespace name { … }` or
+    `inline namespace name { … }`. Each generated identifier and
+    keyword, including every name in nested generated openings, must be
+    undefined as a macro at every member gap of its parent. Those are
+    the two forms produced by the current view. The refusal is
+    `MacroStateDiffers(name)` (`-layout:macro-state`).
+  - Position-dependent macro expansions (PP3) refuse a cut or paste with
+    `__COUNTER__`. A paste also refuses expansions of `__LINE__`,
+    `__FILE__` and related macros outside verified function bodies.
+    Inside such a body the resulting literal may vary, including when
+    forwarded through a macro. Position-dependent tokens that reach
+    directives, token pastes or an executed `_Pragma` can change
+    preprocessing. The view refuses an edit that moves one of these
+    uses or can shift a kept use in its file instance. A counter
+    expansion in an edited extent affects the entire translation order,
+    including later headers. The refusal is `PositionBuiltin`
+    (`-layout:position-builtin`).
+  - A cut or paste without complete macro history returns
+    `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
+    views from continued or restored PCH prefixes and units with an
+    imported declaration image. An empty view still reads the finished
+    AST. With both the written-reference and declaration-extent tables
+    enabled, kiln records a transient per-name event index and source
+    intervals. It caches relevant names by extent and eligible epoch
+    intervals by destination. The evidence is live-only and changes
+    neither snapshot nor module-image formats.
+    `Ast::macro_state_at` reads the original state of a name at a file
+    position, returning `None` for unavailable positions or history.
+    Definition identities can be compared within the AST.
   - Tag-set invariant (L-tag and L-kept). For every name a query reads,
     the namespaces and declarations of its tags must agree with the
     written program at every paste. The view checks this once per name,

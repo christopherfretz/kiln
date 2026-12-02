@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4045)
+
+- Namespace lookup views check macro-definition identity at each paste
+  location, including transitive expansions and pasted identifiers.
+  They refuse changed or unavailable macro state and position-dependent
+  builtin expansions that could change the answer. With written
+  references and declaration extents enabled, `Ast::macro_state_at`
+  exposes the original translation's macro state at a file location.
+
 ### Fixed (WP-4032 stage 0)
 
 - Namespace lookup views refuse a new namespace when an inline enclosing

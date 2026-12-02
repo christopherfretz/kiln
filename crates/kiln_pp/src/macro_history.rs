@@ -1,7 +1,7 @@
 //! Definition identity and translation order for namespace-view checks.
 
 use kiln_lex::{TokFlags, TokKind};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::macro_history::{MacroHistory, MacroRun, MacroState, PositionUse};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -29,6 +29,8 @@ pub(crate) struct Recorder {
     active: SymMap<MacroState>,
     file: Option<MacroRun>,
     epoch: u32,
+    kept_hazards: Vec<Loc>,
+    position_literals: FxHashSet<Loc>,
 }
 
 impl Recorder {
@@ -91,9 +93,11 @@ impl Preprocessor<'_, '_> {
     /// Takes the transient namespace-view macro evidence at end of input.
     pub fn take_macro_history(&mut self) -> Option<MacroHistory> {
         self.suspend_macro_history();
-        let mut r = self.macro_history.take()?.history;
+        let Recorder { history: mut r, mut kept_hazards, .. } = *self.macro_history.take()?;
         r.runs.sort_unstable_by_key(|run| run.span.lo);
-        if r.runs.windows(2).any(|w| w[0].span.hi > w[1].span.lo) {
+        if r.runs.iter().any(|run| run.span.lo > run.span.hi)
+            || r.runs.windows(2).any(|w| w[0].span.hi > w[1].span.lo)
+        {
             return None;
         }
         r.names.retain(|&(_, name)| r.events.contains_key(&name));
@@ -109,6 +113,15 @@ impl Preprocessor<'_, '_> {
         r.expansions.dedup();
         r.expansions.shrink_to_fit();
         r.positions.sort_unstable_by_key(|u| u.at);
+        r.namespace_macro = self.interner.get("namespace").filter(|s| r.events.contains_key(s));
+        r.inline_macro = self.interner.get("inline").filter(|s| r.events.contains_key(s));
+        kept_hazards.sort_unstable();
+        kept_hazards.dedup();
+        for at in kept_hazards {
+            if let Some(file) = r.run_at(at).map(|run| run.file) {
+                r.kept_hazards.entry(file).or_default().push(at);
+            }
+        }
         Some(r)
     }
 
@@ -133,13 +146,21 @@ impl Preprocessor<'_, '_> {
         if self.predef_file == Some(file.file) || self.is_builtin_file(file.file) {
             return;
         }
-        let at = at.unwrap_or_else(|| file.base.with_offset(file.lx.offset()));
+        let base = file.base;
+        let at = at.unwrap_or_else(|| base.with_offset(file.lx.offset()));
+        let included_from = self.sm.include_loc(at);
         let main_unit =
             !self.frames.iter().any(|f| matches!(f, Frame::File(f) if f.unit.is_some()));
         let r = self.macro_history.as_deref_mut().expect("recording");
         let p = r.history.points.len();
-        r.file =
-            Some(MacroRun { span: Span::new(at, at), initial: r.epoch, points: p..p, main_unit });
+        r.file = Some(MacroRun {
+            span: Span::new(at, at),
+            file: base,
+            included_from,
+            initial: r.epoch,
+            points: p..p,
+            main_unit,
+        });
     }
 
     pub(crate) fn mark_macro_history_import(&mut self) {
@@ -182,6 +203,38 @@ impl Preprocessor<'_, '_> {
         }
     }
 
+    pub(crate) fn macro_history_position_use(&mut self, at: Loc) {
+        if let Some(r) = &mut self.macro_history {
+            r.kept_hazards.push(self.sm.expansion_loc(at));
+        }
+    }
+
+    pub(crate) fn note_position_literal(&mut self, at: Loc) {
+        if let Some(r) = &mut self.macro_history
+            && at.is_macro()
+        {
+            r.position_literals.insert(at);
+        }
+    }
+
+    pub(crate) fn is_position_literal(&self, mut at: Loc) -> bool {
+        let Some(r) = &self.macro_history else { return false };
+        if r.position_literals.is_empty() {
+            return false;
+        }
+        while at.is_macro() {
+            if r.position_literals.contains(&at) {
+                return true;
+            }
+            let spelling = self.sm.immediate_spelling_loc(at);
+            if spelling == at {
+                break;
+            }
+            at = spelling;
+        }
+        false
+    }
+
     pub(crate) fn macro_history_expansion(&mut self, at: Loc, def: &MacroDef) {
         let Some(r) = &mut self.macro_history else { return };
         let at = self.sm.expansion_loc(at);
@@ -199,11 +252,11 @@ impl Preprocessor<'_, '_> {
             | Builtin::Counter),
         ) = def.builtin
         {
-            r.history.positions.push(PositionUse {
-                at,
-                always_refuse: b == Builtin::Counter || self.arg_preexpand != 0,
-                counter: b == Builtin::Counter,
-            });
+            let counter = b == Builtin::Counter;
+            r.history.positions.push(PositionUse { at, counter });
+            if self.in_directive && !counter {
+                r.kept_hazards.push(at);
+            }
         }
     }
 }

@@ -45,8 +45,16 @@ pub struct ElaboratedUse {
     pub outcome: ElaboratedOutcome,
 }
 
-pub(crate) type MacroIntervals = Arc<[(u32, u32)]>;
+#[derive(Debug, Default)]
+pub(crate) struct MacroDestination {
+    /// Eligible placement epochs, in translation order.
+    pub epochs: Vec<(u32, u32)>,
+    /// Kept preprocessing sites that a paste could shift. The epoch is
+    /// the latest eligible placement at or before the site.
+    pub hazards: Vec<(Loc, u32)>,
+}
 type MacroNames = Arc<[Symbol]>;
+type DestinationCache = Arc<Mutex<FxHashMap<DeclId, Option<Arc<MacroDestination>>>>>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NsLayout {
@@ -71,7 +79,7 @@ pub(crate) struct NsLayout {
     /// Distinct relevant identifiers, computed once per spelled extent.
     macro_names: Arc<Mutex<FxHashMap<Span, MacroNames>>>,
     /// Eligible original macro epochs, computed once per real namespace.
-    macro_destinations: Arc<Mutex<FxHashMap<DeclId, Option<MacroIntervals>>>>,
+    macro_destinations: DestinationCache,
 }
 
 impl NsLayout {
@@ -105,16 +113,16 @@ impl NsLayout {
         }))
     }
 
-    pub fn macro_intervals(
+    pub fn macro_destination(
         &self,
         scope: DeclId,
-        compute: impl FnOnce() -> Option<MacroIntervals>,
-    ) -> Option<MacroIntervals> {
+        compute: impl FnOnce() -> Option<MacroDestination>,
+    ) -> Option<Arc<MacroDestination>> {
         self.macro_destinations
             .lock()
             .expect("macro placement cache")
             .entry(scope)
-            .or_insert_with(compute)
+            .or_insert_with(|| compute().map(Arc::new))
             .clone()
     }
 
@@ -126,11 +134,11 @@ impl NsLayout {
     ) -> bool {
         let lo = history.positions.partition_point(|u| u.at < extent.lo);
         let hi = history.positions.partition_point(|u| u.at < extent.hi);
-        history.positions[lo..hi].iter().all(|&PositionUse { at, always_refuse, counter }| {
+        history.positions[lo..hi].iter().all(|&PositionUse { at, counter }| {
             if !editing {
                 return !counter;
             }
-            if always_refuse {
+            if counter {
                 return false;
             }
             let i = self.bodies.partition_point(|body| body.lo < at);

@@ -2395,7 +2395,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// PP1 requires complete source evidence before certifying an edit.
     fn check_plain_runs(&self) -> Result<(), NsViewError> {
         let Some(table) = self.layout_evidence() else {
-            if !(self.cf.add.is_empty() && self.cf.remove.is_empty()) {
+            if !(self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty()) {
                 tally(rule::MACRO_STATE_UNKNOWN);
                 return Err(NsViewError::MacroStateUnknown);
             }
@@ -2427,7 +2427,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// PP2/PP3. A temporary tally can clip by a source point without
     /// changing the public view's placement contract.
     fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
-        if self.cf.add.is_empty() && self.cf.remove.is_empty() {
+        if self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty() {
             return Ok(());
         }
         let unknown = || {
@@ -2437,6 +2437,12 @@ impl<'a, 'c> View<'a, 'c> {
         let table = self.layout_evidence().ok_or_else(unknown)?;
         let history = table.macros.as_ref().ok_or_else(unknown)?;
         let floor = floor.map_or(Some(0), |at| history.epoch_at(at)).ok_or_else(unknown)?;
+        let has_hazards = !history.kept_hazards.is_empty();
+        let position_error = || {
+            tally(rule::POSITION_BUILTIN);
+            NsViewError::PositionBuiltin
+        };
+        self.check_generated_openings(floor, table, history)?;
         for (adding, &(at, d)) in
             self.cf.remove.iter().map(|r| (false, r)).chain(self.cf.add.iter().map(|r| (true, r)))
         {
@@ -2450,24 +2456,43 @@ impl<'a, 'c> View<'a, 'c> {
                 .and_then(|e| table.plain_run(e.full))
                 .ok_or_else(unknown)?;
             if !table.check_position_builtins(extent, adding, history) {
-                tally(rule::POSITION_BUILTIN);
-                return Err(NsViewError::PositionBuiltin);
+                return Err(position_error());
             }
-            if !adding {
+            if !adding && !has_hazards {
                 continue;
             }
-            let names = table.macro_names(extent, history);
-            if names.is_empty() {
+            let names = adding.then(|| table.macro_names(extent, history));
+            if !has_hazards && names.as_ref().is_none_or(|names| names.is_empty()) {
                 continue;
             }
-            let source = history.epoch_at(extent.lo).ok_or_else(unknown)?;
+            let source = history.run_at(extent.lo).ok_or_else(unknown)?;
+            let hazards = history.hazards_after(source.file, extent.lo);
+            let hazard_changes = if adding {
+                hazards.first().is_some_and(|&site| site < extent.hi)
+            } else {
+                hazards
+                    .iter()
+                    .any(|&site| site >= extent.hi && self.keeps_position_site(site, table))
+            };
+            if hazard_changes {
+                return Err(position_error());
+            }
+            let Some(names) = names else { continue };
             let scope = self.real_above(self.norm(at));
-            let intervals = table
-                .macro_intervals(scope, || self.macro_destination_epochs(scope, table, history))
+            let destination = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
                 .ok_or_else(unknown)?;
+            if destination
+                .hazards
+                .iter()
+                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
+            {
+                return Err(position_error());
+            }
+            let epoch = history.epoch_in(source, extent.lo);
             for &name in &*names {
-                let wanted = history.state_at(name, source);
-                if intervals.iter().any(|&(lo, hi)| {
+                let wanted = history.state_at(name, epoch);
+                if destination.epochs.iter().any(|&(lo, hi)| {
                     hi >= floor && !history.state_through(name, lo.max(floor), hi, wanted)
                 }) {
                     tally(rule::MACRO_STATE);
@@ -2478,6 +2503,62 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
+    fn check_generated_openings(
+        &self,
+        floor: u32,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+    ) -> Result<(), NsViewError> {
+        use kiln_source::macro_history::MacroState;
+        for n in self.cf.new_ns {
+            let names = [
+                Some(n.name),
+                history.namespace_macro,
+                if n.inline { history.inline_macro } else { None },
+            ];
+            let names = names.into_iter().flatten().filter(|s| history.events.contains_key(s));
+            let mut names = names.peekable();
+            if names.peek().is_none() && history.kept_hazards.is_empty() {
+                continue;
+            }
+            let scope = self.real_above(self.norm(n.parent));
+            let Some(destination) = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
+            else {
+                tally(rule::MACRO_STATE_UNKNOWN);
+                return Err(NsViewError::MacroStateUnknown);
+            };
+            if destination
+                .hazards
+                .iter()
+                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
+            {
+                tally(rule::POSITION_BUILTIN);
+                return Err(NsViewError::PositionBuiltin);
+            }
+            for name in names {
+                if destination.epochs.iter().any(|&(lo, hi)| {
+                    hi >= floor
+                        && !history.state_through(name, lo.max(floor), hi, MacroState::Undefined)
+                }) {
+                    tally(rule::MACRO_STATE);
+                    return Err(NsViewError::MacroStateDiffers(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn keeps_position_site(&self, at: Loc, table: &crate::written_refs::NsLayout) -> bool {
+        self.cf.remove.iter().all(|&(_, d)| {
+            let d = self.using_of(d).unwrap_or(d);
+            self.ast
+                .decl_extent(d)
+                .and_then(|e| table.plain_run(e.full))
+                .is_none_or(|extent| at < extent.lo || at >= extent.hi)
+        })
+    }
+
     /// Inclusive ranges of active translation epochs at member boundaries.
     /// Macro events from suspended files cannot introduce a paste state in
     /// this opening until control returns to it.
@@ -2486,13 +2567,26 @@ impl<'a, 'c> View<'a, 'c> {
         scope: DeclId,
         table: &crate::written_refs::NsLayout,
         history: &kiln_source::macro_history::MacroHistory,
-    ) -> Option<crate::written_refs::MacroIntervals> {
+    ) -> Option<crate::written_refs::MacroDestination> {
         let ast = self.ast;
-        let mut out = Vec::new();
+        let mut out = crate::written_refs::MacroDestination::default();
+        let mut sensitive_gaps = Vec::new();
         if scope == ast.tu {
             let blocks = self.macro_member_spans(scope, table);
             for run in history.runs.iter().filter(|r| r.main_unit) {
-                Self::macro_gap_epochs(run.span, &blocks, history, &mut out);
+                let mut include = run.included_from;
+                while include.is_valid() && !Self::inside_macro_member(include, &blocks) {
+                    include = history.run_at(include)?.included_from;
+                }
+                if !include.is_valid() {
+                    Self::macro_gap_epochs(
+                        run.span,
+                        &blocks,
+                        history,
+                        &mut out.epochs,
+                        &mut sensitive_gaps,
+                    );
+                }
             }
         } else {
             for opening in ast.redecls_of(scope) {
@@ -2504,18 +2598,38 @@ impl<'a, 'c> View<'a, 'c> {
                 let end = Loc::from_raw(body.hi.to_raw().checked_sub(1)?);
                 let span = Span::new(body.lo.with_offset(1), end);
                 let blocks = self.macro_member_spans(opening, table);
-                Self::macro_gap_epochs(span, &blocks, history, &mut out);
+                Self::macro_gap_epochs(
+                    span,
+                    &blocks,
+                    history,
+                    &mut out.epochs,
+                    &mut sensitive_gaps,
+                );
             }
         }
-        out.sort_unstable();
+        out.epochs.sort_unstable();
         let mut merged: Vec<(u32, u32)> = Vec::new();
-        for (lo, hi) in out {
+        for (lo, hi) in out.epochs {
             match merged.last_mut() {
                 Some((_, end)) if lo <= end.saturating_add(1) => *end = (*end).max(hi),
                 _ => merged.push((lo, hi)),
             }
         }
-        (!merged.is_empty()).then(|| merged.into())
+        out.epochs = merged;
+        sensitive_gaps.sort_unstable_by_key(|(file, span)| (*file, span.lo, span.hi));
+        for gaps in sensitive_gaps.chunk_by(|a, b| a.0 == b.0) {
+            for &site in history.hazards_after(gaps[0].0, gaps[0].1.lo) {
+                let end = gaps.partition_point(|(_, span)| span.lo <= site);
+                let latest = gaps[end - 1].1.hi.min(site);
+                out.hazards.push((site, history.epoch_at(latest)?));
+            }
+        }
+        (!out.epochs.is_empty()).then_some(out)
+    }
+
+    fn inside_macro_member(at: Loc, blocks: &[Span]) -> bool {
+        let i = blocks.partition_point(|b| b.lo <= at);
+        i != 0 && at < blocks[i - 1].hi
     }
 
     fn macro_member_spans(
@@ -2529,26 +2643,37 @@ impl<'a, 'c> View<'a, 'c> {
             .filter_map(|member| table.file_range(self.ast.decl_extent(member)?.full))
             .collect();
         spans.sort_unstable_by_key(|s| (s.lo, s.hi));
-        spans
+        let mut merged: Vec<Span> = Vec::new();
+        for span in spans {
+            match merged.last_mut() {
+                Some(prev) if span.lo < prev.hi => prev.hi = prev.hi.max(span.hi),
+                _ => merged.push(span),
+            }
+        }
+        merged
     }
 
     fn macro_gap_epochs(
         span: Span,
         blocks: &[Span],
         history: &kiln_source::macro_history::MacroHistory,
-        out: &mut Vec<(u32, u32)>,
+        epochs: &mut Vec<(u32, u32)>,
+        sensitive_gaps: &mut Vec<(Loc, Span)>,
     ) {
         let mut gap = |lo, hi| {
             let i = history.runs.partition_point(|r| r.span.hi < lo);
             for run in history.runs[i..].iter().take_while(|r| r.span.lo <= hi) {
-                out.push((
-                    history.epoch_in(run, lo.max(run.span.lo)),
-                    history.epoch_in(run, hi.min(run.span.hi)),
-                ));
+                let lo = lo.max(run.span.lo);
+                let hi = hi.min(run.span.hi);
+                epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
+                if !history.hazards_after(run.file, lo).is_empty() {
+                    sensitive_gaps.push((run.file, Span::new(lo, hi)));
+                }
             }
         };
         let mut lo = span.lo;
-        for block in blocks.iter().take_while(|b| b.lo < span.hi) {
+        let start = blocks.partition_point(|b| b.hi <= span.lo);
+        for block in blocks[start..].iter().take_while(|b| b.lo < span.hi) {
             if lo <= block.lo {
                 gap(lo, block.lo);
             }
