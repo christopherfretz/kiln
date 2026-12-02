@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4049)
+
+- Class-scope explicit specializations of member templates inside a class
+  template (CWG 727, `[temp.expl.spec]/2-3`) now inherit `DeclFlags::DEPENDENT_CTX`
+  from their enclosing semantic context and give class specializations a
+  dependent `RecordType` (`record_type_dependent`), so member functions of a
+  class-scope explicit specialization (`O<T>::I<int>::use()` calling `tm(1)`,
+  `this->tm(1)`, `I::tm(1)`, static member templates, member variable
+  templates, nested class-scope specializations, or non-template members via
+  `this->`) no longer bind to the pattern's declarations or collide on one
+  pattern ODR symbol across `O<char>` and `O<long>`. Member variable template
+  accesses `this->tv<short>` in dependent classes now stay
+  `CXXDependentScopeMemberExpr` instead of prematurely specializing the pattern
+  variable template, and `Substituter::member` only redeclares explicit
+  variable template specializations (zero PCH/BMI schema change).
+
 ### Added (WP-3933)
 
 - Written-reference table (`spec/ast.md` §18.9.1, §18.9.4):
