@@ -246,6 +246,7 @@ pub(crate) struct UnitSave {
     /// The unit is read from a module file's record
     /// ([`PpCallbacks::module_unit`](crate::PpCallbacks::module_unit)).
     from_module_file: bool,
+    import_loc: Loc,
 }
 
 /// A module file (`.pcm`) loaded during preprocessing, with its byte size and
@@ -265,7 +266,7 @@ pub struct LoadedBmi {
 pub(crate) struct ModState {
     pub(crate) opts: ModuleOptions,
     /// Units being built, outermost first.
-    building: Vec<String>,
+    pub(crate) building: Vec<String>,
     /// Units built, and the macros a header unit exports.
     built: HashMap<String, Vec<Rc<MacroDef>>>,
     /// Per-header-unit `(entered, once_files)` merged into importers on import
@@ -1785,7 +1786,7 @@ impl Preprocessor<'_, '_> {
         if let Some(defs) = self.modules.as_ref().and_then(|m| m.built.get(&key)) {
             let defs = defs.clone();
             let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
-            self.apply_header_macros(&defs);
+            self.apply_header_macros(&defs, span.lo);
             if let Some((entered, once)) = state {
                 self.import_entered.extend(entered);
                 self.once_files.extend(once);
@@ -1931,6 +1932,7 @@ impl Preprocessor<'_, '_> {
             pre_directive: std::mem::take(&mut self.unit_pre_directive),
             module,
             from_module_file,
+            import_loc: span.lo,
         };
         self.callbacks.module_unit(true, from_module_file);
         self.define_builtins();
@@ -2041,13 +2043,13 @@ impl Preprocessor<'_, '_> {
                 m.header_files_state.insert(save.key.clone(), state);
             }
         }
-        self.apply_header_macros(&exported);
+        self.apply_header_macros(&exported, save.import_loc);
         self.callbacks.module_unit(false, save.from_module_file);
         self.queue(Marker::UnitEnd { key: save.key, image });
     }
 
     /// [cpp.import]/5: the macros of a header unit become visible.
-    fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>]) {
+    fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>], at: Loc) {
         // Macros read from a module file or an image were not seen made.
         if let Some(r) = &self.record
             && r.is_full()
@@ -2056,6 +2058,7 @@ impl Preprocessor<'_, '_> {
             r.set_plain_flag(crate::record::RecordFlags::IMPORTED);
         }
         for d in defs {
+            self.record_macro_event(d.name, Some(d), at);
             self.macros.map.insert(d.name, d.clone());
         }
         // Shadow tracking does not follow a header unit (spec/pp.md

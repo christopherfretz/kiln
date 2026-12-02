@@ -405,6 +405,10 @@ pub struct ParsedTu {
     /// Declaration-affecting pragma-state transition log recorded when §19
     /// declaration extents are enabled (empty otherwise; WP-3994).
     pub pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (empty otherwise;
+    /// WP-3994).
+    pub ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
 }
 
 impl ParsedTu {
@@ -690,12 +694,11 @@ fn parse_to_end<'a, 'sm>(
 /// The end of [`parse_preprocessed`] and [`continue_preprocessed`]: the
 /// parser's last events, then the parts of a [`ParsedTu`].
 fn finish_tu<'a, 'sm>(
-    mut p: Parser<'a, 'sm>,
+    p: Parser<'a, 'sm>,
     main: &str,
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
-    let pragma_state_log = p.take_pragma_state_log();
-    let (mut s, mut src) = p.finish();
+    let (mut s, mut src, pragma_state_log, ordered_pragmas) = p.finish_with_exact_logs();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
@@ -754,6 +757,7 @@ fn finish_tu<'a, 'sm>(
         tokens,
         token_table,
         pragma_state_log,
+        ordered_pragmas,
     };
     (tu, src.into_preprocessor())
 }

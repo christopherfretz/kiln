@@ -259,6 +259,7 @@ impl Preprocessor<'_, '_> {
     ///
     /// # Errors
     /// [`Self::snap_ready`]'s: nothing is written then.
+    #[allow(clippy::too_many_lines, reason = "exhaustive field-by-field Preprocessor snapshot")]
     pub fn snap_put(&self, w: &mut Writer) -> Result<(), String> {
         self.snap_ready()?;
         let Preprocessor {
@@ -304,9 +305,16 @@ impl Preprocessor<'_, '_> {
             date_time: _,
             time_zone: _,
             timestamp_expansions: _,
+            // Exact-path observation logs (WP-3994): intentionally omitted from
+            // PCH snapshots (zero schema impact); unreachable on the exact path
+            // today because `-include-pch` is refused at `run_exact_path` entry
+            // with `ExactPathError::PchRefused`.
             observed_directives: _,
             pending_dir_obs: _,
             pending_dir_digest_override: _,
+            observed_macro_events: _,
+            observed_macro_uses: _,
+            observed_builtin_uses: _,
             paste_buf: _,
             in_directive: _,
             dir_eod: _,

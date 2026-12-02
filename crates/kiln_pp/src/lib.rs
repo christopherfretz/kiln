@@ -79,7 +79,10 @@ pub use options::{
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
 };
-pub use preprocessor::{Marker, ObservedDirective, ObservedDirectiveKind, PpItem, Preprocessor};
+pub use preprocessor::{
+    MacroDefDigest, Marker, ObservedBuiltinMacroKind, ObservedBuiltinMacroUse, ObservedDirective,
+    ObservedDirectiveKind, ObservedMacroEvent, ObservedMacroUse, PpItem, Preprocessor,
+};
 pub use print::{PrintOptions, print_macros, print_preprocessed};
 pub use record::{
     Arg, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,

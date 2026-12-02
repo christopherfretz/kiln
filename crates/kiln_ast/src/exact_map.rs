@@ -1646,6 +1646,12 @@ fn classify_evicted_reason(
 /// Compares two file locations in exact translation-unit token order
 /// (analogous to clang's `SourceManager::isBeforeInTranslationUnit`).
 /// Returns `true` iff `a` strictly precedes `b`.
+///
+/// Virtual `<built-in>` / `<command line>` preamble buffers (including `-D`,
+/// `-U`, `-include`, and `-imacros` files included from them) execute before
+/// the main file even though `Preprocessor::new` allocates them in
+/// `SourceManager` after the main file; their root therefore ranks strictly
+/// before the main file root.
 pub fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let ea = sm.expansion_loc(a);
     let eb = sm.expansion_loc(b);
@@ -1656,12 +1662,29 @@ pub fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let mut cb = include_chain(sm, eb);
     ca.reverse();
     cb.reverse();
+    if let (Some(&ra), Some(&rb)) = (ca.first(), cb.first()) {
+        let rank_a = tu_root_rank(sm, ra);
+        let rank_b = tu_root_rank(sm, rb);
+        if rank_a != rank_b {
+            return rank_a < rank_b;
+        }
+    }
     for (&la, &lb) in ca.iter().zip(&cb) {
         if la != lb {
             return la.to_raw() < lb.to_raw();
         }
     }
     ca.len() < cb.len()
+}
+
+fn tu_root_rank(sm: &SourceManager, root: Loc) -> u8 {
+    if let Some((fid, _)) = sm.offset_of(root)
+        && sm.is_virtual(fid)
+        && matches!(sm.file_name(fid), "<built-in>" | "<command line>")
+    {
+        return 0;
+    }
+    1
 }
 
 fn include_chain(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {

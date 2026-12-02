@@ -203,7 +203,9 @@ pub use kiln_oven::{
 };
 pub use kiln_oven::{HostCalls, HostError, HostOut};
 pub use never_constant::BuiltinQuery;
-pub use pragma_pack::{PragmaStateEvent, PragmaStateSnapshot};
+pub use pragma_pack::{
+    OrderedPragmaEvent, OrderedPragmaKind, PragmaStateEvent, PragmaStateSnapshot,
+};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
 pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};

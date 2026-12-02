@@ -285,7 +285,10 @@ impl Parser<'_, '_> {
         let any = !taken.is_empty();
         for p in taken {
             match at {
-                FpAt::File => self.apply_fp_pragma(&p, false),
+                FpAt::File => {
+                    self.apply_fp_pragma(&p, false);
+                    self.record_pragma_state(p.loc);
+                }
                 FpAt::Compound => self.apply_fp_pragma(&p, true),
                 FpAt::Statement => self.misplaced_fp_pragma(&p),
                 FpAt::Class(tag) => {

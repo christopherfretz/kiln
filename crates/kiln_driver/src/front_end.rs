@@ -268,6 +268,10 @@ pub struct FrontEnd<'r, 'sm> {
     /// Declaration-affecting pragma-state transition log recorded when §19
     /// declaration extents are enabled (empty otherwise; WP-3994).
     pub pragma_state_log: &'r [kiln_sema::PragmaStateEvent],
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (empty otherwise;
+    /// WP-3994).
+    pub ordered_pragmas: &'r [kiln_sema::OrderedPragmaEvent],
     /// Error/fatal diagnostics `(DiagId, message)` observed during this run
     /// (empty on clean compiles; WP-3994).
     pub(crate) error_diags: &'r [(Option<DiagId>, String)],
@@ -635,6 +639,7 @@ impl Hooks<'_> {
             consulted: &consulted,
             lookups: lookups.as_ref(),
             pragma_state_log: &unit.tu.pragma_state_log,
+            ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,

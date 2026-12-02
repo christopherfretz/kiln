@@ -14,7 +14,7 @@
 //! [`run_exact_path`] returns, and [`DeclMap`] is reclaimed when dropped.
 #![warn(missing_docs)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -34,10 +34,11 @@ use kiln_ast::exact_map::{
 use kiln_ast::ids::DeclId;
 use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
+use kiln_lex::{Interner, LexOptions, Lexer, TokKind};
 use kiln_parse::ParseOptions;
-use kiln_pp::{LookupLog, ObservedDirectiveKind};
+use kiln_pp::{LookupLog, MacroDefDigest, ObservedBuiltinMacroKind, ObservedDirectiveKind};
 use kiln_sema::target::Target;
-use kiln_sema::{PragmaStateEvent, PragmaStateSnapshot};
+use kiln_sema::{OrderedPragmaEvent, PragmaStateEvent, PragmaStateSnapshot};
 use kiln_source::{DirCache, FileId, Loc, Overlay, Resolved, SourceManager, SourcePathStyle};
 
 use crate::args::DriverMode;
@@ -136,17 +137,66 @@ pub struct ExactPathConfig {
     /// [`FileIdentity`], file-local byte span, kind, active/taken state, and
     /// 128-bit payload digest.
     observed_directives: Vec<ObservedDirectiveEntry>,
-    /// Declaration-affecting pragma-state transition log recorded during `P`
+    /// Declaration-affecting `STATE` pragma transition log recorded during `P`
     /// (`#pragma pack`, `#pragma options align`, `#pragma ms_struct`,
-    /// `#pragma GCC visibility`, `#pragma clang attribute`, `#pragma clang section`),
+    /// `#pragma GCC visibility`, namespace visibility attributes,
+    /// `#pragma clang attribute`, `#pragma clang section`, FP pragmas),
     /// compared at source vs destination of every [`MovedDecl`].
     pragma_state_log: Vec<PragmaStateEvent>,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order during `P`.
+    ordered_pragmas: Vec<OrderedPragmaEvent>,
+    /// Macro definition/undefinition events recorded during `P`, grouped by
+    /// macro name in execution order.
+    macro_events: BTreeMap<String, Vec<CompactMacroEvent>>,
+    /// Direct and transitive macro mentions/expansions recorded during `P`,
+    /// grouped by physical [`FileIdentity`] as sorted deduplicated
+    /// `(offset, name_idx)` pairs into `macro_use_names`.
+    macro_uses: BTreeMap<FileIdentity, Vec<(u32, u32)>>,
+    /// Interned macro name table for `macro_uses`.
+    macro_use_names: Vec<String>,
+    /// `__COUNTER__` expansions recorded in execution order during `P`.
+    counter_uses: Vec<PortableCounterUse>,
+    /// `__LINE__`, `__FILE__` (incl. `__FILE_NAME__`), and `__BASE_FILE__`
+    /// expansions recorded during `P`, grouped by physical [`FileIdentity`] as
+    /// sorted `(offset, exp_loc, kind)` tuples.
+    line_file_uses: BTreeMap<FileIdentity, Vec<(u32, Loc, LineFileMacroKind)>>,
     /// Error count emitted while parsing `P`.
     p_error_count: u32,
     /// Multiset of `(DiagId, message)` error diagnostics emitted while parsing
-    /// `P` (empty on clean parses). Any new error in `P'` not present in `P`
-    /// refuses with [`ExactPathError::InvalidMove`].
+    /// `P` (empty on clean compiles). Any difference from `P'` in either
+    /// direction refuses with [`ExactPathError::InvalidMove`].
     p_error_diags: BTreeMap<(Option<DiagId>, String), u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompactMacroEvent {
+    loc: Loc,
+    def: Option<MacroDefDigest>,
+    def_file: Option<PathBuf>,
+    def_offset: Option<u32>,
+}
+
+impl CompactMacroEvent {
+    fn to_binding_state(&self) -> MacroBindingState {
+        match self.def {
+            None => MacroBindingState::Undefined,
+            Some(d) => MacroBindingState::Defined {
+                is_function_like: d.is_function_like,
+                digest: d.digest,
+                def_file: self.def_file.clone(),
+                def_offset: self.def_offset,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PortableCounterUse {
+    exp_loc: Loc,
+    file: FileIdentity,
+    display_path: PathBuf,
+    offset: u32,
 }
 
 /// One preprocessor-observed `#` directive (active or inside a skipped
@@ -256,6 +306,9 @@ impl ExactPathConfig {
         let (loaded_files, loaded_path_identities) = collect_loaded_files(fe.sm, &a.work_dir);
         let (consulted_resources, consulted_path_identities) = collect_consulted_resources(fe);
         let (loaded_bmis, loaded_bmi_path_identities) = collect_loaded_bmis(fe);
+        let macro_events = collect_macro_events(fe);
+        let (macro_uses, macro_use_names) = collect_macro_uses(fe);
+        let (counter_uses, line_file_uses) = collect_builtin_macro_uses(fe);
         Self {
             driver_mode: a.mode,
             expanded_argv: a.argv.clone(),
@@ -294,6 +347,12 @@ impl ExactPathConfig {
             timestamp_expansions: collect_timestamp_expansions(fe),
             observed_directives: collect_observed_directives(fe),
             pragma_state_log: fe.pragma_state_log.to_vec(),
+            ordered_pragmas: fe.ordered_pragmas.to_vec(),
+            macro_events,
+            macro_uses,
+            macro_use_names,
+            counter_uses,
+            line_file_uses,
             p_error_count: fe.diags.error_count(),
             p_error_diags: collect_error_multiset(fe.error_diags),
         }
@@ -487,6 +546,102 @@ fn collect_observed_directives(fe: &FrontEnd<'_, '_>) -> Vec<ObservedDirectiveEn
         .collect()
 }
 
+fn collect_macro_events(fe: &FrontEnd<'_, '_>) -> BTreeMap<String, Vec<CompactMacroEvent>> {
+    let mut out: BTreeMap<String, Vec<CompactMacroEvent>> = BTreeMap::new();
+    for ev in fe.pp.observed_macro_events() {
+        let name = fe.pp.symbol_str(ev.name).to_owned();
+        let (def_file, def_offset) = match ev.def_loc {
+            Some((fid, off)) => {
+                let p = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, fid)
+                    .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(fid)));
+                (Some(p), Some(off))
+            }
+            None => (None, None),
+        };
+        out.entry(name).or_default().push(CompactMacroEvent {
+            loc: ev.loc,
+            def: ev.def,
+            def_file,
+            def_offset,
+        });
+    }
+    out
+}
+
+type MacroUsesMap = BTreeMap<FileIdentity, Vec<(u32, u32)>>;
+type LineFileUsesMap = BTreeMap<FileIdentity, Vec<(u32, Loc, LineFileMacroKind)>>;
+
+fn collect_macro_uses(fe: &FrontEnd<'_, '_>) -> (MacroUsesMap, Vec<String>) {
+    let id_map = build_file_id_map(fe.sm);
+    let mut name_to_idx: HashMap<kiln_source::symbol::Symbol, u32> = HashMap::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut by_file: MacroUsesMap = BTreeMap::new();
+    for u in fe.pp.observed_macro_uses() {
+        let Some(ident) = id_map.get(&u.file) else {
+            continue;
+        };
+        let idx = *name_to_idx.entry(u.name).or_insert_with(|| {
+            let i = u32::try_from(names.len()).unwrap_or(u32::MAX);
+            names.push(fe.pp.symbol_str(u.name).to_owned());
+            i
+        });
+        by_file.entry(ident.clone()).or_default().push((u.offset, idx));
+    }
+    for v in by_file.values_mut() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    (by_file, names)
+}
+
+fn collect_builtin_macro_uses(fe: &FrontEnd<'_, '_>) -> (Vec<PortableCounterUse>, LineFileUsesMap) {
+    let id_map = build_file_id_map(fe.sm);
+    let mut counters: Vec<PortableCounterUse> = Vec::new();
+    let mut line_file: LineFileUsesMap = BTreeMap::new();
+    for u in fe.pp.observed_builtin_uses() {
+        let Some(ident) = id_map.get(&u.file) else {
+            continue;
+        };
+        match u.kind {
+            ObservedBuiltinMacroKind::Counter => {
+                let display_path = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, u.file)
+                    .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(u.file)));
+                counters.push(PortableCounterUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                });
+            }
+            ObservedBuiltinMacroKind::Line => {
+                line_file.entry(ident.clone()).or_default().push((
+                    u.offset,
+                    u.exp_loc,
+                    LineFileMacroKind::Line,
+                ));
+            }
+            ObservedBuiltinMacroKind::File => {
+                line_file.entry(ident.clone()).or_default().push((
+                    u.offset,
+                    u.exp_loc,
+                    LineFileMacroKind::File,
+                ));
+            }
+            ObservedBuiltinMacroKind::BaseFile => {
+                line_file.entry(ident.clone()).or_default().push((
+                    u.offset,
+                    u.exp_loc,
+                    LineFileMacroKind::BaseFile,
+                ));
+            }
+        }
+    }
+    for v in line_file.values_mut() {
+        v.sort_by_key(|&(off, loc, kind)| (off, loc.to_raw(), kind));
+    }
+    (counters, line_file)
+}
+
 /// The text edits and moved declarations describing the transformation from
 /// `P` to `P'`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -502,6 +657,131 @@ pub struct ExactPathEdit {
     /// no pasted token, moved target, or new namespace opening precedes `F`'s
     /// first token (refusing violations with [`ExactPathError::FloorViolation`]).
     pub paste_floor: Option<DeclId>,
+}
+
+/// Active macro binding state of an identifier at a translation-unit position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MacroBindingState {
+    /// The identifier is not defined as a macro at this position.
+    Undefined,
+    /// The identifier is defined as a macro at this position.
+    Defined {
+        /// Whether the macro is function-like (`#define F(...)`).
+        is_function_like: bool,
+        /// 128-bit canonical digest of the macro's signature and replacement
+        /// token stream (location-independent).
+        digest: u128,
+        /// Source file where this definition appeared, if user-defined.
+        def_file: Option<PathBuf>,
+        /// Byte offset of the macro name in `def_file`, if user-defined.
+        def_offset: Option<u32>,
+    },
+}
+
+impl MacroBindingState {
+    /// Returns `true` iff `self` and `other` have the exact same definedness,
+    /// function-like kind, and canonical definition digest (ignoring shifted
+    /// definition offsets in edited files).
+    #[must_use]
+    pub fn same_binding(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Undefined, Self::Undefined) => true,
+            (
+                Self::Defined { is_function_like: f1, digest: d1, .. },
+                Self::Defined { is_function_like: f2, digest: d2, .. },
+            ) => f1 == f2 && d1 == d2,
+            _ => false,
+        }
+    }
+}
+
+/// How a `__COUNTER__` expansion conflicts with a moved declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterConflictKind {
+    /// `__COUNTER__` appears directly in or expands transitively inside the
+    /// moved declaration's source or target span.
+    InMovedSpan,
+    /// A kept `__COUNTER__` expansion lies strictly between the moved
+    /// declaration's source and destination in translation-unit order.
+    CrossedKeptUse,
+}
+
+/// Details of a macro-binding mismatch between a moved declaration's source in
+/// `P` and destination in `P'`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacroBindingMismatch {
+    /// Identifier whose active macro binding differs.
+    pub ident: String,
+    /// Active macro binding at the declaration's original site in `P`.
+    pub source: MacroBindingState,
+    /// Active macro binding at the declaration's pasted target in `P'`.
+    pub target: MacroBindingState,
+}
+
+/// Closed, structured reason why an edit or moved declaration was refused with
+/// [`ExactPathError::InvalidMove`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvalidMoveReason {
+    /// Move descriptor, target span, or source extent is structurally invalid.
+    MalformedMove,
+    /// A preprocessing directive or `_Pragma` overlaps an edit or moved span,
+    /// or the preprocessed directive sequence diverged in an edited file (D6).
+    DirectiveConflict,
+    /// The `P'` error diagnostic multiset differed from `P`'s in either
+    /// direction.
+    DiagnosticErrorMismatch,
+    /// Active declaration-affecting `STATE` pragma (or system-header status)
+    /// differed between the moved declaration's source in `P` and destination
+    /// in `P'`.
+    PragmaStateMismatch,
+    /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) either
+    /// lies between the moved declaration's source and destination in TU order
+    /// or names an identifier the moved declaration declares.
+    OrderedPragmaConflict {
+        /// The pragma kind name (`"weak"` or `"redefine_extname"`).
+        pragma: &'static str,
+        /// Target identifier(s) named by the pragma.
+        targets: Vec<String>,
+    },
+    /// An identifier written in or transitively expanded from the moved
+    /// declaration has a different active macro binding (definedness or
+    /// definition) at its source in `P` vs its destination in `P'`.
+    MacroBindingMismatch(Box<MacroBindingMismatch>),
+    /// A `__COUNTER__` expansion conflicts with the moved declaration.
+    CounterConflict {
+        /// File containing the conflicting `__COUNTER__` expansion site.
+        use_file: PathBuf,
+        /// Byte offset of the conflicting `__COUNTER__` expansion site.
+        use_offset: u32,
+        /// Whether the use was inside the moved span or a kept use crossed by
+        /// the move.
+        kind: CounterConflictKind,
+    },
+}
+
+/// Which source-position-dependent builtin macro expanded inside a moved
+/// declaration (directly or transitively, e.g. through `assert`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LineFileMacroKind {
+    /// `__LINE__`.
+    Line,
+    /// `__FILE__` (or `__FILE_NAME__`).
+    File,
+    /// `__BASE_FILE__`.
+    BaseFile,
+}
+
+/// Closed, counted note attached to a moved declaration that directly or
+/// transitively expands `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MovedLineFileNote {
+    /// The moved declaration in `P`.
+    pub decl: DeclId,
+    /// Which line/file builtin macro expanded inside the moved declaration.
+    pub kind: LineFileMacroKind,
+    /// Number of expansions of `kind` inside `decl` during `P` (direct +
+    /// transitive).
+    pub count: u32,
 }
 
 /// Why [`run_exact_path`] refused to run or failed before producing `P'`.
@@ -564,14 +844,14 @@ pub enum ExactPathError {
         /// Human-readable description of the drift.
         detail: String,
     },
-    /// A [`MovedDecl`] entry is malformed (out-of-range `DeclId`, duplicate
-    /// `DeclId`, empty/inverted/out-of-bounds target range, nonexistent target
-    /// file, original extent not removed by an edit, or target range not
-    /// inside an inserted replacement span).
+    /// A [`MovedDecl`] entry or edit violated exact-path move/directive/pragma/
+    /// macro/diagnostic invariants (classified by closed [`InvalidMoveReason`]).
     InvalidMove {
-        /// The declaration id from `P`.
+        /// The declaration id from `P` (or `p_ast.tu` for TU-level conflicts).
         decl: DeclId,
-        /// Human-readable reason.
+        /// Closed, structured refusal reason (no free-text parsing required).
+        reason: InvalidMoveReason,
+        /// Human-readable diagnostic detail.
         detail: String,
     },
     /// A caller-supplied WP-4032 paste floor (`ExactPathEdit::paste_floor`)
@@ -626,8 +906,8 @@ impl fmt::Display for ExactPathError {
             Self::InputDrift { path, detail } => {
                 write!(f, "exact-path re-run input drift for '{}': {detail}", path.display())
             }
-            Self::InvalidMove { decl, detail } => {
-                write!(f, "invalid moved declaration {decl:?}: {detail}")
+            Self::InvalidMove { decl, reason, detail } => {
+                write!(f, "invalid moved declaration {decl:?} ({reason:?}): {detail}")
             }
             Self::FloorViolation(v) => write!(f, "paste floor violation: {v}"),
             Self::OverlayIo { path, source } => {
@@ -658,6 +938,9 @@ pub struct ExactPathUnit<'r, 'sm> {
     pub front_end: &'r FrontEnd<'r, 'sm>,
     /// The total 1-to-1 old-to-new declaration map from `P` to `P'`.
     pub decl_map: &'r DeclMap,
+    /// Closed, counted notes for moved declarations that directly or
+    /// transitively expand `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+    pub line_file_notes: &'r [MovedLineFileNote],
 }
 
 impl ExactPathUnit<'_, '_> {
@@ -718,6 +1001,9 @@ pub struct ExactPathReport<R> {
     /// The total 1-to-1 old-to-new declaration map (`None` if `P'` did not
     /// parse, e.g. because of a driver error).
     pub decl_map: Option<DeclMap>,
+    /// Closed, counted notes for moved declarations that directly or
+    /// transitively expand `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+    pub line_file_notes: Vec<MovedLineFileNote>,
 }
 
 /// Re-parses the edited program `P'` under the exact same TU configuration as
@@ -880,16 +1166,24 @@ pub fn run_exact_path<R: Send>(
                 &pp_dirs,
                 &edited_meta,
             )?;
-            // Deny by default: refuse if P' introduced any error diagnostic
-            // that was not already present in P.
-            check_p_prime_new_errors(p_ast, p_config, fe_prime)?;
             validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
             // Certify that every moved declaration lands under the exact same
-            // active declaration-affecting pragma state (`#pragma pack`,
-            // `#pragma options align`, `#pragma ms_struct`,
-            // `#pragma GCC visibility`, `#pragma clang attribute`,
-            // `#pragma clang section`) as at its original site in P.
+            // active `STATE` pragma state (pack, options align, ms_struct,
+            // GCC visibility, namespace visibility attributes, clang attribute
+            // expanded-token digest, clang section, file-scope FP pragmas) and
+            // system-header state (`#pragma GCC system_header`) as in P.
             check_moved_pragma_states(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Certify that no `ORDERED` pragma (`#pragma weak`,
+            // `#pragma redefine_extname`) lies between a moved declaration's
+            // source and destination or names an identifier it declares.
+            check_moved_ordered_pragmas(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Deny-by-default macro-environment and `__COUNTER__` check, plus
+            // closed counted notes for `__LINE__`/`__FILE__`/`__BASE_FILE__`.
+            let line_file_notes =
+                check_moved_macro_env_and_notes(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Deny by default (symmetric multiset): refuse if P's error
+            // diagnostic multiset differs from P's in either direction.
+            check_p_prime_error_multiset(p_ast, p_config, fe_prime)?;
             let decl_map = DeclMap::build(
                 p_ast,
                 p_sm,
@@ -911,9 +1205,17 @@ pub fn run_exact_path<R: Send>(
                 )
                 .map_err(ExactPathError::FloorViolation)?;
             }
-            let unit = ExactPathUnit { front_end: fe_prime, decl_map: &decl_map };
+            let unit = ExactPathUnit {
+                front_end: fe_prime,
+                decl_map: &decl_map,
+                line_file_notes: &line_file_notes,
+            };
             let value = f(&unit);
-            Ok::<(R, DeclMap), ExactPathError>((value, decl_map))
+            Ok::<(R, DeclMap, Vec<MovedLineFileNote>), ExactPathError>((
+                value,
+                decl_map,
+                line_file_notes,
+            ))
         },
     )
     .map_err(ExactPathError::FrontEnd)?;
@@ -925,18 +1227,22 @@ pub fn run_exact_path<R: Send>(
     {
         return Err(ExactPathError::PchRefused { flag: "-include-pch (probed)".to_owned() });
     }
-    if raw.value.is_none() && raw.errors > p_config.p_error_count {
+    if raw.value.is_none() && raw.errors != p_config.p_error_count {
         let detail = raw.first_error.as_ref().map_or_else(
-            || "P' failed with new fatal error diagnostic(s)".to_owned(),
-            |e| format!("P' failed with new error diagnostic: {}", e.message),
+            || "P' failed with error diagnostic count differing from P".to_owned(),
+            |e| format!("P' failed with error diagnostic: {}", e.message),
         );
-        return Err(ExactPathError::InvalidMove { decl: p_ast.tu, detail });
+        return Err(ExactPathError::InvalidMove {
+            decl: p_ast.tu,
+            reason: InvalidMoveReason::DiagnosticErrorMismatch,
+            detail,
+        });
     }
 
-    let (value, decl_map) = match raw.value {
-        Some(Ok((v, m))) => (Some(v), Some(m)),
+    let (value, decl_map, line_file_notes) = match raw.value {
+        Some(Ok((v, m, notes))) => (Some(v), Some(m), notes),
         Some(Err(e)) => return Err(e),
-        None => (None, None),
+        None => (None, None, Vec::new()),
     };
     let report = FrontEndReport {
         value,
@@ -947,7 +1253,7 @@ pub fn run_exact_path<R: Send>(
         first_error: raw.first_error,
         overlay_failures: raw.overlay_failures,
     };
-    Ok(ExactPathReport { report, decl_map })
+    Ok(ExactPathReport { report, decl_map, line_file_notes })
 }
 
 struct EditedFileMeta {
@@ -1006,6 +1312,7 @@ fn check_p_directives_against_edits(
         }) {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::DirectiveConflict,
                 detail: "moved declaration contains a preprocessing directive or _Pragma in P (D6)"
                     .to_owned(),
             });
@@ -1026,6 +1333,7 @@ fn check_p_directives_against_edits(
             if r.start < r.end && directive_overlaps_range(ev.start, ev.end, r.start, r.end) {
                 return Err(ExactPathError::InvalidMove {
                     decl: p_ast.tu,
+                    reason: InvalidMoveReason::DirectiveConflict,
                     detail: format!(
                         "edit removes or modifies a {:?} directive/_Pragma in '{}' at [{}, {}) (D6)",
                         ev.kind,
@@ -1038,6 +1346,7 @@ fn check_p_directives_against_edits(
             if r.start == r.end && ev.start < r.start && r.start < ev.end {
                 return Err(ExactPathError::InvalidMove {
                     decl: p_ast.tu,
+                    reason: InvalidMoveReason::DirectiveConflict,
                     detail: format!(
                         "edit splits a {:?} directive/_Pragma in '{}' at byte {} (D6)",
                         ev.kind,
@@ -1072,6 +1381,7 @@ fn check_p_prime_directives_inserted(
         }) {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::DirectiveConflict,
                 detail:
                     "moved declaration contains a preprocessing directive or _Pragma in P' (D6)"
                         .to_owned(),
@@ -1091,6 +1401,7 @@ fn check_p_prime_directives_inserted(
         {
             return Err(ExactPathError::InvalidMove {
                 decl: p_ast.tu,
+                reason: InvalidMoveReason::DirectiveConflict,
                 detail: format!(
                     "edit inserts or modifies a {:?} directive/_Pragma in '{}' at P' [{ins_s}, {ins_e}) (D6)",
                     ev.kind,
@@ -1151,6 +1462,7 @@ fn check_full_directive_sequence(
             .map_or_else(|| "<edited>".to_owned(), |m| m.display_path.display().to_string());
         return Err(ExactPathError::InvalidMove {
             decl: p_ast.tu,
+            reason: InvalidMoveReason::DirectiveConflict,
             detail: format!(
                 "preprocessed directive/_Pragma sequence diverged at event #{idx} in edited file '{file_disp}' (D6)"
             ),
@@ -1164,29 +1476,48 @@ fn check_full_directive_sequence(
     })
 }
 
-/// Refuses with [`ExactPathError::InvalidMove`] if `P'` emitted any error
-/// diagnostic that was not already present in `P` (deny by default).
-fn check_p_prime_new_errors(
+/// Refuses with [`ExactPathError::InvalidMove`] if `P'`'s error diagnostic
+/// multiset differs from `P`'s in EITHER direction (symmetric multiset check;
+/// deny by default).
+fn check_p_prime_error_multiset(
     p_ast: &Ast,
     p_config: &ExactPathConfig,
     fe_prime: &FrontEnd<'_, '_>,
 ) -> Result<(), ExactPathError> {
     let pp_count = fe_prime.diags.error_count();
     let pp_diags = collect_error_multiset(fe_prime.error_diags);
-    for ((id, msg), &new_n) in &pp_diags {
-        let old_n = p_config.p_error_diags.get(&(*id, msg.clone())).copied().unwrap_or(0);
-        if new_n > old_n {
-            return Err(ExactPathError::InvalidMove {
-                decl: p_ast.tu,
-                detail: format!("P' introduced new error diagnostic not present in P: {msg}"),
-            });
+    if pp_diags != p_config.p_error_diags {
+        for ((id, msg), &new_n) in &pp_diags {
+            let old_n = p_config.p_error_diags.get(&(*id, msg.clone())).copied().unwrap_or(0);
+            if new_n != old_n {
+                return Err(ExactPathError::InvalidMove {
+                    decl: p_ast.tu,
+                    reason: InvalidMoveReason::DiagnosticErrorMismatch,
+                    detail: format!(
+                        "P' error diagnostic multiset differs from P for '{msg}' (P={old_n}, P'={new_n})"
+                    ),
+                });
+            }
+        }
+        for ((id, msg), &old_n) in &p_config.p_error_diags {
+            let new_n = pp_diags.get(&(*id, msg.clone())).copied().unwrap_or(0);
+            if new_n != old_n {
+                return Err(ExactPathError::InvalidMove {
+                    decl: p_ast.tu,
+                    reason: InvalidMoveReason::DiagnosticErrorMismatch,
+                    detail: format!(
+                        "P' error diagnostic multiset differs from P for '{msg}' (P={old_n}, P'={new_n})"
+                    ),
+                });
+            }
         }
     }
-    if pp_count > p_config.p_error_count {
+    if pp_count != p_config.p_error_count {
         return Err(ExactPathError::InvalidMove {
             decl: p_ast.tu,
+            reason: InvalidMoveReason::DiagnosticErrorMismatch,
             detail: format!(
-                "P' emitted {pp_count} error diagnostic(s), exceeding P's {}",
+                "P' emitted {pp_count} error diagnostic(s), differing from P's {}",
                 p_config.p_error_count
             ),
         });
@@ -1232,10 +1563,11 @@ fn file_range_bases_in_sm(sm: &SourceManager) -> BTreeMap<FileIdentity, Vec<Loc>
 }
 
 /// Verifies that every moved declaration's destination in `P'` is under the
-/// exact same active declaration-affecting pragma state (`#pragma pack`,
+/// exact same active declaration-affecting `STATE` pragma state (`#pragma pack`,
 /// `#pragma options align`, `#pragma ms_struct`, `#pragma GCC visibility`,
-/// `#pragma clang attribute`, `#pragma clang section`) as its original
-/// location in `P`.
+/// namespace visibility attributes, `#pragma clang attribute` expanded token
+/// digest, `#pragma clang section`, file-scope FP pragmas) and system-header
+/// status (`#pragma GCC system_header`) as its original location in `P`.
 fn check_moved_pragma_states(
     p_ast: &Ast,
     p_sm: &SourceManager,
@@ -1243,9 +1575,7 @@ fn check_moved_pragma_states(
     fe_prime: &FrontEnd<'_, '_>,
     moves: &[ResolvedMove],
 ) -> Result<(), ExactPathError> {
-    if moves.is_empty()
-        || (p_config.pragma_state_log.is_empty() && fe_prime.pragma_state_log.is_empty())
-    {
+    if moves.is_empty() {
         return Ok(());
     }
     let pp_bases = file_range_bases_in_sm(fe_prime.sm);
@@ -1258,6 +1588,7 @@ fn check_moved_pragma_states(
             continue;
         }
         let orig_state = pragma_state_at(p_sm, &p_config.pragma_state_log, orig_loc);
+        let orig_sys = p_sm.is_in_system_header(orig_loc);
         let Some(bases) = pp_bases.get(&m.target_file) else {
             continue;
         };
@@ -1269,14 +1600,493 @@ fn check_moved_pragma_states(
             if orig_state != target_state {
                 return Err(ExactPathError::InvalidMove {
                     decl: m.decl,
+                    reason: InvalidMoveReason::PragmaStateMismatch,
                     detail: format!(
                         "active pragma state differs between moved declaration's source and destination (source={orig_state:?}, target={target_state:?})"
+                    ),
+                });
+            }
+            let target_sys = fe_prime.sm.is_in_system_header(target_loc);
+            if orig_sys != target_sys {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::PragmaStateMismatch,
+                    detail: format!(
+                        "system-header state (#pragma GCC system_header) differs between moved declaration's source ({orig_sys}) and destination ({target_sys})"
                     ),
                 });
             }
         }
     }
     Ok(())
+}
+
+/// Collects every identifier declared by `root` or any nested declaration
+/// transitively contained in `root`'s lexical/semantic context chain in `ast`.
+fn declared_ident_names_in_subtree(ast: &Ast, root: DeclId) -> BTreeSet<String> {
+    let mut owned: BTreeSet<DeclId> = BTreeSet::new();
+    owned.insert(root);
+    let mut names = BTreeSet::new();
+    if let Some(sym) = ast.decls.get(root).name().as_ident() {
+        names.insert(ast.symbols().as_str(sym).to_owned());
+    }
+    // Single pass: check whether any decl's ancestor chain reaches `root`.
+    for d in ast.decls.ids() {
+        if d == root {
+            continue;
+        }
+        let mut cur = ast.decls.get(d).ctx();
+        while let Some(c) = cur {
+            if owned.contains(&c) {
+                owned.insert(d);
+                if let Some(sym) = ast.decls.get(d).name().as_ident() {
+                    names.insert(ast.symbols().as_str(sym).to_owned());
+                }
+                break;
+            }
+            if c == ast.tu {
+                break;
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+    }
+    names
+}
+
+/// Refuses any [`MovedDecl`] if an `ORDERED` pragma (`#pragma weak`,
+/// `#pragma redefine_extname`) either lies between source and target in TU
+/// translation order or names an identifier that the moved declaration
+/// declares.
+fn check_moved_ordered_pragmas(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    moves: &[ResolvedMove],
+) -> Result<(), ExactPathError> {
+    if moves.is_empty()
+        || (p_config.ordered_pragmas.is_empty() && fe_prime.ordered_pragmas.is_empty())
+    {
+        return Ok(());
+    }
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
+    for m in moves {
+        let declared = declared_ident_names_in_subtree(p_ast, m.decl);
+        for ev in p_config.ordered_pragmas.iter().chain(fe_prime.ordered_pragmas.iter()) {
+            if ev.targets.iter().any(|t| declared.contains(t)) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::OrderedPragmaConflict {
+                        pragma: ev.kind.as_str(),
+                        targets: ev.targets.clone(),
+                    },
+                    detail: format!(
+                        "moved declaration declares an identifier named by #pragma {} ({:?})",
+                        ev.kind.as_str(),
+                        ev.targets
+                    ),
+                });
+            }
+        }
+        if p_config.ordered_pragmas.len() != fe_prime.ordered_pragmas.len() {
+            let ev = p_config
+                .ordered_pragmas
+                .first()
+                .or_else(|| fe_prime.ordered_pragmas.first())
+                .expect("non-empty checked above");
+            return Err(ExactPathError::InvalidMove {
+                decl: m.decl,
+                reason: InvalidMoveReason::OrderedPragmaConflict {
+                    pragma: ev.kind.as_str(),
+                    targets: ev.targets.clone(),
+                },
+                detail: format!(
+                    "ordered pragma count differed between P ({}) and P' ({})",
+                    p_config.ordered_pragmas.len(),
+                    fe_prime.ordered_pragmas.len()
+                ),
+            });
+        }
+        let Some(ext) = p_ast.decl_extents.get(m.decl) else {
+            continue;
+        };
+        let orig_loc = p_sm.expansion_loc(ext.full.lo);
+        if !orig_loc.is_file() {
+            continue;
+        }
+        let Some(bases) = pp_bases.get(&m.target_file) else {
+            continue;
+        };
+        for &base in bases {
+            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+                continue;
+            };
+            for (p_ev, pp_ev) in
+                p_config.ordered_pragmas.iter().zip(fe_prime.ordered_pragmas.iter())
+            {
+                let was_before = is_before_in_tu(p_sm, p_ev.loc, orig_loc);
+                let now_before = is_before_in_tu(fe_prime.sm, pp_ev.loc, target_loc);
+                if was_before != now_before {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: m.decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict {
+                            pragma: p_ev.kind.as_str(),
+                            targets: p_ev.targets.clone(),
+                        },
+                        detail: format!(
+                            "moved declaration crossed #pragma {} ({:?}) in translation-unit order",
+                            p_ev.kind.as_str(),
+                            p_ev.targets
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn lex_options_from_config(p_config: &ExactPathConfig) -> LexOptions {
+    let mut opts = LexOptions::new(p_config.parse.std);
+    opts.c = p_config.parse.c;
+    opts.gnu = p_config.parse.gnu;
+    if let Some(t) = p_config.trigraphs {
+        opts.trigraphs = t;
+    }
+    if let Some(d) = p_config.dollars {
+        opts.dollar_in_identifiers = d;
+    }
+    opts.keep_comments = false;
+    opts.reflection = p_config.parse.reflection;
+    opts
+}
+
+/// Lexes `[start, end)` in `file` with Kiln's real lexer (ignoring comments
+/// and string/char literals) and returns `(ident, byte_offset)` pairs.
+fn lex_identifiers_in_slice(
+    sm: &SourceManager,
+    file: FileId,
+    base: Loc,
+    start: u32,
+    end: u32,
+    lex_opts: LexOptions,
+) -> Vec<(String, u32)> {
+    let interner = Interner::new();
+    let mut lx = Lexer::new_in_range(sm, &interner, file, start..end, base, lex_opts);
+    let mut out = Vec::new();
+    loop {
+        let tok = lx.next();
+        match tok.kind {
+            TokKind::Eof => break,
+            TokKind::Identifier(sym) => {
+                let off = sm.offset_of(tok.span.lo).map_or(start, |(_, o)| o);
+                out.push((interner.as_str(sym).to_owned(), off));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Active macro binding of an identifier immediately before `loc` in TU order.
+fn macro_binding_at(
+    sm: &SourceManager,
+    events: Option<&[CompactMacroEvent]>,
+    loc: Loc,
+) -> MacroBindingState {
+    let Some(events) = events else {
+        return MacroBindingState::Undefined;
+    };
+    let mut active = MacroBindingState::Undefined;
+    for ev in events {
+        if !ev.loc.is_valid() || is_before_in_tu(sm, ev.loc, loc) {
+            active = ev.to_binding_state();
+        }
+    }
+    active
+}
+
+fn collect_macro_uses_in_range(
+    uses: &MacroUsesMap,
+    names: &[String],
+    file: &FileIdentity,
+    start: u32,
+    end: u32,
+    out: &mut BTreeSet<String>,
+) {
+    let Some(slice) = uses.get(file) else {
+        return;
+    };
+    let lo = slice.partition_point(|&(off, _)| off < start);
+    for &(off, name_idx) in &slice[lo..] {
+        if off >= end {
+            break;
+        }
+        if let Some(name) = names.get(name_idx as usize) {
+            out.insert(name.clone());
+        }
+    }
+}
+
+/// Deny-by-default macro-environment and `__COUNTER__` verification for every
+/// [`MovedDecl`], plus closed counted [`MovedLineFileNote`] collection for
+/// `__LINE__`, `__FILE__`, and `__BASE_FILE__` (direct and transitive).
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive macro-env, __COUNTER__, and __LINE__/__FILE__/__BASE_FILE__ pass"
+)]
+fn check_moved_macro_env_and_notes(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    moves: &[ResolvedMove],
+) -> Result<Vec<MovedLineFileNote>, ExactPathError> {
+    if moves.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pp_macro_events = collect_macro_events(fe_prime);
+    let (pp_macro_uses, pp_macro_use_names) = collect_macro_uses(fe_prime);
+    let (pp_counter_uses, _) = collect_builtin_macro_uses(fe_prime);
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
+    let lex_opts = lex_options_from_config(p_config);
+
+    let mut notes_map: BTreeMap<(DeclId, LineFileMacroKind), u32> = BTreeMap::new();
+
+    for m in moves {
+        let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm) else {
+            continue;
+        };
+        let Some(orig_file) = file_identity_in_sm(p_sm, orig_fr.file) else {
+            continue;
+        };
+        let Some(ext) = p_ast.decl_extents.get(m.decl) else {
+            continue;
+        };
+        let orig_loc = p_sm.expansion_loc(ext.full.lo);
+        if !orig_loc.is_file() {
+            continue;
+        }
+        let orig_display = raw_loaded_abs_path(p_sm, &fe_prime.args.work_dir, orig_fr.file)
+            .unwrap_or_else(|| PathBuf::from(p_sm.file_name(orig_fr.file)));
+        let orig_base = p_sm.entry_bounds(orig_loc).map_or(Loc::INVALID, |(lo, _)| lo);
+
+        // 1. Refuse `__COUNTER__` expanded (directly or transitively) inside
+        //    the moved declaration's original span in P or target span in P'.
+        if let Some(u) = p_config
+            .counter_uses
+            .iter()
+            .find(|u| u.file == orig_file && orig_fr.start <= u.offset && u.offset < orig_fr.end)
+        {
+            return Err(ExactPathError::InvalidMove {
+                decl: m.decl,
+                reason: InvalidMoveReason::CounterConflict {
+                    use_file: u.display_path.clone(),
+                    use_offset: u.offset,
+                    kind: CounterConflictKind::InMovedSpan,
+                },
+                detail: format!(
+                    "moved declaration expands __COUNTER__ at '{}':{}",
+                    u.display_path.display(),
+                    u.offset
+                ),
+            });
+        }
+        if let Some(u) = pp_counter_uses.iter().find(|u| {
+            u.file == m.target_file && m.target_start <= u.offset && u.offset < m.target_end
+        }) {
+            return Err(ExactPathError::InvalidMove {
+                decl: m.decl,
+                reason: InvalidMoveReason::CounterConflict {
+                    use_file: u.display_path.clone(),
+                    use_offset: u.offset,
+                    kind: CounterConflictKind::InMovedSpan,
+                },
+                detail: format!(
+                    "moved declaration expands __COUNTER__ in P' at '{}':{}",
+                    u.display_path.display(),
+                    u.offset
+                ),
+            });
+        }
+
+        // 2. Collect every identifier written in the moved declaration (real
+        //    lexer, skipping comments & string/char literals) AND every macro
+        //    expanded directly or transitively inside its source span in P or
+        //    target span in P'.
+        let mut idents: BTreeSet<String> = BTreeSet::new();
+        for (id, off) in lex_identifiers_in_slice(
+            p_sm,
+            orig_fr.file,
+            orig_base,
+            orig_fr.start,
+            orig_fr.end,
+            lex_opts,
+        ) {
+            if id == "__COUNTER__" {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::CounterConflict {
+                        use_file: orig_display.clone(),
+                        use_offset: off,
+                        kind: CounterConflictKind::InMovedSpan,
+                    },
+                    detail: format!(
+                        "moved declaration names __COUNTER__ at '{}':{off}",
+                        orig_display.display()
+                    ),
+                });
+            }
+            idents.insert(id);
+        }
+        collect_macro_uses_in_range(
+            &p_config.macro_uses,
+            &p_config.macro_use_names,
+            &orig_file,
+            orig_fr.start,
+            orig_fr.end,
+            &mut idents,
+        );
+        collect_macro_uses_in_range(
+            &pp_macro_uses,
+            &pp_macro_use_names,
+            &m.target_file,
+            m.target_start,
+            m.target_end,
+            &mut idents,
+        );
+
+        let Some(bases) = pp_bases.get(&m.target_file) else {
+            continue;
+        };
+        for &base in bases {
+            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+                continue;
+            };
+            if let Some((target_fid, _)) = fe_prime.sm.offset_of(base) {
+                for (id, off) in lex_identifiers_in_slice(
+                    fe_prime.sm,
+                    target_fid,
+                    base,
+                    m.target_start,
+                    m.target_end,
+                    lex_opts,
+                ) {
+                    if id == "__COUNTER__" {
+                        let tdisp =
+                            raw_loaded_abs_path(fe_prime.sm, &fe_prime.args.work_dir, target_fid)
+                                .unwrap_or_else(|| {
+                                    PathBuf::from(fe_prime.sm.file_name(target_fid))
+                                });
+                        return Err(ExactPathError::InvalidMove {
+                            decl: m.decl,
+                            reason: InvalidMoveReason::CounterConflict {
+                                use_file: tdisp.clone(),
+                                use_offset: off,
+                                kind: CounterConflictKind::InMovedSpan,
+                            },
+                            detail: format!(
+                                "moved declaration target names __COUNTER__ at '{}':{off}",
+                                tdisp.display()
+                            ),
+                        });
+                    }
+                    idents.insert(id);
+                }
+            }
+
+            // 3. Refuse if any kept `__COUNTER__` expansion lies strictly
+            //    between source and destination in TU translation order.
+            if p_config.counter_uses.len() != pp_counter_uses.len() {
+                let u = p_config
+                    .counter_uses
+                    .first()
+                    .or_else(|| pp_counter_uses.first())
+                    .expect("differing lengths implies at least one is non-empty");
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::CounterConflict {
+                        use_file: u.display_path.clone(),
+                        use_offset: u.offset,
+                        kind: CounterConflictKind::CrossedKeptUse,
+                    },
+                    detail: format!(
+                        "__COUNTER__ expansion count differed between P ({}) and P' ({})",
+                        p_config.counter_uses.len(),
+                        pp_counter_uses.len()
+                    ),
+                });
+            }
+            for (pu, ppu) in p_config.counter_uses.iter().zip(pp_counter_uses.iter()) {
+                let was_before = is_before_in_tu(p_sm, pu.exp_loc, orig_loc);
+                let now_before = is_before_in_tu(fe_prime.sm, ppu.exp_loc, target_loc);
+                if was_before != now_before {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: m.decl,
+                        reason: InvalidMoveReason::CounterConflict {
+                            use_file: pu.display_path.clone(),
+                            use_offset: pu.offset,
+                            kind: CounterConflictKind::CrossedKeptUse,
+                        },
+                        detail: format!(
+                            "moved declaration crossed kept __COUNTER__ expansion at '{}':{}",
+                            pu.display_path.display(),
+                            pu.offset
+                        ),
+                    });
+                }
+            }
+
+            // 4. For every identifier (direct OR transitively expanded,
+            //    including function-like macros without `(`), verify identical
+            //    active macro binding at source in P vs destination in P'.
+            for id in &idents {
+                let old_events = p_config.macro_events.get(id).map(Vec::as_slice);
+                let new_events = pp_macro_events.get(id).map(Vec::as_slice);
+                if old_events.is_none() && new_events.is_none() {
+                    continue;
+                }
+                let src_binding = macro_binding_at(p_sm, old_events, orig_loc);
+                let dst_binding = macro_binding_at(fe_prime.sm, new_events, target_loc);
+                if !src_binding.same_binding(&dst_binding) {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: m.decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(Box::new(
+                            MacroBindingMismatch {
+                                ident: id.clone(),
+                                source: src_binding.clone(),
+                                target: dst_binding.clone(),
+                            },
+                        )),
+                        detail: format!(
+                            "macro binding for '{id}' differs between moved declaration's source ({src_binding:?}) and destination ({dst_binding:?})"
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 5. Count direct + transitive `__LINE__`, `__FILE__`, `__BASE_FILE__`
+        //    expansions inside this moved declaration's specific inclusion
+        //    instance in P (closed counted notes, NOT a refusal).
+        if let Some(uses) = p_config.line_file_uses.get(&orig_file) {
+            let orig_bounds = p_sm.entry_bounds(orig_loc);
+            let lo = uses.partition_point(|&(off, _, _)| off < orig_fr.start);
+            for &(off, exp_loc, kind) in &uses[lo..] {
+                if off >= orig_fr.end {
+                    break;
+                }
+                if p_sm.entry_bounds(exp_loc) == orig_bounds {
+                    *notes_map.entry((m.decl, kind)).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    Ok(notes_map
+        .into_iter()
+        .map(|((decl, kind), count)| MovedLineFileNote { decl, kind, count })
+        .collect())
 }
 
 fn compute_inserted_spans(sorted_reps: &[TextReplacement]) -> Vec<(u32, u32)> {
@@ -1391,6 +2201,7 @@ fn validate_move_target(
     let (_, target_ident) = resolve_path_identity(p_sm, work_dir, base_overlay, &abs);
     let meta = edited_meta.get(&target_ident).ok_or_else(|| ExactPathError::InvalidMove {
         decl: m.decl,
+        reason: InvalidMoveReason::MalformedMove,
         detail: format!(
             "target file '{}' was not edited or does not exist in P'",
             m.target_file.display()
@@ -1402,6 +2213,7 @@ fn validate_move_target(
     if e > edited.len() {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!(
                 "target range [{s}, {e}) exceeds target file length ({} bytes)",
                 edited.len()
@@ -1413,6 +2225,7 @@ fn validate_move_target(
     if !in_insertion {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!(
                 "target range [{s}, {e}) is not contained within any inserted replacement span in '{}'",
                 m.target_file.display()
@@ -1422,18 +2235,21 @@ fn validate_move_target(
     let Ok(edited_str) = std::str::from_utf8(edited) else {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!("target file '{}' is not valid UTF-8", m.target_file.display()),
         });
     };
     if !edited_str.is_char_boundary(s) || !edited_str.is_char_boundary(e) {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!("target range [{s}, {e}) is not on UTF-8 character boundaries"),
         });
     }
     if edited[s].is_ascii_whitespace() || edited[e - 1].is_ascii_whitespace() {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!("target range [{s}, {e}) starts or ends with whitespace"),
         });
     }
@@ -1442,6 +2258,7 @@ fn validate_move_target(
     {
         return Err(ExactPathError::InvalidMove {
             decl: m.decl,
+            reason: InvalidMoveReason::MalformedMove,
             detail: format!("target range [{s}, {e}) splits an identifier token"),
         });
     }
@@ -1466,12 +2283,14 @@ fn resolve_moves(
         if m.decl.index() == 0 || m.decl.index() > max_decl {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: format!("declaration id out of range (1..={max_decl})"),
             });
         }
         if m.target_start >= m.target_end {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: format!(
                     "empty or inverted target byte range [{}, {})",
                     m.target_start, m.target_end
@@ -1481,6 +2300,7 @@ fn resolve_moves(
         if !seen_moved.insert(m.decl) {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: "duplicate moved declaration entry".to_owned(),
             });
         }
@@ -1489,12 +2309,14 @@ fn resolve_moves(
         let orig_fr = p_ast.decl_extents.decl_file_range(m.decl, p_sm).map_err(|e| {
             ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: format!("original declaration has no contiguous source extent ({e:?})"),
             }
         })?;
         let orig_file =
             file_identity_in_sm(p_sm, orig_fr.file).ok_or_else(|| ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: "original declaration resides in a synthetic buffer".to_owned(),
             })?;
         let orig_covered = edit_map
@@ -1503,6 +2325,7 @@ fn resolve_moves(
         if !orig_covered {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: format!(
                     "original extent [{}, {}) was not removed by any edit in file_edits",
                     orig_fr.start, orig_fr.end
@@ -1542,12 +2365,14 @@ fn validate_moves_in_p_prime(
         let Some(&len) = loaded_lens.get(&m.target_file) else {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: "target file was not loaded in P'".to_owned(),
             });
         };
         if (m.target_end as usize) > len {
             return Err(ExactPathError::InvalidMove {
                 decl: m.decl,
+                reason: InvalidMoveReason::MalformedMove,
                 detail: format!(
                     "target range [{}, {}) exceeds loaded P' file length ({len} bytes)",
                     m.target_start, m.target_end
@@ -1719,6 +2544,12 @@ fn check_exact_path_config(
         timestamp_expansions: _,
         observed_directives: _,
         pragma_state_log: _,
+        ordered_pragmas: _,
+        macro_events: _,
+        macro_uses: _,
+        macro_use_names: _,
+        counter_uses: _,
+        line_file_uses: _,
         p_error_count: _,
         p_error_diags: _,
     } = expected;

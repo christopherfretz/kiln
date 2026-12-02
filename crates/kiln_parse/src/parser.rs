@@ -1,6 +1,7 @@
 //! The parser state, token access and error recovery (spec/parse.md §3).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::UnaryTransformKind;
@@ -127,6 +128,13 @@ pub struct Parser<'a, 'sm> {
     /// Active `#pragma` state transitions recorded when §19 declaration
     /// extents are enabled (WP-3994; transient, never snapshotted).
     pub(crate) pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (WP-3994; transient,
+    /// never snapshotted).
+    pub(crate) ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
+    /// Macro-expanded token digest per `#pragma clang attribute` entry keyed by
+    /// `entry.name_loc` (WP-3994; transient, never snapshotted).
+    pub(crate) attr_pragma_entry_digests: HashMap<Loc, u128>,
     /// The `act_on_*` calls the class parser made, in order (for the
     /// sequence tests of spec/sema-class.md §2.1).
     #[cfg(test)]
@@ -527,6 +535,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             fp_pragmas: Vec::new(),
             fp_intrin: false,
             pragma_state_log: Vec::new(),
+            ordered_pragmas: Vec::new(),
+            attr_pragma_entry_digests: HashMap::new(),
         };
         if p.src.get_mut().module_lines() {
             p.module_activate();
@@ -538,17 +548,108 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// Records the current declaration-affecting pragma state from [`Sema`]
     /// at `loc` when §19 declaration extents are enabled (zero overhead when off).
     pub(crate) fn record_pragma_state(&mut self, loc: Loc) {
+        self.record_pragma_state_closing(loc, &[]);
+    }
+
+    /// Like [`Self::record_pragma_state`], excluding `closing_namespaces`
+    /// currently being closed at `}` before `act_on_finish_namespace` pops
+    /// `Sema::ctx`.
+    ///
+    /// When a pragma executes during a late-parsed replay (e.g. a member
+    /// function body replayed at the enclosing class's closing `}`, WP-4062),
+    /// its effective position in the TU timeline is the outer stream's
+    /// interrupted token (`replay[0].cur`), not the pragma's raw token offset
+    /// inside the skipped body.
+    pub(crate) fn record_pragma_state_closing(&mut self, loc: Loc, closing_namespaces: &[DeclId]) {
         if !self.s.ast.decl_extents.is_on() {
             return;
         }
-        if let Some(ev) = self.s.snapshot_pragma_state(loc) {
+        let effective_loc = self
+            .replay
+            .first()
+            .map_or(loc, |r| if r.cur.span.lo.is_valid() { r.cur.span.lo } else { loc });
+        if let Some(ev) = self.s.snapshot_pragma_state(
+            effective_loc,
+            closing_namespaces,
+            &self.attr_pragma_entry_digests,
+        ) {
             self.pragma_state_log.push(ev);
         }
     }
 
-    /// Consumes and returns the recorded pragma-state transition log.
-    pub(crate) fn take_pragma_state_log(&mut self) -> Vec<kiln_sema::PragmaStateEvent> {
-        std::mem::take(&mut self.pragma_state_log)
+    /// Records an `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`)
+    /// at `loc` when §19 declaration extents are enabled.
+    pub(crate) fn record_ordered_pragma(
+        &mut self,
+        loc: Loc,
+        kind: kiln_sema::OrderedPragmaKind,
+        targets: &[Symbol],
+    ) {
+        if !self.s.ast.decl_extents.is_on() {
+            return;
+        }
+        let effective_loc = self
+            .replay
+            .first()
+            .map_or(loc, |r| if r.cur.span.lo.is_valid() { r.cur.span.lo } else { loc });
+        let exp = self.sm.expansion_loc(effective_loc);
+        let at = if exp.is_file() { exp } else { effective_loc };
+        if !at.is_file() {
+            return;
+        }
+        let names = targets.iter().map(|&s| self.s.ast.symbols().as_str(s).to_owned()).collect();
+        self.ordered_pragmas.push(kiln_sema::OrderedPragmaEvent { loc: at, kind, targets: names });
+    }
+
+    /// Computes a location-independent 128-bit digest of macro-expanded tokens
+    /// (used for `#pragma clang attribute` snapshots so `#define SEC ".a"` vs
+    /// `#define SEC ".b"` on identical raw lines produce distinct digests).
+    pub(crate) fn digest_expanded_tokens(&self, toks: &[Token]) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        feed(b"clang-attr-exp\0");
+        for t in toks {
+            let tag: u8 = match t.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[tag]);
+            match t.kind {
+                TokKind::Identifier(s) => {
+                    let sp = self.s.ast.symbols().as_str(s).as_bytes();
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp);
+                }
+                TokKind::Punct(p) => {
+                    let sp = p.as_str().as_bytes();
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp);
+                }
+                _ => {
+                    let sp = kiln_lex::spelling(self.sm, t, &self.lex_opts);
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp.as_bytes());
+                }
+            }
+        }
+        h
     }
 
     /// The builtin-macro literal table (spec/ast.md §22, WP-2821): enters
@@ -573,6 +674,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub fn finish(mut self) -> (Sema<'a, 'sm>, TokenSource<'a, 'sm>) {
         self.handle_events(usize::MAX);
         (self.s, self.src.into_inner())
+    }
+
+    /// Like [`Self::finish`], also returning the exact-path pragma-state and
+    /// ordered-pragma logs after draining EOF-trailing events.
+    pub(crate) fn finish_with_exact_logs(
+        mut self,
+    ) -> (
+        Sema<'a, 'sm>,
+        TokenSource<'a, 'sm>,
+        Vec<kiln_sema::PragmaStateEvent>,
+        Vec<kiln_sema::OrderedPragmaEvent>,
+    ) {
+        self.handle_events(usize::MAX);
+        self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
+        (self.s, self.src.into_inner(), self.pragma_state_log, self.ordered_pragmas)
     }
 
     /// The end of a snapshot prefix ([`crate::parse_prefix`]): handles the
@@ -601,6 +717,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
+    /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
     /// | `trace` | transient | test-only parse trace |
     ///
     /// No field is state: the late-parse lists end with their class, and
@@ -632,7 +749,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             late,
             late_fn,
             member_depr,
+            // Exact-path pragma logs (WP-3994): omitted from PCH snapshots;
+            // unreachable on the exact path today because `-include-pch` is
+            // refused at `run_exact_path` entry (`ExactPathError::PchRefused`).
             pragma_state_log: _,
+            ordered_pragmas: _,
+            attr_pragma_entry_digests: _,
             #[cfg(test)]
                 trace: _,
             in_stmt_expr,

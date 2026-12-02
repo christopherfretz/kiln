@@ -263,9 +263,11 @@ impl Preprocessor<'_, '_> {
             r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
         for d in &st.macros {
+            self.record_macro_event(d.name, Some(d), at);
             self.macros.map.insert(d.name, d.clone());
         }
         for u in &st.undefs {
+            self.record_macro_event(*u, None, at);
             self.macros.map.remove(u);
         }
         for (n, v) in &st.pushed {

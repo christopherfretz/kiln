@@ -3045,8 +3045,9 @@ namespace BenchDst {
                 hwm_kib as f64 / 1024.0,
             );
             let hist_str: Vec<String> = hist.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let lf_notes = out.line_file_notes.len();
             eprintln!(
-                "    move={}::{}->{} (refusals: InvalidMove=0, InputDrift=0, FloorViolation=0) | DeclMap::build={dm_ms:.2}ms (sweeps={}, entity_rounds={}) | dRSS={delta_kib}KiB (post-drop {:+})",
+                "    move={}::{}->{} (refusals: InvalidMove=0, MacroRefusal=0, InputDrift=0, FloorViolation=0; line_file_notes={lf_notes}) | DeclMap::build={dm_ms:.2}ms (sweeps={}, entity_rounds={}) | dRSS={delta_kib}KiB (post-drop {:+})",
                 c.src_ns, c.fn_name, c.dst_ns, stats.sweeps, stats.entity_rounds, post_drop_delta,
             );
             eprintln!("    unmapped: {}", hist_str.join(", "));

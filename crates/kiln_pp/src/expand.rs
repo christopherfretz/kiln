@@ -247,7 +247,9 @@ impl Preprocessor<'_, '_> {
                 used: Cell::new(false),
                 allow_redef: Cell::new(false),
             };
-            self.macros.map.insert(name, Rc::new(def));
+            let def = Rc::new(def);
+            self.record_macro_event(name, Some(&def), Loc::INVALID);
+            self.macros.map.insert(name, def);
         }
     }
 
@@ -276,6 +278,7 @@ impl Preprocessor<'_, '_> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
         let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        self.record_macro_use(s, t.tok.span.lo);
         self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
             return Some(t);
@@ -1435,9 +1438,18 @@ impl Preprocessor<'_, '_> {
         match b {
             Builtin::Pragma => return self.handle_pragma_op(t, pending),
             Builtin::Line => {
+                self.record_builtin_use(t.tok.span.lo, crate::ObservedBuiltinMacroKind::Line);
                 let _ = write!(text, "{}", self.line_of(t.tok.span.lo));
             }
             Builtin::File | Builtin::BaseFile | Builtin::FileName => {
+                self.record_builtin_use(
+                    t.tok.span.lo,
+                    if b == Builtin::BaseFile {
+                        crate::ObservedBuiltinMacroKind::BaseFile
+                    } else {
+                        crate::ObservedBuiltinMacroKind::File
+                    },
+                );
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let name: Option<String> = if b == Builtin::BaseFile {
                     self.main_file.map(|f| self.sm.remap_macro_path(self.sm.file_name(f)))
@@ -1481,6 +1493,7 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.include_depth);
             }
             Builtin::Counter => {
+                self.record_builtin_use(t.tok.span.lo, crate::ObservedBuiltinMacroKind::Counter);
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
                 self.shadow_counter();

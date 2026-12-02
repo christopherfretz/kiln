@@ -571,6 +571,7 @@ impl<'a> Preprocessor<'a, '_> {
             self.queue(Marker::Define { def: Rc::clone(&def) });
         }
         self.note_macro_change(name, Some(&def), def.name_span.lo);
+        self.record_macro_event(name, Some(&def), def.name_span.lo);
         if self.rec_full() {
             self.rec_define(&def);
         }
@@ -711,6 +712,7 @@ impl<'a> Preprocessor<'a, '_> {
             }
             self.macros.map.remove(&name);
             self.note_macro_change(name, None, ntok.tok.span.lo);
+            self.record_macro_event(name, None, ntok.tok.span.lo);
             self.shadow_define(name, Some(old));
         } else {
             self.shadow_define(name, None);

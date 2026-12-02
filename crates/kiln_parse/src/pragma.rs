@@ -19,13 +19,96 @@ use kiln_source::{Loc, SourceManager, Span};
 use crate::parser::Parser;
 use crate::tokens::{Event, LoopHintInfo};
 
-/// Pragmas clang knows and kiln accepts without effect on the
-/// translation unit (codegen hints and `#pragma comment`).
-const IGNORED: &[&str] = &["comment", "unused", "omp"];
+/// Exact-path classification of every parser-level pragma (spec/ast.md §4.3.3).
+///
+/// Every pragma variant in [`Event`] and [`ParsedIgnoredPragma`] is classified
+/// exhaustively with no wildcard arm so adding a new pragma fails to compile
+/// until its exact-path semantics are handled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PragmaExactClass {
+    /// Diagnostics-only, ignored by Kiln, or statement-local; does not affect
+    /// moved declaration semantics across TU positions.
+    Inert,
+    /// Mutates declaration-affecting TU state captured in
+    /// [`kiln_sema::PragmaStateSnapshot`] and compared at source vs destination
+    /// of every moved declaration.
+    State,
+    /// Pending or name-keyed pragma whose relative order against declarations
+    /// or target identifier names matters; recorded in
+    /// [`kiln_sema::OrderedPragmaEvent`].
+    Ordered,
+}
 
-/// `#pragma clang ...` pragmas accepted without effect.
-const CLANG_IGNORED: &[&str] =
-    &["diagnostic", "optimize", "max_tokens_here", "max_tokens_total", "__debug"];
+/// Every recognized parser-level pragma that Kiln accepts with no semantic
+/// [`Event`]. Adding a new variant forces an explicit exact-path
+/// classification in [`ParsedIgnoredPragma::exact_class`] (zero wildcard arm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParsedIgnoredPragma {
+    Comment,
+    Unused,
+    Omp,
+    GccDiagnostic,
+    ClangDiagnostic,
+    ClangOptimize,
+    ClangMaxTokensHere,
+    ClangMaxTokensTotal,
+    ClangDebug,
+}
+
+impl ParsedIgnoredPragma {
+    /// Exhaustive exact-path classification (zero `_ =>` wildcard).
+    const fn exact_class(self) -> PragmaExactClass {
+        match self {
+            Self::Comment
+            | Self::Unused
+            | Self::Omp
+            | Self::GccDiagnostic
+            | Self::ClangDiagnostic
+            | Self::ClangOptimize
+            | Self::ClangMaxTokensHere
+            | Self::ClangMaxTokensTotal
+            | Self::ClangDebug => PragmaExactClass::Inert,
+        }
+    }
+
+    fn from_top_level(name: &str) -> Option<Self> {
+        match name {
+            "comment" => Some(Self::Comment),
+            "unused" => Some(Self::Unused),
+            "omp" => Some(Self::Omp),
+            _ => None,
+        }
+    }
+
+    fn from_scoped(ns: &str, sub: &str) -> Option<Self> {
+        match (ns, sub) {
+            ("GCC", "diagnostic") => Some(Self::GccDiagnostic),
+            ("clang", "diagnostic") => Some(Self::ClangDiagnostic),
+            ("clang", "optimize") => Some(Self::ClangOptimize),
+            ("clang", "max_tokens_here") => Some(Self::ClangMaxTokensHere),
+            ("clang", "max_tokens_total") => Some(Self::ClangMaxTokensTotal),
+            ("clang", "__debug") => Some(Self::ClangDebug),
+            _ => None,
+        }
+    }
+}
+
+/// Exhaustive exact-path classification of every [`Event`] variant (zero `_ =>`
+/// wildcard). Returns `None` for non-pragma module/import stream events.
+pub(crate) fn classify_event_for_exact_path(e: &Event) -> Option<PragmaExactClass> {
+    match e {
+        Event::PragmaPack { .. }
+        | Event::PragmaOptionsAlign { .. }
+        | Event::PragmaMsStruct { .. }
+        | Event::Visibility { .. }
+        | Event::PragmaAttribute(_)
+        | Event::PragmaClangSection(_)
+        | Event::FpPragma { .. } => Some(PragmaExactClass::State),
+        Event::PragmaWeak { .. } | Event::RedefineExtname { .. } => Some(PragmaExactClass::Ordered),
+        Event::LoopHints { .. } => Some(PragmaExactClass::Inert),
+        Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
+    }
+}
 
 /// The `#pragma STDC` pragmas ([cpp.pragma]/2; C23 7.12.2, 7.6.1,
 /// 7.3.4, 7.6.2).
@@ -99,10 +182,13 @@ pub(crate) fn classify(
                 ("clang", "loop") => clang_loop(cx, start, loc, &rest[1..], end),
                 ("clang", "fp") => crate::fp_pragma::clang_fp(cx, loc, &rest[1..], end),
                 ("clang", "attribute") => crate::attr_pragma::classify(cx, loc, &rest[1..], end),
-                // Validated and applied by the preprocessor, which records
-                // the warning state per location in the diagnostic engine.
-                ("GCC", "diagnostic") => None,
-                ("clang", s) if CLANG_IGNORED.contains(&s) => None,
+                // Validated and applied by the preprocessor (`diagnostic`), or
+                // accepted without semantic effect by Kiln.
+                (ns, s) if ParsedIgnoredPragma::from_scoped(ns, s).is_some() => {
+                    let kind = ParsedIgnoredPragma::from_scoped(ns, s).expect("matched above");
+                    let _class = kind.exact_class();
+                    None
+                }
                 ("clang", "section") => clang_section(cx, &rest[1..], end),
                 _ => {
                     cx.report(DiagId::pp_unknown_pragma, loc);
@@ -128,7 +214,11 @@ pub(crate) fn classify(
         "nounroll" => unroll_hint(cx, "nounroll", start, loc, rest, end),
         "unroll_and_jam" => unroll_hint(cx, "unroll_and_jam", start, loc, rest, end),
         "nounroll_and_jam" => unroll_hint(cx, "nounroll_and_jam", start, loc, rest, end),
-        s if IGNORED.contains(&s) => None,
+        s if ParsedIgnoredPragma::from_top_level(s).is_some() => {
+            let kind = ParsedIgnoredPragma::from_top_level(s).expect("matched above");
+            let _class = kind.exact_class();
+            None
+        }
         "options" => options_align(cx, loc, rest, end, true),
         "align" => options_align(cx, loc, rest, end, false),
         _ => {
@@ -589,6 +679,7 @@ impl Parser<'_, '_> {
             self.module_event(e);
             return;
         }
+        let _exact_class = classify_event_for_exact_path(&e);
         match e {
             Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => {}
             Event::PragmaPack { loc, action, label, align } => {
@@ -604,13 +695,14 @@ impl Parser<'_, '_> {
                 self.record_pragma_state(loc);
             }
             Event::LoopHints { before, hints } => {
-                // Applied when the statement at `before` is parsed.
+                // Applied when the statement at `before` is parsed (`INERT`).
                 if let Some((_, v)) = self.loop_hints.iter_mut().find(|(l, _)| *l == before) {
                     v.extend(hints);
                 } else {
                     self.loop_hints.push((before, hints));
                 }
             }
+            // `STATE`: recorded in `take_fp_pragmas` when applied at `FpAt::File`.
             Event::FpPragma { before, pragma } => self.queue_fp_pragma(before, pragma),
             Event::PragmaClangSection(entries) => {
                 for (kind, loc, name) in entries {
@@ -633,11 +725,22 @@ impl Parser<'_, '_> {
                 self.s.act_on_pragma_visibility(None, loc);
                 self.record_pragma_state(loc);
             }
-            Event::PragmaWeak { name, loc, target: None } => self.s.act_on_pragma_weak(name, loc),
+            Event::PragmaWeak { name, loc, target: None } => {
+                self.s.act_on_pragma_weak(name, loc);
+                self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Weak, &[name]);
+            }
             Event::PragmaWeak { name, loc, target: Some(t) } => {
                 self.s.act_on_pragma_weak_alias((name, loc), t);
+                self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Weak, &[name, t.0]);
             }
-            Event::RedefineExtname { old, new } => self.s.act_on_pragma_redefine_extname(old, new),
+            Event::RedefineExtname { old, new } => {
+                self.s.act_on_pragma_redefine_extname(old, new);
+                self.record_ordered_pragma(
+                    old.1,
+                    kiln_sema::OrderedPragmaKind::RedefineExtname,
+                    &[old.0, new.0],
+                );
+            }
             Event::PragmaAttribute(p) => {
                 let loc = p.loc;
                 self.act_on_attr_pragma(p);

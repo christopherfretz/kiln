@@ -11,6 +11,12 @@
 //! error ("not supported on this target", `hasAlignMac68kSupport` is
 //! Darwin-only), and `power` is `native` (only AIX differs).
 
+use std::collections::HashMap;
+
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::fp::FpOverride;
+use kiln_ast::ids::{AttrId, DeclId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -147,7 +153,9 @@ impl PackStack {
 
 /// Portable snapshot of the active declaration-affecting pragma state at a
 /// point in a translation unit (comparable across `P` and `P'`; WP-3994).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Portable snapshot of every declaration-affecting `STATE` pragma in effect
+/// at a translation-unit location (spec/ast.md §4.3.3, WP-3994).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PragmaStateSnapshot {
     /// Active `#pragma pack` / `#pragma options align` top value:
     /// `(align_mode_tag, pack_attr, max_align_bytes)`.
@@ -156,15 +164,38 @@ pub struct PragmaStateSnapshot {
     pub ms_struct: bool,
     /// Active `#pragma GCC visibility` top (`Some(0=default, 1=hidden, 2=protected)`
     /// or `None` when none / suspended by a namespace visibility attribute).
-    pub visibility: Option<u32>,
+    pub pragma_visibility: Option<u32>,
+    /// Enclosing namespace visibility attributes from outermost to innermost:
+    /// `(visibility, type_visibility)` for each enclosing namespace definition
+    /// carrying a visibility attribute. Distinguishes "no pragma, plain
+    /// namespace" from "inside `namespace __attribute__((visibility(...))) N`".
+    pub namespace_visibility: Vec<(Option<u32>, Option<u32>)>,
     /// Active `#pragma clang attribute` pushed entries in stack order:
-    /// `(namespace, attr_name, match_rules, group_line_digest)`.
+    /// `(namespace, attr_name, match_rules, expanded_tokens_digest)`.
     pub clang_attrs: Vec<(Option<String>, String, Vec<u16>, u128)>,
     /// Active `#pragma clang section` names `(bss, data, rodata, relro, text)`.
     pub clang_sections: [Option<Vec<u8>>; 5],
+    /// Active file-scope floating-point pragma override (`#pragma STDC FENV_ROUND`,
+    /// `#pragma STDC FP_CONTRACT`, `#pragma STDC FENV_ACCESS`,
+    /// `#pragma STDC CX_LIMITED_RANGE`, `#pragma clang fp`, `#pragma float_control`).
+    pub fp: FpOverride,
 }
 
-/// One pragma-state transition observed by [`Sema`] during parsing, ordered in
+impl Default for PragmaStateSnapshot {
+    fn default() -> Self {
+        Self {
+            pack: (0, false, 0),
+            ms_struct: false,
+            pragma_visibility: None,
+            namespace_visibility: Vec::new(),
+            clang_attrs: Vec::new(),
+            clang_sections: [None, None, None, None, None],
+            fp: FpOverride::NONE,
+        }
+    }
+}
+
+/// One pragma-state transition observed during parsing, ordered in
 /// translation-unit source order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PragmaStateEvent {
@@ -174,22 +205,66 @@ pub struct PragmaStateEvent {
     pub state: PragmaStateSnapshot,
 }
 
-fn fnv1a_128(bytes: &[u8]) -> u128 {
-    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
-    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
-    let mut h = OFFSET;
-    for &b in bytes {
-        h ^= u128::from(b);
-        h = h.wrapping_mul(PRIME);
+/// Kind of an `ORDERED` pragma whose relative position against declarations or
+/// named identifiers affects declaration semantics (spec/ast.md §4.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderedPragmaKind {
+    /// `#pragma weak name` or `#pragma weak alias = target`.
+    Weak,
+    /// `#pragma redefine_extname old new`.
+    RedefineExtname,
+}
+
+impl OrderedPragmaKind {
+    /// Stable pragma kind spelling for diagnostics and structured errors.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Weak => "weak",
+            Self::RedefineExtname => "redefine_extname",
+        }
     }
-    h
+}
+
+/// One `ORDERED` pragma observed during parsing, ordered in translation-unit
+/// source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderedPragmaEvent {
+    /// Expansion location of the pragma in the translation unit.
+    pub loc: Loc,
+    /// Which ordered pragma this is.
+    pub kind: OrderedPragmaKind,
+    /// Target identifier(s) named by the pragma.
+    pub targets: Vec<String>,
 }
 
 impl Sema<'_, '_> {
+    /// Returns `true` if namespace definition `ns` carries a checked
+    /// `visibility` or `type_visibility` attribute.
+    #[must_use]
+    pub fn namespace_has_visibility_attr(&self, ns: DeclId) -> bool {
+        self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(ns)).any(|a| {
+            let n = self.ast.attrs.get(a);
+            (n.kind == AttrKind::VISIBILITY || n.kind == AttrKind::TYPE_VISIBILITY)
+                && n.a != crate::visibility::UNCHECKED
+        })
+    }
+
     /// Captures a portable snapshot of the current declaration-affecting
-    /// pragma state at `loc` (pure read-only query; zero fields on `Sema` so
-    /// PCH/BMI snapshot schemas stay unchanged).
-    pub fn snapshot_pragma_state(&self, loc: Loc) -> Option<PragmaStateEvent> {
+    /// `STATE` pragma state at `loc` (pure read-only query; zero fields on
+    /// `Sema` so PCH/BMI snapshot schemas stay unchanged).
+    ///
+    /// `closing_namespaces` lists namespace definitions currently being closed
+    /// at `}` (so their visibility attributes are excluded even before
+    /// `act_on_finish_namespace` pops `self.ctx`). `attr_digests` supplies the
+    /// macro-expanded token digest recorded by the parser for each
+    /// `#pragma clang attribute` entry keyed by `entry.name_loc`.
+    pub fn snapshot_pragma_state(
+        &self,
+        loc: Loc,
+        closing_namespaces: &[DeclId],
+        attr_digests: &HashMap<Loc, u128>,
+    ) -> Option<PragmaStateEvent> {
         let sm = self.diags.sm();
         let exp = sm.expansion_loc(loc);
         let at = if exp.is_file() { exp } else { loc };
@@ -202,23 +277,49 @@ impl Sema<'_, '_> {
         let mut clang_attrs = Vec::new();
         for g in &self.pragma_attrs {
             let ns = g.namespace.map(|s| self.ast.symbols().as_str(s).to_owned());
-            let g_exp = sm.expansion_loc(g.loc);
-            let line_digest = sm.offset_of(g_exp).map_or(0, |(fid, off)| {
-                let tail = sm.text(fid).as_bytes().get(off as usize..).unwrap_or(&[]);
-                let end = tail.iter().position(|&b| b == b'\n' || b == b'\r').unwrap_or(tail.len());
-                fnv1a_128(&tail[..end])
-            });
             for e in &g.entries {
                 let rules: Vec<u16> = e.rules.iter().map(|&r| r as u16).collect();
-                clang_attrs.push((ns.clone(), e.name.clone(), rules, line_digest));
+                let digest = attr_digests.get(&e.name_loc).copied().unwrap_or(0);
+                clang_attrs.push((ns.clone(), e.name.clone(), rules, digest));
             }
         }
+        let mut namespace_visibility = Vec::new();
+        let mut cur = Some(self.ctx);
+        while let Some(d) = cur {
+            if d == self.ast.tu {
+                break;
+            }
+            if !closing_namespaces.contains(&d)
+                && self.ast.decls.get(d).kind() == DeclKind::Namespace
+            {
+                let mut vis = None;
+                let mut type_vis = None;
+                for a in self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(d)) {
+                    let n = self.ast.attrs.get(a);
+                    if n.a == crate::visibility::UNCHECKED {
+                        continue;
+                    }
+                    if n.kind == AttrKind::VISIBILITY {
+                        vis = Some(n.a);
+                    } else if n.kind == AttrKind::TYPE_VISIBILITY {
+                        type_vis = Some(n.a);
+                    }
+                }
+                if vis.is_some() || type_vis.is_some() {
+                    namespace_visibility.push((vis, type_vis));
+                }
+            }
+            cur = self.ast.decls.get(d).ctx();
+        }
+        namespace_visibility.reverse();
         let state = PragmaStateSnapshot {
             pack: (self.pack.current.mode as u8, self.pack.current.pack_attr, self.pack.current.n),
             ms_struct: self.ms_struct_pragma,
-            visibility: self.vis_stack.last().and_then(|top| top.map(|(v, _)| v)),
+            pragma_visibility: self.vis_stack.last().and_then(|top| top.map(|(v, _)| v)),
+            namespace_visibility,
             clang_attrs,
             clang_sections,
+            fp: self.fp_pragma_state(),
         };
         Some(PragmaStateEvent { loc: at, state })
     }

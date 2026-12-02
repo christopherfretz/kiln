@@ -141,6 +141,79 @@ pub struct ObservedDirective {
     pub digest: u128,
 }
 
+/// Canonical digest of a macro definition, independent of source locations
+/// (WP-3994 exact-path macro-environment check).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct MacroDefDigest {
+    /// Whether the macro is function-like (`#define F(...)`).
+    pub is_function_like: bool,
+    /// 128-bit FNV-1a digest of the macro's canonical signature and body
+    /// (function-like, variadic, named-variadic, parameter names, replacement
+    /// token kinds + spellings + leading-space flags, or builtin kind).
+    pub digest: u128,
+}
+
+/// One macro definition/undefinition event recorded in execution order when
+/// [`PpOptions::record_directives`] is enabled (covers built-in macros,
+/// `<built-in>` / `<command line>` `-D`/`-U`, `#define`, `#undef`,
+/// `#pragma pop_macro`, and header-unit macro imports).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedMacroEvent {
+    /// File-level expansion location where the change took effect
+    /// (`Loc::INVALID` for initial built-in registration before any source).
+    pub loc: Loc,
+    /// Interned macro identifier name.
+    pub name: Symbol,
+    /// Active definition digest after this event (`None` when undefined).
+    pub def: Option<MacroDefDigest>,
+    /// Physical/source `(FileId, byte_offset)` where the macro name was
+    /// defined, if user-defined in a source buffer.
+    pub def_loc: Option<(FileId, u32)>,
+}
+
+/// One macro mention/expansion recorded when [`PpOptions::record_directives`]
+/// is enabled, mapped to its outermost file-level expansion site so transitive
+/// expansions inside macro bodies are attributed to their call site.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedMacroUse {
+    /// Outermost file-level expansion location (`sm.expansion_loc`).
+    pub exp_loc: Loc,
+    /// File containing `exp_loc`.
+    pub file: FileId,
+    /// Byte offset of `exp_loc` in `file`.
+    pub offset: u32,
+    /// Interned macro identifier name.
+    pub name: Symbol,
+}
+
+/// Which position- or counter-dependent builtin macro expanded.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum ObservedBuiltinMacroKind {
+    /// `__COUNTER__`.
+    Counter,
+    /// `__LINE__`.
+    Line,
+    /// `__FILE__` or `__FILE_NAME__`.
+    File,
+    /// `__BASE_FILE__`.
+    BaseFile,
+}
+
+/// One expansion of `__COUNTER__`, `__LINE__`, `__FILE__`, or `__BASE_FILE__`
+/// recorded in execution order when [`PpOptions::record_directives`] is
+/// enabled, mapped to its outermost file-level expansion site.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedBuiltinMacroUse {
+    /// Outermost file-level expansion location (`sm.expansion_loc`).
+    pub exp_loc: Loc,
+    /// File containing `exp_loc`.
+    pub file: FileId,
+    /// Byte offset of `exp_loc` in `file`.
+    pub offset: u32,
+    /// Which builtin macro expanded.
+    pub kind: ObservedBuiltinMacroKind,
+}
+
 fn fnv1a_128(bytes: &[u8]) -> u128 {
     const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
     const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
@@ -545,6 +618,16 @@ pub struct Preprocessor<'a, 'd> {
     /// Optional expanded-token digest override for pragmas whose operands are
     /// macro-expanded (`#pragma clang attribute`, `#pragma omp`, loop hints).
     pub(crate) pending_dir_digest_override: Option<u128>,
+    /// Macro definition/undefinition events recorded in execution order when
+    /// [`PpOptions::record_directives`] is enabled (WP-3994).
+    pub(crate) observed_macro_events: Vec<ObservedMacroEvent>,
+    /// Macro mention/expansion uses (direct + transitive) recorded when
+    /// [`PpOptions::record_directives`] is enabled (WP-3994).
+    pub(crate) observed_macro_uses: Vec<ObservedMacroUse>,
+    /// `__COUNTER__`, `__LINE__`, `__FILE__`, and `__BASE_FILE__` expansions
+    /// recorded in execution order when [`PpOptions::record_directives`] is
+    /// enabled (WP-3994).
+    pub(crate) observed_builtin_uses: Vec<ObservedBuiltinMacroUse>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
     /// A directive line is being read (the lexer yields `Eod`).
@@ -699,6 +782,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             observed_directives: Vec::new(),
             pending_dir_obs: None,
             pending_dir_digest_override: None,
+            observed_macro_events: Vec::new(),
+            observed_macro_uses: Vec::new(),
+            observed_builtin_uses: Vec::new(),
             paste_buf: String::new(),
             in_directive: false,
             dir_eod: None,
@@ -900,6 +986,139 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// recorded when [`PpOptions::record_directives`] is enabled.
     pub fn observed_directives(&self) -> &[ObservedDirective] {
         &self.observed_directives
+    }
+
+    /// Macro definition/undefinition events in execution order, recorded when
+    /// [`PpOptions::record_directives`] is enabled.
+    pub fn observed_macro_events(&self) -> &[ObservedMacroEvent] {
+        &self.observed_macro_events
+    }
+
+    /// Direct and transitive macro mentions/expansions, recorded when
+    /// [`PpOptions::record_directives`] is enabled.
+    pub fn observed_macro_uses(&self) -> &[ObservedMacroUse] {
+        &self.observed_macro_uses
+    }
+
+    /// `__COUNTER__`, `__LINE__`, `__FILE__`, and `__BASE_FILE__` expansions
+    /// in execution order, recorded when [`PpOptions::record_directives`] is
+    /// enabled.
+    pub fn observed_builtin_uses(&self) -> &[ObservedBuiltinMacroUse] {
+        &self.observed_builtin_uses
+    }
+
+    /// Spelling of an interned preprocessor symbol.
+    pub fn symbol_str(&self, s: Symbol) -> &str {
+        self.interner.as_str(s)
+    }
+
+    pub(crate) fn digest_macro_def(&self, def: &MacroDef) -> MacroDefDigest {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        if let Some(b) = def.builtin {
+            feed(b"builtin\0");
+            feed(&[b as u8]);
+            return MacroDefDigest { is_function_like: false, digest: h };
+        }
+        feed(b"user\0");
+        feed(&[u8::from(def.function_like), u8::from(def.variadic), u8::from(def.named_variadic)]);
+        feed(&(def.params.len() as u64).to_le_bytes());
+        for &p in &def.params {
+            let ps = self.interner.as_str(p).as_bytes();
+            feed(&(ps.len() as u64).to_le_bytes());
+            feed(ps);
+        }
+        feed(&(def.body.len() as u64).to_le_bytes());
+        for t in &def.body {
+            let ls = u8::from(t.tok.flags.contains(TokFlags::LEADING_SPACE));
+            let tag: u8 = match t.tok.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[ls, tag]);
+            let sp = self.spelling(&t.tok);
+            feed(&(sp.len() as u64).to_le_bytes());
+            feed(sp.as_bytes());
+        }
+        MacroDefDigest { is_function_like: def.function_like, digest: h }
+    }
+
+    pub(crate) fn record_macro_event(&mut self, name: Symbol, def: Option<&MacroDef>, at: Loc) {
+        if !self.opts.record_directives
+            || self.modules.as_ref().is_some_and(|m| !m.building.is_empty())
+        {
+            return;
+        }
+        let loc = if at.is_valid() {
+            let exp = self.sm.expansion_loc(at);
+            if exp.is_file() { exp } else { at }
+        } else {
+            Loc::INVALID
+        };
+        let (digest, def_loc) = match def {
+            Some(d) => {
+                let dl = if d.name_span.is_valid() {
+                    let de = self.sm.expansion_loc(d.name_span.lo);
+                    let dl_loc = if de.is_file() { de } else { d.name_span.lo };
+                    self.sm.offset_of(dl_loc)
+                } else {
+                    None
+                };
+                (Some(self.digest_macro_def(d)), dl)
+            }
+            None => (None, None),
+        };
+        self.observed_macro_events.push(ObservedMacroEvent { loc, name, def: digest, def_loc });
+    }
+
+    pub(crate) fn record_macro_use(&mut self, name: Symbol, at: Loc) {
+        if !self.opts.record_directives || !at.is_valid() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(at);
+        let site = if exp.is_file() { exp } else { at };
+        let Some((file, offset)) = self.sm.offset_of(site) else {
+            return;
+        };
+        if !self.sm.is_virtual(file) {
+            self.observed_macro_uses.push(ObservedMacroUse { exp_loc: site, file, offset, name });
+        }
+    }
+
+    pub(crate) fn record_builtin_use(&mut self, at: Loc, kind: ObservedBuiltinMacroKind) {
+        if !self.opts.record_directives || !at.is_valid() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(at);
+        let site = if exp.is_file() { exp } else { at };
+        let Some((file, offset)) = self.sm.offset_of(site) else {
+            return;
+        };
+        if !self.sm.is_virtual(file) {
+            self.observed_builtin_uses.push(ObservedBuiltinMacroUse {
+                exp_loc: site,
+                file,
+                offset,
+                kind,
+            });
+        }
     }
 
     pub(crate) fn digest_tokens(&self, toks: &[Token]) -> u128 {

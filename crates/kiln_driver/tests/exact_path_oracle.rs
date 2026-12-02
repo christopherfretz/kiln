@@ -31,8 +31,9 @@ use kiln_ast::types::{
     write_type,
 };
 use kiln_driver::exact_path::{
-    DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit, FloorViolation, MovedDecl,
-    TextReplacement, UnmappedReason, run_exact_path,
+    CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit,
+    FloorViolation, InvalidMoveReason, LineFileMacroKind, MacroBindingState, MovedDecl,
+    MovedLineFileNote, TextReplacement, UnmappedReason, run_exact_path,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_source::SourceManager;
@@ -5925,4 +5926,1108 @@ fn stage2_r3_low1_expanded_pragma_operand_line_shift() {
     })
     .unwrap();
     assert_eq!(r.errors, 0);
+}
+
+/// Helper: moves `decl` (its §19 extent) into the end of `dst_ns` reopening
+/// `dst_idx` in `file` and returns the `run_exact_path` result.
+fn move_into_ns_edit(
+    ast: &Ast,
+    sm: &SourceManager,
+    file: &Path,
+    decl: DeclId,
+    dst_ns: &str,
+    dst_idx: usize,
+) -> ExactPathEdit {
+    let fr = ast.decl_extents.decl_file_range(decl, sm).expect("extent");
+    let text = fr.text(sm).unwrap().to_owned();
+    let ns_decl = named(ast, DeclKind::Namespace, dst_ns)[dst_idx];
+    let ns_ext = ast.decl_extents.get(ns_decl).unwrap();
+    let paste_at =
+        kiln_ast::decl_extents::DeclExtents::span_file_range(ns_ext.body, sm).unwrap().end - 1;
+    let ins = format!("\n{text}\n");
+    let removed_len = fr.end - fr.start;
+    let base = if fr.end <= paste_at { paste_at - removed_len } else { paste_at };
+    let ts = base + 1;
+    ExactPathEdit {
+        file_edits: vec![FileEdit {
+            path: file.to_path_buf(),
+            replacements: vec![
+                TextReplacement::delete(fr.start, fr.end),
+                TextReplacement::insert(paste_at, ins),
+            ],
+        }],
+        moves: vec![MovedDecl {
+            decl,
+            target_file: file.to_path_buf(),
+            target_start: ts,
+            target_end: ts + u32_of(text.len()),
+        }],
+        paste_floor: None,
+    }
+}
+
+/// Stage-2 r4 H1: file-scope floating-point pragmas (`STDC FENV_ROUND`,
+/// `clang fp contract`, `STDC FP_CONTRACT`, `float_control`, `STDC FENV_ACCESS`)
+/// are `STATE` pragmas: moving a declaration across any of them MUST refuse
+/// with `InvalidMoveReason::PragmaStateMismatch`, while moving within the SAME
+/// FP state maps cleanly.
+#[test]
+fn stage2_r4_h1_fp_pragmas_and_positive_control() {
+    let cases = [
+        (
+            "stdc-fenv-round",
+            "namespace N { }\n#pragma STDC FENV_ROUND FE_UPWARD\nnamespace N { constexpr double x = 1.0 / 3.0; }\n",
+            DeclKind::Var,
+            "x",
+        ),
+        (
+            "clang-fp-contract",
+            "namespace N { }\n#pragma clang fp contract(fast)\nnamespace N { double f(double a, double b, double c) { return a * b + c; } }\n",
+            DeclKind::Function,
+            "f",
+        ),
+        (
+            "stdc-fp-contract",
+            "namespace N { }\n#pragma STDC FP_CONTRACT OFF\nnamespace N { double f(double a, double b, double c) { return a * b + c; } }\n",
+            DeclKind::Function,
+            "f",
+        ),
+        (
+            "float-control",
+            "namespace N { }\n#pragma float_control(precise, off)\nnamespace N { double f(double a, double b, double c) { return (a + b) + c; } }\n",
+            DeclKind::Function,
+            "f",
+        ),
+        (
+            "stdc-fenv-access",
+            "namespace N { }\n#pragma STDC FENV_ACCESS ON\nnamespace N { double g = 1.0 / 3.0; }\n",
+            DeclKind::Var,
+            "g",
+        ),
+    ];
+    for (label, code, kind, name) in cases {
+        let dir = Scratch::new(&format!("s2-r4-h1-{label}"));
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let target = named(p_ast, kind, name)[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, target, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("move across FP pragma MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        ..
+                    } if decl == target
+                ),
+                "[{label}] expected PragmaStateMismatch for {target:?}, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "[{label}] P should parse cleanly");
+    }
+
+    // Positive control: moving within the SAME `STDC FENV_ROUND FE_UPWARD` region succeeds.
+    let dir = Scratch::new("s2-r4-h1-control");
+    let code = concat!(
+        "#pragma STDC FENV_ROUND FE_UPWARD\n",
+        "namespace N { }\n",
+        "namespace N { constexpr double x = 1.0 / 3.0; }\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let x = named(p_ast, DeclKind::Var, "x")[0];
+        let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+        let rep =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                assert!(u.decl_map.get(x).is_some(), "x should map within identical FP state");
+                let findings = check_decl_map_oracle(
+                    p_ast,
+                    u.front_end.ast,
+                    u.front_end.sm,
+                    u.decl_map,
+                    &BTreeSet::from([x]),
+                );
+                assert!(findings.is_empty(), "oracle findings: {findings:?}");
+            })
+            .expect("move within identical FP state should succeed");
+        assert_eq!(rep.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 r4 H2: effective namespace visibility (including attribute-suspended
+/// stacks) distinguishes plain `namespace N {}` from
+/// `namespace __attribute__((visibility("hidden"))) N {}`.
+#[test]
+fn stage2_r4_h2_namespace_visibility_attribute() {
+    // Refusal: moving from hidden-visibility namespace into plain reopening.
+    {
+        let dir = Scratch::new("s2-r4-h2-refuse");
+        let code = concat!(
+            "namespace N { }\n",
+            "namespace __attribute__((visibility(\"hidden\"))) N { void f() {} }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(p_ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, f, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("moving from hidden-vis namespace to plain reopening MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        ..
+                    } if decl == f
+                ),
+                "expected PragmaStateMismatch for namespace visibility, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Positive control: moving between two hidden-visibility reopenings succeeds.
+    {
+        let dir = Scratch::new("s2-r4-h2-control");
+        let code = concat!(
+            "namespace __attribute__((visibility(\"hidden\"))) N { }\n",
+            "namespace __attribute__((visibility(\"hidden\"))) N { void f() {} }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(p_ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, f, "N", 0);
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(f).is_some());
+                })
+                .expect("move between matching visibility namespaces should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r4 H3: `#pragma clang attribute` snapshots digest the macro-expanded
+/// attribute tokens (not raw source line text), refusing `#define SEC ".a"` vs
+/// `#define SEC ".b"` while allowing two identical pushes on different lines.
+#[test]
+fn stage2_r4_h3_clang_attribute_macro_expanded_digest() {
+    // Refusal: identical raw pragma line, different macro-expanded section name.
+    {
+        let dir = Scratch::new("s2-r4-h3-refuse");
+        let code = concat!(
+            "#define SEC \".a\"\n",
+            "#pragma clang attribute push(__attribute__((section(SEC))), apply_to = variable(is_global))\n",
+            "namespace N { }\n",
+            "#pragma clang attribute pop\n",
+            "#undef SEC\n",
+            "#define SEC \".b\"\n",
+            "#pragma clang attribute push(__attribute__((section(SEC))), apply_to = variable(is_global))\n",
+            "namespace N { int v = 1; }\n",
+            "#pragma clang attribute pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let v = named(p_ast, DeclKind::Var, "v")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, v, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("moving across different macro-expanded clang attribute MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        ..
+                    } if decl == v
+                ),
+                "expected PragmaStateMismatch for macro-expanded clang attribute, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Positive control: two identical pushes on different lines map cleanly.
+    {
+        let dir = Scratch::new("s2-r4-h3-control");
+        let code = concat!(
+            "#pragma clang attribute push(__attribute__((abi_tag(\"x\"))), apply_to = function)\n",
+            "namespace N { }\n",
+            "#pragma clang attribute pop\n",
+            "#pragma clang attribute push(__attribute__((abi_tag(\"x\"))), apply_to = function)\n",
+            "namespace N { void f() {} }\n",
+            "#pragma clang attribute pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(p_ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, f, "N", 0);
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(f).is_some());
+                })
+                .expect("two identical clang attribute pushes should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r4 H4: `ORDERED` pragmas (`#pragma redefine_extname` and
+/// `#pragma weak`) refuse any move that crosses them in TU order OR declares an
+/// identifier they name, with closed `InvalidMoveReason::OrderedPragmaConflict`.
+#[test]
+fn stage2_r4_h4_ordered_pragmas_redefine_extname_and_weak() {
+    for (label, pragma_line, expected_kind) in [
+        ("redefine-extname", "#pragma redefine_extname foo bar\n", "redefine_extname"),
+        ("weak", "#pragma weak foo\n", "weak"),
+    ] {
+        let dir = Scratch::new(&format!("s2-r4-h4-{label}"));
+        let code = format!(
+            "extern \"C\" {{ namespace N {{ }} }}\n{pragma_line}extern \"C\" {{ namespace N {{ int foo(); }} }}\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let foo = named(p_ast, DeclKind::Function, "foo")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, foo, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("moving across ordered pragma MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict { pragma, .. },
+                        ..
+                    } if decl == foo && pragma == expected_kind
+                ),
+                "[{label}] expected OrderedPragmaConflict({expected_kind}), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Unrelated decl crossing `#pragma weak foo` is also refused; not crossing succeeds.
+    let dir = Scratch::new("s2-r4-h4-unrelated");
+    let code = concat!(
+        "namespace N { }\n",
+        "extern \"C\" int foo();\n",
+        "#pragma weak foo\n",
+        "namespace N { }\n",
+        "namespace N { int other(); }\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let other = named(p_ast, DeclKind::Function, "other")[0];
+
+        // Crossing `#pragma weak foo` into N[0] -> refused.
+        let edit_cross = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 0);
+        let err = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit_cross,
+            |_| (),
+        )
+        .expect_err("crossing #pragma weak MUST be refused");
+        assert!(
+            matches!(
+                err,
+                ExactPathError::InvalidMove {
+                    decl,
+                    reason: InvalidMoveReason::OrderedPragmaConflict { pragma: "weak", .. },
+                    ..
+                } if decl == other
+            ),
+            "expected OrderedPragmaConflict(weak), got {err:?}"
+        );
+
+        // Moving into N[1] without crossing `#pragma weak foo` -> succeeds.
+        let edit_ok = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 1);
+        let rep =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit_ok, |u| {
+                assert!(u.decl_map.get(other).is_some());
+            })
+            .expect("move not crossing #pragma weak should succeed");
+        assert_eq!(rep.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 r4 macro environment (deny-by-default) with closed
+/// `InvalidMoveReason::MacroBindingMismatch`:
+/// (a) redefined object-like macro, (b) defined -> undefined, (c) undefined ->
+/// defined, (d) function-like macro without `(`, (e) transitive macro
+/// redefinition (`OUTER -> INNER`), (f) `#pragma push_macro` / `pop_macro`,
+/// (g) positive control with identical macro binding at source and target.
+#[test]
+fn stage2_r4_macro_env_direct_undef_fnlike_transitive_and_push_pop() {
+    // (a) Redefined macro `#define V 1` -> `#undef V; #define V 2`.
+    {
+        let dir = Scratch::new("s2-r4-macro-redef");
+        let code = concat!(
+            "#define V 1\n",
+            "namespace N { }\n",
+            "#undef V\n",
+            "#define V 2\n",
+            "namespace N { constexpr int x = V; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("redefined macro V MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == x
+                        && m.ident == "V"
+                        && matches!(
+                            (&m.source, &m.target),
+                            (
+                                MacroBindingState::Defined { is_function_like: false, digest: d1, .. },
+                                MacroBindingState::Defined { is_function_like: false, digest: d2, .. },
+                            ) if d1 != d2
+                        )
+                ),
+                "expected MacroBindingMismatch(V) Defined!=Defined, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (b) Defined at source -> Undefined at target.
+    {
+        let dir = Scratch::new("s2-r4-macro-def-to-undef");
+        let code = concat!(
+            "namespace N { }\n",
+            "#define V 1\n",
+            "namespace N { constexpr int x = V; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("defined->undefined macro V MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == x
+                        && m.ident == "V"
+                        && matches!(m.source, MacroBindingState::Defined { .. })
+                        && matches!(m.target, MacroBindingState::Undefined)
+                ),
+                "expected MacroBindingMismatch(V) Defined->Undefined, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (c) Undefined at source -> Defined at target.
+    {
+        let dir = Scratch::new("s2-r4-macro-undef-to-def");
+        let code = concat!(
+            "#define VAL 99\n",
+            "namespace N { }\n",
+            "#undef VAL\n",
+            "namespace N { constexpr int VAL = 1; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let v = named(p_ast, DeclKind::Var, "VAL")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, v, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("undefined->defined macro VAL MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == v
+                        && m.ident == "VAL"
+                        && matches!(m.source, MacroBindingState::Undefined)
+                        && matches!(m.target, MacroBindingState::Defined { .. })
+                ),
+                "expected MacroBindingMismatch(VAL) Undefined->Defined, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (d) Function-like macro `#define FN(x) ...` NOT followed by `(`.
+    {
+        let dir = Scratch::new("s2-r4-macro-fnlike-no-lparen");
+        let code = concat!(
+            "namespace N { }\n",
+            "#define FN(x) ((x) + 1)\n",
+            "namespace N { int FN = 7; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let fn_var = named(p_ast, DeclKind::Var, "FN")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, fn_var, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("function-like macro FN without '(' MUST still refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == fn_var
+                        && m.ident == "FN"
+                        && matches!(m.source, MacroBindingState::Defined { is_function_like: true, .. })
+                        && matches!(m.target, MacroBindingState::Undefined)
+                ),
+                "expected MacroBindingMismatch(FN) is_function_like=true -> Undefined, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (e) Transitive macro redefinition: `OUTER -> INNER`, only `INNER` changes!
+    {
+        let dir = Scratch::new("s2-r4-macro-transitive");
+        let code = concat!(
+            "#define INNER 1\n",
+            "#define OUTER INNER\n",
+            "namespace N { }\n",
+            "#undef INNER\n",
+            "#define INNER 2\n",
+            "namespace N { constexpr int x = OUTER; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("transitive macro INNER redefinition MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == x
+                        && m.ident == "INNER"
+                        && matches!(
+                            (&m.source, &m.target),
+                            (
+                                MacroBindingState::Defined { digest: d1, .. },
+                                MacroBindingState::Defined { digest: d2, .. },
+                            ) if d1 != d2
+                        )
+                ),
+                "expected MacroBindingMismatch(INNER), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (f) `#pragma push_macro` / `pop_macro` mutation.
+    {
+        let dir = Scratch::new("s2-r4-macro-push-pop");
+        let code = concat!(
+            "#define V 1\n",
+            "namespace N { }\n",
+            "#pragma push_macro(\"V\")\n",
+            "#undef V\n",
+            "#define V 2\n",
+            "namespace N { constexpr int x = V; }\n",
+            "#pragma pop_macro(\"V\")\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("push_macro/redefine MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::MacroBindingMismatch(ref m),
+                        ..
+                    } if decl == x && m.ident == "V"
+                ),
+                "expected MacroBindingMismatch(V), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (g) Positive control: identical macro binding at source and target (even
+    //     when `#define V 1` shifts byte offset in the edited file!) maps cleanly.
+    {
+        let dir = Scratch::new("s2-r4-macro-control");
+        let code = concat!(
+            "#define V 1\n",
+            "namespace N { }\n",
+            "namespace N { constexpr int x = V; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, x, "N", 0);
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(x).is_some(), "x should map with identical macro V");
+                    assert!(u.line_file_notes.is_empty());
+                    let findings = check_decl_map_oracle(
+                        p_ast,
+                        u.front_end.ast,
+                        u.front_end.sm,
+                        u.decl_map,
+                        &BTreeSet::from([x]),
+                    );
+                    assert!(findings.is_empty(), "oracle findings: {findings:?}");
+                })
+                .expect("move with identical macro V should succeed");
+            assert_eq!(rep.report.errors, 0);
+            assert!(rep.line_file_notes.is_empty());
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r4 `__COUNTER__` refusals (direct, transitive via macro, and
+/// crossing a kept `__COUNTER__` use) with closed
+/// `InvalidMoveReason::CounterConflict`, plus `__LINE__`, `__FILE__`, and
+/// `__BASE_FILE__` (direct and transitive via `MY_ASSERT`) producing closed,
+/// counted `MovedLineFileNote`s WITHOUT refusal.
+#[test]
+fn stage2_r4_counter_and_line_file_notes() {
+    // (a) Direct `__COUNTER__` in moved decl -> CounterConflict(InMovedSpan).
+    {
+        let dir = Scratch::new("s2-r4-counter-direct");
+        let code =
+            concat!("namespace N { }\n", "namespace N { constexpr int c = __COUNTER__; }\n",);
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let c = named(p_ast, DeclKind::Var, "c")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, c, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("direct __COUNTER__ in moved decl MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::CounterConflict {
+                            kind: CounterConflictKind::InMovedSpan,
+                            ..
+                        },
+                        ..
+                    } if decl == c
+                ),
+                "expected CounterConflict(InMovedSpan), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (b) Indirect `#define NEXT __COUNTER__` in moved decl -> CounterConflict(InMovedSpan).
+    {
+        let dir = Scratch::new("s2-r4-counter-indirect");
+        let code = concat!(
+            "#define NEXT __COUNTER__\n",
+            "namespace N { }\n",
+            "namespace N { constexpr int c = NEXT; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let c = named(p_ast, DeclKind::Var, "c")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, c, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("indirect NEXT->__COUNTER__ in moved decl MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::CounterConflict {
+                            kind: CounterConflictKind::InMovedSpan,
+                            ..
+                        },
+                        ..
+                    } if decl == c
+                ),
+                "expected CounterConflict(InMovedSpan) for NEXT, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (c) Move crossing a kept `__COUNTER__` expansion -> CounterConflict(CrossedKeptUse).
+    {
+        let dir = Scratch::new("s2-r4-counter-crossed");
+        let code = concat!(
+            "namespace N { }\n",
+            "int kept = __COUNTER__;\n",
+            "namespace N { int m = 42; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let m = named(p_ast, DeclKind::Var, "m")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, m, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("move crossing kept __COUNTER__ MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::CounterConflict {
+                            kind: CounterConflictKind::CrossedKeptUse,
+                            ..
+                        },
+                        ..
+                    } if decl == m
+                ),
+                "expected CounterConflict(CrossedKeptUse), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (d) Direct `__LINE__`, `__FILE__`, `__BASE_FILE__` inside moved decl ->
+    //     NOT refused, attaches exact closed counted `MovedLineFileNote`s!
+    {
+        let dir = Scratch::new("s2-r4-line-file-direct");
+        let code = concat!(
+            "namespace N { }\n",
+            "namespace N {\n",
+            "int f() { const char *a = __FILE__; const char *b = __BASE_FILE__; return __LINE__ + __LINE__ + (a != b); }\n",
+            "}\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(p_ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, f, "N", 0);
+            let expected = vec![
+                MovedLineFileNote { decl: f, kind: LineFileMacroKind::Line, count: 2 },
+                MovedLineFileNote { decl: f, kind: LineFileMacroKind::File, count: 1 },
+                MovedLineFileNote { decl: f, kind: LineFileMacroKind::BaseFile, count: 1 },
+            ];
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(f).is_some(), "f should map cleanly");
+                    assert_eq!(u.line_file_notes, expected.as_slice());
+                })
+                .expect("__LINE__/__FILE__/__BASE_FILE__ MUST NOT cause refusal");
+            assert_eq!(rep.report.errors, 0);
+            assert_eq!(rep.line_file_notes, expected);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (e) Transitive `#define MY_ASSERT(x) ... __LINE__ ... __FILE__` inside
+    //     moved decl -> NOT refused, attaches exact closed counted notes!
+    {
+        let dir = Scratch::new("s2-r4-line-file-transitive");
+        let code = concat!(
+            "#define MY_ASSERT(cond) ((cond) ? 0 : (__LINE__ + (int)(__FILE__[0])))\n",
+            "namespace N { }\n",
+            "namespace N { int check(int v) { return MY_ASSERT(v > 0); } }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let check = named(p_ast, DeclKind::Function, "check")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, check, "N", 0);
+            let expected = vec![
+                MovedLineFileNote { decl: check, kind: LineFileMacroKind::Line, count: 1 },
+                MovedLineFileNote { decl: check, kind: LineFileMacroKind::File, count: 1 },
+            ];
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(check).is_some());
+                    assert_eq!(u.line_file_notes, expected.as_slice());
+                })
+                .expect("transitive MY_ASSERT(__LINE__, __FILE__) MUST NOT cause refusal");
+            assert_eq!(rep.report.errors, 0);
+            assert_eq!(rep.line_file_notes, expected);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r4: `#pragma GCC system_header` state check AND LOW-1 symmetric
+/// error-multiset gate (refusing when an error present in `P` disappears in
+/// `P'`, e.g. under `-Werror` moved into `#pragma clang diagnostic ignored`).
+#[test]
+fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
+    // 1. Moving across `#pragma GCC system_header` in a header -> PragmaStateMismatch.
+    {
+        let dir = Scratch::new("s2-r4-sys-header");
+        let hdr = dir.write(
+            "h.h",
+            concat!(
+                "namespace N { }\n",
+                "#pragma GCC system_header\n",
+                "namespace N { struct S { char c; int i; }; }\n",
+            ),
+        );
+        let main = dir.write("t.cpp", "#include \"h.h\"\n");
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let s_decl = named(p_ast, DeclKind::CXXRecord, "S")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &hdr, s_decl, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("move across #pragma GCC system_header MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        ..
+                    } if decl == s_decl
+                ),
+                "expected PragmaStateMismatch for system_header, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. LOW-1 symmetric error multiset: `-Werror` error present in P vanishes in P'.
+    {
+        let dir = Scratch::new("s2-r4-low1-sym-errors");
+        let code = concat!(
+            "[[deprecated]] void old();\n",
+            "#pragma clang diagnostic push\n",
+            "#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"\n",
+            "namespace N { }\n",
+            "#pragma clang diagnostic pop\n",
+            "namespace N { void user() { old(); } }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", "-Werror", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let user = named(p_ast, DeclKind::Function, "user")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, user, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("vanishing P error under -Werror MUST be refused symmetrically");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        reason: InvalidMoveReason::DiagnosticErrorMismatch,
+                        ..
+                    }
+                ),
+                "expected DiagnosticErrorMismatch for symmetric error gate, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 1);
+    }
 }

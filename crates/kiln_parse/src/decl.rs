@@ -497,7 +497,8 @@ impl Parser<'_, '_> {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
-        if !attrs.is_empty() {
+        let has_ns_vis = opened.iter().any(|&ns| self.s.namespace_has_visibility_attr(ns));
+        if has_ns_vis {
             self.record_pragma_state(open);
         }
         if self.ext_on() {
@@ -516,8 +517,8 @@ impl Parser<'_, '_> {
         for &ns in opened.iter().rev() {
             self.s.pop_namespace_visibility(ns, end);
         }
-        if !attrs.is_empty() {
-            self.record_pragma_state(end);
+        if has_ns_vis {
+            self.record_pragma_state_closing(end, &opened);
         }
         let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);

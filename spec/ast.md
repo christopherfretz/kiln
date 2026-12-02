@@ -1959,12 +1959,102 @@ architecture enforcing **Invariant I**:
 - **Determinism:** every map and index uses deterministic `DeclId` order;
   `DeclMap::to_canonical_string` produces byte-identical output across
   sequential, multi-threaded, reverse-sweep, and permuted-proposer runs.
-  Driver-level exact-path re-run (`spec/driver.md`) additionally enforces
-  deny-by-default refusal (`ExactPathError::InvalidMove`) whenever `P'`
-  introduces any error diagnostic absent in `P` or whenever a `MovedDecl`'s
-  source and destination differ in active declaration-affecting pragma state
-  (`#pragma pack` / `#pragma options align` / `#pragma ms_struct` /
-  `#pragma GCC visibility` / `#pragma clang attribute` / `#pragma clang section`).
+- **Exhaustive pragma classification (`INERT` / `STATE` / `ORDERED`),
+  deny-by-default macro environment, and symmetric error gate:**
+  Driver-level exact-path re-run (`spec/driver.md`) classifies every pragma
+  recognized by Kiln in exhaustive, compiler-checked `match`es with zero `_ =>`
+  wildcard arms (`kiln_pp::pragma::PpBuiltinPragma`,
+  `kiln_parse::pragma::ParsedIgnoredPragma`, and
+  `kiln_parse::pragma::classify_event_for_exact_path` over every
+  `kiln_parse::tokens::Event` variant):
+  - **`STATE`** (snapshotted in `PragmaStateSnapshot` at every transition and
+    compared at source in `P` vs destination in `P'` for every `MovedDecl`,
+    refusing with `InvalidMoveReason::PragmaStateMismatch`; also enforces
+    `SourceManager::is_in_system_header` across `#pragma GCC system_header`):
+    - `#pragma pack`, `#pragma options align`, `#pragma align` (active pack top
+      `(mode, pack_attr, max_align)`).
+    - `#pragma ms_struct` (`on`/`off`/`reset`).
+    - `#pragma GCC visibility push/pop` AND enclosing namespace visibility
+      attributes (`namespace __attribute__((visibility(...))) N`,
+      `type_visibility`): snapshots both the pragma visibility top and the
+      enclosing namespace visibility attribute stack so plain reopenings are
+      distinguished from attribute-suspended visibility blocks.
+    - `#pragma clang attribute push/pop/(...)`: snapshots active stack entries
+      with a location-independent 128-bit digest of the **macro-expanded**
+      attribute tokens (not raw source line text).
+    - `#pragma clang section` (active `bss`/`data`/`rodata`/`relro`/`text`
+      section names).
+    - File-scope floating-point pragmas (`#pragma STDC FENV_ROUND`,
+      `#pragma STDC FP_CONTRACT`, `#pragma STDC FENV_ACCESS`,
+      `#pragma STDC CX_LIMITED_RANGE`, `#pragma clang fp`,
+      `#pragma float_control`): snapshots `Sema::fp_pragma_state()` (`FpOverride`).
+    - `#pragma GCC system_header` / `#pragma clang system_header`: snapshots
+      `SourceManager::is_in_system_header` at source vs destination.
+  - **`ORDERED`** (recorded in TU translation order on `Parser::ordered_pragmas`;
+    refuses with `InvalidMoveReason::OrderedPragmaConflict` if any `ORDERED`
+    pragma lies between a `MovedDecl`'s source and destination in TU order OR
+    names an identifier declared by the moved declaration or its subtree):
+    - `#pragma weak name` and `#pragma weak alias = target`.
+    - `#pragma redefine_extname old new`.
+  - **`INERT`** (does not alter moved declaration semantics across TU positions;
+    any error/fatal diagnostic delta is still caught by the symmetric error
+    gate):
+    - `#pragma once` — file-level include guard; D6 forbids modifying directives
+      and D1/D2 enforce identical inclusion/file sets.
+    - `#pragma mark`, `#pragma region`, `#pragma endregion` — IDE fold markers
+      consumed with no semantic effect.
+    - `#pragma message`, `#pragma GCC warning`, `#pragma GCC error` —
+      diagnostics-only; error deltas caught by the symmetric error gate.
+    - `#pragma GCC poison` / `#pragma clang poison` — emits
+      `pp_poisoned_identifier` errors on identifier use only; caught by the
+      symmetric error gate.
+    - `#pragma GCC dependency` / `#pragma clang dependency` — consumed without
+      effect by Kiln.
+    - `#pragma clang deprecated`, `#pragma clang final`,
+      `#pragma clang restrict_expansion` — validated and consumed without effect
+      by Kiln.
+    - `#pragma GCC diagnostic`, `#pragma clang diagnostic` — alters diagnostic
+      severities only; any error/fatal change is caught by the symmetric error
+      gate.
+    - `#pragma comment`, `#pragma unused`, `#pragma omp` — ignored by Kiln
+      (with `#pragma omp` macro-expanded operands still checked by D6).
+    - `#pragma clang optimize`, `#pragma clang max_tokens_here`,
+      `#pragma clang max_tokens_total`, `#pragma clang __debug` — accepted
+      without semantic effect by Kiln.
+    - Loop-hint pragmas (`#pragma unroll`, `#pragma nounroll`,
+      `#pragma unroll_and_jam`, `#pragma nounroll_and_jam`, `#pragma GCC unroll`,
+      `#pragma GCC nounroll`, `#pragma clang loop`) — statement-local hints
+      attached to the immediately following loop statement inside a function
+      body; moving a declaration containing a pragma is refused by D6, and their
+      macro-expanded operands are checked by D6.
+  - **Macro environment (deny by default, closed reasons):**
+    `#pragma push_macro`/`#pragma pop_macro`, `#define`, `#undef`, `-D`/`-U`
+    (`<built-in>`/`<command line>`), built-in macros, and header-unit macro
+    imports are recorded in execution order when `record_directives` is on.
+    For every `MovedDecl`, Kiln lexes its source and target spans (using
+    `kiln_lex`, skipping comments and string/character literals) AND unions all
+    macros mentioned or expanded directly or transitively inside those spans in
+    `P` and `P'` (including function-like macro names not followed by `(`).
+    - If any identifier's active macro binding (definedness, function-like flag,
+      or canonical definition digest) differs between source in `P` and target in
+      `P'`, `run_exact_path` refuses with
+      `InvalidMoveReason::MacroBindingMismatch(Box<MacroBindingMismatch { ident, source, target }>)`.
+    - If `__COUNTER__` appears directly in or expands transitively inside a
+      moved declaration (`CounterConflictKind::InMovedSpan`), or if a kept
+      `__COUNTER__` expansion lies strictly between source and destination in TU
+      order (`CounterConflictKind::CrossedKeptUse`), `run_exact_path` refuses
+      with `InvalidMoveReason::CounterConflict { use_file, use_offset, kind }`.
+    - `__LINE__`, `__FILE__` (including `__FILE_NAME__`), and `__BASE_FILE__`
+      expanding directly or transitively inside a moved declaration (e.g.
+      through `assert`) do **not** cause a refusal; instead, `ExactPathUnit` and
+      `ExactPathReport` carry closed, counted
+      `MovedLineFileNote { decl, kind: LineFileMacroKind, count }` records. Kept
+      uses continue to yield `UnmappedReason::SignatureChanged` where they reach
+      a signature.
+  - **Symmetric error-diagnostic multiset gate:** `run_exact_path` refuses with
+    `InvalidMoveReason::DiagnosticErrorMismatch` whenever `P'`'s error
+    diagnostic count or `(Option<DiagId>, String)` multiset differs from `P`'s
+    in either direction.
   Zero PCH/BMI schema change.
 
 ### 4.4 Redeclaration chains
