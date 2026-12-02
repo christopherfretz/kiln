@@ -833,6 +833,7 @@ mod tests {
         let mut rd = Reader::new(&bytes);
         let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
         assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
+    }
 
     /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the
     /// declaration count and the block-directive bit; the sentinels decode
