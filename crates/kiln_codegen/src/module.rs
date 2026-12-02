@@ -319,10 +319,14 @@ pub(crate) struct Cg<'a> {
     /// definition encloses them, for members that must be emitted or
     /// mangled early ([`Self::emit_local_inline_defs_for`]).
     local_inline_classes: Option<FxHashMap<DeclId, Vec<DeclId>>>,
-    /// The static data members an explicit instantiation definition
-    /// names (`template int C<long>::m;`), keyed in
+    /// The members an explicit instantiation definition names directly
+    /// (`template int C<long>::m;`, `template void E<int>::f();`,
+    /// `template struct H<int>::Inner;`), keyed in
     /// `TemplateTables::explicit_member_insts` (first declarations).
-    keyed_explicit_vars: FxHashSet<DeclId>,
+    /// Skipped by `emit_class_members` on the enclosing class so each
+    /// member is emitted once at its own explicit instantiation site
+    /// rather than twice (WP-3954).
+    keyed_explicit_members: FxHashSet<DeclId>,
     /// The [`Self::explicit_vtables`] whose explicit instantiation
     /// definition is an imported unit's, emitted after the deferred
     /// definitions.
@@ -493,10 +497,9 @@ impl<'a> Cg<'a> {
             parse_time_handed: FxHashSet::default(),
             local_classes: None,
             local_inline_classes: None,
-            keyed_explicit_vars: ast
+            keyed_explicit_members: ast
                 .templates
                 .explicit_member_insts_all()
-                .filter(|&m| ast.decls.get(m).kind() == DeclKind::Var)
                 .map(|m| ast.first(m))
                 .collect(),
             imported_explicit_vtables: Vec::new(),
@@ -797,7 +800,7 @@ impl<'a> Cg<'a> {
     /// named, in its template's block.
     fn explicit_inst_member_def(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        if self.keyed_explicit_vars.contains(&ast.first(d)) {
+        if self.keyed_explicit_members.contains(&ast.first(d)) {
             return true;
         }
         let Some(sem) = ast.decls.get(d).ctx() else { return false };
@@ -1345,7 +1348,9 @@ impl<'a> Cg<'a> {
             // Friends appear in the lexical member list, but class
             // instantiation does not emit the functions they declare.
             if explicit
-                && (self.is_member_explicit_spec(m) || n.misc().friend() != FriendKind::None)
+                && (self.is_member_explicit_spec(m)
+                    || n.misc().friend() != FriendKind::None
+                    || self.keyed_explicit_members.contains(&ast.first(m)))
             {
                 continue;
             }

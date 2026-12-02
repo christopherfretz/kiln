@@ -2242,6 +2242,14 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pdef, poi) {
             return;
         }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
+        }
         // In an evaluation session's run or on-demand read: a unit of its
         // own, as the in-class initializer's is (spec/eval-session.md
         // §5.1; WP-2451), so a later run that reaches it replays its
@@ -2376,6 +2384,14 @@ impl Sema<'_, '_> {
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
             return;
+        }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
         }
         // In an evaluation session's run: a unit of its own, as more than
         // one run may need it (spec/eval-session.md §5.1).

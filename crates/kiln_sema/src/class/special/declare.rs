@@ -594,7 +594,10 @@ impl Sema<'_, '_> {
                     self.emit(m);
                     return None;
                 }
-                Some(p) if let Some((id, sel)) = self.defaulted_member_definition(p) => {
+                Some(p)
+                    if !(self.at_explicit_head() && self.templ.explicit_inst.is_some())
+                        && let Some((id, sel)) = self.defaulted_member_definition(p) =>
+                {
                     self.emit(self.diag(id, sloc).arg(sel));
                     return None;
                 }

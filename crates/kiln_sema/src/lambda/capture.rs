@@ -1056,6 +1056,26 @@ impl Sema<'_, '_> {
     /// `BuildAndDiagnose` false).
     pub(crate) fn this_capturable(&self) -> bool {
         let mut c = self.ctx;
+        // Open lambdas whose introducer finished (`act_on_lambda_start`)
+        // but whose `call_op` is not yet in `self.ctx` (template-head or
+        // trailing requires-clauses, trailing return type, noexcept;
+        // WP-3953): an uncapturing enclosing lambda blocks `this` capture.
+        let mut dc = c;
+        while self.kind_of(dc) == DeclKind::RequiresExprBody {
+            let Some(p) = self.ast.decls.get(dc).ctx() else { break };
+            dc = p;
+        }
+        for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
+            if !l.body_open && l.saved_ctx == dc {
+                let data = self.ast.exprs.lambdas.get(l.id);
+                if data.this_capture().is_some() {
+                    return self.current_this().is_some();
+                }
+                if data.default == CaptureDefault::None {
+                    return false;
+                }
+            }
+        }
         for _ in 0..4096 {
             let Some(l) = self.lambda_of_call_op(c) else {
                 if self.kind_of(c) == DeclKind::RequiresExprBody

@@ -134,6 +134,51 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   target type selects an overload. Missing definition-time evidence is
   reported as incomplete.
 
+### Fixed (WP-3953, WP-3954)
+
+- **WP-3953:**
+  - Enclosing `static constexpr` / `constexpr` local variables, local
+    enumerations, and local classes declared inside a function template,
+    generic lambda, or class template member function now resolve when
+    named in a nested lambda's or local class member's deferred
+    requires-clause (both during the enclosing body's instantiation via
+    `InstFrame::subst_locals` and afterward via body traversal in
+    `map_enclosing_locals`, including returned lambdas and function-pointer
+    conversions, with no PCH/BMI schema change). Constrained local entities
+    inside an enclosing function bypass the cross-entity `atom_cache` (so
+    distinct `template for` iterations cannot reuse another iteration's
+    atom evaluation) and instead cache concrete multi-level satisfaction in
+    `sat_cache` keyed by `(tmpl, canonical_args)` so repeated calls to the
+    same local lambda or local-class member hit the cache.
+  - Capture-defaults (`[=]` / `[&]`) in a lambda's post-parameter
+    declarator clauses (`noexcept`, trailing return type, trailing
+    requires-clause) are now checked in the call operator's function
+    context (accepted at namespace scope, matching clang 19 and 22),
+    `RequiresExprBody` is unwrapped for the local-lambda capture-default
+    check under `-fclang-compat=19` (matching clang 19 while preserving
+    clang 22's rejection unless `this` is capturable), and
+    `this_capturable` now checks open post-introducer lambdas so an
+    uncapturing enclosing lambda inside a member function or default member
+    initializer blocks `this` capture under clang 22.
+  - Verified `-Wextraneous-template-head` against `clang++-19` (plain
+    warning, no group) and `clang++-22` (default-error warning in
+    `-Wextraneous-template-head` across C++11–C++23, downgraded by
+    `-Wno-error=extraneous-template-head` and silenced by
+    `-Wno-extraneous-template-head`); kiln already matches both.
+- **WP-3954:** Explicit instantiation of a class template specialization
+  (`template struct O<int>;` / `extern template struct O<int>;`) now
+  propagates member specialization kind and point of instantiation onto its
+  defined non-template member functions (including `= default` and
+  `= delete`), static data members (out-of-line, `inline`, `constexpr`),
+  and member classes recursively in `instantiate_members_of`, skipping
+  friends, undefined members, explicit specializations, and
+  `exclude_from_explicit_instantiation` members. Duplicate explicit
+  instantiations (`[temp.spec.general]/5`) and `extern template`
+  declarations after definitions (`[temp.explicit]/11`) are diagnosed in
+  both member-after-class and class-after-member orders with clang's
+  unqualified member names and points of instantiation (including implicit
+  uses queued prior to the explicit instantiation).
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI
