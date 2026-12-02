@@ -632,17 +632,18 @@ impl Stage3 {
         self.scratch_overflow = false;
     }
 
-    /// Clears every read's divergence bits (a restored record).
+    /// Clears every read's divergence bits (a restored record), the stack
+    /// events' reads included.
     pub(super) fn clear_divergence(&mut self) {
-        for r in &mut self.reads {
+        for r in self.reads.iter_mut().chain(self.stack_reads_pool.iter_mut()) {
             r.bits &= !(super::shadow::READ_DIVERGES | super::shadow::READ_DIRECT);
         }
     }
 
     /// Makes every read `Indirect` (a `SHADOW_INCOMPLETE` record: none of
-    /// its answers is a promise).
+    /// its answers is a promise), the stack events' reads included.
     pub(super) fn fail_closed(&mut self) {
-        for r in &mut self.reads {
+        for r in self.reads.iter_mut().chain(self.stack_reads_pool.iter_mut()) {
             r.bits = (r.bits & !super::shadow::READ_DIRECT) | super::shadow::READ_DIVERGES;
         }
     }

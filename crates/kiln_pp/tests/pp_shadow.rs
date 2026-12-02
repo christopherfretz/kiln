@@ -732,3 +732,72 @@ fn stack_event_reads_fail_closed() {
         });
     }
 }
+
+/// The record of a PCH prefix with stack-event reads ([cpp.pragma.op]: a
+/// `_Pragma` push inside a nested expansion), restored into a consumer
+/// ([cpp.include]/2): every restored read, the stack events' included,
+/// follows the consumer's shadow setting. Producer off and consumer on:
+/// the record is `SHADOW_INCOMPLETE` and each read is `Indirect`. Producer
+/// on and consumer off: each read is `None` again.
+#[test]
+fn restored_stack_reads_follow_the_consumer() {
+    use kiln_pp::RecordCarry;
+    use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
+    const PREFIX: &str = "#define A 1\n#define M 1\n\
+        #define PUSH_IF_1 _Pragma(\"push_macro(\\\"M\\\")\")\n\
+        #define XCAT(a,b) CAT(a,b)\n#define CAT(a,b) a##b\nXCAT(PUSH_IF_, A)\n#if A\n#endif\n";
+    let opts = |on: bool| {
+        let mut o = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut o.predefines);
+        o.pp_record = true;
+        o.shadow = on.then(|| volatile(false));
+        o
+    };
+    for (prod, cons, want) in [(false, true, Divergence::Indirect), (true, false, Divergence::None)]
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts(prod));
+        let pf = sm.add_virtual("prefix.h", PREFIX.to_owned()).unwrap();
+        pp.enter_main_file(pf);
+        while pp.next().kind != TokKind::Eof {}
+        pp.end_main_file().unwrap();
+        let mut we = Writer::new();
+        engine.snap_put(&mut we).unwrap();
+        let mut w = Writer::new();
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let interner2: Interner = from_bytes(&to_bytes(&interner)).unwrap();
+        let sm2: SourceManager = from_bytes(&to_bytes(&sm)).unwrap();
+        let mut engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        engine2.snap_restore(&mut Reader::new(&we.into_bytes())).unwrap();
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts(cons));
+        let mut r = Reader::new(&bytes);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        let main = "#pragma pop_macro(\"M\")\n#if M\n#endif\n";
+        let m = sm2.add_virtual("t.cpp", main.to_owned()).unwrap();
+        pp2.enter_next_main_file(m).unwrap();
+        while pp2.next().kind != TokKind::Eof {}
+        let rec = pp2.record().unwrap();
+        let what = format!("producer {prod}, consumer {cons}");
+        assert_eq!(rec.gaps().contains(RecordFlags::SHADOW_INCOMPLETE), cons, "{what}");
+        let mut n = 0;
+        for i in 0..rec.stack_events().len() {
+            for rd in rec.reads(ReadOwner::Stack(i as u32)) {
+                n += 1;
+                assert_eq!(rd.divergence(), want, "{what}: stack event {i}");
+                assert_eq!(rec.divergence(rd), want, "{what}: stack event {i}");
+            }
+        }
+        assert!(n >= 5, "{what}: {n} stack reads");
+        for c in (0..rec.conds().len()).map(CondIx::from_index) {
+            for rd in rec.reads(c) {
+                assert_eq!(rd.divergence(), want, "{what}: condition {}", c.index());
+            }
+        }
+    }
+}

@@ -1746,8 +1746,9 @@ without the record restores it all the same, its record is `RESTORED`
 its preprocessing record`; a consumer that does not record skips the
 record's bytes. Shadow preprocessing's tables are not carried
 (`FORMAT_VERSION` 217 for the skipped field): a consumer with it on
-marks its record `SHADOW_INCOMPLETE` and clears the restored reads'
-divergence bits.
+marks its record `SHADOW_INCOMPLETE` and makes every restored read (the
+stack events' included) `Indirect`; a consumer with it off clears their
+divergence bits, so each is `None`.
 
 *Header units.* A header unit's exports go through the
 preprocessor-state record (spec/modules.md §11.13 "Header units"),
@@ -2212,8 +2213,8 @@ the run, so nothing it computed is a promise: every read is `Indirect`
 (the reads made before the flag first turned on are rewritten at that
 moment, later ones are stored so) and `influenced` answers `true` for
 every row. Set when a PCH snapshot or a preprocessor-state record is
-restored (the shadow tables are not carried; the restored reads are
-`Indirect`), on any header-unit
+restored (the shadow tables are not carried; the restored reads, the
+stack events' included, are `Indirect`), on any header-unit
 import, on the include depth limit, on `TRUNCATED` or
 `LOC_SPACE_EXHAUSTED`, when a file entered as stable is later classified
 volatile (Options), and when the run assembles (`-x
@@ -2251,7 +2252,9 @@ with a diverging final read; `Direct` reads; the controls whose reads stay
 `__INCLUDE_LEVEL__` under a volatile and a stable main file; the record
 and `-E` identical with it off and on; `<bits/stdc++.h>` with nothing
 volatile; the cost probe; a `SHADOW_INCOMPLETE` record's reads fail
-closed, also cut short; stack-event reads fail closed), the unit tests of `crates/kiln_pp/src/shadow.rs`
+closed, also cut short; stack-event reads fail closed, also restored
+from a PCH prefix, and are `None` again in a consumer with it off), the
+unit tests of `crates/kiln_pp/src/shadow.rs`
 (the transfer rules), `crates/kiln_driver/src/args.rs` (`pp_shadow_flags`),
 `crates/kiln_driver/tests/pp_shadow_volatile.rs` (a volatile file reached
 through a symbolic link to it, a search directory or a prefix that is a
