@@ -444,8 +444,9 @@ impl CodegenJob<'_> {
             x86_features: if x86 { feats.extra.clone() } else { Vec::new() },
             target_attr_features: crate::features::target_attr_feature_list,
             cfg_dump: a.dump_cfg,
-            written_refs: a.written_refs,
+            written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
+            written_ref_marks: a.written_ref_marks,
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
@@ -465,6 +466,7 @@ impl CodegenJob<'_> {
                 && job.module_output_path().is_some(),
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
+            verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             ..job.std.parse_options()
         }

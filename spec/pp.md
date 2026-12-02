@@ -892,7 +892,7 @@ pub enum Marker { Pragma{..}, PragmaMessage{..}, Ident{..}, FileChange(FileChang
 pub struct PpOptions { std, trigraphs, dollar_in_identifiers, keep_comments,
     keep_macro_comments, predefines: String, defines, undefines,
     max_include_depth /* 200 */, reproducible_time, timestamp,
-    pp_record /* off */, pp_record_scope /* Full */ }
+    pp_record /* off */, pp_record_scope /* Full */, shadow /* None */ }
 ```
 
 `Token::span` is the expansion location. The spelling and the macro
@@ -1041,9 +1041,13 @@ things happened:
   recording, including the ones later undefined, replaced or popped (the
   record keeps their `Rc<MacroDef>` alive). Per definition: the
   `MacroDef`; its `source` (`File`, `Builtin`, `Predefined`: the
-  predefines text; `CommandLine`: the `<command line>` part of the
+  predefines text, including an identical `-D` redefinition of an active
+  predefined macro (WP-3963); `CommandLine`: the `<command line>` part of the
   predefines buffer, that is the driver's `-D`/`-U` in command-line order,
-  and `PpOptions::defines`; `Restored`: not seen being defined, below);
+  and `PpOptions::defines`; `ForcedInclude`: a `#define`, `#undef`, or
+  inclusion inside a file entered via `-include` or `-imacros`, or
+  transitively `#include`d from one (WP-3971); `Restored`: not seen being
+  defined, below); `provenance` (`Provenance`, below);
   `hash` and `end`, the directive's `#` and the newline that ends its
   last line (invalid for builtins and restored ones); `ended`: `Live`,
   `Undef(at)` (the `#` of the `#undef`, or the `-U`'s line), `Replaced(d)`
@@ -1052,7 +1056,12 @@ things happened:
   event: a `pop_macro` that makes a definition current again sets it back
   to `Live`, and the definition it restores is the same `DefIx` that was
   pushed. `param_locs(d)` are the parameter names' locations (the `...`
-  for an unnamed variadic one).
+  for an unnamed variadic one). `DefSource::is_file()` is true for `File`
+  and `ForcedInclude`, `DefSource::is_command_line()` is true for
+  `CommandLine` and `ForcedInclude`, and `DefSource::direct_provenance()`
+  maps `Predefined` to `Provenance::PREDEFINE`, `CommandLine` /
+  `ForcedInclude` to `Provenance::CMDLINE`, and all others to
+  `Provenance::EMPTY`.
 - **Parameter uses** (`param_uses(d, p)`): each body token naming
   parameter `p`, as `Use { tok, kind, in_va_opt }` with kind `Plain`,
   `Stringized` (operand of `#`, or inside `#__VA_OPT__(...)`) or
@@ -1089,8 +1098,97 @@ things happened:
   omitted variadic argument (`F(1)` for `F(a, ...)`) has no entry and sets
   `VA_ELIDED`.
 - **Undefinitions** (`undefs()`): every `#undef` and `-U`: `hash`,
-  `name_loc`, `name`, `source` and the definition it ended (`None` if the
-  name was not defined).
+  `name_loc`, `name`, `source`, `provenance` (`Provenance`, below) and the
+  definition it ended (`None` if the name was not defined).
+- **Transitive provenance (`Provenance`, WP-3963, WP-3971):** `Provenance`
+  is a 1-byte bitflag (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) tracking
+  whether a conditional, definition, `#undef`, or inclusion depends on
+  command-line inputs (`-D`, `-U`, `-include`, `-imacros`) and/or
+  predefined macros (`<built-in>`):
+  - *Identical `-D` redefinition of a predefined macro (WP-3963).* When a
+    `-D` line in `<command line>` (or `PpOptions::defines`, `DefSource::CommandLine`)
+    redefines a macro whose active definition has `DefSource::Predefined`
+    with an identical parameter list and replacement list (`[cpp.replace]/2`),
+    the new definition preserves `DefSource::Predefined` (and `Provenance::PREDEFINE`,
+    not `CMDLINE`), keeping provenance identical to omitting the flag (for
+    example `-D_GNU_SOURCE` on `linux-gnu` C++ or `-D__STDC_HOSTED__=1`).
+    A non-identical `-D` (`-D_GNU_SOURCE=2`), a `-U` followed by `-D`, or a
+    `#define` inside a `-include`/`-imacros` file (`DefSource::ForcedInclude`)
+    gets `Provenance::CMDLINE`.
+  - *Forced-include provenance (WP-3971).* Files entered through `-include`
+    or `-imacros` (including post-PCH `-include`s), and transitively any
+    files `#include`/`#include_next`/`#import`ed from within them at any
+    depth, carry `DefSource::ForcedInclude` on their `#define`, `#undef`,
+    and inclusion rows, and `Provenance::CMDLINE` on their conditional rows
+    (all non-`#endif` directives, unioned with condition and parent
+    provenance), giving them `Provenance::CMDLINE` while preserving
+    their physical file keys (`file:offset`), directive spans, and include
+    contexts.
+  - *Transitive propagation (`Full` scope).* Every open file frame carries
+    a `base_prov` inherited across `#include` boundaries: `Provenance::EMPTY`
+    in the main file and `<built-in>` predefines buffer, `Provenance::CMDLINE`
+    in `-include`/`-imacros` files (which also set `DefSource::ForcedInclude`),
+    and `parent.base_prov | entering_inc.provenance` in every `#include`d
+    file (so `#include "g.h"` inside `#ifdef CMD` or `#include HDR` with
+    `-DHDR="g.h"` propagates its provenance into `g.h` and transitively into
+    files `g.h` includes, while keeping `DefSource::File` for normal
+    inclusions). A `Definition` or `Undef` receives
+    `source.direct_provenance() | base_prov | enclosing_cond_prov`. A
+    command-line `-U`, forced-include `#undef`, or conditional live file
+    `#undef` of a currently defined macro (or `pop_macro` restoring undefined)
+    with non-empty provenance records that provenance for the symbol in a
+    sorted `undef_prov` table until the symbol is next `#define`d (or
+    unconditionally `#undef`d / popped to undefined); a conditional live file
+    `#undef` of an already-undefined macro is a no-op on `undef_prov`
+    (matching skipped `#undef` of an already-undefined macro, while still
+    ORing its provenance into any existing `skipped_macro_prov` for that
+    name). A skipped `#define` inside a provenanced conditional group (or a
+    skipped `#undef` when the macro is currently defined) OR-accumulates
+    `base_prov | cond_prov` in a name-keyed `skipped_macro_prov` table
+    (without interning into `Interner`), cleared on any live `#define` or
+    unconditional / defined-macro `#undef` of that name. `push_macro` saves
+    the macro's current `(undef_prov, skipped_macro_prov)` (unioned with
+    `base_prov | enclosing_cond_prov` at the push site) on `Stage3::push_prov`,
+    and `pop_macro` restores it unioned with `base_prov | enclosing_cond_prov`
+    at the pop site. An evaluated conditional directive (`#if`, `#ifdef`,
+    `#ifndef`, `#elif`, `#elifdef`, `#elifndef`) unions `def.provenance`
+    for every bound read, `undef_prov[name]` for every unbound read, and
+    `skipped_macro_prov[name]` for every read with its file `base_prov`,
+    enclosing conditional's provenance, and (for `#elif*` / `#else`) the
+    preceding branch's provenance; `Dead` and `NotEvaluated` branches inherit
+    `base_prov`, enclosing, and preceding-branch provenance; `#endif` rows
+    carry `Provenance::EMPTY`. An `Inclusion` unions
+    `source.direct_provenance()`, its file `base_prov`, its enclosing
+    conditional's provenance, `def.provenance | skipped_macro_prov[name]` for
+    every macro expanded in its operand or `#embed` parameters, and—when
+    skipped—the guard definition's provenance (`SkippedGuard`) or the
+    `once_prov[file]` recorded when `#pragma once` or `#import` marked the
+    file once (`SkippedOnce`). Exposed via `Definition::provenance`,
+    `Undef::provenance`, `Inclusion::provenance`,
+    `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and
+    `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
+    scope).
+- **Skipped macro directives (`skipped_macros()`, `skipped_macro(i)`,
+  `skipped_macros_in(span)`, dense `SkippedMacroIx`; WP-3970):** one
+  `SkippedMacro` row per `#define` and `#undef` met inside a skipped
+  conditional group (including nested dead groups and skipped `#else` /
+  `#elif` branches), in the order met, kept separate from `defs()`,
+  `undefs()`, and `MacroTable` so no consumer can confuse a skipped
+  directive with an active definition. Each `SkippedMacro` carries `hash`,
+  `end` (`directive()`), `name_span`, `name: Option<Box<str>>` (`name()`),
+  `kind: SkippedMacroKind` (`Define` or `Undef`), `function_like`
+  (`is_function_like()`, true iff `(` immediately followed a valid `#define`
+  name with no intervening whitespace or comment, past line splices),
+  `cond()` (innermost enclosing skipped conditional), and `parent()`
+  (enclosing inclusion instance). Recorded in `Full` scope only by a
+  read-only `O(directive-name)` scan via `Lexer::peek_macro_name_readonly`
+  right after the directive keyword, matching `kiln_lex`'s exact identifier
+  extent rules for the active language mode (`XID`/C11/C99 tables, `$`
+  handling, UTF-8 / UCN decoding and continuation recovery, `\N{...}`,
+  literal prefix rejection, and rejecting `defined`), without mutating
+  `Lexer` state, interning symbols in `Interner`, emitting diagnostics on
+  malformed lines, or expanding macros; zero cost when recording is off or
+  in `Structure` scope.
 - `expansions_of(d)` lists the expansions of a definition (a scan).
 
 **Origin.** `origin(sm, loc) -> Origin` (a binary search; nothing is
@@ -1157,7 +1255,9 @@ group, live and dead rows alike, and nested groups nest, so every
 skipped byte lies in one innermost group. `conds_in(span)` lists the
 rows whose `#` lies in a span (a scan). Inclusion directives
 (`#include`, `#include_next`, `#import`, `#embed`) in a skipped group
-are recorded in `skipped_inclusions()` (below); every other
+are recorded in `skipped_inclusions()` (below), and `#define`/`#undef`
+directives in a skipped group are recorded in `skipped_macros()` (in
+`Full` scope, WP-3970); every other
 non-conditional directive in a skipped group is not recorded. When the file ends inside a conditional
 (the error `unterminated conditional directive`), each open opener,
 dead ones included, is flagged `UNTERMINATED` and its chain has no
@@ -1486,8 +1586,9 @@ computed `#include` / `#include_next` / `#import` skipped by an include
 guard or `#pragma once` (or a malformed computed directive) still records
 its reads because the operand was expanded. Conditional and inclusion reads
 share one per-directive reads table (`Stage3::reads` and
-`Stage3::dir_reads`: 8 bytes per directive with reads plus 16 per read; one
-bit per read is reserved; an on-demand 8-byte-per-row lookup index is built
+`Stage3::dir_reads`: 8 bytes per directive with reads plus 16 per read; bits
+28–29 of each read hold its shadow-preprocessing divergence, zero with it
+off; an on-demand 8-byte-per-row lookup index is built
 only when the record contains an inclusion read), with zero cost when
 recording is off or in `Structure` scope, carried through PCH snapshots
 (`FORMAT_VERSION` 211; module declaration images do not carry `PpRecord`, so
@@ -1622,15 +1723,18 @@ input give equal `CondIx` and `IncIx`, as they do `DefIx` and `ExpIx`.
 after the compile with `-fsyntax-only` (and code generation), or in place
 of the preprocessed text with `-E`, where one `tok <spelling> <origin>`
 line per output token at a macro location comes first (an `#embed`'s bytes too, origin `embed`: they are an expansion of the directive, WP-2544). Lines:
-`def <key> <name>[(<params>)] <source> [dir <#>..<end>] = <body>
+`def <key> <name>[(<params>)] <source> [prov <cmdline|predefine|cmdline,predefine>] [dir <#>..<end>] = <body>
 [ended ...]`, `param <def> <i> <name> <loc> uses <b3:plain|str|paste[/va-opt]>...`,
-`undef <key> <name> ends <def>|none`, `exp <key> <name> def <def>
+`undef <key> <name> [forced-include] [prov <flags>] ends <def>|none`,
+`skipped-def <key> <name>|- [fn] [prov <flags>] dir <#>..<end> [cond <cond-key>]`,
+`skipped-undef <key> <name>|- [prov <flags>] dir <#>..<end> [cond <cond-key>]`,
+`exp <key> <name> def <def>
 [parent <exp>] end <loc> [flags] [args <a0>...]`, then
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
-[file <name>] [dir <n>] [guard <def>] [ctx i<n>]`,
+[file <name>] [dir <n>] [guard <def>] [prov <flags>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
-operand <lo>..<hi> [file <name>|not-found] [cond <cond-key>]`, `cond <key> <kind>
-<outcome> [guard] [unterminated] [open <key>|stray] cond <lo>..<hi>
+operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
+<outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
 module name, then the unit's main file and how many more files the
@@ -1649,7 +1753,10 @@ each `inc` line any reads of its operand and `#embed` parameters, `read
 <def>|undefined at <loc> [exp <exp>]`, then `reads <cond> partial` when
 cut off; and after the `cond` lines, `line <key> dir <#>..<end>` per live
 `#line` / GNU line marker (omitting `<built-in>` markers), followed in `Full`
-scope by its `read <key> expanded ...` lines. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
+scope by its `read <key> expanded ...` lines. With shadow preprocessing on,
+a diverging `read` line ends its fields with ` div=direct|indirect`, an
+influenced `cond` line with ` influenced`, and a `shadow havoc=<f1|all>[
+params]` line precedes the last ("Shadow preprocessing"). A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
 in row order; the `inc` line that makes one says `ctx i<n>`, and every
 `def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond`, `line` and `once` line whose key lies in
 an instance ends with `in i<n>` (none in the main file), as do the
@@ -1687,7 +1794,9 @@ a record (stage 4) or a preprocessor-state record was installed, or a
 definition was met that the record did not see made (registered when
 first met, source `Restored`), `IMPORTED` when a module's unit was built
 from its declaration image, or a header unit's macros were met that the
-record did not see made (stage 4), and
+record did not see made (stage 4),
+`SHADOW_INCOMPLETE` (shadow preprocessing could not follow part of the
+run; "Shadow preprocessing"), and
 `LOC_SPACE_EXHAUSTED` when an expansion or an
 inclusion could not get its own locations (two inclusions may then share
 `Loc`s, and `inclusion_of` cannot tell them apart). Under `RESTORED` the
@@ -1738,7 +1847,11 @@ PCH's identity (spec/pch.md): a recording consumer of a snapshot built
 without the record restores it all the same, its record is `RESTORED`
 (the prefix's rows absent), and `-v` notes `snapshot restored without
 its preprocessing record`; a consumer that does not record skips the
-record's bytes.
+record's bytes. Shadow preprocessing's tables are not carried
+(`FORMAT_VERSION` 217 for the skipped field): a consumer with it on
+marks its record `SHADOW_INCOMPLETE` and makes every restored read (the
+stack events' included) `Indirect`; a consumer with it off clears their
+divergence bits, so each is `None`.
 
 *Header units.* A header unit's exports go through the
 preprocessor-state record (spec/modules.md §11.13 "Header units"),
@@ -1775,7 +1888,7 @@ conditional structure of a translation unit can set
 `-fkiln-pp-record=structure`, `FrontEndOptions::pp_record_scope`; the
 default is `PpRecordScope::Full`, matching bare `-fkiln-pp-record` and
 `-fkiln-pp-record=full`). `PpRecord::scope()` reports which scope the
-record holds.
+record holds. Shadow preprocessing (`PpOptions::shadow`) forces `Full`.
 
 *Kept vs. unstored tables.* `Structure` scope keeps the file and
 conditional structure tables: `conds` (with stage-3 `enclosing` and
@@ -1809,6 +1922,8 @@ nothing was recorded:
 | `param_uses(d, p)` | empty `Vec` |
 | `expansions_of(d)` | empty iterator |
 | `undefs()` | `&[]` |
+| `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
+| `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
 | `mades()`, `mades_of(e)` | empty iterator |
@@ -1879,13 +1994,13 @@ recording peak RSS overhead by ~63% (-4.79 MiB on `-fsyntax-only`,
 measurement host to measure `SemaExpr.cpp`.)
 
 **Cost.** Per expansion 24 bytes, per argument 8, per argument token 4,
-per definition 32 plus the retained `MacroDef`, per parameter 4, per
-`#undef` 24, and 8 per source-manager macro entry; per conditional
-directive 20, per inclusion directive 72 plus its written name, per
+per definition 32 plus the retained `MacroDef` (with `Provenance` in existing padding), per parameter 4, per
+`#undef` 24 (with `Provenance` in existing padding), per skipped macro directive 48 plus its name text (in `Full` scope only), and 8 per source-manager macro entry; per conditional
+directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
 per made row 8 bytes plus 4 per operand, per stringize entry with at
@@ -2009,6 +2124,250 @@ unit's definitions, a named module imported from its image answers
 goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.include/record` (including `skipped-group.cpp`) and
 `cpp.embed/record`.
+
+### Shadow preprocessing (WP-3906)
+
+A client edits some files (*volatile*) and treats the rest (*stable*) as
+read-only. For each conditional and inclusion decision in stable text it
+needs to know whether the outcome could differ in a build in which the
+volatile files' directives do not exist. Shadow preprocessing answers per
+read of the preprocessing record, during the one real run: kiln never runs
+a second preprocessor. `PpOptions::shadow: Option<Shadow>` (default `None`)
+turns it on; it forces the record on in `Full` scope.
+
+**Options.** `Shadow { volatile: VolatileFn, havoc: Havoc, params: bool }`
+(`Shadow::new(volatile)` for the defaults). `VolatileFn` wraps
+`Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>`, asked at each
+inclusion that finds a file (also a skipped one) and at each entry, once
+per `FileId` and spelling (`ShadowFile { file, name, system }`, `name` the
+path the lookup found it by, else the file's name). Volatile is sticky:
+once any spelling answers `true` the file is volatile for the rest of the
+run, whatever spelling reaches it later. A file already entered as stable
+that a later spelling makes volatile marks the record `SHADOW_INCOMPLETE`
+and is a world-unknown (the earlier instance was followed as stable), so
+the classification does not depend on include order for the answers it
+promises. Spellings of one file differ through symbolic links, `..`, hard
+links and case on a case-insensitive file system, so an API client should
+match by identity (canonical paths, or the file system's file
+identities) rather than by text. A file the classifier cannot tie to a
+volatile root is stable, and naming such files is the client's
+responsibility: a hard link into a volatile directory reached only by its
+other name, and a file a symbolic link inside a volatile directory points
+to (`own/k.h -> ../dep/k.h`) when it is reached only as `dep/k.h` (when it
+is also reached as `own/k.h`, it turns volatile there, as above).
+Volatility comes from the spellings this run met, so on a translation
+unit that fails, `-E` (which reads to the end) and `-fsyntax-only` (whose
+run a fatal error cuts short) can disagree. The `<built-in>` predefines
+buffer is stable without asking. `Havoc` is `F1` (default) or `All`
+(below). `params` (V4) is reserved: param roots are not computed yet.
+Driver:
+`-fkiln-pp-shadow-volatile=<prefix>` (repeatable; prefixes and names are
+resolved against the working directory, `-working-directory` included; a
+file is volatile when its spelling lies under a prefix at a
+path-component boundary, resolved lexically or with symbolic links
+resolved (each side both ways), or when the file or a directory above its
+canonical path is the file or directory a prefix names, by device and
+inode: a hard link to a prefix that names a file, a prefix spelled in
+another case on a case-insensitive file system; the prefixes are resolved
+once, when the run starts: a prefix that does not exist then matches only
+lexically, and the answer for each directory above a file is kept for the
+whole run), `-fkiln-pp-shadow-havoc=f1|all`,
+`-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
+`-fkiln-dump-pp-record` (spec/driver.md).
+
+**The variant family.** A *variant* is a preprocessing run of the same
+main file, with the same options and the same file system for stable
+files, in which:
+
+- **V1 (no volatile event).** No state-changing event whose outermost
+  location (the expansion location of its directive's `#`, or of the
+  token that ran it) lies in a volatile file takes effect: no directive,
+  no `_Pragma`, no `__COUNTER__` increment. A stable macro expanded in
+  volatile text that runs `_Pragma` or `__COUNTER__` is a volatile event.
+  Volatile text contributes nothing else to preprocessor state.
+- **V2″ (roots are entered), an explicit assumption.** Every stable
+  instance entered *from a volatile file* here is also entered in the
+  variant, in the same order relative to the other stable text, as an
+  instance of the same file found by the same lookup (same `FileId`,
+  search-list index and includer directory); its depth and path spelling
+  may differ. Kiln does not assume that an instance entered from a stable
+  file is entered in the variant: that follows, or not, from that
+  inclusion's own decision. A variant is the same translation unit
+  without the volatile events; a stable header compiled as its own main
+  file is outside the family, and there is no special fail-closed rule
+  for `#include_next`, once marks or guards of the roots.
+- **V3 (arbitrary rebinding).** At any mention in stable text of a name
+  whose binding here differs from its V1 binding, the name may be bound
+  to anything, subject to **B (closed bindings)**: the replacement list
+  is properly nested in parentheses. It may end in a function-like macro
+  name, so it may consume the parenthesized group after the mention, but
+  it does not open a `(` it does not close. A rebinding that opens a
+  parenthesis it does not close is outside the family.
+- **V4 (params only).** Each `-D`/`-U` may be absent or different.
+- **W (no fatal shape).** A variant in which a V3 binding makes the
+  preprocessor report `unterminated function-like macro invocation` is
+  outside the family.
+- **S (`F1`, rebindings only).** Under `F1`, a variant in which a
+  `pop_macro` run by a V3 binding's expansion undoes a `push_macro` run
+  by an earlier, different V3 binding's expansion is outside the family.
+  Under `All` there is no S.
+
+Not varied: the command line (without V4), the search path, the target,
+the clock (`__DATE__`, `__TIME__`, `__TIMESTAMP__` never diverge).
+
+**The contract.** `Read::divergence() -> Divergence` is `None`,
+`Direct` or `Indirect`:
+
+> `None` ⇒ in every variant, this read finds the same binding or value.
+
+The promise holds however the run ends, a fatal error included: a record
+with `SHADOW_INCOMPLETE` (below) has every read `Indirect`. The moment the
+flag first turns on, every read made so far is rewritten `Indirect` in one
+pass, and every later read is stored `Indirect`. `PpRecord::divergence(&Read)`
+answers the same as `Read::divergence()` (a copy of a read taken before
+the flag turned on keeps its old answer). The reads of a `push_macro` /
+`pop_macro` event (`ReadOwner::Stack`) are not followed yet: with shadow
+preprocessing on, each is `Indirect`.
+
+`Direct`: the name's current binding (or non-binding) was made by a
+volatile `#define` or `#undef`, and its binding under V1 is known.
+`Indirect`: every other case in which sameness is not proved. A wrong
+`None` is a correctness bug; an unneeded `Indirect` costs precision only,
+and every rule fails closed. Consequence: when every read of a
+conditional row is `None` and the row is not partial, the row has the
+same outcome in every variant that evaluates it. This holds for
+conditional rows only: inclusion decisions carry no read yet (until K2),
+so the absence of `Indirect` on an inclusion row is not proof of
+anything. The divergence is stored in `Read::bits`
+bits 29 (diverges) and 28 (direct); with shadow preprocessing off both are
+zero and the record, its snapshot bytes and its dump are what they were
+without it.
+
+**`influenced`.** `PpRecord::influenced(c)` is defined on every
+conditional row, `Taken` included: `true` when the row's control was
+influenced, that is when it lies in a group of a conditional with a
+diverging read (or in the rows after a diverging row of its own
+conditional), in an instance entered by a diverging inclusion decision or
+under influenced control, or in a volatile file. `false` is a promise: in
+every variant that reaches the row's conditional, the row's directive is
+reached as here. It is `true` for every row when shadow preprocessing was
+off and when the record has `SHADOW_INCOMPLETE`.
+
+**Modes.** `Havoc::F1` (default, `f1`) is the hybrid: a havoc from
+may-run stable text (the skipped groups of a diverged conditional, the
+taint window after a mention) is handled as under `All` below, and a
+havoc from a V3 rebinding makes unknown only the names with stack events
+so far, plus every stack for later pops (`Stacked`, with S above).
+`Havoc::All` (`all`) is the strict mode: every havoc makes unknown the
+names with stack events so far, every stack for later pops, and also
+every name cleanly rebound since the first havoc (a later pop may undo a
+push made at an earlier havoc site). Step 1 computes no havoc (below), so both modes give the same
+answers; the mode is recorded (`PpRecord::shadow()`, `ShadowInfo { havoc,
+params, stats }`) and printed.
+
+**State.** A per-symbol flag byte (`HOT`: the binding may differ, so a
+lookup of it is a mention; `EVER_MACRO`; `EVENTED`: a stack event named
+it; `STACK_UNKNOWN`; bit 4 reserved for `HAVOCKED`); a sparse map from
+hot names to their shadow (`NameShadow`: the V1 binding when known,
+the shadow `push_macro` stack when known, and whether the binding is
+direct), normalized so that an entry equal to the real state is dropped;
+per instance, its volatile / stable class and control bits; per
+conditional row, its control and divergence bits on the record; once and
+guard marks that may differ; whether `__COUNTER__` may differ. The rules
+for `#define`/`#undef`, `push_macro` and `pop_macro` (`ShadowState::
+define`/`push`/`pop`) take the site of the event: volatile (the shadow
+keeps the V1 binding and the name becomes `Direct`), clean (stable text
+under clean control: the shadow follows the real change, or pops its
+own stack), or influenced (stable text under influenced control: the
+binding or stack becomes unknown). A volatile push/rebind/pop balanced
+inside volatile text leaves nothing behind.
+
+**Step-1 stand-ins.** Where the later steps compute precise results, step
+1 uses fail-closed stand-ins; a *world-unknown* makes every binding and
+every stack unknown and `__COUNTER__` divergent (all names hot):
+
+- a *mention* (the lookup, with expansion on, of a hot name from a stable
+  instance; `defined`, `#ifdef` and the `push_macro` operand string are
+  not mentions) is a world-unknown, and in a directive taints the
+  directive (its inclusion decision diverges, its `#line` diverges);
+- a skipped group, or an unevaluated `#elif`, of a conditional with a
+  diverging read is a world-unknown and makes the instance's line state
+  divergent;
+- an inclusion decision diverges when its operand was tainted, after any
+  world-unknown, when its file's once mark or guard mark may differ (or,
+  for an `#import`, whether the file was entered: an instance that ran
+  under influenced control counts as a guard mark that may differ), or
+  when the guard macro is hot. A diverging skip is a world-unknown; an
+  instance entered by a diverging decision, or under influenced control,
+  has influenced control throughout. Inclusion decisions record no read of
+  their own yet (K2 is a later step);
+- a directive dropped inside macro arguments in stable text is a
+  world-unknown;
+- builtins: `__COUNTER__` diverges after a world-unknown or an influenced
+  increment; `__LINE__` when the instance's line state diverges (an
+  influenced `#line` or line marker, a diverged skip); `__FILE__` and
+  `__FILE_NAME__` also when a volatile file is on the include chain;
+  `__INCLUDE_LEVEL__` when a volatile file is on the chain;
+  `__BASE_FILE__` when the main file is volatile; `__has_include`-like
+  queries, feature queries and `_Pragma` when a mention happened while
+  their operand was read.
+
+**`SHADOW_INCOMPLETE`.** `RecordFlags::SHADOW_INCOMPLETE` (dump name
+`shadow-incomplete`) says shadow preprocessing could not follow part of
+the run, so nothing it computed is a promise: every read is `Indirect`
+(the reads made before the flag first turned on are rewritten at that
+moment, later ones are stored so) and `influenced` answers `true` for
+every row. Set when a PCH snapshot or a preprocessor-state record is
+restored (the shadow tables are not carried; the restored reads, the
+stack events' included, are `Indirect`), on any header-unit
+import, on the include depth limit, on `TRUNCATED` or
+`LOC_SPACE_EXHAUSTED`, when a file entered as stable is later classified
+volatile (Options), and when the run assembles (`-x
+assembler-with-cpp`). A restore and a header-unit import are also
+world-unknowns.
+
+**Dump.** With shadow preprocessing on, the dump prints `shadow
+havoc=<f1|all>[ params]` before the gap line, ` div=direct` or
+` div=indirect` on a diverging `read` line (after `exp`), and
+` influenced` on an influenced `cond` line (before `in i<n>`).
+
+**Cost.** Per conditional row 1 byte on the record; no per-read cost
+(the divergence lives in `Read::bits`); a per-symbol flag byte and the
+sparse map in the preprocessor; nothing with it off. On `<bits/stdc++.h>`
+with nothing volatile (`-std=c++26`, release build of `kiln_pp`,
+`KILN_PP_SHADOW_COST=21 pp_shadow shadow_cost`, two runs of 21
+interleaved triples on a loaded host): the median ratio of shadow to
+recording time within a triple is 1.0097 and 0.9918 (within noise, under
+the 2% bound); the record grows from 10,076,623 to 10,207,783 bytes (+131 KB,
+1.3%: 115,915 rows); peak RSS of a 5-run process is 102.2–102.4 MiB
+recording and 103.0–103.1 MiB with shadow preprocessing (+0.7%). Every
+read is `None` and no row is influenced there.
+
+**Later steps** (the WP-3906 design's PR plan): precise
+mentions and havoc with taint windows (until then a mention is a
+world-unknown), precise skipped groups of a diverged conditional (K3),
+line state and builtin values (K5), inclusion decisions as reads (K2),
+param roots (K4, `params`) and the differential fuzzer (K6). The mode
+measurement (`F1` against `All` on LLVM `lib/Support`) needs the havoc
+of step 2.
+
+**Tests.** `crates/kiln_pp/tests/pp_shadow.rs` (the design's repros, each
+with a diverging final read; `Direct` reads; the controls whose reads stay
+`None`; a balanced volatile stack; `defined` is not a mention;
+`__INCLUDE_LEVEL__` under a volatile and a stable main file; the record
+and `-E` identical with it off and on; `<bits/stdc++.h>` with nothing
+volatile; the cost probe; a `SHADOW_INCOMPLETE` record's reads fail
+closed, also cut short; stack-event reads fail closed, also restored
+from a PCH prefix, and are `None` again in a consumer with it off), the
+unit tests of `crates/kiln_pp/src/shadow.rs`
+(the transfer rules), `crates/kiln_driver/src/args.rs` (`pp_shadow_flags`),
+`crates/kiln_driver/tests/pp_shadow_volatile.rs` (a volatile file reached
+through a symbolic link to it, a search directory or a prefix that is a
+symbolic link; `-working-directory`; a stable spelling met before the
+volatile one, also with a read before the volatile spelling is met; a
+hard link to a prefix file; a prefix in another case,
+where the file system is case-insensitive),
+and the dump goldens under `tests/conformance/cpp.cond/shadow`.
 
 ## Behavior (the standard is normative; clang 19 decides what it leaves open)
 
@@ -2167,7 +2526,11 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
   marker, as clang's `EnterFile` does for its include location. The flag-to-config
   mapping is the driver's (`spec/driver.md` "Predefines").
   The builtin macros are entries in the macro table with
-  `MacroDef::is_builtin` set, so `#ifdef __has_include` is true.
+  `MacroDef::is_builtin` set and `MacroDef::builtin() -> Option<Builtin>`
+  returning their `Builtin` variant (`Counter`, `Line`, `File`, `FileName`,
+  `IncludeLevel`, etc.; `None` for non-builtin macros, WP-3977), so
+  `#ifdef __has_include` is true and tooling clients can classify builtin
+  expansions directly.
   `__DATE__`, `__TIME__` and `__TIMESTAMP__` can be fixed through
   `reproducible_time` and `timestamp`.
 

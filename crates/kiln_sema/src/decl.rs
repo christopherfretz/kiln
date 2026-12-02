@@ -99,6 +99,9 @@ const CLASSIFY_MEMO_MAX: usize = 4096;
 pub(crate) struct ClassifyMemo {
     stamp: u64,
     map: kiln_source::fx::FxHashMap<(Symbol, Option<DeclId>, bool), NameClass>,
+    /// Namespace declarations are indexed as the AST grows, independent of
+    /// the stamp for the currently visible bindings.
+    pub(crate) namespaces: crate::lookup::NamespaceNameIndex,
     /// Memo for [`Sema::subobjects_have_constexpr_dtor`] in C++20 (WP-3948),
     /// keyed by completed class definition `DeclId`, so deep multi-field
     /// class DAGs stay linear instead of exponential. Kept inside this
@@ -4064,6 +4067,14 @@ impl Sema<'_, '_> {
             || self.has_explicit_inst_head()
             || self.templ.member_spec.is_some()
             || !self.templ.spec_headers.is_empty();
+        // A declarator-id that gets an entry (qualified, a friend's, an
+        // explicit specialization's or instantiation's): its
+        // redeclaration lookup runs now (spec/ast.md §18.17.1).
+        if self.lmarks.on
+            && (d.id_link != kiln_ast::written_refs::RefQualifier::NONE || d.friend || explicit)
+        {
+            self.note_lookup_mark_at(d.name_loc(), true);
+        }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;
         self.release_after_def_held();
@@ -6631,6 +6642,7 @@ impl Sema<'_, '_> {
                         && !(friend && d.trailing_requires.is_some())
                         && self.enclosing_linkage_lang(self.context()) == Some(LinkageLang::C);
                     let msg = if same_params && !both_c && !self.is_c() && !abis_differ {
+                        invalid_redecl = true;
                         self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc())
                     } else if extern_c_redecl || both_c || self.is_c() || abis_differ {
                         invalid_redecl = true;
@@ -11354,6 +11366,12 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
+        // The tag's lookup runs now, past what the parser read after the
+        // name (`: T` of an enum); its entry takes this mark
+        // (spec/ast.md §18.17.1).
+        if let Some((_, at)) = name {
+            self.note_lookup_mark_at(at, true);
+        }
         self.act_on_tag_impl(
             keyword,
             name,
@@ -11680,6 +11698,15 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
+        if use_ == TagUse::Definition
+            && !is_enum
+            && !self.is_c()
+            && loc.is_valid()
+            && loc != h.loc
+            && self.enclosing_linkage_lang(d) == Some(LinkageLang::C)
+        {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, loc);
+        }
         if let Some(nns) = qual_nns
             && matches!(use_, TagUse::Definition | TagUse::Declaration)
             && !conflict
@@ -12580,6 +12607,8 @@ impl Sema<'_, '_> {
         self.builder().complete_record_definition(r, bits);
         if invalid {
             self.invalidate(r);
+        } else {
+            self.check_extern_c_compat(r);
         }
         let own = self.own_aligned(r);
         self.check_alignas_underalignment(r, &own);
@@ -13336,7 +13365,7 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 self.ast.add_using_directive(e, nominated);
-                self.written_walk_prov.udir_unique.clear();
+                self.note_udir_decl(e, nominated, d);
             }
         }
         d
@@ -14147,7 +14176,7 @@ impl Sema<'_, '_> {
         while i > start as usize && text.get(i - 1).is_some_and(u8::is_ascii_whitespace) {
             i -= 1;
         }
-        u32::try_from(i).ok().filter(|&o| o > start).map(|o| sm.loc(file, o))
+        u32::try_from(i).ok().filter(|&o| o > start).and_then(|o| sm.loc_in_range_of(t, o))
     }
 
     // -- name classification -----------------------------------------------------
@@ -14547,6 +14576,12 @@ impl Sema<'_, '_> {
         nested: bool,
         f: impl FnOnce() -> NameClass,
     ) -> NameClass {
+        // A classification is a lookup, also when the memo answers it,
+        // except in a dependent scope, where none runs (spec/ast.md
+        // §18.17.1, [temp.dep.type]/6).
+        if self.records_ref_marks() && qualifier.is_none_or(|q| !self.is_dependent_ctx(q)) {
+            self.note_lookup_mark();
+        }
         let stamp = self.lookup_stamp();
         let key = (name, qualifier, nested);
         {

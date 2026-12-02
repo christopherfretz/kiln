@@ -85,6 +85,7 @@ impl Preprocessor<'_, '_> {
         rec: Option<(crate::preprocessor::Def, u32)>,
     ) -> Option<PpTok> {
         let at = t.tok.span;
+        let seq0 = self.shadow_seq();
         let lp = self.lex();
         if !lp.is_punct(Punct::LParen) {
             self.emit(Diag::new(DiagId::pp_pragma_operator_malformed, at));
@@ -131,7 +132,8 @@ impl Preprocessor<'_, '_> {
         let old = self.rec_cur;
         let mut exp = u32::MAX;
         if let Some((def, parent)) = rec {
-            exp = self.rec_builtin_expansion(&def, at.lo, rp.tok.span.lo, parent);
+            let div = self.shadow_builtin(crate::Builtin::Pragma, seq0);
+            exp = self.rec_builtin_expansion(&def, at.lo, rp.tok.span.lo, parent, div);
             self.rec_cur = exp;
         }
         let toks = self.lex_pragma_string(&text, Span::new(at.lo, rp.tok.span.hi), at);
@@ -368,10 +370,16 @@ impl Preprocessor<'_, '_> {
             return;
         }
         self.once_files.insert(file);
+        self.shadow_once(file);
         if self.record.is_some() {
             let at = self.sm.expansion_loc(start);
+            let (base_prov, enclosing_cond, rec_inc) = self
+                .cur_file_ref()
+                .map_or((crate::record::Provenance::EMPTY, u32::MAX, u32::MAX), |f| {
+                    (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec), f.rec_inc)
+                });
             if let Some(r) = self.record.as_deref_mut() {
-                r.once(at);
+                r.once(at, file, base_prov, enclosing_cond, rec_inc);
             }
         }
     }
@@ -457,16 +465,23 @@ impl Preprocessor<'_, '_> {
         let text = sp.get(1..sp.len().saturating_sub(1)).unwrap_or("");
         let name = self.interner.intern(text);
         let exp = self.rec_pragma;
+        self.shadow_stack_event(name, push);
         if push {
             let cur = self.macros.get_rc(name).cloned();
             if let Some(d) = &cur {
                 // Allow the pushed definition to be redefined later.
                 d.allow_redef.set(true);
             }
-            if let Some(r) = self.record.as_deref_mut()
-                && r.is_full()
-            {
-                r.stack_event(start, name, StackKind::Push, cur.as_ref(), None, exp);
+            if self.rec_full() {
+                let (base_prov, enclosing_cond) =
+                    self.cur_file_ref().map_or((crate::record::Provenance::EMPTY, u32::MAX), |f| {
+                        (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec))
+                    });
+                let interner = self.interner;
+                if let Some(r) = self.record.as_deref_mut() {
+                    r.stack_event(start, name, StackKind::Push, cur.as_ref(), None, exp);
+                    r.push_macro_prov(name, interner, base_prov, enclosing_cond);
+                }
             }
             self.pushed.entry(name).or_default().push(cur);
             return;
@@ -487,9 +502,14 @@ impl Preprocessor<'_, '_> {
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {
             let cur = self.macros.get_rc(name).cloned();
+            let (base_prov, enclosing_cond) =
+                self.cur_file_ref().map_or((crate::record::Provenance::EMPTY, u32::MAX), |f| {
+                    (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec))
+                });
+            let interner = self.interner;
             if let Some(r) = self.record.as_deref_mut() {
                 r.stack_event(start, name, StackKind::Pop, def.as_ref(), cur.as_ref(), exp);
-                r.pop(start, def.as_ref(), cur.as_ref());
+                r.pop(start, name, def.as_ref(), cur.as_ref(), base_prov, enclosing_cond, interner);
             }
         }
         match def {

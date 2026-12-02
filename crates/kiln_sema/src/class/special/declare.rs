@@ -6,7 +6,7 @@
 
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FnSpec};
 use kiln_ast::names::{DeclName, OverloadedOperator};
-use kiln_ast::types::{ExcSpec, FuncInfo, RefQual};
+use kiln_ast::types::{ExcSpec, FuncInfo, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -569,6 +569,7 @@ impl Sema<'_, '_> {
         let mut prev_ok = None;
         let mut ty = ty;
         let mut redecl_invalid = false;
+        let mut own_conv = None;
         if in_class {
             if let Some(p) = matched
                 && !*invalid
@@ -593,7 +594,10 @@ impl Sema<'_, '_> {
                     self.emit(m);
                     return None;
                 }
-                Some(p) if let Some((id, sel)) = self.defaulted_member_definition(p) => {
+                Some(p)
+                    if !(self.at_explicit_head() && self.templ.explicit_inst.is_some())
+                        && let Some((id, sel)) = self.defaulted_member_definition(p) =>
+                {
                     self.emit(self.diag(id, sloc).arg(sel));
                     return None;
                 }
@@ -613,6 +617,17 @@ impl Sema<'_, '_> {
                             (sloc, &fname, fix_at),
                         )
                         .0;
+                    // The declared target is the earlier declaration's
+                    // when its exception specification is inherited: the
+                    // target written here is kept for the per-specialization
+                    // table (spec/sema-templates.md §5.8).
+                    if let Shape::Conv(t) = shape
+                        && let TypeView::Function(f) = self.ast.types.view(ty.ty())
+                        && f.ret() != t
+                        && self.is_instantiation_dependent_type(t)
+                    {
+                        own_conv = Some(t);
+                    }
                 }
                 // A declarator with an invalid parameter (a type defined in
                 // the parameter clause, [dcl.fct]/17) was diagnosed already
@@ -752,6 +767,9 @@ impl Sema<'_, '_> {
         let vds = ds_virt.as_ref().unwrap_or(ds);
         let virt = self.virtual_decl(vds, d, ty, site, &mut spec);
         let f = self.builder().function(h, fkind, ty, spec, prev_ok);
+        if let Some(t) = own_conv {
+            let _ = self.templ.conv_written_ret.insert(f, t);
+        }
         self.finish_virtual_decl(f, &virt);
         if redecl_invalid || *invalid {
             self.invalidate(f);
@@ -864,7 +882,8 @@ impl Sema<'_, '_> {
                 }
             };
             let Ok(o) = u32::try_from(start) else { break };
-            out.push((word, sm.loc(file, o)));
+            let Some(at) = sm.loc_in_range_of(rparen, o) else { break };
+            out.push((word, at));
         }
         out
     }
@@ -879,7 +898,7 @@ impl Sema<'_, '_> {
         while i < text.len() && text[i].is_ascii_whitespace() {
             i += 1;
         }
-        u32::try_from(i).map_or(loc, |o| sm.loc(file, o))
+        u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(loc, o)).unwrap_or(loc)
     }
 
     /// [class.dtor]/1: the class-name after `~` names the class

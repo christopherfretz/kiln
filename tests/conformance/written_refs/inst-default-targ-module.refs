@@ -10,6 +10,6 @@ default_targ_mod.cppm:10:31-10:35  expr  'call' -> dm::call<S, 4>@default_targ_m
 12:24-12:28  expr  'call' -> dm::call<dm::U, 8>@default_targ_mod.cppm:9:46 found=dm::call@default_targ_mod.cppm:9:46 q=12:20 in=run@12:5
 12:40-12:42  nns  'dm' -> dm@default_targ_mod.cppm:2:18 in=run@12:5
 12:44-12:51  expr  'in_unit' -> dm::in_unit@default_targ_mod.cppm:10:12 q=12:40 in=run@12:5
-token-less  default_targ_mod.cppm:7:28  builtin-conversion -> (builtin) how=builtin
-token-less  default_targ_mod.cppm:9:26  builtin-conversion -> (builtin) spec=dm::call<dm::S, 4>@default_targ_mod.cppm:9:46 how=builtin
-token-less  default_targ_mod.cppm:9:26  builtin-conversion -> (builtin) spec=dm::call<dm::U, 8>@default_targ_mod.cppm:9:46 how=builtin
+token-less  default_targ_mod.cppm:7:28  builtin-conversion -> (builtin) in=dm::U::s@default_targ_mod.cppm:7:15 how=builtin
+token-less  default_targ_mod.cppm:9:26  builtin-conversion -> (builtin) in=dm::call@default_targ_mod.cppm:9:46 spec=dm::call<dm::S, 4>@default_targ_mod.cppm:9:46 how=builtin
+token-less  default_targ_mod.cppm:9:26  builtin-conversion -> (builtin) in=dm::call@default_targ_mod.cppm:9:46 spec=dm::call<dm::U, 8>@default_targ_mod.cppm:9:46 how=builtin

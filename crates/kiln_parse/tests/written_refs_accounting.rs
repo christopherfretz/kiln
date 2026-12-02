@@ -2102,24 +2102,51 @@ fn pattern_nodes_join_definition_sets() {
     );
 }
 
+/// What [`verify_routes_and_bringers_in`] checked in one TU: the ADL sets,
+/// the complete route sets, the rows of unqualified function names and operators
+/// selecting a non-member function (P), and the violations.
+struct RouteCheck {
+    adl: usize,
+    routes: usize,
+    presence: usize,
+    bad: Vec<String>,
+}
+
+/// [`verify_routes_and_bringers_in`] without a host (the x86-64
+/// predefines, no system headers): `(adl, routes, violations)`.
+fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, Vec<String>)> {
+    verify_routes_and_bringers_in(path, src, None).map(|c| (c.adl, c.routes, c.bad))
+}
+
 /// Verifies WP-3885 invariants A1, A2, C1, C3, and C4 on every `WrittenRef`,
-/// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU.
+/// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
+/// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
+/// unqualified function name, operator, or literal operator that selects
+/// a non-member function has a route set (WP-3962). Allocation and
+/// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside
+/// P. `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
     clippy::too_many_lines,
-    reason = "checks all five WP-3885 invariants across all four row tables"
+    reason = "checks all six route invariants across all four row tables"
 )]
-fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, Vec<String>)> {
+fn verify_routes_and_bringers_in(
+    path: &Path,
+    src: &str,
+    host: Option<&Host>,
+) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
-    use kiln_ast::written_refs::{AdlSet, RefLookup, Route, RouteKind, SUBST_DEPENDENT};
+    use kiln_ast::written_refs::{
+        AdlSet, QualLink, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, SUBST_DEPENDENT,
+    };
 
     let sm = SourceManager::new();
     let name = path.to_string_lossy().into_owned();
     let main = sm.add_virtual(&name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_ref_keys: true, ..parse_options(None) };
-    let pp = preprocessor(&sm, &engine, &interner, main, None);
-    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { written_ref_keys: true, ..parse_options(host) };
+    let pp = preprocessor(&sm, &engine, &interner, main, host);
+    let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
     if engine.error_count() > 0 {
@@ -2226,7 +2253,7 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
             return false;
         }
         let k = ast.decls.get(e).kind();
-        if !k.is_function()
+        if !(k.is_function() || k == DeclKind::FunctionTemplate)
             || matches!(
                 k,
                 DeclKind::CXXMethod
@@ -2246,6 +2273,65 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
             )
         })
     };
+
+    let mut presence_checked = 0usize;
+    let mut check_presence = |label: &str,
+                              w: kiln_ast::written_refs::WrittenRefId,
+                              entity: Option<kiln_ast::DeclId>,
+                              present: bool| {
+        let r = refs.get(w);
+        let Some(e) = entity else { return };
+        // An operator or a literal operator selecting a non-member
+        // function ([over.match.oper], [over.literal]).
+        // Allocation and deallocation functions ([expr.new], [expr.delete])
+        // are not looked up as operators.
+        let alloc = ast.decls.get(e).name().as_operator().is_some_and(|o| {
+            use kiln_ast::names::OverloadedOperator as OO;
+            matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
+        });
+        let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
+            && !alloc
+            && is_nonmember_fn(entity);
+        let name = r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && is_nonmember_fn(entity);
+        if !oper && !name {
+            return;
+        }
+        presence_checked += 1;
+        if !present {
+            let what = if name { "unqualified reference" } else { "operator" };
+            let at = sm
+                .line_col(r.range.lo)
+                .map(|x| format!("{}:{}", x.line, x.col))
+                .unwrap_or_default();
+            let mut nm = String::new();
+            kiln_ast::types::TypeNames::write_decl_name(ast, e, true, &mut nm);
+            bad.push(format!(
+                "{label}: P violated: {what} of non-member {nm} ({:?} {:?}) at {at} has no route set",
+                r.role, r.how
+            ));
+        }
+    };
+    for (id, r) in refs.iter() {
+        check_presence(&format!("entry#{id:?}"), id, r.entity, refs.route_set_id(id).is_some());
+    }
+    for (id, r) in refs.specs() {
+        check_presence(&format!("spec#{id:?}"), r.entry, r.entity, r.routes.is_some());
+    }
+    for (kid, _) in refs.subst_keys() {
+        for (i, r) in refs.subst_rows(kid).iter().enumerate() {
+            if r.flags & SUBST_DEPENDENT == 0 {
+                check_presence(
+                    &format!("subst#{kid:?}[{i}]"),
+                    r.entry,
+                    r.entity,
+                    r.routes.is_some(),
+                );
+            }
+        }
+    }
 
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
@@ -2345,12 +2431,32 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
                 }
                 RouteKind::Ordinary { scope, udir } => {
                     let scope_kind = ast.decls.get(scope).kind();
-                    if let Some(u) = udir {
-                        if ast.decls.get(u).kind() != DeclKind::UsingDirective {
-                            bad.push(format!(
-                                "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
-                            ));
+                    if udir.is_some() {
+                        // WP-3961: every directive of the path is one, each
+                        // earlier one nominates the namespace holding the
+                        // next (up to inline namespaces), and the last
+                        // nominates the namespace holding `found`.
+                        let dirs = refs.route_udirs(rt);
+                        for &u in dirs {
+                            if ast.decls.get(u).kind() != DeclKind::UsingDirective {
+                                bad.push(format!(
+                                    "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
+                                ));
+                            }
                         }
+                        for w in dirs.windows(2) {
+                            match (ast.using_target(w[0]), enclosing_ns(w[1])) {
+                                (Some(nom), Some(holder)) if in_ns_inline_closure(holder, nom) => {}
+                                (nom, holder) => bad.push(format!(
+                                    "{label}: C4 violated: udir chain step {:?} nominates {nom:?} but the next directive {:?} is in {holder:?}",
+                                    w[0], w[1]
+                                )),
+                            }
+                        }
+                        let Some(&u) = dirs.last() else {
+                            bad.push(format!("{label}: C4 violated: empty udir path"));
+                            continue;
+                        };
                         if !matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
                             bad.push(format!(
                                 "{label}: C4 violated: Ordinary udir route has non-namespace scope {scope:?} ({scope_kind:?})"
@@ -2444,7 +2550,7 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
         );
     }
 
-    Some((adl_checked, route_checked, bad))
+    Some(RouteCheck { adl: adl_checked, routes: route_checked, presence: presence_checked, bad })
 }
 
 /// WP-3885 invariant check (A1, A2, C1, C3, C4) over the written-reference
@@ -2456,33 +2562,36 @@ fn routes_and_bringers_satisfy_invariants() {
     let mut total_tus = 0usize;
     let mut total_adl = 0usize;
     let mut total_routes = 0usize;
+    let mut total_presence = 0usize;
     let mut bad = Vec::new();
     for d in dirs {
         let dir = conformance().join(d);
         let files = cpp_files(&dir);
         let base = dir.clone();
-        let (tus, adl, rts, b) = std::thread::Builder::new()
+        let (tus, adl, rts, presence, b) = std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn(move || {
-                let (mut tus, mut adl, mut rts) = (0, 0, 0);
+                let (mut tus, mut adl, mut rts, mut presence) = (0, 0, 0, 0);
                 let mut b = Vec::new();
                 for f in &files {
                     let Ok(src) = std::fs::read_to_string(f) else { continue };
                     let shown = f.strip_prefix(&base).unwrap_or(f).display().to_string();
-                    let Ok(r) = std::panic::catch_unwind(|| verify_routes_and_bringers(f, &src))
+                    let Ok(r) =
+                        std::panic::catch_unwind(|| verify_routes_and_bringers_in(f, &src, None))
                     else {
                         b.push(format!("{shown}: panic"));
                         continue;
                     };
-                    let Some((a, rt, errs)) = r else { continue };
+                    let Some(c) = r else { continue };
                     tus += 1;
-                    adl += a;
-                    rts += rt;
-                    for e in errs {
+                    adl += c.adl;
+                    rts += c.routes;
+                    presence += c.presence;
+                    for e in c.bad {
                         b.push(format!("{shown}: {e}"));
                     }
                 }
-                (tus, adl, rts, b)
+                (tus, adl, rts, presence, b)
             })
             .expect("spawn")
             .join()
@@ -2490,19 +2599,74 @@ fn routes_and_bringers_satisfy_invariants() {
         total_tus += tus;
         total_adl += adl;
         total_routes += rts;
+        total_presence += presence;
         for e in b {
             bad.push(format!("{d}/{e}"));
         }
     }
     eprintln!(
-        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {} violations",
+        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {} violations",
         bad.len()
     );
     assert!(
-        total_adl > 500 && total_routes > 1000,
-        "too few rows checked ({total_adl}, {total_routes})"
+        total_adl > 500 && total_routes > 1000 && total_presence > 1000,
+        "too few rows checked ({total_adl}, {total_routes}, {total_presence})"
     );
     assert!(bad.is_empty(), "{} WP-3885 invariant violations:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
+/// spec/ast.md §18.16.1, WP-3959) over a TU parsed with the host's
+/// libstdc++: `<bits/stdc++.h>`, or the source in `KILN_REFS_TU`.
+#[test]
+#[ignore = "parses <bits/stdc++.h> in-process (about a minute in a debug build)"]
+fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
+    let Some(host) = Host::new() else { return };
+    let src = std::env::var("KILN_REFS_TU").unwrap_or_else(|_| "#include <bits/stdc++.h>\n".into());
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
+    let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
+    eprintln!(
+        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} violations",
+        c.adl,
+        c.routes,
+        c.presence,
+        c.bad.len()
+    );
+    assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
+}
+
+/// The presence invariant P (spec/ast.md §18.16.1, WP-3959) on
+/// `tests/conformance/written_refs/Inputs/wp3959-kd1.h` and its uses: an
+/// instantiated unqualified call whose constexpr winner's definition is
+/// instantiated while the call is built keeps its route set (and the other
+/// route invariants hold).
+#[test]
+fn routes_survive_a_nested_constexpr_instantiation() {
+    let hdr = conformance().join("written_refs/Inputs/wp3959-kd1.h");
+    let mut src = std::fs::read_to_string(hdr).expect("the corpus header");
+    src.push_str(
+        "int run() {
+  ext::A<int> v{{0, 1}};
+  ext::B<int> w{{0, 1}};
+  int s = *legacy::adl_detail::begin_impl(v) + *legacy::adl_detail::begin_impl(w);
+  s += legacy::adl_detail::Holder<ext::A<int>>::first(v);
+  s += legacy::adl_detail::via_lambda(v);
+  s += legacy::adl_detail::last(v);
+  s += plain::adl_only(v);
+  return s + in_prefix();
+}
+",
+    );
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || verify_routes_and_bringers_in(Path::new("kd1.cpp"), &src, None));
+    let c = worker.expect("a thread").join().expect("no panic").expect("compiles without errors");
+    // begin_impl (trailing and body, three specializations), Holder,
+    // the generic lambda, last and adl_only.
+    assert!(c.presence >= 10, "too few function rows checked ({})", c.presence);
+    assert!(c.bad.is_empty(), "invariant violations:\n{}", c.bad.join("\n"));
 }
 
 /// WP-3885 invariants (including C4 for block-scope `Ordinary` routes and

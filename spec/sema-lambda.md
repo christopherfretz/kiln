@@ -311,6 +311,35 @@ generic) and, for the last three, a context declaration that prefixes its
 name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
+A static data member of a templated class (clang `TemplatedVariable`:
+`Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
+numbering context too: its out-of-class definition `template<class T>
+int TC<T>::c = g([]{…});` in the class template, a partial
+specialization or a member class of one, and that definition's
+instantiation (`_ZNK2TCIiE1cMUlvE_clEv`, `_ZNK3OutIiE2In1cMUlvE_clEv`);
+a non-templated class's (`int S::c = …;`, an explicit specialization's
+member) is not, and stays `$_N`. The instantiated definition of a member
+of a member class belongs to that class, as clang's does
+(`instantiate_static_member_def`). An instantiated default member
+initializer is numbered in its class with no context declaration
+(clang `InstantiateInClassInitializer` sets none, so `Normal` with
+`inTemplateInstantiation()` applies: `_ZNK2TCIiEUlvE_clEv`, where the
+non-template class's is `_ZNK2NC1mMUlvE_clEv`; clang 19 and 22). An
+instantiated default argument of a member function template's
+specialization is numbered per parameter only if the specialization was
+formed from the in-class declaration: clang forms it from the template's
+latest declaration, whose lexical context an out-of-line one keeps, so a
+`DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
+`$_0` (`spec_formed_out_of_line`, declarations being numbered in
+creation order). An explicit specialization (of a member function
+template, or of a member of a class template specialization) declared or
+defined outside its class is its own latest declaration, so its default
+argument's closure is `$_0` and internal (`_ZZN1G1fIiEEiiENK3$_0clEv`,
+`_ZZN1CIiE1fEiENK3$_0clEv`), never a `linkonce_odr` `d_` closure.
+WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+`tests/codegen/lambda_default_arg_member_template_out_of_line.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_decl.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_def.cpp`.
 `tests/codegen/lambda_in_template_mangling.cpp` checks the templated
 cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with
@@ -529,9 +558,38 @@ capture-default" at the `=` or `&`. So it is rejected at namespace scope,
 in a default argument, a template argument, a requires-clause, a static
 data member's initializer and a member's declared type, and accepted in a
 lambda nested in another lambda's body and in a (local or template)
-class's default member initializer. A simple-capture there fails as a
-capture of a variable without automatic storage duration; an init-capture
-alone is allowed (tests `expr.prim.lambda.capture/capture-default-*.cpp`).
+class's default member initializer. Post-parameter lambda declarator
+clauses (`noexcept`, trailing return type, trailing requires-clause) are
+parsed in the call operator's function context (`act_on_lambda_post_params`,
+WP-3953), so a capture-default directly inside them is accepted even on a
+namespace-scope lambda. Inside a `requires`-expression
+(`RequiresExprBody`), compat 19 unwraps `RequiresExprBody` to its
+enclosing function (as clang 19 does), while compat 22 treats
+`RequiresExprBody` as non-function scope so a capture-default is accepted
+only when `this` is capturable (`this_capturable` also checks open
+post-introducer lambdas whose `call_op` is not yet in `Sema.ctx`). A
+simple-capture there fails as a capture of a variable without automatic
+storage duration; an init-capture alone is allowed (tests
+`expr.prim.lambda.capture/capture-default-*.cpp`).
+
+**Enclosing locals in deferred requires-clauses** (WP-3953). When a
+constrained lambda or local class member inside a template function,
+generic lambda, or class template member function has its deferred
+constraints checked (`Substituter::seed_enclosing_params`), enclosing
+`(pattern_fn, inst_fn, target_child)` triples are recorded lazily and
+expanded by `map_enclosing_locals` only when substitution actually looks
+up a local declaration belonging to one of those enclosing pattern
+functions (avoiding body walks when constraints name no enclosing locals).
+`map_enclosing_locals` maps pattern local declarations (`Var`, `Binding`,
+`Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`, `TypeAlias`,
+`Function`, `NamespaceAlias`) to their instantiated counterparts by
+`(kind, name, loc)` with ambiguity rejection (duplicate keys stay
+unmapped), reading `InstFrame::subst_locals` (scoped per `template for`
+expansion iteration) while the enclosing body is still being substituted
+and walking the attached body along the lexical scope path to
+`target_child` (`collect_locals_for_target`) once complete (tests
+`expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-enclosing-local{,-fail}.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

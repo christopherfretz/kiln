@@ -5283,6 +5283,143 @@ int test_rng() { int sum = 0; for (int x : rng::Wrap{{1, 2}}) sum += x; return s
     });
 }
 
+/// WP-3962: every unqualified non-member function reference has a route
+/// set. A non-call's route follows its target-type-selected overload.
+#[test]
+fn noncall_function_references_share_ordinary_lookup_routes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{QualLink, REF_MEMBER, RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let expr_on = |line: u32, name: &str| {
+            refs.iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && sm.span_text(r.range) == Some(name)
+                })
+                .map_or_else(|| panic!("missing expression {name:?} on line {line}"), |(id, _)| id)
+        };
+
+        let int_call = expr_on(19, "pickf");
+        let double_call = expr_on(20, "pickf");
+        assert_ne!(refs.get(int_call).entity, refs.get(double_call).entity);
+        assert_ne!(refs.route_set_id(int_call), refs.route_set_id(double_call));
+        for (line, call) in [
+            (21, double_call), // address
+            (22, int_call),    // function-to-pointer conversion
+            (24, double_call), // default member initializer
+            (25, double_call), // member function return
+            (29, double_call), // argument
+            (30, double_call), // static_cast
+            (32, double_call), // function template definition
+            (36, double_call), // lambda init-capture
+        ] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.get(id).entity, refs.get(call).entity, "line {line}");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            assert_eq!(refs.route_set_id(id), refs.route_set_id(call), "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert_eq!(ast.decls.get(route.found).kind(), DeclKind::UsingShadow);
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+            assert!(refs.adl_set(id).is_none(), "line {line}");
+        }
+
+        for line in [53, 74] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: Some(_), .. }));
+        }
+        let chain = expr_on(58, "pickf");
+        assert_eq!(refs.route_state(chain), RouteState::Complete);
+        let [route] = refs.routes(chain) else { panic!("expected one transitive route") };
+        assert_eq!(refs.route_udirs(route).len(), 2);
+
+        let block_extern = expr_on(79, "local");
+        let [route] = refs.routes(block_extern) else { panic!("expected one block extern route") };
+        assert_eq!(refs.route_state(block_extern), RouteState::Complete);
+        assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, 78);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let no_adl = expr_on(88, "convert");
+        let entity = refs.get(no_adl).entity.expect("ordinary overload selected");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, 86);
+        assert_eq!(refs.route_state(no_adl), RouteState::Complete);
+        assert!(refs.adl_set(no_adl).is_none());
+
+        for line in [41, 42] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
+        }
+
+        let mut checked = 0;
+        for (id, r) in refs.iter() {
+            if r.role != RefRole::Expr
+                || r.qualifier.link() != QualLink::None
+                || r.flags & REF_MEMBER != 0
+            {
+                continue;
+            }
+            if r.entity.is_some_and(|e| {
+                matches!(ast.decls.get(e).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            }) {
+                assert_ne!(
+                    refs.route_state(id),
+                    RouteState::NotInScope,
+                    "missing route set for {:?} at {:?}",
+                    sm.span_text(r.range),
+                    line_col(sm, r.range.lo),
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 19, "too few function reference rows checked ({checked})");
+    });
+}
+
+/// A template-id's selected specialization gets ordinary routes only
+/// when the original lookup supplies them (WP-3962).
+#[test]
+fn noncall_template_ids_keep_only_proven_routes() {
+    use kiln_ast::written_refs::{RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let explicit = refs
+            .iter()
+            .find(|(_, r)| line_col(sm, r.range.lo).0 == 91 && r.role == RefRole::Expr)
+            .map(|(id, _)| id)
+            .expect("the non-dependent template-id");
+        assert_eq!(refs.route_state(explicit), RouteState::Incomplete);
+        assert!(refs.routes(explicit).is_empty());
+        let (entry, _) = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
+            .expect("the dependent template-id");
+        let (_, selected) =
+            refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
+        assert_eq!(selected.entity, refs.get(explicit).entity);
+        assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
+        let [route] = refs.spec_routes(selected) else { panic!("expected one template route") };
+        assert_eq!(Some(route.found), selected.found);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let (_, chained) = refs
+            .specs()
+            .find(|(_, r)| {
+                r.entity.is_some() && sm.span_text(refs.get(r.entry).range) == Some("chained")
+            })
+            .expect("the instantiated name reached by transitive using-directives");
+        assert_eq!(refs.spec_route_state(chained), RouteState::Complete);
+        let [route] = refs.spec_routes(chained) else { panic!("expected one transitive route") };
+        assert_eq!(refs.route_udirs(route).len(), 2);
+    });
+}
+
 /// WP-3885: direct (non-overloaded) unqualified calls (block-scope using,
 /// parenthesized `(f)(x)`, implicit-`this` member), `SubstRef` rows with
 /// `-fkiln-written-ref-keys`, and fail-closed `ROUTES_COMPLETE` on template
@@ -5578,13 +5715,16 @@ int extc_x = cf(A::T{});
     assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
 }
 
-/// WP-3885 MED 1: transitive `using namespace` chains and deduplicated
-/// multi-path using-directives must fail closed (`!routes_complete`, empty
-/// routes), while single-hop direct using-directives (including via an inline
-/// namespace or alongside an unrelated transitive chain) stay complete.
+/// WP-3961 (was WP-3885 MED 1, which failed these closed): transitive
+/// `using namespace` chains and several directives reaching the same
+/// namespace give one complete `Ordinary` route per directive path
+/// (spec/ast.md §18.16.4), in declaration order of the path's directives,
+/// each with the whole path; single-hop direct directives (including via an
+/// inline namespace or alongside an unrelated transitive chain) keep one
+/// one-directive route.
 #[test]
-fn transitive_and_deduped_using_directive_routes_fail_closed() {
-    use kiln_ast::written_refs::RouteKind;
+fn transitive_and_multi_path_using_directive_routes_are_complete() {
+    use kiln_ast::written_refs::{RouteKind, UdirPath};
     let src = "\
 namespace C { int f(int); }
 namespace A { using namespace C; }
@@ -5642,46 +5782,105 @@ int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; r
             .map_or_else(|| panic!("missing call `f` on line {line}"), |(id, _)| id)
     };
 
-    // Transitive or deduped paths must fail closed.
-    for (line, label) in [
-        (6u32, "t3 block-scope transitive A->C"),
-        (9, "namespace D transitive D->A->C"),
-        (11, "two transitive roots A->C and B->C"),
-        (12, "direct C + transitive A->C"),
-        (13, "transitive A->C + direct C"),
-        (14, "duplicate block-scope using namespace C"),
-        (17, "block + enclosing namespace using namespace C"),
-        (22, "duplicate namespace-scope using namespace C"),
+    // Per line: each route's directive path, as `line:col` of each
+    // directive.
+    let pos = |d: kiln_ast::DeclId| {
+        let (l, c) = line_col(&sm, ast.decls.get(d).loc());
+        format!("{l}:{c}")
+    };
+    for (line, want) in [
+        (6u32, &["6:12>2:15"][..]),
+        (9, &["8:3>2:15"]),
+        (11, &["11:19>2:15", "11:38>3:15"]),
+        (12, &["12:30", "12:49>2:15"]),
+        (13, &["13:30>2:15", "13:49"]),
+        (14, &["14:19", "14:38"]),
+        (17, &["16:3", "17:24"]),
+        (22, &["20:3", "21:3"]),
+        (24, &["24:22"]),
+        (27, &["26:3"]),
+        (32, &["31:5"]),
+        (35, &["35:61"]),
     ] {
         let id = call_on(line);
-        assert!(
-            !t.routes_complete(id),
-            "{label} (line {line}): expected !routes_complete, got routes={:?}",
-            t.routes(id),
-        );
-        assert!(
-            t.routes(id).is_empty(),
-            "{label} (line {line}): expected empty routes when incomplete",
-        );
+        assert!(t.routes_complete(id), "line {line}: expected routes_complete");
+        let got: Vec<String> = t
+            .routes(id)
+            .iter()
+            .map(|rt| {
+                let RouteKind::Ordinary { scope, udir: Some(p) } = rt.kind else {
+                    panic!("line {line}: expected Ordinary with udir, got {:?}", rt.kind);
+                };
+                assert_eq!(scope, ast.tu, "line {line}: [namespace.udir]/2 scope");
+                let dirs = t.udir_path(&p);
+                assert_eq!(matches!(p, UdirPath::Chain(_)), dirs.len() > 1, "line {line}");
+                assert_eq!(t.route_udirs(rt), dirs, "line {line}");
+                dirs.iter().map(|&d| pos(d)).collect::<Vec<_>>().join(">")
+            })
+            .collect();
+        assert_eq!(got, want, "line {line}");
     }
+}
 
-    // Single-hop direct controls stay complete.
-    for (line, label) in [
-        (24u32, "direct block-scope using namespace C"),
-        (27, "direct namespace-scope using namespace C"),
-        (32, "direct inline-namespace using namespace C"),
-        (35, "direct C alongside unrelated transitive chain"),
-    ] {
-        let id = call_on(line);
-        assert!(t.routes_complete(id), "{label} (line {line}): expected routes_complete");
-        let [rt] = t.routes(id) else {
-            panic!("{label} (line {line}): expected 1 route, got {:?}", t.routes(id));
-        };
-        assert!(
-            matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }),
-            "{label} (line {line}): expected Ordinary with udir, got {:?}",
-            rt.kind,
-        );
+/// WP-3961 cost (spec/ast.md §18.16.4): route collection stays linear in
+/// the directives on the paths it reports. A star of 1000 namespaces each
+/// nominating `hub`, all nominated at file scope, gives 1000 two-directive
+/// routes; 1000 directives to `hub` in one scope give 1000 one-directive
+/// routes; a chain of 1000 directives gives one 1000-directive route. Each
+/// whole compile stays under one second in a debug build. The file-scope
+/// directives name their namespaces with `::`: an unqualified
+/// namespace-name lookup searches every directive already in scope, so N
+/// of them in one scope cost O(N^2) in lookup alone, routes or not.
+#[test]
+fn udir_path_routes_scale_linearly() {
+    use kiln_ast::written_refs::RouteKind;
+    use std::fmt::Write as _;
+    const N: usize = 1000;
+    let mut star = String::from("namespace hub { int f(int); }\n");
+    for i in 0..N {
+        writeln!(star, "namespace s{i} {{ using namespace hub; }}").unwrap();
+    }
+    for i in 0..N {
+        writeln!(star, "using namespace ::s{i};").unwrap();
+    }
+    star.push_str("int g() { return f(1); }\n");
+    let mut dups = String::from("namespace hub { int f(int); }\n");
+    for _ in 0..N {
+        dups.push_str("using namespace ::hub;\n");
+    }
+    dups.push_str("int g() { return f(1); }\n");
+    let mut chain = String::from("namespace c0 { int f(int); }\n");
+    for i in 1..N {
+        writeln!(chain, "namespace c{i} {{ using namespace c{}; }}", i - 1).unwrap();
+    }
+    writeln!(chain, "using namespace c{};", N - 1).unwrap();
+    chain.push_str("int g() { return f(1); }\n");
+    for (name, src, routes, len) in
+        [("star", star, N, 2), ("dups", dups, N, 1), ("chain", chain, 1, N)]
+    {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(&format!("{name}.cpp"), src).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let t0 = std::time::Instant::now();
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let took = t0.elapsed();
+        assert_eq!(engine.error_count(), 0, "{name}: the source compiles");
+        let t = &tu.ast.written_refs;
+        let (id, _) = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && sm.span_text(r.range) == Some("f"))
+            .expect("the call");
+        assert!(t.routes_complete(id), "{name}: complete");
+        let rts = t.routes(id);
+        assert_eq!(rts.len(), routes, "{name}: one route per path");
+        for rt in rts {
+            assert!(matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }), "{name}");
+            assert_eq!(t.route_udirs(rt).len(), len, "{name}: the whole path");
+        }
+        assert!(took < std::time::Duration::from_secs(1), "{name}: {took:?}");
     }
 }
 
@@ -5820,6 +6019,131 @@ int use() {
             assert_eq!(line_col(sm, ast.decls.get(adl.entity.expect("entity")).loc()).0, 17);
         }
     });
+}
+
+const MEMBER_HEAD_SRC: &str = "struct B { struct X { int m; }; template <class> struct Z { int m; }; };\n\
+namespace n { struct S : B { struct X { int m; }; template <class> struct Z { int m; }; }; }\n\
+template <class T, class U> concept C = sizeof(U) > 0;\n\
+template <class P> struct F { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct K { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class P> struct A { template <class T, typename T::X *Q = nullptr, class U = typename T::X> using I = U; };\n\
+template <class P> struct V { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> static constexpr int v = sizeof(U); };\n\
+template <class T> int pf() { C<typename T::X> auto v = 0; return v; }\n\
+template <class T> C<typename T::X> auto pr() { return 0; }\n\
+template <class T> C<typename T::X> auto pv = 0;\n\
+int use = F<int>::g(n::S{}) + K<int>::I<n::S>{}.u.m + sizeof(A<int>::I<n::S>) + V<int>::v<n::S> + pf<n::S>() + pr<n::S>() + pv<n::S>;\n\
+template <class P> struct UF { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct UK { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class T> int upf() { C<typename T::X> auto v = 0; return v; }\n\
+UF<int> uf; UK<int> uk;\n";
+
+/// spec/ast.md §18.9.1 "Completeness", §18.9.4 (WP-3919, WP-3920): every
+/// dependent name in a used member template's head (a non-type
+/// parameter's type, a `T::template Z<int>` type, a default type
+/// argument; member function, class, alias and variable templates) and in
+/// a used deduced placeholder's type-constraint has a row naming `n::S`'s
+/// member; the same names in templates never used (their classes
+/// instantiated) have none; and no recording site missed its pattern
+/// entry, so "no rows" means "never substituted".
+#[test]
+fn member_template_head_and_placeholder_rows_are_complete() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+    with_ast(MEMBER_HEAD_SRC, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "no misses: {:?}", t.spec_misses());
+        let (mut used, mut unused) = (0, 0);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            match line {
+                4..=10 => {
+                    used += 1;
+                    assert!(!rows.is_empty(), "line {line}: a used entry with no rows");
+                    for s in &rows {
+                        let e = s.entity.expect("resolved");
+                        assert_eq!(line_col(sm, ast.decls.get(e).loc()).0, 2, "n::S's member");
+                    }
+                }
+                12..=14 => {
+                    unused += 1;
+                    assert!(rows.is_empty(), "line {line}: an unused entry with rows {rows:?}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((used, unused), (11, 5));
+    });
+}
+
+/// spec/ast.md §18.15.1 "Holders" (WP-3957): every recorded token-less row
+/// has a holder by the rule of an entry's `enclosing`: a defaulted
+/// comparison's rows its function, a structured binding's its
+/// decomposition declaration, a conversion in a variable's initializer
+/// the variable (claimed like the initializer's names), a conversion in a
+/// `static_assert` the assertion, a range-for in a lambda the call
+/// operator, and a per-specialization row the pattern's holder (as its
+/// expression rows are held by their pattern entry), `spec` naming the
+/// specialization.
+#[test]
+fn token_less_holders_and_claims() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
+    let src = r"
+struct I { int p; bool operator!=(const I&) const; I& operator++(); int operator*() const; };
+struct R { I b, e; I begin(); I end(); };
+struct V { int x; };
+bool operator==(const V&, const V&);
+struct Eq { V v; bool operator==(const Eq&) const = default; };
+long held = 1;
+static_assert(2);
+struct Agg { int a, b; };
+auto [ga, gb] = Agg{1, 2};
+int f(R& r) { auto l = [&] { int s = 0; for (int x : r) s += x; return s; }; return l(); }
+template <class T> long g(T t) { long v = t; return v; }
+long h() { return g(1) + g(2u); }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let all: Vec<_> = ast.token_less_selections().copied().collect();
+    assert!(all.iter().all(|r| r.holder.is_some()), "every row has a holder:\n{dump}");
+    for r in &all {
+        let h = r.holder.expect("holder");
+        match r.role {
+            TokenLessRole::DefaultedCmpMember => {
+                assert_eq!(r.cause, TokenLessCause::Decl(ast.first(h)), "{dump}");
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "{dump}");
+            }
+            TokenLessRole::Get => {
+                assert_eq!(r.cause, TokenLessCause::Decl(h), "{dump}");
+            }
+            TokenLessRole::RangeBegin | TokenLessRole::RangeNe => {
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "lambda: {dump}");
+            }
+            _ => {}
+        }
+        if let Some(s) = r.spec {
+            let pattern = ast.instantiated_from(s).expect("an instantiated specialization");
+            let mut cur = Some(h);
+            let mut inside = false;
+            for _ in 0..16 {
+                let Some(c) = cur else { break };
+                assert_ne!(ast.first(c), ast.first(s), "held outside the specialization: {dump}");
+                if ast.first(c) == ast.first(pattern) {
+                    inside = true;
+                    break;
+                }
+                cur = ast.decls.get(c).ctx();
+            }
+            assert!(inside, "a per-specialization row is held in the pattern: {r:?}\n{dump}");
+        }
+    }
+    // Claims: the variable and the `static_assert` hold their conversions.
+    assert!(dump.contains("builtin-conversion -> (builtin) in=held@"), "{dump}");
+    assert!(dump.contains("builtin-conversion -> (builtin) in=static_assert@"), "{dump}");
+    assert!(dump.contains("in=g@") && !dump.contains("in=g<"), "{dump}");
+    assert!(dump.contains("spec=g<int>@") && dump.contains("spec=g<unsigned int>@"), "{dump}");
 }
 
 /// WP-3895: written-refs dump must use basename (not command-line relative

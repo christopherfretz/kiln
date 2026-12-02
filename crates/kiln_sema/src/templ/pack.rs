@@ -350,6 +350,9 @@ impl Substituter<'_, '_, '_> {
         self.pack.probing = true;
         let outer = self.sema.lambda_mangle.begin_probe();
         let scope = self.sema.open_discard();
+        // Every element (and the probe) substitutes the same written
+        // occurrences (spec/sema-templates.md §5.8).
+        let used = self.written_snapshot();
         let probe = f(self);
         let found = self.pack.found.take();
         // A probe that found a pack is thrown away, with what it made
@@ -366,7 +369,10 @@ impl Substituter<'_, '_, '_> {
             // A probe that reached a pack but still succeeded: the failure
             // was recovered from inside a statement of a lambda body in
             // the pattern (`[] { return sizeof(T); }()...`).
-            (_, Some((0, name))) => self.sweep_empty(ellipsis, rewrap_ok, name, &mut f),
+            (_, Some((0, name))) => {
+                self.written_restore(used.as_ref());
+                self.sweep_empty(ellipsis, rewrap_ok, name, &mut f)
+            }
             (_, Some((n, name))) => {
                 // The explicitly given pack deduction may still extend
                 // ([`Substituter::partial_pack`]): its elements are each
@@ -381,6 +387,7 @@ impl Substituter<'_, '_, '_> {
                 for k in 0..n {
                     self.pack_index = Some(k);
                     self.pack.element_expansion = false;
+                    self.written_restore(used.as_ref());
                     match f(self) {
                         Ok(x) => {
                             out.push(x);
@@ -401,6 +408,7 @@ impl Substituter<'_, '_, '_> {
                     // pattern rebuilt once, still an expansion.
                     self.pack = PackState { ellipsis, keep: true, ..PackState::default() };
                     self.pack_index = None;
+                    self.written_restore(used.as_ref());
                     f(self).map(Expansion::Unexpanded)
                 } else {
                     res.map(|()| Expansion::Elements(out))

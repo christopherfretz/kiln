@@ -267,6 +267,12 @@ impl Sema<'_, '_> {
         let mut facts = None;
         let explain = wref.is_some() || wspec;
         let parked = self.ovl.single_specs.len();
+        // Building the winner's reference can instantiate its constexpr
+        // definition, whose own resolutions would overwrite the row this
+        // call's resolution made before it is described (WP-3959).
+        if wspec {
+            self.ast.written_refs.watch_spec_last(named);
+        }
         let r = self.resolve_unresolved_call_inner(callee, args, braced, &mut facts, explain);
         if let Some(w) = wref {
             if r.is_none() {
@@ -283,6 +289,7 @@ impl Sema<'_, '_> {
                 }
                 _ => self.note_written_spec_call(named, name, facts.as_ref()),
             }
+            self.ast.written_refs.unwatch_spec_last(named);
         }
         r
     }
@@ -337,17 +344,13 @@ impl Sema<'_, '_> {
         // winner among them is clang's `IsADLCandidate` (§2.2).
         let adl_found: Vec<DeclId> = cands[decls.len()..].iter().map(|&(d, _)| d).collect();
         let last = cands.last().copied();
-        cands.retain(|&(d, _)| {
-            !self.ast.decls.get(d).has(DeclFlags::INVALID)
-                || self.is_recovered_deleted_redeclaration(d)
-        });
+        cands.retain(|&(d, _)| !self.is_invalid_candidate(d));
         // Only invalid functions (already diagnosed) were found: clang's
         // `resolveKind` keeps the last one, and the call is resolved
         // against it (a redeclaration of an invalid function is invalid,
         // WP-288).
-        if cands.is_empty() {
-            cands.extend(last);
-        }
+        let only_invalid = cands.is_empty() && last.is_some();
+        cands.extend(last.filter(|_| only_invalid));
         let at = self.begin_loc(callee);
         if cands.is_empty()
             && adl
@@ -400,11 +403,14 @@ impl Sema<'_, '_> {
         // for an ADL lookup: unsatisfied, it is a non-viable candidate
         // ([over.match.viable]/3), not an invalid reference.
         let adl_constrained = adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
-        if plain == 1
-            && !templates
-            && !adl_constrained
-            && !self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID)
-        {
+        // An invalid candidate (e.g. a duplicate definition of a valid
+        // function, kept by `is_invalid_candidate`) still goes through
+        // overload resolution rather than the one-candidate shortcut,
+        // because `build_decl_ref_extra` turns an invalid function into a
+        // silent recovery expr and would swallow deleted-function or
+        // argument-conversion diagnostics.
+        let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
+        if plain == 1 && !templates && !adl_constrained && !only_invalid && !single_invalid {
             // One candidate: the direct path's conversions and
             // diagnostics are clang's for a one-candidate set.
             let (d, f) = cands[0];
@@ -864,6 +870,20 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// Whether declaration `d` is invalid as a lookup / overload candidate:
+    /// clang `LookupResult::resolveKind` drops declarations whose canonical
+    /// declaration is invalid (unless none are valid), whereas an invalid
+    /// redefinition of an already-valid function (whose `ast.first(d)` is
+    /// valid, e.g. a duplicate body or `= delete`) stays in the overload set
+    /// and appears in candidate notes.
+    pub(crate) fn is_invalid_candidate(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        if !n.has(DeclFlags::INVALID) {
+            return false;
+        }
+        !n.kind().is_function() || self.ast.decls.get(self.ast.first(d)).has(DeclFlags::INVALID)
+    }
+
     /// The type of clang's `RecoveryExpr` for the failed call of `set`
     /// (`chooseRecoveryType`): the return type of the best candidate,
     /// else the one return type of the viable candidates, else of all
@@ -871,7 +891,7 @@ impl Sema<'_, '_> {
     fn recovery_type(&self, set: &OverloadCandidateSet, out: OvlOutcome) -> Option<QualType> {
         let ret = |c: &super::Candidate| -> Option<QualType> {
             let d = c.decl?;
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 return None;
             }
             let t = self.ast.decls.get(d).ty()?;

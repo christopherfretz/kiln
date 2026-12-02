@@ -322,6 +322,7 @@ impl Sema<'_, '_> {
                 let first = self.ast.first(f);
                 let (at, spec) = self.deleted_note_decl(f);
                 let defaulted = spec
+                    || !self.fn_spec(f).is_deleted()
                     || self.fn_spec(first).defaulted() != Defaulted::No
                     || self.fn_spec(f).defaulted() != Defaulted::No;
                 let loc = self.ast.decls.get(at).loc();

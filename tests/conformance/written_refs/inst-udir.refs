@@ -42,7 +42,7 @@
 52:19-52:20  using-directive  'e' -> e@28:11 in=using-directive@52:3
 53:3-53:4  expr  'm' -> (dependent) in=block@51:25 def=1+adl
 53:3-53:4  expr  'm' def=d::m@26:6 udir=d@29:1
-53:3-53:4  expr  'm' -> d::m@26:6 spec=block<int>@51:25 udir=d@29:1 adl-ns= routes=incomplete
+53:3-53:4  expr  'm' -> d::m@26:6 spec=block<int>@51:25 udir=d@29:1 adl-ns= routes=ord(::,udir=e@52:3>d@29:1->d::m@26:6)
 53:5-53:6  expr  't' -> t@51:33 in=block@51:25
 57:3-57:6  expr  'run' -> run<int>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)
 58:3-58:6  expr  'run' -> run<long>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)
@@ -52,4 +52,4 @@
 60:7-60:8  nns  'q' -> q@31:11 in=use@56:6
 60:10-60:11  type  'R' -> q::R@32:8 q=60:7 in=use@56:6
 61:3-61:8  expr  'block' -> block<int>@51:25 found=block@51:25 in=use@56:6 adl-ns= routes=ord(::->block@51:25)
-token-less  39:5  builtin-conversion -> (builtin) spec=run<long>@38:25 how=builtin
+token-less  39:5  builtin-conversion -> (builtin) in=run@38:25 spec=run<long>@38:25 how=builtin

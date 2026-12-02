@@ -1,0 +1,70 @@
+16:16-16:31  type  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::less@16:32 shared=std::strong_ordering::equal@16:38,std::strong_ordering::greater@16:45 how=injected
+17:36-17:51  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@17:51 how=injected
+18:36-18:51  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@18:51 how=injected
+19:35-19:50  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@19:50 how=injected
+27:23-27:24  type  'V' -> ext::V@24:8 in=(anonymous)@27:26
+27:34-27:35  type  'V' -> ext::V@24:8 in=(anonymous)@27:37
+28:1-28:4  nns  'std' -> std@13:11 in=ext::operator<=>@28:22
+28:6-28:21  type  'strong_ordering' -> std::strong_ordering@14:8 q=28:1 in=ext::operator<=>@28:22
+28:40-28:41  type  'V' -> ext::V@24:8 in=(anonymous)@28:43
+28:51-28:52  type  'V' -> ext::V@24:8 in=(anonymous)@28:54
+32:1-32:4  nns  'std' -> std@13:11 in=ext::operator<=>@32:22
+32:6-32:21  type  'strong_ordering' -> std::strong_ordering@14:8 q=32:1 in=ext::operator<=>@32:22
+32:40-32:41  type  'W' -> ext::W@29:8 in=(anonymous)@32:43
+32:51-32:52  type  'W' -> ext::W@29:8 in=(anonymous)@32:54
+40:7-40:10  nns  'ext' -> ext@23:11 in=legacy::operator==@40:12
+40:12-40:22  using-decl  'operator==' -> ext::operator==@27:6 q=40:7 in=legacy::operator==@40:12
+41:7-41:10  nns  'ext' -> ext@23:11 in=legacy::operator<=>@41:12
+41:12-41:23  using-decl  'operator<=>' -> ext::operator<=>@28:22 q=41:7 in=legacy::operator<=>@41:12
+43:3-43:6  nns  'ext' -> ext@23:11 in=legacy::Eq::v@43:10
+43:8-43:9  type  'V' -> ext::V@24:8 q=43:3 in=legacy::Eq::v@43:10
+44:25-44:27  type  'Eq' -> legacy::Eq@42:8 in=(anonymous)@44:29 how=injected
+47:3-47:6  nns  'ext' -> ext@23:11 in=legacy::Sp::v@47:10
+47:8-47:9  type  'V' -> ext::V@24:8 q=47:3 in=legacy::Sp::v@47:10
+48:3-48:6  nns  'std' -> std@13:11 in=legacy::Sp::operator<=>@48:24
+48:8-48:23  type  'strong_ordering' -> std::strong_ordering@14:8 q=48:3 in=legacy::Sp::operator<=>@48:24
+48:42-48:44  type  'Sp' -> legacy::Sp@46:8 in=(anonymous)@48:46 how=injected
+51:3-51:6  nns  'ext' -> ext@23:11 in=legacy::Lt::w@51:10
+51:8-51:9  type  'W' -> ext::W@29:8 q=51:3 in=legacy::Lt::w@51:10
+52:24-52:26  type  'Lt' -> legacy::Lt@50:8 in=(anonymous)@52:28 how=injected
+53:10-53:13  nns  'std' -> std@13:11 in=legacy::Lt::@53:31
+53:15-53:30  type  'strong_ordering' -> std::strong_ordering@14:8 q=53:10 in=legacy::Lt::@53:31
+53:49-53:51  type  'Lt' -> legacy::Lt@50:8 in=(anonymous)@53:53 how=injected
+53:61-53:63  type  'Lt' -> legacy::Lt@50:8 in=(anonymous)@53:65 how=injected
+59:17-59:20  using-directive  'ext' -> ext@23:11 in=using-directive@59:1
+61:3-61:6  nns  'ext' -> ext@23:11 in=direct::Eq::v@61:10
+61:8-61:9  type  'V' -> ext::V@24:8 q=61:3 in=direct::Eq::v@61:10
+62:25-62:27  type  'Eq' -> direct::Eq@60:8 in=(anonymous)@62:29 how=injected
+68:7-68:10  nns  'ext' -> ext@23:11 in=tmpl::operator==@68:12
+68:12-68:22  using-decl  'operator==' -> ext::operator==@27:6 q=68:7 in=tmpl::operator==@68:12
+70:3-70:4  type  'T' -> T@69:17 in=tmpl::Box::t@70:5
+71:25-71:28  type  'Box' -> tmpl::Box@69:27 in=(anonymous)@71:30 how=injected
+77:17-77:20  using-directive  'ext' -> ext@23:11 in=using-directive@77:1
+80:17-80:20  using-directive  'hop' -> hop@76:11 in=using-directive@80:1
+82:3-82:6  nns  'ext' -> ext@23:11 in=chain::Eq::v@82:10
+82:8-82:9  type  'V' -> ext::V@24:8 q=82:3 in=chain::Eq::v@82:10
+83:25-83:27  type  'Eq' -> chain::Eq@81:8 in=(anonymous)@83:29 how=injected
+86:3-86:4  type  'T' -> T@85:17 in=chain::Box::t@86:5
+87:25-87:28  type  'Box' -> chain::Box@85:27 in=(anonymous)@87:30 how=injected
+91:10-91:14  nns  'tmpl' -> tmpl@67:11 in=a@91:28
+91:20-91:23  nns  'ext' -> ext@23:11 in=a@91:28
+91:25-91:26  type  'V' -> ext::V@24:8 q=91:20 in=a@91:28
+91:16-91:19  template  'Box' -> tmpl::Box@69:27 q=91:10 in=a@91:28
+91:31-91:36  nns  'chain' -> chain@79:11 in=b@91:50
+91:42-91:45  nns  'ext' -> ext@23:11 in=b@91:50
+91:47-91:48  type  'V' -> ext::V@24:8 q=91:42 in=b@91:50
+91:38-91:41  template  'Box' -> chain::Box@85:27 q=91:31 in=b@91:50
+91:62-91:63  expr  'a' -> a@91:28 in=use@91:6
+91:67-91:68  expr  'a' -> a@91:28 in=use@91:6
+91:64-91:66  operator  '==' -> tmpl::Box<ext::V>::operator==@71:8 in=use@91:6 how=member adl-ns=tmpl@67:11,ext@23:11 adl-cls=tmpl::Box@69:27,ext::V@24:8 adl-bring=tmpl@67:11<-tmpl::Box@69:27;ext@23:11<-ext::V@24:8 routes=none search=operator==:member+member-rev+unqualified+adl(ext::operator==@27:6~tmpl::operator==@68:12) ne-search=ext@23:11,tmpl::Box@69:27:()
+91:72-91:73  expr  'b' -> b@91:50 in=use@91:6
+91:77-91:78  expr  'b' -> b@91:50 in=use@91:6
+91:74-91:76  operator  '==' -> chain::Box<ext::V>::operator==@87:8 in=use@91:6 how=member adl-ns=chain@79:11,ext@23:11 adl-cls=chain::Box@85:27,ext::V@24:8 adl-bring=chain@79:11<-chain::Box@85:27;ext@23:11<-ext::V@24:8 routes=none search=operator==:member+member-rev+unqualified+adl(ext::operator==@27:6) ne-search=chain::Box@85:27,ext@23:11:()
+token-less  44:8  defaulted-cmp-member[0] -> ext::operator==@27:6 found=legacy::operator==@40:12 in=legacy::Eq::operator==@44:8 how=both adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(legacy@39:11->legacy::operator==@40:12),adl-ns(ext@23:11->ext::operator==@27:6)
+token-less  48:24  defaulted-cmp-member[0] -> ext::operator<=>@28:22 found=legacy::operator<=>@41:12 in=legacy::Sp::operator<=>@48:24 how=both adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(legacy@39:11->legacy::operator<=>@41:12),adl-ns(ext@23:11->ext::operator<=>@28:22)
+token-less  48:24  defaulted-cmp-member[0] -> ext::operator==@27:6 found=legacy::operator==@40:12 in=legacy::Sp::operator==@48:24 how=both adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(legacy@39:11->legacy::operator==@40:12),adl-ns(ext@23:11->ext::operator==@27:6)
+token-less  52:8  defaulted-cmp-member[0] -> legacy::operator<=>@53:31 in=legacy::Lt::operator<@52:8 rewritten how=adl adl-ns=legacy@39:11 adl-cls=legacy::Lt@50:8 adl-bring=legacy@39:11<-legacy::Lt@50:8 names=operator<,operator<=> routes=adl-friend(legacy::Lt@50:8->legacy::operator<=>@53:31)
+token-less  62:8  defaulted-cmp-member[0] -> ext::operator==@27:6 in=direct::Eq::operator==@62:8 how=both udir=ext@59:1 adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(::,udir=ext@59:1->ext::operator==@27:6),adl-ns(ext@23:11->ext::operator==@27:6)
+token-less  71:8  defaulted-cmp-member[0] -> ext::operator==@27:6 found=tmpl::operator==@68:12 in=tmpl::Box::operator==@71:8 spec=tmpl::Box<ext::V>@69:27 how=both adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(tmpl@67:11->tmpl::operator==@68:12),adl-ns(ext@23:11->ext::operator==@27:6)
+token-less  83:8  defaulted-cmp-member[0] -> ext::operator==@27:6 in=chain::Eq::operator==@83:8 how=both udir=ext@77:1 adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(::,udir=hop@80:1>ext@77:1->ext::operator==@27:6),adl-ns(ext@23:11->ext::operator==@27:6)
+token-less  87:8  defaulted-cmp-member[0] -> ext::operator==@27:6 in=chain::Box::operator==@87:8 spec=chain::Box<ext::V>@85:27 how=both udir=ext@77:1 adl-ns=ext@23:11 adl-cls=ext::V@24:8 adl-bring=ext@23:11<-ext::V@24:8 routes=ord(::,udir=hop@80:1>ext@77:1->ext::operator==@27:6),adl-ns(ext@23:11->ext::operator==@27:6)

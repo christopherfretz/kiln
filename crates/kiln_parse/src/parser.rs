@@ -421,6 +421,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         lit_opts: LiteralOptions,
     ) -> Self {
         let lex_opts = src.lex_options();
+        s.lex_opts = Some(lex_opts);
         let std = lex_opts.std;
         let cxx11 = std >= Std::Cxx11;
         // `contract_assert` is a keyword from C++26 on, unless
@@ -816,6 +817,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Consumes the current token (never `Eof`) and returns it.
     pub(crate) fn bump(&mut self) -> Token {
+        let t = self.bump_token();
+        // The lookup-time marks key a lookup by the tokens around it
+        // (spec/ast.md §18.17.1).
+        if self.s.records_ref_marks() {
+            let next = self.tok().span.hi;
+            self.s.note_token_end(t.span.hi, next);
+        }
+        t
+    }
+
+    fn bump_token(&mut self) -> Token {
         let t = self.tok();
         if t.kind == TokKind::Eof {
             return t;
@@ -835,6 +847,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.pos += 1;
         self.prev_hi = t.span.hi;
         self.prev_lo = t.span.lo;
+        if self.s.records_written_refs() {
+            self.s.note_consumed_token(t.span);
+        }
         if let Some(r) = self.replay.last() {
             if r.inject && self.pos >= r.toks.len() {
                 // The inserted tokens are consumed: resume the stream.
@@ -1403,6 +1418,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         (nondep, with_args)
     }
 
+    /// The lookahead's classification of the name at token `i`: a name
+    /// before `::` is looked up for a scope only ([basic.lookup.qual]/1).
+    /// The lookup is the name's, not the current token's (spec/ast.md
+    /// §18.17.1).
+    fn scan_classify(&self, i: usize, name: Symbol, qual: Option<DeclId>) -> NameClass {
+        self.s.set_lookahead_key(self.tok_at(i).span.hi);
+        let class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
+            self.s.classify_nested_name(name, qual)
+        } else {
+            self.s.classify_name(name, qual)
+        };
+        self.s.set_lookahead_key(Loc::INVALID);
+        class
+    }
+
     /// [`Parser::scan_name_walk`] from token `i`, the first component
     /// after a `::` whose scope `scope` is already known.
     fn scan_name_walk_in(
@@ -1445,13 +1475,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 i += 1;
             }
             let name = self.ident_of(self.tok_at(i)).ok_or(NoName)?;
-            // A name before `::` is looked up for a scope only
-            // ([basic.lookup.qual]/1).
-            let mut class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
-                self.s.classify_nested_name(name, qual)
-            } else {
-                self.s.classify_name(name, qual)
-            };
+            let mut class = self.scan_classify(i, name, qual);
             if dep_tid && matches!(class, NameClass::Type(..)) {
                 class = NameClass::Dependent;
             }
@@ -2389,6 +2413,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 NameClass::Dependent
             } else if let Some(m) = member {
                 m
+            } else if template_kw {
+                // Still at `template`: the name's lookup notes under the
+                // name, as a lookahead's does (spec/ast.md §18.17.1).
+                self.s.set_lookahead_key(self.tok_at(self.pos + k).span.hi);
+                let c = self.s.classify_name(name, qual.map(|q| q.0));
+                self.s.set_lookahead_key(Loc::INVALID);
+                c
             } else {
                 self.s.classify_name(name, qual.map(|q| q.0))
             };

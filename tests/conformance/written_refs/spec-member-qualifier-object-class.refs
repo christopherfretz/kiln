@@ -28,4 +28,4 @@
 18:11-18:12  type  'U' -> U@14:8 in=y@18:5
 19:9-19:10  expr  'g' -> g<W>@16:24 found=g@16:24 in=z@19:5 how=both adl-ns=::,acme@11:11 adl-cls=W@13:8,acme::B@11:25,WB@12:8 adl-bring=::<-W@13:8,WB@12:8;acme@11:11<-acme::B@11:25 routes=ord(::->g@16:24),adl-ns(::->g@16:24)
 19:23-19:24  type  'W' -> W@13:8 in=z@19:5
-token-less  19:28  builtin-conversion -> (builtin) how=builtin
+token-less  19:28  builtin-conversion -> (builtin) in=z@19:5 how=builtin

@@ -79,6 +79,28 @@ pub(crate) struct MemberRef {
 const CV: Quals = Quals::CV;
 
 impl Sema<'_, '_> {
+    /// Whether member function `m` is pure virtual (on any redeclaration):
+    /// an expression names it only as an explicitly qualified id-expression
+    /// that does not form a pointer to member ([basic.def.odr]/4).
+    pub(crate) fn is_pure_virtual(&self, m: DeclId) -> bool {
+        self.ast.redecls_of(m).any(|r| self.ast.decls.function(r).is_some_and(|f| f.spec.is_pure()))
+    }
+
+    /// Whether the name `x` (a `DeclRefExpr` or `MemberExpr` of kind
+    /// `kind`) refers to a pure virtual function without naming it
+    /// ([basic.def.odr]/4): a `DeclRefExpr` of a member function is the
+    /// operand of `&C::f` (a pointer to member), and a member access
+    /// without a qualifier dispatches virtually. Neither odr-uses it.
+    pub(crate) fn names_pure_virtual_unused(&self, x: ExprId, kind: ExprKind) -> bool {
+        let d = self.ast.exprs.decl(x);
+        matches!(self.kind_of(d), DeclKind::CXXMethod | DeclKind::CXXConversion)
+            && !self.is_static_method(d)
+            && self.is_pure_virtual(d)
+            && (kind == ExprKind::DeclRefExpr
+                || kind == ExprKind::MemberExpr
+                    && self.ast.exprs.decl_ref_extra(x).is_none_or(|e| e.qualifier.is_none()))
+    }
+
     /// A static member function.
     pub(crate) fn is_static_method(&self, d: DeclId) -> bool {
         self.kind_of(d) == DeclKind::CXXMethod
@@ -518,7 +540,7 @@ impl Sema<'_, '_> {
     /// redefining a data member of its name ([basic.scope.scope]/4)
     /// leaves the name denoting the data member.
     fn drop_invalid_members(&self, found: &mut crate::lookup::Found) {
-        let keep: Vec<bool> = found.decls.iter().map(|&d| !self.is_invalid_decl(d)).collect();
+        let keep: Vec<bool> = found.decls.iter().map(|&d| !self.is_invalid_candidate(d)).collect();
         if found.decls.len() < 2 || keep.iter().all(|&k| k) || !keep.iter().any(|&k| k) {
             return;
         }
@@ -2856,7 +2878,18 @@ impl Sema<'_, '_> {
         if let Some(m) = method {
             // At the member's name, as clang's `MarkMemberReferenced`.
             let at = if n.kind() == ExprKind::MemberExpr { n.loc() } else { loc };
-            if self.unevaluated == 0 {
+            // [basic.def.odr]/4: a pure virtual function named without a
+            // qualifier is called virtually, which is no odr-use (clang
+            // `MarkMemberReferenced` with `performsVirtualDispatch`); it
+            // is only referenced (spec/abi.md "Emission query", the USED
+            // contract).
+            let virtual_pure = n.kind() == ExprKind::MemberExpr
+                && self.ast.exprs.decl_ref_extra(x).is_none_or(|e| e.qualifier.is_none())
+                && self.is_pure_virtual(m);
+            if virtual_pure {
+                self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
+                self.exc_spec_needed(m, at);
+            } else if self.unevaluated == 0 {
                 self.mark_function_referenced(m, at);
             } else {
                 self.exc_spec_needed(m, at);
@@ -3339,10 +3372,17 @@ impl Sema<'_, '_> {
             x
         };
         // A conversion function is a member function too: `&S::operator
-        // int*` odr-uses (and instantiates) it ([basic.def.odr]/7).
+        // int*` odr-uses (and instantiates) it ([basic.def.odr]/7). A pure
+        // virtual function is not named by an expression that forms a
+        // pointer to member ([basic.def.odr]/4), so it is only referenced
+        // (clang `MarkDeclRefReferenced`: no odr-use of a virtual method
+        // that may be dispatched virtually).
         if matches!(self.kind_of(d), DeclKind::CXXMethod | DeclKind::CXXConversion) {
             let at = self.eloc(e);
-            if self.unevaluated == 0 {
+            if self.is_pure_virtual(d) {
+                self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
+                self.exc_spec_needed(d, at);
+            } else if self.unevaluated == 0 {
                 self.mark_function_referenced(d, at);
             } else {
                 self.exc_spec_needed(d, at);

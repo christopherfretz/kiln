@@ -35,9 +35,10 @@
 //! need the shape of a coroutine (`__builtin_coro_id` first).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The operand type: converts to any type sema asks for. The same line
@@ -51,7 +52,7 @@ const ANY: &str = "typedef struct _IO_FILE FILE; \
 const UNLOWERED: [&str; 3] = ["not supported yet", "IR lowering failed", "not a library builtin"];
 
 struct Probe {
-    dir: PathBuf,
+    dir: scratch::ScratchDir,
     target: &'static str,
     compat: u32,
     /// The `-m<feature>` flags (every x86 feature).
@@ -73,9 +74,7 @@ fn errors(stderr: &str) -> Vec<(usize, String)> {
 
 impl Probe {
     fn new(target: &'static str, compat: u32) -> Probe {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("builtin-lowering-{}-{target}-{compat}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch::scratch(&format!("builtin-lowering-{target}-{compat}"));
         let flags = if target.starts_with("x86_64") {
             kiln_driver::x86_features::all_flags(compat >= 22)
                 .into_iter()

@@ -501,7 +501,7 @@ impl Preprocessor<'_, '_> {
             let exp0 = std::mem::replace(&mut self.rec_inc_exp0, u32::MAX);
             if let Some(r) = self.record.as_deref_mut() {
                 r.set_inc_end(hu, end);
-                r.attach_inc_reads(hu, exp0);
+                r.attach_inc_reads(hu, exp0, self.interner);
             }
             if matches!(d.kind, DirectiveKind::Import { header: true, .. }) {
                 self.rec_hu = hu;
@@ -1995,11 +1995,14 @@ impl Preprocessor<'_, '_> {
             && r.is_full()
             && defs.iter().any(|d| !r.knows(d))
         {
-            r.set_flag(crate::record::RecordFlags::IMPORTED);
+            r.set_plain_flag(crate::record::RecordFlags::IMPORTED);
         }
         for d in defs {
             self.macros.map.insert(d.name, d.clone());
         }
+        // Shadow tracking does not follow a header unit (spec/pp.md
+        // "Shadow preprocessing").
+        self.shadow_incomplete();
     }
 }
 
