@@ -2489,6 +2489,45 @@ impl Substituter<'_, '_, '_> {
         Ok(res)
     }
 
+    /// Substitutes a friend function-template specialization (`[temp.friend]/1.3`,
+    /// e.g. `friend bool operator==<>(const X&, const X&);` or
+    /// `friend void Q<T>::f<int>(int);`) and adopts any newly created prototype
+    /// `ParmVar`s onto the instantiated `Friend` declaration.
+    fn friend_spec_decl(
+        &mut self,
+        d: DeclId,
+        row: kiln_ast::friend_form::FriendForm,
+        fty: QualType,
+        loc: Loc,
+    ) -> SubstResult<Option<DeclId>> {
+        // `friend void Q<T>::f<int>(int);`: the member templates found
+        // in the dependent `Q<T>` are those of the instantiated class
+        // (`Q<int>::f`), whose specialization is the friend, not one of
+        // the pattern's template.
+        let mut templates: Vec<DeclId> = self.sema.ast.lists.iter(row.found).collect();
+        for t in &mut templates {
+            if self.sema.declaring_class(*t).is_some_and(|c| self.sema.in_dependent_class(c)) {
+                *t = self.find_instantiated_decl(*t, loc)?;
+            }
+        }
+        let after = self.sema.decl_count();
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let ty = self.ty(fty, loc)?;
+        let written: Vec<TemplateArg> =
+            row.args.map(|a| self.sema.ast.types.args(a).to_vec()).unwrap_or_default();
+        let args =
+            written.iter().map(|&a| self.template_arg(a, loc)).collect::<SubstResult<Vec<_>>>()?;
+        let errors = self.sema.written_spec_errors();
+        let at = (row.name, row.name_loc);
+        let r = self.sema.instantiate_friend_spec(record, d, at, &templates, ty, &args);
+        self.adopt_subst_friend_params(after, record, r);
+        // Its written name's row (spec/ast.md §18.9.4).
+        if let Some(e) = errors {
+            self.sema.note_written_spec_friend(d, r, e);
+        }
+        Ok(r)
+    }
+
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
         let loc = self.sema.ast.decls.get(d).loc();
@@ -2501,36 +2540,7 @@ impl Substituter<'_, '_, '_> {
         if let (Some(row), Some(fty)) = (row, fn_ty)
             && row.kind == kiln_ast::friend_form::FriendFormKind::Specialization
         {
-            // `friend bool operator==<>(const X&, const X&);`
-            // ([temp.friend]/1.3).
-            // `friend void Q<T>::f<int>(int);`: the member templates found
-            // in the dependent `Q<T>` are those of the instantiated class
-            // (`Q<int>::f`), whose specialization is the friend, not one of
-            // the pattern's template.
-            let mut templates: Vec<DeclId> = self.sema.ast.lists.iter(row.found).collect();
-            for t in &mut templates {
-                if self.sema.declaring_class(*t).is_some_and(|c| self.sema.in_dependent_class(c)) {
-                    *t = self.find_instantiated_decl(*t, loc)?;
-                }
-            }
-            let after = self.sema.decl_count();
-            let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
-            let ty = self.ty(fty, loc)?;
-            let written: Vec<TemplateArg> =
-                row.args.map(|a| self.sema.ast.types.args(a).to_vec()).unwrap_or_default();
-            let args = written
-                .iter()
-                .map(|&a| self.template_arg(a, loc))
-                .collect::<SubstResult<Vec<_>>>()?;
-            let errors = self.sema.written_spec_errors();
-            let at = (row.name, row.name_loc);
-            let r = self.sema.instantiate_friend_spec(record, d, at, &templates, ty, &args);
-            self.adopt_subst_friend_params(after, record, r);
-            // Its written name's row (spec/ast.md §18.9.4).
-            if let Some(e) = errors {
-                self.sema.note_written_spec_friend(d, r, e);
-            }
-            return Ok(r);
+            return self.friend_spec_decl(d, row, fty, loc);
         }
         if let Some(mf) = self.sema.member_friends.by_friend.get(&d).cloned()
             && let FriendTarget::Type { ty, .. } = self.sema.ast.decls.friend_target(d)
