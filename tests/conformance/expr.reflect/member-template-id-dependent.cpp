@@ -25,6 +25,9 @@ static_assert(type_of(S<Plus>::a) == ^^int(Plus &&));
 static_assert(type_of(S<Plus>::b) == ^^int(Plus &&));
 static_assert(type_of(S<long>::c) == ^^int(long) const);
 static_assert(type_of(S<long>::d) == ^^int(int));
+// `plain` names a member of the current instantiation: each specialization
+// reflects its own `plain<4>` (WP-4049).
+static_assert(S<long>::d == ^^S<long>::plain<4> && S<long>::d != S<char>::d);
 static_assert(S<Plus>::a == ^^S<Plus>::visit<2> && S<Plus>::a != S<char>::a);
 static_assert(std::meta::extract<S<Plus>::Ptr>(S<Plus>::a)(Plus{}) == 42);
 static_assert(std::meta::extract<int (*)(Plus &&)>(S<Plus>::b)(Plus{}) == 41);
