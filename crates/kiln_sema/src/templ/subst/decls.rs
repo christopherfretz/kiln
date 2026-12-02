@@ -2402,21 +2402,15 @@ impl Substituter<'_, '_, '_> {
     /// failure; WP-4018).
     fn adopt_subst_friend_params(&mut self, after: u32, record: DeclId, fd: Option<DeclId>) {
         let owner = fd.unwrap_or(record);
-        let mut built: Vec<DeclId> = self
-            .sema
-            .unowned_params
-            .iter()
-            .copied()
-            .filter(|&d| {
-                d.index() > after
-                    && self.sema.kind_of(d) == DeclKind::ParmVar
-                    && self.sema.ast.decls.get(d).ctx() == Some(record)
-            })
-            .collect();
-        built.sort_unstable_by_key(|d| d.index());
-        for d in built {
-            self.sema.unowned_params.remove(&d);
-            self.sema.ast.decls.set_param_owner(d, owner);
+        let len = self.sema.decl_count();
+        for i in after + 1..=len {
+            let d = DeclId::new(i);
+            if self.sema.kind_of(d) == DeclKind::ParmVar
+                && self.sema.ast.decls.get(d).ctx() == Some(record)
+                && self.sema.unowned_params.remove(&d)
+            {
+                self.sema.ast.decls.set_param_owner(d, owner);
+            }
         }
     }
 

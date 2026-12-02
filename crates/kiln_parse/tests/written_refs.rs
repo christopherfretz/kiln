@@ -6723,3 +6723,69 @@ fn friend_param_owner_corpus_sweep() {
         "expected >= 100 friend prototype params checked, got {friend_params_checked}"
     );
 }
+
+/// WP-4018 scaling guard: instantiating many class-template specializations
+/// with a qualified friend when `Sema::unowned_params` already holds thousands
+/// of unadopted nested prototype parameters must stay linear rather than
+/// scanning all of `unowned_params` per friend instantiation.
+#[test]
+fn qualified_friend_param_owner_linear_with_unowned_params() {
+    use std::fmt::Write as _;
+
+    use kiln_ast::decl::DeclKind;
+
+    let build_src = |n_unowned: usize, n_insts: usize| {
+        let mut src = String::from(
+            "namespace ops { template<class T> bool eq(const T&, const T&) { return true; } }\n",
+        );
+        for i in 0..n_unowned {
+            let _ = writeln!(src, "void fp{i}(void (*cb)(int a{i}, int b{i}));");
+        }
+        src.push_str(
+            "namespace box_ns {\n\
+             template<class T> struct Box {\n\
+               friend bool ::ops::eq<>(const Box&, const Box&);\n\
+               T v;\n\
+             };\n",
+        );
+        for i in 0..n_insts {
+            let _ = writeln!(src, "struct Tag{i} {{}}; template struct Box<Tag{i}>;");
+        }
+        src.push_str("}\n");
+        src
+    };
+
+    let src = build_src(2000, 500);
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4018_scaling.cpp", src).expect("file");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let t0 = std::time::Instant::now();
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let elapsed = t0.elapsed();
+    let ast = &tu.ast;
+    // Sanity-check that friend prototype params are owned by Friend decls, not
+    // `ops` or TU, and that the O(decls_created) scan stays well below any
+    // quadratic blowup even in unoptimized debug builds.
+    let mut friend_params = 0usize;
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::ParmVar {
+            continue;
+        }
+        let owner = ast.decls.get(d).ctx().expect("ParmVar has ctx");
+        if ast.decls.get(owner).kind() == DeclKind::Friend {
+            friend_params += 1;
+        }
+    }
+    assert!(
+        friend_params >= 2,
+        "expected friend prototype params to be owned, got {friend_params}"
+    );
+    assert!(
+        elapsed.as_secs_f64() < 15.0,
+        "qualified friend instantiation with 4000 unowned prototype params took {:.2}s (quadratic scan?)",
+        elapsed.as_secs_f64()
+    );
+}
