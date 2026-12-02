@@ -8111,8 +8111,11 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
   `llvm/lib/IR/Instructions.cpp` (`-std=c++17 -fno-exceptions
   -fno-rtti`, its build's include paths):
   - Off: the `-fkiln-memory-report` output is byte-identical to the
-    compiler without this stage on both inputs; CPU time is within the
-    host's noise (median of 31 interleaved runs: +2.1% and -1.9%).
+    compiler without this stage on both inputs (re-checked against main
+    `7445c40de`); with the table on and marks off its live bytes are
+    identical and the `written_refs` row's reserved capacity differs by
+    64 B and 2,512 B. CPU time is within the host's noise (median of 31
+    interleaved runs: +2.1% and -1.9%).
   - On: `written_refs.marks` is `1,004,892` B live for `229,285` rows
     on `<bits/stdc++.h>` (4.38 B/row: 4 per row, the rest
     per-specialization marks, 26 directives and the instantiation runs)
