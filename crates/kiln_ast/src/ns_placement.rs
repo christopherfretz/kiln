@@ -164,7 +164,7 @@ impl PlacementIndex {
             list.truncate(kept);
         }
 
-        let scopes = scope_changes(ast, scopes);
+        let scopes = scope_changes(ast, &scopes);
         let macros = macro_spans(sm, &sources);
         Self { stamp, sources, members, scopes, macros }
     }
@@ -386,7 +386,7 @@ fn wrapper(
     found
 }
 
-fn scope_changes(ast: &Ast, bodies: Vec<Body>) -> Vec<(Loc, Option<PlacementScope>)> {
+fn scope_changes(ast: &Ast, bodies: &[Body]) -> Vec<(Loc, Option<PlacementScope>)> {
     let mut events = Vec::with_capacity(bodies.len() * 2);
     let mut depth: FxHashMap<DeclId, usize> = FxHashMap::default();
     for (i, &(span, decl, _)) in bodies.iter().enumerate() {
