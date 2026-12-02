@@ -20,6 +20,9 @@ use crate::tentative::TypeIdContext;
 
 use crate::tokens::TokenSource;
 
+/// How many classified names [`Parser::note_classified`] keeps.
+const CLASSIFIED_NAMES: usize = 8;
+
 /// The result of parsing an expression: `None` when a syntax error was
 /// reported (clang's invalid `ExprResult`); the caller recovers by
 /// skipping. Semantic errors produce an error expression instead.
@@ -275,6 +278,14 @@ pub struct Parser<'a, 'sm> {
     /// §2.5): parsing `A<B<C<...>>>` scans each nested list once, not
     /// once per enclosing level.
     targs_memo: RefCell<TemplateArgsMemo>,
+    /// The latest unqualified names the declaration/type-id scan
+    /// classified as values (clang's `TryAnnotateName` from
+    /// `isCXXDeclarationSpecifier`: a statement start, a parenthesized
+    /// type-id candidate, a template argument), by token location, at
+    /// most [`CLASSIFIED_NAMES`]: such a callee is an overload set even
+    /// when lookup found only an invalid function
+    /// ([`Parser::was_classified`]).
+    classified: RefCell<Vec<Loc>>,
     /// Set when the stack guard tripped (spec/sema-templates.md P4 (c)):
     /// every token read from then on is this `Eof`, so every rule
     /// unwinds.
@@ -499,6 +510,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             typename_pack_index: None,
             type_id_spec_loc: Loc::INVALID,
             targs_memo: RefCell::new(TemplateArgsMemo::default()),
+            classified: RefCell::new(Vec::new()),
             halt: Cell::new(None),
             decltype_scope: None,
             template_delay_level: None,
@@ -638,6 +650,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             typename_pack_index: _,
             type_id_spec_loc: _,
             targs_memo: _,
+            classified: _,
             halt,
             decltype_scope,
             template_delay_level,
@@ -1190,6 +1203,25 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     }
 
     // -- names --------------------------------------------------------------------
+
+    /// Records the unqualified value name at token `i`, classified by
+    /// the declaration scan ([`Parser::classified`]).
+    pub(crate) fn note_classified(&self, i: usize) {
+        let loc = self.tok_at(i).span.lo;
+        let mut v = self.classified.borrow_mut();
+        if !v.contains(&loc) {
+            if v.len() == CLASSIFIED_NAMES {
+                v.remove(0);
+            }
+            v.push(loc);
+        }
+    }
+
+    /// Whether the name at `loc` was classified by the declaration scan
+    /// ([`Parser::note_classified`]).
+    pub(crate) fn was_classified(&self, loc: Loc) -> bool {
+        self.classified.borrow().contains(&loc)
+    }
 
     /// Classifies the (possibly qualified) name starting at token index
     /// `i`, without consuming or diagnosing: returns the index after it

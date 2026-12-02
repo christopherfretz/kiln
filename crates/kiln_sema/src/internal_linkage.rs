@@ -162,9 +162,10 @@ impl Sema<'_, '_> {
     }
 
     /// Diagnoses `internal_linkage` attribute `node` (shown as `name`)
-    /// added by redeclaration `d` of `prev`, which lacks it (clang
-    /// `checkNewAttributesAfterDef` first: after the definition it is
-    /// ignored with a warning; else an error, once per declaration).
+    /// added by redeclaration `d` of `prev`, which lacks it: on a
+    /// variable after its definition it is ignored with a warning (clang
+    /// `checkNewAttributesAfterDef`); else an error, once per declaration,
+    /// on a function even after its definition.
     fn internal_linkage_on_redecl(
         &mut self,
         d: DeclId,
@@ -173,10 +174,14 @@ impl Sema<'_, '_> {
         name: String,
         reported: &mut bool,
     ) {
+        // clang `MergeVarDecl` merges the attributes (dropping one after
+        // the definition) before its `internal_linkage` check;
+        // `MergeFunctionDecl` checks first, so a function's is an error
+        // even after its definition.
         let def = if self.kind_of(d) == DeclKind::Var {
             self.ast.redecls_of(prev).find(|&r| r != d && self.ast.is_var_definition(r))
         } else {
-            self.ast.definition(prev).filter(|&f| f != d)
+            None
         };
         if let Some(def) = def {
             let prev_def =
