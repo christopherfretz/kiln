@@ -919,6 +919,11 @@ impl AttrNode {
     /// with [`AttrNode::is_checked`] or [`AttrArena::is_checked`].
     pub const CHECKED: u8 = 64;
 
+    /// A function template specialization's attribute prepared by
+    /// deduction before its first explicit declaration (WP-3996). Its
+    /// declaration-image reader reconstructs it from the template.
+    pub const FROM_SPEC_MATCH: u8 = 128;
+
     /// True once the declaration checks ran on this attribute
     /// ([`AttrNode::CHECKED`]): its argument words have their checked
     /// meaning (for `CLEANUP`, `a` is a `DeclId`).

@@ -307,7 +307,7 @@ impl Writer<'_, '_, '_> {
     /// The importer re-forms the deduction slot and recovers these
     /// attributes from the function template.
     fn inherited_fn_spec_attr(ast: &kiln_ast::Ast, d: DeclId, node: &AttrNode) -> bool {
-        node.flags & AttrNode::INHERITED != 0
+        node.flags & AttrNode::FROM_SPEC_MATCH != 0
             && ast.decls.get(d).kind().is_function()
             && ast.spec_info(d).is_some_and(|(_, s)| {
                 s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization

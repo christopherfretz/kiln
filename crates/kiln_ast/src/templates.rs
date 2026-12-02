@@ -2427,7 +2427,7 @@ impl AstBuilder<'_> {
             .map(|a| {
                 let node = *self.ast.attrs.get(a);
                 self.ast.attrs.push(crate::attr::AttrNode {
-                    flags: node.flags | crate::attr::AttrNode::INHERITED,
+                    flags: node.flags | crate::attr::AttrNode::FROM_SPEC_MATCH,
                     ..node
                 })
             })
