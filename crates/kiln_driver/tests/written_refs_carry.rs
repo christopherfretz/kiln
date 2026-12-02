@@ -23,6 +23,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use kiln_ast::written_refs::{RefRole, RefUdirPath, RouteState};
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use scratch::scratch;
 
 fn kilnpp() -> PathBuf {
@@ -2531,4 +2533,87 @@ int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b
         "expected expression spec-miss from unrecorded BMI image:\n{}",
         via_off.stdout
     );
+}
+
+/// WP-4004, spec/ast.md §18.16: the independent path of a type name
+/// survives declaration-image import, as does the definition-time path
+/// of the candidate selected in a newly instantiated dependent call.
+#[test]
+fn written_directive_paths_round_trip_through_module_image() {
+    let dir = scratch("reference-directive-paths-bmi");
+    let src = "\
+export module wp4004_paths;
+export namespace api {
+  namespace impl { struct Word {}; constexpr int select(int x) { return x; } }
+  namespace relay { using namespace impl; }
+  using namespace relay;
+  inline constexpr Word word{};
+  template<class T> constexpr int call(T t) { return select(t); }
+}
+";
+    std::fs::write(dir.join("wp4004_paths.cppm"), src).unwrap();
+    let consumer = dir.join("consume.cpp");
+    std::fs::write(&consumer, "import wp4004_paths;\nstatic_assert(api::call(3) == 3);\n").unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4004_paths.cppm",
+            "-o",
+            "wp4004_paths.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file=wp4004_paths={}", dir.join("wp4004_paths.pcm").display()),
+        consumer.to_str().unwrap().to_owned(),
+    ];
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let used = kiln(&dir, &arg_refs);
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(
+        used.stderr.contains("imported 'wp4004_paths' from its declaration image"),
+        "{}",
+        used.stderr
+    );
+    let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let refs = &fe.ast.written_refs;
+        let name = |role, text| {
+            refs.iter()
+                .find(|(_, r)| r.role == role && fe.sm.span_text(r.range) == Some(text))
+                .unwrap()
+                .0
+        };
+        let lines = |dirs: &[kiln_ast::DeclId]| {
+            dirs.iter()
+                .map(|&d| fe.sm.line_col(fe.ast.decls.get(d).loc()).unwrap().line)
+                .collect::<Vec<_>>()
+        };
+        let word = name(RefRole::Type, "Word");
+        assert_eq!(refs.route_state(word), RouteState::NotInScope);
+        assert_eq!(lines(fe.ast.udir_path(word)), [5, 4]);
+        let call = name(RefRole::Expr, "select");
+        let ((_, target), path) =
+            refs.pattern_udir_paths().find(|((id, _), _)| *id == call).unwrap();
+        let RefUdirPath::Complete(path) = path else { panic!("candidate path: {path:?}") };
+        assert_eq!(lines(refs.udir_path(&path)), [5, 4]);
+        let (_, specialized) = refs
+            .specs_of(call)
+            .find(|(_, row)| row.entity.is_some_and(|d| fe.ast.first(d) == target))
+            .unwrap();
+        assert_eq!(lines(fe.ast.spec_udir_path(specialized)), [5, 4]);
+    })
+    .unwrap();
+    assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    assert!(result.value.is_some());
 }

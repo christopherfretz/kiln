@@ -624,6 +624,12 @@ impl Sema<'_, '_> {
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
         let lambdas = self.ast.exprs.lambdas.len();
+        // Dependent arguments (`AT<T>` in a template definition): the
+        // aliased type is still a pattern, so a lambda in it gets a
+        // dependent closure type (clang `ComputeLambdaDependency`'s
+        // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
+        // WP-3860).
+        let saved_dep = self.enter_dependent_subst_frame(dependent);
         let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
@@ -636,6 +642,7 @@ impl Sema<'_, '_> {
                 written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
             sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
+        self.templ.dependent_subst_frame = saved_dep;
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());

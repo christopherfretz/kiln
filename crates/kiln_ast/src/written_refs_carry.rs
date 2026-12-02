@@ -10,7 +10,7 @@
 //! | field | class |
 //! |---|---|
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
-//! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs` | state: the per-specialization table, its pattern nodes and their using-directives |
+//! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
@@ -29,19 +29,20 @@ use std::collections::HashMap;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
-    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
-    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind,
+    RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause,
+    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
+use crate::decl::DeclKind;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
 use crate::names::{DeclName, DeclNameKind};
 
@@ -63,6 +64,7 @@ pub struct WrittenRefsSection {
     specs: Vec<SpecRef>,
     spec_nodes: Vec<(PatternNode, WrittenRefId)>,
     spec_udirs: Vec<((WrittenRefId, DeclId), DeclId)>,
+    pattern_udir_paths: Vec<((WrittenRefId, DeclId), RefUdirPath)>,
     spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
@@ -153,6 +155,7 @@ impl WrittenRefs {
             specs: self.specs.clone(),
             spec_nodes: sorted(&self.spec_nodes),
             spec_udirs: sorted(&self.spec_udirs),
+            pattern_udir_paths: sorted(&self.pattern_udir_paths),
             spec_ord_routes: sorted(&self.spec_ord_routes),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
@@ -334,10 +337,15 @@ impl WrittenRefs {
         }
         Self::validate_leads(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
+            && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
             && s.designators.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_nodes.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_udirs.iter().all(|&((id, _), _)| entry_ok(id))
+            && s.pattern_udir_paths.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.pattern_udir_paths
+                .iter()
+                .all(|&((id, _), p)| entry_ok(id) && p != RefUdirPath::Absent)
             && s.spec_ord_routes.iter().all(|&((id, _), r)| entry_ok(id) && route_ok(Some(r)))
             && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl) && route_ok(r.routes));
         if !ok {
@@ -386,6 +394,7 @@ impl WrittenRefs {
             specs: s.specs,
             spec_nodes: s.spec_nodes.into_iter().collect(),
             spec_udirs: s.spec_udirs.into_iter().collect(),
+            pattern_udir_paths: s.pattern_udir_paths.into_iter().collect(),
             spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
@@ -672,6 +681,7 @@ impl Ast {
         let s: WrittenRefsSection = sub.get()?;
         let checked = self
             .check_ids(&sub)
+            .and_then(|()| self.check_ref_udir_paths(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -708,6 +718,43 @@ impl WrittenRefs {
 }
 
 impl Ast {
+    /// An independently recorded complete path names only directives,
+    /// with no repeated declaration. Validate each shared chain once.
+    /// Called after the carried declaration IDs have been range checked.
+    fn check_ref_udir_paths(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let is_directive = |d| self.decls.get(d).kind() == DeclKind::UsingDirective;
+        let mut checked = FxHashSet::default();
+        let paths = s
+            .extra
+            .iter()
+            .map(|&(_, x)| x.path)
+            .chain(s.pattern_udir_paths.iter().map(|&(_, path)| path));
+        for path in paths {
+            match path {
+                RefUdirPath::Complete(UdirPath::One(d)) if !is_directive(d) => {
+                    return Err("a reference path naming a non-directive declaration");
+                }
+                RefUdirPath::Complete(UdirPath::Chain(c)) if checked.insert(c) => {
+                    let Some(row) = s.udir_chains.get(c.index()) else {
+                        return Err("a reference path's directive chain out of range");
+                    };
+                    let start = row.start as usize;
+                    let Some(dirs) =
+                        s.udir_chain_items.get(start..start.saturating_add(row.len as usize))
+                    else {
+                        return Err("a reference path's directive chain past its items");
+                    };
+                    let mut seen = FxHashSet::default();
+                    if dirs.len() < 2 || !dirs.iter().all(|&d| is_directive(d) && seen.insert(d)) {
+                        return Err("an invalid reference directive chain");
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// The untyped payload of each carried substitution key (§18.14.5): a
     /// `DefaultArg`'s parameter is a declaration, a `PartialMatch`'s
     /// deduced list 0 or an argument list, both in this AST's arenas; and
@@ -1810,5 +1857,88 @@ mod tests {
         oob.udir_chains.clear();
         oob.udir_chain_items.clear();
         assert!(WrittenRefs::from_section(oob, true).is_err());
+    }
+
+    fn ast_with_reference_directives() -> (Ast, [DeclId; 2]) {
+        use crate::decl::{DeclFlags, DeclMisc, NewDecl, Payload};
+
+        let mut ast = new_ast();
+        let mut ctx = ast.tu;
+        let dirs = ["A", "B"].map(|name| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            let loc = Loc::from_raw(5);
+            let ns = ast.builder().namespace(crate::DeclHead::new(ctx, name, loc), false, None);
+            let d = ast.decls.push(
+                NewDecl {
+                    kind: DeclKind::UsingDirective,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name: DeclName::EMPTY,
+                    ctx: Some(ctx),
+                    loc,
+                    ty: None,
+                },
+                Payload::None(ns.index()),
+            );
+            ctx = ns;
+            d
+        });
+        (ast, dirs)
+    }
+
+    #[test]
+    fn independent_directive_paths_round_trip() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        let target = ast.using_target(dirs[1]).unwrap();
+        let t = &mut ast.written_refs;
+        t.set_on(true);
+        let complete = t.push(entry(RefQualifier::NONE)).unwrap();
+        let incomplete = t.push(entry(RefQualifier::NONE)).unwrap();
+        let absent = t.push(entry(RefQualifier::NONE)).unwrap();
+        let path = t.intern_udir_path(&dirs).unwrap();
+        t.set_ref_udir_path(complete, RefUdirPath::Complete(path));
+        t.set_ref_udir_path(incomplete, RefUdirPath::FailClosed);
+        t.note_pattern_udir_path(absent, target, RefUdirPath::Complete(path));
+        let other = ast.tu;
+        t.note_pattern_udir_path(absent, other, RefUdirPath::FailClosed);
+
+        let bytes = put(&ast);
+        let (mut back, _) = ast_with_reference_directives();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        let t = &back.written_refs;
+        assert_eq!(t.ref_udir_path_status(complete), RefUdirPath::Complete(path));
+        assert_eq!(t.udir_path(&path), dirs);
+        assert_eq!(t.ref_udir_path_status(incomplete), RefUdirPath::FailClosed);
+        assert_eq!(t.ref_udir_path_status(absent), RefUdirPath::Absent);
+        let candidates: HashMap<_, _> = t.pattern_udir_paths().collect();
+        assert_eq!(candidates[&(absent, target)], RefUdirPath::Complete(path));
+        assert_eq!(candidates[&(absent, other)], RefUdirPath::FailClosed);
+    }
+
+    #[test]
+    fn independent_directive_paths_reject_invalid_complete_paths() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        let tu = ast.tu;
+        let t = &mut ast.written_refs;
+        t.set_on(true);
+        let id = t.push(entry(RefQualifier::NONE)).unwrap();
+        let valid = RefUdirPath::Complete(t.intern_udir_path(&dirs).unwrap());
+        t.set_ref_udir_path(id, valid);
+        for bad in [
+            RefUdirPath::Complete(UdirPath::One(tu)),
+            RefUdirPath::Complete(UdirPath::Chain(UdirChainId::from_index(1))),
+        ] {
+            ast.written_refs.extra.get_mut(&id).unwrap().path = bad;
+            let bytes = put(&ast);
+            let (mut back, _) = ast_with_reference_directives();
+            assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
+        }
+        ast.written_refs.extra.get_mut(&id).unwrap().path = valid;
+        for bad in [dirs[0], tu] {
+            ast.written_refs.udir_chain_items[1] = bad;
+            let bytes = put(&ast);
+            let (mut back, _) = ast_with_reference_directives();
+            assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
+        }
     }
 }

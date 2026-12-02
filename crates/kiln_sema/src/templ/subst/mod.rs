@@ -1440,7 +1440,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if !node.flags().contains(DeclFlags::DEPENDENT_CTX) {
             return Ok(d);
         }
-        if node.kind() == DeclKind::ParmVar && self.sema.unowned_params.contains(&d) {
+        if node.kind() == DeclKind::ParmVar
+            && (self.sema.unowned_params.contains(&d)
+                || node.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::Friend))
+        {
             return self.nested_prototype_param(d, loc);
         }
         if matches!(

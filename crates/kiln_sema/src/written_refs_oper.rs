@@ -35,6 +35,7 @@ use kiln_ast::written_refs::{
     WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::{DeclId, ExprId};
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
@@ -223,7 +224,7 @@ impl Sema<'_, '_> {
             None => (None, None, REF_UNRESOLVED),
         };
         let last_udl = self.written_walk_prov.last_udl.take().filter(|(ex, _)| *ex == e);
-        let routes = target.and_then(|(d, _)| {
+        let routes = target.and_then(|(d, found)| {
             let winner_key = self.winner_lookup_key(d);
             let name = self.ast.decls.get(winner_key).name();
             if name == DeclName::EMPTY {
@@ -233,13 +234,17 @@ impl Sema<'_, '_> {
                 Some((_, p)) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
                 None => (Vec::new(), false),
             };
-            Some(self.intern_nonmember_routes(
+            let routes = self.intern_nonmember_routes(
                 RefLookup::Unqualified,
                 &[name],
                 ord_routes,
                 ord_ok,
                 Vec::new(),
-            ))
+            );
+            let udir = last_udl
+                .as_ref()
+                .map(|(_, p)| self.written_udir_from_walk(winner_key, found.unwrap_or(d), name, p));
+            Some((routes, udir))
         });
         for &range in suffixes {
             let r = self.push_written_ref(
@@ -250,8 +255,11 @@ impl Sema<'_, '_> {
                 RefQualifier::NONE,
                 flags,
             );
-            if let (Some(id), Some(rs)) = (r, routes) {
+            if let (Some(id), Some((rs, udir))) = (r, routes) {
                 self.ast.written_refs.set_routes(id, rs);
+                if let Some(udir) = udir {
+                    self.set_written_udir(id, udir);
+                }
             }
             debug_assert!(r.is_some(), "recording is on");
         }
@@ -601,15 +609,14 @@ impl Sema<'_, '_> {
         else {
             return;
         };
-        let mut own_cache: Vec<(DeclName, Option<Vec<DeclId>>)> = Vec::new();
-        let mut seen_keys: Vec<DeclId> = Vec::new();
+        let mut walks = FxHashMap::default();
+        let mut seen_keys = FxHashSet::default();
         for c in &cands {
             let target = self.ast.strip_shadow(c.decl);
             let key = self.ast.first(target);
-            if seen_keys.contains(&key) {
+            if !seen_keys.insert(key) {
                 continue;
             }
-            seen_keys.push(key);
             let name = self.ast.decls.get(target).name();
             if name == DeclName::EMPTY {
                 continue;
@@ -617,26 +624,18 @@ impl Sema<'_, '_> {
             let Some((_, p)) = provs.iter().find(|(n, _)| *n == name) else {
                 continue;
             };
-            if !p.udirs.is_empty()
-                && self.in_namespace_scope(target)
-                && let Some(u) = self.written_udir_of(key, name, p)
-            {
-                self.ast.written_refs.note_pattern_udir(id, key, u);
-            }
+            let (raws, index) = walks.entry(name).or_insert_with(|| {
+                let raws = (!p.in_block)
+                    .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
+                    .flatten();
+                (raws, self.index_written_udirs(name, p))
+            });
+            self.note_pattern_udir_from_index(id, key, c.found, index);
             if !self.is_member_or_builtin_fn(target) {
-                let own_idx = if let Some(i) = own_cache.iter().position(|(n, _)| *n == name) {
-                    i
-                } else {
-                    let raws = (!p.in_block)
-                        .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
-                        .flatten();
-                    own_cache.push((name, raws));
-                    own_cache.len() - 1
-                };
                 let (ord_routes, ord_ok) = self.collect_ordinary_routes_with_raws(
                     key,
                     p,
-                    own_cache[own_idx].1.as_deref().unwrap_or(&p.block_raws),
+                    raws.as_deref().unwrap_or(&p.block_raws),
                 );
                 if ord_ok && !ord_routes.is_empty() {
                     let rs =
@@ -1569,6 +1568,9 @@ impl Sema<'_, '_> {
         let winner_key = self.winner_lookup_key(target.0);
         let (ord_routes, ord_ok) = if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
             if let Some(p) = prov_walk.as_ref() {
+                let udir =
+                    self.written_udir_from_walk(winner_key, target.1.unwrap_or(target.0), dn, p);
+                self.set_written_udir(id, udir);
                 self.collect_ordinary_routes_from_walk(winner_key, dn, p)
             } else {
                 (Vec::new(), false)

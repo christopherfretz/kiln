@@ -14,6 +14,9 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/udir_paths.rs"]
+mod udir_paths;
+
 const SRC: &str = "namespace n { int f(int); int f(long); int v; }\n\
                    struct S { int m; };\n\
                    int g(S s) { return n::f(n::v) + s.m; }\n";
@@ -6458,4 +6461,538 @@ template <class T> int f(T t) { return t.val + (t + t); }
     let restored_locs: Vec<(u32, u32)> =
         restored.written_refs.spec_misses().iter().map(|m| line_col(&sm, m.at)).collect();
     assert_eq!(restored_locs, miss_locs, "expression spec_misses must survive snapshot round-trip");
+}
+
+/// Walks `ast.decls.lexical_ctx` from `d`, returning the first enclosing
+/// class declaration (`CXXRecord` / `ClassTemplateSpecialization` /
+/// `ClassTemplatePartialSpecialization`), if any.
+fn lexical_enclosing_class(
+    ast: &kiln_ast::Ast,
+    mut d: kiln_ast::DeclId,
+) -> Option<kiln_ast::DeclId> {
+    for _ in 0..64 {
+        let parent = ast.decls.lexical_ctx(d)?;
+        if kiln_ast::assoc::is_class_kind(ast.decls.get(parent).kind()) {
+            return Some(parent);
+        }
+        d = parent;
+    }
+    None
+}
+
+/// WP-4018: qualified non-enclosing vs unqualified friend function template
+/// specialization parity on the exact repro.
+#[test]
+fn qualified_friend_param_owner_repro_parity() {
+    use kiln_ast::decl::DeclKind;
+
+    let qual_src = "\
+namespace acme { template <class U> constexpr int g(U u) { return u.p; } }
+namespace legacy {
+  struct C {
+    friend constexpr int ::acme::g<>(C);
+  private:
+    int p = 1;
+  };
+}
+static_assert(::acme::g(legacy::C{}) == 1);
+";
+    let unqual_src = "\
+namespace legacy {
+  template <class U> constexpr int g(U u) { return u.p; }
+  struct C {
+    friend constexpr int g<>(C);
+  private:
+    int p = 1;
+  };
+}
+static_assert(legacy::g(legacy::C{}) == 1);
+";
+    let check_repro = |src: &str, label: &str| {
+        with_ast(src, |ast, sm| {
+            let legacy = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "legacy")
+                })
+                .expect("namespace legacy");
+            let class_c = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "C")
+                })
+                .expect("struct legacy::C");
+            let friend_decl = ast
+                .decls
+                .members(class_c)
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+                .expect("Friend decl in legacy::C");
+            let c_ref = ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Type
+                        && r.entity == Some(class_c)
+                        && r.enclosing.is_some_and(|e| ast.decls.get(e).kind() == DeclKind::ParmVar)
+                })
+                .map_or_else(
+                    || panic!("{label}: missing Type written_ref for C in param"),
+                    |(_, r)| *r,
+                );
+            let pv = c_ref.enclosing.expect("enclosing ParmVar");
+            assert_eq!(
+                ast.decls.get(pv).ctx(),
+                Some(friend_decl),
+                "{label}: ParmVar ctx must be the Friend decl"
+            );
+            assert_eq!(
+                ast.decls.lexical_ctx(pv),
+                Some(friend_decl),
+                "{label}: ParmVar lexical_ctx must be the Friend decl"
+            );
+            assert_eq!(
+                lexical_enclosing_class(ast, pv),
+                Some(class_c),
+                "{label}: ParmVar must resolve lexically to legacy::C"
+            );
+            assert_eq!(
+                ast.enclosing_namespace(pv),
+                legacy,
+                "{label}: ParmVar enclosing_namespace must be legacy"
+            );
+            let dump = ast.written_refs.dump(ast, sm, None);
+            assert!(
+                dump.contains("type  'C' -> legacy::C@") && dump.contains("in=(anonymous)@"),
+                "{label}: unexpected dump:\n{dump}"
+            );
+        });
+    };
+    check_repro(qual_src, "qualified non-enclosing");
+    check_repro(unqual_src, "unqualified");
+}
+
+const ALL_FRIEND_SHAPES: &str = "\
+template <class U> constexpr int top_g(U u) { return u.p; }
+namespace legacy { struct C; }
+void top_f(legacy::C);
+
+namespace acme {
+  template <class U> constexpr int g(U u) { return u.p; }
+  template <class U> constexpr int g_fp(void (*)(U)) { return 1; }
+  template <class U> constexpr auto g_ret(U) -> void (*)(U) { return nullptr; }
+  template <class U, class V> constexpr int g_dep(U x, V) { return x.p; }
+  int f(legacy::C);
+  int f_fp(void (*)(legacy::C));
+  template <class T, class... Ts> void ft(T, legacy::C, Ts...);
+  struct Other {
+    Other(legacy::C);
+    int m(legacy::C);
+    template <class U> int mt(U u) { return u.p; }
+    template <class U> int mt2(U u) { return u.p; }
+  };
+  template <class T> struct TmplOther {
+    void tm(legacy::C);
+  };
+}
+
+namespace legacy {
+  struct C {
+    friend constexpr int ::acme::g<>(C);
+    friend constexpr int ::acme::g<C>(C named_c);
+    friend constexpr int ::acme::g_fp<>(void (*)(C));
+    friend constexpr auto ::acme::g_ret<>(C) -> void (*)(C);
+    friend int ::acme::f(C);
+    friend int ::acme::f_fp(void (*)(C));
+    template <class T, class... Ts> friend void ::acme::ft(T, C, Ts...);
+    friend ::acme::Other::Other(C);
+    friend int ::acme::Other::m(C);
+    friend int ::acme::Other::mt<>(C);
+    friend int ::acme::Other::mt2(C);
+    template <class T> friend void ::acme::TmplOther<T>::tm(C);
+    friend constexpr int ::top_g<>(C);
+    friend void ::top_f(C);
+  private:
+    int p = 1;
+  };
+
+  template <class T> struct Box {
+    friend constexpr int ::acme::g<>(Box);
+    friend constexpr int ::acme::g_dep<>(Box x, decltype(x));
+    friend int ::acme::Other::mt<>(Box);
+    friend int ::acme::Other::mt2(Box);
+  private:
+    int p = 2;
+  };
+}
+
+namespace outer {
+  template <class U> constexpr int og(U u) { return u.p; }
+  namespace inner { struct E; }
+  void of(inner::E);
+  namespace inner {
+    struct E {
+      friend constexpr int ::outer::og<>(E);
+      friend void ::outer::of(E);
+    private:
+      int p = 3;
+    };
+  }
+}
+
+namespace {
+  struct TuLocal {
+    friend constexpr int ::acme::g<>(TuLocal);
+  private:
+    int p = 4;
+  };
+}
+
+static_assert(::acme::g(legacy::C{}) == 1);
+static_assert(::acme::g(legacy::Box<int>{}) == 2);
+static_assert(::acme::g_dep(legacy::Box<int>{}, legacy::Box<int>{}) == 2);
+static_assert(::outer::og(outer::inner::E{}) == 3);
+static_assert(::acme::g(TuLocal{}) == 4);
+";
+
+/// WP-4018: all five required friend shapes plus nested function-pointer
+/// parameters, trailing return types, special-member friends, `[temp.friend]/5`
+/// member friends, friend function templates with packs, class template
+/// patterns and instantiations (including dependent `decltype(x)`), and
+/// TU-local befriending classes.
+#[test]
+fn qualified_friend_param_owner_all_shapes() {
+    use kiln_ast::decl::DeclKind;
+
+    with_ast(ALL_FRIEND_SHAPES, |ast, sm| {
+        let find_ns = |name: &str| {
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == name)
+                })
+                .unwrap_or_else(|| panic!("namespace {name}"))
+        };
+        let find_rec = |name: &str| {
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == name)
+                        && ast.definition(d) == Some(d)
+                })
+                .unwrap_or_else(|| panic!("record {name}"))
+        };
+        let (acme, legacy) = (find_ns("acme"), find_ns("legacy"));
+        let (class_c, class_box) = (find_rec("C"), find_rec("Box"));
+        let (class_e, class_tu_local) = (find_rec("E"), find_rec("TuLocal"));
+
+        let mut checked = 0usize;
+        for (_, r) in ast.written_refs.iter() {
+            if r.role != RefRole::Type {
+                continue;
+            }
+            let Some(pv) = r.enclosing else { continue };
+            if ast.decls.get(pv).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let want_class = match r.entity {
+                Some(e) if ast.first(e) == ast.first(class_c) && (25..=41).contains(&line) => {
+                    class_c
+                }
+                Some(e) if ast.first(e) == ast.first(class_box) && (44..=51).contains(&line) => {
+                    class_box
+                }
+                Some(e) if ast.first(e) == ast.first(class_e) && (58..=65).contains(&line) => {
+                    class_e
+                }
+                Some(e)
+                    if ast.first(e) == ast.first(class_tu_local) && (68..=74).contains(&line) =>
+                {
+                    class_tu_local
+                }
+                _ => continue,
+            };
+            checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert_ne!(owner, acme, "line {line}: friend ParmVar {pv:?} owned by namespace acme");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "line {line}: friend ParmVar {pv:?} owned by namespace/TU {owner:?}"
+            );
+            assert_eq!(lexical_enclosing_class(ast, pv), Some(want_class));
+            if want_class == class_c && ast.decls.get(owner).kind() == DeclKind::Friend {
+                assert_eq!(ast.enclosing_namespace(pv), legacy);
+            }
+            if want_class == class_tu_local {
+                assert_eq!(ast.is_tu_local(pv), Some(true));
+            }
+        }
+        assert!(checked >= 20, "expected >= 20 friend param refs across all shapes, got {checked}");
+    });
+}
+
+/// WP-4018: error-recovery / ill-formed qualified friends must not panic or
+/// leave any prototype `ParmVar` owned by a namespace.
+#[test]
+fn qualified_friend_param_owner_error_recovery() {
+    use kiln_ast::decl::DeclKind;
+
+    let ill_formed = "\
+namespace acme {
+  template <class U> void g(U) noexcept(true);
+  int not_a_template;
+}
+namespace legacy {
+  struct C {
+    friend void ::acme::no_such<>(C);
+    friend void ::acme::not_a_template<>(C);
+    template <> friend void ::acme::g<>(C);
+    friend void ::acme::g<>(C) noexcept(false);
+    friend int ::acme::g<>(C);
+  };
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("err.cpp", ill_formed.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(engine.error_count() > 0, "expected diagnostics on ill-formed friends");
+    let ast = &tu.ast;
+    let class_c = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::CXXRecord
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == "C")
+        })
+        .expect("struct C");
+    let mut err_checked = 0usize;
+    for (_, r) in ast.written_refs.iter() {
+        if r.role == RefRole::Type
+            && r.entity == Some(class_c)
+            && let Some(pv) = r.enclosing
+            && ast.decls.get(pv).kind() == DeclKind::ParmVar
+        {
+            err_checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "ill-formed friend ParmVar {pv:?} left owned by namespace/TU {owner:?}"
+            );
+            assert_eq!(lexical_enclosing_class(ast, pv), Some(class_c));
+        }
+    }
+    assert!(err_checked >= 3, "expected ill-formed friend param refs, checked {err_checked}");
+}
+
+/// WP-4018 invariant sweep: across all friend-declaration corpus tests in
+/// `tests/conformance/written_refs/`, `tests/conformance/class.friend/`, and
+/// `tests/conformance/temp.friend/`, no prototype `ParmVar` created by a
+/// friend declaration may be left owned by a namespace, translation unit, or
+/// unrelated context.
+#[test]
+fn friend_param_owner_corpus_sweep() {
+    use kiln_ast::decl::DeclKind;
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dirs = [
+        root.join("tests/conformance/written_refs"),
+        root.join("tests/conformance/class.friend"),
+        root.join("tests/conformance/temp.friend"),
+    ];
+    let mut files = Vec::new();
+    for dir in &dirs {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir:?}: {e}")) {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|s| s.to_str()) == Some("cpp") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty());
+
+    let mut friend_files = 0usize;
+    let mut friend_params_checked = 0usize;
+    for path in &files {
+        let src = std::fs::read_to_string(path).unwrap();
+        if !src.contains("friend") || src.contains("#include") || src.contains("import ") {
+            continue;
+        }
+        friend_files += 1;
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(&path.to_string_lossy(), src).expect("file");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let ast = &tu.ast;
+
+        // Every ParmVar owned by a Friend must belong to a Friend whose ctx
+        // is a class (never a namespace or TU).
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let Some(owner) = ast.decls.get(d).ctx() else { continue };
+            if ast.decls.get(owner).kind() == DeclKind::Friend {
+                friend_params_checked += 1;
+                let rec = ast.decls.get(owner).ctx().expect("Friend has ctx");
+                assert!(
+                    kiln_ast::assoc::is_class_kind(ast.decls.get(rec).kind()),
+                    "{}: Friend {owner:?} owning ParmVar {d:?} is not in a class ({:?})",
+                    path.display(),
+                    ast.decls.get(rec).kind(),
+                );
+            }
+        }
+        // Every written_ref on a line containing `friend ` whose enclosing is
+        // a ParmVar must never have that ParmVar owned by a Namespace or TU.
+        let text = sm.text(file);
+        for (_, r) in ast.written_refs.iter() {
+            let Some(pv) = r.enclosing else { continue };
+            if ast.decls.get(pv).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else { continue };
+            let line = text.lines().nth((lc.line as usize).saturating_sub(1)).unwrap_or("");
+            if !line.contains("friend ") {
+                continue;
+            }
+            // Skip lines that also contain a function body or top-level
+            // non-friend declaration on the same line (e.g. one-line tests
+            // with `void g(T); struct C { friend ... };`).
+            if let Some(friend_col) = line.find("friend ")
+                && (lc.col as usize) <= friend_col
+            {
+                continue;
+            }
+            friend_params_checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "{}:{}:{}: friend prototype ParmVar {pv:?} owned by namespace/TU {owner:?} ({:?}): {line}",
+                path.display(),
+                lc.line,
+                lc.col,
+                ast.decls.get(owner).kind(),
+            );
+        }
+    }
+    assert!(friend_files >= 50, "expected >= 50 friend corpus files swept, got {friend_files}");
+    assert!(
+        friend_params_checked >= 100,
+        "expected >= 100 friend prototype params checked, got {friend_params_checked}"
+    );
+}
+
+/// WP-4018 scaling guard: instantiating many class-template specializations
+/// with a qualified friend when `Sema::unowned_params` already holds thousands
+/// of unadopted nested prototype parameters must stay linear rather than
+/// scanning all of `unowned_params` per friend instantiation.
+#[test]
+fn qualified_friend_param_owner_linear_with_unowned_params() {
+    use std::fmt::Write as _;
+
+    use kiln_ast::decl::DeclKind;
+
+    let build_src = |n_unowned: usize, n_insts: usize| {
+        let mut src = String::from(
+            "namespace ops { template<class T> bool eq(const T&, const T&) { return true; } }\n",
+        );
+        for i in 0..n_unowned {
+            let _ = writeln!(src, "void fp{i}(void (*cb)(int a{i}, int b{i}));");
+        }
+        src.push_str(
+            "namespace box_ns {\n\
+             template<class T> struct Box {\n\
+               friend bool ::ops::eq<>(const Box&, const Box&);\n\
+               T v;\n\
+             };\n",
+        );
+        for i in 0..n_insts {
+            let _ = writeln!(src, "struct Tag{i} {{}}; template struct Box<Tag{i}>;");
+        }
+        src.push_str("}\n");
+        src
+    };
+
+    let src = build_src(2000, 500);
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4018_scaling.cpp", src).expect("file");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let t0 = std::time::Instant::now();
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let elapsed = t0.elapsed();
+    let ast = &tu.ast;
+    // Sanity-check that friend prototype params are owned by Friend decls, not
+    // `ops` or TU, and that the O(decls_created) scan stays well below any
+    // quadratic blowup even in unoptimized debug builds.
+    let mut friend_params = 0usize;
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::ParmVar {
+            continue;
+        }
+        let owner = ast.decls.get(d).ctx().expect("ParmVar has ctx");
+        if ast.decls.get(owner).kind() == DeclKind::Friend {
+            friend_params += 1;
+        }
+    }
+    assert!(
+        friend_params >= 2,
+        "expected friend prototype params to be owned, got {friend_params}"
+    );
+    assert!(
+        elapsed.as_secs_f64() < 15.0,
+        "qualified friend instantiation with 4000 unowned prototype params took {:.2}s (quadratic scan?)",
+        elapsed.as_secs_f64()
+    );
 }

@@ -264,9 +264,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped_macro_prov, push_prov, once_prov}`, and `PpRecord::skipped_macros`
 /// (`SkippedMacro`).
 /// version 232 (WP-4003) friend bindings and deferred using-declaration candidates.
-/// version 233 (WP-3933) `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`) for
+/// version 233 (WP-3860) `TemplState::dependent_subst_frame`.
+/// version 234 (WP-4004) first using-directive paths of written entries and
+/// definition-time candidates in `WrittenRefsSection`.
+/// version 235 (WP-3933) `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`) for
 /// definition-resolved template-pattern expression entries.
-pub(crate) const FORMAT_VERSION: u32 = 233;
+pub(crate) const FORMAT_VERSION: u32 = 235;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
