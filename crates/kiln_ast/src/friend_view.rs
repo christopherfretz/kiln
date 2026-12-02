@@ -212,7 +212,8 @@ impl<'a, 'c> FriendView<'a, 'c> {
     ///
     /// # Errors
     /// Returns [`NsViewError`] if `cf` is structurally invalid (invalid decl
-    /// or namespace IDs, parent cycles, invalid remove entries, etc.).
+    /// or namespace IDs, parent cycles, invalid remove entries, etc.) or
+    /// if the view lacks the source evidence required for a text edit.
     pub fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
         Ok(Self { view: View::new(ast, cf)? })
     }
