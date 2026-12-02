@@ -15,7 +15,7 @@
 mod scratch;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use kiln_driver::backend_hook::{Answer, InProcessBackend, register};
@@ -141,7 +141,7 @@ const CORO: &str = "namespace std {\n\
     };\n\
     task run() { co_return; }\n";
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();

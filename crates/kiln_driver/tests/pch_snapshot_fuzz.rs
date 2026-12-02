@@ -514,7 +514,7 @@ fn fuzz_case(
     threads: usize,
     fast: bool,
     report: &Mutex<Report>,
-) {
+) -> scratch::ScratchDir {
     let d = scratch(&case.name);
     std::fs::write(d.join("prefix.h"), &case.header).unwrap();
     std::fs::write(d.join(case.main_name), &case.main).unwrap();
@@ -652,10 +652,7 @@ fn fuzz_case(
             });
         }
     });
-    let failed = !report.lock().unwrap().failures.is_empty();
-    if !failed {
-        let _ = std::fs::remove_dir_all(&d);
-    }
+    d
 }
 
 /// The corruption fuzz (see the module docs): every raw mutant is a clean
@@ -682,9 +679,9 @@ fn snapshot_corruption_fuzz() {
         failures: Vec::new(),
     });
     let started = Instant::now();
-    for case in &cases {
-        fuzz_case(case, iters, seed, threads, fast, &report);
-    }
+    // A failing mutant is saved in its case directory for the final report.
+    let _dirs: Vec<_> =
+        cases.iter().map(|case| fuzz_case(case, iters, seed, threads, fast, &report)).collect();
     let r = report.into_inner().unwrap();
     eprintln!(
         "pch-fuzz: {} case(s), {iters} mutants per model each, seed {seed:#x}, {threads} thread(s), {:.1} s",

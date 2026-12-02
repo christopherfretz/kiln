@@ -49,7 +49,7 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("main.cpp"), MAIN).unwrap();
     std::fs::write(d.join("add.cpp"), ADD).unwrap();

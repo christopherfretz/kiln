@@ -32,7 +32,7 @@ mod product {
         Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
     }
 
-    fn scratch(name: &str) -> PathBuf {
+    fn scratch(name: &str) -> crate::scratch::ScratchDir {
         let d = crate::scratch::scratch(name);
         std::fs::create_dir_all(d.join("sys")).unwrap();
         d
@@ -85,7 +85,7 @@ mod product {
 
     /// A directory with the prefix built into `h.pch` with `flags` and
     /// `-fkiln-pch-snapshot`.
-    fn built(name: &str, flags: &[&str]) -> PathBuf {
+    fn built(name: &str, flags: &[&str]) -> crate::scratch::ScratchDir {
         let d = scratch(name);
         std::fs::write(d.join("h.h"), HEADER).unwrap();
         std::fs::write(d.join("sys/s.h"), SYS).unwrap();

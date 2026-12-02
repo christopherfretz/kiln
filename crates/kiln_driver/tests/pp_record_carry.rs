@@ -17,7 +17,7 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh scratch directory with `files`.
-fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
+fn tree(name: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     for (f, t) in files {
         std::fs::write(d.join(f), t).unwrap();

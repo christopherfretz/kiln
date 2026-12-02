@@ -157,8 +157,6 @@ static_assert(f(100) == 4950);
     );
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
     let text = std::fs::read_to_string(&report).unwrap();
-    std::fs::remove_file(&report).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
     let total = text.lines().last().unwrap();
     assert!(total.contains("\"allocs\":200,"), "{total}");
     assert!(

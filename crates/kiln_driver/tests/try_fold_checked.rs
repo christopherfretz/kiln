@@ -1622,7 +1622,6 @@ int u_clean() { return mod_clean; }
     let rep =
         kiln_driver::front_end::run_front_end("kiln++", &args, opts, check_bmi_imported_folds)
             .unwrap();
-    let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!((rep.errors, rep.value), (0, Some(true)));
 }
 
@@ -2072,7 +2071,6 @@ int u_clean2() { return carried_clean2; }
     let rep =
         kiln_driver::front_end::run_front_end("kiln++", &args, opts, check_carried_lookup_folds)
             .unwrap();
-    let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!((rep.errors, rep.value), (0, Some(true)));
 }
 

@@ -16,8 +16,9 @@ use std::process::Command;
 /// `kiln` hard-linked (else copied) to `bin/kiln`, `bin/kiln++ -> kiln`,
 /// and an empty resource directory with `predefines/` and `include/`.
 /// Returns the prefix, canonicalized.
-fn install(name: &str) -> PathBuf {
-    let prefix = scratch::scratch(name).join("prefix");
+fn install(name: &str) -> (scratch::ScratchDir, PathBuf) {
+    let dir = scratch::scratch(name);
+    let prefix = dir.join("prefix");
     let bin = prefix.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let exe = Path::new(env!("CARGO_BIN_EXE_kiln"));
@@ -28,7 +29,7 @@ fn install(name: &str) -> PathBuf {
     let res = resource_dir(&prefix);
     std::fs::create_dir_all(res.join("predefines")).unwrap();
     std::fs::create_dir_all(res.join("include")).unwrap();
-    std::fs::canonicalize(&prefix).unwrap()
+    (dir, std::fs::canonicalize(&prefix).unwrap())
 }
 
 fn resource_dir(prefix: &Path) -> PathBuf {
@@ -51,7 +52,7 @@ fn print_resource_dir(prog: &Path, dir: &Path, extra: &[&str]) -> String {
 
 #[test]
 fn installed_binary_finds_its_resource_directory() {
-    let prefix = install("install-layout");
+    let (_dir, prefix) = install("install-layout");
     let want = resource_dir(&prefix).display().to_string();
     let bin = prefix.join("bin");
     // Directly, through the kiln++ symlink, and through a symlink to that
@@ -75,7 +76,7 @@ fn installed_binary_finds_its_resource_directory() {
 
 #[test]
 fn environment_and_flag_take_precedence() {
-    let prefix = install("install-layout-precedence");
+    let (_dir, prefix) = install("install-layout-precedence");
     let kiln = prefix.join("bin").join("kiln");
     let o = Command::new(&kiln)
         .arg("-print-resource-dir")
@@ -105,7 +106,7 @@ fn environment_and_flag_take_precedence() {
 /// checkout's `resource/` (spec/driver.md "Toolchain", step 5).
 #[test]
 fn incomplete_tree_falls_back_to_the_source_tree() {
-    let prefix = install("install-layout-incomplete");
+    let (_dir, prefix) = install("install-layout-incomplete");
     std::fs::remove_dir(resource_dir(&prefix).join("predefines")).unwrap();
     let got = print_resource_dir(&prefix.join("bin").join("kiln"), &prefix, &[]);
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource");

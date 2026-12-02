@@ -37,7 +37,7 @@ const _: () = {
 };
 
 /// A fresh temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+struct Scratch(scratch::ScratchDir);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
@@ -53,12 +53,6 @@ impl Scratch {
 
     fn path(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

@@ -92,7 +92,7 @@ fn vtable_layouts_match_clang() {
             if !clang {
                 continue;
             }
-            let ll = dir.join(format!("p{i}.ll"));
+            let ll = dir.join(format!("p{i}-{triple}.ll"));
             let c = Command::new(CLANG)
                 .args(["-std=c++2c", "-w", "-S", "-emit-llvm", "-Xclang", "-fdump-vtable-layouts"])
                 .arg(format!("--target={triple}"))
@@ -102,7 +102,6 @@ fn vtable_layouts_match_clang() {
                 .output()
                 .unwrap();
             assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
-            let _ = std::fs::remove_file(&ll);
             let theirs = blocks(&String::from_utf8_lossy(&c.stdout));
             checked += theirs.len();
             if ours != theirs {
@@ -113,9 +112,7 @@ fn vtable_layouts_match_clang() {
                 ));
             }
         }
-        let _ = std::fs::remove_file(&src);
     }
-    let _ = std::fs::remove_dir(&dir);
     eprintln!("vtable_layouts: {checked} clang blocks checked");
     for f in &failures {
         eprintln!("{f}");

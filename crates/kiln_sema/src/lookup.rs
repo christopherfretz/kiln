@@ -1102,6 +1102,8 @@ impl Sema<'_, '_> {
                 work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
             }
             while let Some((n, eff, via, transitive)) = work.pop() {
+                // The parse_scaling regression counts these steps to catch
+                // namespace-name lookups that walk using-directives again.
                 kiln_ast::expr::note_search_steps(1);
                 let n = self.ast.first(n);
                 if let Some(g) = graph.as_deref_mut() {

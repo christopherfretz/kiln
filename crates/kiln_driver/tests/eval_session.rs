@@ -7,7 +7,7 @@
 mod scratch;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,7 +50,7 @@ fn kilnpp() -> String {
 }
 
 /// A fresh directory holding `files`.
-fn scratch(test: &str, files: &[(&str, &str)]) -> PathBuf {
+fn scratch(test: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
     let d = scratch::scratch(test);
     for (name, src) in files {
         let p = d.join(name);
@@ -1056,7 +1056,10 @@ fn seen(session: &mut EvalSession<'_, '_>, name: &str) -> Seen {
 }
 
 /// Opens a session on [`RUN_BUILT`] and runs `f` on it.
-fn run_built<R>(test: &str, f: impl FnOnce(&mut EvalSession<'_, '_>) -> R) -> R {
+fn run_built<R>(
+    test: &str,
+    f: impl FnOnce(&mut EvalSession<'_, '_>) -> R,
+) -> (scratch::ScratchDir, R) {
     let d = scratch(test, &[("t.cpp", RUN_BUILT)]);
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support");
     let err = Captured::default();
@@ -1071,8 +1074,7 @@ fn run_built<R>(test: &str, f: impl FnOnce(&mut EvalSession<'_, '_>) -> R) -> R 
         f(&mut fe.session)
     });
     assert_eq!(err.text(), "");
-    std::fs::remove_dir_all(&d).unwrap();
-    r
+    (d, r)
 }
 
 fn deprecated(s: &Seen) -> bool {
@@ -1107,7 +1109,7 @@ fn run_built_operands_replay_by_content() {
 #[test]
 fn a_run_does_not_depend_on_the_runs_before_it() {
     for (a, b) in [("a_int", "a_long"), ("str_i", "str_x"), ("filtered_int", "a_long")] {
-        let (aba, fresh) = (
+        let ((_dir, aba), (_fresh_dir, fresh)) = (
             run_built("aba", |s| {
                 let first = seen(s, a);
                 assert!(deprecated(&first), "{a}: {:?}", first.2);
@@ -1119,7 +1121,7 @@ fn a_run_does_not_depend_on_the_runs_before_it() {
             run_built("fresh", |s| seen(s, a)),
         );
         assert_eq!(aba, fresh, "{a} after {a} {b}");
-        let (ba, fresh) = (
+        let ((_dir, ba), (_fresh_dir, fresh)) = (
             run_built("ba", |s| {
                 assert!(seen(s, b).0.is_ok());
                 seen(s, a)

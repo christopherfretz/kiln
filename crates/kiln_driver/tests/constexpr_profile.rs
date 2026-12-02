@@ -46,7 +46,7 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 }
 
 /// `src` as `t.cpp` in a fresh directory.
-fn tu(name: &str, src: &str) -> PathBuf {
+fn tu(name: &str, src: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("t.cpp"), src).unwrap();
     d

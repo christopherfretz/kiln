@@ -145,7 +145,7 @@ const A64_U: &str = "int use() {\n\
 
 /// Builds module `a` from header `h` and compiles `use` against it from
 /// the image and by replay: the image is used, and the IR is the same.
-fn image_ir(name: &str, h: &str, uses: &str, flags: &[&str]) -> String {
+fn image_ir(name: &str, h: &str, uses: &str, flags: &[&str]) -> (scratch::ScratchDir, String) {
     let d = scratch(name);
     std::fs::write(d.join("a.h"), h).unwrap();
     std::fs::write(d.join("a.cppm"), AM).unwrap();
@@ -166,8 +166,7 @@ fn image_ir(name: &str, h: &str, uses: &str, flags: &[&str]) -> String {
     ok(&d, &[&["-fno-kiln-bmi-image"][..], &ir_args].concat());
     let rep = std::fs::read_to_string(d.join("u.ll")).unwrap();
     assert!(img == rep, "IR differs between the image and the replay:\n{img}\n----\n{rep}");
-    let _ = std::fs::remove_dir_all(&d);
-    img
+    (d, img)
 }
 
 fn has_all(ir: &str, wants: &[&str]) {
@@ -178,7 +177,7 @@ fn has_all(ir: &str, wants: &[&str]) {
 
 #[test]
 fn neutral_attributes_behave_as_replayed() {
-    let ir = image_ir("neutral", NEUTRAL_H, NEUTRAL_U, &["-Wno-everything"]);
+    let (_dir, ir) = image_ir("neutral", NEUTRAL_H, NEUTRAL_U, &["-Wno-everything"]);
     has_all(
         &ir,
         &[
@@ -203,7 +202,7 @@ fn neutral_attributes_behave_as_replayed() {
     );
     // The xray attributes under -fxray-instrument; the trivial
     // auto-var-init exemptions under =pattern.
-    let ir = image_ir(
+    let (_dir, ir) = image_ir(
         "neutral-xray",
         NEUTRAL_H,
         NEUTRAL_U,
@@ -214,7 +213,7 @@ fn neutral_attributes_behave_as_replayed() {
 
 #[test]
 fn x86_attributes_behave_as_replayed() {
-    let ir = image_ir(
+    let (_dir, ir) = image_ir(
         "x86",
         X86_H,
         X86_U,
@@ -238,7 +237,7 @@ fn x86_attributes_behave_as_replayed() {
 
 #[test]
 fn aarch64_attributes_behave_as_replayed() {
-    let ir = image_ir(
+    let (_dir, ir) = image_ir(
         "aarch64",
         A64_H,
         A64_U,
@@ -346,7 +345,7 @@ const TLS_U: &str = "int use() {\n\
 
 #[test]
 fn thread_locals_behave_as_replayed() {
-    let ir = image_ir("tls", TLS_H, TLS_U, &[]);
+    let (_dir, ir) = image_ir("tls", TLS_H, TLS_U, &[]);
     has_all(
         &ir,
         &[
@@ -374,7 +373,7 @@ fn used_inline_functions_behave_as_replayed() {
              inline __attribute__((used)) int pick(int) { return 1; }\n\
              inline __attribute__((used)) int pick(long) { return 2; }\n";
     let u = "void *take() { return (void *)&isr; }\nint call() { return pick(1); }\n";
-    let ir = image_ir("used", h, u, &["--target=x86_64-unknown-linux-gnu"]);
+    let (_dir, ir) = image_ir("used", h, u, &["--target=x86_64-unknown-linux-gnu"]);
     has_all(
         &ir,
         &[

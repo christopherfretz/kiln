@@ -41,7 +41,7 @@ const TWO: &str = "#include \"two.h\"\nint two() { return TWO; }\n";
 
 /// A scratch directory with the sources (relative names keep the rules
 /// short of the 75-column wrap).
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::create_dir_all(d.join("x")).unwrap();
     std::fs::write(d.join("main.cpp"), MAIN).unwrap();

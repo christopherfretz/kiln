@@ -12,7 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Unqualified using-directives resolve directly declared, unique namespace
   names without revisiting the directive graph for each name.
-- Driver integration tests use fresh, isolated scratch directories.
+- Driver integration tests use fresh, isolated scratch directories and
+  remove them on success.
 
 ### Fixed (WP-3946)
 

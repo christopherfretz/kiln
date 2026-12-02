@@ -20,7 +20,7 @@ use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, Stat
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 /// A fresh temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+struct Scratch(scratch::ScratchDir);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
@@ -39,12 +39,6 @@ impl Scratch {
     }
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn kiln() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
 }
@@ -56,7 +50,7 @@ fn ident(ast: &Ast, d: DeclId) -> &str {
 /// The recorded fact of every named variable that has one, by name (a
 /// name with several facts keeps the first; the tests use distinct
 /// names).
-fn facts(src: &str, extra: &[&str]) -> BTreeMap<String, StaticInitFact> {
+fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact>) {
     let s = Scratch::new("facts");
     let main = s.write("main.cpp", src);
     let mut cl: Vec<String> = vec!["-fsyntax-only".into(), "-std=c++26".into(), "-w".into()];
@@ -75,12 +69,12 @@ fn facts(src: &str, extra: &[&str]) -> BTreeMap<String, StaticInitFact> {
         m
     })
     .unwrap();
-    r.value.unwrap()
+    (s, r.value.unwrap())
 }
 
 /// Compiles `src` to IR with the option off and on, and asserts the two
 /// are the same; returns the IR.
-fn same_ir(src: &str, extra: &[&str]) -> String {
+fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
     let s = Scratch::new("ir");
     let main = s.write("main.cpp", src);
     let ir = |on: bool, out: &str| {
@@ -96,7 +90,7 @@ fn same_ir(src: &str, extra: &[&str]) -> String {
     let off = ir(false, &s.path("off.ll"));
     let on = ir(true, &s.path("on.ll"));
     assert_eq!(off, on, "the IR differs with -fkiln-static-init-facts");
-    off
+    (s, off)
 }
 
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
@@ -106,8 +100,8 @@ fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
 use StaticInit::{Constant, Dynamic, EarlyStatic, NotEvaluated};
 
-fn check(src: &str, extra: &[&str], want: &[(&str, StaticInitFact)]) -> String {
-    let got = facts(src, extra);
+fn check(src: &str, extra: &[&str], want: &[(&str, StaticInitFact)]) -> (Scratch, String) {
+    let (_dir, got) = facts(src, extra);
     for (name, f) in want {
         assert_eq!(got.get(*name), Some(f), "{name}: {got:?}");
     }
@@ -160,7 +154,7 @@ fn dynamic_and_early_static() {
                int zero;\n\
                struct S { static const int k = 5; static int n; };\n\
                int S::n = S::k + 1;\n";
-    let ir = check(
+    let (_dir, ir) = check(
         src,
         &[],
         &[
@@ -285,7 +279,7 @@ fn failed_evaluation_is_not_evaluated() {
 /// An initializer with errors is not evaluated.
 #[test]
 fn initializer_with_errors() {
-    let got = facts("int bad = undeclared_name;\nint ok = 1;\n", &[]);
+    let (_dir, got) = facts("int bad = undeclared_name;\nint ok = 1;\n", &[]);
     assert!(matches!(got.get("bad").map(|f| f.init), None | Some(NotEvaluated(_))), "{got:?}");
     assert_eq!(got.get("ok"), Some(&fact(Constant, Trivial)));
 }
@@ -362,7 +356,7 @@ fn ext_vector_bool_splat() {
                 static_assert(cbit[0] == -1 && cbit[1] == -1 && cbif[0] == 0);\n\
                 constexpr V2bu cbut = (V2bu)true, cbuf = (V2bu)false;\n\
                 static_assert(cbut[0] == ~((unsigned _BitInt(256))0) && cbuf[1] == 0);\n";
-    let got = facts(wide, &["--target=x86_64-unknown-linux-gnu"]);
+    let (_dir, got) = facts(wide, &["--target=x86_64-unknown-linux-gnu"]);
     assert_eq!(got.get("cu128t"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbit"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbut"), Some(&fact(Constant, Trivial)));
