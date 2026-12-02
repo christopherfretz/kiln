@@ -11410,6 +11410,40 @@ Names retain inline namespace components. Locations use the conventions in §23.
 Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
 and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.
 
+### 23.8 Friend binding under a view (WP-4001)
+
+`FriendView::binding(friend, as_if)` answers, for a `Friend` declaration of the
+unit and a view V, what that friend declaration (with its name written
+`Q::name` when `as_if` is given) binds in the programs V stands for (§4.3.1:
+each added declaration pasted anywhere in an opening of its destination). If P′
+is well-formed apart from the queried friend's own match and the answer is not
+a refusal, then on P′: `Bound { declared_before: Yes }` is the entity the
+friend declares or names. `Bound { declared_before: Depends }` never means the
+friend binds a different entity, for any kind of friend. For a friend that may
+introduce (an unqualified function, function template or class-key friend
+matched in its innermost enclosing namespace), the friend's entity is `entity`
+in every P′: where the paste puts the friend first, it introduces the entity
+and the later declaration of the same signature redeclares it
+([namespace.memdef]/3), so the answer is still `entity` and only
+`FriendBinding::introduces` differs. For every other friend (qualified,
+template-id, type), it binds `entity` where P′ declares `entity` before the
+friend and binds nothing otherwise. `Introduces` means no other declaration of
+the friend's entity exists; `NotFound` and `Ambiguous` mean the friend matches
+nothing or several; `Found(list)` means the friend binds a member of the list
+or nothing (for a `DEPENDENT` row: lookup finds a subset of the list), the
+choice left to template partial ordering and constraints, which the view does
+not decide. Entities are compared as redeclaration chains, not by
+`FriendBinding::bound`. For a namespace-qualified friend (as written or under
+`as_if`), Kiln enters the qualifier's declarator scope after the declarator-id
+([dcl.meaning]), pushing `Q′` and its enclosing namespaces up to the first
+namespace enclosing the friend's own namespace `N′` above the befriending class;
+every unqualified name after the declarator-id is therefore also verified
+against those pushed scopes (including their inline namespaces and transitive
+using-directives) and refused (`-F:q-name`) whenever a different entity of that
+name may shadow or rebind it. A refusal is retried on the exact path (§4.3.3).
+Accept arms are closed and deny by default; each has a tally name, a generator
+carrier and a live negative twin.
+
 ## 24. Function-name spans (WP-3280)
 
 `__PRETTY_FUNCTION__`, `__FUNCTION__`, `__func__`,
