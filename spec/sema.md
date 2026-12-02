@@ -1100,8 +1100,8 @@ translation unit that fails costs about what it costs clang:
   names the namespace-scope entity, which the mangler resolves
   (spec/abi.md §8.27, WP-462). Block-scope operator and literal-operator
   declarations participate in the same redeclaration lookup (using
-  `redecl_candidates` for the enclosing namespace, including hidden
-  friends and inline namespaces, and `local_externs` by `DeclName` with
+  `redecl_candidates` for the enclosing namespace, including its own hidden
+  friends, and `local_externs` by `DeclName` with
   a sentinel `Symbol` for non-identifiers), enter `Scope::local_names`
   for unqualified lookup, defer dependent-type redeclaration matching in
   template patterns until instantiation, and are remapped from pattern

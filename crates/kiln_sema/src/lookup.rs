@@ -387,6 +387,19 @@ impl Sema<'_, '_> {
         self.filter(r.iter_ordinary(), kind)
     }
 
+    /// Ordinary lookup in the namespace scope itself. A block-scope
+    /// `extern` variable targets this scope ([dcl.meaning.general]/3.5).
+    pub(crate) fn lookup_in_namespace_scope(&self, ctx: DeclId, name: Symbol) -> Found {
+        let r = self.ast.lookup_local(ctx, DeclName::ident(name));
+        let direct = r
+            .iter_with_flags()
+            .filter(|&(_, flags)| {
+                !flags.contains(LookupFlags::VIA_INLINE) && !flags.contains(LookupFlags::ADL_ONLY)
+            })
+            .map(|(d, _)| d);
+        self.filter(direct, LookupKind::Ordinary)
+    }
+
     /// Qualified lookup of `name` in `ctx` ([namespace.qual],
     /// [class.qual]). Namespaces nominated by using-directives in `ctx`
     /// are searched when `ctx` itself has no result.

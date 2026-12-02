@@ -3,12 +3,11 @@
 //! ([dcl.init.general]/7–8, [class.dtor]/15; spec/sema-class.md §4.3).
 //!
 //! Without overload resolution (WP-068a) a use is diagnosed where the
-//! name is resolved, except that an unqualified name of a non-member
-//! function waits to see whether it is the callee of a call (clang's
+//! name is resolved. An unqualified namespace-scope name can participate
+//! in ADL, so it waits to see whether it is the callee of a call (clang's
 //! `call to deleted function` with its candidate note, from overload
-//! resolution); every other reference is `attempt to use a deleted
-//! function`, reported at the end of the full-expression or
-//! declaration.
+//! resolution). A single block-scope function declaration cannot
+//! participate in ADL, so it is diagnosed directly at the reference.
 
 use kiln_ast::decl::{DeclKind, DefinitionBits, InitStyle, VarSpec};
 use kiln_ast::expr::{ConstructionKind, ExprKind, UnaryOp};
@@ -92,6 +91,22 @@ impl Sema<'_, '_> {
             return;
         }
         self.diagnose_deleted_use(d, loc);
+    }
+
+    /// A single block-scope function declaration suppresses ADL
+    /// ([basic.lookup.argdep]/1). Diagnose a deleted function at the
+    /// reference itself, including before checking any call arguments.
+    pub(crate) fn diagnose_deleted_block_function_use(&mut self, d: DeclId, loc: Loc) -> bool {
+        let n = self.ast.decls.get(d);
+        if n.kind() != DeclKind::Function
+            || n.has(kiln_ast::decl::DeclFlags::INVALID)
+            || !self.is_block_scope_decl(d)
+            || !self.is_deleted_fn(d)
+        {
+            return false;
+        }
+        self.diagnose_deleted_use(d, loc);
+        true
     }
 
     /// `attempt to use a deleted function` at `loc` with the notes of

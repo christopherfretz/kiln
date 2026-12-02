@@ -543,6 +543,11 @@ impl Substituter<'_, '_, '_> {
                     return Ok(r);
                 }
                 let i = self.find_instantiated_decl(d, loc)?;
+                // The substituted block-scope declarator may now redeclare
+                // a deleted namespace function ([dcl.fct.def.delete]/2).
+                if self.sema.diagnose_deleted_block_function_use(i, loc) {
+                    return Err(SubstFail);
+                }
                 let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
                 if n.has(ExprFlags::IMMEDIATE_ESCALATING)
                     && self.sema.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr

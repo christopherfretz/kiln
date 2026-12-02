@@ -603,7 +603,20 @@ impl Sema<'_, '_> {
             f
         };
         let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
-        let this_ty = function_of(self, entity).and_then(|g| self.method_this_type(g));
+        let this_ty = function_of(self, entity).and_then(|g| {
+            // A lambda's constraint is part of its declarator, where
+            // `this` denotes the enclosing object, including when checked
+            // through the lambda's conversion function.
+            if self.ast.decls.get(g).ctx().is_some_and(|c| self.ast.closure_lambda(c).is_some()) {
+                if self.fn_spec(param_fn).storage() == kiln_ast::decl::FnStorage::Static {
+                    None
+                } else {
+                    self.instantiated_lambda_this(g)
+                }
+            } else {
+                self.method_this_type(g)
+            }
+        });
         ((params > 0).then_some(param_fn), this_ty)
     }
 
@@ -613,14 +626,20 @@ impl Sema<'_, '_> {
     /// (a hidden friend of a member class such as `view<V>::iterator`,
     /// [temp.friend]/1) maps the classes of the class that declared it,
     /// its lexical context, so the members of the enclosing
-    /// specializations it names resolve ([temp.dep.type]).
-    fn constraint_context_pairs(&mut self, entity: DeclId) -> Vec<(DeclId, DeclId)> {
-        let class = self.inst_lexical_class(entity);
-        if self.kind_of(class) == kiln_ast::decl::DeclKind::CXXRecord {
-            self.inst_context_pairs(class)
-        } else {
-            Vec::new()
+    /// specializations it names resolve ([temp.dep.type]). A lambda's
+    /// constraints can also name members of the class around the lambda's
+    /// enclosing function.
+    fn constraint_context_pairs(&self, entity: DeclId) -> Vec<(DeclId, DeclId)> {
+        let mut class = self.inst_lexical_class(entity);
+        let mut pairs = self.inst_context_pairs(class);
+        while self.ast.closure_lambda(class).is_some()
+            && let Some(outer) =
+                self.ast.decls.get(class).ctx().filter(|&c| self.kind_of(c).is_function())
+        {
+            class = self.inst_lexical_class(outer);
+            pairs.extend(self.inst_context_pairs(class));
         }
+        pairs
     }
 
     /// The pattern call operator and `entity`'s, when `entity` is (the

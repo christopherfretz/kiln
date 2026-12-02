@@ -321,14 +321,15 @@ impl Sema<'_, '_> {
             if self.ovl_deleted(f) {
                 let first = self.ast.first(f);
                 let (at, spec) = self.deleted_note_decl(f);
-                let defaulted = spec
+                let implicit = spec
+                    || self.is_block_scope_decl(f)
                     || self.fn_spec(first).defaulted() != Defaulted::No
                     || self.fn_spec(f).defaulted() != Defaulted::No;
                 let loc = self.ast.decls.get(at).loc();
                 return self
                     .diag(DiagId::note_ovl_candidate_deleted, loc)
                     .arg(kind)
-                    .arg(u8::from(defaulted));
+                    .arg(u8::from(implicit));
             }
             return self.diag(DiagId::note_ovl_candidate, loc).arg(kind);
         }

@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3966, WP-3967, WP-3973)
+
+- Diagnose a use of a deleted function through a block-scope redeclaration,
+  including when template instantiation resolves the redeclaration.
+- Match block-scope function and extern variable declarations to their
+  innermost enclosing namespace, even when it has inline namespaces.
+- Resolve the enclosing class's members and `this` when checking a lambda
+  constraint inside a class template.
+
 ### Fixed (WP-3927, WP-3936, WP-3944)
 
 - **WP-3927:** Block-scope function declarations (including overloaded

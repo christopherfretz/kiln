@@ -1806,7 +1806,13 @@ impl Sema<'_, '_> {
                         .captures
                         .iter()
                         .any(|c| matches!(c.kind, CaptureKind::This | CaptureKind::StarThis));
-                if !may_capture {
+                let in_default_init = self
+                    .ast
+                    .closure_owner(closure)
+                    .is_some_and(|d| self.kind_of(d) == DeclKind::Field);
+                // A captureless lambda in a default member initializer
+                // may still name `this` in an unevaluated operand.
+                if !may_capture && !in_default_init {
                     return None;
                 }
                 let t = self.this_class_type(outer);

@@ -2553,6 +2553,9 @@ impl Sema<'_, '_> {
             }
             return e;
         }
+        if self.diagnose_deleted_block_function_use(d, loc) {
+            return self.recover_err(&[], loc);
+        }
         // clang 22 reports a TU-local enumerator at the qualified name's
         // first token (`modules/exposure.rs`).
         self.modules.qualified_use_begin = begin.filter(|&b| b != loc);

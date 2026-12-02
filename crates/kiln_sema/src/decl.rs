@@ -3519,10 +3519,12 @@ impl Sema<'_, '_> {
         }
         let ns = self.enclosing_namespace()?;
         if self.in_local_scope()
-            && let Some(p) =
-                self.lookup_in(ns, name, LookupKind::Ordinary).decls.into_iter().rev().find(|&d| {
-                    matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
-                })
+            && let Some(p) = self
+                .lookup_in_namespace_scope(ns, name)
+                .decls
+                .into_iter()
+                .rev()
+                .find(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function))
         {
             return Some(p);
         }
@@ -3613,13 +3615,14 @@ impl Sema<'_, '_> {
             }
             // [basic.link]/6, [dcl.meaning.general]/3.5: a block-scope
             // function declaration's target scope is the innermost enclosing
-            // namespace scope (including inline namespaces, operators,
-            // literal operators, and hidden friends, excluding dependent
-            // friends of uninstantiated class templates; a using-shadow of a
-            // variable still conflicts per [namespace.udecl]/11, WP-3856,
-            // while a using-shadow of a function is not redeclared; WP-3927).
+            // namespace itself. Include its operators, literal operators and
+            // hidden friends. A variable's using-shadow still conflicts per
+            // [namespace.udecl]/11 (WP-3856, WP-3927).
             cands.extend(self.redecl_candidates(ns, dname, &new).into_iter().filter_map(
-                |(d, _)| {
+                |(d, flags)| {
+                    if flags.contains(LookupFlags::VIA_INLINE) {
+                        return None;
+                    }
                     let t = self.ast.strip_shadow(d);
                     let k = self.kind_of(t);
                     let ok = if t == d {
