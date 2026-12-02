@@ -1123,10 +1123,15 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or enumeration (not a template or specialization) and the other a
     variable, function, function template or enumerator (the type is
     hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
-    template and the rest are refused. A moved function's
-    parameter-type-list is the one it has in its new namespace: its
-    declaration is read again there ([basic.lookup.unqual]), so the view
-    compares it by its parameter types only when every unqualified name
+    template and the rest are refused. A function's parameter-type-list
+    is the one it has where the view puts its declaration, which is read
+    again there ([basic.lookup.unqual]): a moved function (or a friend a
+    moved class carries) in its new namespace, a function the destination
+    declares in the destination (the view may add a type of a name it
+    writes), and a member of a using-declaration's set in the namespace
+    it stands in (a member the view adds to more than one namespace, or
+    adds without removing, is refused). The view compares a function by
+    its parameter types only when every unqualified name
     the declaration writes outside its body (types, templates, constants,
     a qualifier's first component; for a friend a moved class carries,
     also the base-specifiers of the classes around it) reads the same
@@ -1139,7 +1144,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     that entity or nothing (the moved declaration ill-formed, which the
     view does not check). Otherwise the moved function may conflict with
     any other entity of its name (`void f(S)` moved next to another `S`
-    and an `f(S)` there is one function, refused). Without the
+    and an `f(S)` there is one function, refused; so is `B::f(S)` when
+    `S` and `f(T)` move into `B`). Block-scope `extern` declarations are
+    compared as the unit reads them. Without the
     written-reference table (or an extent) only a function without
     parameters is compared. A block-scope `extern`
     declaration of the name whose innermost enclosing namespace is the
@@ -1473,7 +1480,8 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   or typedef of the same name nearer the destination, a qualifier's
   namespace there, a constant in an array bound, a type through a
   using-directive, the other overload moved too, a moved class's
-  friend: refused) and with names that read the same (a type of an
+  friend, a destination function `f(S)` once `S` and `f(T)` move in:
+  refused) and with names that read the same (a type of an
   enclosing namespace, a parameter in `decltype`, `::`-qualified,
   answered); an `extern "C"`
   block in `add` and `remove` (an error) and its member moved

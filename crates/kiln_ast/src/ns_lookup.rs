@@ -852,6 +852,19 @@ impl Two {
     }
 }
 
+/// Where the conflict test reads a function's declaration
+/// ([`View::types_shift`]).
+#[derive(Clone, Copy)]
+enum Place {
+    /// Not read again (a block-scope declaration).
+    Unchecked,
+    /// In this namespace (an add, a friend a moved class carries, or a
+    /// declaration of the destination).
+    In(NsRef),
+    /// Where it stands in the view.
+    Own,
+}
+
 /// How the conflict test classifies a declaration
 /// ([`View::may_correspond`]): a function without C language linkage
 /// with a known parameter-type-list (keyed by it), a function template,
@@ -2187,6 +2200,23 @@ impl<'a, 'c> View<'a, 'c> {
         false
     }
 
+    /// True when function `x`, read at `place`, may have other parameter
+    /// types there than in the unit ([`View::types_may_change`]): where it
+    /// stands in the view is its namespace, or the one namespace the view
+    /// moves it to (more than one: `true`).
+    fn types_shift(&self, x: DeclId, place: Place) -> bool {
+        let x = self.ast.strip_shadow(x);
+        match place {
+            Place::Unchecked => false,
+            Place::In(t) => self.types_may_change(x, t),
+            Place::Own => match self.add_namespaces_of(x) {
+                [] => self.types_may_change(x, NsRef::Real(self.member_home(x))),
+                &[t] if self.in_remove(x) => self.types_may_change(x, t),
+                _ => true,
+            },
+        }
+    }
+
     /// True when declaration `e` is written inside `s` (its lexical
     /// context chain reaches `s` before a namespace).
     fn declared_within(&self, e: DeclId, s: DeclId) -> bool {
@@ -2305,8 +2335,8 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let d_using = self.using_of(d);
         // `d` itself (or a friend a moved class carries) is read again in
-        // `t`; a using-declaration's set stays where it is declared.
-        let moved_to = if d_using.is_none() { Some(t) } else { None };
+        // `t`; a using-declaration's set is read where it stands.
+        let place = if d_using.is_none() { Place::In(t) } else { Place::Own };
         let clash_one = |side: DeclId| {
             step(1);
             let side = ast.strip_shadow(side);
@@ -2323,7 +2353,7 @@ impl<'a, 'c> View<'a, 'c> {
             let hider = self.hides_tags(side);
             let (other, any) =
                 if hider { (sum.other_nontag, sum.nontag) } else { (sum.other, sum.any) };
-            match self.conflict_class(side, how == Side::Templated, moved_to) {
+            match self.conflict_class(side, how == Side::Templated, place) {
                 ConflictClass::Plain(variadic, params) => {
                     sum.plain.get(&(variadic, params)).is_some_and(|two| two.other_than(ent))
                         || other.other_than(ent)
@@ -2335,7 +2365,7 @@ impl<'a, 'c> View<'a, 'c> {
         if sides.iter().any(|&s| clash_one(s)) {
             return true;
         }
-        let clash = |x: DeclId| sides.iter().any(|&s| self.may_correspond(s, x, moved_to));
+        let clash = |x: DeclId| sides.iter().any(|&s| self.may_correspond(s, x, place));
         let set_clashes = |u: DeclId| match self.using_outcome(u, name, t) {
             UsingOutcome::Exact(found) => {
                 step(found.len());
@@ -2572,16 +2602,14 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// `s`'s [`ConflictClass`]; `templated` (a friend of a templated
-    /// class) is always `Other`, and so is a function moved into
-    /// namespace `moved_to` whose parameter types may read differently
-    /// there ([`View::types_may_change`]).
-    fn conflict_class(&self, s: DeclId, templated: bool, moved_to: Option<NsRef>) -> ConflictClass {
+    /// class) is always `Other`, and so is a function read at `place`
+    /// whose parameter types may read differently there than in the unit
+    /// ([`View::types_shift`]).
+    fn conflict_class(&self, s: DeclId, templated: bool, place: Place) -> ConflictClass {
         let ast = self.ast;
         match ast.decls.get(s).kind() {
             _ if templated => ConflictClass::Other,
-            DeclKind::Function
-                if !ast.is_extern_c(s) && moved_to.is_some_and(|t| self.types_may_change(s, t)) =>
-            {
+            DeclKind::Function if !ast.is_extern_c(s) && self.types_shift(s, place) => {
                 ConflictClass::Other
             }
             DeclKind::Function if !ast.is_extern_c(s) => {
@@ -2607,7 +2635,7 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let ast = self.ast;
         let mut sum = NameSummary::default();
-        let put = |sum: &mut NameSummary, x: DeclId, templated: bool, moved: bool| {
+        let put = |sum: &mut NameSummary, x: DeclId, templated: bool, place: Place| {
             step(1);
             if self.is_holding(x) {
                 // It moves with its binding ([dcl.struct.bind]/4).
@@ -2625,7 +2653,7 @@ impl<'a, 'c> View<'a, 'c> {
             if !self.hides_tags(x) {
                 sum.nonhider.put(e);
             }
-            match self.conflict_class(x, templated, moved.then_some(t)) {
+            match self.conflict_class(x, templated, place) {
                 ConflictClass::Plain(v, k) => sum.plain.entry((v, k)).or_default().put(e),
                 ConflictClass::Template => sum.template.put(e),
                 ConflictClass::Other => {
@@ -2647,7 +2675,7 @@ impl<'a, 'c> View<'a, 'c> {
                             sum.table_usings.push(u);
                         }
                     }
-                    None => put(&mut sum, x, false, false),
+                    None => put(&mut sum, x, false, Place::In(t)),
                 }
             }
         }
@@ -2658,12 +2686,12 @@ impl<'a, 'c> View<'a, 'c> {
                         sum.added_usings.push(u);
                     }
                 }
-                None => put(&mut sum, a, false, true),
+                None => put(&mut sum, a, false, Place::In(t)),
             }
         }
         for fr in self.moved_friends(t, name) {
             if fr.side != Side::Specialization {
-                put(&mut sum, fr.decl, fr.side == Side::Templated, true);
+                put(&mut sum, fr.decl, fr.side == Side::Templated, Place::In(t));
             }
         }
         // Block-scope declarations bind their names in `t`
@@ -2671,7 +2699,7 @@ impl<'a, 'c> View<'a, 'c> {
         // brought into `t` conflicts with or redeclares them too.
         for &x in self.local_externs().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
             if !self.in_remove(x) {
-                put(&mut sum, x, self.in_templated(x), false);
+                put(&mut sum, x, self.in_templated(x), Place::Unchecked);
             }
         }
         sum.namespace =
@@ -2987,11 +3015,11 @@ impl<'a, 'c> View<'a, 'c> {
     /// linkage, whose parameter-type-lists (or `...`) differ; a function
     /// and a function template; or a class or enumeration and a
     /// variable, function, function template or enumerator (the type is
-    /// hidden, [basic.scope.hiding]/2). Anything else may. `a` is moved
-    /// into namespace `moved_to` when given: its parameter types are
-    /// compared only when they read the same there
-    /// ([`View::types_may_change`]).
-    fn may_correspond(&self, a: DeclId, b: DeclId, moved_to: Option<NsRef>) -> bool {
+    /// hidden, [basic.scope.hiding]/2). Anything else may. Two functions'
+    /// parameter types are compared only when each reads the same where
+    /// the view puts it (`a` at `a_place`, `b` where it stands;
+    /// [`View::types_shift`]).
+    fn may_correspond(&self, a: DeclId, b: DeclId, a_place: Place) -> bool {
         let ast = self.ast;
         let (a, b) = (ast.strip_shadow(a), ast.strip_shadow(b));
         if ast.first(a) == ast.first(b) {
@@ -3001,7 +3029,8 @@ impl<'a, 'c> View<'a, 'c> {
             (DeclKind::Function, DeclKind::Function) => {
                 if ast.is_extern_c(a)
                     || ast.is_extern_c(b)
-                    || moved_to.is_some_and(|t| self.types_may_change(a, t))
+                    || self.types_shift(a, a_place)
+                    || self.types_shift(b, Place::Own)
                 {
                     return true;
                 }

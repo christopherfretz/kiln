@@ -698,9 +698,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   class carries: friend functions, templated classes' friends, friend
   classes, friend template-ids; a block-scope `extern` there counts) may
   conflict with or redeclare, are refused (a class beside a variable,
-  function or enumerator of its name is answered; a moved function's
-  parameter types are compared only when the names its declaration writes
-  read the same from its new namespace). A namespace re-homed
+  function or enumerator of its name is answered; a function's parameter
+  types, moved or the destination's own, are compared only when the names
+  its declaration writes read the same where the view puts it). A namespace re-homed
   or created where its name is already declared, or an unnamed namespace
   re-homed or created, is refused (the view does not merge namespaces).
   An `extern "C"` or `export` block in the view is an

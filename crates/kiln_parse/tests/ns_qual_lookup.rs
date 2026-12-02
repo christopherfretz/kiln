@@ -2540,6 +2540,11 @@ fn counterfactual_move_rereads_parameter_types() {
         lookup_in_namespace(&u.ast, b, u.id("f"), &cf),
         Err(NsViewError::Unanswerable(_))
     ));
+    // A declaration of the destination is read again too: `S` moved into
+    // `B` may come before `B::f(S)`, which then is `f(T)` (one function).
+    let dest = "struct S {}; namespace A { struct S {}; using T = S; void f(T); }
+                namespace B { void f(S); }";
+    assert_eq!(move_names(dest, &["S", "T", "f"], &["f"]), ["", "!"]);
     // A friend a moved class carries reads its parameter types from the
     // class's new namespace too.
     let fr = "struct S {}; namespace A { struct C { friend void g(S); }; }
