@@ -1624,6 +1624,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2001 | host calls: restore the host mode after a contained panic inside an evaluation | WP-1990 | open |
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
+| WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
 | WP-3853 | written-reference accessors: the scope each found-set member was found in; a using-directive declaration's written row; a row's identifier symbol and first identifier (pasted names included); the pattern link of instantiated local declarator groups | WP-1930 | open |
 | WP-3854 | record/replay/compare of written-reference lookups: frozen scope node and watermark per row, a shared namespace-view delta, `relookup(site, view)` answering Same, Differs or Unanswerable, `lookup_as`, overload-stability contracts (design; supersedes WP-3696) | WP-1930 | open |
@@ -1638,7 +1639,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3986b | diagnose calls after rejected deleted redefinitions | WP-1930 | done |
 | WP-4003 | Expose the lookup rule and bound entity of friend declarations | WP-3848 | done |
 | WP-4031 | rejects-valid: `friend void N::u(char);` where N has only `template<class U> void u(U)`; clang 19 accepts ([temp.friend]/1.3, a qualified friend matching a specialization of a function template). Fix in class/friend.rs qualified-friend matching | WP-4003 | open |
-| WP-4001 | view-aware friend binding (design first): for a friend declarator, a namespace view and an optional hypothetical qualifier, answer the rule and entity, Found, NotFound, Ambiguous or Refused, equal to a plain parse of the edited unit ([temp.deduct.decl]) | WP-4003 | open |
+| WP-4001 | view-aware friend binding (design first): for a friend declarator, a namespace view and an optional hypothetical qualifier, answer the rule and entity, Found, NotFound, Ambiguous or Refused, equal to a plain parse of the edited unit ([temp.deduct.decl]) | WP-4003 | in progress |
 | WP-4037 | conformance check: kiln looks up names after a qualified friend declarator-id in the qualifier's namespace first ([dcl.meaning]; GCC agrees, clang 19 differs); confirm against the draft and add tests whichever way kiln keeps it. Repro: `struct S0{}; namespace A{void f(S0); void f(char); typedef char S0;} struct C{friend void A::f(S0);};` | WP-4001 | open |
 | WP-4023 | record the using-declaration for elaborated friend template-ids | WP-4003 | done: capture the selected using-shadow before parsing the arguments |
 | WP-4009 | Find unqualified class-key friend declarations in the innermost namespace subtree | WP-4003 | done: restrict nominated and inline tag candidates by where lookup found them |
