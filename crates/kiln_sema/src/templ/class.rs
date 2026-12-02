@@ -2589,10 +2589,15 @@ impl Sema<'_, '_> {
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
         let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
         let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
+        // Clang marks these references at the call even when the call
+        // is written in another default argument. Replay them without
+        // transferring the inner argument's uses to the outer one.
+        let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses.clone() {
             self.note_used_for_instantiation(f, loc);
             self.note_undefined_use(f, at);
         }
+        self.inst.default_arg_uses = saved;
     }
 }
 

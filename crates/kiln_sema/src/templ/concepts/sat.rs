@@ -1324,6 +1324,18 @@ impl Sema<'_, '_> {
         d
     }
 
+    /// Whether the concept was declared and its definition is still
+    /// being parsed (Clang 22's `CheckConceptUseInDefinition`).
+    pub(crate) fn concept_definition_pending(&self, concept: DeclId) -> bool {
+        self.ast.template_info(self.ast.first(concept)).is_some_and(|i| i.constraint.is_none())
+    }
+
+    /// Diagnoses the reference to a concept from its own definition.
+    pub(crate) fn diagnose_concept_self_reference(&self, concept: DeclId, loc: Loc) {
+        let note = self.diag(DiagId::note_declared_at, self.decl_loc(self.ast.first(concept)));
+        self.emit(self.diag(DiagId::sema_concept_self_reference, loc).with_note(note));
+    }
+
     /// Forms the concept-id `c<written>`: a non-dependent one is checked
     /// now ([temp.names]/9), its satisfaction recorded on the expression.
     pub(crate) fn build_concept_id(
@@ -1334,7 +1346,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Result<ExprId, ()> {
         let c = self.ast.first(c);
-        let in_definition = self.ast.template_info(c).is_some_and(|i| i.constraint.is_none());
+        let in_definition = self.concept_definition_pending(c);
         // [basic.link]/14: a concept-name names its concept (a TU-local
         // one in a module interface, WP-1845).
         if !in_definition {
@@ -1358,10 +1370,7 @@ impl Sema<'_, '_> {
         // A concept cannot name itself while its constraint is being
         // parsed. Clang checks the template arguments before this.
         if in_definition {
-            let d = self
-                .diag(DiagId::sema_concept_self_reference, loc)
-                .with_note(self.diag(DiagId::note_declared_at, self.decl_loc(c)));
-            self.emit(d);
+            self.diagnose_concept_self_reference(c, loc);
             self.discard_resolved_nttp_exprs(&args);
             return Ok(self.act_on_error_expr(&[], loc));
         }

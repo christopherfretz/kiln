@@ -995,6 +995,13 @@ points, thunks and method indices are clang's.
   template argument of an earlier internal function takes its `$_N`
   before the closures in that function's body (WP-802,
   `expr.prim.lambda.closure/internal-closure-name-numbering-run.cpp`).
+  The module-wide counter counts all IDs assigned so far, including
+  IDs assigned by per-function counters. Codegen reserves names for
+  internal inline members of anonymous classes, including local
+  classes, when it handles their definitions. A closure's own methods
+  take their names at first reference. The Clang 19 comparison
+  `tests/codegen/lambda_internal_emission_number.cpp` covers both target
+  triples (WP-3954).
   A closure created
   in a default argument of a function's parameter mangles in that
   function's local scope with `d [<number>] _` (the parameter counted
