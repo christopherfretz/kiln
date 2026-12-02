@@ -463,7 +463,8 @@ impl Sema<'_, '_> {
             // No per-candidate paths are needed at this site.
             return;
         }
-        let decls = self.ast.unresolved_decls(x);
+        let decls: Vec<DeclId> =
+            self.ast.unresolved_found_pairs(x).map(|(decl, found)| found.unwrap_or(decl)).collect();
         if decls.is_empty() {
             return;
         }
