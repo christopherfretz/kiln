@@ -1328,6 +1328,86 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ([basic.def]/2.4); the constant evaluator now uses the shared
   definition query.
 
+### Added (WP-3848)
+
+- `kiln_ast::lookup_in_namespace(ast, ns, name, cf)`: qualified lookup of
+  `N::name` on the finished unit ([namespace.qual]/2, spec/ast.md §4.3.1),
+  with no live sema. It returns the found set at the end of the unit, every
+  member of an overload set, each declaration with how it became visible
+  (`Own`, `Inline { via }`, `UsingDecl(NsUsing)`, or `Directive { path,
+  directive, held }` with a shortest chain of using-directives). Hidden
+  friends are not found. A counterfactual view (`NsCounterfactual { new_ns,
+  rehome_ns, add, remove }`) answers what the lookup would find if namespaces
+  were created (also ones the unit does not have) or re-homed and
+  declarations, using-directives, using-declarations and namespace aliases
+  were added or removed (removal is per declaration and scoped to the
+  declaration's own namespace); kiln applies the hiding and the directive
+  closure, and recomputes each using-declaration's set under the view by its
+  point of declaration (refused where the view leaves the order unknown, such
+  as an added declaration; an added using-declaration is exact when every
+  place in its new namespace gives the same set), so an unrelated view gives
+  the plain answer. A move lists every declaration of the entity (a template's
+  explicit and partial specializations included; an unscoped enumeration's
+  enumerators, an anonymous union's members, a structured binding
+  declaration's bindings and a class an elaborated-type-specifier declares
+  move with it); a partial move (a class with a member defined outside it, a
+  class template with a member explicit specialization or instantiation or a
+  deduction guide left behind included), and a move into a namespace whose
+  declaration of the name it (or a friend a moved class carries: friend
+  functions, templated classes' friends, friend classes, friend template-ids;
+  a block-scope `extern` there counts) may conflict with or redeclare, are
+  refused (a class beside a variable, function or enumerator of its name is
+  answered; two functions are compared by parameter-type-list only when both
+  are *stable*, a memoized check that denies by default: a declaration before
+  the first edit, or a function or typedef whose every written name passes a
+  closed table matched exhaustively by role, lookup kind and entity kind, with
+  identity and class content kept apart (a class used as a qualifier needs its
+  definition and member before the edit, or a direct nested class or
+  enumeration of a plain class), elaborated-type-specifiers that could declare
+  refused, default template arguments that must be identity-only (every
+  declaration of the template before the edit), and friends only in base-less,
+  non-templated classes (their own injected-class-name accepted); anything
+  else, such as a variable, constant, alias template, a `decltype` operand or
+  a value in a parameter type, is unverified and conflicts; a refusal is meant
+  to be retried through an exact path). A namespace re-homed or created where
+  its name is already declared, or an unnamed namespace re-homed or created,
+  is refused (the view does not merge namespaces). An `extern "C"` or `export`
+  block in the view is an error (its members are moved instead). An added
+  using-directive's, using-declaration's or namespace alias's written name is
+  looked up again from its new place, and an alias whose target the view may
+  change is not followed. Under a view the answer is exact or refused: a set
+  kiln cannot recompute is flagged, a lookup through a using-directive whose
+  written name the view may change is refused, so is an entity reached both
+  through a moved using-declaration or using-directive and another route
+  (where the text is pasted decides which is reported), a using-declaration
+  left naming nothing is reported as ill-formed, and an inconsistent view is a
+  typed `NsViewError`, never a panic. The contract (spec/ast.md §4.3.1): when
+  the program the view stands for (each added declaration pasted anywhere in
+  its destination, each removed one deleted) is accepted by kiln, an answered
+  lookup equals kiln's plain lookup on that program, ambiguous and empty
+  results included; the tests check it differentially on every view test, a
+  fixed-seed generator of gadgets and carriers (300 units; 2,500 for each of
+  six seeds with `KILN_NSQ_GEN_FULL=1`, `KILN_NSQ_SEED` to pick one; every
+  accept arm of the stability table must be hit with a matched answer, counted
+  by a test-only tally that also names each refusal's rule), a negative twin
+  per refusing rule and a completeness corpus, pasting at the start of the
+  destination's first opening and at the end of its last. A lookup under a
+  view costs time linear in the view's size plus the declarations of the
+  looked-up name and the namespaces it walks (each namespace's adds indexed by
+  the names a lookup must read them for) (overloads moved together, and a
+  using-declaration's set, are keyed by parameter-type-list, each walked
+  namespace reads only its own adds, the names moved using-directives'
+  namespaces find are checked once per name, and each namespace's directives
+  are indexed by target, so a lookup through n directives is linear). The
+  query answers ordinary lookup (`N::name` in an expression or declarator),
+  not the type-only lookup of `struct N::S` or a nested-name-specifier.
+  `LookupTables::keys` iterates the lookup table's keys. `resolve_ns_path`
+  names a namespace under the view and `ns_closure` lists the namespaces a
+  lookup walks (under a view, refused where a moved using-directive adds a
+  second route to a namespace). Requested by a refactoring tool. The closure
+  walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,
+  whose behaviour is unchanged. Nothing is stored.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an

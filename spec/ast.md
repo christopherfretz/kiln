@@ -880,6 +880,844 @@ fields used by fewer than ~5% of decls of a kind go there.
   ([namespace.def.general]/7); `LookupTables::using_directives(ctx)` and
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
+  `LookupTables::keys()` iterates every `(context, name)` key, in no
+  order (a scan of the whole table, for §4.3.1's written-name check).
+
+#### 4.3.1 Qualified lookup into a namespace on the finished unit (WP-3848)
+For tooling clients that read the `Ast` after the translation unit (no
+live sema), `kiln_ast::ns_lookup` answers `N::name` by [namespace.qual]/2,
+on the unit as it is or under a counterfactual view (a client moving
+declarations asks what lookup would find after the move; kiln applies the
+hiding, the closure and the using-declarations, the client does not):
+
+```rust
+pub enum NsRef { Real(DeclId), New(u32 /* index into cf.new_ns */) }
+pub struct NewNs { pub parent: NsRef, pub name: Symbol, pub inline: bool }
+pub struct NsCounterfactual<'a> {
+    pub new_ns: &'a [NewNs],
+    pub rehome_ns: &'a [(DeclId /*namespace*/, NsRef /*new parent*/)],
+    pub add: &'a [(NsRef /*namespace*/, DeclId)],
+    pub remove: &'a [(NsRef /*namespace*/, DeclId)],
+}                                   // Default / NsCounterfactual::NONE: the unit
+pub fn lookup_in_namespace(ast: &Ast, ns: NsRef, name: DeclName,
+                           cf: &NsCounterfactual) -> Result<NsLookup, NsViewError>
+pub fn resolve_ns_path(ast: &Ast, cf: &NsCounterfactual, from: NsRef,
+                       path: &[Symbol]) -> Result<Option<NsRef>, NsViewError>
+pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual)
+                  -> Result<Vec<(NsRef, Vec<NsRef> /*path*/)>, NsViewError>
+pub struct NsLookup { pub found: Vec<NsFound> }
+pub struct NsFound { pub decl: NsRef, pub how: NsHow }
+pub enum NsHow { Own, Inline { via: NsRef }, UsingDecl(NsUsing),
+                 Directive { path: Vec<NsRef>, directive: Option<DeclId>, held: NsHeld } }
+pub enum NsHeld { Own, Inline { via: NsRef }, UsingDecl(NsUsing) }
+pub struct NsUsing { pub using_decl: Option<DeclId>, pub shadow: Option<DeclId>,
+                     pub at: NsRef, pub set: NsUsingSet }
+pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
+pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
+                       RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
+                       NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
+                       Unanswerable(DeclId), UsingNamesNothing(DeclId) }
+```
+
+- **Rule.** `ns` is a namespace (any declaration of it, or an alias,
+  followed), the translation unit (`::name`), or a view namespace; `name`
+  is any `DeclName` the tables key (identifiers, operator-function-ids).
+  It answers *ordinary* qualified lookup ([namespace.qual]/2: `N::name`
+  in an expression or a declarator), which considers every kind of
+  declaration. It does not answer the type-only lookups, which ignore
+  what is not a type (or namespace) and so may search the closure past
+  an own set that holds only non-types: the name after a class-key or
+  `enum` (`struct N::S`, [basic.lookup.elab]) and a nested-name-specifier
+  component (`N::S::m`, [basic.lookup.qual.general]/1). With
+  `namespace D { struct S {}; } namespace N { int S; using namespace D; }`,
+  `N::S` is the variable alone, while `struct N::S` names `D::S`, which
+  this query does not report. `resolve_ns_path` does the
+  nested-name-specifier lookup for namespaces.
+  The *own set* of a namespace `X` is what `X` declares under `name`
+  (all reopenings) plus what its inline namespace set declares
+  ([namespace.def.general]/7), without `ADL_ONLY` hidden friends
+  ([namespace.memdef]/3). If `N`'s own set is not empty it is the result
+  and the using-directive closure is not searched. Otherwise the result
+  is the union of the own sets of the namespaces of `N`'s closure: the
+  namespaces nominated by `N`'s namespace-scope using-directives (those of
+  its inline namespaces included, §4.3), then transitively those
+  nominated by each nominated namespace whose own set is empty. Each
+  namespace is searched once, so a cycle ends; `N` itself is never
+  searched again. Block-scope directives are not in the tables and are
+  not followed; an unnamed namespace is reached through its implicit
+  directive ([namespace.unnamed]/1). The answer is the one at the end of
+  the unit: the point of the query does not matter (a position-aware
+  variant is WP-3696 package 5a); a using-declaration's own point does
+  (below).
+- **Sets, never verdicts.** Every member of an overload set is returned;
+  ambiguity (two namespaces of the closure) is not resolved. A class or
+  enumeration and a variable, function or enumerator of its name in one
+  own set are both reported: the client applies [basic.scope.hiding]/2
+  (in an ordinary lookup the type is hidden). Each entity is reported once (by first
+  declaration); one both declared in a namespace and named by that
+  namespace's own using-declaration (`using ::f;` in `::`) is reported
+  `Own`. `decl` is `Real(d)`, `d` the latest declaration of its
+  entity (under a view, in declaration order: of declarations added
+  together, the last) or what a using-declaration brings in, or `New(i)` for a view
+  namespace found by its name (`NsFound::decl_id` gives the `DeclId` when
+  there is one).
+- **How** (`NsHow`). `Own`: declared in `N`. `Inline { via }`: declared
+  in inline namespace `via` (the innermost; first declaration or view
+  namespace) of `N`'s set. `UsingDecl(NsUsing)`: brought in by a
+  using-declaration of `N` or its inline set (this wins over `Inline`):
+  `using_decl` is the `Using`/`UsingEnum`, `shadow` the unit's
+  `UsingShadow` of that declaration (`None` when only the view brings it
+  in), `at` the namespace holding the using-declaration (where the unit
+  declares it, or the `add` namespace), `set` below.
+  `Directive { path, directive, held }`: found through the closure;
+  `path` lists the nominated namespaces (first declarations) from the one
+  `N`'s directive names to the one holding the declaration, `held` how
+  that namespace holds it (the three variants above), and `directive` is
+  the earliest `UsingDirective` declaration in `N` (any reopening, its
+  inline set, through `extern "C++"`/`export` blocks; an `add`ed one after
+  the unit's) that nominates `path[0]`. Every recorded directive has its
+  declaration (parsed or imported from a module image), so `None` is not
+  expected on a finished unit.
+- **Order guarantees.** Own results: table order (order of first
+  declaration, §4.3); under a view that changes the namespace tree, then
+  the entries of real namespaces moved into the inline set, re-homed and
+  new namespaces named `name`; then `add`s in slice order. A
+  using-declaration contributes, at its first entry, its whole set in the
+  order of the recomputing lookup. Directive results: the closure is
+  walked breadth first, each namespace's directives in declaration order
+  (`add`ed ones last, in slice order), so `path` is a shortest chain and,
+  among chains of that length, the first in declaration order; results
+  come in that visiting order, each namespace's own set in its order. An
+  entity two chains reach is reported once, with the first chain so found
+  (the shortest).
+- **Exact or refused.** Under a view kiln answers exactly or says it
+  cannot: a refused using-declaration set is flagged
+  (`NsUsingSet::NotRecomputed`), a refused lookup is
+  `NsViewError::Unanswerable`, a view that makes the program ill-formed
+  is `NsViewError::UsingNamesNothing`. It never returns a stale or
+  approximated answer unflagged.
+- **Contract.** Let P be the unit and V a view, and P′ any program
+  obtained by pasting each added declaration's text anywhere in an
+  opening of its destination and deleting each removed one.
+  "Well-formed" means kiln's own front end accepts the program with no
+  error. If P′ is well-formed apart from the outcomes of the queried
+  lookups themselves, and the view returns `Ok` with no `NotRecomputed`
+  flag, the result equals kiln's plain query on P′, an ambiguous result
+  (several entities) and an empty one (nothing found) included: the
+  queried lookup's own failure is an answer, not "anything". Same
+  declarations (kept ones by identity, moved ones by their pasted
+  copies), same `how`, same entity grouping, for every placement. If P′
+  is ill-formed elsewhere (conflicts in the destination and the like),
+  any result is permitted: the conflict refusals below are best-effort
+  diagnostics, not part of the contract. The tests check the contract
+  differentially (`assert_view_matches_move`): each view written out as
+  a program with the added declarations pasted at the start of their
+  destination's first opening and, separately, at the end of its last
+  opening, parsed by kiln and asked the plain query, a rejected program
+  skipped. The added declarations are pasted in declaration order
+  (moved redeclarations keep their order). Each found entity is
+  compared by its namespace's path and the texts of its declarations
+  there, the reported declaration by its text and its ordinal among
+  them, a namespace by its path, and `how` by namespace paths and the
+  text and namespace of the using-declaration or directive taken.
+- **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
+  the plain answer, on the plain path (the unit's tables and shadows,
+  `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
+  - `new_ns[i]` is a namespace that does not exist in the unit, named
+    `NsRef::New(i)`, a member of `parent` under `name`, inline if
+    `inline` (then its members are its parent's, as for a real one). It
+    has no members but what the view adds.
+  - `rehome_ns (d, p)`: namespace declaration `d` (not an alias) keeps its
+    identity and its whole content (members, using-directives, inline
+    namespaces, nested ones included) and becomes a member of `p`: its
+    name leaves its old parent and is found in `p`; if it is inline, its
+    members leave the old parent's inline set and join `p`'s. The last
+    entry for a namespace wins. This is the only way to move a namespace.
+  - Layout collisions are refused, every lookup under the view
+    `Unanswerable` ([namespace.def.general]/2 looks the name up in the
+    parent and its inline namespace set): a namespace re-homed or created
+    where the new parent (or a namespace of its inline set in the view)
+    declares its name (a namespace, which it would extend: the view does
+    not merge namespaces; anything else, an error), where the view adds a
+    declaration of the name, or where another re-homed or new namespace
+    takes the same name. Re-homing an unnamed namespace (its implicit
+    using-directive, [namespace.unnamed]/1, stays with the old parent)
+    and creating one are refused too. The blame is the declaration met,
+    else the namespace (for a new one, its nearest real enclosing
+    namespace).
+  - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
+    its own name (an unscoped enumeration's enumerators and a
+    namespace-scope anonymous union's members are added and removed as
+    declarations of their own, below), hides `ns`'s closure like any own declaration, and
+    is found through `ns`'s inline enclosing namespaces and through
+    directives reaching `ns`. The view does not say where an added
+    declaration is inserted, so it has no place in the declaration order:
+    a point-of-declaration check that meets one is refused (below). An
+    added declaration whose entity has another declaration the view does
+    not remove is a partial move (the pasted declaration would declare a
+    different entity, or redeclare one elsewhere): a lookup that meets it
+    is `Unanswerable(declaration)`. A template's explicit specializations
+    and partial specializations (their written declarations) count as its
+    declarations, and an explicit instantiation of it (no declaration the
+    view could remove) always makes its move partial. A class template
+    moves partially too when a member's explicit specialization written
+    outside the class (`template<> void A<int>::m() {}`, which the view
+    cannot remove), a member's explicit instantiation, a member template
+    with explicit or partial specializations, or a written deduction
+    guide of its namespace not in `remove` is left behind. A friend
+    declaration, a block-scope `extern` declaration or a redeclaration in
+    an `extern "C"` block elsewhere left behind is a partial move too
+    (refused, though some such moves are well-formed). An explicit
+    specialization or partial specialization in `add` is found only
+    through its template: it is skipped when its template is added to the
+    same namespace, and `Unanswerable(specialization)` for a lookup of
+    its name there otherwise. An unscoped enumeration's enumerators, a
+    namespace-scope anonymous union's members (the table's
+    `IndirectField`s; the union's variable and class carry them) and a
+    namespace-scope structured binding declaration's bindings (its
+    unnamed variable carries them, [dcl.struct.bind]) are declared in
+    the namespace with what carries them: a lookup that meets
+    one removed without its carrier, or kept while its carrier is
+    removed, is `Unanswerable(member)`; one of a member's name in a
+    namespace its carrier is added to without it, or a member added
+    without its carrier, is `Unanswerable(declaration added)`. Moved
+    along, each is an added declaration like any other (the conflict
+    test below included). A tuple-like binding's holding variable
+    moves with its binding and takes no part in the conflict test.
+    A class or enumeration first declared by an elaborated-type-specifier
+    ([dcl.type.elab]/3, [basic.scope.pdecl]/7: `void f(struct E*);`
+    declares `E` in `f`'s namespace) is carried the same way by the
+    declarations whose extent contains the specifier (inside `extern
+    "C"`/`export` blocks too; found by binary search in the namespace's
+    member extents, §19): a lookup that meets such a class whose carrier
+    is removed while a declaration of it stays, or which is removed
+    without its carrier, is `Unanswerable(class)`; one of its name in a
+    namespace a carrier is added to without it (or without another
+    declaration of it) is `Unanswerable(declaration added)`. Moving the
+    class with its carriers answers. An added declaration whose written
+    unqualified class-key or type name (§18 `Type` references outside
+    function bodies) names a class of a namespace that does not enclose
+    the destination, which the destination may declare anew or find
+    differently, is refused the same way; without the written-reference
+    and extent tables, any class of the name in the unit refuses. An
+    added class carries its friends into its new namespace
+    ([namespace.memdef]/3: an unqualified friend is looked up in, or
+    declares a member of, the innermost enclosing namespace). The view
+    reads every declaration of the class (a class template's pattern),
+    and of each class and class template nested in it, a nested class
+    defined outside its class included, at most 64 deep; an added class
+    nested deeper makes every lookup in its new namespace
+    `Unanswerable(class)`. Carried are: friend functions and function
+    templates of the class's namespace (a qualified friend naming it is
+    counted as well, an over-refusal); friend classes, that is each
+    unqualified `friend class-key identifier` that names a class of a
+    namespace (not one found in a class scope: the class itself, a class
+    enclosing the friend, a base's member) or declares one; and friends
+    named by an unqualified template-id (`friend void g<>(int);`,
+    `friend class D<int>;`, under the template's name; a friend read
+    from a module image, whose written form is not carried, too). A
+    lookup of a friend's name in the class's new namespace is
+    `Unanswerable(friend's declaration or class)` when the friend may
+    conflict with, or redeclare, a declaration there (the test below): a
+    friend of a templated class (a class template, a partial
+    specialization, or a class nested in one) may have dependent types
+    and conflicts with any declaration of another entity; a friend
+    class conflicts with any declaration of the name but a class (a
+    template, a typedef, a variable or a function there make
+    `friend class D;` ill-formed or refused; another class is befriended
+    instead, and with none the friend declares one, which no qualified
+    lookup finds); a friend named by a template-id is always refused (its
+    template is looked up again from the new place). An elaborated
+    friend the view cannot name makes every lookup there refused. The
+    friends themselves are never found. A class with a member declared
+    outside it (`void C::m() {}`, `struct C::D {...};`, `int C::v;`, in
+    any namespace) is a partial move: those declarations stay behind
+    (the view cannot move a class member), where the move makes them
+    ill-formed. An added
+    declaration that may conflict with, or redeclare, a declaration of its
+    name in its new namespace is `Unanswerable(declaration)` too: an own
+    entry there (hidden friends included, a using-declaration's shadows as
+    its set in the view), a namespace the view puts there, another
+    `add` there, from any namespace (a using-declaration's set may have
+    grown since they stood together; another added using-declaration
+    counts by its set recomputed there, and always when the declaration
+    checked is a using-declaration too or two using-declarations of the
+    name are added there), or a friend an added class carries there. Two
+    declarations of different entities may
+    conflict unless both are functions without C language linkage whose
+    parameter-type-lists (or `...`) differ, or one is a function and the
+    other a function template ([basic.scope.scope]/4), or one is a class
+    or enumeration (not a template or specialization) and the other a
+    variable, function, function template or enumerator (the type is
+    hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
+    template and the rest are refused. A function is compared by its
+    parameter-type-list only when it is *stable* where it stands in the
+    view, both functions of a pair; otherwise it may conflict with any
+    other entity of its name. Stability is decided by default denial
+    (`View::stable`). The *edit front* is the first declaration (in
+    declaration order) the view removes or the first opening of a
+    namespace it adds to (the start of the unit when it creates or
+    re-homes a namespace). *ΔNames* is every name the view adds or
+    removes anywhere: an added or removed declaration's own name and the
+    names it carries (an unscoped enumeration's enumerators, a
+    using-declaration's shadows', the classes its
+    elaborated-type-specifiers declare or, for an added declaration, may
+    declare anew in its new namespace), or every name when the view
+    creates or re-homes a namespace, adds or removes a using-directive or
+    namespace alias, or moves a declaration whose carried names are not
+    known. A deduction guide added or removed puts its template's name
+    in ΔNames (it changes what the name deduces). A declaration's
+    signature is its declaration outside a
+    function body and default arguments ([dcl.fct]/5), with the
+    base-specifiers of the classes around it.
+    A declaration is stable when one of these holds, and unstable
+    otherwise:
+    - R0, frozen prefix: a declaration the view does not move that
+      precedes the edit front (nothing before the first edit can bind
+      differently).
+    - After the front (kept) or moved: a function or typedef (a function
+      template is not: its template-head also decides redeclaration)
+      whose signature passes table B, rule K, the elaborated rule E2,
+      and, for each written reference of its signature (outside a
+      function body and default arguments), table A. A missing
+      written-reference table or extent, or a nesting deeper than 64,
+      makes it unstable.
+
+    Two properties of a type entity are kept apart. *ID*: the name
+    binds to the same entity in every program the view stands for, and
+    that entity's identity does not depend on the move. *CONTENT*: a
+    lookup into a class (its members, bases, in-class
+    using-declarations, and for a specialization its instantiation)
+    finds the same member. A class used as a type needs ID; a class used
+    as a qualifier needs ID for itself and CONTENT for the name after
+    it. Every row is matched exhaustively, by role and lookup kind and
+    then by entity kind: no arm accepts by default.
+
+    Table A, written names (`role`, `how`, §18.7.2). *Bind*: a kept
+    declaration's name, and a moved one's qualified name, is not in
+    ΔNames; a moved declaration's unqualified name finds, at its new
+    place, the only entity of its name on the chain of its new
+    namespace and each namespace enclosing it in the view (their own
+    sets, the namespaces their using-directives nominate included), or
+    is a direct member of a class around it (rule K).
+
+    | role | how | rule |
+    |---|---|---|
+    | `Type`, `Template` | `Unqualified`, `Qualified` | Bind, then ID by entity: a class or enumeration not (in) a specialization or template; a typedef or alias declaration stable where it stands; a class template by rule T; a using-declaration's shadow by its target. Anything else (variables, enumerators, functions, alias templates, concepts) is unstable. |
+    | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
+    | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
+    | `Type`, `Nns`, `Elaborated` | `Injected` | Accept arm *injected-own* (tally `+A:injected-own`), with exactly these preconditions: the name is unqualified; it is written inside the definition of the class it names (a class around the declaration); that class is not (in) a specialization; rule K holds for the declaration. It is then found in class scope, before any namespace, wherever the class goes, and names the class (ID). Every other injected-class-name (a base's, a class template's, a qualified one) is refused by rule *injected* (`-A:injected`). |
+    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
+    | `Elaborated` | `Qualified` | As a qualified `Type`. |
+    | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
+    | any | `None`, `Member`, `Adl`, `Both`, `Builtin` | Unstable; a builtin name without an entity is skipped. A qualifier through a `decltype`, a splice or a member access is unstable. |
+
+    A name the declaration itself declares (its declarator-id, a
+    parameter, a template parameter) is skipped. E2: an
+    elaborated-type-specifier that declares its class (`void f(struct
+    S*);`: written elsewhere it may name an existing class instead,
+    [basic.lookup.elab]), a class-specifier inside the declaration, or a
+    class of its namespace with no extent: stable only by R0.
+
+    Table B, type forms (the written types, sugar included, never the
+    canonical type: a function's parameter types as written, a
+    typedef's aliased type). Builtin, cv, pointer, reference, array
+    without a bound, parenthesized, function without `noexcept(expr)`,
+    member pointer, elaborated with a namespace or type prefix,
+    template-id: walk the children. A *value*: a non-type template
+    argument anywhere in a written template-id (a nested-name prefix
+    included: `W<sizeof(S)>::Inner`), an array bound, `noexcept(expr)`,
+    a bit-precise or vector width, a class or enumeration reached
+    without its template-id sugar that is (or is a member of) a
+    specialization; `sizeof`, `alignof` and `noexcept` operands live
+    there. A value makes the declaration unstable when its signature
+    writes any name with an entity (`sizeof(S)` reads `S`'s
+    definition). An operand (`decltype`, `typeof(expr)`, a splice, a
+    pack index), a placeholder (`auto`, a deduced class template), a
+    dependent form or any form the walk does not handle makes it
+    unstable: what the operand reads (a deduction guide, an overload)
+    has no written reference to check.
+
+    Table C, implicit inputs (no written reference; one rule each):
+
+    | input | carried by | rule |
+    |---|---|---|
+    | T: default template arguments | a template-id of a class template | Every declaration of the template precedes the front (none is moved: a later redeclaration may add a default whose names bind differently), and each default argument is identity-only: built from the template's own parameters, builtins, cv, pointers, references and template-ids of class templates (rule T again), with namespace qualifiers only. No member after `::`, no value, no operand, no alias template (`allocator<T>`, `char_traits<C>`, `default_delete<T>` pass; `sizeof`, `typename X<T>::type`, `decltype(...)` do not). The specialization's identity is then a function of the written arguments' ID. |
+    | specialization content | a class qualifier | CONTENT C1 only. |
+    | values, operands | table B | Unstable, as table B says. |
+    | K: class-scope lookup | a declaration written inside a class (a friend a moved class carries) | Each class around it, out to its namespace (through `extern` and `export` blocks only), is not templated, not (in) a specialization, and defined with no base-specifier; else unstable. A name then binds to a direct member of such a class or goes to the namespace rules. |
+    | declaring effect of an elaborated-type-specifier | table A, `Elaborated` | E1, E2, with the carrier rule and ΔNames. |
+    | template-head, constraints | a function template | Unstable after the front. |
+    | alias template substitution | an alias template | Unstable. |
+    | parameter type adjustment | decay, top-level cv | A function of the written type's identity: nothing to check. |
+
+    The functions (and function templates) a namespace's table holds
+    under the name are grouped into entities as in the unit only when
+    they stay put: with two or more of their declarations left in the
+    view (redeclarations included, C language linkage aside), each must
+    be stable where it stands, else the lookup reaching that namespace
+    is `Unanswerable(the first one that is not)`. Two or more
+    declarations of one function the view adds to one namespace stay one
+    entity only when each is stable there, else
+    `Unanswerable(the first one that is not)`: `void g(struct B2*);
+    typedef B2 Base; void g(Base*);` with both `g` moved away from that
+    `Base` declares two. `void f(W<int>); void
+    f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
+    class template `W` and a guide moved in before them, they declare
+    two. Memoized per `(namespace, name)`.
+
+    Route uniqueness: the program the view stands for orders an added
+    (moved or added) using-declaration or using-directive against the
+    kept ones by where the text is pasted, so which route reaches an
+    entity can depend on the paste. When an entity of the result is
+    reached by two or more routes and one of them uses an added edge,
+    the lookup is `Unanswerable(that added declaration)`. A route is a
+    holding in a namespace's own set (declared there, through an inline
+    namespace, through a using-declaration: each distinct one counts),
+    times the routes to that namespace through the using-directive
+    closure: a namespace with two incoming directives from the
+    namespaces the walk expands (two in one namespace nominating it
+    included), or reached from such a namespace, has several. An edge
+    is added when the view adds its using-declaration or
+    using-directive, or its namespace joins an inline set only in the
+    view; a route through an added edge stays added transitively. The
+    route that is the only one is answered. Applied to the query's own
+    lookup, not to a using-declaration's recomputation (which reports a
+    set, not a route). `void g(char); namespace A { using ::g; }
+    namespace B { using ::g; }` with `A`'s using-declaration moved to
+    `B`: `B`'s lookup of `g` is refused (pasted first, the moved one is
+    the route).
+
+    Completeness grows only by adding one accept arm per change, with
+    its proof, its generator carrier and a live negative twin (a fixed
+    case whose plain lookup really differs between P and P′, which the
+    view refuses), never by removing a hazard. A widening of an
+    existing arm (the injected-class-name of a class template or of a
+    class with bases, a qualified use) stays a refusal until it is its
+    own arm with that evidence. A refusal is expected to
+    be retried through an exact path that reparses the moved program
+    (WP-3994; no API yet). A block-scope `extern` declaration of the name whose
+    innermost enclosing namespace is the new one counts as a declaration
+    there and conflicts with any other entity (it is not compared). A
+    lookup of a name that a block-scope function or `extern` variable
+    declaration inside an added declaration declares is
+    `Unanswerable(the added declaration)`: it binds the name in the new
+    namespace ([dcl.meaning.general]/3.5), which the view does not
+    check. A
+    `UsingDirective` adds its directive to `ns` (its target is the
+    nominated namespace; an alias resolves). A
+    `Using`, `UsingEnum` or one of their shadows (which stands for its
+    using-declaration) adds the using-declaration, `at` = `ns`. A
+    `NamespaceAlias` is found under its name and `resolve_ns_path`
+    follows it. `add`s are never removed.
+  - `remove (ns, d)` drops declaration `d` from `ns`: the entity stays a
+    member while an ordinary declaration of it there (not a friend
+    declaration, not a block-scope `extern`) is left, so removing a
+    friend declaration keeps the namespace-scope one, removing the
+    namespace-scope one leaves a hidden friend (not found), and moving an
+    entity declared twice removes both declarations. A remaining
+    declaration is reported in place of a removed one. `ns` must be the
+    namespace `d` is a member of past `extern "C"`/`export` blocks (for a
+    shadow, its using-declaration's); any other namespace, such as the
+    enclosing namespace of the inline namespace that declares `d`, is
+    `NotAMember` (an inline namespace's members are removed from the
+    inline namespace, and so from its enclosing ones). Scoping matters for one entity declared
+    in two namespaces (`extern "C"` functions): removing `a::f` keeps
+    `b::f`. Removing a `Using` or one of its shadows removes the
+    using-declaration; removing a `UsingDirective` drops that directive
+    (the namespace still nominates the target if another directive of it
+    does).
+  - **Using-declarations are recomputed.** Under a non-empty view each
+    using-declaration found brings in a qualified lookup of its
+    using-declarator's name in the namespace its qualifier named in the
+    unit (identity kept under re-homing; `::` is the translation unit),
+    by this same rule under the same view, recursively
+    (`NsUsingSet::Recomputed`), seeing only what precedes the
+    using-declaration ([namespace.udecl]/11), the rule the unit's
+    shadows follow: a declaration counts when an ordinary declaration of
+    its entity in that namespace (not a friend declaration, not a
+    block-scope `extern`) comes before the using-declaration in the
+    unit's declaration order, a using-directive when it does. So an
+    unrelated view gives the plain answer, one declared after it is not
+    brought in, and a removed target is not. An added declaration or
+    using-directive met by the recomputation, an added using-declaration
+    itself, and a re-homing that moves one of a declaration and the
+    using-declaration (inside a re-homed namespace) without the other
+    leave the order unknown: the set is refused (`NotRecomputed`), never
+    guessed. An added using-declaration (moved into real namespace `t`)
+    is recomputed with no point of declaration and is exact when every
+    place in `t` gives the same set: its qualifier still names the same
+    namespace written anywhere in `t` (each component, looked up with
+    only the declarations and using-directives that precede `t`'s first
+    declaration, finds exactly the namespace or alias it found in the
+    unit: the first one, unless after `::`, only when no namespace from
+    `t` out to the translation unit declares its name nor does any
+    namespace their using-directives, or the translation unit's,
+    nominate, transitively; it is then looked up in the translation
+    unit, each later one in the namespace before it), `t` is not inside a re-homed namespace, the lookup meets no added
+    declaration or using-directive and none inside a re-homed namespace,
+    and every declaration and using-directive it reads (nested
+    recomputations included) precedes `t`'s first declaration, and
+    nothing it brings in may conflict with a declaration of its name in
+    `t`, before or after ([namespace.udecl]/14; the test of added
+    declarations above); otherwise `NotRecomputed`. Each
+    declaration brought in is reported as the declaration the unit's
+    shadow names (unless the view removes that declaration), else its
+    latest declaration before the using-declaration that the view keeps;
+    for an added using-declaration, its latest declaration before `t`'s
+    first declaration, and an entity redeclared between `t`'s first and
+    last openings is `Unanswerable(that declaration)`. The unit's lookup
+    table keeps one shadow per entity: when the view removes it with its
+    using-declaration, another using-declaration of the same namespace
+    naming that entity (`using ::g; using ::g;`) still brings it in. A using-declaration whose set becomes empty makes
+    the program ill-formed ([namespace.udecl]/1): the lookup that reaches
+    it is `NsViewError::UsingNamesNothing(using-declaration)`, also
+    through other using-declarations. When the set cannot be recomputed
+    exactly, the unit's shadows are reported flagged
+    `NsUsingSet::NotRecomputed`: a `using enum`, an enumeration or class
+    qualifier; a qualifier whose written name the view may change (below);
+    an order the view leaves unknown (above); a recomputation that
+    reaches a refused using-declaration (the flag propagates outward) or
+    a refused directive, or finds a namespace;
+    recomputations nested past 64 deep. Recomputations are cached per
+    query, so diamonds of using-declarations cost one recomputation each.
+  - **Written names are not re-resolved in place.** The namespace names
+    written in using-directives and using-declarations were resolved in
+    the unit; kiln does not redo that lookup under the view, it checks
+    whether the view may change it, and refuses then. An added
+    using-directive or using-declaration is written somewhere new: its
+    name is looked up again from the new namespace, on the unit (not
+    under the view), component by component with only what precedes the
+    new namespace's first declaration, or is that declaration (a
+    namespace's name is declared at its opening, so `namespace X {
+    namespace AX = X; }` is answered), the rule for added
+    using-declarations above; it must name what it named in the unit,
+    and the test of whether the view may change the written name (below)
+    applies on top. Otherwise, or when the name is not known, the
+    namespace is a new one, or it is inside a re-homed namespace, the
+    directive is `Unanswerable(directive)` (an implicit directive writes
+    no name and is kept). A namespace alias's target is
+    a written name too: `resolve_ns_path` following an alias, and an
+    alias given as a namespace position (the query, a parent, an `add`
+    or `remove` namespace), are `Unanswerable(alias)` when the view may
+    change its written target (the test below), or adds the alias where
+    the target as written does not name the same namespace (the
+    positional test above). A `remove` in any namespace, not only at
+    either end of a move, is seen by every lookup that reaches it. The written name of a
+    using-declaration is its nested-name-specifier (always known); a
+    using-directive's comes from the written-reference table (§18), found
+    through the declaration-extent table (§19) entry of the directive's
+    name, so it is known only when both tables were on (an unnamed
+    namespace's implicit directive writes nothing). The view may change a
+    known written name when it creates or re-homes a namespace, or adds
+    or removes a declaration (any kind, a using-declaration by its
+    shadows' names too), named like a component; adds or removes a
+    using-directive nominating a namespace in which a component's name
+    is found (nested-name-specifier lookup, in the unit); re-homes a
+    namespace that encloses the directive or using-declaration (lexically
+    or semantically) when the first component is unqualified (the scopes
+    its unqualified lookup searches move); re-homes a namespace that
+    holds, itself or in a nested namespace (4096 checked, else assumed),
+    a namespace whose own set, inline set or nominated namespaces find a
+    component's name in the unit (what it contributes moves with it: an
+    inline set, and where a using-directive's names appear,
+    [namespace.udir]/2); or may change an alias component's own written
+    target (followed 16 deep). Any other re-homing leaves the written
+    name as it is, so `using namespace std;` and `using std::swap;` are
+    answered under a re-homing unrelated to `std`. An unknown
+    written name may change under any view that creates or re-homes a
+    namespace, or adds or removes an alias, a type, a using-declaration
+    or a using-directive. A lookup that walks a directive whose written
+    name may change is `NsViewError::Unanswerable(directive)`; a
+    using-declaration's set is `NotRecomputed`. Moving functions and
+    variables refuses only as stated above: a possible conflict or
+    redeclaration in the new namespace (with a friend a moved class
+    carries there too), a partial move, a variable moved apart from the
+    anonymous union members or structured bindings it carries, or a
+    point-of-declaration check (a using-declaration recomputed with a
+    bound, or one added) that meets the added declaration, whose place
+    in the declaration order the view does not give.
+  - **Cost.** A lookup under a view costs time linear in the size of
+    `add` and `remove` plus the declarations of the name it looks up
+    and the namespaces it walks, apart from the using-declaration
+    recomputations it meets: `add` and `remove` are indexed once per
+    query (by namespace, by namespace and entity, by namespace and
+    name, the friends added classes carry by namespace and name, in one
+    walk of their declarations, and the names they declare for the
+    written-name checks), so each walked namespace reads only its own
+    adds, and of those only the ones a lookup of the name must read:
+    each namespace's adds are indexed once per query by their own names
+    (a using-declaration's shadows' too) and the names they may carry
+    or declare (an unscoped enumeration's enumerators, the classes their
+    elaborated-type-specifiers declare, the classes they name; an add
+    whose carried names are not known, such as an unnamed variable or
+    one without an extent, is read for every name). The stability check
+    (`View::stable`) reads the names a signature writes from positional
+    indexes of the written-reference table (unqualified, qualified and
+    base-specifier entries) and its parameter types' structure, ΔNames
+    and the edit front once per query, and, per name and namespace, the
+    namespaces from a moved declaration's destination out; each answer
+    is cached per query. The conflict test keys
+    what a namespace declares under the name by parameter-type-list
+    (functions without C language linkage), function template or other,
+    once per query and name, so n overloads moved together cost O(n)
+    per lookup of their name; a using-declaration's set there is keyed
+    the same way, so two sets of n compare in O(n). The written-name check of each directive
+    or using-declaration met also asks whether a namespace the added and
+    removed using-directives nominate finds a component's name, once per
+    name and query: the lookups run only when a namespace those reach
+    (through using-directives and inline namespaces) has a table entry
+    for the name, found by probing each table until the probes exceed
+    the unit's table count, then from one scan of its keys
+    (`LookupTables::keys`), so n directives moved together cost O(n)
+    plus at most that scan per lookup (the closure walk's visited set is
+    hashed past 32 namespaces, and the per-query caches and the
+    written-reference index are hashed too). The walk keeps each
+    namespace's parent and first directive in hash maps, and the
+    directive naming a target is found from a per-namespace index of its
+    directives by target, built once per query, so n directives cost
+    O(n), not O(n^2). The scaling tests count work units
+    (`ns_lookup::view_steps`: each own set read, each add read there,
+    each declaration the conflict test puts or compares, each written
+    name and type node the stability check reads) rather than wall
+    time. The elaborated-class checks read each lexical
+    context's member extents sorted once per query, a class's carriers
+    by binary search, and the unqualified class names written in an
+    added declaration from an index of the written-reference table by
+    name; the block-scope `extern` declarations are indexed by namespace
+    and name in one scan of the unit, once per query that needs them.
+  - A move is an `add` at the destination plus a scoped `remove` at the
+    source. To move an entity, list every declaration of it in `remove`
+    and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
+    plus the move (`legacy => acme`: `new_ns [acme in ::]`, `rehome_ns
+    [(legacy::a, New(0))]`, `add`/`remove` for `legacy`'s other members).
+  - **Errors** (`NsViewError`, checked before any lookup): a `DeclId`
+    past the unit (`NoSuchDecl`), a `New` index past `new_ns`
+    (`NoSuchNewNs`), a namespace position (the query, a parent, an `add`
+    or `remove` namespace) naming a declaration that is not a namespace,
+    alias or the translation unit (`NotANamespace`), a `rehome_ns` entry
+    that is not a `Namespace` declaration (`RehomeNotNamespace`), a
+    `Namespace` declaration, or an `extern "C"` or `export` block
+    (`LinkageSpec`, `Export`), in `add` or `remove`
+    (`NamespaceInAddRemove`: use `rehome_ns`, or list the block's
+    members), a `remove` naming a namespace the declaration is
+    not a member of (`NotAMember`), a cycle in the view's namespace tree
+    (`ParentCycle`). Then, while answering: `Unanswerable` and
+    `UsingNamesNothing` above.
+- **`resolve_ns_path(ast, cf, from, path)`** names a namespace under the
+  view: each component is looked up in the current namespace with the
+  rule above, as a nested-name-specifier ([basic.lookup.qual.general]/1:
+  only namespaces, aliases and types are considered, so a function or
+  variable of the same name neither answers nor hides), following
+  aliases. `Ok(None)` when a component finds nothing, a type, or two
+  different namespaces; an empty path is `from`. A refusal met on the
+  way is the error.
+- **`ns_closure(ast, ns, cf)`** lists the namespaces a lookup in `ns`
+  walks when nothing stops it: `ns`'s whole using-directive closure, `ns`
+  excluded, breadth first, each with its path (the same shortest-chain
+  rule as `Directive`).
+- **Shared with sema.** The closure walk is
+  `ns_lookup::walk_closure(start, order, edges, visit)`, generic over the
+  namespace representation; sema's qualified lookup
+  (`Sema::lookup_qualified_walk`) calls it through
+  `walk_using_directive_closure` depth first with its own per-namespace
+  acceptance (lookup kind filter), the query breadth first over the
+  view. Both
+  visit the same set of namespaces. The visited set is a list up to 32
+  namespaces and a hash set past it.
+- **Cost.** Computed from the existing tables (`lookup_local`,
+  `using_dirs`, `inline_children`, member lists); nothing is stored, no
+  per-declaration memory. Finding `directive` scans the member lists of
+  `N`'s reopenings once per distinct `path[0]`; a non-empty view reads
+  each walked namespace's directive declarations from its member lists
+  instead of `using_dirs`, once per namespace per query (cached in the
+  query). A recomputed using-declaration costs one nested lookup, once
+  per query. Checking a directive's written name reads an index of the
+  written-reference table's directive and alias entries, built by the
+  first view that needs it (one scan) and shared by later queries on
+  the unit (a query builds its own if the table has grown since); each
+  written name is checked once per query, a re-homing by a walk of the
+  re-homed namespace's subtree. The paths are built incrementally (each
+  namespace's path extends its parent's), so the cost is linear in the
+  size of the output.
+- Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
+  over reopenings; nested inline namespaces and one reopened non-inline;
+  a three-directive chain with a cycle; own name hides the closure; two
+  chains to one declaration; using-declarations; hidden friend; an
+  operator-function-id; unnamed namespaces; a block-scope directive;
+  counterfactual add, scoped remove and move; a destination namespace
+  that does not exist (`legacy => acme`); new and re-homed inline
+  namespaces, nested ones included; added and removed using-directives,
+  using-declarations, shadows and aliases; a using-declaration recomputed
+  (an overload removed), refused when the recomputation meets an added
+  declaration (`to_s` moved from after the using-declaration to the
+  namespace it names, in source order), an added using-directive, an
+  added using-declaration or a re-homing moving a declaration relative to
+  it; per-declaration removal (a friend declaration, a namespace-scope
+  one, one of two redeclarations); a partial move (only a definition)
+  refused, the full move answered, the remaining declaration reported;
+  an added `using std::swap;` exact, and refused for each failed
+  condition (the first component redeclared in the new namespace or
+  nominated at the translation unit, an added declaration met, a later
+  declaration of the name); its qualifier looked up from the new
+  namespace by position (an alias declared after it, unqualified and
+  after `::`; a component declared in a later reopening; a component made
+  ambiguous by a later inline namespace: refused; a namespace reopened
+  later: answered); a conflict with the new namespace's function of the
+  same parameter-type-list (before and after) or variable refused,
+  another overload answered; a function moved next to one of the same
+  parameter-type-list, a class next to its declaration, or a function
+  next to a using-declaration bringing such a one in, refused, another
+  overload answered; a shadow whose declaration is removed reporting
+  the one left; a function template moved without its explicit
+  specialization or with an explicit instantiation refused, with the
+  specialization answered, moved with it answered, moved alone refused;
+  a using-declaration moved with an overload from its namespace
+  (answered, refused once the named namespace gained a clashing
+  overload); an added using-directive's written name looked up from its
+  new namespace (a nearer namespace of the name, one a directive there
+  makes visible, an alias declared after it: refused; the same
+  namespace, and after `::`: answered; a namespace declared after the
+  destination: refused); an unscoped enumeration and an anonymous union
+  moved without their members (refused at both ends), with them
+  (answered), an enumerator alone and one into a namespace with a
+  function of its name (refused); a removal in a third namespace seen
+  through a directive, a using-declaration (recomputed; emptied: an
+  error) and an alias on a qualifier (refused); a namespace or alias
+  added under a component's name (a using-declaration's qualifier and a
+  using-directive's name refused; an alias's target followed by
+  `resolve_ns_path` or given as the namespace refused, an unrelated new
+  namespace answered; an alias moved where the target names another
+  namespace refused); an alias moved into the namespace it names
+  (answered); a directive moved into a namespace declared before its
+  target (refused); a move of 4,000 enumerators and 16,000 functions
+  whose lookup stays within a constant factor of the same move without
+  enumerators (linear cost); a class moved with a friend that conflicts
+  in its new namespace (return type, a second definition, a friend
+  redeclaring a function of the old namespace, a nested class's friend,
+  a friend function template, against an added declaration and another
+  moved class's friend: refused; another parameter-type-list and no
+  declaration there: answered); a friend of a class template, of a
+  member class template (against a return type and a definition), of a
+  nested class defined outside its class (refused); a member defined
+  outside its class (function, nested class, static data member, a
+  nested class's function, a class template's function: the class
+  refused; members defined inside: answered); a `friend class D;`
+  against a class template, a typedef (refused), another class, none,
+  and one found in the class (answered); a friend template-id
+  (refused); friends 10 deep (refused against a function there;
+  others answered) and a class nested 70 deep (refused); a namespace
+  re-homed or created where its new parent (or an inline namespace
+  there) declares a namespace or variable of its name, or beside another
+  of the same name (refused); an unnamed namespace re-homed or created
+  (refused); a class, function, variable, typedef or class template
+  moved without the class its elaborated-type-specifier declares (a
+  member's, a friend's, inside `extern "C++"`: refused at both ends),
+  with it (answered), and one naming an existing class of the old
+  namespace (refused) or a global class, or naming it in a function
+  body (answered); a class template moved without a member explicit
+  specialization, member explicit instantiation, member template
+  specialization or deduction guide left behind (refused), with the
+  guide (answered); a block-scope `extern` of the moved name in the
+  destination, in a function or a member function, of either
+  signature (refused) and of another name (answered); a class moved
+  beside a variable, function or enumerator of its name and a variable
+  beside a class (answered), a class beside a typedef or an
+  enumeration, a class template beside a variable and a function
+  template beside an enumerator (refused); a lookup through a star and
+  a chain of 1,000, 2,000 and 4,000 directives (linear cost) and an
+  `ns_closure` of such a chain (bounded by its output's size); a
+  structured
+  binding declaration moved
+  without its bindings, a binding without it (refused at both ends) and
+  all together, tuple-like too (answered); 1,000, 2,000 and 4,000
+  using-directives moved together (linear cost); 2,000 overloads moved
+  together against 500 (four times the work units), and a moved
+  using-declaration of 2,000 overloads beside another against 500 (the
+  same); a lookup walking
+  1,000 using-directives with 4,000 adds against 1,000 (the same work
+  units: each namespace reads its own adds); a function moved next to an
+  overload whose parameter types it shares only after the move (a class
+  or typedef of the same name nearer the destination, a qualifier's
+  namespace there, a constant in an array bound, a type through a
+  using-directive, the other overload moved too, a moved class's
+  friend, a destination function `f(S)` once `S` and `f(T)` move in, a
+  moved typedef, alias chain, constant, reference variable, function
+  typedef or alias template whose own names read differently, a
+  typedef reached by a qualified name, a parameter written with
+  `decltype` (a removed deduction guide making it the moved function's
+  type, a parameter's type): refused, or one function) and
+  with names that read the same (a type of an enclosing namespace, a
+  `::`-qualified, a class through a
+  using-directive of the unit, a default argument calling a function:
+  answered); two functions of the destination that redeclare one
+  entity until a class template and its guide move in before them
+  (refused); a value in a written nested-name prefix
+  (`W<sizeof(S)>::Inner`, a class or an enumeration member: refused); a
+  moved using-declaration beside the destination's own (in it, in its
+  inline namespace, through a third namespace's directive) and a moved
+  directive reaching a namespace a kept one reaches (refused), and one
+  reaching a namespace only it reaches (answered); a namespace's own `using ::f;` beside `f`'s declaration
+  (`Own`); two using-declarations of one entity, either moved out (the
+  other still brings it in); a moved using-declaration naming an
+  entity redeclared before the destination (its latest declaration) or
+  between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
+  destination (refused); the differential harness on every view test
+  above, on a fixed-seed generator (1,000 units; 2,500 for each of six
+  seeds with `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` picks one; every
+  generated declaration carries a unique comment token, and a
+  using-declaration or directive taken is keyed by its ordinal among
+  those written alike), built from gadgets (each a meaning a move can
+  change: a shadowing typedef or class, an array size read by
+  `sizeof`, a specialization selected by a value, `Cond<...>::type`, an
+  argument-dependent `probe`, a tag declared or named, a deduction
+  guide) reached through carriers (one per row of tables A to C: a
+  terminal name, namespace and class qualifiers, inherited and typedef
+  members, injected names, in-class using-declarations, typedef and
+  alias chains, bases, template arguments and defaults, member
+  pointers, array bounds, `noexcept(expr)`, elaborated specifiers,
+  nested classes and enumerations, friends in classes with and without
+  bases, a template redeclared after the front with a default),
+  well-formed by construction (the published rejection rate counts
+  generated sources kiln rejects, under 30%; separately, about 25% of
+  the moved programs the harness writes are ill-formed or unspellable
+  and skipped); members moved, removed only or left; every name looked
+  up in the source, the destination and the unit. A test-only tally
+  (`view_tally`) names the accept arm of each stable answer and the
+  rule of each refusal; the harness prints both. The default run (in
+  CI: one seed, 1,000 units) must hit every accept arm at least 10
+  times with a matched answer and every gated refusal rule at least
+  once; the full run (`KILN_NSQ_GEN_FULL=1`, six seeds of 2,500 units,
+  at least 50 hits per accept arm) is the check before landing a
+  change to the stability test. A negative twin per refusing
+  rule of tables A to C (a fixed case the view refuses by that rule,
+  its gadget asserted live: the moved program's entity count differs
+  from what the written types give), the earlier review repros, and a
+  completeness corpus that must answer (library-style parameters
+  declared before the edit, `std::string` and `std::vector<int>`
+  shaped; a class moved with its functions; a class through the unit's
+  using-directive; a lookup the move makes ambiguous; a direct nested
+  class through its class after the front; an elaborated specifier
+  naming a class of the prefix; a base-less class moved with its
+  hidden friend and a namespace `operator<<`; `std::vector<S>` and
+  `std::unique_ptr<S>` with `S` moved along); `ns_closure` under a
+  view refusing a closure whose routes the move reorders; an `extern "C"`
+  block in `add` and `remove` (an error) and its member moved
+  (answered); a `using enum` flagged
+  and the flag propagated through another using-declaration; an emptied
+  using-declaration (directly and through another) an error; the
+  point-of-declaration rule (a later overload, a hidden friend
+  redeclared later, a later redeclaration); the depth bound and a
+  40-deep diamond; written names checked with and without the
+  written-reference table (a new namespace, an added alias, a re-homing,
+  `::`-qualified, a function move); re-homings under `using namespace
+  std;` and `using std::swap;` (unrelated: answered; an inline namespace
+  declaring `std` moved in, the enclosing namespace moved: refused); the directive-declaration path with
+  an unnamed namespace and `extern "C++"`; `extern "C"` scoped removal; a
+  removal from the wrong namespace; every other `NsViewError`, parent
+  cycles included; `resolve_ns_path`; `ns_closure`; every plain query
+  also under an unrelated view, which must give the same answer), each
+  plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

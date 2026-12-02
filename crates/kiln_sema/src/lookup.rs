@@ -484,22 +484,18 @@ impl Sema<'_, '_> {
         // [namespace.qual]/2: when `ctx` (with its inline namespace set)
         // declares nothing acceptable, the namespaces nominated by its
         // using-directives are searched, each in the same way, and the
-        // results are united. Every namespace is searched once.
+        // results are united. Every namespace is searched once. The walk
+        // is shared with the finished-unit query (spec/ast.md §4.3.1).
         let mut v = Vec::new();
-        let mut seen = vec![self.ast.first(ctx)];
-        let holder = self.ast.primary_context(ctx);
-        let mut work: Vec<(DeclId, DeclId)> =
-            self.ast.lookup.using_directives(holder).iter().rev().map(|&n| (n, holder)).collect();
-        while let Some((n, via)) = work.pop() {
-            if seen.contains(&n) {
-                continue;
-            }
-            seen.push(n);
-            let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
-            if self.filter(here.clone(), kind).is_empty() {
-                let dirs = self.ast.lookup.using_directives(n);
-                work.extend(dirs.iter().rev().map(|&m| (m, n)));
-            } else {
+        kiln_ast::ns_lookup::walk_using_directive_closure(
+            &self.ast,
+            ctx,
+            kiln_ast::ns_lookup::ClosureOrder::DepthFirst,
+            |n, via| {
+                let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
+                if self.filter(here.clone(), kind).is_empty() {
+                    return false;
+                }
                 if prov {
                     p.udirs.extend(here.iter().map(|&decl| UdirHit {
                         decl,
@@ -508,8 +504,9 @@ impl Sema<'_, '_> {
                     }));
                 }
                 v.extend(here);
-            }
-        }
+                true
+            },
+        );
         (self.filter(v, kind), p)
     }
 
