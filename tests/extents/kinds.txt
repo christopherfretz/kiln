@@ -129,12 +129,3 @@ quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:919 clang 19 ends `for (usi
 quirk tests/conformance/stmt.pre/p2360-for-probe.cpp:261 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:283 clang 19 gives `if (using U = long; ...)` DeclStmt an invalid end
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:334 clang 19 gives `switch (using V = int; ...)` DeclStmt an invalid end
-
-# A new-expression in a template whose only dependent operand is a
-# placement argument (WP-3880) or a value-dependent-only initializer
-# (WP-3917): clang builds the construction of the non-dependent allocated
-# type in the pattern, kiln keeps the written `(args)`/`{args}` until
-# instantiation (pre-existing for any class type).
-quirk tests/conformance/temp.dep.expr/p3-new-class-template-placeholder-type-dependent-run.cpp:1133 clang builds `H2(4)` for `new (buf) H2(4)` in the pattern, kiln keeps `(4)`
-quirk tests/conformance/expr.new/ctad-paren-type-id-run.cpp:1952 clang builds `H2(N)` for `new (H2)(N)` in the pattern, kiln keeps `(N)`
-quirk tests/conformance/expr.new/ctad-paren-type-id-run.cpp:2024 clang builds `H2{N}` for `new (H2){N}` in the pattern, kiln keeps `{N}`

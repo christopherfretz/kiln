@@ -371,15 +371,19 @@ impl Sema<'_, '_> {
             self.emit(d);
             return self.recover_err(&kids, loc);
         }
-        // A dependent new-expression is checked at instantiation ([temp.res]).
-        let kids_dep = kids.iter().any(|&k| {
+        // A new-expression whose allocated type (including any later array
+        // bound) is dependent is kept as written for instantiation
+        // ([temp.res]). When only placement arguments, the first bound, or
+        // the initializer are dependent, each non-dependent part is analyzed
+        // in the pattern (clang's `BuildCXXNew`, WP-3902).
+        let later_dep = arrays.iter().skip(1).filter_map(|a| a.0).any(|k| {
             self.ast
                 .exprs
                 .get(k)
                 .deps()
                 .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
         });
-        if kids_dep || self.is_dependent_type(tid.base) {
+        if later_dep || self.is_dependent_type(tid.base) {
             if d.invalid
                 || self.is_error_type(tid.base)
                 || self.new_array_args_rejected(&init, !arrays.is_empty(), loc)
@@ -427,6 +431,11 @@ impl Sema<'_, '_> {
             }
             return expr;
         }
+        let init_dep = match &init {
+            NewInit::None => false,
+            NewInit::Paren(v, ..) => v.iter().any(|&a| self.new_operand_dep(a)),
+            NewInit::List(l) => self.new_list_dep(l),
+        };
         // Every later bound is a converted constant expression of type
         // `std::size_t` ([expr.new]/6).
         let mut later: Vec<(Option<u64>, Loc)> = Vec::new();
@@ -464,18 +473,21 @@ impl Sema<'_, '_> {
         // `contains_undeduced_auto` walks every declarator the allocated
         // type can have (a function type's return included); an array of
         // `auto` and a vector of it were rejected by the declarator, and a
-        // placeholder deduced as a dependent type took the dependent path.
+        // placeholder with a type-dependent initializer waits for
+        // instantiation.
         if self.is_undeduced_auto(elem) || self.contains_undeduced_auto(elem) {
             if let Some(&(_, at)) = arrays.first() {
                 self.error(DiagId::sema_new_array_of_auto, at);
                 return self.recover_err(&kids, loc);
             }
-            if written_elem.is_none() && self.ast.types.has_written_exprs(elem) {
-                written_elem = Some(elem);
-            }
-            match self.deduce_new_auto(elem, &init, loc) {
-                Some(t) => elem = t,
-                None => return self.recover_err(&kids, loc),
+            if !init_dep {
+                if written_elem.is_none() && self.ast.types.has_written_exprs(elem) {
+                    written_elem = Some(elem);
+                }
+                match self.deduce_new_auto(elem, &init, loc) {
+                    Some(t) => elem = t,
+                    None => return self.recover_err(&kids, loc),
+                }
             }
         }
         // The later bounds, outermost last.
@@ -515,7 +527,7 @@ impl Sema<'_, '_> {
         ) {
             return self.recover_err(&kids, loc);
         }
-        if self.is_dependent_type(elem) {
+        if self.is_dependent_type(elem) || self.contains_auto(elem) {
             let first = arrays.first().copied();
             let expr = self.dependent_new(global, loc, placement, elem, first, init, tid.loc, end);
             if let Some(w) = written_elem {
@@ -542,280 +554,340 @@ impl Sema<'_, '_> {
         }
         // The first bound: implicitly converted to `std::size_t`
         // ([expr.new]/8, C++14 rules), checked against the maximum array
-        // size when constant.
+        // size when constant; a dependent bound waits for instantiation
+        // (keeping the bound conversion and allocation lookup in the
+        // specialization, spec/ast.md §18.13.6).
+        let bound_dep = matches!(first, Some((Some(e), _)) if self
+            .ast
+            .exprs
+            .get(e)
+            .deps()
+            .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK));
         let mut array_size = synthesized_size.map(|(e, _)| e);
         let mut const_bound: Option<u64> = synthesized_size.map(|(_, n)| n);
         if let Some((Some(e), _)) = first {
-            match self.convert_new_size(e, elem, loc) {
-                Some((c, v)) => {
-                    array_size = Some(c);
-                    const_bound = v;
-                    if tid.parenthesized && v.is_none() {
-                        let at = self.begin_loc(e);
-                        self.error(DiagId::sema_new_paren_array_nonconst, at);
+            if bound_dep {
+                array_size = Some(e);
+            } else {
+                match self.convert_new_size(e, elem, loc) {
+                    Some((c, v)) => {
+                        array_size = Some(c);
+                        const_bound = v;
+                        if tid.parenthesized && v.is_none() {
+                            let at = self.begin_loc(e);
+                            self.error(DiagId::sema_new_paren_array_nonconst, at);
+                        }
                     }
+                    None => return self.recover_err(&kids, loc),
                 }
-                None => return self.recover_err(&kids, loc),
             }
         }
         let (size, align) = crate::target::size_align(&self.ast, elem, &self.abi).unwrap_or((1, 1));
         let _ = size;
-        // WP-1487: only with aligned allocation (C++17, or the flags).
-        let mut pass_align = self.aligned_allocation && align > self.abi.default_new_align;
         // Class element types: constructors (WP-067b) and array cookies
         // (WP-076) are not supported yet.
         let class_unsupported = self.new_class_unsupported(elem, array_form, &init, tid.loc);
-        // The allocation function ([expr.new]/12-19).
-        let op = if array_form { OverloadedOperator::ArrayNew } else { OverloadedOperator::New };
-        // A class element type's own `operator new` (unless `::new`) is
-        // looked up in the class first ([expr.new]/12).
-        let alloc = self.alloc_fns(elem, op, global, loc);
-        let place_args: Vec<ExprId> =
-            placement.as_ref().map(|p| p.args.clone()).unwrap_or_default();
-        // With function templates among them, the non-template functions
-        // and the templates' deduced specializations go through overload
-        // resolution together ([expr.new]/20, [over.match.best]): a
-        // template's exact match beats a non-template's conversion
-        // (`template <class A> void* operator new(size_t, A*)` over the
-        // library's `operator new(size_t, void*)`).
-        let mut tmpl_notes: Option<Vec<kiln_diag::Diag>> = None;
-        // P2719: once a type-aware allocation function is declared, the
-        // type-aware candidates are tried first with `std::type_identity
-        // <T>{}` prepended (and the alignment, then without it), and only
-        // when none is viable the others as usual (clang
-        // `resolveAllocationOverload`).
-        // `std::type_identity<T>` is built and required complete at the
-        // expression's start; an incomplete one makes the expression
-        // invalid, a malformed one falls back to the untyped functions
-        // (clang `FindAllocationFunctions`).
-        let ti =
-            if self.global_ops.seen_type_aware { self.std_type_identity(elem, loc) } else { None };
-        if let Some(t) = ti
-            && !self.require_complete(t, loc)
-        {
-            return self.recover_err(&kids, loc);
-        }
-        let (typed_fns, untyped_fns): (Vec<DeclId>, Vec<DeclId>) = alloc
-            .fns
-            .iter()
-            .chain(&alloc.templates)
-            .partition(|&&d| self.is_type_aware_alloc_fn(d));
-        let mut found = Ok(None);
-        if ti.is_some() && !typed_fns.is_empty() {
-            found = self.find_operator_new_template(
-                &typed_fns,
-                &place_args,
-                true,
-                (ti, loc),
-                &mut tmpl_notes,
-            );
-        }
-        if matches!(found, Ok(None)) {
-            tmpl_notes = None;
-            found = if alloc.templates.is_empty() {
-                self.find_operator_new(&untyped_fns, &place_args, pass_align, loc)
-            } else if untyped_fns.is_empty() {
-                Ok(None)
-            } else {
-                self.find_operator_new_template(
-                    &untyped_fns,
-                    &place_args,
-                    pass_align,
-                    (None, loc),
-                    &mut tmpl_notes,
-                )
-            };
-        }
-        // An ambiguous best candidate (typed or not) is clang's
-        // `err_ovl_ambiguous_call` with the tied candidates; the
-        // expression is invalid, with no fallback to the untyped set
-        // (P2719, clang `resolveAllocationOverload`).
-        let found = match found {
-            Ok(f) => f,
-            Err(amb) => {
-                let msg = self.diag(DiagId::sema_ovl_ambiguous_call, loc).arg(op_spelling(op));
-                let msg = amb.into_iter().fold(msg, kiln_diag::Diag::with_note);
-                self.emit(msg);
-                return self.recover_err(&kids, loc);
-            }
-        };
-        let Some((op_new, with_align)) = found else {
-            let ptr_like = place_args.len() == 1 && {
-                let t = self.ast.exprs.get(place_args[0]).ty();
-                self.ast.types.is_array(t)
-                    || self.ast.types.pointee(t).is_some_and(|p| !self.ast.types.is_function(p))
-            };
-            let name = format!("'{}'", op_spelling(op));
-            // "include <new>" only when the lookup was not in the class
-            // (clang `resolveAllocationOverload`, `!R.isClassLookup()`): a
-            // class's own `operator new` hides the global placement form.
-            if ptr_like && !alloc.in_class {
-                let msg = self.diag(DiagId::sema_placement_new_no_operator, loc).arg(name);
-                self.emit(msg);
-            } else {
-                let msg = self
-                    .diag(DiagId::sema_ovl_no_viable_function_in_call, loc)
-                    .arg(op_spelling(op));
-                let msg = match tmpl_notes.take() {
-                    // With templates, the notes are overload resolution's own
-                    // (a template's deduced specialization included).
-                    Some(notes) => notes.into_iter().fold(msg, kiln_diag::Diag::with_note),
-                    None => self.operator_new_candidate_notes(msg, &untyped_fns, &place_args),
-                };
-                self.emit(msg);
-            }
-            return self.recover_err(&kids, loc);
-        };
-        pass_align = with_align;
-        // A class's own allocation function must be accessible
-        // ([expr.new]/19; clang's `CheckAllocationAccess`). As clang, an
-        // inaccessible one does not invalidate the expression, so the
-        // matching deallocation function is still checked below.
-        if let Some(naming) = alloc.naming {
-            self.check_member_access(alloc.found_decl(op_new), naming, None, loc);
-        }
-        if self.is_deleted_fn(op_new)
-            && let Some(notes) = tmpl_notes.take()
-        {
-            // Chosen by overload resolution: clang's `err_ovl_deleted_call`
-            // names the operator and lists every candidate.
-            let msg = self
-                .diag(DiagId::sema_call_deleted_function, loc)
-                .arg(format!("'{}'", op_spelling(op)))
-                .arg(self.delete_message_suffix(op_new));
-            let msg = notes.into_iter().fold(msg, kiln_diag::Diag::with_note);
-            self.emit(msg);
-            return self.recover_err(&kids, loc);
-        }
-        if self.is_deleted_fn(op_new) {
-            let own = self.ast.decls.function(op_new).is_some_and(|x| x.spec.is_deleted());
-            let note = self
-                .diag(DiagId::note_candidate_deleted, self.ast.decls.get(op_new).loc())
-                .arg(u8::from(!own));
-            let msg = self
-                .diag(DiagId::sema_call_deleted_function, loc)
-                .arg(self.decl_arg(op_new))
-                .arg(self.delete_message_suffix(op_new))
-                .with_note(note);
-            self.emit(msg);
-            return self.recover_err(&kids, loc);
-        }
-        self.mark_used_at(op_new, loc);
-        let (params, variadic) = self.fn_params(op_new).unwrap_or_default();
-        let typed = self.is_type_aware_alloc_fn(op_new);
-        let skip = 1 + usize::from(typed) + usize::from(pass_align);
-        let mut conv_place = Vec::with_capacity(place_args.len());
-        for (i, &a) in place_args.iter().enumerate() {
-            let c = match params.get(skip + i) {
-                Some(&pt) => {
-                    let to =
-                        if self.ast.types.is_reference(pt) { pt } else { conv::strip_cv(self, pt) };
-                    // [expr.new]/20, [dcl.init.general]/16.1: a braced
-                    // placement argument copy-list-initializes its
-                    // parameter, as a call's does.
-                    match self.take_braced_arg(a) {
-                        Some(l) => self.init_list_entity(to, &l, l.lbrace, ConvCtx::Argument, None),
-                        None => self.convert_for_init(a, to, ConvCtx::Argument),
-                    }
-                }
-                None if variadic && self.is_braced_arg(a) => {
-                    // [expr.call]/12: no braced-init-list for the ellipsis.
-                    if let Some(l) = self.take_braced_arg(a) {
-                        self.braced_variadic_argument(&l, 0);
-                    }
-                    return self.recover_err(&kids, loc);
-                }
-                None if variadic => {
-                    let c = conv::decay(self, a);
-                    conv::lvalue_to_rvalue(self, c)
-                }
-                None => a,
-            };
-            conv_place.push(c);
-        }
-        // The default arguments of the parameters past the placement
-        // arguments, as a call's ([expr.call]/7; clang
-        // `GatherArgumentsForCall` in `BuildCXXNew`).
-        if params.len() > skip + place_args.len() {
-            let Some(defs) = self.new_default_args(op_new, skip + place_args.len(), loc) else {
-                return self.recover_err(&kids, loc);
-            };
-            conv_place.extend(defs);
-        }
-        // The matching deallocation function, called if the
-        // initialization throws ([expr.new]/28).
-        // clang treats any allocation function other than `(size_t)` as a
-        // placement one here, so an aligned `operator new` is matched by
-        // the unsized aligned `operator delete` (`isPlacementNew`).
-        let non_placement = if typed { 3 } else { 1 };
-        let Ok(op_delete) = self.matching_operator_delete(
-            elem,
-            global,
-            array_form,
-            placement.is_some() || params.len() != non_placement || variadic,
-            placement.is_some(),
-            &params,
-            pass_align,
-            (op_new, ti),
-            (tid.loc, loc),
-        ) else {
-            return self.recover_err(&kids, loc);
-        };
-        if let Some((od, naming)) = op_delete {
-            // The deallocation function is access-checked at the
-            // new-expression too ([expr.new]/28, [class.access]/1), and
-            // must not be deleted (P3769R1); clang looks it up only when
-            // exceptions are enabled.
-            if self.exceptions {
-                if let Some((naming, via)) = naming {
-                    self.check_member_access_distinct(via, naming, loc);
-                }
-                // A deleted one makes the new-expression invalid (clang
-                // `BuildCXXNew`: `DiagnoseUseOfDecl` returns an error).
-                if self.is_deleted_fn(od) {
-                    self.diagnose_deleted_use(od, loc);
-                    return self.recover_err(&kids, loc);
-                }
-                self.diagnose_deleted_use(od, loc);
-            }
-            self.mark_used_at(od, loc);
-        }
-        let op_delete = op_delete.map(|d| d.0);
-        // The initializer ([expr.new]/23).
-        let style = match init {
-            NewInit::None => NewInitStyle::None,
-            NewInit::Paren(..) => NewInitStyle::Parens,
-            NewInit::List(_) => NewInitStyle::Braces,
-        };
-        let init_expr = if class_unsupported {
-            None
+        // The allocation function ([expr.new]/12-19): deferred to
+        // instantiation when the array bound is dependent or any placement
+        // argument is type-dependent or contains an unexpanded pack (WP-3902).
+        let place_dep =
+            placement.as_ref().is_some_and(|p| p.args.iter().any(|&a| self.new_operand_dep(a)));
+        let (op_new, op_delete, pass_align, placement_list) = if bound_dep || place_dep {
+            let placement_list = placement.map(|p| {
+                let args = self.dependent_args(&p.args);
+                self.ast.lists.push(&args)
+            });
+            (None, None, false, placement_list)
         } else {
-            match self.new_initializer(elem, array_form, first, const_bound, init, tid.loc) {
-                Ok((e, completed)) => {
-                    // [expr.new]/24 (spec/sema-class.md §5.6).
-                    if let Some(x) = e {
-                        let ty = self.ast.exprs.get(x).ty();
-                        self.check_new_lifetime(x, ty);
+            // WP-1487: only with aligned allocation (C++17, or the flags).
+            let mut pass_align = self.aligned_allocation && align > self.abi.default_new_align;
+            let op =
+                if array_form { OverloadedOperator::ArrayNew } else { OverloadedOperator::New };
+            // A class element type's own `operator new` (unless `::new`) is
+            // looked up in the class first ([expr.new]/12).
+            let alloc = self.alloc_fns(elem, op, global, loc);
+            let place_args: Vec<ExprId> =
+                placement.as_ref().map(|p| p.args.clone()).unwrap_or_default();
+            // With function templates among them, the non-template functions
+            // and the templates' deduced specializations go through overload
+            // resolution together ([expr.new]/20, [over.match.best]): a
+            // template's exact match beats a non-template's conversion
+            // (`template <class A> void* operator new(size_t, A*)` over the
+            // library's `operator new(size_t, void*)`).
+            let mut tmpl_notes: Option<Vec<kiln_diag::Diag>> = None;
+            // P2719: once a type-aware allocation function is declared, the
+            // type-aware candidates are tried first with `std::type_identity
+            // <T>{}` prepended (and the alignment, then without it), and only
+            // when none is viable the others as usual (clang
+            // `resolveAllocationOverload`).
+            // `std::type_identity<T>` is built and required complete at the
+            // expression's start; an incomplete one makes the expression
+            // invalid, a malformed one falls back to the untyped functions
+            // (clang `FindAllocationFunctions`).
+            let ti = if self.global_ops.seen_type_aware {
+                self.std_type_identity(elem, loc)
+            } else {
+                None
+            };
+            if let Some(t) = ti
+                && !self.require_complete(t, loc)
+            {
+                return self.recover_err(&kids, loc);
+            }
+            let (typed_fns, untyped_fns): (Vec<DeclId>, Vec<DeclId>) = alloc
+                .fns
+                .iter()
+                .chain(&alloc.templates)
+                .partition(|&&d| self.is_type_aware_alloc_fn(d));
+            let mut found = Ok(None);
+            if ti.is_some() && !typed_fns.is_empty() {
+                found = self.find_operator_new_template(
+                    &typed_fns,
+                    &place_args,
+                    true,
+                    (ti, loc),
+                    &mut tmpl_notes,
+                );
+            }
+            if matches!(found, Ok(None)) {
+                tmpl_notes = None;
+                found = if alloc.templates.is_empty() {
+                    self.find_operator_new(&untyped_fns, &place_args, pass_align, loc)
+                } else if untyped_fns.is_empty() {
+                    Ok(None)
+                } else {
+                    self.find_operator_new_template(
+                        &untyped_fns,
+                        &place_args,
+                        pass_align,
+                        (None, loc),
+                        &mut tmpl_notes,
+                    )
+                };
+            }
+            // An ambiguous best candidate (typed or not) is clang's
+            // `err_ovl_ambiguous_call` with the tied candidates; the
+            // expression is invalid, with no fallback to the untyped set
+            // (P2719, clang `resolveAllocationOverload`).
+            let found = match found {
+                Ok(f) => f,
+                Err(amb) => {
+                    let msg = self.diag(DiagId::sema_ovl_ambiguous_call, loc).arg(op_spelling(op));
+                    let msg = amb.into_iter().fold(msg, kiln_diag::Diag::with_note);
+                    self.emit(msg);
+                    return self.recover_err(&kids, loc);
+                }
+            };
+            let Some((op_new, with_align)) = found else {
+                let ptr_like = place_args.len() == 1 && {
+                    let t = self.ast.exprs.get(place_args[0]).ty();
+                    self.ast.types.is_array(t)
+                        || self.ast.types.pointee(t).is_some_and(|p| !self.ast.types.is_function(p))
+                };
+                let name = format!("'{}'", op_spelling(op));
+                // "include <new>" only when the lookup was not in the class
+                // (clang `resolveAllocationOverload`, `!R.isClassLookup()`): a
+                // class's own `operator new` hides the global placement form.
+                if ptr_like && !alloc.in_class {
+                    let msg = self.diag(DiagId::sema_placement_new_no_operator, loc).arg(name);
+                    self.emit(msg);
+                } else {
+                    let msg = self
+                        .diag(DiagId::sema_ovl_no_viable_function_in_call, loc)
+                        .arg(op_spelling(op));
+                    let msg = match tmpl_notes.take() {
+                        // With templates, the notes are overload resolution's own
+                        // (a template's deduced specialization included).
+                        Some(notes) => notes.into_iter().fold(msg, kiln_diag::Diag::with_note),
+                        None => self.operator_new_candidate_notes(msg, &untyped_fns, &place_args),
+                    };
+                    self.emit(msg);
+                }
+                return self.recover_err(&kids, loc);
+            };
+            pass_align = with_align;
+            // A class's own allocation function must be accessible
+            // ([expr.new]/19; clang's `CheckAllocationAccess`). As clang, an
+            // inaccessible one does not invalidate the expression, so the
+            // matching deallocation function is still checked below.
+            if let Some(naming) = alloc.naming {
+                self.check_member_access(alloc.found_decl(op_new), naming, None, loc);
+            }
+            if self.is_deleted_fn(op_new)
+                && let Some(notes) = tmpl_notes.take()
+            {
+                // Chosen by overload resolution: clang's `err_ovl_deleted_call`
+                // names the operator and lists every candidate.
+                let msg = self
+                    .diag(DiagId::sema_call_deleted_function, loc)
+                    .arg(format!("'{}'", op_spelling(op)))
+                    .arg(self.delete_message_suffix(op_new));
+                let msg = notes.into_iter().fold(msg, kiln_diag::Diag::with_note);
+                self.emit(msg);
+                return self.recover_err(&kids, loc);
+            }
+            if self.is_deleted_fn(op_new) {
+                let own = self.ast.decls.function(op_new).is_some_and(|x| x.spec.is_deleted());
+                let note = self
+                    .diag(DiagId::note_candidate_deleted, self.ast.decls.get(op_new).loc())
+                    .arg(u8::from(!own));
+                let msg = self
+                    .diag(DiagId::sema_call_deleted_function, loc)
+                    .arg(self.decl_arg(op_new))
+                    .arg(self.delete_message_suffix(op_new))
+                    .with_note(note);
+                self.emit(msg);
+                return self.recover_err(&kids, loc);
+            }
+            self.mark_used_at(op_new, loc);
+            let (params, variadic) = self.fn_params(op_new).unwrap_or_default();
+            let typed = self.is_type_aware_alloc_fn(op_new);
+            let skip = 1 + usize::from(typed) + usize::from(pass_align);
+            let mut conv_place = Vec::with_capacity(place_args.len());
+            for (i, &a) in place_args.iter().enumerate() {
+                let c = match params.get(skip + i) {
+                    Some(&pt) => {
+                        let to = if self.ast.types.is_reference(pt) {
+                            pt
+                        } else {
+                            conv::strip_cv(self, pt)
+                        };
+                        // [expr.new]/20, [dcl.init.general]/16.1: a braced
+                        // placement argument copy-list-initializes its
+                        // parameter, as a call's does.
+                        match self.take_braced_arg(a) {
+                            Some(l) => {
+                                self.init_list_entity(to, &l, l.lbrace, ConvCtx::Argument, None)
+                            }
+                            None => self.convert_for_init(a, to, ConvCtx::Argument),
+                        }
                     }
-                    if let Some(n) = completed {
-                        let size_t = self.size_type();
-                        array_size =
-                            Some(self.builder().int_literal(size_t, n, Radix::Decimal, tid.loc));
-                    } else if empty_parens
-                        && matches!(first, Some((None, _)))
-                        && array_size.is_none()
-                    {
-                        // [expr.new]/7: an omitted bound needs an initializer
-                        // that gives it, and `()` value-initializes no
-                        // element ([dcl.init.general]/16.4; clang
-                        // `BuildCXXNew`, every language mode).
-                        self.error(DiagId::sema_new_array_size_unknown_from_init, type_end);
+                    None if variadic && self.is_braced_arg(a) => {
+                        // [expr.call]/12: no braced-init-list for the ellipsis.
+                        if let Some(l) = self.take_braced_arg(a) {
+                            self.braced_variadic_argument(&l, 0);
+                        }
                         return self.recover_err(&kids, loc);
                     }
-                    e
-                }
-                Err(()) => return self.recover_err(&kids, loc),
+                    None if variadic => {
+                        let c = conv::decay(self, a);
+                        conv::lvalue_to_rvalue(self, c)
+                    }
+                    None => a,
+                };
+                conv_place.push(c);
             }
+            // The default arguments of the parameters past the placement
+            // arguments, as a call's ([expr.call]/7; clang
+            // `GatherArgumentsForCall` in `BuildCXXNew`).
+            if params.len() > skip + place_args.len() {
+                let Some(defs) = self.new_default_args(op_new, skip + place_args.len(), loc) else {
+                    return self.recover_err(&kids, loc);
+                };
+                conv_place.extend(defs);
+            }
+            // The matching deallocation function, called if the
+            // initialization throws ([expr.new]/28).
+            // clang treats any allocation function other than `(size_t)` as a
+            // placement one here, so an aligned `operator new` is matched by
+            // the unsized aligned `operator delete` (`isPlacementNew`).
+            let non_placement = if typed { 3 } else { 1 };
+            let Ok(op_delete) = self.matching_operator_delete(
+                elem,
+                global,
+                array_form,
+                placement.is_some() || params.len() != non_placement || variadic,
+                placement.is_some(),
+                &params,
+                pass_align,
+                (op_new, ti),
+                (tid.loc, loc),
+            ) else {
+                return self.recover_err(&kids, loc);
+            };
+            if let Some((od, naming)) = op_delete {
+                // The deallocation function is access-checked at the
+                // new-expression too ([expr.new]/28, [class.access]/1), and
+                // must not be deleted (P3769R1); clang looks it up only when
+                // exceptions are enabled.
+                if self.exceptions {
+                    if let Some((naming, via)) = naming {
+                        self.check_member_access_distinct(via, naming, loc);
+                    }
+                    // A deleted one makes the new-expression invalid (clang
+                    // `BuildCXXNew`: `DiagnoseUseOfDecl` returns an error).
+                    if self.is_deleted_fn(od) {
+                        self.diagnose_deleted_use(od, loc);
+                        return self.recover_err(&kids, loc);
+                    }
+                    self.diagnose_deleted_use(od, loc);
+                }
+                self.mark_used_at(od, loc);
+            }
+            let op_delete = op_delete.map(|d| d.0);
+            // The list keeps the default arguments of an allocation function
+            // called without new-placement (`new A` with `operator new(size_t,
+            // float = 0)`), as clang's placement arguments do: they are passed
+            // to the matching placement deallocation function too
+            // ([expr.new]/28).
+            let placement_list = (placement.is_some() || !conv_place.is_empty())
+                .then(|| self.ast.lists.push(&conv_place));
+            (Some(op_new), op_delete, pass_align, placement_list)
+        };
+        // The initializer ([expr.new]/23): kept as written when type-dependent
+        // or containing an unexpanded pack, otherwise analyzed now (WP-3902).
+        let (style, init_expr) = if init_dep {
+            match init {
+                NewInit::None => (NewInitStyle::None, None),
+                NewInit::Paren(v, open, rparen) => {
+                    let v = self.dependent_args(&v);
+                    (NewInitStyle::Parens, Some(self.builder().paren_list(&v, open, rparen)))
+                }
+                NewInit::List(l) => (NewInitStyle::Braces, Some(self.dependent_init_list(&l))),
+            }
+        } else {
+            let style = match init {
+                NewInit::None => NewInitStyle::None,
+                NewInit::Paren(..) => NewInitStyle::Parens,
+                NewInit::List(_) => NewInitStyle::Braces,
+            };
+            let init_expr = if class_unsupported {
+                None
+            } else if self.new_init_has_error(&init) {
+                return self.recover_err(&kids, loc);
+            } else {
+                match self.new_initializer(elem, array_form, first, const_bound, init, tid.loc) {
+                    Ok((e, completed)) => {
+                        // [expr.new]/24 (spec/sema-class.md §5.6).
+                        if let Some(x) = e {
+                            let ty = self.ast.exprs.get(x).ty();
+                            self.check_new_lifetime(x, ty);
+                        }
+                        if let Some(n) = completed {
+                            let size_t = self.size_type();
+                            array_size = Some(self.builder().int_literal(
+                                size_t,
+                                n,
+                                Radix::Decimal,
+                                tid.loc,
+                            ));
+                        } else if empty_parens
+                            && matches!(first, Some((None, _)))
+                            && array_size.is_none()
+                        {
+                            // [expr.new]/7: an omitted bound needs an initializer
+                            // that gives it, and `()` value-initializes no
+                            // element ([dcl.init.general]/16.4; clang
+                            // `BuildCXXNew`, every language mode).
+                            self.error(DiagId::sema_new_array_size_unknown_from_init, type_end);
+                            return self.recover_err(&kids, loc);
+                        }
+                        e
+                    }
+                    Err(()) => return self.recover_err(&kids, loc),
+                }
+            };
+            (style, init_expr)
         };
         if array_form {
             // [expr.new]/27: the destructor of an array's elements is
@@ -838,20 +910,13 @@ impl Sema<'_, '_> {
         if pass_align {
             flags = flags.with(ExprFlags::PASS_ALIGN);
         }
-        // The list keeps the default arguments of an allocation function
-        // called without new-placement (`new A` with `operator new(size_t,
-        // float = 0)`), as clang's placement arguments do: they are passed
-        // to the matching placement deallocation function too
-        // ([expr.new]/28).
-        let placement_list = (placement.is_some() || !conv_place.is_empty())
-            .then(|| self.ast.lists.push(&conv_place));
         let ty = self.ast.types.pointer_to(elem);
         let extra = NewExtra {
             allocated_ty: elem,
             array_size,
             init: init_expr,
             placement: placement_list,
-            operator_new: Some(self.ast.latest(op_new)),
+            operator_new: op_new.map(|d| self.ast.latest(d)),
             operator_delete: op_delete.map(|d| self.ast.latest(d)),
             type_loc: tid.loc,
         };
@@ -859,10 +924,40 @@ impl Sema<'_, '_> {
         if let Some(w) = written_elem {
             self.builder().set_cast_written_type(expr, w);
         }
-        if self.records_written_refs() {
+        if let Some(op_new) = op_new
+            && self.records_written_refs()
+        {
             self.note_token_less_new(expr, loc, op_new, op_delete);
         }
         expr
+    }
+
+    /// True if `e` (or a braced-init-list placeholder behind it) is
+    /// type-dependent, a pack expansion, or contains an unexpanded pack —
+    /// the condition under which an operand defers allocation lookup, array
+    /// size conversion, or initialization to instantiation (WP-3902).
+    fn new_operand_dep(&self, e: ExprId) -> bool {
+        if self.ast.exprs.get(e).deps().intersects(ExprDeps::TYPE | ExprDeps::UNEXPANDED_PACK) {
+            return true;
+        }
+        self.braced_args.iter().any(|(x, l)| *x == e && self.new_list_dep(l))
+    }
+
+    /// True if any item (recursively) of `l` is type-dependent, contains an
+    /// unexpanded pack, or has a value-dependent array designator index.
+    fn new_list_dep(&self, l: &InitList) -> bool {
+        l.items.iter().any(|it| {
+            it.designator.iter().any(|d| match *d {
+                crate::init::Designator::Index(e, _) => self.expr_is_value_dependent(e),
+                crate::init::Designator::Range(a, b, _, _) => {
+                    self.expr_is_value_dependent(a) || self.expr_is_value_dependent(b)
+                }
+                crate::init::Designator::Field(..) => false,
+            }) || match &it.value {
+                InitValue::Expr(e) => self.new_operand_dep(*e),
+                InitValue::List(n) => self.new_list_dep(n),
+            }
+        })
     }
 
     /// The allocated type `elem` with a placeholder for a deduced class
@@ -2180,6 +2275,17 @@ impl Sema<'_, '_> {
         let completed =
             if unbounded { self.ast.types.array_size(self.ast.exprs.get(e).ty()) } else { None };
         Ok((Some(e), completed))
+    }
+
+    /// Whether `init` holds an element the parser saw as invalid
+    /// (`new int(S::nom, 2)`): clang's `ActOnInitializerError` leaves the
+    /// initialization unperformed and undiagnosed (matches `perform_init`, WP-408).
+    fn new_init_has_error(&self, init: &NewInit) -> bool {
+        match init {
+            NewInit::None => false,
+            NewInit::Paren(v, ..) => v.iter().any(|&a| self.is_expr_error(a)),
+            NewInit::List(l) => self.list_has_expr_error(l),
+        }
     }
 
     /// The semantic initializer of a new-expression ([expr.new]/23) and,

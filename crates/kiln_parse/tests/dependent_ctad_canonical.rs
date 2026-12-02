@@ -539,3 +539,61 @@ int c = vn<3>.v;
         assert!(ast.types.as_record(vn_ty).is_some(), "`vn` should deduce to H2<int>");
     });
 }
+
+/// WP-3902: in a template pattern, a `new`-expression with a non-dependent
+/// allocated type builds its initializer whenever the initializer is not
+/// type-dependent and contains no unexpanded pack (matching clang), even when
+/// a placement argument is dependent; type-dependent / pack initializers and
+/// dependent allocated types keep `ParenListExpr` / dependent `InitListExpr`.
+#[test]
+fn dependent_placement_new_builds_non_dependent_initializer_in_pattern() {
+    use kiln_ast::expr::ExprKind;
+    let src = r"
+inline void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
+struct X { int v; X(int x) : v(x) {} X() : v(0) {} };
+struct Agg { int a, b; };
+template <class T> struct H2 { T v; H2(T x) : v(x) {} };
+template <class T, int N, class P> void pat(P buf, T t) {
+  auto *p_ctor = new (buf) X(4);
+  auto *p_list = new (buf) X{4};
+  auto *p_ctad = new (buf) H2(4);
+  auto *p_int = new (buf) int(4);
+  auto *p_agg = new (buf) Agg{1, 2};
+  auto *p_pagg = new (buf) Agg(1, 2);
+  auto *p_valdep = new (buf) X(N);
+  auto *p_noplace = new (H2)(N);
+  auto *p_dep_init = new (buf) X(t);
+  auto *p_dep_type = new (buf) T(4);
+}
+";
+    parse(src, |ast| {
+        let pat = ast
+            .template_info(find_decl(ast, DeclKind::FunctionTemplate, "pat"))
+            .unwrap()
+            .pattern
+            .unwrap();
+        let new_init_of = |name: &str| {
+            let v = find_var_in_fn(ast, pat, name);
+            let new_e = ast.decls.var(v).unwrap().init.expect("new expr");
+            assert_eq!(ast.exprs.get(new_e).kind(), ExprKind::CXXNewExpr, "`{name}`");
+            let x = ast.exprs.new_extra(new_e);
+            (x.operator_new, x.init.map(|i| ast.exprs.get(i).kind()))
+        };
+        for name in ["p_ctor", "p_list", "p_ctad", "p_valdep"] {
+            let (op, init) = new_init_of(name);
+            assert!(op.is_none(), "`{name}` has dependent placement so operator new is deferred");
+            assert_eq!(init, Some(ExprKind::CXXConstructExpr), "`{name}` builds CXXConstructExpr");
+        }
+        assert_eq!(new_init_of("p_int"), (None, Some(ExprKind::IntegerLiteral)));
+        assert_eq!(new_init_of("p_agg"), (None, Some(ExprKind::InitListExpr)));
+        assert_eq!(new_init_of("p_pagg"), (None, Some(ExprKind::CXXParenListInitExpr)));
+        let (op, init) = new_init_of("p_noplace");
+        assert!(op.is_some(), "`p_noplace` has non-dependent placement so operator new resolves");
+        assert_eq!(init, Some(ExprKind::CXXConstructExpr));
+        for name in ["p_dep_init", "p_dep_type"] {
+            let (op, init) = new_init_of(name);
+            assert!(op.is_none(), "`{name}` defers operator new");
+            assert_eq!(init, Some(ExprKind::ParenListExpr), "`{name}` keeps ParenListExpr");
+        }
+    });
+}

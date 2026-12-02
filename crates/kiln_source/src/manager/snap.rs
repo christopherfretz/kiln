@@ -23,7 +23,7 @@
 //! | `guarded` | state | as data |
 //! | `macro_prefix_map` | configuration | not stored: the consumer sets it from its own command line (validated by the snapshot's configuration fingerprint) |
 //! | `source_path_style` | configuration | not stored, as `macro_prefix_map` |
-//! | `work_dir` | configuration | not stored, as `macro_prefix_map` (a lazy buffer's path is stored joined) |
+//! | `work_dir` | configuration | not stored, as `macro_prefix_map` (relative lazy buffer paths resolve against `work_dir` on demand) |
 //! | `overlay` | configuration | not stored: a restored manager has none (spec/source.md "Overlay") |
 //! | `overlay_dirs` | rebuilt (lost) | the overlay's per-run directory cache, empty in a restored manager |
 //! | `overlay_failures` | rebuilt (lost) | the run's failed overlay loads, empty in a restored manager |
@@ -461,29 +461,30 @@ impl SourceManager {
         Ok(())
     }
 
-    /// Re-identifies every on-disk and identify-only buffer by its path, in id
-    /// order (a later buffer of the same file wins, as when it was loaded). A
-    /// file that is gone is left out: loading it again fails as it would.
-    fn rebuild_by_path(&self) {
+    /// Re-identifies every on-disk and identify-only buffer by its path
+    /// (joined to [`Self::work_dir`]), in id order (a later buffer of the same
+    /// file wins, as when it was loaded). A file that is gone is left out:
+    /// loading it again fails as it would.
+    pub(super) fn rebuild_by_path(&self) {
         let mut by_path = lock(&self.by_path);
+        by_path.clear();
+        let wd = self.work_dir();
         for i in 0..self.files.len() {
             let Some(f) = self.files.get(i) else { continue };
             let path = match f.origin() {
-                Some(Origin::Lazy { path, .. }) => path.as_path(),
+                Some(Origin::Lazy { path, .. } | Origin::ExpectedDisk { path, .. }) => {
+                    path.as_path()
+                }
+                Some(Origin::Disk) => std::path::Path::new(f.name()),
                 None => match f.identified_path.as_deref() {
                     Some(p) => p,
                     None => continue,
                 },
-                Some(
-                    Origin::Disk
-                    | Origin::ExpectedDisk { .. }
-                    | Origin::Virtual
-                    | Origin::RecordedCopy
-                    | Origin::Overlay,
-                ) => continue,
+                Some(Origin::Virtual | Origin::RecordedCopy | Origin::Overlay) => continue,
             };
-            let Ok(meta) = fs::metadata(path) else { continue };
-            if let Ok(key) = file_key(path, &meta) {
+            let disk = wd.join(path);
+            let Ok(meta) = fs::metadata(&disk) else { continue };
+            if let Ok(key) = file_key(&disk, &meta) {
                 by_path.insert(key, FileId(i));
             }
         }

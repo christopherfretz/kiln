@@ -8,6 +8,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3902, WP-3941)
+
+- **WP-3902:** In a template pattern, a `new`-expression whose allocated type
+  is non-dependent now analyzes each non-type-dependent, pack-free part in the
+  pattern instead of deferring the whole expression to `dependent_new`:
+  non-dependent and value-dependent-only initializers (`new (buf) X(4)`,
+  `new (buf) H2(4)`, `new (H2)(N)`, `new (H2){N}`, `new (buf) X{4}`,
+  `new (buf) int(4)`, `new (buf) auto(4)`, `new (buf) X[2]{...}`,
+  `new (buf) X[]{...}`) build their semantic initializer (`CXXConstructExpr`,
+  `InitListExpr`, `CXXParenListInitExpr`, scalar initializer) and diagnose
+  ill-formed non-dependent initializers or incomplete allocated types in the
+  pattern, matching clang; dropped the three `tests/extents/kinds.txt` quirks.
+- **WP-3941:** Hardened PCH lazy disk path resolution and BMI `disk_path`
+  validation with zero schema change:
+  - Restored PCH `Origin::Lazy` buffers with relative paths now open against
+    `SourceManager::work_dir` (matching `same_disk_file`) instead of the
+    process's current directory, and `SourceManager::set_work_dir` rebuilds
+    `by_path` against `work_dir` when applied to a restored manager.
+  - `kiln_pp::bmi::read` now rejects any non-empty relative
+    `CapsuleFile::disk_path` as `BmiError::Corrupt("relative disk path")`
+    while continuing to accept empty `disk_path` for virtual/in-memory buffers.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI
