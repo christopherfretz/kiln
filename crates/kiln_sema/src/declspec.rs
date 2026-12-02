@@ -1035,6 +1035,11 @@ pub struct Declarator {
     /// array of unspecified size, only in a prototype that is not a
     /// definition), by chunk index, with the `*`.
     pub array_stars: Vec<(usize, Loc)>,
+    /// Prototype parameters created while a qualified declarator scope
+    /// (`Sema::act_on_enter_declarator_scope`) was active on this declarator,
+    /// including nested function-type parameters; adopted by `declare_friend`
+    /// if no function declaration adopts them (WP-4018).
+    pub scope_params: Vec<DeclId>,
 }
 
 /// Where a declarator appears, refining [`DeclaratorContext`] for the
@@ -1165,6 +1170,7 @@ impl Declarator {
             array_param_quals: Quals::NONE,
             array_param_static: None,
             array_stars: Vec::new(),
+            scope_params: Vec::new(),
             global_qualifier: false,
             template_kw: false,
             virt_override: None,

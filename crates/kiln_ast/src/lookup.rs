@@ -360,6 +360,12 @@ impl LookupTables {
         self.generation
     }
 
+    /// Every `(context, name)` key, in no particular order (a scan of
+    /// every entry).
+    pub fn keys(&self) -> impl Iterator<Item = (DeclId, DeclName)> + '_ {
+        self.map.keys().copied()
+    }
+
     /// The number of `(context, name)` entries.
     pub fn len(&self) -> usize {
         self.map.len()

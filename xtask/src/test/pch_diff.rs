@@ -194,6 +194,14 @@ impl Test<'_> {
                 if !plain.compile.success() {
                     return Ok(Err("the leading #includes do not compile".to_owned()));
                 }
+                // A flag of the test's own makes kiln refuse any PCH, as
+                // the synthetic path's "does not build a PCH with the
+                // test's flags" (WP-3870).
+                if let Some(r) = pch_diff::producer_refusal(&producer.stderr_str()) {
+                    return Ok(Err(format!(
+                        "the leading #includes do not build a PCH with the test's flags ({r})"
+                    )));
+                }
                 return Err(Problem::Fail(format!(
                     "kiln compiles the test but not a PCH of its leading #includes ({})\n{}",
                     producer.describe_end(),

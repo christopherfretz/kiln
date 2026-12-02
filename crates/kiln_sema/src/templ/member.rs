@@ -151,7 +151,25 @@ impl Substituter<'_, '_, '_> {
         loc: kiln_source::Loc,
     ) -> SubstResult<Option<crate::templ::spec::SpecDeclaratorId>> {
         let Some((_, info)) = self.sema.ast.spec_info(m).map(|(i, s)| (i, *s)) else {
-            return Ok(None);
+            // A dependent class-scope specialization of a constructor
+            // or `operator=` template (`TemplState::dependent_member_specs`):
+            // matched by deduction from its type, as written in the
+            // class, by the declaration (WP-3861).
+            let Some(&pattern_tmpl) = self.sema.templ.dependent_member_specs.get(&m) else {
+                return Ok(None);
+            };
+            let Some(pattern) = self.sema.pattern_of(pattern_tmpl) else { return Ok(None) };
+            let Some(&DeclOrPack::Decl(new_pattern)) = self.locals.get(&pattern) else {
+                return Ok(None);
+            };
+            let Some(new_tmpl) = self.sema.template_of(new_pattern) else { return Ok(None) };
+            return Ok(Some(crate::templ::spec::SpecDeclaratorId {
+                template: new_tmpl,
+                args: Vec::new(),
+                arg_locs: Vec::new(),
+                loc,
+                range: kiln_source::Span::new(loc, loc),
+            }));
         };
         if info.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
             || self.sema.kind_of(info.template) != DeclKind::FunctionTemplate

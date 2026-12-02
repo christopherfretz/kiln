@@ -559,7 +559,10 @@ pays nothing for it.
     (`Sema::substituted_lambda_never_dependent`), though its body still
     names the open template parameter (a lambda in a default template
     argument checked for `p<T>` in an alias template, GCC's
-    g++.dg/cpp2a/lambda-uneval16.C). (Sema itself keeps dependent call
+    g++.dg/cpp2a/lambda-uneval16.C; a lambda in an alias template
+    substituted with dependent arguments gets a dependent closure
+    instead and never gets here, WP-3860, spec/sema-lambda.md
+    "Always-dependent closures"). (Sema itself keeps dependent call
     arguments out of an `enable_if` condition's evaluation, spec/sema.md
     §4.) The compiler checks each expression where it
     compiles it (`rv`, `rv_inner`, `init_inner`, `lv`, `effect`;
