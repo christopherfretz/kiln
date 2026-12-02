@@ -3242,6 +3242,12 @@ template <class X> using Al2 = typename Vs<X>::type;
 struct Plain { struct In {}; enum En { en }; typedef int Td; };
 struct Kid : Plain {};
 struct UD : B1 { using B1::Inner; };
+template <class D> struct Facade { int unrelated; };
+template <class D> struct FacadeTag { typedef int Inner; };
+template <class T> struct FacadeSpec { int unrelated; };
+template <> struct FacadeSpec<int> { typedef int Inner; };
+template <class T> struct OpenBase : T {};
+struct OuterB { struct InnerBase {}; };
 template <class X> struct W { W(X); };
 void f(void*); void g(void*);
 namespace D { struct S {}; void f(S*); void g(S*); }
@@ -3478,10 +3484,59 @@ impl Gen {
             }
             items.push(fa);
         }
-        if self.r.below(4) == 0 {
-            let (t, t2) = (self.tok(), self.tok());
-            let c = self.carrier(&[]);
-            items.push(format!("struct {t} Fb : B1 {{ friend {t2} void f(Fb*, {c}); }};"));
+        // Rule K′ carriers: closed/bound bases (+C:K-bases), base holding name
+        // (-C:K-base-found), open base (-C:K-base-open), typedef/class-qual
+        // base (-C:K-base-name), and in-class using-shadow (-C:K-using).
+        match self.r.below(8) {
+            0 => {
+                let (t, t2) = (self.tok(), self.tok());
+                let c = self.carrier(&[]);
+                items.push(format!("struct {t} Fb : B1 {{ friend {t2} void f(Fb*, {c}); }};"));
+            }
+            1 => {
+                let (t, t2, t3, t4, t5) =
+                    (self.tok(), self.tok(), self.tok(), self.tok(), self.tok());
+                items.push(format!(
+                    "struct {t} Fc : Facade<Fc> {{ struct {t4} M {{}}; friend {t5} void f(M*); friend {t2} bool operator==(const Fc&, const Fc&); friend {t3} void f(Fc*, S0*); }};"
+                ));
+            }
+            2 => {
+                let (t, t2) = (self.tok(), self.tok());
+                items.push(format!(
+                    "struct {t} Fbf : FacadeTag<Fbf> {{ friend {t2} void f(Fbf*, Inner); }};"
+                ));
+            }
+            3 => {
+                let (t, t2) = (self.tok(), self.tok());
+                items.push(format!(
+                    "struct {t} Fbs : FacadeSpec<int> {{ friend {t2} void f(Fbs*, Inner); }};"
+                ));
+            }
+            4 => {
+                let (t, t2) = (self.tok(), self.tok());
+                items.push(format!(
+                    "struct {t} Fbo : OpenBase<B1> {{ friend {t2} void f(Fbo*, S0*); }};"
+                ));
+            }
+            5 => {
+                let (t, t2) = (self.tok(), self.tok());
+                if self.r.below(2) == 0 {
+                    items.push(format!(
+                        "struct {t} Fbn : Base {{ friend {t2} void f(Fbn*, S0*); }};"
+                    ));
+                } else {
+                    items.push(format!(
+                        "struct {t} Fbn : OuterB::InnerBase {{ friend {t2} void f(Fbn*, S0*); }};"
+                    ));
+                }
+            }
+            6 => {
+                let (t, t2) = (self.tok(), self.tok());
+                items.push(format!(
+                    "struct {t} Fbu : B1 {{ using B1::Inner; friend {t2} void f(Fbu*, Inner); }};"
+                ));
+            }
+            _ => {}
         }
         if self.r.below(4) == 0 {
             let (t, t2, t3) = (self.tok(), self.tok(), self.tok());
@@ -3648,7 +3703,10 @@ const GATED_RULES: &[&str] = &[
     "-B:form",
     "-B:value",
     "-C:K",
-    "-C:K-bases",
+    "-C:K-base-name",
+    "-C:K-base-open",
+    "-C:K-base-found",
+    "-C:K-using",
     "-A:E2",
     "-A:delta",
     "-A:chain",
@@ -3657,6 +3715,33 @@ const GATED_RULES: &[&str] = &[
     "-A:typedef",
     "-C:T",
 ];
+
+#[test]
+#[ignore = "six-seed full soak (6 x 2,500 units); run with --ignored --nocapture"]
+fn counterfactual_generated_moves_soak_six_seeds() {
+    let seeds = [0x3848u64, 0xBEEF_1020, 0x1020_3848_5EED, 0xC0FF_EE15, 0x5EED_0006, 0x7AB1_E5A3];
+    let target = 2500u32;
+    let (mut arms, mut rules) = (Tally::new(), Tally::new());
+    for seed in seeds {
+        let (a, r) = generated_moves(seed, target);
+        assert!(
+            a.get("+C:K-bases").copied().unwrap_or(0) >= 50,
+            "seed {seed:#x}: +C:K-bases under-covered: {:?}",
+            a.get("+C:K-bases")
+        );
+        merge_tally(&mut arms, &a);
+        merge_tally(&mut rules, &r);
+    }
+    println!("six-seed soak accept arms (matched answers): {}", show_tally(&arms));
+    println!("six-seed soak refusal rules: {}", show_tally(&rules));
+    for &arm in kiln_ast::ns_lookup::STABLE_ARMS {
+        let hits = arms.get(arm).copied().unwrap_or(0);
+        assert!(hits >= 50, "accept arm {arm} hit {hits} times with a match (need 50)");
+    }
+    for &rule in GATED_RULES {
+        assert!(rules.contains_key(rule), "refusal rule {rule} never hit");
+    }
+}
 
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
 /// seed: the accept arms of matched answers and the refusal rules.
@@ -4324,11 +4409,117 @@ fn counterfactual_negative_twins() {
             from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-not-signature", live: true,
         },
         Twin {
-            tag: "K-bases",
+            tag: "K-base-found-member",
             src: "struct B1 { typedef int Inner; };
                   namespace A { struct C : B1 { friend void f(C*, Inner); }; }
                   namespace B { void f(int); void f(char); }",
-            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K-bases", live: false,
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K-base-found", live: false,
+        },
+        Twin {
+            tag: "K-base-found-partial-spec",
+            src: "typedef char Tag;
+                  typedef double Arg;
+                  template<class T> struct Facade { int unrelated; };
+                  template<class T> struct Facade<T*> { typedef int Tag; };
+                  namespace A { struct It : Facade<Arg> { friend void f(Tag); }; }
+                  namespace B { typedef int* Arg; void f(char); void f(int); }",
+            from: "A", to: "B", moved: &["It"], at: "B", q: "f", rule: "-C:K-base-found", live: false,
+        },
+        Twin {
+            tag: "K-base-found-explicit-spec",
+            src: "typedef char Tag;
+                  typedef double Arg;
+                  template<class T> struct Facade { int unrelated; };
+                  template<> struct Facade<int> { typedef int Tag; };
+                  namespace A { struct It : Facade<Arg> { friend void f(Tag); }; }
+                  namespace B { typedef int Arg; void f(char); void f(int); }",
+            from: "A", to: "B", moved: &["It"], at: "B", q: "f", rule: "-C:K-base-found", live: false,
+        },
+        Twin {
+            tag: "K-base-found-injected",
+            src: "struct Base {};
+                  namespace A { struct D : Base { friend void f(Base); }; }
+                  namespace B { void f(int); void f(char); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-found", live: false,
+        },
+        Twin {
+            tag: "K-base-open-tparam",
+            src: "struct PlainBase {};
+                  template<class T> struct OpenBase : T {};
+                  namespace A { struct D : OpenBase<PlainBase> { friend void f(D*); }; }
+                  namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-open", live: false,
+        },
+        Twin {
+            tag: "K-base-open-dep-member",
+            src: "struct OptBase { using node_base_type = struct NodeBase {}; };
+                  template<class Opt> struct NodeImpl : Opt::node_base_type {};
+                  namespace A { struct D : NodeImpl<OptBase> { friend void f(D*); }; }
+                  namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-open", live: false,
+        },
+        Twin {
+            tag: "K-base-open-dep-using",
+            src: "template<class T> struct Holder { int x; };
+                  template<class T> struct DepUsing : Holder<T> { using Holder<T>::x; };
+                  namespace A { struct D : DepUsing<int> { friend void f(D*); }; }
+                  namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-open", live: false,
+        },
+        Twin {
+            tag: "K-base-name-rebind",
+            src: "typedef char Tag;
+                  struct Base { int x; };
+                  namespace A { struct D : Base { friend void f(Tag); }; }
+                  namespace B { struct Base { typedef int Tag; }; void f(char); void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-name", live: false,
+        },
+        Twin {
+            tag: "K-base-name-typedef",
+            src: "typedef char Tag;
+                  struct B1 { int x; };
+                  struct B2 { typedef int Tag; };
+                  typedef B1 AliasB;
+                  namespace A { struct D : AliasB { friend void f(Tag); }; }
+                  namespace B { typedef B2 AliasB; void f(char); void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-name", live: false,
+        },
+        Twin {
+            tag: "K-base-name-alias-tmpl",
+            src: "template<class T> struct Facade { int x; };
+                  template<class T> using AliasF = Facade<T>;
+                  namespace A { struct D : AliasF<D> { friend void f(D*); }; }
+                  namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-name", live: false,
+        },
+        Twin {
+            tag: "K-base-name-class-qual",
+            src: "struct Outer { struct InnerBase {}; };
+                  namespace A { struct D : Outer::InnerBase { friend void f(D*); }; }
+                  namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["D"], at: "B", q: "f", rule: "-C:K-base-name", live: false,
+        },
+        Twin {
+            tag: "K-base-name-ancestor-rebind",
+            src: "typedef char Tag;
+                  struct GrandBase { int x; };
+                  namespace A {
+                      struct Mid : GrandBase {};
+                      struct D : Mid { friend void f(Tag); };
+                  }
+                  namespace B {
+                      struct GrandBase { typedef int Tag; };
+                      void f(char);
+                      void f(int);
+                  }",
+            from: "A", to: "B", moved: &["Mid", "D"], at: "B", q: "f", rule: "-C:K-base-name", live: false,
+        },
+        Twin {
+            tag: "K-using",
+            src: "struct B1 { typedef int Inner; };
+                  namespace A { struct C : B1 { using B1::Inner; friend void f(C*, Inner); }; }
+                  namespace B { void f(int); void f(char); }",
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K-using", live: false,
         },
         Twin {
             tag: "K",
@@ -4344,6 +4535,79 @@ fn counterfactual_negative_twins() {
     ];
     for t in &twins {
         check_twin(t);
+    }
+}
+
+/// Rule K′ positive twins (`+C:K-bases`): CRTP facade, `injected-own`, and
+/// two-level closed base hierarchies answer via `+C:K-bases` and match the
+/// moved program at both paste placements.
+#[test]
+fn counterfactual_rule_k_prime_positive_twins() {
+    // 1. CRTP facade positive twin.
+    {
+        let u = parse(
+            "struct Other {};
+             template<class D> struct Facade { int unrelated; };
+             namespace A {
+                 struct It : Facade<It> {
+                     friend bool operator==(const It&, const It&);
+                 };
+             }
+             namespace B { bool operator==(Other, Other); }",
+        );
+        let (add, remove) = move_view(&u, "A", "B", &["It"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        let eq = DeclName::operator(OverloadedOperator::EqualEqual);
+        kiln_ast::ns_lookup::view_tally();
+        let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("B")), eq, &cf)
+            .expect("answers via +C:K-bases");
+        let used = kiln_ast::ns_lookup::view_tally();
+        assert_eq!(r.found.len(), 1);
+        assert!(used.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {used:?}");
+        let _ = u.view(NsRef::Real(u.ns("B")), eq, &cf).expect("differential match");
+    }
+
+    // 2. `injected-own` preserved on a class with a closed, bound base.
+    {
+        let u = parse(
+            "struct Base { int unrelated; };
+             namespace A {
+                 struct D : Base { friend void f(D); };
+             }
+             namespace B { void f(int); }",
+        );
+        let (add, remove) = move_view(&u, "A", "B", &["D"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        kiln_ast::ns_lookup::view_tally();
+        let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("B")), u.id("f"), &cf)
+            .expect("answers via +C:K-bases");
+        let used = kiln_ast::ns_lookup::view_tally();
+        assert_eq!(r.found.len(), 1);
+        assert!(used.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {used:?}");
+        assert!(used.iter().any(|&(k, _)| k == "+A:injected-own"), "tally: {used:?}");
+        let _ = u.view(NsRef::Real(u.ns("B")), u.id("f"), &cf).expect("differential match");
+    }
+
+    // 3. Two-level closed base hierarchy (`GrandBase -> Mid -> D`).
+    {
+        let u = parse(
+            "struct GrandBase { int g; };
+             struct Mid : GrandBase { int m; };
+             struct S0 {};
+             namespace A {
+                 struct D : Mid { friend void f(S0); };
+             }
+             namespace B { void f(int); }",
+        );
+        let (add, remove) = move_view(&u, "A", "B", &["D"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        kiln_ast::ns_lookup::view_tally();
+        let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("B")), u.id("f"), &cf)
+            .expect("answers via +C:K-bases");
+        let used = kiln_ast::ns_lookup::view_tally();
+        assert_eq!(r.found.len(), 1);
+        assert!(used.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {used:?}");
+        let _ = u.view(NsRef::Real(u.ns("B")), u.id("f"), &cf).expect("differential match");
     }
 }
 

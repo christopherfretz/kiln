@@ -57,6 +57,14 @@ enum Carry {
 /// before it answers "not stable".
 const STABLE_DEPTH: u32 = 64;
 
+/// Maximum inheritance depth walked by rule K′ (`+C:K-bases`) before
+/// marking the hierarchy open (`-C:K-base-open`).
+const BASE_HIERARCHY_DEPTH: usize = 64;
+
+/// Maximum number of class/pattern nodes in a rule K′ base hierarchy before
+/// marking it open (`-C:K-base-open`).
+const BASE_HIERARCHY_NODES: usize = 256;
+
 thread_local! {
     /// The work units ([`view_steps`]) counted on this thread.
     static STEPS: Cell<u64> = const { Cell::new(0) };
@@ -127,6 +135,9 @@ mod arm {
     pub const C2: &str = "+A:C2";
     /// Rule K: a direct member of a class around the name.
     pub const K_MEMBER: &str = "+C:K-member";
+    /// Rule K′: a class around the declaration has base-specifiers whose closed
+    /// hierarchy holds none of the checked names (WP-4001 stage 1b).
+    pub const K_BASES: &str = "+C:K-bases";
     /// The injected-class-name of a class around the name, under rule K.
     pub const INJECTED_OWN: &str = "+A:injected-own";
     /// A parameter or template parameter of the declaration itself.
@@ -151,8 +162,18 @@ pub(crate) mod rule {
     pub const VALUE: &str = "-B:value";
     /// Rule K: a templated class, specialization, or non-class context around it.
     pub const K: &str = "-C:K";
-    /// Rule K: a base-specifier on a class around it (split from `-C:K` for WP-4001).
-    pub const K_BASES: &str = "-C:K-bases";
+    /// Rule K′: a base-specifier is not a plain class or class-template-id with
+    /// namespace qualifiers only, or its `RefRole::Base` / qualifier row fails Bind.
+    pub const K_BASE_NAME: &str = "-C:K-base-name";
+    /// Rule K′: the base hierarchy is open (dependent/incomplete/pack/decltype
+    /// base, dependent `using`/`using enum`, or past 64 levels / 256 nodes).
+    pub const K_BASE_OPEN: &str = "-C:K-base-open";
+    /// Rule K′: a node in the closed base hierarchy holds a checked name
+    /// (member table entry or injected-class-name).
+    pub const K_BASE_FOUND: &str = "-C:K-base-found";
+    /// Rule K′: a checked name binds to a using-declaration or using-shadow
+    /// member of a class around the declaration.
+    pub const K_USING: &str = "-C:K-using";
     /// E2: an elaborated-type-specifier that declares.
     pub const E2: &str = "-A:E2";
     /// E1: an elaborated-type-specifier that may declare at some paste
@@ -195,6 +216,7 @@ pub const STABLE_ARMS: &[&str] = &[
     arm::C1,
     arm::C2,
     arm::K_MEMBER,
+    arm::K_BASES,
     arm::INJECTED_OWN,
 ];
 
@@ -207,7 +229,10 @@ pub const STABLE_RULES: &[&str] = &[
     rule::FORM,
     rule::VALUE,
     rule::K,
-    rule::K_BASES,
+    rule::K_BASE_NAME,
+    rule::K_BASE_OPEN,
+    rule::K_BASE_FOUND,
+    rule::K_USING,
     rule::E2,
     rule::E1,
     rule::NO_ENTITY,
@@ -1013,6 +1038,19 @@ pub(crate) struct View<'a, 'c> {
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
+    /// Closed base hierarchies built under rule K′, by `(class_def, friends)`
+    /// (WP-4001 stage 1b).
+    base_hierarchies: BaseHierarchyMemo,
+    /// Whether checked name `name` appears in `class_def`'s closed base
+    /// hierarchy (member or injected-class-name), by `(class_def, name, friends)`.
+    base_name_found: RefCell<HashMap<(DeclId, DeclName, Friends), bool>>,
+    /// Explicit specializations (`SpecKind::ExplicitSpecialization`) of a
+    /// class template (first decl), filtered once from `templates.specs_of`.
+    explicit_specs: RefCell<HashMap<DeclId, std::rc::Rc<Vec<DeclId>>>>,
+    /// Whether class/pattern definition `def` directly contains an open
+    /// `using`-declaration (`UnresolvedUsingValue`, `UnresolvedUsingTypename`,
+    /// or `UsingEnum`), memoized once per definition.
+    node_open_using: RefCell<HashMap<DeclId, bool>>,
 }
 
 /// A friend declaration an added class carries into its new namespace.
@@ -1225,6 +1263,30 @@ type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'stat
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
 type DirIndex = RefCell<HashMap<(NsRef, Option<DeclId>), HashMap<NsRef, Option<DeclId>>>>;
+/// [`View::base_hierarchies`]'s type.
+type BaseHierarchyMemo =
+    RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
+
+/// The closed base hierarchy `H` of a class definition under rule K′
+/// (spec/ast.md §4.3.1, WP-4001 stage 1b): every base class, class template
+/// primary pattern, partial specialization, and explicit specialization
+/// reachable from the class's base-specifiers, together with all of their
+/// injected-class-names.
+struct BaseHierarchy {
+    /// Complete definitions of every node in `H` (not including the root class).
+    nodes: Vec<DeclId>,
+    /// Injected-class-names of every node (and owning class template) in `H`.
+    injected_names: HashSet<DeclName>,
+}
+
+/// The resolved syntactic target of one base-specifier under rule K′.
+#[derive(Clone, Copy)]
+enum BaseTarget {
+    /// A plain non-templated, non-specialization `CXXRecord` (first decl).
+    Record(DeclId),
+    /// A `ClassTemplate` (first decl) named by a template-id.
+    ClassTemplate(DeclId),
+}
 
 /// The members of a lexical context with a source extent, for
 /// [`View::tag_carriers`]: `(full.lo, full.hi, member)` sorted by start,
@@ -1276,6 +1338,9 @@ pub(crate) struct RefIndex {
     /// Every entry, `(range.lo, entry)`, ascending ([`View::stable`]
     /// matches each one's role and lookup kind).
     all: Vec<(u32, WrittenRefId)>,
+    /// The `RefRole::Base` entries, by their enclosing class definition
+    /// `DeclId`, in table order (rule K′).
+    bases: HashMap<DeclId, Vec<WrittenRefId>>,
 }
 
 impl RefIndex {
@@ -1328,6 +1393,11 @@ impl RefIndex {
                 RefRole::NamespaceAlias => {
                     if let Some(a) = r.enclosing {
                         x.alias.entry(a).or_insert(id);
+                    }
+                }
+                RefRole::Base => {
+                    if let Some(enc) = r.enclosing {
+                        x.bases.entry(enc).or_default().push(id);
                     }
                 }
                 _ => {}
@@ -1411,6 +1481,10 @@ impl<'a, 'c> View<'a, 'c> {
             visible_busy: RefCell::default(),
             unit_tags: RefCell::default(),
             ref_index: RefCell::default(),
+            base_hierarchies: RefCell::default(),
+            base_name_found: RefCell::default(),
+            explicit_specs: RefCell::default(),
+            node_open_using: RefCell::default(),
         };
         if cf.is_empty() {
             return Ok(v);
@@ -2730,38 +2804,533 @@ impl<'a, 'c> View<'a, 'c> {
         r
     }
 
-    /// Rule K (table C): each class around `d`, out to its namespace
-    /// (through `extern` and `export` blocks only), is not templated, not
-    /// (in) a specialization, and defined with no base-specifier, so a
-    /// name its scope finds is a direct member of it, written in the same
-    /// text wherever the class goes. Base-specifiers are counted under
-    /// `-C:K-bases` apart from `-C:K` (WP-4001).
-    pub(crate) fn classes_around_k(&self, d: DeclId) -> Result<(), &'static str> {
+    /// Rule K′ (table C, WP-4001 stage 1b): each class around `d`, out to its
+    /// namespace (through `extern` and `export` blocks only), is not templated,
+    /// not (in) a specialization, and completely defined. With no
+    /// base-specifiers nothing changes. When any enclosing class has
+    /// base-specifiers, every base-specifier in its closed hierarchy `H` must
+    /// be a plain class or class-template-id with namespace qualifiers only
+    /// passing table A's *Bind* (`-C:K-base-name`), `H` must be closed within
+    /// 64 levels and 256 nodes with no open bases or dependent/enum `using`
+    /// (`-C:K-base-open`), no checked name may bind to a `using`-declaration
+    /// or `using`-shadow member of an enclosing class (`-C:K-using`), and no
+    /// node in `H` may declare or be named by any checked name
+    /// (`-C:K-base-found`). When all four hold, tallies `+C:K-bases`.
+    pub(crate) fn classes_around_k(
+        &self,
+        d: DeclId,
+        checked_names: &[DeclName],
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        let (classes, any_bases) = self.enclosing_classes_k(d)?;
+        if !any_bases {
+            return Ok(());
+        }
+        self.check_classes_k_bases(&classes, checked_names, friends)
+    }
+
+    /// Walks the lexical contexts enclosing `d` up to its namespace (through
+    /// `extern` and `export` blocks only), returning `(class_defs, any_bases)`
+    /// or `Err(rule::K)` if any enclosing context is templated, a
+    /// specialization, incomplete, or not a class/namespace.
+    fn enclosing_classes_k(&self, d: DeclId) -> Result<(Vec<DeclId>, bool), &'static str> {
         let ast = self.ast;
+        let mut classes = Vec::new();
+        let mut any_bases = false;
         let mut cur = ast.decls.lexical_ctx(d);
         for _ in 0..CHAIN_BOUND {
             step(1);
-            let Some(ctx) = cur else { return Ok(()) };
+            let Some(ctx) = cur else { return Ok((classes, any_bases)) };
             match ast.decls.get(ctx).kind() {
-                DeclKind::Namespace | DeclKind::TranslationUnit => return Ok(()),
+                DeclKind::Namespace | DeclKind::TranslationUnit => {
+                    return Ok((classes, any_bases));
+                }
                 DeclKind::LinkageSpec | DeclKind::Export => {}
                 DeclKind::CXXRecord => {
                     if self.in_specialization(ctx) {
                         return Err(rule::K);
                     }
-                    match ast.definition(ctx) {
-                        None => return Err(rule::K),
-                        Some(def) if ast.decls.bases(def, &ast.lists).next().is_some() => {
-                            return Err(rule::K_BASES);
-                        }
-                        Some(_) => {}
+                    let Some(def) = self.complete_record_def(ctx) else {
+                        return Err(rule::K);
+                    };
+                    if ast.decls.bases(def, &ast.lists).next().is_some() {
+                        any_bases = true;
                     }
+                    classes.push(def);
                 }
                 _ => return Err(rule::K),
             }
             cur = ast.decls.lexical_ctx(ctx);
         }
         Err(rule::K)
+    }
+
+    /// Checks rule K′'s four base-hierarchy conditions on `classes` (at least
+    /// one of which has base-specifiers) for every name in `checked_names`.
+    fn check_classes_k_bases(
+        &self,
+        classes: &[DeclId],
+        checked_names: &[DeclName],
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let mut hierarchies: Vec<(DeclId, std::rc::Rc<BaseHierarchy>)> = Vec::new();
+        for &def in classes {
+            if ast.decls.bases(def, &ast.lists).next().is_some() {
+                let h = self.base_hierarchy(def, friends)?;
+                hierarchies.push((def, h));
+            }
+        }
+        // Check `-C:K-using` before `-C:K-base-found`: a class-scope
+        // `using Base::x;` always names a member `x` of `Base`, so checking
+        // enclosing `using` members first reports `-C:K-using` accurately.
+        for &name in checked_names {
+            for &def in classes {
+                if self.class_has_using_for(def, name) {
+                    return Err(rule::K_USING);
+                }
+            }
+            for &(def, ref h) in &hierarchies {
+                if self.name_in_hierarchy(def, h, name, friends) {
+                    return Err(rule::K_BASE_FOUND);
+                }
+            }
+        }
+        tally(arm::K_BASES);
+        Ok(())
+    }
+
+    /// The complete `CXXRecord` definition of `cls`, or `None` if incomplete
+    /// or forward-declared only.
+    fn complete_record_def(&self, cls: DeclId) -> Option<DeclId> {
+        let def = self.ast.definition(cls)?;
+        let node = self.ast.decls.get(def);
+        if !node.misc().is_definition() {
+            return None;
+        }
+        let rec = self.ast.decls.record(def)?;
+        rec.defn.contains(crate::decl::DefinitionBits::COMPLETE).then_some(def)
+    }
+
+    /// The complete pattern definition of `ClassTemplate` `tmpl`, or `None`
+    /// if the primary pattern has no complete definition in the unit.
+    fn class_template_pattern_def(&self, tmpl: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        for r in ast.redecls_of(tmpl) {
+            step(1);
+            if let Some(pat) = ast.template_info(r).and_then(|i| i.pattern)
+                && let Some(def) = self.complete_record_def(pat)
+            {
+                return Some(def);
+            }
+        }
+        None
+    }
+
+    /// Explicit specializations (`SpecKind::ExplicitSpecialization`) of class
+    /// template `tmpl` (first decl), filtered once from `templates.specs_of`
+    /// so CRTP templates with N implicit instantiations stay O(N) total.
+    fn explicit_specs_of(&self, tmpl: DeclId) -> std::rc::Rc<Vec<DeclId>> {
+        if let Some(cached) = self.explicit_specs.borrow().get(&tmpl) {
+            return std::rc::Rc::clone(cached);
+        }
+        let mut out = Vec::new();
+        for &s in self.ast.templates.specs_of(tmpl) {
+            step(1);
+            if self
+                .ast
+                .spec_info(s)
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+            {
+                out.push(s);
+            }
+        }
+        let rc = std::rc::Rc::new(out);
+        self.explicit_specs.borrow_mut().insert(tmpl, std::rc::Rc::clone(&rc));
+        rc
+    }
+
+    /// True when class/pattern definition `def` directly contains an open
+    /// `using`-declaration (`UnresolvedUsingValue`, `UnresolvedUsingTypename`,
+    /// or `UsingEnum`) that `lookup_local` may not key. Memoized per `def`.
+    fn node_has_open_using(&self, def: DeclId) -> bool {
+        if let Some(&cached) = self.node_open_using.borrow().get(&def) {
+            return cached;
+        }
+        let open = self.ast.members(def).any(|m| {
+            step(1);
+            matches!(
+                self.ast.decls.get(m).kind(),
+                DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+                    | DeclKind::UsingEnum
+            )
+        });
+        self.node_open_using.borrow_mut().insert(def, open);
+        open
+    }
+
+    /// True when class definition `def` has a `using`-declaration or
+    /// `using`-shadow member matching `name` (or carries an open `using enum` /
+    /// unresolved `using`).
+    fn class_has_using_for(&self, def: DeclId, name: DeclName) -> bool {
+        step(1);
+        if self.ast.lookup.lookup_local(def, name).iter().any(|m| {
+            matches!(
+                self.ast.decls.get(m).kind(),
+                DeclKind::UsingShadow
+                    | DeclKind::ConstructorUsingShadow
+                    | DeclKind::Using
+                    | DeclKind::UsingEnum
+                    | DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+            )
+        }) {
+            return true;
+        }
+        self.node_has_open_using(def)
+    }
+
+    /// Classifies a written base-specifier type under rule K′ into either a
+    /// plain class (`BaseTarget::Record`) or a class-template-id
+    /// (`BaseTarget::ClassTemplate`) with namespace qualifiers only, else
+    /// refuses `-C:K-base-name` (typedef, alias template, class qualifier,
+    /// injected-class-name) or `-C:K-base-open` (dependent, pack, decltype,
+    /// splice, etc.).
+    fn classify_base_type(
+        &self,
+        ty: crate::ids::QualType,
+        depth: u32,
+    ) -> Result<BaseTarget, &'static str> {
+        use crate::types::{TemplateName, TypeView};
+        let ast = self.ast;
+        let types = &ast.types;
+        step(1);
+        if depth >= STABLE_DEPTH {
+            return Err(rule::K_BASE_OPEN);
+        }
+        match types.view(ty.ty()) {
+            TypeView::Elaborated { nns, named, .. } => {
+                if !self.namespace_nns(nns) {
+                    return Err(rule::K_BASE_NAME);
+                }
+                self.classify_base_type(named, depth + 1)
+            }
+            TypeView::Using { shadow, underlying } => {
+                if ast
+                    .decls
+                    .lexical_ctx(shadow)
+                    .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                {
+                    return Err(rule::K_BASE_NAME);
+                }
+                self.classify_base_type(underlying, depth + 1)
+            }
+            TypeView::Record(r) => {
+                if ast.decls.get(r).kind() != DeclKind::CXXRecord || self.in_specialization(r) {
+                    return Err(rule::K_BASE_NAME);
+                }
+                Ok(BaseTarget::Record(ast.first(r)))
+            }
+            TypeView::TemplateSpecialization { name, alias, .. } => {
+                if alias {
+                    return Err(rule::K_BASE_NAME);
+                }
+                let mut n = name;
+                for _ in 0..STABLE_DEPTH {
+                    step(1);
+                    match types.template_name_view(n) {
+                        TemplateName::Template(t) => {
+                            if ast.decls.get(t).kind() != DeclKind::ClassTemplate {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            return Ok(BaseTarget::ClassTemplate(ast.first(t)));
+                        }
+                        TemplateName::Qualified { nns, underlying, .. } => {
+                            if !self.namespace_nns(Some(nns)) {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            n = underlying;
+                        }
+                        TemplateName::Using { shadow, underlying } => {
+                            if ast
+                                .decls
+                                .lexical_ctx(shadow)
+                                .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                            {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            n = underlying;
+                        }
+                        TemplateName::DependentIdentifier { .. }
+                        | TemplateName::DependentOperator { .. }
+                        | TemplateName::TemplateTemplateParm { .. }
+                        | TemplateName::CanonTemplateTemplateParm { .. }
+                        | TemplateName::SubstTemplateTemplateParm { .. }
+                        | TemplateName::SubstTemplateTemplateParmPack { .. }
+                        | TemplateName::Splice { .. }
+                        | TemplateName::SpliceProfile(_) => return Err(rule::K_BASE_OPEN),
+                        TemplateName::Overloaded(_) => return Err(rule::K_BASE_NAME),
+                    }
+                }
+                Err(rule::K_BASE_OPEN)
+            }
+            TypeView::Typedef { .. } | TypeView::InjectedClassName { .. } => Err(rule::K_BASE_NAME),
+            _ => Err(rule::K_BASE_OPEN),
+        }
+    }
+
+    /// Checks table A's *Bind* on `RefRole::Base` row `row_id` and its
+    /// namespace qualifier chain (`RefRole::Nns` rows) for a class at `place`.
+    fn check_base_ref_bind(
+        &self,
+        row_id: WrittenRefId,
+        moved: bool,
+        place: NsRef,
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        use crate::written_refs::{REF_MEMBER, RefLookup as L};
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let delta = self.delta_names();
+        let mut cur_id = row_id;
+        let mut is_base = true;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            if cur_id.index() >= refs.len() {
+                return Err(rule::K_BASE_NAME);
+            }
+            let wref = refs.get(cur_id);
+            if wref.flags & REF_MEMBER != 0 {
+                return Err(rule::K_BASE_NAME);
+            }
+            let Some(entity) = wref.entity else {
+                return Err(rule::K_BASE_NAME);
+            };
+            if !matches!(wref.how, L::Unqualified | L::Qualified) {
+                return Err(rule::K_BASE_NAME);
+            }
+            let target = ast.strip_shadow(entity);
+            if is_base {
+                if wref.role != RefRole::Base
+                    || !matches!(
+                        ast.decls.get(target).kind(),
+                        DeclKind::CXXRecord | DeclKind::ClassTemplate
+                    )
+                {
+                    return Err(rule::K_BASE_NAME);
+                }
+            } else {
+                if wref.role != RefRole::Nns {
+                    return Err(rule::K_BASE_NAME);
+                }
+                match ast.decls.get(target).kind() {
+                    DeclKind::Namespace => {}
+                    DeclKind::NamespaceAlias => {
+                        if self.is_moved(target)
+                            || !self.add_namespaces_of(target).is_empty()
+                            || self.alias_unsafe(target)
+                        {
+                            return Err(rule::K_BASE_NAME);
+                        }
+                    }
+                    _ => return Err(rule::K_BASE_NAME),
+                }
+            }
+            let (qualified, next_id) = match wref.qualifier.link() {
+                QualLink::None => (false, None),
+                QualLink::Global => (true, None),
+                QualLink::Entry(q) => (true, Some(q)),
+                QualLink::Specifier => return Err(rule::K_BASE_NAME),
+            };
+            let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+            if !moved || qualified {
+                if delta.is_none_or(|d| d.contains(&name)) {
+                    return Err(rule::K_BASE_NAME);
+                }
+            } else {
+                let Some(parent) = ast.semantic_parent(entity) else {
+                    return Err(rule::K_BASE_NAME);
+                };
+                let pk = ast.decls.get(parent).kind();
+                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    && !ast.is_transparent(parent)
+                {
+                    if wref.found.is_some()
+                        || !wref
+                            .enclosing
+                            .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+                    {
+                        return Err(rule::K_BASE_NAME);
+                    }
+                } else if !self.sole_on_chain_with(entity, place, true, friends) {
+                    return Err(rule::K_BASE_NAME);
+                }
+            }
+            match next_id {
+                Some(q) => {
+                    cur_id = q;
+                    is_base = false;
+                }
+                None => return Ok(()),
+            }
+        }
+        Err(rule::K_BASE_NAME)
+    }
+
+    /// Memoized closed base hierarchy `H` for class definition `root_def`.
+    fn base_hierarchy(
+        &self,
+        root_def: DeclId,
+        friends: Friends,
+    ) -> Result<std::rc::Rc<BaseHierarchy>, &'static str> {
+        let key = (root_def, friends);
+        if let Some(cached) = self.base_hierarchies.borrow().get(&key) {
+            return cached.clone();
+        }
+        let res = self.build_base_hierarchy(root_def, friends).map(std::rc::Rc::new);
+        self.base_hierarchies.borrow_mut().insert(key, res.clone());
+        res
+    }
+
+    /// Builds the closed base hierarchy `H` for `root_def`, verifying
+    /// `-C:K-base-name` (syntactic form and *Bind* for every base-specifier
+    /// of `root_def` and every node in `H`) and `-C:K-base-open` (complete
+    /// definitions, primary + all partial + all explicit specializations for
+    /// class-template bases, no open bases or dependent/enum `using`, within
+    /// `BASE_HIERARCHY_DEPTH` levels and `BASE_HIERARCHY_NODES` nodes).
+    fn build_base_hierarchy(
+        &self,
+        root_def: DeclId,
+        friends: Friends,
+    ) -> Result<BaseHierarchy, &'static str> {
+        let ast = self.ast;
+        let front = self.edit_front();
+        let mut nodes: Vec<DeclId> = Vec::new();
+        let mut injected_names: HashSet<DeclName> = HashSet::new();
+        let mut visited: HashSet<DeclId> = HashSet::from([root_def]);
+        let mut queue: VecDeque<(DeclId, usize)> = VecDeque::from([(root_def, 0)]);
+
+        while let Some((cls_def, depth)) = queue.pop_front() {
+            step(1);
+            let bases: Vec<crate::decl::BaseSpec> =
+                ast.decls.bases(cls_def, &ast.lists).copied().collect();
+            if bases.is_empty() {
+                continue;
+            }
+            // Classify syntactic base forms first so open forms (`decltype`,
+            // packs, template params) report `-C:K-base-open` cleanly.
+            let mut targets = Vec::with_capacity(bases.len());
+            for base in &bases {
+                if base.pack_expansion {
+                    return Err(rule::K_BASE_OPEN);
+                }
+                targets.push(self.classify_base_type(base.ty, 0)?);
+            }
+            // Verify *Bind* on every `RefRole::Base` row (and qualifier chain)
+            // for classes not frozen strictly before `edit_front`.
+            let owner = ast.described_template(cls_def).unwrap_or(cls_def);
+            let moved = self.is_moved(owner);
+            let Some(place) = self.place_of(owner) else {
+                return Err(rule::K_BASE_NAME);
+            };
+            let frozen = !moved && owner.index() < front && cls_def.index() < front;
+            if !frozen {
+                if !ast.written_refs.is_on() {
+                    return Err(rule::K_BASE_NAME);
+                }
+                let base_rows =
+                    self.with_ref_index(|idx| idx.bases.get(&cls_def).cloned().unwrap_or_default());
+                if base_rows.len() != bases.len() {
+                    return Err(rule::K_BASE_NAME);
+                }
+                for row_id in base_rows {
+                    self.check_base_ref_bind(row_id, moved, place, friends)?;
+                }
+            }
+            let next_depth = depth + 1;
+            if next_depth > BASE_HIERARCHY_DEPTH {
+                return Err(rule::K_BASE_OPEN);
+            }
+            let mut push_node =
+                |node_def: DeclId, extra_name: Option<DeclName>| -> Result<(), &'static str> {
+                    if !visited.insert(node_def) {
+                        return Ok(());
+                    }
+                    if self.node_has_open_using(node_def) {
+                        return Err(rule::K_BASE_OPEN);
+                    }
+                    if nodes.len() >= BASE_HIERARCHY_NODES {
+                        return Err(rule::K_BASE_OPEN);
+                    }
+                    nodes.push(node_def);
+                    injected_names.insert(ast.decls.get(node_def).name());
+                    if let Some(en) = extra_name {
+                        injected_names.insert(en);
+                    }
+                    queue.push_back((node_def, next_depth));
+                    Ok(())
+                };
+            for target in targets {
+                match target {
+                    BaseTarget::Record(cls) => {
+                        let Some(def) = self.complete_record_def(cls) else {
+                            return Err(rule::K_BASE_OPEN);
+                        };
+                        push_node(def, None)?;
+                    }
+                    BaseTarget::ClassTemplate(tmpl) => {
+                        let tmpl_name = ast.decls.get(tmpl).name();
+                        let Some(pat_def) = self.class_template_pattern_def(tmpl) else {
+                            return Err(rule::K_BASE_OPEN);
+                        };
+                        push_node(pat_def, Some(tmpl_name))?;
+                        for &pi_idx in ast.templates.partials_of(tmpl) {
+                            step(1);
+                            let Some(pi) = ast.templates.partial(pi_idx) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            let Some(pdef) = self.complete_record_def(pi.partial) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            push_node(pdef, Some(tmpl_name))?;
+                        }
+                        for &s in self.explicit_specs_of(tmpl).iter() {
+                            step(1);
+                            let Some(sdef) = self.complete_record_def(s) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            push_node(sdef, Some(tmpl_name))?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(BaseHierarchy { nodes, injected_names })
+    }
+
+    /// True when checked name `name` appears in `root_def`'s closed base
+    /// hierarchy `h` (as a member table entry or injected-class-name).
+    /// Memoized per `(root_def, name, friends)`.
+    fn name_in_hierarchy(
+        &self,
+        root_def: DeclId,
+        h: &BaseHierarchy,
+        name: DeclName,
+        friends: Friends,
+    ) -> bool {
+        let key = (root_def, name, friends);
+        if let Some(&cached) = self.base_name_found.borrow().get(&key) {
+            return cached;
+        }
+        step(1);
+        let found = h.injected_names.contains(&name)
+            || h.nodes.iter().any(|&node| {
+                step(1);
+                !self.ast.lookup.lookup_local(node, name).is_empty()
+            });
+        self.base_name_found.borrow_mut().insert(key, found);
+        found
     }
 
     /// The types `d`'s signature writes, as written (sugared): a
@@ -2858,7 +3427,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ => return Err(rule::FORM),
             }
         }
-        self.classes_around_k(d)?;
+        let (classes, any_bases) = self.enclosing_classes_k(d)?;
         let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
         self.declares_no_tag(d, lo, hi)?;
         let refs = &ast.written_refs;
@@ -2866,8 +3435,12 @@ impl<'a, 'c> View<'a, 'c> {
             let first = index.all.partition_point(|&(at, _)| at < lo);
             index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
         });
-        let delta = self.delta_names();
         let me = ast.first(d);
+        if any_bases {
+            let checked_names = self.collect_checked_names(d, me, &rows, opts.skip_span)?;
+            self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
+        }
+        let delta = self.delta_names();
         for (pos, id) in rows {
             step(1);
             if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
@@ -2914,6 +3487,49 @@ impl<'a, 'c> View<'a, 'c> {
             )?;
         }
         Ok(())
+    }
+
+    /// Collects the unqualified written names in `rows` (outside bodies,
+    /// default arguments, `skip_span`, the declarator-id `me`, and parameters
+    /// local to `d`) that rule K′ must check against enclosing classes' bases.
+    fn collect_checked_names(
+        &self,
+        d: DeclId,
+        me: DeclId,
+        rows: &[(u32, WrittenRefId)],
+        skip_span: Option<(u32, u32)>,
+    ) -> Result<Vec<DeclName>, &'static str> {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let mut checked_names = Vec::new();
+        for &(pos, id) in rows {
+            if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+                continue;
+            }
+            if id.index() >= refs.len() {
+                return Err(rule::NO_TABLE);
+            }
+            let wref = refs.get(id);
+            if wref
+                .enclosing
+                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
+            {
+                continue;
+            }
+            let Some(entity) = wref.entity else { continue };
+            if ast.first(entity) == me || self.local_to(entity, d) {
+                continue;
+            }
+            if wref.qualifier.link() == QualLink::None
+                && wref.flags & crate::written_refs::REF_MEMBER == 0
+            {
+                let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+                if !checked_names.contains(&name) {
+                    checked_names.push(name);
+                }
+            }
+        }
+        Ok(checked_names)
     }
 
     /// E2 (table A, `Elaborated`): an elaborated-type-specifier that

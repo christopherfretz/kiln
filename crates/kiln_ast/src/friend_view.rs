@@ -6,8 +6,9 @@
 //! binds in every program the view stands for (each added declaration pasted
 //! anywhere in an opening of its destination, each removed one deleted).
 //!
-//! Stage 1a covers four accept arms for non-template classes without base
-//! specifiers:
+//! Stage 1 (1a + 1b) covers four accept arms for non-template classes
+//! (including classes with closed, bound base hierarchies via rule K′,
+//! `+C:K-bases`):
 //! - **F0** (`+F:F0`): frozen prefix before the edit front (any non-dependent
 //!   non-introducing friend row with a bound entity);
 //! - **U** (`+F:U-bound`, `+F:U-introduces`): unqualified non-template
@@ -18,8 +19,9 @@
 //!   non-template function friend, both as written and under `as_if`.
 //!
 //! Every other form or uncertain case is refused with [`FriendRefusal`],
-//! carrying the exact tally rule name (including `-C:K-bases` counted apart
-//! from `-C:K`) for retry on the exact path.
+//! carrying the exact tally rule name (including rule K′'s `-C:K-base-name`,
+//! `-C:K-base-open`, `-C:K-base-found`, and `-C:K-using` apart from `-C:K`)
+//! for retry on the exact path.
 #![warn(missing_docs)]
 
 use std::collections::HashSet;
@@ -178,7 +180,8 @@ pub enum FriendAnswer {
 /// Refusal from [`FriendView::binding`]: retry on the exact path.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FriendRefusal {
-    /// The tally rule name describing why the view refused (e.g. `-C:K-bases`,
+    /// The tally rule name describing why the view refused (e.g.
+    /// `-C:K-base-found`, `-C:K-base-open`, `-C:K-base-name`, `-C:K-using`,
     /// `-C:K`, `-F:templated`, `-F:using`, `-A:delta`).
     pub why: &'static str,
     /// A declaration responsible for the refusal.
@@ -797,11 +800,13 @@ impl<'a, 'c> FriendView<'a, 'c> {
             let Some((&first, rest)) = spec.path.split_first() else {
                 return Err(refuse(why::QUALIFIER, friend));
             };
-            // Rule K holds on the classes around `fd` (even if `fd` is before
-            // `edit_front`: the new unqualified head is looked up in class
-            // scope first).
-            self.view.classes_around_k(fd).map_err(|w| refuse(w, fd))?;
+            // Rule K′ holds on the classes around `fd` for the new unqualified
+            // head (even if `fd` is before `edit_front`: the new head is looked
+            // up in class scope and its bases first).
             let first_name = DeclName::ident(first);
+            self.view
+                .classes_around_k(fd, &[first_name], Friends::Detached)
+                .map_err(|w| refuse(w, fd))?;
             // No class around `fd` may declare a member of that name or be
             // named `first` (injected-class-name).
             let mut cur_cls = ast.decls.lexical_ctx(fd);

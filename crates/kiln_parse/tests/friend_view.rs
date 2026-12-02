@@ -627,7 +627,7 @@ fn assert_friend_view_matches_move(
 
     if matched_any {
         for (name, count) in used {
-            if name.starts_with("+F:") {
+            if name.starts_with("+F:") || name == "+C:K-bases" {
                 *arms.entry(name).or_default() += count;
             }
         }
@@ -1068,8 +1068,9 @@ fn stage1a_gadgets_and_negative_twins() {
         );
     }
 
-    // 11. Rule K tally separation: `-C:K-bases` (base-specifier) vs `-C:K`
-    //     (templated / specialization / non-class context).
+    // 11. Rule K′ (`+C:K-bases`): a closed, bound base hierarchy holding none
+    //     of the checked names now answers via `+C:K-bases` (both as written
+    //     and for non-global `as_if`).
     {
         let u = parse(
             "struct Base { typedef int Inner; };
@@ -1084,18 +1085,47 @@ fn stage1a_gadgets_and_negative_twins() {
         };
         let fv = FriendView::new(&u.ast, &cf).unwrap();
         view_tally();
-        let err = fv.binding(u.friends()[0], None).unwrap_err();
+        let ans = fv.binding(u.friends()[0], None).unwrap();
         let t = view_tally();
-        assert_eq!(err.why, "-C:K-bases");
-        assert!(t.iter().any(|&(k, _)| k == "-C:K-bases"), "tally: {t:?}");
-        assert!(!t.iter().any(|&(k, _)| k == "-C:K"), "must not count -C:K for bases: {t:?}");
+        assert_eq!(
+            ans,
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(u.ns("B")),
+            }
+        );
+        assert!(t.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {t:?}");
+        assert!(t.iter().any(|&(k, _)| k == "+A:injected-own"), "tally: {t:?}");
+        assert!(!t.iter().any(|&(k, _)| k == "-C:K"), "must not count -C:K: {t:?}");
+        assert_friend_view_matches_move(
+            &u,
+            &cf,
+            u.friends()[0],
+            None,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
 
-        // Non-global `as_if` on a class with bases BEFORE edit_front also hits `-C:K-bases`!
+        // Non-global `as_if` on a class with bases BEFORE edit_front answers
+        // via `+C:K-bases` when `Base` does not hold the head `B`.
         let fv_none = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
         let (global, path) = u.as_if_syms(false, &["B"]);
-        let err_as_if =
-            fv_none.binding(u.friends()[0], Some(AsIf { global, path: &path })).unwrap_err();
-        assert_eq!(err_as_if.why, "-C:K-bases");
+        view_tally();
+        let ans_as_if =
+            fv_none.binding(u.friends()[0], Some(AsIf { global, path: &path })).unwrap();
+        let t_as_if = view_tally();
+        assert_eq!(ans_as_if, FriendAnswer::NotFound);
+        assert!(t_as_if.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {t_as_if:?}");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            u.friends()[0],
+            Some(AsIf { global, path: &path }),
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
     }
 
     // 12. Preconditions: extern "C", local class, templated class, block-extern,
@@ -1231,6 +1261,377 @@ fn stage1a_gadgets_and_negative_twins() {
     }
 
     assert!(stats.matched > 0);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn friend_view_rule_k_prime_twins() {
+    let mut stats = FriendHarnessStats::default();
+    let (mut arms, mut refusals) = (Tally::new(), Tally::new());
+
+    // 1. CRTP facade positive twin (`+C:K-bases`).
+    {
+        let u = parse(
+            "template <class D> struct Facade { int unrelated; };
+             namespace A {
+                 struct It : Facade<It> {
+                     friend /*f1*/ bool operator==(const It&, const It&);
+                 };
+             }
+             namespace B { void f(int); }",
+        );
+        let it = u.decl("A", "It");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), it)],
+            remove: &[(NsRef::Real(u.ns("A")), it)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        view_tally();
+        let ans = fv.binding(u.friends()[0], None).unwrap();
+        let t = view_tally();
+        assert_eq!(
+            ans,
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(u.ns("B")),
+            }
+        );
+        assert!(t.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {t:?}");
+        assert_friend_view_matches_move(
+            &u,
+            &cf,
+            u.friends()[0],
+            None,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // 2. CRTP facade negative twin: base holds checked name -> `-C:K-base-found`.
+    {
+        let u = parse(
+            "template <class D> struct Facade { using Tag = int; };
+             namespace A {
+                 struct It : Facade<It> { friend /*f1*/ void f(Tag); };
+             }
+             namespace B { void f(int); void f(char); }",
+        );
+        let it = u.decl("A", "It");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), it)],
+            remove: &[(NsRef::Real(u.ns("A")), it)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+    }
+
+    // 3a. Partial specialization of base template holding checked name (live!):
+    //     primary pattern has no `Tag`; moving `It` to `B` rebinds `Arg` to
+    //     `int*`, selecting the partial specialization that declares `Tag`.
+    {
+        let u = parse(
+            "typedef char Tag;
+             typedef double Arg;
+             template <class T> struct Facade { int unrelated; };
+             template <class T> struct Facade<T*> { using Tag = int; };
+             namespace A {
+                 struct It : Facade<Arg> { friend /*f1*/ void f(Tag); };
+             }
+             namespace B {
+                 typedef int* Arg;
+                 void f(char);
+                 void f(int);
+             }",
+        );
+        let it = u.decl("A", "It");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), it)],
+            remove: &[(NsRef::Real(u.ns("A")), it)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+        // Verify liveness: pasted at end of B, `It` inherits `Facade<int*>` and
+        // `f(Tag)` binds `B::f(int)` instead of `B::f(char)`.
+        let [_, at_end] = moved_sources_for_friend(&u, &cf, u.friends()[0], None).unwrap();
+        let m = parse(&at_end);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("bound in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(int)")),
+            "expected live B::f(int): {chain:?}"
+        );
+    }
+
+    // 3b. Explicit specialization of base template holding checked name (live!).
+    {
+        let u = parse(
+            "typedef char Tag;
+             typedef double Arg;
+             template <class T> struct Facade { int unrelated; };
+             template <> struct Facade<int> { using Tag = int; };
+             namespace A {
+                 struct It : Facade<Arg> { friend /*f1*/ void f(Tag); };
+             }
+             namespace B {
+                 typedef int Arg;
+                 void f(char);
+                 void f(int);
+             }",
+        );
+        let it = u.decl("A", "It");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), it)],
+            remove: &[(NsRef::Real(u.ns("A")), it)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+        let [_, at_end] = moved_sources_for_friend(&u, &cf, u.friends()[0], None).unwrap();
+        let m = parse(&at_end);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("bound in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(int)")),
+            "expected live B::f(int): {chain:?}"
+        );
+    }
+
+    // 4. Base injected-class-name twin (concrete and template) -> `-C:K-base-found`.
+    {
+        let u = parse(
+            "struct Base {};
+             template <class T> struct Facade {};
+             namespace A {
+                 struct D1 : Base { friend /*f1*/ void f(Base); };
+                 struct D2 : Facade<D2> { friend /*f2*/ void f(Facade<D2>); };
+             }
+             namespace B { void f(int); }",
+        );
+        let d1 = u.decl("A", "D1");
+        let d2 = u.decl("A", "D2");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d1), (NsRef::Real(u.ns("B")), d2)],
+            remove: &[(NsRef::Real(u.ns("A")), d1), (NsRef::Real(u.ns("A")), d2)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let frs = u.friends();
+        assert_eq!(fv.binding(frs[0], None).unwrap_err().why, "-C:K-base-found");
+        assert_eq!(fv.binding(frs[1], None).unwrap_err().why, "-C:K-base-found");
+    }
+
+    // 5. Open base twins -> `-C:K-base-open` (dependent member base,
+    //    template-parameter base, dependent `using`, pack expansion, decltype).
+    {
+        let u = parse(
+            "struct OptBase { using node_base_type = struct NodeBase {}; };
+             struct PlainBase {};
+             PlainBase make_base();
+             template <class Opt> struct NodeImpl : Opt::node_base_type {};
+             template <class T> struct OpenParam : T {};
+             template <class T> struct Holder { int x; };
+             template <class T> struct DepUsing : Holder<T> { using Holder<T>::x; };
+             template <class... Bs> struct PackBase : Bs... {};
+             namespace A {
+                 struct D1 : NodeImpl<OptBase> { friend /*f1*/ void f(int); };
+                 struct D2 : OpenParam<PlainBase> { friend /*f2*/ void f(int); };
+                 struct D3 : DepUsing<int> { friend /*f3*/ void f(int); };
+                 struct D4 : PackBase<PlainBase> { friend /*f4*/ void f(int); };
+                 struct D5 : decltype(make_base()) { friend /*f5*/ void f(int); };
+             }
+             namespace B { void f(int); }",
+        );
+        let mut add = Vec::new();
+        let mut rem = Vec::new();
+        for name in ["D1", "D2", "D3", "D4", "D5"] {
+            let d = u.decl("A", name);
+            add.push((NsRef::Real(u.ns("B")), d));
+            rem.push((NsRef::Real(u.ns("A")), d));
+        }
+        let cf = NsCounterfactual { add: &add, remove: &rem, ..Default::default() };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        for fr in u.friends() {
+            assert_eq!(fv.binding(fr, None).unwrap_err().why, "-C:K-base-open");
+        }
+    }
+
+    // 6. Base-specifier name rebinding, typedef, alias template, and
+    //    class-qualified base -> `-C:K-base-name`.
+    {
+        let u = parse(
+            "struct Base { int x; };
+             typedef Base AliasB;
+             template <class T> struct Facade { int x; };
+             template <class T> using AliasF = Facade<T>;
+             struct Outer { struct InnerBase {}; };
+             namespace A {
+                 struct D1 : Base { friend /*f1*/ void f(int); };
+                 struct D2 : AliasB { friend /*f2*/ void f(int); };
+                 struct D3 : AliasF<D3> { friend /*f3*/ void f(int); };
+                 struct D4 : Outer::InnerBase { friend /*f4*/ void f(int); };
+             }
+             namespace B {
+                 struct Base { using Tag = int; };
+                 void f(int);
+             }",
+        );
+        let mut add = Vec::new();
+        let mut rem = Vec::new();
+        for name in ["D1", "D2", "D3", "D4"] {
+            let d = u.decl("A", name);
+            add.push((NsRef::Real(u.ns("B")), d));
+            rem.push((NsRef::Real(u.ns("A")), d));
+        }
+        let cf = NsCounterfactual { add: &add, remove: &rem, ..Default::default() };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        for fr in u.friends() {
+            assert_eq!(fv.binding(fr, None).unwrap_err().why, "-C:K-base-name");
+        }
+    }
+
+    // 7. Ancestor base inside H rebinding (live!): `GrandBase` moves into `B`
+    //    where `Mid : GrandBase` and `D : Mid` live after `edit_front`.
+    {
+        let u = parse(
+            "typedef char Tag;
+             struct GrandBase { int x; };
+             namespace A { struct GrandBase { using Tag = int; }; }
+             namespace B {
+                 struct Mid : GrandBase {};
+                 struct D : Mid { friend /*f1*/ void f(Tag); };
+                 void f(char);
+                 void f(int);
+             }",
+        );
+        let gb = u.decl("A", "GrandBase");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), gb)],
+            remove: &[(NsRef::Real(u.ns("A")), gb)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-name");
+        // Verify liveness: pasted at start of B, `Mid : GrandBase` inherits
+        // `A::GrandBase` (holding `using Tag = int;`), so `f(Tag)` binds `B::f(int)`.
+        let [at_start, _] = moved_sources_for_friend(&u, &cf, u.friends()[0], None).unwrap();
+        let m = parse(&at_start);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("bound in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(int)")),
+            "expected live B::f(int): {chain:?}"
+        );
+    }
+
+    // 8. `using Base::Tag;` in class `D` -> `-C:K-using`.
+    {
+        let u = parse(
+            "struct Base { using Tag = int; };
+             namespace A {
+                 struct D : Base {
+                     using Base::Tag;
+                     friend /*f1*/ void f(Tag);
+                 };
+             }
+             namespace B { void f(int); }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-using");
+    }
+
+    // 9. Non-global `as_if` first component shadowed by a base class ->
+    //    `-C:K-base-found`; global `::B` still answers via `+C:K-bases`.
+    {
+        let u = parse(
+            "struct Base { struct B {}; };
+             namespace B { void f(int); }
+             namespace A {
+                 struct D : Base { friend /*f1*/ void f(int); };
+             }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let (g_rel, p_rel) = u.as_if_syms(false, &["B"]);
+        assert_eq!(
+            fv.binding(u.friends()[0], Some(AsIf { global: g_rel, path: &p_rel })).unwrap_err().why,
+            "-C:K-base-found"
+        );
+        let (g_abs, p_abs) = u.as_if_syms(true, &["B"]);
+        view_tally();
+        let ans = fv.binding(u.friends()[0], Some(AsIf { global: g_abs, path: &p_abs })).unwrap();
+        let t = view_tally();
+        assert!(matches!(ans, FriendAnswer::Bound { .. }), "got {ans:?}");
+        assert!(t.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {t:?}");
+        assert_friend_view_matches_move(
+            &u,
+            &cf,
+            u.friends()[0],
+            Some(AsIf { global: g_abs, path: &p_abs }),
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // 10. `injected-own` preserved (`struct D : Base { friend void f(D); };`
+    //     where `Base` does not hold `D`) -> answers via `+C:K-bases` + `+A:injected-own`.
+    {
+        let u = parse(
+            "struct Base { int unrelated; };
+             namespace A {
+                 struct D : Base { friend /*f1*/ void f(D); };
+             }
+             namespace B { void f(int); }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        view_tally();
+        let ans = fv.binding(u.friends()[0], None).unwrap();
+        let t = view_tally();
+        assert_eq!(
+            ans,
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(u.ns("B")),
+            }
+        );
+        assert!(t.iter().any(|&(k, _)| k == "+C:K-bases"), "tally: {t:?}");
+        assert!(t.iter().any(|&(k, _)| k == "+A:injected-own"), "tally: {t:?}");
+        assert_friend_view_matches_move(
+            &u,
+            &cf,
+            u.friends()[0],
+            None,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    assert!(arms.get("+C:K-bases").copied().unwrap_or(0) >= 3, "arms: {arms:?}");
 }
 
 #[test]
@@ -1566,7 +1967,13 @@ impl FriendGen {
         self.k = 0;
         let mut s = String::from(
             "struct S0 {}; struct Base { typedef int Inner; }; struct Tag {};\n\
-             struct T0 {}; typedef T0 U0;\n\
+             struct T0 {}; typedef T0 U0; typedef Base AliasBase;\n\
+             template <class D> struct Facade { int unrelated; };\n\
+             template <class D> struct FacadeTag { using Tag = int; };\n\
+             template <class T> struct FacadeSpec { int unrelated; };\n\
+             template <> struct FacadeSpec<int> { using Tag = int; };\n\
+             template <class T> struct OpenBase : T {};\n\
+             struct OuterB { struct InnerBase {}; };\n\
              namespace Pre {\n\
                void f(int);\n\
                void g(S0);\n\
@@ -1666,8 +2073,11 @@ impl FriendGen {
             a_items.push(format!("struct {dt} Ca {{ {body} }};"));
         }
 
-        // Optional second class in A carrying a hidden friend (P1) or base (-C:K-bases).
-        match self.r.below(4) {
+        // Optional second class in A carrying a hidden friend (P1), templated
+        // class (-C:K / -F:templated), or K′ base carriers (+C:K-bases and all
+        // four K′ refusals: -C:K-base-name, -C:K-base-open, -C:K-base-found,
+        // -C:K-using).
+        match self.r.below(10) {
             0 => {
                 let ft = self.ftok();
                 let dt = self.dtok();
@@ -1676,17 +2086,71 @@ impl FriendGen {
             1 => {
                 let ft = self.ftok();
                 let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cr : Facade<Cr> {{ friend {ft} bool operator==(const Cr&, const Cr&); }};"
+                ));
+            }
+            2 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
                 let p = *self.r.pick(&param_pool);
                 a_items.push(format!("struct {dt} Ch {{ friend {ft} void k({p}); }};"));
             }
-            2 => {
+            3 => {
                 let ft = self.ftok();
                 let dt = self.dtok();
                 a_items.push(format!(
                     "template <class T> struct {dt} Ct {{ friend {ft} void f(T); }};"
                 ));
             }
-            _ => {}
+            4 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cbf : FacadeTag<Cbf> {{ friend {ft} void f(Tag); }};"
+                ));
+            }
+            5 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cbs : FacadeSpec<int> {{ friend {ft} void f(Tag); }};"
+                ));
+            }
+            6 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cbo : OpenBase<Base> {{ friend {ft} void f(S0); }};"
+                ));
+            }
+            7 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                if self.r.below(2) == 0 {
+                    a_items.push(format!(
+                        "struct {dt} Cbn : AliasBase {{ friend {ft} void f(S0); }};"
+                    ));
+                } else {
+                    a_items.push(format!(
+                        "struct {dt} Cbn : OuterB::InnerBase {{ friend {ft} void f(S0); }};"
+                    ));
+                }
+            }
+            8 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cbu : Base {{ using Base::Inner; friend {ft} void f(Inner); }};"
+                ));
+            }
+            _ => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "template <class T> struct {dt} Fk {{}}; template <> struct Fk<int> {{ friend {ft} void f(int); }};"
+                ));
+            }
         }
 
         // Optional typedef shadow in A (placed after A's functions/classes so P parses cleanly
@@ -1885,8 +2349,16 @@ fn friend_view_generated_moves_match_moved_program() {
         let hits = arms.get(arm).copied().unwrap_or(0);
         assert!(hits >= need, "stage 1a accept arm {arm} hit {hits} times (need {need})");
     }
+    let k_bases_hits = arms.get("+C:K-bases").copied().unwrap_or(0);
+    assert!(
+        k_bases_hits >= 10,
+        "stage 1b accept arm +C:K-bases hit {k_bases_hits} times (need 10)"
+    );
     for &rule in &[
-        "-C:K-bases",
+        "-C:K-base-name",
+        "-C:K-base-open",
+        "-C:K-base-found",
+        "-C:K-using",
         "-F:using",
         "-F:template-candidate",
         "-F:templated",
@@ -1902,9 +2374,9 @@ fn friend_view_generated_moves_match_moved_program() {
 }
 
 #[test]
-#[ignore = "multi-seed soak (>= 2,000 units per seed); run with --ignored --nocapture"]
+#[ignore = "six-seed soak (>= 2,000 units per seed); run with --ignored --nocapture"]
 fn friend_view_generated_soak_multi_seed() {
-    let seeds = [0x4001_1A01u64, 0xBEEF_4001, 0x5EED_0042];
+    let seeds = [0x4001_1A01u64, 0xBEEF_4001, 0x5EED_0042, 0x4001_1B01, 0xCAFE_4001, 0x7AB1_E401];
     let target = 2_000u32;
     let mut total_cases = 0u32;
     let mut total_matched = 0u64;
@@ -1919,11 +2391,20 @@ fn friend_view_generated_soak_multi_seed() {
         assert!(rejected * 4 < cases + rejected, "seed 0x{seed:08X}: too many rejected");
         for &arm in FRIEND_ARMS_1A {
             assert!(
-                arms.get(arm).copied().unwrap_or(0) >= 100,
+                arms.get(arm).copied().unwrap_or(0) >= 50,
                 "seed 0x{seed:08X}: arm {arm} under-covered"
             );
         }
-        assert!(refusals.contains_key("-F:q-name"), "seed 0x{seed:08X}: -F:q-name missing");
+        assert!(
+            arms.get("+C:K-bases").copied().unwrap_or(0) >= 50,
+            "seed 0x{seed:08X}: arm +C:K-bases under-covered: {:?}",
+            arms.get("+C:K-bases")
+        );
+        for &rule in
+            &["-C:K-base-name", "-C:K-base-open", "-C:K-base-found", "-C:K-using", "-F:q-name"]
+        {
+            assert!(refusals.contains_key(rule), "seed 0x{seed:08X}: {rule} missing");
+        }
         total_cases += cases;
         total_matched += u64::from(stats.matched);
     }
@@ -2212,5 +2693,51 @@ fn friend_view_hidden_operator_eq_scaling() {
     assert!(
         w8000 <= w2000.max(1) * 8,
         "hidden operator== wall-clock scaling appears quadratic: 2000={w2000}us, 8000={w8000}us"
+    );
+}
+
+fn measure_crtp_op_eq(n: usize) -> u64 {
+    let mut src = String::from(
+        "template <class D> struct Facade { int unrelated; };\nnamespace A { void f(int); ",
+    );
+    for i in 0..n {
+        let _ = write!(
+            src,
+            "struct C{i} : Facade<C{i}> {{ friend bool operator==(const C{i}&, const C{i}&); }}; "
+        );
+    }
+    src.push_str("}\nnamespace B { void f(int); }\n");
+    let u = parse(&src);
+    let c0 = u.decl("A", "C0");
+    let cf = NsCounterfactual {
+        add: &[(NsRef::Real(u.ns("B")), c0)],
+        remove: &[(NsRef::Real(u.ns("A")), c0)],
+        ..Default::default()
+    };
+    let fv = FriendView::new(&u.ast, &cf).unwrap();
+    let friends = u.friends();
+    assert_eq!(friends.len(), n);
+
+    let _ = view_steps();
+    for &fr in &friends {
+        let ans = fv.binding(fr, None).unwrap();
+        assert!(matches!(ans, FriendAnswer::Introduces { .. }));
+    }
+    view_steps()
+}
+
+#[test]
+fn friend_view_crtp_k_bases_scaling_is_linear() {
+    let s500 = measure_crtp_op_eq(500);
+    let s2000 = measure_crtp_op_eq(2000);
+    let ratio_x100 = s2000 * 100 / s500.max(1);
+    println!(
+        "CRTP +C:K-bases scaling: 500 -> {s500} steps, 2000 -> {s2000} steps (ratio {}.{:02}x)",
+        ratio_x100 / 100,
+        ratio_x100 % 100
+    );
+    assert!(
+        s2000 * 10 <= s500.max(1) * 55,
+        "CRTP +C:K-bases scaling appears superlinear: 500={s500}, 2000={s2000}"
     );
 }

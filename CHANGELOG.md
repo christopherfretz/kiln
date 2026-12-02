@@ -32,6 +32,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   W<int>::W(short) {}` redefines that specialization; with a single
   `template<>` the definition matches no declaration, as in clang.
 
+### Added (WP-4001, stage 1b)
+
+- Narrowed rule K (`K′`, accept arm `+C:K-bases`, spec/ast.md §4.3.1 Table C
+  row K) in `View::classes_around_k` for both `FriendView` and namespace
+  counterfactual stability (`lookup_in_namespace`): classes with closed, bound
+  base hierarchies (including CRTP class-template facades) now answer when no
+  checked unqualified declarator name or non-global `as_if` head is held by any
+  base, primary pattern, partial specialization, explicit specialization,
+  injected-class-name, or enclosing class `using`-shadow. Splits the former
+  `-C:K-bases` refusal into `-C:K-base-name`, `-C:K-base-open`,
+  `-C:K-base-found`, and `-C:K-using`.
+
 ### Added (WP-4001, stage 1a)
 
 - `kiln_ast::FriendView` (`FriendView::new`, `FriendView::binding`, `AsIf`,
