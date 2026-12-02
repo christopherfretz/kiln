@@ -1,4 +1,4 @@
-// WP-3954: a non-constexpr specialization named in a default argument is
+// [dcl.fct.default]/5, [temp.inst]/5 (WP-3954): a non-constexpr specialization named in a default argument is
 // queued when the argument is used. The member template's earlier use
 // therefore puts its closure's call operator ahead of the others.
 template<class T> int g(T t) { return t(); }

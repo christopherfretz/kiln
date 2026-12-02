@@ -17,3 +17,4 @@ template<class T> concept Nested = requires { requires Nested<T>; };
 template<class T> concept Deep = requires { requires requires { requires Deep<T>; }; };
 template<class T> concept Bad = Bad<int>;
 template<int I> concept Count = Count<0, 1>;
+// [temp.concept]: a concept definition cannot refer to itself.

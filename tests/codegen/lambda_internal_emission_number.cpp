@@ -1,4 +1,4 @@
-// WP-3954: the anonymous class's inline method claims a mangling ID
+// Itanium C++ ABI §5.1.8 (WP-3954): the anonymous class's inline method claims a mangling ID
 // before the static initializers' closures. The closure in decltype
 // gets its ID when used. Local anonymous types in hidden() use a
 // separate counter in the order their names are needed.

@@ -237,7 +237,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
 /// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
 /// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
-pub(crate) const FORMAT_VERSION: u32 = 220;
+pub(crate) const FORMAT_VERSION: u32 = 221;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
