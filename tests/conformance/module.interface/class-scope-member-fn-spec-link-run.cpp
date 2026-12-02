@@ -7,6 +7,7 @@
 //@ expect: run
 //@ std: c++20
 //@ oracle: none
+//@ skip(clang): clang 19 and 22 emit strong definitions in both importers (multiple definitions at the link)
 //@ module: csmfsl=Inputs/class-scope-member-fn-spec-link.cppm
 //@ unit: Inputs/class-scope-member-fn-spec-link-user.cpp
 //@ stdout: 29 29
