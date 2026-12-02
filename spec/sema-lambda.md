@@ -346,12 +346,16 @@ cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with
 `ManglingState.default_arg` set to the parameter (clang
 `SubstDefaultArgument`'s `ContextRAII(FD)`): a closure created there is
-numbered per parameter (`d_` in the local name) when the function's
-lexical parent is its class. Outside that case an inline function,
-including a constexpr function, uses its ordinary local numbering
-context. Its defaults and body share one counter per lambda signature
-and the default names carry no `d_` prefix (`_ZZ1hIiEiT_iENKUlvE_clEv`,
-WP-4050). The closure and its members take the function's linkage.
+numbered per parameter (`d_` in the local name) when the declaration
+used to form the function has a class as its lexical parent. This
+includes friend function templates written in the class and instantiated
+in the namespace. Outside that case an inline function, including a
+constexpr function, uses its ordinary local numbering context. Its
+defaults and body share one counter per lambda signature keyed by the
+function's first declaration, even when a later redeclaration supplies
+the body. The default names carry no `d_` prefix
+(`_ZZ1hIiEiT_iENKUlvE_clEv`, WP-4050). The closure and its members take
+the function's linkage.
 An implicit specialization also takes `inline` from the template
 redeclarations visible when it was formed. An explicit specialization
 takes its inline status from its own declaration ([temp.expl.spec]/12).

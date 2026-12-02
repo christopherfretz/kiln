@@ -443,6 +443,7 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 
 /// The producer's policy for the closure numbers already stored in the AST.
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
+const CLOSURE_NUMBERING_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -453,10 +454,10 @@ fn identity_and_list(
 ) -> (Vec<(String, String)>, kiln_pp::SearchList) {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |name: &str, text: String| out.push((name.to_owned(), text));
-    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // WP-4050 changes the stored numbers without changing the AST schema.
     // Two builds without a commit in their identity can share the same version.
-    add(CLOSURE_NUMBERING, "2".to_owned());
+    add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
+    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
@@ -954,7 +955,7 @@ fn snapshot_head(
         return Err((Refusal::configuration("written by another build (schema hash)"), false));
     }
     let id: Vec<(String, String)> = r.get().map_err(decode)?;
-    if component(&id, CLOSURE_NUMBERING).is_none() {
+    if component(&id, CLOSURE_NUMBERING) != Some(CLOSURE_NUMBERING_POLICY) {
         return Err((Refusal::configuration("Itanium closure numbering differs"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;

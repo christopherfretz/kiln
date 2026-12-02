@@ -12,7 +12,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Lambdas in instantiated default arguments of inline function templates
   use the enclosing specialization's Itanium closure numbering. The
-  numbered callbacks can be shared across translation units.
+  numbered callbacks can be shared across translation units. An explicit
+  member specialization and its inherited defaults share one numbering
+  stream. In-class friend template defaults retain per-parameter names.
 
 ### Fixed (WP-4049)
 

@@ -1029,9 +1029,11 @@ points, thunks and method indices are clang's.
   closures in default arguments (WP-3984).
   A closure created in a default argument in a class definition
   mangles in that function's local scope with `d [<number>] _` (the
-  parameter counted from the last, clang `mangleLocalName`). In other
-  instantiated defaults of inline functions, including constexpr
-  functions, closures use the function's ordinary local numbering
+  parameter counted from the last, clang `mangleLocalName`). This includes
+  a friend function template whose defining declaration is written in
+  the class. In other instantiated defaults of inline functions,
+  including constexpr functions, closures use the same numbering stream
+  as the function body, including across redeclarations, and mangle
   without `d_` (WP-4050). One created in the initializer
   of a variable or data member has `<closure-prefix> ::= [ <prefix> ]
   <unqualified-name> M` (a substitution candidate), or `<template-prefix>
