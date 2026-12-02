@@ -229,8 +229,8 @@ mod command_tests {
 
     use super::*;
 
-    fn arena_max(cmd: &Command) -> Option<Option<&OsStr>> {
-        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX").map(|(_, value)| value)
+    fn arena_max(cmd: &Command) -> Option<(&OsStr, Option<&OsStr>)> {
+        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX")
     }
 
     #[test]
@@ -239,7 +239,8 @@ mod command_tests {
         let cap = MemLimit::from_mib(1280);
         let limited = limited_test_command(&cmd, cap, true);
         let inherited = std::env::var_os("MALLOC_ARENA_MAX");
-        let default = inherited.is_none().then_some(Some(OsStr::new("1")));
+        let default =
+            inherited.is_none().then_some(("MALLOC_ARENA_MAX".as_ref(), Some("1".as_ref())));
         assert_eq!(arena_max(&limited), default);
         assert_eq!(limited.get_args().nth(3), Some(OsStr::new("1310720")));
         assert_eq!(limited.get_args().nth(4), Some(OsStr::new("kiln++")));
@@ -251,10 +252,14 @@ mod command_tests {
     fn a_capped_kiln_compiler_preserves_explicit_allocator_settings() {
         let mut cmd = Command::new("kiln++");
         let cap = MemLimit::from_mib(1280);
-        cmd.env("MALLOC_ARENA_MAX", "4");
-        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some(Some("4".as_ref())));
-        cmd.env_remove("MALLOC_ARENA_MAX");
-        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some(None));
+        let key = OsStr::new("MALLOC_ARENA_MAX");
+        cmd.env(key, "4");
+        assert_eq!(
+            arena_max(&limited_test_command(&cmd, cap, true)),
+            Some((key, Some("4".as_ref())))
+        );
+        cmd.env_remove(key);
+        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some((key, None)));
     }
 }
 
