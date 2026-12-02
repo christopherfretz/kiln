@@ -42,7 +42,7 @@ use kiln_ast::written_refs::{
     WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
@@ -1344,7 +1344,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     Ok(())
 }
 
-fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
+fn sets_and_routes_ok(t: &RefsRec, img: &Image, word_ok: &dyn Fn(u32) -> bool) -> bool {
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let nstr = t.route_strings.len() as u32;
     let ok_sets = t.sets.iter().all(|s| {
@@ -1382,7 +1382,15 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
                 _ => false,
             })
     });
-    let ok_chains = t.route_chains.iter().all(|c| c.len() >= 2 && c.iter().all(|&w| word_ok(w)));
+    let directive_ok = |w: u32| {
+        img.decls
+            .get(w as usize)
+            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. }))
+    };
+    let ok_chains = t.route_chains.iter().all(|c| {
+        let mut seen = FxHashSet::default();
+        c.len() >= 2 && c.iter().all(|&w| directive_ok(w) && seen.insert(w))
+    });
     ok_sets && ok_route_sets && ok_chains
 }
 
@@ -1401,7 +1409,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let ns = t.sets.len() as u32;
     let nrs = t.route_sets.len() as u32;
-    let ok_sets_routes = sets_and_routes_ok(t, &word_ok);
+    let ok_sets_routes = sets_and_routes_ok(t, img, &word_ok);
     let ok_entries = t.entries.iter().enumerate().all(|(i, e)| {
         let [_, _, entity, found, enclosing, qual, udir, adl, routes] = e.words;
         d_ok(entity)
@@ -2293,8 +2301,25 @@ impl Sema<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::sample;
-    use super::super::{decode, decode_with, encode};
+    use super::super::{DeclRec, Payload, decode, decode_with, encode};
     use super::*;
+
+    fn sample_with_directives() -> (Image, u32) {
+        let mut img = sample();
+        let first = img.decls.len() as u32;
+        img.decls.extend([350, 360].map(|loc| DeclRec {
+            flags: 0,
+            owner: 1,
+            access: 0,
+            name: NONE,
+            ctx: NONE,
+            lexical: NONE,
+            loc,
+            prev: NONE,
+            payload: Payload::UsingDir { ns: 0 },
+        }));
+        (img, first)
+    }
 
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a
@@ -2307,7 +2332,7 @@ mod tests {
     /// failed slot, the default-argument key's none, the partial-match
     /// key's one argument list (spec/ast.md §18.14.10).
     fn with_table() -> Image {
-        let mut img = sample();
+        let (mut img, first) = sample_with_directives();
         let int = QRef { ty: kiln_ast::types::BuiltinType::Int as u32, quals: 0 };
         let entry = |words, role: RefRole| EntryRec { words, role: role as u8, flags: 0, how: 1 };
         img.refs = Refs::Table(Box::new(RefsRec {
@@ -2319,7 +2344,7 @@ mod tests {
                 bringers: vec![1],
             }],
             route_strings: vec!["f".into()],
-            route_chains: vec![vec![1, 7]],
+            route_chains: vec![vec![first, first + 1]],
             route_sets: vec![RouteSetImgRec {
                 flags: ROUTES_COMPLETE,
                 names: vec![(0, 0), (1, u32::from(OverloadedOperator::EqualEqual as u8))],
@@ -2428,7 +2453,7 @@ mod tests {
         let img = with_table();
         let on = encode(&img);
         assert_eq!(decode(&on).as_ref(), Ok(&img));
-        let off = encode(&sample());
+        let off = encode(&Image { refs: Refs::Off, ..img });
         let head = off.len() - 4;
         assert_eq!(off[head..], [0, 0, 0, 0]);
         assert_eq!(on[..head], off[..head]);
@@ -2436,6 +2461,27 @@ mod tests {
         let skipped = decode_with(&on, false).expect("skipped");
         assert_eq!(skipped.refs, Refs::Skipped);
         assert_eq!(Image { refs: Refs::Off, ..skipped }, decode(&off).expect("off"));
+    }
+
+    #[test]
+    fn written_ref_directive_chain_corruption() {
+        let mut accepted = Vec::new();
+        for (what, bad) in [
+            ("repeated directive", None),
+            ("non-directive record", Some(0)),
+            ("translation unit", Some(LEX_TU)),
+            ("parameter", Some(PARAM)),
+        ] {
+            let mut img = with_table();
+            let chain = &mut table(&mut img).route_chains[0];
+            chain[1] = bad.unwrap_or(chain[0]);
+            let encoded = encode(&img);
+            if decode(&encoded).is_ok() {
+                accepted.push(what);
+            }
+            assert!(decode_with(&encoded, false).is_ok(), "{what}");
+        }
+        assert!(accepted.is_empty(), "accepted invalid chains: {accepted:?}");
     }
 
     #[test]

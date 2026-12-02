@@ -8035,6 +8035,11 @@ table holds `found`. The rules:
   declarations through a per-namespace index built by one scan of the
   namespace's members and extended as directives are declared
   (`note_udir_decl`): linear in the directives on the paths it reports.
+  For the same walk graph, path results are memoized by nominated
+  namespace and stop scope, including searches that fail closed
+  (WP-3983). Changes to the graph or namespace directives discard these
+  results. A new written directive can extend an existing edge's paths
+  without adding a distinct graph edge.
   `crates/kiln_parse/tests/written_refs.rs`
   (`udir_path_routes_scale_linearly`) checks a star of 1000 namespaces
   each nominating one hub (1000 two-directive routes), 1000 directives
@@ -8135,7 +8140,9 @@ function declaration).
   `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
   indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
   `route_strings` and route tag 3 for an `Ordinary` route through a
-  chain, `b` its index).
+  chain, `b` its index). Both readers reject a chain that repeats a
+  directive declaration or names a declaration other than a
+  `UsingDirective` (WP-3983).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):
@@ -8158,13 +8165,16 @@ function declaration).
     baseline on); median wall/user time `1.72 s / 1.68 s` ->
     `1.62 s / 1.57 s`.
 - **Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
-  (`adl_bringers_and_routes_round_trip_and_validate`),
+  (`adl_bringers_and_routes_round_trip_and_validate`,
+  `written_ref_directive_chain_corruption`),
   `crates/kiln_sema/src/bmi_image/refs.rs` (`written_refs_section`,
-  `written_refs_section_is_validated`),
+  `written_refs_section_is_validated`, `written_ref_directive_chain_corruption`),
   `crates/kiln_parse/tests/written_refs.rs`
   (`wp3885_lookup_routes_and_bringers_through_the_api`,
   `wp3885_subst_keys_direct_calls_and_fail_closed`,
-  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`,
+  `capped_using_directive_paths_scale_with_repeated_calls`,
+  `using_directive_route_memo_tracks_directives_and_lookup_scopes`),
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
   including `Ordinary` scopes with 0 violations across 941 TUs / 2,140

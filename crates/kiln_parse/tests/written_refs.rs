@@ -5747,6 +5747,94 @@ fn udir_path_routes_scale_linearly() {
     }
 }
 
+/// WP-3983: reuses the capped search for repeated references reached by the
+/// same dense graph. The ratio allows for parsing the extra references and
+/// walking ordinary lookup for each.
+#[test]
+fn capped_using_directive_paths_scale_with_repeated_calls() {
+    use kiln_ast::written_refs::RouteState;
+    use std::fmt::Write as _;
+
+    const N: usize = 40;
+    let mut graph = String::new();
+    for i in 0..N {
+        writeln!(graph, "namespace n{i} {{}}").unwrap();
+    }
+    for i in 0..N {
+        write!(graph, "namespace n{i} {{").unwrap();
+        for j in 0..N {
+            if i != j {
+                write!(graph, " using namespace ::n{j};").unwrap();
+            }
+        }
+        graph.push_str(" }\n");
+    }
+    writeln!(graph, "namespace n{} {{ int f(int); }}", N - 1).unwrap();
+    graph.push_str("using namespace ::n0;\n");
+
+    let measure = |uses: usize| {
+        let mut src = graph.clone();
+        for i in 0..uses {
+            writeln!(src, "int g{i}() {{ return f({i}); }}").unwrap();
+        }
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dense-udir.cpp", src).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let start = std::time::Instant::now();
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let took = start.elapsed();
+        assert_eq!(engine.error_count(), 0);
+        let refs = &tu.ast.written_refs;
+        let mut calls = 0;
+        for (id, r) in refs.iter() {
+            if r.role == RefRole::Expr && sm.span_text(r.range) == Some("f") {
+                calls += 1;
+                assert_eq!(refs.route_state(id), RouteState::Incomplete);
+                assert!(refs.routes(id).is_empty());
+            }
+        }
+        assert_eq!(calls, uses);
+        took
+    };
+    let once = measure(1);
+    let repeated = measure(64);
+    assert!(repeated < 16 * once, "one call: {once:?}, 64 calls: {repeated:?}");
+}
+
+/// A duplicate namespace directive leaves the lookup graph edges unchanged
+/// but adds a written route. Block directives can change the graph even when
+/// the nominated namespace and stop scope stay the same.
+#[test]
+fn using_directive_route_memo_tracks_directives_and_lookup_scopes() {
+    let src = "\
+namespace N { int f(int); }
+namespace A { using namespace ::N; }
+using namespace ::A;
+int first() { return f(0); }
+namespace A { using namespace ::N; }
+int reopened() { return f(1); }
+int block() { using namespace ::N; return f(2); }
+int after_block() { return f(3); }
+";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let calls: Vec<_> = refs
+            .iter()
+            .filter_map(|(id, r)| {
+                (r.role == RefRole::Expr && sm.span_text(r.range) == Some("f")).then_some(id)
+            })
+            .collect();
+        assert_eq!(calls.len(), 4);
+        for (id, want) in calls.into_iter().zip([1, 2, 3, 2]) {
+            assert!(refs.routes_complete(id));
+            assert_eq!(refs.routes(id).len(), want);
+        }
+    });
+}
+
 /// WP-3885 LOW 2 & LOW 3 & LOW 4: `consteval` non-member operators peel
 /// `ConstantExpr` so they hit `written_walk_prov.opers` without re-walking,
 /// and UDLs (including `consteval` and class-returning temporaries) match

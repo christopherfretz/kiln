@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3983)
+
+- PCH and module images reject written-reference lookup chains that
+  repeat a using-directive or name a declaration of a different kind.
+  Repeated lookups through the same directive graph reuse path searches,
+  including searches that exceeded the work limit and reported incomplete
+  routes.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI

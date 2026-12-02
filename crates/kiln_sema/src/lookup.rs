@@ -177,6 +177,8 @@ pub(crate) struct WrittenWalkScratch {
     /// §18.16.4, WP-3961): filled by one scan of the holder's members,
     /// then extended by `note_udir_decl` as directives are declared.
     pub udir_decls: FxHashMap<DeclId, FxHashMap<DeclId, Vec<DeclId>>>,
+    /// Completed and capped path searches for the current directive graph.
+    pub udir_paths: crate::written_refs::UdirPathMemo,
 }
 
 /// Why a class member lookup is ambiguous ([class.member.lookup]/6).

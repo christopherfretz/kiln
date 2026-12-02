@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
@@ -38,6 +38,7 @@ use super::{
     UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
+use crate::decl::DeclKind;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
 use crate::names::{DeclName, DeclNameKind};
 
@@ -392,8 +393,8 @@ impl WrittenRefs {
         prev as usize == bringers.len()
     }
 
-    /// The directive chains of `Ordinary` routes (§18.16.4, WP-3961): each a
-    /// span of two or more items in range, interned once.
+    /// The directive chains of `Ordinary` routes (§18.16.4): each a span
+    /// of two or more distinct items in range, interned once.
     fn validate_udir_chains(
         s: &WrittenRefsSection,
     ) -> Result<HashMap<Box<[DeclId]>, UdirChainId>, &'static str> {
@@ -405,6 +406,10 @@ impl WrittenRefs {
             };
             if dirs.len() < 2 {
                 return Err("a directive chain of fewer than two directives");
+            }
+            let mut seen = FxHashSet::default();
+            if !dirs.iter().all(|&d| seen.insert(d)) {
+                return Err("a directive chain repeating a using-directive");
             }
             if index.insert(dirs.into(), UdirChainId::from_index(i)).is_some() {
                 return Err("a directive chain interned twice");
@@ -620,6 +625,7 @@ impl Ast {
         let s: WrittenRefsSection = sub.get()?;
         let checked = self
             .check_ids(&sub)
+            .and_then(|()| self.check_udir_chain_items(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -656,6 +662,16 @@ impl WrittenRefs {
 }
 
 impl Ast {
+    /// Called after checking the carried declaration ids against this AST.
+    fn check_udir_chain_items(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if s.udir_chain_items.iter().all(|&d| self.decls.get(d).kind() == DeclKind::UsingDirective)
+        {
+            Ok(())
+        } else {
+            Err("a directive chain naming a non-directive declaration")
+        }
+    }
+
     /// The untyped payload of each carried substitution key (§18.14.5): a
     /// `DefaultArg`'s parameter is a declaration, a `PartialMatch`'s
     /// deduced list 0 or an argument list, both in this AST's arenas; and
@@ -1511,6 +1527,33 @@ mod tests {
         assert!(WrittenRefs::from_section(oob_ord, true).is_err());
     }
 
+    fn ast_with_udir_chain() -> (Ast, [DeclId; 3]) {
+        use crate::decl::{DeclFlags, DeclMisc, NewDecl, Payload};
+
+        let mut ast = new_ast();
+        let mut ctx = ast.tu;
+        let dirs = ["A", "B", "C"].map(|name| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            let loc = Loc::from_raw(5);
+            let ns = ast.builder().namespace(crate::DeclHead::new(ctx, name, loc), false, None);
+            let dir = ast.decls.push(
+                NewDecl {
+                    kind: DeclKind::UsingDirective,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name: DeclName::EMPTY,
+                    ctx: Some(ctx),
+                    loc,
+                    ty: None,
+                },
+                Payload::None(ns.index()),
+            );
+            ctx = ns;
+            dir
+        });
+        (ast, dirs)
+    }
+
     /// WP-3961: `Ordinary` routes with one directive and with a directive
     /// chain round trip (the chain interned once, rebuilt index hit) and
     /// malformed chains are rejected (short, past the items, duplicated, a
@@ -1520,11 +1563,10 @@ mod tests {
         use crate::names::DeclName;
         use crate::written_refs::{ROUTES_COMPLETE, Route, RouteKind, UdirPath};
 
-        let mut ast = new_ast();
+        let (mut ast, [d1, d2, d3]) = ast_with_udir_chain();
         ast.written_refs.set_on(true);
         let tu = ast.tu;
         let id = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
-        let (d1, d2, d3) = (tu, tu, tu);
         let t = &mut ast.written_refs;
         assert_eq!(t.intern_udir_path(&[]), None);
         assert_eq!(t.intern_udir_path(&[d1]), Some(UdirPath::One(d1)));
@@ -1544,7 +1586,7 @@ mod tests {
         t.set_routes(id, rs);
 
         let bytes = put(&ast);
-        let mut back = new_ast();
+        let (mut back, _) = ast_with_udir_chain();
         let mut rd = Reader::new(&bytes);
         back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
         let b = &back.written_refs;
@@ -1566,5 +1608,24 @@ mod tests {
         oob.udir_chains.clear();
         oob.udir_chain_items.clear();
         assert!(WrittenRefs::from_section(oob, true).is_err());
+    }
+
+    #[test]
+    fn written_ref_directive_chain_corruption() {
+        let (mut ast, [first, second, _]) = ast_with_udir_chain();
+        ast.written_refs.set_on(true);
+        let mut accepted = Vec::new();
+        for (what, bad) in [("repeated directive", first), ("non-directive", ast.tu)] {
+            let (mut producer, _) = ast_with_udir_chain();
+            producer.written_refs.set_on(true);
+            assert!(producer.written_refs.intern_udir_path(&[first, second]).is_some());
+            producer.written_refs.udir_chain_items[1] = bad;
+            let bytes = put(&producer);
+            let mut rd = Reader::new(&bytes);
+            if ast.get_written_refs(&mut rd, (true, false), 0).is_ok() {
+                accepted.push(what);
+            }
+        }
+        assert!(accepted.is_empty(), "accepted invalid chains: {accepted:?}");
     }
 }

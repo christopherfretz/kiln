@@ -11,7 +11,7 @@ use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RangeFault,
-    RefLookup, RefMark, RefQualifier, RefRole, Route, RouteKind, RouteSetId, WrittenRef,
+    RefLookup, RefMark, RefQualifier, RefRole, Route, RouteKind, RouteSetId, UdirPath, WrittenRef,
     WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
@@ -20,12 +20,40 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::Sema;
+use crate::lookup::UdirArrival;
 
 /// The work bound of one route collection's directive paths (spec/ast.md
 /// §18.16.4, WP-3961): arrivals visited plus directives written into
 /// paths. Past it the route set fails closed (`ROUTES_COMPLETE` clear),
 /// so a lattice of directives with exponentially many paths stays cheap.
 pub(crate) const MAX_UDIR_PATH_STEPS: usize = 1 << 18;
+
+type UdirPaths = Box<[(DeclId, UdirPath)]>;
+type UdirArrivalIndex = FxHashMap<DeclId, Vec<usize>>;
+
+/// Path searches for one exact lookup graph, keyed by (nominated
+/// namespace, stop scope). A failed or empty search is recorded as
+/// `None`, including when path enumeration hits the work bound.
+#[derive(Debug, Default)]
+pub(crate) struct UdirPathMemo {
+    graph: Vec<UdirArrival>,
+    results: FxHashMap<(DeclId, DeclId), Option<UdirPaths>>,
+}
+
+impl UdirPathMemo {
+    fn use_graph(&mut self, graph: &[UdirArrival]) {
+        if self.graph.as_slice() != graph {
+            self.graph.clear();
+            self.graph.extend_from_slice(graph);
+            self.invalidate();
+        }
+    }
+
+    /// A namespace can add another declaration for an existing graph edge.
+    pub(crate) fn invalidate(&mut self) {
+        self.results.clear();
+    }
+}
 
 /// How many consumed tokens [`RecentTokens`] keeps: more than the
 /// tokens of any operator-function-id and of a usual conversion-type-id
@@ -1396,40 +1424,72 @@ impl Sema<'_, '_> {
         if hits.is_empty() {
             return;
         }
-        let mut by_to: FxHashMap<DeclId, Vec<usize>> = FxHashMap::default();
-        for (i, a) in p.udir_graph.iter().enumerate() {
-            by_to.entry(a.to).or_default().push(i);
-        }
-        let mut found: Vec<(Vec<DeclId>, Route)> = Vec::new();
+        self.written_walk_prov.udir_paths.use_graph(&p.udir_graph);
+        let mut by_to = None;
+        let mut found = Vec::new();
         let mut done: Vec<DeclId> = Vec::new();
         for &(_, n) in &hits {
             if done.contains(&n) {
                 continue;
             }
             done.push(n);
-            let Some(paths) = self.udir_paths_to(n, stop, &p.udir_graph, &by_to) else {
+            let Some(paths) = self.memoized_udir_paths(n, stop, &p.udir_graph, &mut by_to) else {
                 *ok = false;
                 return;
             };
-            if paths.is_empty() {
-                *ok = false;
-                return;
-            }
-            for (scope, dirs) in paths {
-                let udir = self.ast.written_refs.intern_udir_path(&dirs);
+            for &(scope, udir) in paths {
                 for &(raw, hn) in &hits {
                     if hn != n {
                         continue;
                     }
-                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir } };
-                    if !routes.contains(&rt) && !found.iter().any(|(_, r)| *r == rt) {
-                        found.push((dirs.clone(), rt));
+                    let rt =
+                        Route { found: raw, kind: RouteKind::Ordinary { scope, udir: Some(udir) } };
+                    if !routes.contains(&rt) && !found.contains(&rt) {
+                        found.push(rt);
                     }
                 }
             }
         }
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        routes.extend(found.into_iter().map(|(_, r)| r));
+        let refs = &self.ast.written_refs;
+        found.sort_by(|a, b| refs.route_udirs(a).cmp(refs.route_udirs(b)));
+        routes.extend(found);
+    }
+
+    fn memoized_udir_paths(
+        &mut self,
+        n: DeclId,
+        stop: DeclId,
+        graph: &[UdirArrival],
+        by_to: &mut Option<UdirArrivalIndex>,
+    ) -> Option<&[(DeclId, UdirPath)]> {
+        let key = (n, stop);
+        if !self.written_walk_prov.udir_paths.results.contains_key(&key) {
+            let by_to = by_to.get_or_insert_with(|| {
+                let mut index = UdirArrivalIndex::default();
+                for (i, a) in graph.iter().enumerate() {
+                    index.entry(a.to).or_default().push(i);
+                }
+                index
+            });
+            let paths = self
+                .udir_paths_to(n, stop, graph, by_to)
+                .filter(|paths| !paths.is_empty())
+                .map(|paths| {
+                    paths
+                        .into_iter()
+                        .map(|(scope, dirs)| {
+                            let path = self
+                                .ast
+                                .written_refs
+                                .intern_udir_path(&dirs)
+                                .expect("a nonempty path");
+                            (scope, path)
+                        })
+                        .collect()
+                });
+            self.written_walk_prov.udir_paths.results.insert(key, paths);
+        }
+        self.written_walk_prov.udir_paths.results.get(&key).and_then(Option::as_deref)
     }
 
     /// Every directive path in walk graph `graph` (indexed by nominated
@@ -1446,8 +1506,8 @@ impl Sema<'_, '_> {
         &mut self,
         n: DeclId,
         stop: DeclId,
-        graph: &[crate::lookup::UdirArrival],
-        by_to: &FxHashMap<DeclId, Vec<usize>>,
+        graph: &[UdirArrival],
+        by_to: &UdirArrivalIndex,
     ) -> Option<Vec<(DeclId, Vec<DeclId>)>> {
         use crate::lookup::{UdirFrom, UdirVia};
         // One step of a path: a block-scope directive, or the directives
@@ -1954,6 +2014,7 @@ impl Sema<'_, '_> {
     /// holder that sees it (`ctx` and the namespaces it is an inline member
     /// of, as [`kiln_ast::Ast::add_using_directive`] records it; WP-3961).
     pub(crate) fn note_udir_decl(&mut self, ctx: DeclId, nominated: DeclId, d: DeclId) {
+        self.written_walk_prov.udir_paths.invalidate();
         if self.written_walk_prov.udir_decls.is_empty() {
             return;
         }

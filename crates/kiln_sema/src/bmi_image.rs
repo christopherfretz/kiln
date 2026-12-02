@@ -7138,6 +7138,7 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(at).kind().is_function() {
             self.ast.add_using_directive(at, ns);
             self.written_walk_prov.udir_decls.clear();
+            self.written_walk_prov.udir_paths.invalidate();
         }
         d
     }
