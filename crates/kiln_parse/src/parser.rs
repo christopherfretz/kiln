@@ -1941,7 +1941,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             if !self.at(Punct::ColonColon) {
                 return false;
             }
-            let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc));
+            let require_complete = !self.peek_is(1, Punct::Star);
+            let qual =
+                ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
             let link = self.s.ast.written_refs.specifier_link(loc);
             self.decltype_scope =
                 Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
@@ -1952,7 +1954,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             if !self.at(Punct::ColonColon) {
                 return false;
             }
-            let qual = e.and_then(|e| self.s.act_on_nested_name_splice(e, loc));
+            let require_complete = !self.peek_is(1, Punct::Star);
+            let qual = e.and_then(|e| self.s.act_on_nested_name_splice(e, loc, require_complete));
             let link = self.s.ast.written_refs.specifier_link(loc);
             self.decltype_scope =
                 Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
@@ -1967,7 +1970,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if !self.at(Punct::ColonColon) {
             return false;
         }
-        let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc));
+        let require_complete = !self.peek_is(1, Punct::Star);
+        let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
         self.decltype_scope =
             Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
         true
@@ -2293,8 +2297,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 if !stop {
                     self.bump();
                 }
+                let require_complete =
+                    !if stop { self.peek_is(1, Punct::Star) } else { self.at(Punct::Star) };
                 self.s.nns_start = Some(start);
-                let q = self.s.act_on_nested_name_component(qual, name, loc);
+                let q = self.s.act_on_nested_name_component(qual, name, loc, require_complete);
                 self.s.nns_start = None;
                 let q = q.ok_or(())?;
                 if self.s.records_written_refs() {
@@ -2383,8 +2389,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             if !stop {
                 self.expect(Punct::ColonColon);
             }
+            let require_complete =
+                !if stop { self.peek_is(1, Punct::Star) } else { self.at(Punct::Star) };
             self.s.nns_start = Some(start);
-            let q = self.nested_name_template_id(class, qual, name, &args, kw, loc);
+            let q =
+                self.nested_name_template_id(class, qual, name, &args, kw, loc, require_complete);
             self.s.nns_start = None;
             let q = q?;
             if self.s.records_written_refs() {
@@ -2434,6 +2443,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// The `name<args>::` component of a nested-name-specifier after `qual`,
     /// with the location of its `template` keyword (`kw`) if one is written.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "component fields plus member-pointer completeness flag"
+    )]
     fn nested_name_template_id(
         &mut self,
         class: NameClass,
@@ -2442,6 +2455,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         args: &[kiln_ast::types::TemplateArg],
         kw: Option<Loc>,
         loc: Loc,
+        require_complete: bool,
     ) -> Result<(DeclId, NnsId), ()> {
         let template_kw = kw.is_some();
         // The component begins at its `template` keyword, if any (clang's
@@ -2461,7 +2475,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     return Err(());
                 };
                 self.s
-                    .act_on_nested_name_template_id(prefix_nns, d, ty, template_kw, head)
+                    .act_on_nested_name_template_id(
+                        prefix_nns,
+                        d,
+                        ty,
+                        template_kw,
+                        head,
+                        require_complete,
+                    )
                     .ok_or(())?
             }
             (_, Some((c, pn))) if dep_prefix || class == NameClass::Dependent => {
@@ -2474,7 +2495,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     loc,
                 );
                 self.s
-                    .act_on_nested_name_template_id(Some(pn), c, ty, template_kw, head)
+                    .act_on_nested_name_template_id(
+                        Some(pn),
+                        c,
+                        ty,
+                        template_kw,
+                        head,
+                        require_complete,
+                    )
                     .ok_or(())?
             }
             _ => {
