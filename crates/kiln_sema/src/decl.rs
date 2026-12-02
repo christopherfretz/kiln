@@ -99,6 +99,11 @@ const CLASSIFY_MEMO_MAX: usize = 4096;
 pub(crate) struct ClassifyMemo {
     stamp: u64,
     map: kiln_source::fx::FxHashMap<(Symbol, Option<DeclId>, bool), NameClass>,
+    /// Memo for [`Sema::subobjects_have_constexpr_dtor`] in C++20 (WP-3948),
+    /// keyed by completed class definition `DeclId`, so deep multi-field
+    /// class DAGs stay linear instead of exponential. Kept inside this
+    /// already-rebuilt memo so the PCH snapshot schema is unchanged.
+    pub(crate) subobjects_constexpr_dtor: kiln_source::fx::FxHashMap<DeclId, bool>,
 }
 
 /// What a name denotes, for the parser's decisions

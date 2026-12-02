@@ -24,6 +24,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     constants with an active member whose IR alignment does not divide the
     union size (or 1-byte tail padding) emit packed literal structs.
 
+### Fixed (WP-3947, WP-3948, WP-3940)
+
+- **WP-3947:** Constexpr union active-member activation (`Op::SetActive`) and
+  active-member checks (`Op::ActiveCheck`) are now deferred until the full
+  lvalue chain—including array subscript indices—has been evaluated, so
+  expressions such as `u.b[(u.a[0] = 7, 1)] = 5;` and `u.b[u.a[0]] = 5;`
+  activate `b` at store time after evaluating the index (and reject reading
+  `u.a[0]` afterwards), compound assignment / increment / read checks see
+  index side effects, parenthesized/comma/conditional LHS forms outside
+  `S(E)` do not change the active member, and trivial `CXXOperatorCallExpr`
+  `operator=` evaluates its RHS before its LHS per `[expr.ass]/1`.
+- **WP-3948:** Fixed literal-type and C++20 `constexpr` destructor checks for
+  classes with virtual bases (`[basic.types.general]/10`, `[class.dtor]/9`):
+  `Sema::has_constexpr_dtor` and `special_member_bits` now check subobject
+  `constexpr` destructors recursively in C++20 for implicit and in-class
+  defaulted destructors (rejecting unions and anonymous-union structs holding
+  a class with a virtual base as non-literal, and rejecting defaulted
+  `constexpr` destructors on wrappers), require `TRIVIAL_DTOR` before C++20
+  (so defaulted virtual destructors are not literal in C++17), and print
+  anonymous-union field types in `note_non_literal_field`.
+- **WP-3940:** Under C++20+, `Oven::has_constant_destruction` now skips
+  `Op::SetVptr` on unbacked `Origin::External` objects during `destroy_var`,
+  so local objects with an implicitly- or explicitly-`constexpr` defaulted or
+  empty virtual destructor have constant destruction and emit no destructor
+  call (matching clang 19 and 22 on both aarch64 and x86_64), while virtual
+  calls on non-`const` objects inside a destructor still read the missing
+  vptr and keep the call.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
