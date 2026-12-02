@@ -1108,15 +1108,15 @@ fn explicit_function_specialization_first_decl_is_written() {
                 continue;
             }
             first_lines.push(lc.line);
-            if lc.line == 8 {
+            if lc.line == 9 {
                 let def = ast.definition(first).expect("forward specialization defined");
                 assert_eq!(ast.prev(def), Some(first));
-                assert_eq!(sm.line_col(ast.decls.get(def).loc()).unwrap().line, 9);
-            } else if lc.line == 10 {
+                assert_eq!(sm.line_col(ast.decls.get(def).loc()).unwrap().line, 10);
+            } else if lc.line == 11 {
                 assert!(ast.definition(first).is_none(), "the declaration-only specialization");
             }
         }
         first_lines.sort_unstable();
-        assert_eq!(first_lines, [6, 7, 8, 10, 11, 12]);
+        assert_eq!(first_lines, [7, 8, 9, 11, 12, 13]);
     }
 }

@@ -3,6 +3,7 @@
 // their first declarations belong to the source that declares them.
 #include "Inputs/explicit-specialization-first.hpp"
 namespace { struct X {}; }
+using PublicResult = decltype(legacy::f<Y>(Y{}));
 template<> int legacy::f<X>(X) { return 10; }
 template<> int legacy::f<Y>(Y) { return 11; }
 template<> int legacy::forward<int>(int);
