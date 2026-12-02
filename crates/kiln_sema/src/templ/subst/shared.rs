@@ -128,21 +128,16 @@ impl Sema<'_, '_> {
             if recompare && self.null_compare_rewarn.contains_key(&x) {
                 compares.push(x);
             }
+            if self.replay_unevaluated_operand_defaults(x, kind) {
+                continue;
+            }
             match kind {
-                ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXNoexceptExpr => {
-                    self.replay_shared_unevaluated_defaults(x);
-                    continue;
-                }
                 // Unevaluated operands ([expr.context]/1) and the bodies
                 // of lambdas (their own functions).
                 ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
-                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
-                    self.replay_shared_unevaluated_defaults(x);
-                    continue;
-                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     if kind == ExprKind::DeclRefExpr && !callees.contains(&x) {
                         self.recheck_shared_ref(x);
@@ -219,6 +214,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Replays defaults in an unevaluated operand and tells the reference
+    /// walk to skip its children.
+    fn replay_unevaluated_operand_defaults(&mut self, e: ExprId, kind: ExprKind) -> bool {
+        let unevaluated =
+            matches!(kind, ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXNoexceptExpr)
+                || kind == ExprKind::CXXTypeidExpr
+                    && !self.ast.exprs.typeid_potentially_evaluated(e);
+        if unevaluated {
+            self.replay_shared_unevaluated_defaults(e);
+        }
+        unevaluated
+    }
+
     /// Replaying an omitted argument marks the declarations it uses even
     /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`).
     pub(crate) fn replay_shared_unevaluated_defaults(&mut self, e: ExprId) {
@@ -236,18 +244,15 @@ impl Sema<'_, '_> {
         }
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
-            match self.ast.exprs.get(x).kind() {
-                ExprKind::CXXDefaultArgExpr => {
-                    let p = self.ast.exprs.default_arg_param(x);
-                    if self.deferred_default_arg_uses(p).is_some() {
-                        params.push(p);
-                    }
+            if self.ast.exprs.get(x).kind() == ExprKind::CXXDefaultArgExpr {
+                let p = self.ast.exprs.default_arg_param(x);
+                if self.deferred_default_arg_uses(p).is_some() {
+                    params.push(p);
                 }
-                _ => {
-                    let base = stack.len();
-                    self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
-                    stack[base..].reverse();
-                }
+            } else {
+                let base = stack.len();
+                self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+                stack[base..].reverse();
             }
         }
         self.put_walk_stack(stack);
