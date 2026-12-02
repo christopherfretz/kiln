@@ -1256,7 +1256,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     they stay put: with two or more of their declarations left in the
     view (redeclarations included, C language linkage aside), each must
     be stable where it stands, else the lookup reaching that namespace
-    is `Unanswerable(the first one that is not)`. `void f(W<int>); void
+    is `Unanswerable(the first one that is not)`. Two or more
+    declarations of one function the view adds to one namespace stay one
+    entity only when each is stable there, else
+    `Unanswerable(the first one that is not)`: `void g(struct B2*);
+    typedef B2 Base; void g(Base*);` with both `g` moved away from that
+    `Base` declares two. `void f(W<int>); void
     f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
     class template `W` and a guide moved in before them, they declare
     two. Memoized per `(namespace, name)`.

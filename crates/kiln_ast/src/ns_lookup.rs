@@ -4533,6 +4533,9 @@ impl<'a, 'c> View<'a, 'c> {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ if ast.decls.get(d).name() != name => {}
+                _ if let Some(r) = self.added_regroup(d, t) => {
+                    self.refuse(NsViewError::Unanswerable(r));
+                }
                 _ if limit.is_some()
                     || self.unplaced.get()
                     || self.partial_move(d)
@@ -4543,6 +4546,32 @@ impl<'a, 'c> View<'a, 'c> {
                 _ => self.entry(d, held, t, name, usings, accept, f),
             }
         }
+    }
+
+    /// [`View::check_regrouping`] for the declarations a view adds to
+    /// `t`: when added function `d`'s entity has two or more declarations
+    /// placed in `t`, they stay one entity only when each is
+    /// [`View::stable`] there (`void g(struct B2*); typedef B2 Base; void
+    /// g(Base*);` moved away from that `Base` declares two). The first that
+    /// is not, if any.
+    fn added_regroup(&self, d: DeclId, t: NsRef) -> Option<DeclId> {
+        let ast = self.ast;
+        if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            || ast.is_extern_c(d)
+        {
+            return None;
+        }
+        let placed: Vec<DeclId> = ast
+            .redecls_of(d)
+            .filter(|&r| {
+                step(1);
+                self.place_of(r) == Some(t)
+            })
+            .collect();
+        if placed.len() < 2 {
+            return None;
+        }
+        placed.into_iter().find(|&r| !self.stable(r, t))
     }
 
     /// What using-declaration `u`, held by namespace `at`, brings in under

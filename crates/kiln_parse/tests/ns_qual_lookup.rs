@@ -4271,6 +4271,22 @@ fn counterfactual_negative_twins() {
             live: true,
         },
         Twin {
+            // Two declarations of one function moved together: one reads
+            // `A`'s `Base`, so they split once moved away from it
+            // (found by the generator, round 16).
+            tag: "chain-moved-redecls",
+            src: "struct B2 {}; struct B1 {}; typedef B1 Base;
+                  namespace A { void g(struct B2*); typedef B2 Base; void g(Base*); }
+                  namespace B { }",
+            from: "A",
+            to: "B",
+            moved: &["#0", "#2"],
+            at: "B",
+            q: "g",
+            rule: "-A:chain",
+            live: true,
+        },
+        Twin {
             tag: "not-signature",
             src: "struct S {}; namespace A { typedef int S; }
                   namespace B { template<class X> void f(X, S); template<class X> void f(X, int); }",
