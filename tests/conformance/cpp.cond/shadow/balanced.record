@@ -1,0 +1,20 @@
+tok 1 balanced.cpp:525:b0
+def balanced.cpp:446 M file dir balanced.cpp:438..balanced.cpp:449 = 1
+def balanced.h:41 M file dir balanced.h:33..balanced.h:44 = 9 ended popped balanced.h:45 in i1
+def dep.h:22 DEP_H file dir dep.h:14..dep.h:27 = in i2
+def dep.h:47 DEP_M file dir dep.h:39..dep.h:54 = 1 in i2
+undef balanced.h:24 M ends balanced.cpp:446 in i1
+push balanced.h:0 M saves balanced.cpp:446 in i1
+pop balanced.h:45 M restores balanced.cpp:446 replaces balanced.h:41 push balanced.h:0 in i1
+exp dep.h:32 M def balanced.cpp:446 end dep.h:32 in-directive in i2
+exp balanced.cpp:525 DEP_M def dep.h:47 end balanced.cpp:525
+inc balanced.cpp:450 include "Inputs/own/balanced.h" name balanced.cpp:459..balanced.cpp:482 entered file balanced.h ctx i1
+inc balanced.cpp:483 include "Inputs/dep/dep.h" name balanced.cpp:492..balanced.cpp:510 entered file dep.h ctx i2
+cond dep.h:0 ifndef taken guard cond dep.h:7..dep.h:13 group dep.h:13..dep.h:62 in i2
+read dep.h:0 tested DEP_H undefined at dep.h:8 in i2
+cond dep.h:28 if taken cond dep.h:31..dep.h:38 group dep.h:38..dep.h:55 in i2
+read dep.h:28 expanded M balanced.cpp:446 at dep.h:32 exp dep.h:32 in i2
+cond dep.h:55 endif closes open dep.h:28 cond dep.h:61..dep.h:61 in i2
+cond dep.h:62 endif closes open dep.h:0 cond dep.h:68..dep.h:68 in i2
+shadow havoc=f1
+record complete

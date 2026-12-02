@@ -867,7 +867,8 @@ impl Sema<'_, '_> {
                 }
             };
             let Ok(o) = u32::try_from(start) else { break };
-            out.push((word, sm.loc(file, o)));
+            let Some(at) = sm.loc_in_range_of(rparen, o) else { break };
+            out.push((word, at));
         }
         out
     }
@@ -882,7 +883,7 @@ impl Sema<'_, '_> {
         while i < text.len() && text[i].is_ascii_whitespace() {
             i += 1;
         }
-        u32::try_from(i).map_or(loc, |o| sm.loc(file, o))
+        u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(loc, o)).unwrap_or(loc)
     }
 
     /// [class.dtor]/1: the class-name after `~` names the class

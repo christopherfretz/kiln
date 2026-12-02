@@ -954,7 +954,8 @@ impl Sema<'_, '_> {
                 .ast
                 .decls
                 .lexical_ctx(ctx)
-                .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord);
+                .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
+                && !self.spec_formed_out_of_line(ctx);
             return in_class.then_some((p, Some(p)));
         }
         if is_function(kind) {
@@ -972,6 +973,15 @@ impl Sema<'_, '_> {
             if let Some(&(field, _)) = self.nsdmi_this.last()
                 && self.ast.decls.get(field).ctx() == Some(ctx)
             {
+                // An instantiated default member initializer is numbered
+                // in its class with no context declaration (clang
+                // `InstantiateInClassInitializer` sets no mangling context
+                // declaration, so `Normal` with `inTemplateInstantiation()`
+                // applies; clang 19 and 22: `_ZNK2TCIiEUlvE_clEv`, not
+                // `…TCIiE1mMUlvE_…`; WP-3942).
+                if self.inst.stack.depth() > 0 {
+                    return Some((ctx, None));
+                }
                 return Some((field, Some(field)));
             }
         }
@@ -1009,12 +1019,63 @@ impl Sema<'_, '_> {
             .redecls_of(v)
             .any(|r| self.ast.decls.var(r).is_some_and(|x| x.spec.is_inline()));
         // clang `TemplatedVariable`: a variable template's pattern or an
-        // implicit specialization of one.
+        // implicit specialization of one, or a static data member defined
+        // in a templated class (`template<class T> int TC<T>::c = …;`, its
+        // class's pattern or a partial specialization being parsed, or one
+        // being instantiated: `Var->getDeclContext()->isRecord() &&
+        // IsInNonspecializedTemplate`; `_ZNK2TCIiE1cMUlvE_clEv`, WP-3942).
         let templated = self.ast.described_template(v).is_some()
             || self.ast.spec_info(v).is_some_and(|(_, i)| {
                 i.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+            })
+            || self.ast.decls.get(v).ctx().is_some_and(|c| {
+                self.kind_of(c) == DeclKind::CXXRecord
+                    && (self.inst.stack.depth() > 0 || self.in_templated_class(Some(c)))
             });
         (inline || templated).then_some((v, Some(v)))
+    }
+
+    /// True if the default arguments of function `f` (a specialization or
+    /// a member of a class template specialization) are not ones in a
+    /// class definition, though its template's are, because clang takes
+    /// the function from a declaration outside the class:
+    /// - an explicit specialization (of a function template, or of a
+    ///   member of a class template specialization) is its own latest
+    ///   declaration (`template<> int G::f<int>(int);` gives
+    ///   `_ZZN1G1fIiEEiiENK3$_0clEv`, as does `template<> int
+    ///   C<int>::f(int);`, `_ZZN1CIiE1fEiENK3$_0clEv`);
+    /// - an implicit specialization is formed from the template's latest
+    ///   declaration, whose lexical context it keeps
+    ///   (`TemplateDeclInstantiator::VisitCXXMethodDecl`): `DM::f<int>()`
+    ///   after `template<class T> int DM::f(int) {…}` gives
+    ///   `_ZZN2DM1fIiEEiiENK3$_0clEv`, one before it `…Ed_NKUlvE_…`.
+    ///
+    /// Declarations are numbered in creation order, so the latest one
+    /// before `f` is the one it was formed from. clang 19 and 22; WP-3942.
+    fn spec_formed_out_of_line(&self, f: DeclId) -> bool {
+        use kiln_ast::decl::TemplLinkKind;
+        use kiln_ast::templates::SpecKind;
+        let out_of_class = |r: DeclId| {
+            self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord)
+        };
+        let first = self.ast.first(f);
+        let explicit = match self.ast.templ_link(first).get() {
+            Some((TemplLinkKind::MemberOfSpecialization, i)) => self
+                .ast
+                .templates
+                .member_spec(i)
+                .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization),
+            Some((TemplLinkKind::Specialization, _)) => self
+                .ast
+                .spec_info(first)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization),
+            _ => false,
+        };
+        if explicit {
+            return self.ast.redecls_of(first).max().is_some_and(out_of_class);
+        }
+        let Some((_, info)) = self.ast.spec_info(first) else { return false };
+        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(out_of_class)
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in

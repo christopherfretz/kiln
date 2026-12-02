@@ -396,6 +396,34 @@ member function is not a member template and is accepted. Tests:
 `temp.mem/p2-local-class-member-template.cpp`,
 `temp.mem/p2-local-class-abbreviated-template.cpp`.
 
+**C language linkage** ([temp.pre]/6, WP-3943). A template, a template
+explicit specialization or a partial specialization shall not have C
+language linkage: when the innermost linkage specification lexically
+enclosing the declaration (through namespaces, classes and functions,
+`Sema::enclosing_linkage_spec`) is `extern "C"`, it is "templates must
+have C++ linkage" (`sema_template_c_linkage`), noting "extern "C"
+language linkage specification begins here" at its `extern` (clang's
+`CheckTemplateDeclScope`, whose first check this is, so a local class's
+member template there gets this error instead). It is checked for the
+head the declaration takes as its own (`check_template_c_linkage`,
+from `check_template_in_local_class` and for a partial
+specialization), at that head's `template` keyword (the member's own
+head of an out-of-line member template definition; a member of a class
+template defined out of line takes no head of its own and is not
+reported), an abbreviated function template's where its declaration
+starts (clang 22; clang 19 gives no location), and for `template<>` at
+its keyword (`check_explicit_spec_c_linkage`). Not for an explicit
+instantiation, a concept, a lambda's template parameter list, a
+template template parameter's head, or during instantiation. The
+declaration stays valid (clang drops it, so its later uses cascade
+there); the heads inside a reported declaration (a class template's
+member templates) are not reported again (`HeadBuild::c_linkage`), as
+clang skips the invalid class's body. `extern "C++"` inside `extern "C"`
+restores C++ linkage, so libstdc++'s wrapped headers compile there.
+Tests: `temp.pre/p6-template-c-linkage.cpp`,
+`temp.pre/p6-template-c-linkage-abbreviated.cpp`,
+`temp.pre/p6-template-cxx-linkage-ok.cpp`.
+
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 
 **Kinds** ([temp.param]/2-3). A template template parameter is a *type*,

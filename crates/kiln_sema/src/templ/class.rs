@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKi
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::SpecKind;
+use kiln_ast::templates::{SpecInfo, SpecKind};
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -1079,7 +1079,12 @@ impl Sema<'_, '_> {
             self.partial_levels(tmpl, p.partial, a)
         } else {
             let mut args = self.base_levels(tmpl);
-            args.push(info.args, tmpl, LevelMode::Substitute);
+            // The template-id of a class-scope explicit specialization
+            // selects the class. Its definition introduces no template
+            // parameters, so its own members follow the enclosing levels.
+            if !self.is_instantiated_explicit_class(spec, info) {
+                args.push(info.args, tmpl, LevelMode::Substitute);
+            }
             args
         };
         Some((tmpl, args))
@@ -2260,7 +2265,12 @@ impl Sema<'_, '_> {
                 vspec.is_inline() && (!pspec.is_inline() || pspec.is_inline_implied()),
             )
             .with_constexpr(vspec.is_constexpr());
-        let mut h = kiln_ast::DeclHead::new(spec, pn.name(), pn.loc());
+        // A member of a member class of the specialization
+        // (`template<class T> int Out<T>::In::c = …;`) belongs to that
+        // class, as its in-class declaration does: a closure in its
+        // initializer mangles as `N3OutIiE2In1cMUlvE_E` (WP-3942).
+        let owner = self.ast.decls.get(v).ctx().unwrap_or(spec);
+        let mut h = kiln_ast::DeclHead::new(owner, pn.name(), pn.loc());
         h.lexical = Some(lexical);
         // The definition belongs to the specialization, which is not a
         // dependent context ([temp.dep.type]/1; clang's
@@ -2292,12 +2302,12 @@ impl Sema<'_, '_> {
         if let Some(&at) = self.constinit_locs.get(&pdef) {
             self.constinit_locs.insert(d, at);
         }
-        self.in_inst_context(spec, |s| {
+        self.in_inst_context(owner, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
             // [class.static.data]/3: the initializer is in the scope of
-            // the class.
+            // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pdef, d);
@@ -2429,15 +2439,25 @@ impl Sema<'_, '_> {
         self.pop_inst_frame();
     }
 
-    /// The class definition specialization `spec` of `tmpl` was
-    /// instantiated from: the matched partial specialization's
-    /// ([temp.spec.partial.match]) or the primary template's.
+    /// The definition supplying the members of `spec`: the written
+    /// class-scope explicit specialization (CWG 727), the matched partial
+    /// specialization ([temp.spec.partial.match]), or the primary template.
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
-        let from = self.ast.spec_info(spec).map(|(_, s)| s.from);
-        if let Some(from) = from.filter(|&f| self.ast.partial_spec_info(f).is_some()) {
-            return self.ast.definition(from);
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && (self.ast.partial_spec_info(info.from).is_some()
+                || self.is_instantiated_explicit_class(spec, info))
+        {
+            return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
+    }
+
+    /// Whether this class is an explicit specialization instantiated
+    /// with its enclosing class.
+    fn is_instantiated_explicit_class(&self, spec: DeclId, info: &SpecInfo) -> bool {
+        info.kind == SpecKind::ExplicitSpecialization
+            && self.kind_of(spec) == DeclKind::CXXRecord
+            && info.from != self.ast.first(spec)
     }
 
     /// The declaration of `f` instantiated from a pattern:
@@ -2543,7 +2563,7 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::queue_instantiation`], unless a default argument is being
-    /// converted outside any other function body: then `f` is recorded
+    /// parsed or converted outside any other function body: then `f` is recorded
     /// for the default argument and queued where a call uses it.
     fn queue_or_defer_instantiation(&mut self, f: DeclId, loc: Loc) {
         let cur = self.func.as_ref().map(|s| s.decl);
@@ -2554,6 +2574,28 @@ impl Sema<'_, '_> {
             return;
         }
         self.queue_instantiation(f, loc);
+    }
+
+    /// Begins a potentially evaluated default argument. References in
+    /// the argument itself are replayed only when a call uses it.
+    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+        let cur = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.replace((cur, Vec::new()))
+    }
+
+    /// Ends a default argument, storing the uses with its converted
+    /// expression if parsing and conversion succeeded.
+    pub fn end_default_arg_uses(
+        &mut self,
+        saved: Option<super::DefaultArgUses>,
+        arg: Option<kiln_ast::ExprId>,
+    ) {
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        if let (Some(e), Some((_, uses))) = (arg, uses)
+            && !uses.is_empty()
+        {
+            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+        }
     }
 
     /// Runs `conv`, the conversion of a default argument to its
@@ -2569,24 +2611,29 @@ impl Sema<'_, '_> {
         conv: impl FnOnce(&mut Self) -> kiln_ast::ExprId,
     ) -> kiln_ast::ExprId {
         let cur = self.func.as_ref().map(|s| s.decl);
-        let saved = self.inst.default_arg_uses.replace((cur, Vec::new()));
-        let e = conv(self);
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
-        if let Some((_, uses)) = uses.filter(|(_, u)| !u.is_empty()) {
-            self.inst.deferred_default_uses.insert(e, uses);
+        if self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur) {
+            return conv(self);
         }
+        let saved = self.begin_default_arg_uses();
+        let e = conv(self);
+        self.end_default_arg_uses(saved, Some(e));
         e
     }
 
     /// A call uses parameter `p`'s default argument at `loc`: the
-    /// instantiations its conversion deferred are queued now.
+    /// instantiations deferred while building it are queued now.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
         let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
         let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
+        // Clang marks these references at the call even when the call
+        // is written in another default argument. Replay them without
+        // transferring the inner argument's uses to the outer one.
+        let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses.clone() {
             self.note_used_for_instantiation(f, loc);
             self.note_undefined_use(f, at);
         }
+        self.inst.default_arg_uses = saved;
     }
 }
 
@@ -3383,6 +3430,15 @@ impl Substituter<'_, '_, '_> {
             DeclKind::CXXRecord if self.sema.ast.partial_spec_info(m).is_some() => {
                 self.member_partial_spec(m)?;
                 return Ok(None);
+            }
+            DeclKind::CXXRecord
+                if self
+                    .sema
+                    .ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) =>
+            {
+                self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
             DeclKind::ClassTemplate
