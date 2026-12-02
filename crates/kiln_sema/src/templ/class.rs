@@ -1082,7 +1082,9 @@ impl Sema<'_, '_> {
             // The template-id of a class-scope explicit specialization
             // selects the class. Its definition introduces no template
             // parameters, so its own members follow the enclosing levels.
-            if self.ast.class_scope_specialization_pattern(spec).is_none() {
+            if info.kind != SpecKind::ExplicitSpecialization
+                || self.ast.class_scope_specialization_pattern(spec).is_none()
+            {
                 args.push(info.args, tmpl, LevelMode::Substitute);
             }
             args
@@ -2429,7 +2431,8 @@ impl Sema<'_, '_> {
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
         if let Some((_, info)) = self.ast.spec_info(spec)
             && (self.ast.partial_spec_info(info.from).is_some()
-                || self.ast.class_scope_specialization_pattern(spec).is_some())
+                || (info.kind == SpecKind::ExplicitSpecialization
+                    && self.ast.class_scope_specialization_pattern(spec).is_some()))
         {
             return self.ast.definition(info.from);
         }

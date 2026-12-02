@@ -1203,7 +1203,7 @@ impl<'a> Cg<'a> {
                             self.emit_global_fn(m)?;
                         }
                     } else if anonymous_class(ast, d) && has_body {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
@@ -1496,7 +1496,7 @@ impl<'a> Cg<'a> {
                     if self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) {
                         self.emit_global_fn(m)?;
                     } else if ast.closure_lambda(d).is_none() {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor
@@ -1524,7 +1524,7 @@ impl<'a> Cg<'a> {
 
     /// Records the name of an internal inline definition as clang's
     /// `EmitGlobal` does when it defers that definition to first use.
-    fn reserve_inline_member_name(&mut self, m: DeclId) {
+    fn reserve_internal_inline_name(&mut self, m: DeclId) {
         let ast = self.ast;
         if !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
@@ -1550,7 +1550,7 @@ impl<'a> Cg<'a> {
                 .is_some_and(|x| x.spec.constexpr_kind() == ConstexprKind::Constexpr)
             && !self.held.contains(&ast.first(f))
         {
-            self.reserve_inline_member_name(f);
+            self.reserve_internal_inline_name(f);
         }
     }
 

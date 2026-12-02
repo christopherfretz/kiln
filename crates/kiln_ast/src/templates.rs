@@ -1398,8 +1398,8 @@ impl Ast {
     pub fn class_scope_specialization_pattern(&self, class: DeclId) -> Option<DeclId> {
         let first = self.first(class);
         let (_, info) = self.spec_info(first)?;
-        (self.decls.get(first).kind() == DeclKind::CXXRecord
-            && info.kind == SpecKind::ExplicitSpecialization
+        (info.kind == SpecKind::ExplicitSpecialization
+            && self.decls.get(first).kind() == DeclKind::CXXRecord
             && info.from != first)
             .then_some(info.from)
     }
