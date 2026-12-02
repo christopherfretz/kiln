@@ -265,6 +265,25 @@ impl Substituter<'_, '_, '_> {
         self.sema.ast.builder().compound_fp(&out, n.loc(), rb, fp)
     }
 
+    /// A block function signature containing a recoverable failed call
+    /// (such as `void f(decltype(g(t)));`) leaves an invalid declaration
+    /// in Clang's AST. Its uses fail, but the compound statement can
+    /// still be substituted and checked (WP-3978).
+    fn local_function_stmt_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
+        let outer = self.sema.call_recovery.take();
+        let outer_call = self.recovered_call.take();
+        let result = self.local_decl(d);
+        let recovered = std::mem::replace(&mut self.sema.call_recovery, outer);
+        self.recovered_call = outer_call;
+        if result.is_err()
+            && recovered.is_some_and(|(depth, _)| depth == self.sema.inst.stack.len())
+        {
+            self.failed_locals.push(d);
+            return Ok(None);
+        }
+        result.map(Some)
+    }
+
     fn opt_stmt(&mut self, s: Option<StmtId>) -> Option<StmtId> {
         s.map(|s| self.stmt(s))
     }
@@ -364,6 +383,7 @@ impl Substituter<'_, '_, '_> {
                             let at = self.sema.ast.decls.get(d).loc();
                             self.local_using_decl(d, at)
                         }
+                        DeclKind::Function => self.local_function_stmt_decl(d),
                         _ => self.local_decl(d).map(Some),
                     };
                     match r {
@@ -374,13 +394,13 @@ impl Substituter<'_, '_, '_> {
                             // invalid; a later use is no new error. As
                             // clang's `TransformCompoundStmt`, a declaration
                             // that does not instantiate at all (a
-                            // `static_assert` whose condition is invalid, a
-                            // variable whose type does not substitute; not
-                            // one with an invalid initializer) also ends the
-                            // enclosing compound statement (WP-418).
+                            // `static_assert` whose condition is invalid, or
+                            // a variable or function whose type fails to
+                            // substitute) also ends the enclosing compound
+                            // statement (WP-418).
                             let none = match self.sema.kind_of(d) {
                                 DeclKind::StaticAssert | DeclKind::ConstevalBlock => true,
-                                DeclKind::Var => !self.locals.contains_key(&d),
+                                DeclKind::Var | DeclKind::Function => !self.locals.contains_key(&d),
                                 _ => false,
                             };
                             self.failed_locals.extend_from_slice(&ds[i..]);

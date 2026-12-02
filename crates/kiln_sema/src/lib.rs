@@ -705,7 +705,7 @@ pub struct Sema<'a, 'sm> {
     /// namespace matches; an inline namespace is its own namespace, as in
     /// clang) and name: a later namespace-scope declaration redeclares
     /// them ([basic.link]/6, clang's local extern decls).
-    pub(crate) local_externs: Vec<(DeclId, kiln_source::symbol::Symbol, DeclId)>,
+    pub(crate) local_externs: scope::IndexedDecls<(DeclId, kiln_source::symbol::Symbol, DeclId)>,
     /// C: the tags declared in the parameter list of the function
     /// declarator just parsed, in scope in its body if it is a definition
     /// (C23 6.2.1p4, [`Sema::c_inject_param_tags`]).
@@ -1761,7 +1761,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             pattern_member_access: false,
             invalid_defining: kiln_source::fx::FxHashSet::default(),
             enums: Vec::new(),
-            local_externs: Vec::new(),
+            local_externs: scope::IndexedDecls::default(),
             c_param_tags: Vec::new(),
             dropped_qualified_locals: kiln_source::fx::FxHashSet::default(),
             vis_stack: Vec::new(),

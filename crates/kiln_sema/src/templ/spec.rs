@@ -9,7 +9,7 @@
 //! specialization (a template head is open) and a plain elaborated
 //! reference (`struct X<int>`).
 
-use kiln_ast::decl::{DeclFlags, DeclKind, SubstFailedKind, TagKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::templates::SpecKind;
@@ -1412,11 +1412,10 @@ impl Sema<'_, '_> {
             return false;
         }
         let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return false };
-        let inst_loc = ext.unwrap_or(template_loc);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        self.explicit_member_class_inst(m, ext.is_some(), inst_loc, qual_nns, name_loc);
+        self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
         true
     }
 
@@ -1428,30 +1427,36 @@ impl Sema<'_, '_> {
     fn explicit_member_class_inst(
         &mut self,
         m: DeclId,
-        declaration: bool,
-        inst_loc: Loc,
+        ext: Option<Loc>,
+        template_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
-        let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
-        self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
+        let Some((_, &info)) = self.ast.member_spec_info(m) else { return };
+        let declaration = ext.is_some();
+        self.builder().push_explicit_inst_qualifier(m, ext.unwrap_or(template_loc), qual_nns);
+        if info.kind == SpecKind::ExplicitInstantiationDefinition
+            && self.ast.templates.is_moved_class_inst(m)
+        {
+            // Clang's ActOnExplicitInstantiation keeps the kind of a
+            // member class formed earlier. A repeated definition checks
+            // the members' explicit instantiations instead of the class.
+            if !declaration {
+                self.instantiate_members_of(m, name_loc, false, 0);
+            }
+            return;
+        }
         match (info.kind, declaration) {
             // [temp.explicit]/8 (clang: no effect); a repeated
             // declaration is harmless.
             (SpecKind::ExplicitSpecialization, _)
             | (SpecKind::ExplicitInstantiationDeclaration, true) => return,
             (SpecKind::ExplicitInstantiationDefinition, false) => {
-                // [temp.spec.general]/5: at most once.
-                let note = self.diag(
-                    DiagId::note_previous_explicit_instantiation,
+                self.diagnose_duplicate_member_instantiation(
+                    m,
+                    template_loc,
                     info.point_of_instantiation,
                 );
-                let t = self.tag_type(m);
-                let d = self
-                    .diag(DiagId::sema_explicit_inst_duplicate, name_loc)
-                    .arg(self.ty_str(t))
-                    .with_note(note);
-                self.emit(d);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, true) => {
@@ -1461,28 +1466,22 @@ impl Sema<'_, '_> {
                     info.point_of_instantiation,
                 );
                 let d = self
-                    .diag(DiagId::sema_explicit_inst_declaration_after_definition, name_loc)
+                    .diag(DiagId::sema_explicit_inst_declaration_after_definition, template_loc)
                     .with_note(note);
                 self.emit(d);
                 return;
             }
             _ => {}
         }
+        let already_defined = self.ast.definition(m).is_some();
         if !self.instantiate_class(m, name_loc, false) {
             return;
         }
-        let kind = if declaration {
-            SpecKind::ExplicitInstantiationDeclaration
-        } else {
-            SpecKind::ExplicitInstantiationDefinition
-        };
-        self.ast.templates.update_member_spec(i, |x| {
-            x.kind = kind;
-            x.point_of_instantiation = name_loc;
-        });
-        if !declaration {
-            self.module_note_explicit_inst_def(m);
-            if let Some(after) = self.explicit_inst_anchor() {
+        self.set_member_instantiation_kind(m, declaration, name_loc);
+        if !declaration && let Some(after) = self.explicit_inst_anchor() {
+            if already_defined {
+                self.ast.templates.add_moved_class_inst(after, m);
+            } else {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
         }
@@ -1521,15 +1520,45 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Records a member's explicit instantiation, retaining the first
+    /// point of instantiation across a later definition.
+    pub(super) fn set_member_instantiation_kind(&mut self, m: DeclId, declaration: bool, at: Loc) {
+        let first = self.ast.first(m);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |x| {
+                x.kind = if declaration {
+                    SpecKind::ExplicitInstantiationDeclaration
+                } else {
+                    SpecKind::ExplicitInstantiationDefinition
+                };
+                if x.point_of_instantiation == Loc::INVALID {
+                    x.point_of_instantiation = at;
+                }
+            });
+            if !declaration {
+                self.module_note_explicit_inst_def(first);
+            }
+        }
+    }
+
+    /// [temp.spec.general]/5: only one explicit instantiation definition.
+    pub(super) fn diagnose_duplicate_member_instantiation(&self, m: DeclId, at: Loc, prev: Loc) {
+        let note = self.diag(DiagId::note_previous_explicit_instantiation, prev);
+        let msg = self
+            .diag(DiagId::sema_explicit_inst_duplicate, at)
+            .arg(self.decl_name(m))
+            .with_note(note)
+            // One class instantiation can duplicate several members.
+            .allow_duplicate();
+        self.emit(msg);
+    }
+
     /// Instantiates the definitions of the members of `class` (an
     /// explicitly instantiated specialization or a member class of one,
     /// [temp.explicit]/10): member functions, static data members and,
-    /// recursively, member classes. Member templates are not. For an
-    /// explicit instantiation `declaration` ([temp.explicit]/12) only
-    /// the member classes are instantiated, recursively, taking that
-    /// kind (clang `InstantiateClassMembers` with
-    /// `TSK_ExplicitInstantiationDeclaration`); their member functions
-    /// and static data members keep their definitions uninstantiated.
+    /// recursively, member classes. Member templates are excluded. An
+    /// explicit instantiation declaration records each member's kind and
+    /// point of instantiation, without defining functions or variables.
     fn instantiate_members_of(&mut self, class: DeclId, loc: Loc, declaration: bool, depth: u32) {
         let Some(def) = self.ast.definition(class) else { return };
         if depth > 64 {
@@ -1541,34 +1570,39 @@ impl Sema<'_, '_> {
                 return;
             }
             let n = *self.ast.decls.get(m);
-            // A member that is still dependent (the partial specialization
-            // of a member class template, [temp.spec.partial.member]) is
-            // a template: not instantiated (WP-812).
-            if n.flags().contains(DeclFlags::IMPLICIT)
-                || n.flags().contains(DeclFlags::DEPENDENT_CTX)
-                || self.ast.instantiated_from(m).is_none()
+            // A member still dependent (such as a partial specialization
+            // of a member template) is not instantiated by the class.
+            if n.has(DeclFlags::IMPLICIT)
+                || n.has(DeclFlags::DEPENDENT_CTX)
+                || n.misc().friend() != FriendKind::None
                 || self.ast.excluded_from_explicit_instantiation(m)
             {
                 continue;
             }
-            // An explicitly specialized member is not instantiated from
-            // the pattern ([temp.explicit]/10, clang
-            // `InstantiateClassMembers` skips `TSK_ExplicitSpecialization`).
-            if self
-                .ast
-                .member_spec_info(self.ast.first(m))
-                .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
-            {
-                continue;
+            let Some((_, &info)) = self.ast.member_spec_info(self.ast.first(m)) else { continue };
+            match info.kind {
+                SpecKind::ExplicitSpecialization => continue,
+                SpecKind::ExplicitInstantiationDefinition
+                    if !self.ast.templates.is_moved_class_inst(self.ast.first(m)) =>
+                {
+                    if !declaration {
+                        self.diagnose_duplicate_member_instantiation(
+                            m,
+                            loc,
+                            info.point_of_instantiation,
+                        );
+                    }
+                    continue;
+                }
+                SpecKind::ExplicitInstantiationDeclaration if declaration => continue,
+                _ => {}
             }
             match n.kind() {
                 DeclKind::Function
                 | DeclKind::CXXMethod
                 | DeclKind::CXXConstructor
                 | DeclKind::CXXDestructor
-                | DeclKind::CXXConversion
-                    if !declaration =>
-                {
+                | DeclKind::CXXConversion => {
                     // [temp.explicit]/10: only a member whose constraints
                     // are satisfied by the template arguments is
                     // instantiated; an unsatisfied one is skipped silently,
@@ -1583,9 +1617,25 @@ impl Sema<'_, '_> {
                     {
                         continue;
                     }
-                    self.instantiate_function_definition(m, loc);
+                    if declaration || self.ast.definition(info.instantiated_from).is_some() {
+                        self.set_member_instantiation_kind(m, declaration, loc);
+                    }
+                    if !declaration {
+                        self.instantiate_function_definition(m, loc);
+                    }
                 }
-                DeclKind::Var if !declaration => {
+                DeclKind::Var => {
+                    if declaration
+                        || self
+                            .ast
+                            .redecls_of(info.instantiated_from)
+                            .any(|x| self.ast.is_var_definition(x))
+                    {
+                        self.set_member_instantiation_kind(m, declaration, loc);
+                    }
+                    if declaration {
+                        continue;
+                    }
                     // In-class initializer, else the out-of-line
                     // definition (clang `InstantiateVariableDefinition`).
                     self.instantiate_static_member_init(m, loc);
@@ -1602,27 +1652,10 @@ impl Sema<'_, '_> {
                     if !self.instantiate_class(m, loc, false) {
                         continue;
                     }
-                    let kind = if declaration {
-                        SpecKind::ExplicitInstantiationDeclaration
-                    } else {
-                        SpecKind::ExplicitInstantiationDefinition
-                    };
-                    let mut defined = false;
-                    if let Some((i, _)) = self.ast.member_spec_info(self.ast.first(m)) {
-                        self.ast.templates.update_member_spec(i, |x| {
-                            let upgrade = !declaration
-                                && x.kind == SpecKind::ExplicitInstantiationDeclaration;
-                            if upgrade
-                                || fresh
-                                    && matches!(
-                                        x.kind,
-                                        SpecKind::Undeclared | SpecKind::ImplicitInstantiation
-                                    )
-                            {
-                                x.kind = kind;
-                                defined = !declaration;
-                            }
-                        });
+                    let defined = !declaration
+                        && (fresh || info.kind == SpecKind::ExplicitInstantiationDeclaration);
+                    if fresh || defined {
+                        self.set_member_instantiation_kind(m, declaration, loc);
                     }
                     self.instantiate_members_of(m, loc, declaration, depth + 1);
                     if defined {

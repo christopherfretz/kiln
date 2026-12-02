@@ -1053,7 +1053,7 @@ impl Sema<'_, '_> {
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        if let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) {
+        if let Some((_, &info)) = self.ast.member_spec_info(m) {
             match info.kind {
                 SpecKind::ExplicitSpecialization => return,
                 SpecKind::ExplicitInstantiationDefinition => {
@@ -1068,13 +1068,7 @@ impl Sema<'_, '_> {
                 SpecKind::ExplicitInstantiationDeclaration if declaration => return,
                 _ => {}
             }
-            self.ast.templates.update_member_spec(i, |x| {
-                x.kind = kind;
-                x.point_of_instantiation = name_loc;
-            });
-            if !declaration {
-                self.module_note_explicit_inst_def(m);
-            }
+            self.set_member_instantiation_kind(m, declaration, name_loc);
         }
         if declaration {
             return;

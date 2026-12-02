@@ -5,14 +5,15 @@
 //! ([stmt.if]), nested classes ([class.mem]), a chain of functions each
 //! returning a closure of the previous one ([expr.prim.lambda]), and a
 //! nested designated initializer list in a template ([dcl.init.aggr],
-//! [temp.inst]). Each costs O(N), as in clang.
+//! [temp.inst]); and block declarations next to using-shadows
+//! ([namespace.udecl]). Each costs O(N), as in clang.
 //!
 //! The tests count work, not time, so a loaded host cannot make them
 //! flaky: [`kiln_ast::expr::walk_steps`] (expression walks) plus
 //! [`kiln_ast::expr::search_steps`] (label and case-value searches, the
 //! scopes the unqualified-lookup walk visits, the lookup-stamp
-//! fingerprints, rebuilds of the scope stack's walk index), and for the
-//! designated lists the number of expression nodes. Each shape is
+//! fingerprints, and work of the scope stack and declaration indices),
+//! and for the designated lists the number of expression nodes. Each shape is
 //! compiled at N and 4N, once; work repeated per element of the run
 //! grows the count about 16x, a linear front end about 4x. The bound,
 //! [`MAX_RATIO`], is the one of the bench scaling sweeps (spec/bench.md
@@ -287,5 +288,39 @@ fn token_less_replace_cause_fold_scaling() {
         }
         s.push_str("  return acc;\n}\n");
         s
+    });
+}
+
+fn block_using_shadow_source(n: usize, overload: bool) -> String {
+    let mut src = String::from("namespace N {\n");
+    for i in 0..n {
+        writeln!(src, "int f{i}(int);").unwrap();
+    }
+    src.push_str("}\nvoid g() {\n");
+    for i in 0..n {
+        writeln!(src, "using N::f{i};").unwrap();
+    }
+    for i in 0..n {
+        if overload {
+            writeln!(src, "int f{i}(double);").unwrap();
+        } else {
+            writeln!(src, "int x{i};").unwrap();
+        }
+    }
+    src.push_str("}\n");
+    src
+}
+
+#[test]
+fn block_using_shadow_conflicts_scale_for_variables() {
+    assert_linear("block variables beside using-shadows", 120, false, |n| {
+        block_using_shadow_source(n, false)
+    });
+}
+
+#[test]
+fn block_using_shadow_conflicts_scale_for_overloads() {
+    assert_linear("block overloads beside using-shadows", 120, false, |n| {
+        block_using_shadow_source(n, true)
     });
 }

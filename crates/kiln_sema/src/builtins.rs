@@ -702,8 +702,7 @@ impl Sema<'_, '_> {
         // name in another block; one whose type is not compatible with
         // `int()` is used as is (C89 footnote 38: undefined behaviour).
         let ns = self.ast.tu;
-        let prev = self.local_externs.iter().rev().find(|&&(n, s, _)| n == ns && s == name);
-        let prev = prev.map(|x| x.2);
+        let prev = self.local_externs_named(ns, name).next_back();
         if let Some(p) = prev {
             let pty = self.ast.decls.get(p).ty();
             let compatible = self.kind_of(p) == DeclKind::Function

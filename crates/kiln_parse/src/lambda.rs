@@ -48,11 +48,15 @@ impl Parser<'_, '_> {
         let r_angle = self.parse_template_param_list_tail();
         let requires = if self.at_kw(Kw::Requires) {
             self.bump();
-            self.parse_requires_clause()
+            self.parse_lambda_requires_clause()
         } else {
             None
         };
         let _ = self.s.act_template_head(requires, r_angle);
+    }
+
+    fn parse_lambda_requires_clause(&mut self) -> Option<kiln_ast::ExprId> {
+        self.parse_requires_clause().filter(|&e| self.s.valid_lambda_constraint(e))
     }
 
     /// lambda-expression ([expr.prim.lambda.general]/1). At the `[`.
@@ -185,7 +189,7 @@ impl Parser<'_, '_> {
             trailing = Some((ty, arrow));
         }
         if specs.explicit_params && self.eat_kw(Kw::Requires).is_some() {
-            d.trailing_requires = self.parse_requires_clause();
+            d.trailing_requires = self.parse_lambda_requires_clause();
         }
         // [expr.prim.lambda.general]/1: the seq ends the lambda-declarator;
         // replayed once the call operator is declared.

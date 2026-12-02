@@ -560,12 +560,7 @@ impl Sema<'_, '_> {
         // is found with a name-independent one (an ambiguity unless it is
         // the only one).
         if self.ast.decls.get(raw).misc().name_independent() {
-            return s
-                .locals
-                .iter()
-                .filter(|e| e.0 == name && e.2 == Ns::Ordinary)
-                .map(|e| e.1)
-                .collect();
+            return s.locals.named(name).filter(|e| e.2 == Ns::Ordinary).map(|e| e.1).collect();
         }
         // An unscoped enumerator declared after block-scope functions of
         // its name (clang accepts it, WP-929) is found with them: an
@@ -573,9 +568,9 @@ impl Sema<'_, '_> {
         if kind == LookupKind::Ordinary && self.kind_of(raw) == DeclKind::EnumConstant {
             let mut v: Vec<DeclId> = s
                 .locals
-                .iter()
+                .named(name)
                 .rev()
-                .filter(|e| e.0 == name && e.2 == Ns::Ordinary && (e.1 == raw || fnlike(e.1)))
+                .filter(|e| e.2 == Ns::Ordinary && (e.1 == raw || fnlike(e.1)))
                 .map(|e| e.1)
                 .collect();
             v.dedup();
@@ -584,11 +579,7 @@ impl Sema<'_, '_> {
         if kind != LookupKind::Ordinary || !fnlike(raw) {
             return vec![raw];
         }
-        s.locals
-            .iter()
-            .filter(|e| e.0 == name && e.2 == Ns::Ordinary && fnlike(e.1))
-            .map(|e| e.1)
-            .collect()
+        s.locals.named(name).filter(|e| e.2 == Ns::Ordinary && fnlike(e.1)).map(|e| e.1).collect()
     }
 
     /// The declarations of `name` that block scope `s` makes visible to a
@@ -605,30 +596,24 @@ impl Sema<'_, '_> {
         let hit = match kind {
             LookupKind::Tag => s
                 .locals
-                .iter()
+                .named(name)
                 .rev()
-                .find(|e| e.0 == name && e.2 == Ns::Tag && !self.is_hidden_local_friend(e.1))
+                .find(|e| e.2 == Ns::Tag && !self.is_hidden_local_friend(e.1))
                 .map(|e| e.1),
             LookupKind::Ordinary => s.find(name, Ns::Ordinary).or_else(|| {
-                s.locals
-                    .iter()
-                    .rev()
-                    .find(|e| e.0 == name && e.2 == Ns::Tag && !hidden(e.1))
-                    .map(|e| e.1)
+                s.locals.named(name).rev().find(|e| e.2 == Ns::Tag && !hidden(e.1)).map(|e| e.1)
             }),
             LookupKind::All => {
                 let v: Vec<DeclId> =
-                    s.locals.iter().filter(|e| e.0 == name && !hidden(e.1)).map(|e| e.1).collect();
+                    s.locals.named(name).filter(|e| !hidden(e.1)).map(|e| e.1).collect();
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }
             LookupKind::Nested | LookupKind::Type | LookupKind::Namespace => s
                 .locals
-                .iter()
+                .named(name)
                 .rev()
-                .find(|(n, d, _)| {
-                    *n == name && !hidden(*d) && self.accept(self.ast.strip_shadow(*d), kind)
-                })
+                .find(|(_, d, _)| !hidden(*d) && self.accept(self.ast.strip_shadow(*d), kind))
                 .map(|e| e.1),
         };
         let mut hit = self.prefer_valid_local(s, hit?);
@@ -674,9 +659,9 @@ impl Sema<'_, '_> {
         }
         let Some(&(name, _, ns)) = s.locals.iter().find(|e| e.1 == hit) else { return hit };
         s.locals
-            .iter()
+            .named(name)
             .rev()
-            .find(|e| e.0 == name && e.2 == ns && !self.ast.decls.get(e.1).has(DeclFlags::INVALID))
+            .find(|e| e.2 == ns && !self.ast.decls.get(e.1).has(DeclFlags::INVALID))
             .map_or(hit, |e| e.1)
     }
 
@@ -1636,7 +1621,7 @@ impl Sema<'_, '_> {
                 && let Some(c) = parent
                 && c.kind == ScopeKind::Control
             {
-                out.extend(c.locals.iter().filter(|e| e.0 == name).map(|e| e.1));
+                out.extend(c.locals.named(name).map(|e| e.1));
             }
             // The compound statement of a function-try-block, and each of
             // its handlers (its exception-declaration and its outermost
@@ -1653,9 +1638,9 @@ impl Sema<'_, '_> {
             if let Some(f) = fn_try
                 && f.kind == ScopeKind::Function
             {
-                out.extend(f.locals.iter().filter(|e| e.0 == name).map(|e| e.1));
+                out.extend(f.locals.named(name).map(|e| e.1));
             }
-            out.extend(s.locals.iter().filter(|e| e.0 == name).map(|e| e.1));
+            out.extend(s.locals.named(name).map(|e| e.1));
             return out;
         }
         match s.entity {

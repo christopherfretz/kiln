@@ -3,7 +3,6 @@
 // a declaration of another kind in the same scope, and a namespace or
 // namespace alias of a function template's name, are ill-formed in either
 // order. GCC 14 and 16 reject every shape; clang 19 and 22 accept them.
-// Found while sweeping name-kind conflicts (WP-3856).
 //@ expect: compile-fail
 //@ strict-diags
 //@ args: -ferror-limit=0
@@ -26,8 +25,9 @@
 //@ diag: 53:37 error "target of using declaration conflicts with declaration already in scope"
 //@ diag: 47:30 note "target of using declaration"
 //@ diag: 46:26 note "conflicting declaration"
-//@ diag: 54:44 error "redefinition of 'v' as different kind of symbol"
-//@ diag: 46:26 note "previous definition is here"
+//@ diag: 54:44 error "declaration conflicts with target of using declaration already in scope"
+//@ diag: 46:26 note "target of using declaration"
+//@ diag: 54:25 note "using declaration"
 //@ diag: 55:50 error "redefinition of 'f' as different kind of symbol"
 //@ diag: 46:34 note "previous definition is here"
 //@ diag: 56:55 error "redefinition of 'n' as different kind of symbol"

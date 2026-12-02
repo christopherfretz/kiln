@@ -1862,7 +1862,7 @@ impl Sema<'_, '_> {
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
-        let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
+        let Some((_, &info)) = self.ast.member_spec_info(m) else { return };
         self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
@@ -1885,15 +1885,11 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
-                let note = self.diag(
-                    DiagId::note_previous_explicit_instantiation,
+                self.diagnose_duplicate_member_instantiation(
+                    m,
+                    name_loc,
                     info.point_of_instantiation,
                 );
-                let e = self
-                    .diag(DiagId::sema_explicit_inst_duplicate, name_loc)
-                    .arg(name)
-                    .with_note(note);
-                self.emit(e);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, true) => {
@@ -1909,17 +1905,8 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
-        let kind = if declaration {
-            SpecKind::ExplicitInstantiationDeclaration
-        } else {
-            SpecKind::ExplicitInstantiationDefinition
-        };
-        self.ast.templates.update_member_spec(i, |x| {
-            x.kind = kind;
-            x.point_of_instantiation = name_loc;
-        });
+        self.set_member_instantiation_kind(m, declaration, name_loc);
         if !declaration {
-            self.module_note_explicit_inst_def(m);
             // [temp.explicit]/10: clang hands the definition to codegen
             // where the explicit instantiation appears.
             if let Some(after) = self.explicit_inst_anchor() {

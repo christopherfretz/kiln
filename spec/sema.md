@@ -692,6 +692,13 @@ translation unit that fails costs about what it costs clang:
     scope out to the function scope) follow it always. The template
     parameter scopes are listed too, for the [temp.local]/7 search below
     a re-entered class scope (once per walk, not a scan per class scope).
+- **Local declarations** (WP-3978): a scope's local names are indexed by
+  identifier once it has enough declarations to justify a table. The
+  block-scope extern table uses the canonical target namespace and
+  identifier. Lookups of a name keep the declarations in source order.
+  Snapshots store the declaration lists and restore the indices from them.
+  `kiln_parse/tests/parse_scaling.rs` checks that processing a block with
+  distinct using-shadows and later declarations takes linear search work.
 - **Labels** of a function (`FnState::labels`, a `LabelTable`) are found
   by declaration and by name through hash maps, and a switch's case
   values (`SwitchState::value_locs`, `wide_index`) by value; the case

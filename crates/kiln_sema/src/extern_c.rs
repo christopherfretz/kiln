@@ -178,13 +178,9 @@ impl Sema<'_, '_> {
                 .iter()
                 .find(|&d| self.kind_of(d) == DeclKind::Var)
                 .or_else(|| {
-                    self.local_externs
-                        .iter()
+                    self.local_externs_named(tu, name)
                         .rev()
-                        .find(|&&(ns, s, d)| {
-                            ns == tu && s == name && self.kind_of(d) == DeclKind::Var
-                        })
-                        .map(|x| x.2)
+                        .find(|&d| self.kind_of(d) == DeclKind::Var)
                 });
             if let Some(v) = var {
                 self.extern_c_global_conflict(name, 0, at, v);

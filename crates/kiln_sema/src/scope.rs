@@ -3,10 +3,11 @@
 //! Namespace-scope and class-scope names live in the AST's per-context
 //! lookup tables (`AstBuilder::register_name`); function-local names have no
 //! table and live in the [`Scope`] that declared them, clang's `Scope`
-//! `DeclsInScope` plus `IdResolver` collapsed into one vector.
+//! `DeclsInScope` plus `IdResolver` in one declaration table.
 
 use kiln_ast::DeclId;
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
 use crate::class::NrvoState;
@@ -55,7 +56,7 @@ pub struct Scope {
     pub entity: Option<DeclId>,
     /// Names declared in this scope that have no AST lookup table
     /// (function-local declarations), in declaration order.
-    pub locals: Vec<(Symbol, DeclId, Ns)>,
+    pub locals: IndexedDecls<(Symbol, DeclId, Ns)>,
     /// Block-scope operator function declarations (`bool operator==(A,
     /// A);` in a function body), in declaration order: found only by a
     /// local class's friend redeclaration ([class.friend]/11).
@@ -115,7 +116,7 @@ impl Scope {
         Scope {
             kind,
             entity,
-            locals: Vec::new(),
+            locals: IndexedDecls::default(),
             local_ops: Vec::new(),
             local_names: Vec::new(),
             labels: Vec::new(),
@@ -161,7 +162,133 @@ impl Scope {
 
     /// The most recent local `name` in name space `ns`.
     pub fn find(&self, name: Symbol, ns: Ns) -> Option<DeclId> {
-        self.locals.iter().rev().find(|(s, _, n)| *s == name && *n == ns).map(|e| e.1)
+        self.locals.named(name).rev().find(|e| e.2 == ns).map(|e| e.1)
+    }
+}
+
+/// The name used to look up a declaration in [`IndexedDecls`].
+pub trait DeclLookupKey {
+    /// The local identifier, or the namespace and identifier for a block extern.
+    type Key: Copy + std::fmt::Debug + Eq + std::hash::Hash;
+
+    /// The key of this entry.
+    fn lookup_key(&self) -> Self::Key;
+}
+
+impl DeclLookupKey for (Symbol, DeclId, Ns) {
+    type Key = Symbol;
+
+    fn lookup_key(&self) -> Symbol {
+        self.0
+    }
+}
+
+impl DeclLookupKey for (DeclId, Symbol, DeclId) {
+    type Key = (DeclId, Symbol);
+
+    fn lookup_key(&self) -> Self::Key {
+        (self.0, self.1)
+    }
+}
+
+/// Declarations in insertion order, with a derived index on larger lists.
+#[derive(Clone, Debug)]
+pub struct IndexedDecls<T: DeclLookupKey> {
+    entries: Vec<T>,
+    by_name: Option<FxHashMap<T::Key, Vec<usize>>>,
+}
+
+impl<T: DeclLookupKey> Default for IndexedDecls<T> {
+    fn default() -> Self {
+        Self { entries: Vec::new(), by_name: None }
+    }
+}
+
+impl<T: DeclLookupKey> IndexedDecls<T> {
+    // Most blocks have few declarations. Keep their lookup allocation-free.
+    const INDEX_THRESHOLD: usize = 16;
+
+    fn rebuild_index(&mut self) {
+        self.by_name = if self.entries.len() >= Self::INDEX_THRESHOLD {
+            kiln_ast::expr::note_search_steps(self.entries.len() as u64);
+            let mut index: FxHashMap<_, Vec<_>> = FxHashMap::default();
+            index.reserve(self.entries.len());
+            for (i, entry) in self.entries.iter().enumerate() {
+                index.entry(entry.lookup_key()).or_default().push(i);
+            }
+            Some(index)
+        } else {
+            None
+        };
+    }
+
+    /// Adds a declaration at the end of the list.
+    pub fn push(&mut self, entry: T) {
+        if let Some(index) = &mut self.by_name {
+            index.entry(entry.lookup_key()).or_default().push(self.entries.len());
+        }
+        self.entries.push(entry);
+        if self.entries.len() == Self::INDEX_THRESHOLD {
+            self.rebuild_index();
+        }
+    }
+
+    /// Removes entries that no longer belong to the scope.
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        let old_len = self.entries.len();
+        self.entries.retain(keep);
+        if self.entries.len() != old_len {
+            self.rebuild_index();
+        }
+    }
+
+    /// Entries of `key`, in declaration order.
+    pub fn named(&self, key: T::Key) -> impl DoubleEndedIterator<Item = &T> {
+        let (hits, candidates): (&[usize], &[T]) = match &self.by_name {
+            Some(index) => (index.get(&key).map_or(&[], Vec::as_slice), &[]),
+            None => (&[], &self.entries),
+        };
+        kiln_ast::expr::note_search_steps((hits.len() + candidates.len()) as u64);
+        hits.iter()
+            .map(|&i| &self.entries[i])
+            .chain(candidates.iter().filter(move |e| e.lookup_key() == key))
+    }
+}
+
+impl<T: DeclLookupKey> std::ops::Deref for IndexedDecls<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.entries
+    }
+}
+
+impl<'a, T: DeclLookupKey> IntoIterator for &'a IndexedDecls<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+// Preserve the order, encoding and schema of the original declaration lists.
+impl<T: DeclLookupKey + kiln_snap::Snap> kiln_snap::Snap for IndexedDecls<T> {
+    const SCHEMA_HASH: u64 = <Vec<T> as kiln_snap::Snap>::SCHEMA_HASH;
+    const SHAPE_HASH: u64 = <Vec<T> as kiln_snap::Snap>::SHAPE_HASH;
+
+    fn put(&self, w: &mut kiln_snap::Writer) {
+        self.entries.put(w);
+    }
+
+    fn get(r: &mut kiln_snap::Reader<'_>) -> Result<Self, kiln_snap::SnapError> {
+        let mut decls = Self { entries: <Vec<T> as kiln_snap::Snap>::get(r)?, by_name: None };
+        decls.rebuild_index();
+        Ok(decls)
+    }
+
+    fn schema(s: &mut kiln_snap::Schema) {
+        <Vec<T> as kiln_snap::Snap>::schema(s);
     }
 }
 

@@ -1339,9 +1339,9 @@ impl Sema<'_, '_> {
         }
         // [dcl.meaning.general]/3.5, [namespace.udecl]/11, [basic.scope.scope]/4:
         // a block-scope function declaration's target scope is the innermost
-        // enclosing namespace; once non-dependent, a function using-shadow in
-        // that namespace (or its inline namespaces) with a corresponding
-        // parameter-type-list conflicts (WP-3927).
+        // enclosing namespace. Once non-dependent, a using-shadow of a
+        // variable or a corresponding function in that namespace (or its
+        // inline namespaces) conflicts (WP-3927, WP-3978).
         if self.in_local_scope()
             && self.kind_of(d) == DeclKind::Function
             && self.ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
@@ -1360,7 +1360,12 @@ impl Sema<'_, '_> {
                 if self.ast.first(t) == self.ast.first(d) {
                     continue;
                 }
-                if self.kind_of(t) == DeclKind::Function && self.fn_using_conflicts(t, d) {
+                let conflicts = match self.kind_of(t) {
+                    DeclKind::Var => true,
+                    DeclKind::Function => self.fn_using_conflicts(t, d),
+                    _ => false,
+                };
+                if conflicts {
                     return self.report_using_shadow_conflict(d, s, t, at);
                 }
             }

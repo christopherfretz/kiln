@@ -473,6 +473,14 @@ impl Sema<'_, '_> {
     }
 
     /// `<` after the *lambda-introducer*: opens the lambda's
+    /// Whether a recovered constraint belongs to a lambda declarator.
+    /// Clang drops a clause whose operand failed to form (for example,
+    /// an undeclared name), but keeps a recoverable failed call.
+    pub fn valid_lambda_constraint(&self, e: ExprId) -> bool {
+        let e = self.ignore_parens(e);
+        !self.ast.exprs.is_erroneous_operand(e, &self.ast.lists)
+    }
+
     /// *template-parameter-list* ([expr.prim.lambda.general]/1), a head
     /// one level deeper than the enclosing ones. Closed with the lambda.
     pub fn act_on_lambda_template_params_start(&mut self, l_angle: Loc) {

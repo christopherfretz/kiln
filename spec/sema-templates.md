@@ -2762,6 +2762,13 @@ instantiation may not be `inline` ("explicit instantiation cannot be
 ("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
 the instantiation proceeds (clang `ActOnExplicitInstantiation`).
 
+An explicit instantiation records a member's first point of instantiation
+([temp.point]), including one established by an implicit use or an
+`extern template`. A duplicate definition of a newly instantiated member
+class is reported at `template`. Instantiating a member class that was
+already complete repeats the instantiation of its members, with a separate
+diagnostic for each duplicate (WP-3974).
+
 **An explicit instantiation definition of a function or static data
 member whose template is not yet defined** (clang
 `InstantiateFunctionDefinition`/`InstantiateVariableDefinition`) is

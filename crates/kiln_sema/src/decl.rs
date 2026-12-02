@@ -3536,8 +3536,7 @@ impl Sema<'_, '_> {
         if self.primary_template_head() {
             return None;
         }
-        let ns = self.ast.first(ns);
-        self.local_externs.iter().rev().find(|&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+        self.local_externs_named(ns, name).next_back()
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -3616,38 +3615,20 @@ impl Sema<'_, '_> {
             if self.in_template() && self.ast.types.is_dependent(new.ty) {
                 return None;
             }
-            // [basic.link]/6, [dcl.meaning.general]/3.5: a block-scope
-            // function declaration's target scope is the innermost enclosing
-            // namespace scope (including inline namespaces, operators,
-            // literal operators, and hidden friends, excluding dependent
-            // friends of uninstantiated class templates; a using-shadow of a
-            // variable still conflicts per [namespace.udecl]/11, WP-3856,
-            // while a using-shadow of a function is not redeclared; WP-3927).
+            // The target scope is the innermost namespace. A using-shadow
+            // is a conflict checked separately from redeclaration lookup
+            // ([dcl.meaning.general]/3.5, [namespace.udecl]/11).
             cands.extend(self.redecl_candidates(ns, dname, &new).into_iter().filter_map(
                 |(d, _)| {
-                    let t = self.ast.strip_shadow(d);
-                    let k = self.kind_of(t);
-                    let ok = if t == d {
-                        matches!(k, DeclKind::Var | DeclKind::Function)
-                            && !self.is_dependent_friend_fn(t)
-                    } else {
-                        k == DeclKind::Var
-                    };
-                    ok.then_some(t)
+                    (matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function)
+                        && !self.is_dependent_friend_fn(d))
+                    .then_some(d)
                 },
             ));
         }
-        let ns = self.ast.first(ns);
-        let ident = dname.as_ident();
+        let name = dname.as_ident().unwrap_or(Symbol::from_index(u32::MAX));
         cands.extend(
-            self.local_externs
-                .iter()
-                .filter(|&&(n, s, x)| {
-                    n == ns
-                        && ident.is_none_or(|name| s == name)
-                        && self.ast.decls.get(x).name() == dname
-                })
-                .map(|x| x.2),
+            self.local_externs_named(ns, name).filter(|&x| self.ast.decls.get(x).name() == dname),
         );
         cands.sort_unstable();
         cands.dedup();
@@ -6060,10 +6041,11 @@ impl Sema<'_, '_> {
                 // Else one declared in another block, or implicitly ([6.2.7]/2;
                 // clang `findLocallyScopedExternCDecl`).
                 let ns = self.enclosing_namespace();
-                let p = cands.into_iter().rev().find(|&x| c_fn(x)).or_else(|| {
-                    let mut l = self.local_externs.iter().rev();
-                    l.find(|&&(n, s, x)| Some(n) == ns && s == name && c_fn(x)).map(|x| x.2)
-                });
+                let p = cands
+                    .into_iter()
+                    .rev()
+                    .find(|&x| c_fn(x))
+                    .or_else(|| self.local_externs_named(ns?, name).rev().find(|&x| c_fn(x)));
                 extern_c_redecl |= p.is_some();
                 p
             }
@@ -6621,6 +6603,11 @@ impl Sema<'_, '_> {
                         && !(friend && d.trailing_requires.is_some())
                         && self.enclosing_linkage_lang(self.context()) == Some(LinkageLang::C);
                     let msg = if same_params && !both_c && !self.is_c() && !abis_differ {
+                        // An invalid non-dependent block declaration is
+                        // dropped when its template body is instantiated.
+                        // A conflict first reported during substitution
+                        // preserves the recovered declaration.
+                        invalid_redecl |= block && self.in_template();
                         self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc())
                     } else if extern_c_redecl || both_c || self.is_c() || abis_differ {
                         invalid_redecl = true;
@@ -8205,10 +8192,7 @@ impl Sema<'_, '_> {
                     .decls
                     .iter()
                     .any(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function))
-                    || {
-                        let ns = self.ast.first(ns);
-                        self.local_externs.iter().any(|&(n, s, _)| n == ns && s == name)
-                    }
+                    || self.local_externs_named(ns, name).next().is_some()
             })
         };
         let msg = if outer_linkage {

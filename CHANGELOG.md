@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3974, WP-3978)
+
+- Diagnose duplicate explicit instantiations at the member class's `template`
+  keyword or at the directive that instantiates duplicate members. Retain the
+  first member point of instantiation across an explicit definition.
+- Continue after a malformed lambda requires-clause without attaching the
+  failed constraint. Propagate implicit `this` captures through nested lambdas
+  in trailing return types and `noexcept` specifiers.
+- Stop substitution after a local declaration fails to form, and keep
+  specializations with invalid pattern declarations out of constant evaluation.
+- Preserve namespace using-shadows for block redeclaration diagnostics. Index
+  large lists of local and block-scope extern declarations by name while
+  preserving declaration order.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI

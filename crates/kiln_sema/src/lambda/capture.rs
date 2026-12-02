@@ -1086,8 +1086,18 @@ impl Sema<'_, '_> {
     pub(crate) fn capture_this(&mut self, loc: Loc, top: Option<(LambdaId, bool)>) -> bool {
         let mut chain: Vec<LambdaId> = top.map(|t| t.0).into_iter().collect();
         let mut c = self.ctx;
+        let mut inner = top.and_then(|(id, _)| self.lambdas.iter().rposition(|s| s.id == id));
         for _ in 0..4096 {
-            let Some(l) = self.lambda_of_call_op(c) else {
+            // A nested lambda in a trailing return type or noexcept spec
+            // is parsed before the outer call operator exists. Its body
+            // can odr-use `this`, through the outer capture, although its
+            // declaration context skips that still-open lambda.
+            let pending = inner.and_then(|i| i.checked_sub(1)).filter(|&i| {
+                let outer = &self.lambdas[i];
+                !outer.body_open && outer.saved_ctx == c
+            });
+            let l = pending.map(|i| self.lambdas[i].id).or_else(|| self.lambda_of_call_op(c));
+            let Some(l) = l else {
                 if self.kind_of(c) == DeclKind::RequiresExprBody
                     && let Some(p) = self.ast.decls.get(c).ctx()
                 {
@@ -1096,6 +1106,8 @@ impl Sema<'_, '_> {
                 }
                 break;
             };
+            let end = inner.unwrap_or(self.lambdas.len());
+            inner = pending.or_else(|| self.lambdas[..end].iter().rposition(|s| s.id == l));
             if let Some(i) = self.this_capture_index(l) {
                 self.mark_capture_used(l, i, true);
                 break;
@@ -2026,8 +2038,12 @@ impl Sema<'_, '_> {
                 CaptureKind::This => {
                     if c.implicit && default == CaptureDefault::ByCopy {
                         let note = self.diag(DiagId::note_deprecated_this_capture, default_loc);
-                        let msg =
-                            self.diag(DiagId::sema_deprecated_this_capture, c.loc).with_note(note);
+                        let msg = self
+                            .diag(DiagId::sema_deprecated_this_capture, c.loc)
+                            .with_note(note)
+                            // A single use can trigger several enclosing
+                            // captures and be replayed in an instantiation.
+                            .allow_duplicate();
                         self.emit(msg);
                     }
                     let t = self.current_this().unwrap_or(ty);

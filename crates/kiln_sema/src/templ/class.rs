@@ -1988,6 +1988,17 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        // The first reference that needs the member's definition sets
+        // its point of instantiation, even if the initializer waits
+        // in the pending queue or the member has no initializer.
+        if !decl_only
+            && let Some((i, info)) = self.ast.member_spec_info(v)
+            && info.kind == SpecKind::ImplicitInstantiation
+            && info.point_of_instantiation == Loc::INVALID
+            && (odr || self.might_be_constant_var(v))
+        {
+            self.ast.templates.update_member_spec(i, |x| x.point_of_instantiation = loc);
+        }
         let deferred = self.inst.deferred_inits.contains(&v);
         // A reference that would instantiate the initializer an earlier
         // run of an evaluation session instantiated reaches its record

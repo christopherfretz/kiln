@@ -81,9 +81,9 @@ impl Sema<'_, '_> {
         &self,
         ns: DeclId,
         name: Symbol,
-    ) -> impl Iterator<Item = DeclId> + '_ {
+    ) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
         let ns = self.ast.first(ns);
-        self.local_externs.iter().filter(move |&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+        self.local_externs.named((ns, name)).map(|x| x.2)
     }
 
     /// The namespace whose scope is the current scope, if it is a
