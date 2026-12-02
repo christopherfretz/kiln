@@ -173,7 +173,7 @@ impl Writer<'_, '_, '_> {
         let base = self.img.reqs.nparams as u32;
         let mut ps = Vec::with_capacity(params.len());
         for (k, &p) in params.iter().enumerate() {
-            let pr = self.param(p, base + k as u32)?;
+            let pr = self.param(p, base + k as u32, true)?;
             if pr.orig.is_some() {
                 // Not in this section's encoding.
                 return Err("a parameter with an adjusted type or a pack");

@@ -466,14 +466,26 @@ impl FileEntry {
         self.loaded.get().map(|l| &l.origin)
     }
 
+    /// On-disk path used to index this entry in `by_path`, if any.
+    fn disk_path(&self) -> Option<&Path> {
+        match self.origin() {
+            Some(Origin::Lazy { path, .. } | Origin::ExpectedDisk { path, .. }) => {
+                Some(path.as_path())
+            }
+            Some(Origin::Disk) => Some(Path::new(self.name())),
+            None => self.identified_path.as_deref(),
+            Some(Origin::Virtual | Origin::RecordedCopy | Origin::Overlay) => None,
+        }
+    }
+
     /// True if this is a loaded buffer usable as a disk load (false for an
     /// identify-only entry or a lazy buffer whose file on disk changed).
-    fn available_as_disk(&self) -> bool {
+    fn available_as_disk(&self, work_dir: &WorkDir) -> bool {
         match self.loaded.get() {
             None => false,
             Some(l) => {
                 !matches!(l.origin, Origin::Lazy { .. })
-                    || self.body_if_loaded().is_some_and(|b| b.outcome == LazyOutcome::Disk)
+                    || self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
             }
         }
     }
@@ -497,11 +509,12 @@ impl FileEntry {
         }
     }
 
-    fn body_if_loaded(&self) -> Option<&Body> {
+    fn body_if_loaded(&self, work_dir: &WorkDir) -> Option<&Body> {
         let l = self.loaded.get()?;
         Some(self.body.get_or_init(|| match &l.origin {
             Origin::Lazy { path, hash, copy, path_verified: _ } => {
-                let body = resolve_lazy(path, l.len, *hash, copy.as_ref());
+                let disk = work_dir.join(path);
+                let body = resolve_lazy(&disk, l.len, *hash, copy.as_ref());
                 self.check_directives(body, l.len)
             }
             // Eager buffers set their body at creation or promotion.
@@ -540,29 +553,29 @@ impl FileEntry {
         body
     }
 
-    fn text(&self) -> &str {
-        self.body_if_loaded().map_or("", |b| &b.text)
+    fn text(&self, work_dir: &WorkDir) -> &str {
+        self.body_if_loaded(work_dir).map_or("", |b| &b.text)
     }
 
     /// False for an identify-only entry or a lazy buffer whose recorded text
     /// could not be found.
-    fn available(&self) -> bool {
-        self.body_if_loaded().is_some_and(|b| b.outcome != LazyOutcome::Unavailable)
+    fn available(&self, work_dir: &WorkDir) -> bool {
+        self.body_if_loaded(work_dir).is_some_and(|b| b.outcome != LazyOutcome::Unavailable)
     }
 
-    fn line_starts(&self) -> &[u32] {
+    fn line_starts(&self, work_dir: &WorkDir) -> &[u32] {
         static EMPTY_LINES: [u32; 1] = [0];
         // The text first: reading a lazy buffer may fill `lines` itself
         // (`check_directives`), which must not happen inside this init.
-        let Some(body) = self.body_if_loaded() else {
+        let Some(body) = self.body_if_loaded(work_dir) else {
             return &EMPTY_LINES;
         };
         self.lines.get_or_init(|| compute_line_starts(&body.text))
     }
 
-    fn load_report(&self) -> &LoadReport {
+    fn load_report(&self, work_dir: &WorkDir) -> &LoadReport {
         static EMPTY_REPORT: LoadReport = LoadReport { replacements: Vec::new() };
-        self.body_if_loaded().map_or(&EMPTY_REPORT, |b| &b.report)
+        self.body_if_loaded(work_dir).map_or(&EMPTY_REPORT, |b| &b.report)
     }
 }
 
@@ -932,8 +945,28 @@ impl SourceManager {
     /// Sets the working directory every relative path this manager opens
     /// resolves against (default [`WorkDir::process`]); only the first
     /// call has an effect. A buffer is still named by the path as given.
+    ///
+    /// When the first call installs a fixed directory on a manager that
+    /// already holds any relative on-disk or identify-only path (e.g. a
+    /// restored snapshot), `by_path` is rebuilt against the new `work_dir`;
+    /// otherwise (`WorkDir::process()` or no relative paths) the rebuild is
+    /// skipped.
     pub fn set_work_dir(&self, dir: WorkDir) {
-        let _ = self.work_dir.set(dir);
+        let has_fixed_dir = dir.dir().is_some();
+        if self.work_dir.set(dir).is_ok() && has_fixed_dir && self.has_relative_disk_path() {
+            self.rebuild_by_path();
+        }
+    }
+
+    /// True if any existing file entry has a non-empty relative disk path
+    /// whose resolved location changes under a fixed [`WorkDir`].
+    fn has_relative_disk_path(&self) -> bool {
+        (0..self.files.len()).any(|i| {
+            self.files
+                .get(i)
+                .and_then(FileEntry::disk_path)
+                .is_some_and(|p| p.is_relative() && !p.as_os_str().is_empty())
+        })
     }
 
     /// Sets the run's [`Overlay`] (spec/source.md "Overlay"): from then on
@@ -1254,7 +1287,9 @@ impl SourceManager {
         let mut by_path = lock(&self.by_path);
         let existing_identified = match by_path.get(&key).copied() {
             Some(id) if self.file(id).is_identified_only() => Some(id),
-            Some(id) if self.file(id).available_as_disk() => return Ok((id, Some(text))),
+            Some(id) if self.file(id).available_as_disk(self.work_dir()) => {
+                return Ok((id, Some(text)));
+            }
             _ => None,
         };
         let origin = Origin::ExpectedDisk { path: disk.into_owned(), verified: OnceLock::new() };
@@ -1306,7 +1341,7 @@ impl SourceManager {
         let mut by_path = lock(&self.by_path);
         let existing_identified = match by_path.get(&key).copied() {
             Some(id) if self.file(id).is_identified_only() => Some(id),
-            Some(id) if self.file(id).available_as_disk() => return Ok(id),
+            Some(id) if self.file(id).available_as_disk(self.work_dir()) => return Ok(id),
             _ => None,
         };
         let (text, report, original, origin) = if let Some(c) = replaced {
@@ -1525,7 +1560,8 @@ impl SourceManager {
         {
             return *h == hash;
         }
-        f.available() && content_hash(f.text().as_bytes()) == hash
+        let wd = self.work_dir();
+        f.available(wd) && content_hash(f.text(wd).as_bytes()) == hash
     }
 
     /// The buffer of the file at `path`, if it is loaded (identified as
@@ -1625,14 +1661,14 @@ impl SourceManager {
             Origin::Disk | Origin::Virtual | Origin::Overlay => true,
             Origin::RecordedCopy => false,
             Origin::Lazy { path, path_verified, .. } => {
-                f.body_if_loaded().is_some_and(|b| b.outcome == LazyOutcome::Disk)
+                f.body_if_loaded(self.work_dir()).is_some_and(|b| b.outcome == LazyOutcome::Disk)
                     && *path_verified.get_or_init(|| self.same_disk_file(f.name(), path))
             }
             Origin::ExpectedDisk { path, verified } => *verified.get_or_init(|| {
                 if !self.same_disk_file(f.name(), path) {
                     return false;
                 }
-                let expected = f.text();
+                let expected = f.text(self.work_dir());
                 let expected_hash = content_hash(expected.as_bytes());
                 let verified_path = self.work_dir().join(path);
                 fs::File::open(&verified_path)
@@ -2010,7 +2046,7 @@ impl SourceManager {
 
     /// The buffer's text: always valid UTF-8.
     pub fn text(&self, file: FileId) -> &str {
-        self.file(file).text()
+        self.file(file).text(self.work_dir())
     }
 
     /// The buffer's name: the path as first loaded, or the virtual name.
@@ -2020,7 +2056,7 @@ impl SourceManager {
 
     /// Decoding report for the buffer (empty for virtual and identify-only buffers).
     pub fn load_report(&self, file: FileId) -> &LoadReport {
-        self.file(file).load_report()
+        self.file(file).load_report(self.work_dir())
     }
 
     /// Every buffer created so far, in [`FileId`] order (creation order).
@@ -2057,7 +2093,7 @@ impl SourceManager {
             | Origin::ExpectedDisk { .. }
             | Origin::Virtual
             | Origin::RecordedCopy
-            | Origin::Overlay => f.body_if_loaded()?,
+            | Origin::Overlay => f.body_if_loaded(self.work_dir())?,
         };
         if let Some(orig) = body.original.get() {
             return Some(std::borrow::Cow::Borrowed(orig));
@@ -2097,7 +2133,7 @@ impl SourceManager {
             | Origin::ExpectedDisk { .. }
             | Origin::Virtual
             | Origin::RecordedCopy
-            | Origin::Overlay => f.body_if_loaded()?,
+            | Origin::Overlay => f.body_if_loaded(self.work_dir())?,
         };
         Some(Arc::clone(body.original.get_or_init(|| {
             let text = body.text.as_bytes();
@@ -2210,30 +2246,32 @@ impl SourceManager {
     /// ending in a terminator is column 1 of the (empty) line after it.
     pub fn line_col(&self, loc: Loc) -> Option<LineCol> {
         let (file, f, off) = self.find_file(self.expansion_loc(loc))?;
-        if !f.available() {
+        let wd = self.work_dir();
+        if !f.available(wd) {
             return None;
         }
-        let (line, col) = line_col_in(f.line_starts(), off);
+        let (line, col) = line_col_in(f.line_starts(wd), off);
         Some(LineCol { file, line, col })
     }
 
     /// Number of lines in the buffer, counting the empty line after a
     /// trailing terminator (so an empty buffer has 1 line).
     pub fn line_count(&self, file: FileId) -> u32 {
-        self.file(file).line_starts().len() as u32
+        self.file(file).line_starts(self.work_dir()).len() as u32
     }
 
     /// Text of 1-based `line` without its terminator, or `None` if the
     /// line does not exist.
     pub fn line_text(&self, file: FileId, line: u32) -> Option<&str> {
         let f = self.file(file);
-        if !f.available() {
+        let wd = self.work_dir();
+        if !f.available(wd) {
             return None;
         }
-        let starts = f.line_starts();
+        let starts = f.line_starts(wd);
         let i = (line as usize).checked_sub(1)?;
         let start = *starts.get(i)? as usize;
-        let text = f.text();
+        let text = f.text(wd);
         let end = starts.get(i + 1).map_or(text.len(), |&e| e as usize);
         let s = &text[start..end];
         let s = s.strip_suffix('\n').unwrap_or(s);
@@ -2245,15 +2283,16 @@ impl SourceManager {
     /// the same buffer in order, or not on character boundaries.
     pub fn span_text(&self, span: Span) -> Option<&str> {
         let (lo_file, f, lo) = self.find_file(self.spelling_loc(span.lo))?;
+        let wd = self.work_dir();
         if let Some(d) = self.same_entry_distance(span.lo, span.hi) {
             // Same entry: the spelled range is as long as the span.
-            return f.text().get(lo as usize..(lo + d) as usize);
+            return f.text(wd).get(lo as usize..(lo + d) as usize);
         }
         let (hi_file, _, hi) = self.find_file(self.spelling_loc(span.hi))?;
         if lo_file != hi_file || lo > hi {
             return None;
         }
-        f.text().get(lo as usize..hi as usize)
+        f.text(wd).get(lo as usize..hi as usize)
     }
 
     // ----- macro expansions ----------------------------------------------
@@ -2676,7 +2715,7 @@ impl SourceManager {
     ) {
         let f = self.file(file);
         assert!(at_offset <= f.len(), "line directive offset {at_offset} past end of {file:?}");
-        let (phys_line, _) = line_col_in(f.line_starts(), at_offset);
+        let (phys_line, _) = line_col_in(f.line_starts(self.work_dir()), at_offset);
         let name = new_file_name.map(|n| {
             let _alloc = lock(&self.alloc);
             self.presumed_names.push(n.into())
@@ -2698,10 +2737,11 @@ impl SourceManager {
     /// before it. A line number that would exceed `u32::MAX` saturates.
     pub fn presumed_line_col(&self, loc: Loc) -> Option<PresumedLoc<'_>> {
         let (file, f, off) = self.find_file(self.expansion_loc(loc))?;
-        if !f.available() {
+        let wd = self.work_dir();
+        if !f.available(wd) {
             return None;
         }
-        let (line, col) = line_col_in(f.line_starts(), off);
+        let (line, col) = line_col_in(f.line_starts(wd), off);
         let directive = {
             let dirs = f.line_directives.read().unwrap_or_else(PoisonError::into_inner);
             dirs.partition_point(|d| d.offset <= off).checked_sub(1).map(|i| dirs[i])
@@ -2836,9 +2876,9 @@ mod tests {
 
         let df = sm.load_regular_file(&disk_path).unwrap();
         // Default path: no shared buffer allocated on load or original_bytes().
-        assert!(sm.file(df).body_if_loaded().unwrap().original.get().is_none());
+        assert!(sm.file(df).body_if_loaded(sm.work_dir()).unwrap().original.get().is_none());
         assert_eq!(sm.original_bytes(df).as_deref(), Some(&b"int disk_x;\n"[..]));
-        assert!(sm.file(df).body_if_loaded().unwrap().original.get().is_none());
+        assert!(sm.file(df).body_if_loaded(sm.work_dir()).unwrap().original.get().is_none());
         // Opt-in path: allocated once and shared across callers.
         let b1 = sm.shared_original_bytes(df).unwrap();
         let b2 = sm.shared_original_bytes(df).unwrap();
@@ -2883,7 +2923,10 @@ mod tests {
             let id = sm.load_file(&path).unwrap();
             assert_eq!(sm.file_origin(id), FileOrigin::Disk, "{name}");
             // Before caching: exercises original_bytes' direct / rebuilt path.
-            assert!(sm.file(id).body_if_loaded().unwrap().original.get().is_none(), "{name}");
+            assert!(
+                sm.file(id).body_if_loaded(sm.work_dir()).unwrap().original.get().is_none(),
+                "{name}"
+            );
             assert_eq!(
                 sm.original_bytes(id).as_deref(),
                 Some(expected),
@@ -3049,6 +3092,167 @@ mod tests {
         };
         assert!(sm_a.file_matches_disk(p_a), "ExpectedDisk in exporter dir a");
         assert!(sm_a.file_matches_disk(h_a), "Lazy in exporter dir a");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// WP-3941: a PCH snapshot restores an `Origin::Disk` buffer loaded by
+    /// relative path as `Origin::Lazy { relative path }`. Resolving that lazy
+    /// buffer must join the path against `SourceManager::work_dir`, matching
+    /// `same_disk_file` — never against the process's current directory.
+    #[test]
+    fn snapshot_lazy_relative_path_resolves_against_work_dir() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-snap-wd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(dir_a.join("sub")).unwrap();
+        fs::create_dir_all(dir_b.join("sub")).unwrap();
+
+        // 1. A relative path that does not exist in the process cwd: resolves
+        // against `work_dir` in `a/`, and rejects mismatched contents in `b/`.
+        let rel = Path::new("sub/header.h");
+        let text_a = "int from_dir_a = 1;\n";
+        let text_b = "int from_dir_b = 2;\n";
+        fs::write(dir_a.join(rel), text_a).unwrap();
+        fs::write(dir_b.join(rel), text_b).unwrap();
+
+        let sm_build = SourceManager::new();
+        sm_build.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        let id = sm_build.load_regular_file(rel).unwrap();
+
+        let bytes = kiln_snap::to_bytes(&sm_build);
+
+        // Restore with matching `work_dir` (`dir_a`): reads `dir_a/sub/header.h`
+        // even though the process cwd has no `sub/header.h`.
+        let sm_a: SourceManager = kiln_snap::from_bytes(&bytes).unwrap();
+        sm_a.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        assert!(sm_a.file_matches_disk(id), "lazy relative path resolves under work_dir a");
+        assert_eq!(sm_a.text(id), text_a);
+        assert_eq!(sm_a.loaded_file(rel), Some(id), "by_path rebuilt for work_dir a");
+
+        // Restore with a different `work_dir` (`dir_b`, different content):
+        // must not match disk and must remain unavailable.
+        let sm_b: SourceManager = kiln_snap::from_bytes(&bytes).unwrap();
+        sm_b.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        assert!(!sm_b.file_matches_disk(id), "different content in work_dir b");
+        assert!(sm_b.line_col(sm_b.loc(id, 0)).is_none(), "unavailable in work_dir b");
+
+        // 2. A relative path that DOES exist in the process cwd with the exact
+        // same bytes as `dir_a`, while `dir_b` holds different bytes: before
+        // WP-3941, `resolve_lazy` opened the process-cwd copy (matching the
+        // hash) while `same_disk_file` compared `dir_b/Cargo.toml` with itself,
+        // producing a false `true` from `file_matches_disk` and returning the
+        // process-cwd bytes for `dir_b`.
+        let cwd_rel = Path::new("Cargo.toml");
+        if let Ok(cwd_bytes) = fs::read(cwd_rel) {
+            fs::write(dir_a.join(cwd_rel), &cwd_bytes).unwrap();
+            fs::write(dir_b.join(cwd_rel), b"# different content in dir_b\n").unwrap();
+
+            let sm_cwd_build = SourceManager::new();
+            sm_cwd_build.set_work_dir(WorkDir::at(&dir_a).unwrap());
+            let cid = sm_cwd_build.load_regular_file(cwd_rel).unwrap();
+
+            let cbytes = kiln_snap::to_bytes(&sm_cwd_build);
+
+            let sm_cwd_b: SourceManager = kiln_snap::from_bytes(&cbytes).unwrap();
+            sm_cwd_b.set_work_dir(WorkDir::at(&dir_b).unwrap());
+            assert!(
+                !sm_cwd_b.file_matches_disk(cid),
+                "must not validate against process cwd when work_dir b differs"
+            );
+            assert!(
+                sm_cwd_b.line_col(sm_cwd_b.loc(cid, 0)).is_none(),
+                "must be unavailable under work_dir b, not resolved from process cwd"
+            );
+
+            let sm_cwd_a: SourceManager = kiln_snap::from_bytes(&cbytes).unwrap();
+            sm_cwd_a.set_work_dir(WorkDir::at(&dir_a).unwrap());
+            assert!(sm_cwd_a.file_matches_disk(cid), "resolves against work_dir a");
+            assert_eq!(sm_cwd_a.text(cid).as_bytes(), cwd_bytes.as_slice());
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// WP-3941: `set_work_dir` skips the `by_path` rebuild when it is a no-op
+    /// (`WorkDir::process()` or a manager with no relative disk paths), and
+    /// still rebuilds when installing a fixed directory on a manager holding
+    /// a relative disk path.
+    #[test]
+    fn set_work_dir_skips_noop_by_path_rebuild() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-wd-noop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let sentinel = FileKey::Canonical(PathBuf::from("__kiln_sentinel__"));
+        let sentinel_id = FileId(u32::MAX);
+
+        // 1. Restored manager with only an absolute disk path + virtual buffer:
+        //    both `WorkDir::process()` and a fixed `WorkDir::at(&dir_b)` are
+        //    no-ops for `by_path`.
+        let abs_path = dir_a.join("abs.h");
+        fs::write(&abs_path, "int abs_v = 1;\n").unwrap();
+        let sm_abs_build = SourceManager::new();
+        let abs_id = sm_abs_build.load_regular_file(&abs_path).unwrap();
+        let _ = sm_abs_build.add_virtual("<built-in>", "int v = 0;\n".to_owned()).unwrap();
+        let abs_bytes = kiln_snap::to_bytes(&sm_abs_build);
+
+        let sm_proc: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
+        lock(&sm_proc.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_proc.set_work_dir(WorkDir::process());
+        assert!(
+            lock(&sm_proc.by_path).contains_key(&sentinel),
+            "WorkDir::process() must not rebuild by_path"
+        );
+        assert_eq!(sm_proc.loaded_file(&abs_path), Some(abs_id));
+
+        let sm_fixed_abs: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
+        lock(&sm_fixed_abs.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_fixed_abs.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        assert!(
+            lock(&sm_fixed_abs.by_path).contains_key(&sentinel),
+            "fixed WorkDir with only absolute/virtual entries must not rebuild by_path"
+        );
+        assert_eq!(sm_fixed_abs.loaded_file(&abs_path), Some(abs_id));
+
+        // 2. Restored manager with a relative disk path:
+        //    - `WorkDir::process()` is a no-op and still locks `work_dir` so a
+        //      subsequent `set_work_dir` has no effect.
+        //    - `WorkDir::at(&dir_a)` rebuilds `by_path` against `dir_a`.
+        let rel = Path::new("rel.h");
+        fs::write(dir_a.join(rel), "int rel_v = 2;\n").unwrap();
+        let sm_rel_build = SourceManager::new();
+        sm_rel_build.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        let rel_id = sm_rel_build.load_regular_file(rel).unwrap();
+        let rel_bytes = kiln_snap::to_bytes(&sm_rel_build);
+
+        let sm_rel_proc: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
+        lock(&sm_rel_proc.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_rel_proc.set_work_dir(WorkDir::process());
+        assert!(
+            lock(&sm_rel_proc.by_path).contains_key(&sentinel),
+            "WorkDir::process() must not rebuild by_path even with relative paths"
+        );
+        // Second call must have no effect (first call locked `work_dir`).
+        sm_rel_proc.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        assert!(
+            lock(&sm_rel_proc.by_path).contains_key(&sentinel),
+            "second set_work_dir call must be ignored"
+        );
+        assert_eq!(sm_rel_proc.work_dir(), &WorkDir::process());
+
+        let sm_rel_fixed: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
+        lock(&sm_rel_fixed.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_rel_fixed.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        assert!(
+            !lock(&sm_rel_fixed.by_path).contains_key(&sentinel),
+            "fixed WorkDir with a relative path must rebuild by_path"
+        );
+        assert_eq!(sm_rel_fixed.loaded_file(rel), Some(rel_id));
 
         let _ = fs::remove_dir_all(&root);
     }

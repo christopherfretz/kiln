@@ -572,24 +572,30 @@ simple-capture there fails as a capture of a variable without automatic
 storage duration; an init-capture alone is allowed (tests
 `expr.prim.lambda.capture/capture-default-*.cpp`).
 
-**Enclosing locals in deferred requires-clauses** (WP-3953). When a
-constrained lambda or local class member inside a template function,
-generic lambda, or class template member function has its deferred
-constraints checked (`Substituter::seed_enclosing_params`), enclosing
-`(pattern_fn, inst_fn, target_child)` triples are recorded lazily and
-expanded by `map_enclosing_locals` only when substitution actually looks
-up a local declaration belonging to one of those enclosing pattern
-functions (avoiding body walks when constraints name no enclosing locals).
-`map_enclosing_locals` maps pattern local declarations (`Var`, `Binding`,
-`Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`, `TypeAlias`,
-`Function`, `NamespaceAlias`) to their instantiated counterparts by
-`(kind, name, loc)` with ambiguity rejection (duplicate keys stay
-unmapped), reading `InstFrame::subst_locals` (scoped per `template for`
-expansion iteration) while the enclosing body is still being substituted
+**Enclosing locals in deferred requires-clauses** (WP-3953, WP-3975,
+WP-3981). When `Substituter::record_member_constraints` records deferred
+constraints for a local entity inside an enclosing function
+(`constraint_has_enclosing_fn`), it also captures and composes the active
+`Substituter::locals` mappings into the transient
+`FnState::member_constraint_locals` table on the outermost open function
+(propagated to lambda
+conversion thunks in `share_call_constraints` and implicit `operator==` in
+`declare_implicit_eq`). `constraint_subst` seeds `sub.locals` from this
+table before substituting an atom, so `template for` expansion variables
+(`I`) and iteration locals (`K`) resolve directly in both template and
+non-template functions (even while the enclosing non-template function's
+body is still being parsed and across nested `template for` / generic
+lambdas). When `member_constraint_locals` is absent (for example after
+loading a completed inline function from a PCH),
+`Substituter::seed_enclosing_params` records enclosing
+`(pattern_fn, inst_fn, target_child)` triples lazily and
+`map_enclosing_locals` expands them on demand by `(kind, name, loc)` with
+ambiguity rejection, reading `InstFrame::subst_locals` while instantiating
 and walking the attached body along the lexical scope path to
 `target_child` (`collect_locals_for_target`) once complete (tests
 `expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
-`stmt.expand/requires-enclosing-local{,-fail}.cpp`).
+`stmt.expand/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-expansion-var-{run,fail}.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

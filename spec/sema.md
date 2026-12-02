@@ -4296,8 +4296,11 @@ instantiation unless stated.
        declarations). A member function template of a class that is not
        a template, and a namespace member defined with a qualified name,
        take the definition's.
-     - An explicit specialization has its own parameters and their
-       attributes only.
+     - An explicit specialization of a function template has its own
+       parameters. It substitutes and inherits rule 2 attributes from
+       the corresponding parameters of the primary template's first
+       declaration (WP-3996). Its written attributes take precedence
+       under rule 2's attribute matching rules.
      - `pass_object_size` on the definition only declares another
        template (an overload, rule 2), which overload resolution prefers.
      Function-level attributes do not have the problem: a

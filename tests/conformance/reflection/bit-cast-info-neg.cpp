@@ -1,12 +1,11 @@
-// [bit.cast]/2 (the working draft, P4101R1): "Constant When: Neither To nor
-// From has constexpr-unknown representation", and `std::meta::info` has
-// constexpr-unknown representation ([expr.const.core]/1.2). A bit cast
-// from or to `info`, or a class holding one, is well-formed (`info` is
-// scalar, so trivially copyable; bit-cast-info-run.cpp) but never a
-// constant expression: in every manifestly constant-evaluated context, in
-// the non-dependent spelling and once instantiated. kiln's wording (clang
-// has no such note); GCC 16.1 makes each cast ill-formed instead ("cannot
-// be used with consteval-only types"; docs/status/deviations.md).
+// [bit.cast]/2 (P4101R1): "Constant When: Neither To nor From has
+// constexpr-unknown representation", and `std::meta::info` has
+// constexpr-unknown representation ([expr.const.core]/1.2). A bit cast from
+// or to `info`, or a class holding one, is well-formed (bit-cast-info-run.cpp)
+// but never a constant expression: in every manifestly constant-evaluated
+// context, non-dependent and once instantiated. kiln's wording (clang has no
+// such note); GCC 16.1 makes each cast ill-formed instead ("cannot be used
+// with consteval-only types"; docs/status/deviations.md).
 //@ expect: compile-fail
 //@ args: -freflection
 //@ skip(clang): clang 19/22 do not implement P2996 reflection
@@ -28,6 +27,7 @@
 //@ diag: 59:20 note "bit_cast from a type with constexpr-unknown representation ('std::meta::info') is not allowed in a constant expression"
 //@ diag: 60:30 error "substitution into constraint expression resulted in a non-constant expression"
 //@ diag: 61:14 note "while checking constraint satisfaction for template 'rq<info>' required here"
+//@ diag: 60:30 note "bit_cast from a type with constexpr-unknown representation ('std::meta::info') is not allowed in a constant expression"
 //@ diag: 61:14 error "no matching function for call to 'rq'"
 //@ diag: 60:71 note "candidate template ignored: constraints not satisfied [with T = info]"
 //@ diag: 62:57 error "constexpr variable 'v' must be initialized by a constant expression"

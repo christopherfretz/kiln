@@ -1103,7 +1103,13 @@ fn body(r: &mut R<'_>) -> Res<Capsule> {
     let nfiles = r.count(12)?;
     let mut files = Vec::with_capacity(nfiles);
     for _ in 0..nfiles {
-        files.push(CapsuleFile { path: r.str()?, disk_path: r.str()?, text: r.str()? });
+        let path = r.str()?;
+        let disk_path = r.str()?;
+        if !disk_path.is_empty() && !Path::new(&disk_path).is_absolute() {
+            return corrupt("relative disk path");
+        }
+        let text = r.str()?;
+        files.push(CapsuleFile { path, disk_path, text });
     }
     if files.is_empty() {
         return corrupt("no main file");
@@ -1483,6 +1489,28 @@ mod tests {
         }
         assert!(read_sections(&block[..block.len() - 1]).is_err());
         assert!(read_sections(&block[..3]).is_err());
+    }
+
+    /// WP-3941: a non-empty `disk_path` must be absolute; a relative one is
+    /// rejected as corrupt, while an empty one (virtual / in-memory buffer) is
+    /// accepted.
+    #[test]
+    fn relative_disk_path_rejected_as_corrupt() {
+        let mut virt = sample();
+        virt.files[0].disk_path.clear();
+        let bytes = write(&virt);
+        assert_eq!(read(&bytes), Ok(virt));
+
+        for bad in ["m.cppm", "./h.h", "sub/h.h"] {
+            let mut c = sample();
+            c.files[1].disk_path = bad.into();
+            let bytes = write(&c);
+            assert_eq!(
+                read(&bytes),
+                Err(BmiError::Corrupt("relative disk path".to_owned())),
+                "disk_path={bad:?}"
+            );
+        }
     }
 
     /// `-o /dev/null` writes through the device; renaming a temporary file

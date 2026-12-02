@@ -6332,6 +6332,7 @@ impl Sema<'_, '_> {
             && method
             && !friend
             && !in_class
+            && !(self.at_explicit_head() && self.templ.explicit_inst.is_some())
             && self.kind_of(p) == fkind
             && let Some((id, sel)) = self.defaulted_member_definition(p)
         {

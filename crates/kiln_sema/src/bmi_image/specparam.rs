@@ -12,6 +12,7 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
+use kiln_ast::templates::SpecKind;
 
 use super::body::PARAM;
 use super::{DeclRec, Image, Locs, Payload, W, Writer};
@@ -84,24 +85,31 @@ impl Writer<'_, '_, '_> {
 }
 
 impl Sema<'_, '_> {
-    /// The default arguments of the function template specializations
-    /// the image names: the importer declared them before their
-    /// patterns' defaults were built, so each is deferred again as
-    /// substitution defers it (`defer_default_args`, [temp.inst]/12),
-    /// and the ones a body uses are instantiated, as the replay's call
-    /// did.
-    pub(super) fn image_spec_defaults(&mut self, img: &Image, ids: &[DeclId], main: &Locs) {
-        let params = |s: &Self, f: DeclId| -> Vec<DeclId> {
-            s.ast
-                .decls
-                .function(f)
-                .map_or_else(Vec::new, |fd| s.ast.lists.iter(fd.params).collect())
-        };
+    /// Rebuilds defaults after the primary templates' expressions have
+    /// arrived, and restores inherited diagnostic messages to written
+    /// specializations. A default stays pending until a call needs it,
+    /// including calls inside the module's carried bodies.
+    pub(super) fn image_spec_defaults_and_messages(
+        &mut self,
+        img: &Image,
+        ids: &[DeclId],
+        params: &[DeclId],
+        main: &Locs,
+    ) {
         for (r, rec) in img.decls.iter().enumerate() {
-            let Payload::Spec { .. } = rec.payload else { continue };
-            let Some(&f) = ids.get(r) else { continue };
-            let Some(pat) = self.ast.spec_info(f).map(|(_, i)| i.from) else { continue };
-            let (pp, fp) = (params(self, pat), params(self, f));
+            let f = ids[r];
+            let pat = match rec.payload {
+                Payload::Spec { .. } => self.ast.spec_info(f).map(|(_, i)| i.from),
+                Payload::Function { .. } => img.cspecs.get_fn(r as u32).and_then(|c| {
+                    let tmpl = ids[c.template_rec() as usize];
+                    let pat = self.pattern_of(self.inst_template(tmpl))?;
+                    self.image_fn_spec_messages(f, pat);
+                    Some(pat)
+                }),
+                _ => None,
+            };
+            let Some(pat) = pat else { continue };
+            let (pp, fp) = (self.param_decls(pat), self.param_decls(f));
             if self.ast.decls.function(f).is_none() || pp.len() != fp.len() {
                 continue;
             }
@@ -125,11 +133,29 @@ impl Sema<'_, '_> {
         let k = super::body::EXPR_KINDS.iter().position(|&k| k == ExprKind::CXXDefaultArgExpr);
         for e in &img.bodies.exprs {
             let Some(&w) = e.words.first() else { continue };
-            if Some(usize::from(e.kind)) != k || !is_spec_param(w) {
+            if Some(usize::from(e.kind)) != k {
                 continue;
             }
-            let Some(p) = self.image_spec_param(ids, w) else { continue };
-            let f = ids[spec_param_rec(w) as usize];
+            let (f, p) = if is_spec_param(w) {
+                let Some(p) = self.image_spec_param(ids, w) else { continue };
+                (ids[spec_param_rec(w) as usize], p)
+            } else {
+                // A written specialization's parameters are ordinary
+                // Function-record parameters, with global PARAM indices.
+                if w & (PARAM | super::requires::REQP) != PARAM {
+                    continue;
+                }
+                let Some(&p) = params.get((w & !PARAM) as usize) else { continue };
+                let Some(f) = self.ast.decls.get(p).ctx() else { continue };
+                if !self
+                    .ast
+                    .spec_info(f)
+                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                {
+                    continue;
+                }
+                (f, p)
+            };
             let _ = self.instantiate_lazy_default(f, p, main.get(e.loc));
         }
     }
