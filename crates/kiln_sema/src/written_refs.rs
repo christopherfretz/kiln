@@ -1532,6 +1532,20 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: crate::lookup::LookupKind,
     ) -> Option<(crate::lookup::Found, crate::lookup::WalkProvenance)> {
+        // A re-run of the entry's lookup notes no lookup-time mark
+        // (spec/ast.md §18.17.1).
+        self.lmarks.suspend(true);
+        let r = self.written_walk_inner(r, name, kind);
+        self.lmarks.suspend(false);
+        r
+    }
+
+    fn written_walk_inner(
+        &self,
+        r: &WrittenRef,
+        name: DeclName,
+        kind: crate::lookup::LookupKind,
+    ) -> Option<(crate::lookup::Found, crate::lookup::WalkProvenance)> {
         Some(match r.qualifier.link() {
             QualLink::None if r.role == RefRole::Operator => {
                 self.lookup_operator_name_provenance(name)

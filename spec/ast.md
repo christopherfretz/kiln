@@ -7920,8 +7920,10 @@ Which lookup is a row's:
 - **The window.** The parser reports the end of each token it consumes
   and of the token it is then at (`Sema::note_token_end`, from
   `Parser::bump`). A lookup (`lookup_in_dn`, `lookup_name_scoped`,
-  `lookup_in_class_dn`, a non-dependent qualified walk, the parser's
-  classification) notes its mark under the end of the current token,
+  `lookup_name_provenance`, whose walk keeps §18.7.1's provenance: a
+  user-defined literal's literal operator, a named
+  operator-function-id, a template-id's name; `lookup_in_class_dn`, a
+  non-dependent qualified walk, the parser's classification) notes its mark under the end of the current token,
   of the last consumed token and of the token before that one (a
   nested-name-specifier's name is looked up once its `::` is consumed).
   A lookup the parser's lookahead runs for a name ahead (tentative
@@ -7965,7 +7967,8 @@ Which lookup is a row's:
   While an operator's or `->`'s candidate search runs, the window takes
   no notes (it is not at a name).
 - **Not noted.** Lookups inside an instantiation frame (the parser is
-  not at their names) and the table's own re-walks. Notes no row took
+  not at their names) and the table's own re-walks (`written_walk`,
+  `fill_written_provenance`). Notes no row took
   are dropped at the end of each top-level declaration
   (`Sema::end_ref_mark_notes`), so the notes held at once stay bounded
   by one declaration's names.
@@ -8142,7 +8145,9 @@ block-scope and namespace-scope directives and the index;
 nested-name-specifier name after a template-id, at namespace and block
 scope, in a tentatively parsed declaration and in a declarator's
 qualifier; `marks-inst`: the printer skipping instantiation-made
-declarations; `marks-pch` and `marks-pch-include`: a PCH round trip
+declarations; `marks-oper-names`: user-defined literals, named
+operator-function-id calls and template-ids, unqualified and
+qualified; `marks-pch` and `marks-pch-include`: a PCH round trip
 against the same prefix as an `-include`), and `header-macro-span.cpp`
 (the span fix, marks off).
 

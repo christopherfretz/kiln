@@ -496,12 +496,15 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_name_dn`] with the provenance of its scope walk
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Like it, the lookup of a name notes its
+    /// lookup-time mark (§18.17.1); the table's re-walk
+    /// ([`Sema::written_walk`]) does not.
     pub(crate) fn lookup_name_provenance(
         &self,
         dname: DeclName,
         kind: LookupKind,
     ) -> (Found, WalkProvenance) {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, false, true)
     }
 
