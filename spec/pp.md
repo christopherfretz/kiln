@@ -2000,7 +2000,7 @@ directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 227; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
 per made row 8 bytes plus 4 per operand, per stringize entry with at
