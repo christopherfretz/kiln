@@ -474,6 +474,35 @@ fn harness_take() -> HarnessCounts {
     HARNESS.with(|h| h.replace(HarnessCounts::default()))
 }
 
+/// Counts by [`kiln_ast::ns_lookup::view_tally`] name.
+type Tally = HashMap<&'static str, u64>;
+
+thread_local! {
+    /// The accept arms of the view's matched answers and the refusal
+    /// rules of its refusals ([`assert_view_matches_move`]).
+    static TALLIES: std::cell::RefCell<(Tally, Tally)> =
+        std::cell::RefCell::new((Tally::new(), Tally::new()));
+}
+
+/// This thread's accept-arm and refusal-rule tallies, reset.
+fn tally_take() -> (Tally, Tally) {
+    TALLIES.with(|t| std::mem::take(&mut *t.borrow_mut()))
+}
+
+/// Adds `b` to `a`.
+fn merge_tally(a: &mut Tally, b: &Tally) {
+    for (&k, &v) in b {
+        *a.entry(k).or_default() += v;
+    }
+}
+
+/// `name count` pairs, sorted by name.
+fn show_tally(t: &Tally) -> String {
+    let mut v: Vec<_> = t.iter().collect();
+    v.sort();
+    v.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ")
+}
+
 thread_local! {
     /// The last moved programs parsed ([`parse_moved`]).
     static MOVED: std::cell::RefCell<Vec<(String, Option<std::rc::Rc<Unit>>)>> =
@@ -617,11 +646,26 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
     if cf.is_empty() {
         return;
     }
+    kiln_ast::ns_lookup::view_tally();
     let viewed = lookup_in_namespace(&u.ast, ns, name, cf);
+    let used = kiln_ast::ns_lookup::view_tally();
     let Ok(Some(viewed)) = viewed.as_ref().map(|r| u.canonical(r, cf)) else {
         harness_count(|c| c.refused += 1);
+        // Each refusal by the rules the stability test met (a structural
+        // refusal when none).
+        let mut why: Vec<&'static str> =
+            used.iter().filter(|(n, _)| n.starts_with('-')).map(|&(n, _)| n).collect();
+        if why.is_empty() {
+            why.push("structural");
+        }
+        TALLIES.with(|t| {
+            for n in why {
+                *t.borrow_mut().1.entry(n).or_default() += 1;
+            }
+        });
         return;
     };
+    let mut matched = false;
     let spelled_name = match u.ast.names.view(name) {
         DeclNameView::Identifier(s) => Some(u.i.as_str(s).to_owned()),
         DeclNameView::Operator(_) => u.ast.names.simple_spelling(name, &u.i),
@@ -654,6 +698,16 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
             u.src
         );
         harness_count(|c| c.matched += 1);
+        matched = true;
+    }
+    if matched {
+        TALLIES.with(|t| {
+            for &(n, k) in &used {
+                if n.starts_with('+') {
+                    *t.borrow_mut().0.entry(n).or_default() += k;
+                }
+            }
+        });
     }
 }
 
@@ -1984,7 +2038,12 @@ fn counterfactual_move_carried_members() {
 }
 
 /// A function template moved with its explicit specialization (both
-/// listed) is answered; the specialization moved without it is refused.
+/// listed) is refused in the destination: the two declarations of `f`
+/// there are grouped only when both are stable, and neither is (a
+/// function template after the front is not walked; the
+/// specialization's template-id names the template it specializes,
+/// table A `SpecTarget`, no accept arm). The specialization moved
+/// without it is refused too.
 #[test]
 fn counterfactual_template_moved_with_specialization() {
     let u = parse(
@@ -1999,7 +2058,7 @@ fn counterfactual_template_moved_with_specialization() {
         remove: &[(a, t), (a, spec)],
         ..Default::default()
     };
-    assert_eq!(u.qc("B", "f", &cf), "f@1 own");
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(t));
     assert_eq!(u.qc("A", "f", &cf), "");
     let cf = NsCounterfactual { add: &[(b, spec)], remove: &[(a, spec)], ..Default::default() };
     assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(spec));
@@ -3133,102 +3192,364 @@ impl GenRng {
     }
 }
 
-/// The parameter types the generator writes.
-const GEN_TYPES: &[&str] = &[
+/// The generator's fixed prelude: the gadgets (each a meaning a move can
+/// change) and the classes, templates and namespaces the carriers reach
+/// them through (spec/ast.md §4.3.1 Tests). It precedes every edit
+/// (unless a move goes to `Nk`), so its declarations are R0.
+const GEN_PRELUDE: &str = "typedef char Arr[4];
+struct S0 {};
+struct B1 { typedef int Inner; struct Cls {}; enum E { e1 }; };
+struct B2 { typedef char Inner; struct Cls {}; enum E { e2 }; };
+typedef B1 Base;
+template <int K> struct Wv { typedef int Inner; struct Cls {}; };
+template <> struct Wv<8> { typedef char Inner; struct Cls {}; };
+template <bool C, class X, class Y> struct Cond { typedef X type; };
+template <class X, class Y> struct Cond<false, X, Y> { typedef Y type; };
+template <class X, int K = sizeof(X)> struct Vs { typedef int type; };
+template <class X> struct Vs<X, 8> { typedef char type; };
+template <class X, class Y = typename Vs<X>::type> struct P2 {};
+template <class X, class Y = X*> struct P1 {};
+template <class X> struct Box {};
+template <class X> struct Tm { typedef X In2; struct Cl {}; };
+typedef Tm<int>::Cl PreCl;
+int probe(...);
+template <class X, class Y = decltype(probe(X()))> struct P3 {};
+template <class X> using Al2 = typename Vs<X>::type;
+struct Plain { struct In {}; enum En { en }; typedef int Td; };
+struct Kid : Plain {};
+struct UD : B1 { using B1::Inner; };
+template <class X> struct W { W(X); };
+void f(void*); void g(void*);
+namespace D { struct S {}; void f(S*); void g(S*); }
+namespace Nk { struct K {}; }
+";
+
+/// Carriers whose names the prelude declares: each reaches a gadget
+/// through one row of tables A–C (a terminal name, a namespace or class
+/// qualifier, a typedef, a template argument or default, a value, an
+/// operand, an elaborated-type-specifier, a member pointer), some
+/// composed to depth 2.
+const GEN_ANY: &[&str] = &[
     "int",
     "long",
-    "S",
-    "T",
-    "::S",
-    "D::S",
-    "int (&)[N]",
-    "int (&)[2]",
+    "S0*",
+    "Plain",
+    "Arr*",
+    "Arr&",
+    "Base*",
+    "B1",
+    "::S0",
+    "::Base*",
+    "Nk::K",
+    "::Nk::K*",
+    "Plain::In",
+    "Plain::En",
+    "Plain::Td",
+    "Kid::In",
+    "Base::Inner",
+    "Base::Cls",
+    "UD::Inner",
+    "B1::E",
+    "Box<S0>",
+    "Box<Base>",
+    "Box<Arr>",
+    "P1<S0>",
+    "P1<Plain::In>",
+    "Box<P1<Base> >",
+    "Tm<int>::Cl",
+    "Tm<S0>::Cl",
+    "Tm<Base>::In2",
+    "PreCl",
+    "P2<S0>",
+    "P2<S0, char>",
+    "P2<S0, int>",
+    "P3<Nk::K>",
+    "P3<Nk::K, char>",
+    "Wv<8>::Inner",
+    "Wv<4>::Cls",
+    "char (&)[2]",
+    "char (&)[sizeof(S0)]",
+    "Cond<true, B1, B2>::type",
+    "void (*)() noexcept(sizeof(Arr) == 8)",
+    "void (*)() noexcept",
+    "int Plain::*",
+    "int S0::*",
+    "struct S0*",
+    "struct Plain*",
+    "enum Plain::En",
+    "class B1*",
+    "struct B2*",
+    "struct Kid*",
+    "class UD&",
+    "struct Nw*",
+    "decltype(probe(Nk::K()))",
+    "Al2<S0>",
     "W<int>",
-    "D::W<long>",
     "decltype(W(0))",
-    "decltype(D::W(0))",
-    "decltype(N)",
 ];
 
-/// One generated namespace-scope declaration (a using-directive too when
-/// `directive`).
-fn gen_decl(r: &mut GenRng, directive: bool) -> String {
-    match r.below(if directive { 19 } else { 18 }) {
-        0 => "struct S {};".to_owned(),
-        1 => "struct T {};".to_owned(),
-        2 => format!("using T = {};", r.pick(&["int", "long", "S", "::S", "D::S", "W<int>"])),
-        3 => format!("using S = {};", r.pick(&["int", "long", "T", "decltype(W(0))"])),
-        4 => format!("constexpr int N = {};", r.pick(&["1", "2", "M"])),
-        5 | 6 => format!("void f({});", r.pick(GEN_TYPES)),
-        7 => format!("void g({});", r.pick(GEN_TYPES)),
-        8 => format!("void f({}, {});", r.pick(GEN_TYPES), r.pick(GEN_TYPES)),
-        9 => format!("void g({}) {{}}", r.pick(GEN_TYPES)),
-        // Two declarations (split by `gen_block`).
-        10 => format!(
-            "template <class X> struct W {{ W(X); }};\u{1}W(int) -> W<{}>;",
-            r.pick(&["int", "long"])
-        ),
-        11 => format!("W(long) -> W<{}>;", r.pick(&["int", "long"])),
-        12 => format!("bool operator==(S, {});", r.pick(GEN_TYPES)),
-        13 => format!("inline namespace I {{ void f({}); }}", r.pick(GEN_TYPES)),
-        14 => format!("using D::{};", r.pick(&["f", "S", "W", "g"])),
-        15 => format!("using ::{};", r.pick(&["f", "g"])),
-        16 => format!("void f(W<{}>);", r.pick(GEN_TYPES)),
-        17 => format!("using V = {};", r.pick(GEN_TYPES)),
-        _ => "using namespace D;".to_owned(),
-    }
+/// Carriers that name a class `B` declares before its functions (the
+/// second field): the content a move can change, after the front.
+const GEN_IN_B: &[(&str, &str)] = &[
+    ("Sz*", "Sz"),
+    ("P2<Sz>", "Sz"),
+    ("P2<Sz, char>", "Sz"),
+    ("P2<Sz, int>", "Sz"),
+    ("Box<Sz>", "Sz"),
+    ("P1<Sz>", "Sz"),
+    ("Al2<Sz>", "Sz"),
+    ("Tm<Sz>::Cl", "Sz"),
+    ("int Sz::*", "Sz"),
+    ("struct Sz*", "Sz"),
+    ("char (&)[sizeof(Sz)]", "Sz"),
+    ("Wv<sizeof(Sz)>::Inner", "Sz"),
+    ("Dz::Inner", "Dz"),
+    ("Dz::Cls", "Dz"),
+    ("Dz*", "Dz"),
+    ("Box<Dz>", "Dz"),
+    ("Dc::Inner", "Dc"),
+    ("Q::In", "Q"),
+    ("Q::En", "Q"),
+    ("Box<Q::In>", "Q"),
+    ("P1<Q::In>", "Q"),
+    ("Q*", "Q"),
+    ("Al", "Al"),
+    ("Al*", "Al"),
+    ("Box<Al>", "Al"),
+];
+
+/// Overload pairs a gadget may merge or split (the plain answer has two
+/// entities; a move can make it one, or the other way).
+const GEN_PAIRS: &[(&str, &str, &str)] = &[
+    ("P2<Sz>", "P2<Sz, char>", "Sz"),
+    ("P2<Sz>", "P2<Sz, int>", "Sz"),
+    ("Dz::Inner", "char", "Dz"),
+    ("Dz::Inner", "int", "Dz"),
+    ("Dc::Inner", "char", "Dc"),
+    ("Wv<sizeof(Sz)>::Inner", "char", "Sz"),
+    ("Al2<Sz>", "char", "Sz"),
+    ("char (&)[sizeof(Sz)]", "char (&)[8]", "Sz"),
+    ("Base::Inner", "char", ""),
+    ("Base*", "B2*", ""),
+    ("Arr*", "char (*)[8]", ""),
+    ("P2<S0>", "P2<S0, char>", ""),
+    ("S0*", "::S0*", ""),
+    ("Plain::In", "::Plain::In", ""),
+    ("Q::In", "Q::In*", "Q"),
+];
+
+/// The generator's state: the source of choices and the comment token
+/// counter.
+struct Gen {
+    r: GenRng,
+    k: u32,
 }
 
-/// `lo..=hi` generated declarations, each made unique by a comment
-/// token after its first word (`using /*k7*/ ::g;`): its extent's text
-/// tells it apart from a declaration written the same way.
-fn gen_block(r: &mut GenRng, k: &mut u32, lo: usize, hi: usize, directive: bool) -> String {
-    let n = lo + r.below(hi - lo + 1);
-    let mut out: Vec<String> = Vec::new();
-    for _ in 0..n {
-        for d in gen_decl(r, directive).split('\u{1}') {
-            *k += 1;
-            out.push(match d.split_once(' ') {
-                Some((head, rest)) => format!("{head} /*k{k}*/ {rest}"),
-                None => d.to_owned(),
-            });
+impl Gen {
+    /// `/*kN*/`, a fresh token (its extent's text tells a declaration
+    /// apart from one written the same way).
+    fn tok(&mut self) -> String {
+        self.k += 1;
+        format!("/*k{}*/", self.k)
+    }
+
+    /// A carrier from the prelude's names, or from `in_b`'s classes too.
+    fn carrier(&mut self, in_b: &[&str]) -> String {
+        let local: Vec<&str> =
+            GEN_IN_B.iter().filter(|(_, need)| in_b.contains(need)).map(|&(c, _)| c).collect();
+        if !local.is_empty() && self.r.below(2) == 0 {
+            return self.r.pick(&local).to_owned();
+        }
+        self.r.pick(GEN_ANY).to_owned()
+    }
+
+    /// A function declaration of `name` (one or two parameters), or
+    /// sometimes a function template.
+    fn func(&mut self, name: &str, in_b: &[&str]) -> String {
+        let t = self.tok();
+        let a = self.carrier(in_b);
+        if self.r.below(10) == 0 {
+            format!("template <class X> void {t} {name}(X, {a});")
+        } else if self.r.below(4) == 0 {
+            let b = self.carrier(in_b);
+            format!("void {t} {name}({a}, {b});")
+        } else {
+            format!("void {t} {name}({a});")
         }
     }
-    out.join(" ")
-}
 
-/// One generated unit: fixed names every arm may use (each also declared
-/// again, or differently, by some arms), `D`, the translation unit, `A`
-/// and `B` (sometimes reopened).
-fn gen_source(r: &mut GenRng) -> String {
-    let k = &mut 0;
-    let mut src = String::from(
-        "constexpr int M = 3; template <class X> struct W { W(X); };
-         void f(char); void g(char);\n",
-    );
-    let _ = writeln!(
-        src,
-        "namespace D {{ template <class X> struct W {{ W(X); }}; void f(char); {} }}",
-        gen_block(r, k, 0, 2, false)
-    );
-    let _ = writeln!(src, "{}", gen_block(r, k, 0, 2, true));
-    let _ = writeln!(src, "namespace A {{ {} }}", gen_block(r, k, 1, 4, true));
-    let _ = writeln!(src, "{}", gen_block(r, k, 0, 1, false));
-    let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, k, 0, 3, true));
-    if r.below(2) == 0 {
-        let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, k, 0, 2, true));
+    /// A merge-or-split pair of `f` overloads.
+    fn pair(&mut self, in_b: &[&str]) -> Option<String> {
+        let ok: Vec<(&str, &str)> = GEN_PAIRS
+            .iter()
+            .filter(|(_, _, need)| need.is_empty() || in_b.contains(need))
+            .map(|&(a, b, _)| (a, b))
+            .collect();
+        if ok.is_empty() {
+            return None;
+        }
+        let (a, b) = ok[self.r.below(ok.len())];
+        let (t1, t2) = (self.tok(), self.tok());
+        Some(format!("void {t1} f({a}); void {t2} f({b});"))
     }
-    src
+
+    /// A structural declaration (using-declarations and directives, an
+    /// inline namespace, an operator), each valid in any namespace.
+    fn structural(&mut self, in_b: &[&str]) -> String {
+        let t = self.tok();
+        match self.r.below(6) {
+            0 => format!("using {t} D::f;"),
+            1 => format!("using {t} ::g;"),
+            2 => format!("using {t} namespace D;"),
+            3 => {
+                let f = self.func("f", in_b);
+                format!("inline namespace {t} I {{ {f} }}")
+            }
+            4 => {
+                let c = self.carrier(in_b);
+                format!("bool {t} operator==(S0, {c});")
+            }
+            _ => format!("using {t} ::f;"),
+        }
+    }
+
+    /// `A`'s members: gadgets that shadow prelude names (moved into `B`,
+    /// or `probe` into `Nk`, they change what `B`'s names find), classes
+    /// carrying friends (with and without bases), functions and
+    /// structural declarations, shuffled.
+    fn block_a(&mut self) -> String {
+        let mut items: Vec<String> = Vec::new();
+        let shadows: [&str; 6] = [
+            "typedef {t} char Arr[8];",
+            "typedef {t} B2 Base;",
+            "struct {t} S0 { int pad[2]; };",
+            "struct {t} Plain { struct In {}; enum En { en2 }; typedef long Td; };",
+            "char {t} probe(Nk::K);",
+            "template <class X> struct {t} W { W(X); }; W({t2} int) -> W<long>;",
+        ];
+        for s in shadows {
+            if self.r.below(3) == 0 {
+                let (t, t2) = (self.tok(), self.tok());
+                items.push(s.replace("{t}", &t).replace("{t2}", &t2));
+            }
+        }
+        if self.r.below(2) == 0 {
+            let (t, t2, t3, t4, t5) = (self.tok(), self.tok(), self.tok(), self.tok(), self.tok());
+            let c = self.carrier(&[]);
+            // Its own name inside is the injected-class-name (a type, a
+            // qualifier); a hidden friend beside a namespace operator.
+            let own = ["Fa*", "M&", "const Fa&", "Fa::M*"][self.r.below(4)];
+            let mut body = format!(
+                "struct {t2} M {{}}; friend {t3} void f(M*); friend {t4} void f({own}, {c});"
+            );
+            if self.r.below(2) == 0 {
+                let _ = write!(body, " friend {t5} bool operator==(const Fa&, const Fa&);");
+            }
+            let mut fa = format!("struct {t} Fa {{ {body} }};");
+            if self.r.below(4) == 0 {
+                let _ = write!(fa, " bool {} operator==(const Fa&, int);", self.tok());
+            }
+            items.push(fa);
+        }
+        if self.r.below(4) == 0 {
+            let (t, t2) = (self.tok(), self.tok());
+            let c = self.carrier(&[]);
+            items.push(format!("struct {t} Fb : B1 {{ friend {t2} void f(Fb*, {c}); }};"));
+        }
+        for _ in 0..=self.r.below(3) {
+            let name = if self.r.below(4) == 0 { "g" } else { "f" };
+            items.push(self.func(name, &[]));
+        }
+        if self.r.below(3) == 0 {
+            items.push(self.structural(&[]));
+        }
+        for i in (1..items.len()).rev() {
+            items.swap(i, self.r.below(i + 1));
+        }
+        items.join(" ")
+    }
+
+    /// One opening of `B`: classes whose content a move may change
+    /// (first opening only), then functions, merge-or-split pairs and
+    /// structural declarations.
+    fn block_b(&mut self, classes: &mut Vec<&'static str>, first: bool) -> String {
+        let mut out: Vec<String> = Vec::new();
+        if first {
+            if self.r.below(3) != 0 {
+                out.push(format!("struct {} Sz {{ Arr x; }};", self.tok()));
+                classes.push("Sz");
+                if self.r.below(2) == 0 {
+                    out.push(format!(
+                        "struct {} Dc : Cond<sizeof(Sz) == 8, B2, B1>::type {{}};",
+                        self.tok()
+                    ));
+                    classes.push("Dc");
+                }
+            }
+            if self.r.below(2) == 0 {
+                out.push(format!("struct {} Dz : Base {{}};", self.tok()));
+                classes.push("Dz");
+            }
+            if self.r.below(3) != 0 {
+                out.push(format!(
+                    "struct {} Q {{ struct In {{}}; enum En {{ qn }}; }};",
+                    self.tok()
+                ));
+                classes.push("Q");
+            }
+            if self.r.below(3) == 0 {
+                let c = self.carrier(classes);
+                out.push(format!("typedef {} {c} Al;", self.tok()));
+                classes.push("Al");
+            }
+        }
+        if self.r.below(2) == 0
+            && let Some(p) = self.pair(classes)
+        {
+            out.push(p);
+        }
+        for _ in 0..self.r.below(3) {
+            let name = if self.r.below(4) == 0 { "g" } else { "f" };
+            out.push(self.func(name, classes));
+        }
+        if self.r.below(3) == 0 {
+            out.push(self.structural(classes));
+        }
+        out.join(" ")
+    }
+
+    /// One generated unit: the prelude, `A`, a declaration at the
+    /// translation unit, `B` (sometimes reopened).
+    fn source(&mut self) -> String {
+        self.k = 0;
+        let mut src = String::from(GEN_PRELUDE);
+        let _ = writeln!(src, "namespace A {{ {} }}", self.block_a());
+        if self.r.below(3) == 0 {
+            let f = self.func("g", &[]);
+            let _ = writeln!(src, "{f}");
+        }
+        let mut classes = Vec::new();
+        let _ = writeln!(src, "namespace B {{ {} }}", self.block_b(&mut classes, true));
+        if self.r.below(2) == 0 {
+            let _ = writeln!(src, "namespace B {{ {} }}", self.block_b(&mut classes, false));
+        }
+        src
+    }
 }
 
-/// A fixed-seed generator of small units (types, typedefs, constants,
-/// overloads and using-directives in a few namespaces, `B` reopened) and
-/// moves of `A`'s members into `B`: every lookup of the vocabulary in
-/// `A`, `B` and the translation unit goes through the differential
-/// harness ([`assert_view_matches_move`]), at both placements.
+/// A fixed-seed generator of units built from gadgets and carriers
+/// ([`GEN_PRELUDE`], [`GEN_ANY`], [`GEN_IN_B`], [`GEN_PAIRS`]),
+/// well-formed by construction, and moves of `A`'s members into `B` (or
+/// `probe` into `Nk`): every lookup of the vocabulary in `A`, `B`, `Nk`
+/// and the translation unit goes through the differential harness
+/// ([`assert_view_matches_move`]), at both placements. Prints the
+/// rejection rate, the accept arms each matched answer used and the rule
+/// of each refusal ([`kiln_ast::ns_lookup::view_tally`]); the full run
+/// requires every accept arm 50 times and every reachable refusal rule
+/// once (the arm coverage gate).
 #[test]
 fn counterfactual_generated_moves_match_the_moved_program() {
-    // The full run (2,500 units for each of three seeds) behind
+    // The full run (2,500 units for each of six seeds) behind
     // `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` (hexadecimal, `0x` optional)
     // runs that seed alone.
     let full = std::env::var_os("KILN_NSQ_GEN_FULL").is_some_and(|v| v == "1");
@@ -3238,68 +3559,129 @@ fn counterfactual_generated_moves_match_the_moved_program() {
             let v = v.trim().trim_start_matches("0x").replace('_', "");
             vec![u64::from_str_radix(&v, 16).expect("KILN_NSQ_SEED: a hexadecimal seed")]
         }
-        Err(_) if full => vec![0x3848, 0xBEEF_1020, 0x1020_3848_5EED],
+        Err(_) if full => {
+            vec![0x3848, 0xBEEF_1020, 0x1020_3848_5EED, 0xC0FF_EE15, 0x5EED_0006, 0x7AB1_E5A3]
+        }
         Err(_) => vec![0x3848],
     };
+    let (mut arms, mut rules) = (Tally::new(), Tally::new());
     for seed in seeds {
-        generated_moves(seed, target);
+        let (a, r) = generated_moves(seed, target);
+        merge_tally(&mut arms, &a);
+        merge_tally(&mut rules, &r);
+    }
+    println!("accept arms over all seeds (matched answers): {}", show_tally(&arms));
+    println!("refusal rules over all seeds: {}", show_tally(&rules));
+    let need = if full { 50 } else { 1 };
+    for &arm in kiln_ast::ns_lookup::STABLE_ARMS {
+        let hits = arms.get(arm).copied().unwrap_or(0);
+        assert!(hits >= need, "accept arm {arm} hit {hits} times with a match (need {need})");
+    }
+    if full {
+        for &rule in GATED_RULES {
+            assert!(rules.contains_key(rule), "refusal rule {rule} never hit");
+        }
     }
 }
 
+/// The refusal rules the generator must reach in its full run. The
+/// others are not gated here:
+/// - `-A:injected`: with rule K holding, an unqualified
+///   injected-class-name in a signature is its own class's (accepted);
+///   only a qualified spelling is refused (negative twin `injected`);
+/// - `-A:E1`: an elaborated name whose class the move puts out of reach
+///   needs a destination opened before the class; the generator moves
+///   into `B`, opened after `A` (negative twin `E1`);
+/// - `-no-table`, `-depth`: the harness parses with the table on, and
+///   nests no deeper than 64;
+/// - `-A:no-entity`, `-A:how`, `-A:qualifier`, `-A:role`: a written name
+///   without an entity, found through a member access, by
+///   argument-dependent lookup or after a `decltype`, or in an operand,
+///   lives in a form table B refuses first (an operand, a value).
+const GATED_RULES: &[&str] = &[
+    "-not-signature",
+    "-B:form",
+    "-B:value",
+    "-C:K",
+    "-A:E2",
+    "-A:delta",
+    "-A:chain",
+    "-A:content",
+    "-A:kind",
+    "-A:typedef",
+    "-C:T",
+];
+
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
-/// seed.
-fn generated_moves(seed: u64, target: u32) {
-    let mut rng = GenRng(seed);
+/// seed: the accept arms of matched answers and the refusal rules.
+fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
+    let mut g = Gen { r: GenRng(seed), k: 0 };
     let (mut cases, mut rejected) = (0u32, 0u32);
     harness_take();
+    tally_take();
     while cases < target {
-        let src = gen_source(&mut rng);
+        let src = g.source();
         let Ok(u) = parse_checked(&src, true) else {
             rejected += 1;
+            if std::env::var_os("KILN_NSQ_SHOW_REJECTED").is_some() {
+                println!("rejected:\n{src}\n{:?}", parse_checked(&src, true).err());
+            }
             continue;
         };
         cases += 1;
-        let (a, b) = (u.ns("A"), u.ns("B"));
+        let (ns_a, ns_b, nk) = (u.ns("A"), u.ns("B"), u.ns("Nk"));
         let members: Vec<DeclId> = u
             .ast
-            .members(a)
+            .members(ns_a)
             .filter(|&m| u.ast.decls.get(m).kind() != DeclKind::Namespace)
             .collect();
         if members.is_empty() {
             continue;
         }
-        // Each member moved to B, removed only (a deduction guide, say),
-        // or left.
+        let probe = u.id("probe");
+        // Each member moved to B (`probe` sometimes to Nk), removed only
+        // (a deduction guide, say), or left.
         let (mut add, mut remove) = (Vec::new(), Vec::new());
         for &m in &members {
-            match rng.below(6) {
+            match g.r.below(6) {
                 0..=2 => {
-                    add.push((NsRef::Real(b), m));
-                    remove.push((NsRef::Real(a), m));
+                    let to = if u.ast.decls.get(m).name() == probe && g.r.below(2) == 0 {
+                        nk
+                    } else {
+                        ns_b
+                    };
+                    add.push((NsRef::Real(to), m));
+                    remove.push((NsRef::Real(ns_a), m));
                 }
-                3 => remove.push((NsRef::Real(a), m)),
+                3 => remove.push((NsRef::Real(ns_a), m)),
                 _ => {}
             }
         }
         if add.is_empty() && remove.is_empty() {
-            let m = members[rng.below(members.len())];
-            add.push((NsRef::Real(b), m));
-            remove.push((NsRef::Real(a), m));
+            let m = members[g.r.below(members.len())];
+            add.push((NsRef::Real(ns_b), m));
+            remove.push((NsRef::Real(ns_a), m));
         }
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
         let eq = DeclName::operator(OverloadedOperator::EqualEqual);
-        for ns in [a, b, u.ast.tu] {
-            for n in ["f", "g", "S", "T", "N", "W", "V"] {
+        for ns in [ns_a, ns_b, nk, u.ast.tu] {
+            for n in ["f", "g", "S0", "Base", "Arr", "W", "Sz", "Dz", "probe", "Plain", "Al"] {
                 let _ = u.view(NsRef::Real(ns), u.id(n), &cf);
             }
             let _ = u.view(NsRef::Real(ns), eq, &cf);
         }
     }
-    let c = harness_take();
+    let counts = harness_take();
+    let (arms, rules) = tally_take();
+    let rate = f64::from(rejected) * 100.0 / f64::from(rejected + cases);
     println!(
-        "generated (seed {seed:#x}): {cases} units ({rejected} sources rejected); harness: {c:?}"
+        "generated (seed {seed:#x}): {cases} units, {rejected} sources rejected ({rate:.1}%); harness: {counts:?}"
     );
-    assert!(c.matched >= cases * 4, "too few answers compared: {c:?}");
+    println!("  accept arms (matched): {}", show_tally(&arms));
+    println!("  refusal rules: {}", show_tally(&rules));
+    assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
+    assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
+    (arms, rules)
 }
 
 /// A parameter type written with `decltype` (or another operand) reads
@@ -3440,10 +3822,52 @@ fn counterfactual_completeness_corpus() {
     let cf = NsCounterfactual { add: &[(c, var)], remove: &[(a, var)], ..Default::default() };
     let found = u.view(NsRef::Real(u.ns("N")), u.id("x"), &cf).expect("answered");
     assert_eq!(found.found.len(), 2, "ambiguous: two entities");
+    // A direct nested class named through its class, after the front
+    // (CONTENT by C2).
+    let nested = "namespace A { void f(int); } struct Outer { struct Inner {}; };
+                  namespace B { void f(Outer::Inner); void f(long); }";
+    assert_eq!(move_names(nested, &["f"], &["f"]), ["", "f@2 own; f@2 own; f@1 own"]);
+    // An elaborated-type-specifier naming a class of the prefix (E1).
+    let elab = "struct tm { int x; }; namespace A { void f(struct tm*); }
+                namespace B { void f(long); }";
+    assert_eq!(move_names(elab, &["f"], &["f"]), ["", "f@2 own; f@1 own"]);
+    // A base-less class moved with its hidden friend and a namespace
+    // `operator<<`.
+    let u = parse(
+        "struct Q {};
+         namespace A { struct S { friend int operator<<(int, const S&); };
+                       int operator<<(long, const S&); }
+         namespace B { int operator<<(int, const Q&); }",
+    );
+    let (add, remove) = move_view(&u, "A", "B", &["#0", "#1"]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let shl = DeclName::operator(OverloadedOperator::LessLess);
+    let found = u.view(NsRef::Real(u.ns("B")), shl, &cf).expect("answered");
+    assert_eq!(found.found.len(), 2, "{found:?}");
+    // Library templates whose defaults are identity-only (rule T), with
+    // the class moved along.
+    let lib = format!(
+        "{std_prefix}namespace std {{
+           template <class T> struct default_delete {{}};
+           template <class T, class D = default_delete<T>> class unique_ptr {{}};
+         }}
+         namespace A {{ struct S {{}}; void f(std::vector<S>); void f(std::unique_ptr<S>); }}
+         namespace B {{ void f(long); }}"
+    );
+    let u = parse(&lib);
+    let (add, remove) = move_view(&u, "A", "B", &["#0", "#1", "#2"]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let found = u.view(b_of(&u), u.id("f"), &cf).expect("answered");
+    assert_eq!(found.found.len(), 3, "{found:?}");
     let counts = harness_take();
     println!("corpus harness: {counts:?}");
     assert_eq!(counts.refused, 0, "{counts:?}");
-    assert!(counts.matched >= 8, "{counts:?}");
+    assert!(counts.matched >= 14, "{counts:?}");
+}
+
+/// Namespace `B` of `u`.
+fn b_of(u: &Unit) -> NsRef {
+    NsRef::Real(u.ns("B"))
 }
 
 /// An entity declared in `::` and also named by `::`'s own `using ::f;`
@@ -3592,4 +4016,435 @@ fn counterfactual_route_through_added_edge() {
     let cf = NsCounterfactual { add: &[(b, dir)], remove: &[(a, dir)], ..Default::default() };
     assert_eq!(u.qe("B", "x", &cf), NsViewError::Unanswerable(dir));
     assert_eq!(u.qc("B", "y", &cf), "y@1 dir[D,F]@4/own");
+}
+
+/// A view's `add` or `remove` list.
+type Edits = Vec<(NsRef, DeclId)>;
+
+/// `moved` (members of namespace `from` by name; `#i` is its `i`-th
+/// member across its openings) moved to `to`, as a view.
+fn move_view(u: &Unit, from: &str, to: &str, moved: &[&str]) -> (Edits, Edits) {
+    let (a, b) = (NsRef::Real(u.ns(from)), NsRef::Real(u.ns(to)));
+    let ds: Vec<DeclId> = moved
+        .iter()
+        .map(|n| match n.strip_prefix('#') {
+            Some(i) => {
+                let i: usize = i.parse().expect("a member ordinal");
+                u.ast
+                    .redecls_of(u.ns(from))
+                    .flat_map(|r| u.ast.members(r).collect::<Vec<_>>())
+                    .nth(i)
+                    .expect("the member")
+            }
+            None => u.decl(from, n),
+        })
+        .collect();
+    (ds.iter().map(|&d| (b, d)).collect(), ds.iter().map(|&d| (a, d)).collect())
+}
+
+/// The distinct types (canonical, in the unmoved program) of the
+/// declarations of `q` that `at` holds under `cf`: the entities a view
+/// would report if it took every written type at face value.
+fn naive_count(u: &Unit, cf: &NsCounterfactual<'_>, at: &str, q: &str) -> usize {
+    let ast = &u.ast;
+    let ns = u.ns(at);
+    let plain = lookup_in_namespace(ast, NsRef::Real(ns), u.id(q), &NsCounterfactual::NONE)
+        .expect("a plain lookup");
+    let mut decls: Vec<DeclId> = plain
+        .found
+        .iter()
+        .filter_map(|f| match f.decl {
+            NsRef::Real(d) => Some(d),
+            NsRef::New(_) => None,
+        })
+        .filter(|&d| !cf.remove.iter().any(|&(_, r)| ast.first(r) == ast.first(d)))
+        .collect();
+    for &(to, d) in cf.add {
+        if to == NsRef::Real(ns) && u.name(d) == q {
+            decls.push(d);
+        }
+    }
+    let mut keys: Vec<String> = Vec::new();
+    for d in decls {
+        let typed = match ast.decls.get(d).kind() {
+            DeclKind::FunctionTemplate => ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d),
+            _ => d,
+        };
+        let key = match ast.decls.get(typed).ty() {
+            Some(t) => format!("{:?}", ast.types.canonical(t)),
+            None => format!("{:?}", ast.first(d)),
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys.len()
+}
+
+/// One negative twin: the view of the move refuses the lookup of `q` in
+/// `at` by `rule`, and (when `live`) its gadget really changes the
+/// answer: the moved program, at one placement or the other, has a
+/// different number of entities named `q` in `at` than the written types
+/// of the unmoved program would give.
+struct Twin {
+    tag: &'static str,
+    src: &'static str,
+    from: &'static str,
+    to: &'static str,
+    moved: &'static [&'static str],
+    at: &'static str,
+    q: &'static str,
+    rule: &'static str,
+    live: bool,
+}
+
+fn check_twin(t: &Twin) {
+    let u = parse(t.src);
+    let (add, remove) = move_view(&u, t.from, t.to, t.moved);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let at = NsRef::Real(u.ns(t.at));
+    kiln_ast::ns_lookup::view_tally();
+    let r = lookup_in_namespace(&u.ast, at, u.id(t.q), &cf);
+    let used = kiln_ast::ns_lookup::view_tally();
+    let refused = match &r {
+        Err(_) => true,
+        Ok(r) => u.canonical(r, &cf).is_none(),
+    };
+    assert!(refused, "{}: the view answers {:?}", t.tag, r.map(|r| u.render(&r, &cf)));
+    assert!(
+        used.iter().any(|&(n, _)| n == t.rule),
+        "{}: refused, but not by {} ({used:?})",
+        t.tag,
+        t.rule
+    );
+    // The harness agrees (a refusal is never checked further).
+    let _ = u.view(at, u.id(t.q), &cf);
+    if !t.live {
+        return;
+    }
+    let naive = naive_count(&u, &cf, t.at, t.q);
+    let sources = moved_sources(&u, &cf).expect("a spellable move");
+    // A placement kiln rejects (the paste precedes a name it uses) shows
+    // nothing.
+    let counts: Vec<usize> = sources
+        .iter()
+        .filter_map(|s| parse_moved(s))
+        .map(|m| {
+            lookup_in_namespace(&m.ast, NsRef::Real(m.ns(t.at)), m.id(t.q), &NsCounterfactual::NONE)
+                .expect("a plain lookup")
+                .found
+                .len()
+        })
+        .collect();
+    assert!(
+        counts.iter().any(|&c| c != naive),
+        "{}: the gadget is dead (written types give {naive}, the moved program {counts:?})",
+        t.tag
+    );
+}
+
+/// spec/ast.md §4.3.1: a negative twin for every refusing rule of tables
+/// A and C, and the predicted holes of round 15 (`T-*`): the view
+/// refuses by that rule, and the gadget is live where it can be (a
+/// difference the written types do not show). `K` and `injected` refuse
+/// shapes whose difference the twin does not exhibit: only the refusal
+/// is asserted.
+#[test]
+#[allow(clippy::too_many_lines)] // One table of cases.
+fn counterfactual_negative_twins() {
+    const W: &str = "typedef char T[4];
+        template<int N> struct W { typedef int Inner; };
+        template<> struct W<8> { typedef char Inner; };";
+    let twins = [
+        Twin {
+            tag: "content-base",
+            src: "struct B1 { typedef int Inner; }; struct B2 { typedef char Inner; }; typedef B1 Base;
+                  namespace A { typedef B2 Base; }
+                  namespace B { struct D : Base {}; void f(D::Inner); void f(char); }",
+            from: "A", to: "B", moved: &["Base"], at: "B", q: "f", rule: "-A:content", live: true,
+        },
+        Twin {
+            tag: "content-cond",
+            src: "typedef char T[4];
+                  template<bool C, class X, class Y> struct Cond { typedef X type; };
+                  template<class X, class Y> struct Cond<false, X, Y> { typedef Y type; };
+                  struct B1 { typedef int Inner; }; struct B2 { typedef char Inner; };
+                  namespace A { typedef char T[8]; }
+                  namespace B { struct S { T x; }; struct D : Cond<sizeof(S) == 8, B2, B1>::type {};
+                                void f(D::Inner); void f(char); }",
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-A:content", live: true,
+        },
+        Twin {
+            tag: "E2",
+            src: "namespace A { void f(struct S*); } namespace B { void f(struct S*); }",
+            from: "A", to: "B", moved: &["f"], at: "B", q: "f", rule: "-A:E2", live: true,
+        },
+        Twin {
+            tag: "E1",
+            src: "namespace A { namespace B {} struct S; void f(struct S*); namespace B { void f(A::S*); } }",
+            from: "A", to: "A::B", moved: &["f"], at: "A::B", q: "f", rule: "-A:E1", live: true,
+        },
+        Twin {
+            tag: "chain",
+            src: "typedef int T; namespace A { void f(T); } namespace B { typedef char T; void f(char); }",
+            from: "A", to: "B", moved: &["f"], at: "B", q: "f", rule: "-A:chain", live: true,
+        },
+        Twin {
+            tag: "delta",
+            src: "typedef int T; namespace A { typedef char T; } namespace B { void f(T); void f(char); }",
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-A:delta", live: true,
+        },
+        Twin {
+            tag: "T-P2",
+            src: "typedef char T[4];
+                  template<class X, int N = sizeof(X)> struct V { typedef int type; };
+                  template<class X> struct V<X, 8> { typedef char type; };
+                  template<class X, class Y = typename V<X>::type> struct P2 {};
+                  namespace A { typedef char T[8]; }
+                  namespace B { struct S { T x; }; void f(P2<S>); void f(P2<S, char>); }",
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-C:T", live: true,
+        },
+        Twin {
+            tag: "T-P3",
+            src: "int probe(...); template<class X, class Y = decltype(probe(X()))> struct P3 {};
+                  namespace N { struct K {}; } namespace A { char probe(N::K); }
+                  namespace B { void f(P3<N::K>); void f(P3<N::K, char>); }",
+            from: "A", to: "N", moved: &["probe"], at: "B", q: "f", rule: "-C:T", live: true,
+        },
+        Twin {
+            tag: "value",
+            src: const_format(W, "namespace A { typedef char T[8]; }
+                  namespace B { struct S { T x; }; void f(W<sizeof(S)>::Inner); void f(char); }"),
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-B:value", live: true,
+        },
+        Twin {
+            tag: "form",
+            src: "int probe(...); namespace N { struct K {}; } namespace A { char probe(N::K); }
+                  namespace B { void f(decltype(probe(N::K()))); void f(char); }",
+            from: "A", to: "N", moved: &["probe"], at: "B", q: "f", rule: "-B:form", live: true,
+        },
+        Twin {
+            tag: "kind",
+            src: "typedef char T[4];
+                  template<class X, int N = sizeof(X)> struct V { typedef int type; };
+                  template<class X> struct V<X, 8> { typedef char type; };
+                  template<class X> using Al = typename V<X>::type;
+                  namespace A { typedef char T[8]; }
+                  namespace B { struct S { T x; }; void f(Al<S>); void f(char); }",
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-A:kind", live: true,
+        },
+        Twin {
+            tag: "typedef",
+            src: const_format(W, "namespace A { typedef char T[8]; }
+                  namespace B { struct S { T x; }; typedef W<sizeof(S)>::Inner I; void f(I); void f(char); }"),
+            from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-A:typedef", live: true,
+        },
+        Twin {
+            tag: "not-signature",
+            src: "struct S {}; namespace A { typedef int S; }
+                  namespace B { template<class X> void f(X, S); template<class X> void f(X, int); }",
+            from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-not-signature", live: true,
+        },
+        Twin {
+            tag: "K",
+            src: "struct B1 { typedef int Inner; };
+                  namespace A { struct C : B1 { friend void f(C*, Inner); }; }
+                  namespace B { void f(int); void f(char); }",
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K", live: false,
+        },
+        Twin {
+            tag: "injected",
+            src: "namespace A { struct C { friend void f(struct C::C*); }; } namespace B { void f(int); }",
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-A:injected", live: false,
+        },
+    ];
+    for t in &twins {
+        check_twin(t);
+    }
+}
+
+/// `a` then `b`, leaked: a twin's source built from a shared header.
+fn const_format(a: &str, b: &str) -> &'static str {
+    Box::leak(format!("{a}\n{b}").into_boxed_str())
+}
+
+/// One reduced repro of an earlier review round: the view of moving
+/// `moved` from `from` to `to`, asked `q` in each of `nss`, matches the
+/// moved program or refuses ([`Unit::view`]). `None` source errors fail.
+fn repro(src: &str, from: &str, to: &str, moved: &[&str], nss: &[&str], q: &str) {
+    let u = parse(src);
+    let (add, remove) = move_view(&u, from, to, moved);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    for ns in nss {
+        let _ = u.view(NsRef::Real(u.ns(ns)), u.id(q), &cf);
+    }
+}
+
+/// A [`repro`]: the source, the namespaces moved from and to, the
+/// members moved, the namespaces asked and the name.
+type Repro = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static str,
+);
+
+/// The repros of review rounds 12 to 14: values behind specializations,
+/// injected names, defaults, bases named through moved typedefs,
+/// elaborated specifiers, routes through directives and inline
+/// namespaces. Each must match the moved program or refuse.
+#[test]
+#[allow(clippy::too_many_lines)] // One table of cases.
+fn counterfactual_review_repros() {
+    const HDR: &str = "typedef char T[4];
+        template<int N> struct W { typedef int Inner; struct Cls {}; enum E {}; };
+        template<> struct W<8> { typedef char Inner; struct Cls {}; enum E {}; };
+        template<class X, int N = sizeof(X)> struct V { typedef int type; };
+        template<class X> struct V<X, 8> { typedef char type; };
+        namespace A { typedef char T[8]; }
+        ";
+    const HDR2: &str = "typedef char T[4];
+        template<int N> struct W { typedef int Inner; struct Cls {}; enum E {}; template<class> struct M {}; };
+        template<> struct W<8> { typedef char Inner; struct Cls {}; enum E {}; template<class> struct M {}; };
+        W<4> w4; W<8> w8;
+        namespace A { typedef char T[8]; }
+        ";
+    for (hdr, body) in [
+        (HDR, "void f(W<sizeof(S)>::Cls); void f(W<8>::Cls);"),
+        (HDR, "struct D : W<sizeof(S)> {}; void f(D::Inner); void f(char);"),
+        (HDR, "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::Cls); void f(D8::Cls);"),
+        (HDR, "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::E); void f(D8::E);"),
+        (HDR, "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::W); void f(D8::W);"),
+        (HDR, "void f(V<S>::type); void f(char);"),
+        (HDR, "struct D : V<S> {}; struct D8 : V<S, 8> {}; void f(D::V); void f(D8::V);"),
+        (
+            HDR,
+            "struct D : W<sizeof(S)> { using W<sizeof(S)>::Inner; }; void f(D::Inner); void f(char);",
+        ),
+        (HDR, "typedef W<sizeof(S)> WS; void f(WS::Inner); void f(char);"),
+        (HDR, "template<class X> using AT = W<sizeof(X)>; void f(AT<S>::Cls); void f(W<8>::Cls);"),
+        (
+            HDR,
+            "struct P { char a; T b; char c; }; void f(char(*)[__builtin_offsetof(P, c)]); void f(char(*)[9]);",
+        ),
+        (HDR, "template<class... X> struct Pk {}; void f(Pk<S>); void f(Pk<S, int>);"),
+        (HDR, "struct D : W<sizeof(S)> {}; void f(int D::*); void f(int W<8>::*);"),
+        (HDR, "void f(S*); void f(char);"),
+        (HDR, "struct D : W<4> {}; void f(D::Inner); void f(char);"),
+        (HDR2, "struct D : W<sizeof(S)> {}; void f(D::Inner); void f(char);"),
+        (
+            HDR2,
+            "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::M<int>); void f(D8::M<int>);",
+        ),
+        (HDR2, "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::W); void f(D8::W);"),
+        (HDR2, "struct D : W<sizeof(S)> {}; struct D8 : W<8> {}; void f(D::Cls); void f(D8::Cls);"),
+        (
+            HDR2,
+            "struct D : W<sizeof(S)> { using typename W<sizeof(S)>::Inner; }; void f(D::Inner); void f(char);",
+        ),
+        (HDR2, "struct D : W<4> {}; void f(D::Inner); void f(char);"),
+    ] {
+        repro(
+            &format!("{hdr}namespace B {{ struct S {{ T x; }}; {body} }}\n"),
+            "A",
+            "B",
+            &["T"],
+            &["B"],
+            "f",
+        );
+    }
+    let cases: &[Repro] = &[
+        // Routes.
+        ("void g(char); namespace A { using ::g; } namespace B { inline namespace I { using ::g; } inline namespace J {} }",
+         "A", "B::J", &["#0"], &["B", "B::J", "B::I"], "g"),
+        ("void g(char); namespace A { using ::g; } namespace B { inline namespace I { inline namespace J {} using ::g; } }",
+         "A", "B::I::J", &["#0"], &["B", "B::I"], "g"),
+        ("namespace E { int x; } namespace F { using namespace E; } namespace G { using namespace F; }
+          namespace C { using namespace E; } namespace A { using namespace G; } namespace B { using namespace C; }",
+         "A", "B", &["#0"], &["B"], "x"),
+        ("namespace E { int x; } namespace F { using namespace E; }
+          namespace C { using namespace E; } namespace A { using namespace F; } namespace B { using namespace C; }",
+         "A", "B", &["#0"], &["B"], "x"),
+        ("namespace C { inline namespace CI { int x; } } namespace A { using namespace C::CI; } namespace B { using namespace C; }",
+         "A", "B", &["#0"], &["B"], "x"),
+        ("void g(char); namespace B { inline namespace I { using ::g; } } void g(int); namespace A { using ::g; }",
+         "A", "B", &["#0"], &["B"], "g"),
+        ("void g(char); namespace B { inline namespace I { using ::g; } using ::g; } namespace A { }",
+         "B", "A", &["#1"], &["B", "A"], "g"),
+        ("namespace E { int x; } namespace C { using namespace E; } namespace B { using namespace C; using namespace E; } namespace A {}",
+         "B", "A", &["#1"], &["B", "A"], "x"),
+        ("namespace E { int x; } namespace C { namespace X = E; } namespace A { namespace X = E; }
+          namespace B { using namespace C; } namespace Q { using namespace B; using namespace C; }",
+         "A", "B", &["X"], &["B", "Q"], "X"),
+        ("namespace E { int x; } namespace A { namespace X = E; } namespace B { } namespace Q { using namespace B; }",
+         "A", "B", &["X"], &["B", "Q"], "X"),
+        ("namespace E { int x; } namespace A { using namespace E; } namespace B { } namespace Q { using namespace B; }",
+         "A", "B", &["#0"], &["Q", "B"], "x"),
+        ("namespace E { int x; } namespace C { using namespace E; } namespace A { using namespace C; using namespace E; } namespace B { }",
+         "A", "B", &["#0", "#1"], &["B"], "x"),
+        ("namespace A { void g(char); } namespace C { using A::g; } namespace B { using namespace C; }",
+         "A", "B", &["g"], &["B"], "g"),
+        // Hiding, carriers, typedefs.
+        ("namespace A { void /*a*/ f(int); } namespace B { void /*b*/ f(int); }", "A", "B", &["f"], &["B"], "f"),
+        ("struct S {}; namespace A { void f(S); } namespace B { namespace D { struct S {}; } using namespace D; void f(D::S); }",
+         "A", "B", &["f"], &["B"], "f"),
+        ("struct S {}; namespace A { void f(S); } namespace B { void f(int); } namespace B { namespace D { struct S {}; } using namespace D; void f(D::S); }",
+         "A", "B", &["f"], &["B"], "f"),
+        ("struct S {}; namespace A { void f(S); } namespace B { void f(int); } namespace B { struct S {}; void f(B::S); }",
+         "A", "B", &["f"], &["B"], "f"),
+        ("namespace A { enum E { S }; } namespace B { struct S {}; void f(S*); void f(int*); }", "A", "B", &["E"], &["B"], "f"),
+        ("struct S {}; namespace A { typedef int S; } namespace B { void f(S); void f(int); }", "A", "B", &["S"], &["B"], "f"),
+        ("struct S {}; namespace C { typedef int S; } namespace A { using C::S; } namespace B { void f(S); void f(int); }",
+         "A", "B", &["#0"], &["B"], "f"),
+        ("struct S {}; namespace C { typedef int S; } namespace A { using namespace C; } namespace B { void f(S); void f(int); }",
+         "A", "B", &["#0"], &["B"], "f"),
+        ("struct S {}; namespace A { typedef int S; } namespace B { struct Q { void m(S); }; void f(int); void f(S); }",
+         "A", "B", &["S"], &["B"], "f"),
+        ("struct S {}; template<class X = S> struct P {}; namespace A { struct S {}; } namespace B { void f(P<>); void f(P<::S>); }",
+         "A", "B", &["S"], &["B"], "f"),
+        ("struct S {}; namespace A { typedef int S; } namespace B { template<class X> void f(X, S); template<class X> void f(X, int); }",
+         "A", "B", &["S"], &["B"], "f"),
+        ("struct S {}; namespace E { typedef int S; } namespace A { namespace C = E; } namespace C2 = E; namespace B { void f(C2::S); void f(int); }",
+         "A", "B", &["C"], &["B"], "f"),
+        ("namespace A { void f(int); } void f(int); namespace B { }", "A", "", &["f"], &["", "A"], "f"),
+        // Elaborated specifiers.
+        ("namespace A { void f(struct S*); } namespace B { void f(struct S*); }", "A", "B", &["f"], &["B", "A"], "S"),
+        ("namespace A { void f(struct S*); } namespace B { void f(struct S*); }", "A", "B", &["f"], &["B", "A"], "f"),
+        ("namespace C { struct S {}; typedef S X; } namespace A { void f(struct S*); } namespace B { using namespace C; void f(C::X*); }",
+         "A", "B", &["f"], &["B"], "f"),
+        ("namespace P { struct S {}; typedef S X; } namespace A { void f(struct S*); } namespace P { namespace B { void f(X*); } }",
+         "A", "P::B", &["f"], &["P::B"], "f"),
+        ("namespace A { void f(struct S*); } namespace B { void f(struct S*); void f(int); }", "A", "B", &["f"], &["B"], "f"),
+        ("namespace A { struct S {}; } namespace B { void f(struct S*); } namespace B { void f(int); }", "A", "B", &["S"], &["B"], "f"),
+        // Bases named through moved typedefs.
+        ("struct B1 { typedef int Inner; }; struct B2 { typedef char Inner; }; typedef B1 Base;
+          namespace A { typedef B2 Base; } namespace B { struct D : Base {}; void f(D::Inner); void f(char); }",
+         "A", "B", &["Base"], &["B"], "f"),
+        ("struct B1 { struct Inner {}; }; struct B2 { struct Inner {}; }; typedef B1 Base; typedef B2 Base2;
+          namespace A { typedef B2 Base; } namespace B { struct D : Base {}; void f(D::Inner); void f(Base2::Inner); }",
+         "A", "B", &["Base"], &["B"], "f"),
+    ];
+    for &(src, from, to, moved, nss, q) in cases {
+        repro(src, from, to, moved, nss, q);
+    }
+}
+
+/// spec/ast.md §4.3.1 under a view: [`ns_closure`] refuses a closure
+/// whose routes the moved program orders differently (an added directive
+/// reaching `E` through a chain beside a kept route), as the lookup does.
+#[test]
+fn counterfactual_closure_refuses_reordered_routes() {
+    let u = parse(
+        "namespace E { int x; } namespace F { using namespace E; }
+         namespace C { using namespace E; } namespace A { using namespace F; }
+         namespace B { using namespace C; }",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let dir = u.ast.members(u.ns("A")).next().expect("the directive");
+    let cf = NsCounterfactual { add: &[(b, dir)], remove: &[(a, dir)], ..Default::default() };
+    assert_eq!(ns_closure(&u.ast, b, &cf), Err(NsViewError::Unanswerable(dir)));
+    // Without the move, the same closure is answered.
+    assert!(ns_closure(&u.ast, b, &NsCounterfactual::NONE).is_ok());
 }

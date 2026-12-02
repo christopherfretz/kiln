@@ -1170,52 +1170,86 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     signature is its declaration outside a
     function body and default arguments ([dcl.fct]/5), with the
     base-specifiers of the classes around it.
+    A declaration is stable when one of these holds, and unstable
+    otherwise:
     - R0, frozen prefix: a declaration the view does not move that
-      precedes the edit front is stable (nothing before the first edit
-      can bind differently).
-    - R1: a declaration the view does not move after the front is
-      stable when no name its signature writes is in ΔNames and each
-      declaration those names find is stable by R3.
-    - R2: a declaration the view moves (or one written in a declaration
-      it moves, such as a friend a moved class carries) is stable when
-      each name its signature writes binds inside it, to a member of a
-      class around it, or, unqualified, to the only entity of its name
-      that its new namespace and each namespace enclosing it in the view
-      hold (their own sets, the namespaces their using-directives
-      nominate included; from anywhere there the name finds that entity
-      or nothing, the latter an ill-formed program), a qualified name
-      being outside ΔNames; and each declaration found is stable by R3.
-    - R3, a closed list: a class, enumeration or namespace is stable (an
-      entity of its own; an elaborated-type-specifier that would declare
-      the class anew stays under the carrier rule); a class template or
-      its specialization when the view does not move it and it precedes
-      the front (its default arguments read the same); a typedef or
-      alias declaration when it is stable where it stands (R0 to R2); a
-      builtin type. Nothing else is: variables, constants, enumerators,
-      alias templates, functions and operators, dependent names, a name
-      without an entity, a missing written-reference table or extent, a
-      nesting deeper than 64. The signature's written types (a
-      function's parameter types as written, a typedef's aliased type;
-      their sugar, not the canonical type) are walked: an operand
-      (`decltype`, `typeof(expr)`, a splice, a pack index), a
-      placeholder (`auto`, a deduced class template), a dependent form
-      or any form the walk does not handle makes it unstable (deny by
-      default), since what the operand reads (a deduction guide, an
-      overload) has no written reference to check. Whether a signature
-      holds a value is read from the written types only, never the
-      canonical type: a non-type template argument anywhere in a written
-      template-id, a nested-name prefix included (`W<sizeof(S)>::Inner`:
-      the member of a specialization keeps no argument in its canonical
-      type); an array bound; `noexcept(expr)`; a bit-precise or vector
-      width; a class or enumeration reached without its template-id
-      sugar that is (or is a member of) a specialization. `sizeof`,
-      `alignof` and `noexcept` operands live there. A value makes the
-      declaration unstable when its signature writes any name with an
-      entity (`sizeof(S)` reads `S`'s definition). A function
-      template's declarations are not walked (their template-heads also
-      decide redeclaration): one after the front is unstable. The
-      classes around a declaration are read through `extern` and
-      `export` blocks only; any other context makes it unstable.
+      precedes the edit front (nothing before the first edit can bind
+      differently).
+    - After the front (kept) or moved: a function or typedef (a function
+      template is not: its template-head also decides redeclaration)
+      whose signature passes table B, rule K, the elaborated rule E2,
+      and, for each written reference of its signature (outside a
+      function body and default arguments), table A. A missing
+      written-reference table or extent, or a nesting deeper than 64,
+      makes it unstable.
+
+    Two properties of a type entity are kept apart. *ID*: the name
+    binds to the same entity in every program the view stands for, and
+    that entity's identity does not depend on the move. *CONTENT*: a
+    lookup into a class (its members, bases, in-class
+    using-declarations, and for a specialization its instantiation)
+    finds the same member. A class used as a type needs ID; a class used
+    as a qualifier needs ID for itself and CONTENT for the name after
+    it. Every row is matched exhaustively, by role and lookup kind and
+    then by entity kind: no arm accepts by default.
+
+    Table A, written names (`role`, `how`, §18.7.2). *Bind*: a kept
+    declaration's name, and a moved one's qualified name, is not in
+    ΔNames; a moved declaration's unqualified name finds, at its new
+    place, the only entity of its name on the chain of its new
+    namespace and each namespace enclosing it in the view (their own
+    sets, the namespaces their using-directives nominate included), or
+    is a direct member of a class around it (rule K).
+
+    | role | how | rule |
+    |---|---|---|
+    | `Type`, `Template` | `Unqualified`, `Qualified` | Bind, then ID by entity: a class or enumeration not (in) a specialization or template; a typedef or alias declaration stable where it stands; a class template by rule T; a using-declaration's shadow by its target. Anything else (variables, enumerators, functions, alias templates, concepts) is unstable. |
+    | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
+    | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
+    | `Type`, `Nns`, `Elaborated` | `Injected` | The unqualified injected-class-name of a class around the name (rule K holds): found in class scope, before any namespace, wherever the class goes, and it names the class (ID). Any other injected-class-name (a base's, a qualified one) is unstable. |
+    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
+    | `Elaborated` | `Qualified` | As a qualified `Type`. |
+    | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
+    | any | `None`, `Member`, `Adl`, `Both`, `Builtin` | Unstable; a builtin name without an entity is skipped. A qualifier through a `decltype`, a splice or a member access is unstable. |
+
+    A name the declaration itself declares (its declarator-id, a
+    parameter, a template parameter) is skipped. E2: an
+    elaborated-type-specifier that declares its class (`void f(struct
+    S*);`: written elsewhere it may name an existing class instead,
+    [basic.lookup.elab]), a class-specifier inside the declaration, or a
+    class of its namespace with no extent: stable only by R0.
+
+    Table B, type forms (the written types, sugar included, never the
+    canonical type: a function's parameter types as written, a
+    typedef's aliased type). Builtin, cv, pointer, reference, array
+    without a bound, parenthesized, function without `noexcept(expr)`,
+    member pointer, elaborated with a namespace or type prefix,
+    template-id: walk the children. A *value*: a non-type template
+    argument anywhere in a written template-id (a nested-name prefix
+    included: `W<sizeof(S)>::Inner`), an array bound, `noexcept(expr)`,
+    a bit-precise or vector width, a class or enumeration reached
+    without its template-id sugar that is (or is a member of) a
+    specialization; `sizeof`, `alignof` and `noexcept` operands live
+    there. A value makes the declaration unstable when its signature
+    writes any name with an entity (`sizeof(S)` reads `S`'s
+    definition). An operand (`decltype`, `typeof(expr)`, a splice, a
+    pack index), a placeholder (`auto`, a deduced class template), a
+    dependent form or any form the walk does not handle makes it
+    unstable: what the operand reads (a deduction guide, an overload)
+    has no written reference to check.
+
+    Table C, implicit inputs (no written reference; one rule each):
+
+    | input | carried by | rule |
+    |---|---|---|
+    | T: default template arguments | a template-id of a class template | The template is unmoved and precedes the front, and each default argument is identity-only: built from the template's own parameters, builtins, cv, pointers, references and template-ids of class templates (rule T again), with namespace qualifiers only. No member after `::`, no value, no operand, no alias template (`allocator<T>`, `char_traits<C>`, `default_delete<T>` pass; `sizeof`, `typename X<T>::type`, `decltype(...)` do not). The specialization's identity is then a function of the written arguments' ID. |
+    | specialization content | a class qualifier | CONTENT C1 only. |
+    | values, operands | table B | Unstable, as table B says. |
+    | K: class-scope lookup | a declaration written inside a class (a friend a moved class carries) | Each class around it, out to its namespace (through `extern` and `export` blocks only), is not templated, not (in) a specialization, and defined with no base-specifier; else unstable. A name then binds to a direct member of such a class or goes to the namespace rules. |
+    | declaring effect of an elaborated-type-specifier | table A, `Elaborated` | E1, E2, with the carrier rule and ΔNames. |
+    | template-head, constraints | a function template | Unstable after the front. |
+    | alias template substitution | an alias template | Unstable. |
+    | parameter type adjustment | decay, top-level cv | A function of the written type's identity: nothing to check. |
 
     The functions (and function templates) a namespace's table holds
     under the name are grouped into entities as in the unit only when
@@ -1249,9 +1283,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     `B`: `B`'s lookup of `g` is refused (pasted first, the moved one is
     the route).
 
-    Completeness grows only by adding an R3 arm with its own proof (a
-    constant whose initializer is a literal, say), never by removing a
-    hazard. A block-scope `extern` declaration of the name whose
+    Completeness grows only by adding one accept arm per change, with
+    its proof, its generator carrier and a live negative twin (a fixed
+    case whose plain lookup really differs between P and P′, which the
+    view refuses), never by removing a hazard. A refusal is expected to
+    be retried through an exact path that reparses the moved program
+    (WP-3994; no API yet). A block-scope `extern` declaration of the name whose
     innermost enclosing namespace is the new one counts as a declaration
     there and conflicts with any other entity (it is not compared). A
     lookup of a name that a block-scope function or `extern` variable
@@ -1618,19 +1655,39 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   entity redeclared before the destination (its latest declaration) or
   between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
   destination (refused); the differential harness on every view test
-  above, on a fixed-seed generator (300 units; 2,500 for each of three
+  above, on a fixed-seed generator (300 units; 2,500 for each of six
   seeds with `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` picks one; every
   generated declaration carries a unique comment token, and a
   using-declaration or directive taken is keyed by its ordinal among
-  those written alike: typedefs, constants, classes, class templates
-  and deduction guides, `decltype` parameters, overloads, operators, an
-  inline namespace, using-declarations and using-directives, a reopened
-  destination; members moved, removed only or left; every name looked up
-  in the source, the destination and the unit), and on a
+  those written alike), built from gadgets (each a meaning a move can
+  change: a shadowing typedef or class, an array size read by
+  `sizeof`, a specialization selected by a value, `Cond<...>::type`, an
+  argument-dependent `probe`, a tag declared or named, a deduction
+  guide) reached through carriers (one per row of tables A to C: a
+  terminal name, namespace and class qualifiers, inherited and typedef
+  members, injected names, in-class using-declarations, typedef and
+  alias chains, bases, template arguments and defaults, member
+  pointers, array bounds, `noexcept(expr)`, elaborated specifiers,
+  nested classes and enumerations, friends in classes with and without
+  bases), well-formed by construction (under 30% of sources rejected);
+  members moved, removed only or left; every name looked up in the
+  source, the destination and the unit. A test-only tally
+  (`view_tally`) names the accept arm of each stable answer and the
+  rule of each refusal; the harness prints both, and the full run must
+  hit every accept arm at least 50 times with a matched answer and
+  every gated refusal rule at least once. A negative twin per refusing
+  rule of tables A to C (a fixed case the view refuses by that rule,
+  its gadget asserted live: the moved program's entity count differs
+  from what the written types give), the earlier review repros, and a
   completeness corpus that must answer (library-style parameters
   declared before the edit, `std::string` and `std::vector<int>`
   shaped; a class moved with its functions; a class through the unit's
-  using-directive; a lookup the move makes ambiguous); an `extern "C"`
+  using-directive; a lookup the move makes ambiguous; a direct nested
+  class through its class after the front; an elaborated specifier
+  naming a class of the prefix; a base-less class moved with its
+  hidden friend and a namespace `operator<<`; `std::vector<S>` and
+  `std::unique_ptr<S>` with `S` moved along); `ns_closure` under a
+  view refusing a closure whose routes the move reorders; an `extern "C"`
   block in `add` and `remove` (an error) and its member moved
   (answered); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied

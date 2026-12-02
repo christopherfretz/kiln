@@ -78,6 +78,159 @@ pub fn view_steps() -> u64 {
     STEPS.with(|s| s.replace(0))
 }
 
+thread_local! {
+    /// The accept arms and refusal rules of [`View::stable`] counted on
+    /// this thread ([`view_tally`]).
+    static TALLY: RefCell<Vec<(&'static str, u64)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Counts one use of accept arm or refusal rule `name`.
+fn tally(name: &'static str) {
+    TALLY.with(|t| {
+        let mut t = t.borrow_mut();
+        match t.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, k)) => *k += 1,
+            None => t.push((name, 1)),
+        }
+    });
+}
+
+/// The accept arms ([`STABLE_ARMS`]) and refusal rules
+/// ([`STABLE_RULES`]) of the stability test (spec/ast.md §4.3.1) used on
+/// this thread since the last call, which resets them: an arm for each
+/// written reference it accepted (and R0 for each declaration), a rule
+/// for each declaration it refused. For the differential harness.
+#[doc(hidden)]
+pub fn view_tally() -> Vec<(&'static str, u64)> {
+    TALLY.with(|t| std::mem::take(&mut *t.borrow_mut()))
+}
+
+/// The accept arms of the stability test, by [`view_tally`] name.
+mod arm {
+    /// R0: unmoved, before the edit front.
+    pub const R0: &str = "+R0";
+    /// A class or enumeration's identity (ID).
+    pub const CLASS: &str = "+A:class-id";
+    /// A typedef stable where it stands.
+    pub const TYPEDEF: &str = "+A:typedef";
+    /// Rule T: a class template with identity-only defaults.
+    pub const T: &str = "+C:T";
+    /// A namespace in a nested-name-specifier.
+    pub const NS: &str = "+A:nns-namespace";
+    /// E1: an elaborated-type-specifier that names a class at every
+    /// paste position.
+    pub const E1: &str = "+A:E1";
+    /// C1: frozen class content.
+    pub const C1: &str = "+A:C1";
+    /// C2: a direct nested class or enumeration of a plain class.
+    pub const C2: &str = "+A:C2";
+    /// Rule K: a direct member of a class around the name.
+    pub const K_MEMBER: &str = "+C:K-member";
+    /// The injected-class-name of a class around the name, under rule K.
+    pub const INJECTED_OWN: &str = "+A:injected-own";
+    /// A parameter or template parameter of the declaration itself.
+    pub const LOCAL: &str = "+skip:local";
+    /// The declaration's own declarator-id.
+    pub const OWN: &str = "+skip:own";
+    /// A builtin name without an entity.
+    pub const BUILTIN: &str = "+skip:builtin";
+}
+
+/// The refusal rules of the stability test, by [`view_tally`] name.
+mod rule {
+    /// No written-reference table or extent.
+    pub const NO_TABLE: &str = "-no-table";
+    /// Too deep, or a question met while answering it.
+    pub const DEPTH: &str = "-depth";
+    /// Not a function or typedef (a function template).
+    pub const NOT_SIGNATURE: &str = "-not-signature";
+    /// Table B: an operand, placeholder, dependent or unhandled form.
+    pub const FORM: &str = "-B:form";
+    /// Table B: a value with a name in the signature.
+    pub const VALUE: &str = "-B:value";
+    /// Rule K: a templated class, or one with bases, around it.
+    pub const K: &str = "-C:K";
+    /// E2: an elaborated-type-specifier that declares.
+    pub const E2: &str = "-A:E2";
+    /// E1: an elaborated-type-specifier that may declare at some paste
+    /// position.
+    pub const E1: &str = "-A:E1";
+    /// A name without an entity.
+    pub const NO_ENTITY: &str = "-A:no-entity";
+    /// A lookup kind with no accept arm (dependent, member, ADL).
+    pub const HOW: &str = "-A:how";
+    /// An injected-class-name other than a class around the name's own.
+    pub const INJECTED: &str = "-A:injected";
+    /// A role with no accept arm (an operand's names).
+    pub const ROLE: &str = "-A:role";
+    /// A `decltype`, splice or member-access qualifier.
+    pub const QUALIFIER: &str = "-A:qualifier";
+    /// A name the view changes.
+    pub const DELTA: &str = "-A:delta";
+    /// A moved name that may find another entity at `place`.
+    pub const CHAIN: &str = "-A:chain";
+    /// A name after a class qualifier passing neither C1 nor C2.
+    pub const CONTENT: &str = "-A:content";
+    /// An entity kind with no ID arm, or a class (in) a specialization
+    /// or template.
+    pub const KIND: &str = "-A:kind";
+    /// A typedef not stable where it stands.
+    pub const TYPEDEF: &str = "-A:typedef";
+    /// Rule T fails.
+    pub const T: &str = "-C:T";
+}
+
+/// The accept arms of [`view_tally`] that decide a stable answer.
+#[doc(hidden)]
+pub const STABLE_ARMS: &[&str] = &[
+    arm::R0,
+    arm::CLASS,
+    arm::TYPEDEF,
+    arm::T,
+    arm::NS,
+    arm::E1,
+    arm::C1,
+    arm::C2,
+    arm::K_MEMBER,
+    arm::INJECTED_OWN,
+];
+
+/// The refusal rules of [`view_tally`].
+#[doc(hidden)]
+pub const STABLE_RULES: &[&str] = &[
+    rule::NO_TABLE,
+    rule::DEPTH,
+    rule::NOT_SIGNATURE,
+    rule::FORM,
+    rule::VALUE,
+    rule::K,
+    rule::E2,
+    rule::E1,
+    rule::NO_ENTITY,
+    rule::HOW,
+    rule::INJECTED,
+    rule::ROLE,
+    rule::QUALIFIER,
+    rule::DELTA,
+    rule::CHAIN,
+    rule::CONTENT,
+    rule::KIND,
+    rule::TYPEDEF,
+    rule::T,
+];
+
+/// What [`View::written_scan`] found in a signature's written types
+/// besides an unverified form.
+#[derive(Default)]
+struct Scan {
+    /// A value (table B).
+    value: bool,
+    /// The classes and enumerations (first declarations) an unqualified
+    /// elaborated-type-specifier names (E1).
+    elab: Vec<DeclId>,
+}
+
 /// How deep [`View::friend_index`] follows nested classes; an added
 /// class nested deeper makes every lookup in its destination refused.
 const NEST_BOUND: u32 = 64;
@@ -634,10 +787,25 @@ pub fn ns_closure(
     // Each namespace's path extends its parent's (visited before it).
     let mut out: Vec<(NsRef, Vec<NsRef>)> = Vec::new();
     let mut at: HashMap<NsRef, usize> = HashMap::new();
+    // Route uniqueness (spec/ast.md §4.3.1): a namespace reached by two
+    // or more routes, one through an added directive, has the path the
+    // paste decides.
+    let check = !cf.is_empty();
+    let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
     walk_closure(
         n,
         ClosureOrder::BreadthFirst,
-        |m, buf| v.edges(m, None, &mut |t, _| buf.push(t)),
+        |m, buf| {
+            let mut seen: HashSet<NsRef> = HashSet::new();
+            v.edges_all(m, None, &mut |t, d, added| {
+                if check {
+                    graph.push((m, t, if added { d } else { None }));
+                }
+                if seen.insert(t) {
+                    buf.push(t);
+                }
+            });
+        },
         |m, via| {
             let mut path = match at.get(&via) {
                 Some(&i) if via != n => out[i].1.clone(),
@@ -649,6 +817,15 @@ pub fn ns_closure(
             false
         },
     );
+    if check {
+        let reports: Vec<RouteReport> = out
+            .iter()
+            .map(|&(m, _)| RouteReport { entity: m, at: m, key: (0, None), added: None })
+            .collect();
+        if let Some(d) = route_refusal(n, &reports, &graph) {
+            v.refuse(NsViewError::Unanswerable(d));
+        }
+    }
     v.finish(out)
 }
 
@@ -1003,8 +1180,9 @@ pub(crate) struct RefIndex {
     /// `(range.lo, entry)`, ascending ([`View::stable`]: what they find
     /// reads differently when the view adds or removes their name).
     named: Vec<(u32, WrittenRefId)>,
-    /// The base-specifier class names, `(range.lo, entry)`, ascending.
-    bases: Vec<(u32, WrittenRefId)>,
+    /// Every entry, `(range.lo, entry)`, ascending ([`View::stable`]
+    /// matches each one's role and lookup kind).
+    all: Vec<(u32, WrittenRefId)>,
 }
 
 impl RefIndex {
@@ -1049,9 +1227,7 @@ impl RefIndex {
                     x.named.push((r.range.lo.to_raw(), id));
                 }
             }
-            if r.role == RefRole::Base {
-                x.bases.push((r.range.lo.to_raw(), id));
-            }
+            x.all.push((r.range.lo.to_raw(), id));
             match r.role {
                 RefRole::UsingDirective => {
                     x.udir.entry((r.range.lo.to_raw(), r.range.hi.to_raw())).or_insert(id);
@@ -1069,7 +1245,7 @@ impl RefIndex {
         }
         x.unqual.sort_unstable();
         x.named.sort_unstable();
-        x.bases.sort_unstable();
+        x.all.sort_unstable();
         x
     }
 }
@@ -2400,74 +2576,70 @@ impl<'a, 'c> View<'a, 'c> {
     /// namespace `place` in the view, has the same meaning (for a
     /// function, the same parameter-type-list) in every program the view
     /// stands for (each added declaration's text pasted anywhere in an
-    /// opening of its namespace, each removed one deleted). Default deny;
-    /// spec/ast.md §4.3.1:
+    /// opening of its namespace, each removed one deleted). Default deny,
+    /// by a closed table (spec/ast.md §4.3.1, tables A–C):
     /// - R0: not moved and before the edit front ([`View::edit_front`]):
     ///   nothing before the first edit reads differently.
-    /// - R1: not moved, after the front: no name its signature writes
-    ///   (outside a function body or default argument; the
-    ///   base-specifiers of the classes around it too) is one the view
-    ///   changes ([`View::delta_names`]), and each declaration found is
-    ///   stable (R3).
-    /// - R2: moved (or written in a moved declaration): each name binds
-    ///   inside `d`, to a member of a class around it, or (unqualified) to
-    ///   the only entity of its name on `place`'s scope chain in the view
-    ///   ([`View::scope_entities`]); a qualified name is not one the view
-    ///   changes; and each declaration found is stable (R3).
-    /// - R3: a class, enumeration or namespace is an entity of its own; a
-    ///   class template (or specialization) is when it precedes the
-    ///   front (its default arguments read the same); a typedef is when
-    ///   [`View::stable`] where it stands; a builtin type is; anything
-    ///   else is not (variables, constants, enumerators, alias templates,
-    ///   functions, operators, dependent names, a name without an entity).
-    ///   A parameter type holding a value (an array bound, a non-type
-    ///   template argument, `noexcept(expr)`, a bit-precise width) is not
-    ///   when the signature names any type or template (`sizeof(S)` reads
-    ///   `S`'s definition).
+    /// - Otherwise its written types pass [`View::written_scan`] (table
+    ///   B), the classes around it pass rule K
+    ///   ([`View::classes_around_k`]), no elaborated-type-specifier of it
+    ///   declares a class (E2), and each written reference in it (outside
+    ///   a function body or default argument) passes
+    ///   [`View::row_rule`] (table A): matched by role and lookup kind,
+    ///   then bound, then by the found entity's kind, telling a type's
+    ///   identity (ID) from what lookup into a class finds (CONTENT).
     ///
     /// No written-reference table or extent, a nesting deeper than
     /// [`STABLE_DEPTH`], or a question met while answering it: not stable.
-    /// Cached per query.
+    /// Cached per query; each answer is counted in [`view_tally`].
     fn stable(&self, d: DeclId, place: NsRef) -> bool {
         let key = (d, place);
         if let Some(&b) = self.stable_memo.borrow().get(&key) {
             return b;
         }
         if self.stable_depth.get() >= STABLE_DEPTH || !self.stable_busy.borrow_mut().insert(key) {
+            tally(rule::DEPTH);
             return false;
         }
         self.stable_depth.set(self.stable_depth.get() + 1);
-        let b = self.stable_uncached(d, place);
+        let r = self.stable_uncached(d, place);
         self.stable_depth.set(self.stable_depth.get() - 1);
         self.stable_busy.borrow_mut().remove(&key);
+        if let Err(why) = r {
+            tally(why);
+        }
+        let b = r.is_ok();
         self.stable_memo.borrow_mut().insert(key, b);
         b
     }
 
-    /// The extents of the classes around `d` (their base-specifiers
-    /// decide what their scopes find before the namespaces); `None` when
-    /// one has no extent.
-    fn classes_around(&self, d: DeclId) -> Option<Vec<kiln_source::Span>> {
+    /// Rule K (table C): each class around `d`, out to its namespace
+    /// (through `extern` and `export` blocks only), is not templated, not
+    /// (in) a specialization, and defined with no base-specifier, so a
+    /// name its scope finds is a direct member of it, written in the same
+    /// text wherever the class goes.
+    fn classes_around_k(&self, d: DeclId) -> Result<(), &'static str> {
         let ast = self.ast;
-        let mut classes = Vec::new();
         let mut cur = ast.decls.lexical_ctx(d);
         for _ in 0..CHAIN_BOUND {
             step(1);
-            let Some(ctx) = cur else { return Some(classes) };
+            let Some(ctx) = cur else { return Ok(()) };
             match ast.decls.get(ctx).kind() {
-                DeclKind::CXXRecord => match ast.decl_extent(ctx) {
-                    Some(ext) if ext.full.is_valid() => classes.push(ext.full),
-                    _ => return None,
-                },
-                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(classes),
+                DeclKind::Namespace | DeclKind::TranslationUnit => return Ok(()),
                 DeclKind::LinkageSpec | DeclKind::Export => {}
-                // Anything else (a class template's pattern or
-                // specialization, a function): not read here.
-                _ => return None,
+                DeclKind::CXXRecord => {
+                    let based = ast
+                        .definition(ctx)
+                        .is_none_or(|def| ast.decls.bases(def, &ast.lists).next().is_some());
+                    if based || self.in_specialization(ctx) {
+                        return Err(rule::K);
+                    }
+                }
+                _ => return Err(rule::K),
             }
             cur = ast.decls.lexical_ctx(ctx);
         }
-        None
+        Err(rule::K)
     }
 
     /// The types `d`'s signature writes, as written (sugared): a
@@ -2496,54 +2668,45 @@ impl<'a, 'c> View<'a, 'c> {
         Some(written)
     }
 
-    fn stable_uncached(&self, d: DeclId, place: NsRef) -> bool {
+    /// [`View::stable`]'s answer: `Err` names the refusing rule.
+    fn stable_uncached(&self, d: DeclId, place: NsRef) -> Result<(), &'static str> {
         let ast = self.ast;
         step(1);
         let moved = self.is_moved(d);
         if !moved && d.index() < self.edit_front() {
-            return true;
+            tally(arm::R0);
+            return Ok(());
         }
         let full = match ast.decl_extent(d) {
             Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
-            _ => return false,
+            _ => return Err(rule::NO_TABLE),
         };
-        let Some(written) = self.written_types(d) else { return false };
-        // An operand (`decltype`, `typeof`, a splice), a placeholder, a
-        // dependent form or an unhandled form: what it reads (a deduction
-        // guide, an overload) has no written reference to check. A value
-        // (a non-type template argument, an array bound, a
-        // `noexcept(expr)`; `sizeof`, `alignof` and `noexcept` operands
-        // live there): every name the signature writes is unverified.
-        let mut value = false;
-        if written.iter().any(|&q| self.written_scan(q, 0, &mut value)) {
-            return false;
+        let Some(written) = self.written_types(d) else { return Err(rule::NOT_SIGNATURE) };
+        // Table B. An operand (`decltype`, `typeof`, a splice), a
+        // placeholder, a dependent form or an unhandled form: what it
+        // reads (a deduction guide, an overload) has no written reference
+        // to check. A value (a non-type template argument, an array
+        // bound, a `noexcept(expr)`; `sizeof`, `alignof` and `noexcept`
+        // operands live there): every name the signature writes is
+        // unverified.
+        let mut scan = Scan::default();
+        if written.iter().any(|&q| self.written_scan(q, 0, &mut scan)) {
+            return Err(rule::FORM);
         }
-        let Some(classes) = self.classes_around(d) else { return false };
+        self.classes_around_k(d)?;
+        let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
+        self.declares_no_tag(d, lo, hi)?;
         let refs = &ast.written_refs;
-        // `(position, entry, qualified)`.
-        let rows: Vec<(u32, WrittenRefId, bool)> = self.with_ref_index(|index| {
-            let span = |rows: &[(u32, WrittenRefId)], from: u32, to: u32, q: bool| {
-                let first = rows.partition_point(|&(at, _)| at < from);
-                rows[first..]
-                    .iter()
-                    .take_while(|&&(at, _)| at <= to)
-                    .map(|&(at, id)| (at, id, q))
-                    .collect::<Vec<_>>()
-            };
-            let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
-            let mut v = span(&index.unqual, lo, hi, false);
-            v.extend(span(&index.named, lo, hi, true));
-            for class in &classes {
-                v.extend(span(&index.bases, class.lo.to_raw(), class.hi.to_raw(), false));
-            }
-            v
+        let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
+            let first = index.all.partition_point(|&(at, _)| at < lo);
+            index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
         });
         let delta = self.delta_names();
         let me = ast.first(d);
-        for (pos, id, qualified) in rows {
+        for (pos, id) in rows {
             step(1);
             if id.index() >= refs.len() {
-                return false;
+                return Err(rule::NO_TABLE);
             }
             let wref = refs.get(id);
             if wref
@@ -2554,63 +2717,418 @@ impl<'a, 'c> View<'a, 'c> {
             }
             let Some(entity) = wref.entity else {
                 if wref.flags & crate::written_refs::REF_BUILTIN != 0 {
+                    tally(arm::BUILTIN);
                     continue;
                 }
-                return false;
+                return Err(rule::NO_ENTITY);
             };
-            if ast.first(entity) == me || self.declared_within(entity, d) {
+            if ast.first(entity) == me {
+                // Its own declarator-id.
+                tally(arm::OWN);
                 continue;
             }
-            if value {
-                return false;
+            if self.local_to(entity, d) {
+                tally(arm::LOCAL);
+                continue;
             }
-            let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
-            if !moved || qualified {
-                // R1, and R2's qualified names: what the name finds does
-                // not change.
-                if delta.is_none_or(|n| n.contains(&name)) {
-                    return false;
-                }
-            } else {
-                // R2: an unqualified name read again at `place`.
-                let Some(parent) = ast.semantic_parent(entity) else { return false };
-                let pk = ast.decls.get(parent).kind();
-                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
-                    && !ast.is_transparent(parent)
-                {
-                    // A member of a class around the name is found in that
-                    // class's scope, before any namespace.
-                    if !wref
-                        .enclosing
-                        .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
-                    {
-                        return false;
-                    }
-                } else if !self.sole_on_chain(entity, place) {
-                    return false;
-                }
+            if scan.value {
+                return Err(rule::VALUE);
             }
-            if !self.found_stable(entity) {
-                return false;
+            self.row_rule(moved, place, wref, entity, delta, &scan.elab)?;
+        }
+        Ok(())
+    }
+
+    /// E2 (table A, `Elaborated`): an elaborated-type-specifier that
+    /// declares its class (`void f(struct S*);`) has no written
+    /// reference; written elsewhere it may name an existing class
+    /// instead ([basic.lookup.elab]): stable only by R0. A
+    /// class-specifier inside the declaration (`typedef struct S {} X;`)
+    /// always declares. A class of its namespace with no extent may be
+    /// one.
+    fn declares_no_tag(&self, d: DeclId, lo: u32, hi: u32) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let home = semantic_namespace(ast, d);
+        if self.extentless_tags().iter().any(|&(h, _)| h == home) {
+            return Err(rule::E2);
+        }
+        let Some(c) = ast.decls.lexical_ctx(d) else { return Ok(()) };
+        let spans = self.ctx_spans(c);
+        let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
+        for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
+            step(1);
+            if m != d && self.is_tag(m) && !ast.decls.get(m).misc().is_definition() {
+                return Err(rule::E2);
             }
         }
-        true
+        Ok(())
+    }
+
+    /// Table A for written reference `wref` of a signature, found entity
+    /// `entity`: matched by role and lookup kind (no arm accepts by
+    /// default), then CONTENT for a name after a class qualifier
+    /// ([`View::qualifier_content`]), then bound (kept: its name is not
+    /// one the view changes; moved and unqualified: the only entity of
+    /// its name on `place`'s chain, or a direct member of a class around
+    /// it, rule K), then E1 for a moved elaborated-type-specifier, then
+    /// ID by the entity's kind.
+    fn row_rule(
+        &self,
+        moved: bool,
+        place: NsRef,
+        wref: &crate::written_refs::WrittenRef,
+        entity: DeclId,
+        delta: Option<&HashSet<DeclName>>,
+        elab: &[DeclId],
+    ) -> Result<(), &'static str> {
+        use crate::written_refs::{REF_MEMBER, RefLookup as L};
+        let ast = self.ast;
+        // An elaborated-type-specifier naming an existing class is a
+        // `Type` row; the written types tell it (any unqualified one
+        // naming the class counts).
+        let elaborated = wref.role == RefRole::Elaborated
+            || (wref.role == RefRole::Type && elab.contains(&ast.first(entity)));
+        match (wref.role, wref.how) {
+            (_, L::None | L::Member | L::Adl | L::Both | L::Builtin) => return Err(rule::HOW),
+            (_, L::Injected) => return self.injected_own(wref, entity),
+            // An operand, a constraint, or not part of a signature.
+            (
+                RefRole::Expr
+                | RefRole::Member
+                | RefRole::Base
+                | RefRole::MemInit
+                | RefRole::UsingDecl
+                | RefRole::UsingDirective
+                | RefRole::NamespaceAlias
+                | RefRole::SpecTarget
+                | RefRole::Concept
+                | RefRole::Designator
+                | RefRole::Redecl
+                | RefRole::Operator
+                | RefRole::UdSuffix
+                | RefRole::Label,
+                L::Unqualified | L::Qualified,
+            ) => return Err(rule::ROLE),
+            (
+                RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Elaborated,
+                L::Unqualified | L::Qualified,
+            ) => {}
+        }
+        let qualified = match wref.qualifier.link() {
+            _ if wref.flags & REF_MEMBER != 0 => return Err(rule::QUALIFIER),
+            QualLink::None => false,
+            QualLink::Global => true,
+            QualLink::Specifier => return Err(rule::QUALIFIER),
+            QualLink::Entry(q) => {
+                self.qualifier_content(q, wref, entity)?;
+                true
+            }
+        };
+        let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+        if !moved || qualified {
+            // Kept, and a moved declaration's qualified names: what the
+            // name finds does not change.
+            if delta.is_none_or(|n| n.contains(&name)) {
+                return Err(rule::DELTA);
+            }
+        } else {
+            // An unqualified name read again at `place`.
+            let Some(parent) = ast.semantic_parent(entity) else { return Err(rule::CHAIN) };
+            let pk = ast.decls.get(parent).kind();
+            if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+                && !ast.is_transparent(parent)
+            {
+                // A direct member of a class around the name (rule K: no
+                // bases, not templated) is found in that class's scope,
+                // before any namespace.
+                if !wref
+                    .enclosing
+                    .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+                {
+                    return Err(rule::CHAIN);
+                }
+                tally(arm::K_MEMBER);
+            } else if !self.sole_on_chain(entity, place, elaborated) {
+                return Err(rule::CHAIN);
+            }
+            if elaborated {
+                // E1: no paste position makes the specifier declare a
+                // class: a declaration of it precedes every one, or it
+                // goes to `place` too (a later one redeclares it there).
+                let first = ast.first(ast.strip_shadow(entity));
+                let frozen = first.index() < self.edit_front() && !self.is_moved(first);
+                if !frozen && self.place_of(first) != Some(place) {
+                    return Err(rule::E1);
+                }
+                tally(arm::E1);
+            }
+        }
+        if wref.role == RefRole::Nns && matches!(ast.decls.get(entity).kind(), DeclKind::Namespace)
+        {
+            tally(arm::NS);
+            return Ok(());
+        }
+        self.type_id(entity, 0)
+    }
+
+    /// Table A, `Injected`: the unqualified injected-class-name of a
+    /// class around the name (written inside its definition), as a type,
+    /// a nested-name-specifier or an elaborated-type-specifier. Rule K
+    /// has checked every class around the declaration: no base, not
+    /// templated, not (in) a specialization. So the name is found in
+    /// class scope, as a member of that class, before any namespace, in
+    /// every program the view stands for (the class's text goes wherever
+    /// the declaration goes), and it names the class, an entity of its
+    /// own (ID). A base's injected-class-name, a qualified one and the
+    /// rest are refused.
+    fn injected_own(
+        &self,
+        wref: &crate::written_refs::WrittenRef,
+        entity: DeclId,
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let cls = ast.strip_shadow(entity);
+        let def = match ast.decls.get(cls).kind() {
+            DeclKind::CXXRecord => ast.definition(cls),
+            _ => None,
+        };
+        let own = match (wref.role, wref.qualifier.link(), def) {
+            (RefRole::Type | RefRole::Nns | RefRole::Elaborated, QualLink::None, Some(def)) => {
+                !self.in_specialization(cls)
+                    && wref.enclosing.is_some_and(|enc| self.declared_within(enc, def))
+            }
+            _ => false,
+        };
+        if !own {
+            return Err(rule::INJECTED);
+        }
+        tally(arm::INJECTED_OWN);
+        Ok(())
+    }
+
+    /// ID (tables A, C): the type entity `e` (a using-declaration's
+    /// target) names is the same in every program the view stands for,
+    /// once its name binds to it: a class or enumeration not (in) a
+    /// specialization or template is an entity of its own; a typedef is
+    /// when [`View::stable`] where it stands; a class template by rule T
+    /// ([`View::rule_t`]); nothing else.
+    fn type_id(&self, e: DeclId, depth: u32) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let e = ast.strip_shadow(e);
+        match ast.decls.get(e).kind() {
+            DeclKind::CXXRecord | DeclKind::Enum => {
+                if self.in_specialization(e) {
+                    return Err(rule::KIND);
+                }
+                tally(arm::CLASS);
+                Ok(())
+            }
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                if !self.place_of(e).is_some_and(|p| self.stable(e, p)) {
+                    return Err(rule::TYPEDEF);
+                }
+                tally(arm::TYPEDEF);
+                Ok(())
+            }
+            DeclKind::ClassTemplate => self.rule_t(e, depth),
+            _ => Err(rule::KIND),
+        }
+    }
+
+    /// Rule T (table C): a specialization of class template `e` named by
+    /// a template-id is a function of the written arguments' identity
+    /// alone when the template is unmoved and precedes the front, and
+    /// each default template argument of it is identity-only
+    /// ([`View::identity_only`]): a default that reads a member, a value
+    /// or an operand reads the arguments' content.
+    fn rule_t(&self, e: DeclId, depth: u32) -> Result<(), &'static str> {
+        let ast = self.ast;
+        if depth >= STABLE_DEPTH || ast.first(e).index() >= self.edit_front() {
+            return Err(rule::T);
+        }
+        for r in ast.redecls_of(e) {
+            step(1);
+            if self.is_moved(r) {
+                return Err(rule::T);
+            }
+            let Some(info) = ast.template_info(r) else { return Err(rule::T) };
+            let pl = ast.templates.param_list(info.params);
+            for p in ast.lists.iter::<DeclId>(pl.params) {
+                step(1);
+                let Some(&def) = ast.templates.defaults.get(p) else { continue };
+                let ok = match def.view() {
+                    crate::types::ArgView::Type(t) => self.identity_only(t, depth + 1),
+                    _ => false,
+                };
+                if !ok {
+                    return Err(rule::T);
+                }
+            }
+        }
+        if depth == 0 {
+            tally(arm::T);
+        }
+        Ok(())
+    }
+
+    /// True when default template argument type `q` is identity-only
+    /// (rule T): built from template parameters, builtin types, cv,
+    /// pointers, references, plain classes and enumerations, typedefs of
+    /// such, and template-ids of class templates passing rule T, with
+    /// namespace-only qualifiers.
+    fn identity_only(&self, q: crate::ids::QualType, depth: u32) -> bool {
+        use crate::types::{ArgView, TemplateName, TypeView};
+        let ast = self.ast;
+        let types = &ast.types;
+        step(1);
+        if depth >= STABLE_DEPTH {
+            return false;
+        }
+        let next = depth + 1;
+        match types.view(q.ty()) {
+            TypeView::Builtin(_) | TypeView::TemplateTypeParm(_) => true,
+            TypeView::Record(d) | TypeView::Enum(d) => !self.in_specialization(d),
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::Paren(p)
+            | TypeView::ExtQual { base: p, .. } => self.identity_only(p, next),
+            TypeView::Typedef { underlying, .. } => self.identity_only(underlying, next),
+            TypeView::Elaborated { nns, named, .. } => {
+                self.namespace_nns(nns) && self.identity_only(named, next)
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
+                let mut n = name;
+                for _ in 0..STABLE_DEPTH {
+                    match types.template_name_view(n) {
+                        TemplateName::Template(t) => {
+                            return ast.decls.get(t).kind() == DeclKind::ClassTemplate
+                                && self.rule_t(t, next).is_ok()
+                                && types.args(args).iter().all(|a| match a.view() {
+                                    ArgView::Type(t) => self.identity_only(t, next),
+                                    _ => false,
+                                });
+                        }
+                        TemplateName::Qualified { nns, underlying, .. } => {
+                            if !self.namespace_nns(Some(nns)) {
+                                return false;
+                            }
+                            n = underlying;
+                        }
+                        _ => return false,
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// True when nested-name-specifier `nns` names only namespaces (or
+    /// is absent).
+    fn namespace_nns(&self, nns: Option<crate::ids::NnsId>) -> bool {
+        let types = &self.ast.types;
+        let mut cur = nns;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            let Some(id) = cur else { return true };
+            cur = match types.nns_view(id) {
+                Nns::Global => None,
+                Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
+                Nns::Type { .. } | Nns::Identifier { .. } | Nns::Splice(_) => return false,
+            };
+        }
+        false
+    }
+
+    /// CONTENT (tables A, C) for a name after qualifier entry `q` finding
+    /// `member`: after a namespace, nothing (its binding decides); after
+    /// a class (a typedef of one, a template-id), what lookup into the
+    /// class finds is the same when (C1) the class's definition and the
+    /// member's declaration both precede the front and neither is moved
+    /// (a specialization instantiated after the front fails by its
+    /// index), or (C2) the class is a plain class (not templated, not a
+    /// specialization) and the member is a class or enumeration declared
+    /// directly in its body, found without a using-declaration.
+    fn qualifier_content(
+        &self,
+        q: WrittenRefId,
+        wref: &crate::written_refs::WrittenRef,
+        member: DeclId,
+    ) -> Result<(), &'static str> {
+        use crate::types::TypeView;
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        if q.index() >= refs.len() {
+            return Err(rule::CONTENT);
+        }
+        let Some(qe) = refs.get(q).entity else { return Err(rule::CONTENT) };
+        let qe = ast.strip_shadow(qe);
+        let class = match ast.decls.get(qe).kind() {
+            // The qualifier's own row decides a namespace alias.
+            DeclKind::Namespace | DeclKind::NamespaceAlias => return Ok(()),
+            DeclKind::CXXRecord | DeclKind::Enum | DeclKind::ClassTemplateSpecialization => qe,
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let Some(t) = ast.decls.typedef(qe) else { return Err(rule::CONTENT) };
+                match ast.types.view(ast.types.canonical(t.underlying).ty()) {
+                    TypeView::Record(c) | TypeView::Enum(c) => c,
+                    _ => return Err(rule::CONTENT),
+                }
+            }
+            // A template-id: the specialization holding the member.
+            DeclKind::ClassTemplate => match ast.semantic_parent(member) {
+                Some(c)
+                    if ast
+                        .spec_info(c)
+                        .is_some_and(|(_, i)| ast.first(i.template) == ast.first(qe)) =>
+                {
+                    c
+                }
+                _ => return Err(rule::CONTENT),
+            },
+            _ => return Err(rule::CONTENT),
+        };
+        let front = self.edit_front();
+        let frozen = |x: DeclId| x.index() < front && !self.is_moved(x);
+        let found = wref.found.unwrap_or(member);
+        if ast.definition(class).is_some_and(frozen) && frozen(found) && frozen(member) {
+            tally(arm::C1);
+            return Ok(());
+        }
+        let direct = ast.semantic_parent(member).is_some_and(|p| ast.first(p) == ast.first(class));
+        if ast.decls.get(class).kind() == DeclKind::CXXRecord
+            && !self.in_specialization(class)
+            && found == member
+            && matches!(ast.decls.get(member).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            && !self.in_specialization(member)
+            && direct
+        {
+            tally(arm::C2);
+            return Ok(());
+        }
+        Err(rule::CONTENT)
     }
 
     /// True when namespace member `entity` is the only entity of its name
     /// that namespace `place` and each namespace enclosing it in the view
     /// hold ([`View::scope_entities`]): from anywhere in `place` its name
-    /// finds it, or nothing (an ill-formed program, outside the contract).
-    fn sole_on_chain(&self, entity: DeclId, place: NsRef) -> bool {
+    /// finds it, or nothing (an ill-formed program, outside the contract;
+    /// with `must_find`, for an elaborated-type-specifier that finding
+    /// nothing declares a new class ([basic.lookup.elab]), not: some
+    /// namespace on the chain holds it).
+    fn sole_on_chain(&self, entity: DeclId, place: NsRef, must_find: bool) -> bool {
         let ast = self.ast;
         let target = self.entity_of(NsRef::Real(entity));
         let name = ast.decls.get(entity).name();
         let mut scope = Some(place);
+        let mut found_any = false;
         for _ in 0..CHAIN_BOUND {
             step(1);
-            let Some(x) = scope else { return true };
+            let Some(x) = scope else { return found_any || !must_find };
             match self.scope_entities(x, name) {
-                Some(found) if found.iter().all(|&f| f == target) => {}
+                Some(found) if found.iter().all(|&f| f == target) => {
+                    found_any |= !found.is_empty();
+                }
                 _ => return false,
             }
             scope = self.parent(x);
@@ -2618,32 +3136,12 @@ impl<'a, 'c> View<'a, 'c> {
         false
     }
 
-    /// R3 of [`View::stable`]: declaration `e`, found by a name a
-    /// signature writes, has the same meaning in every program the view
-    /// stands for. A closed list.
-    fn found_stable(&self, e: DeclId) -> bool {
-        let ast = self.ast;
-        let e = ast.strip_shadow(e);
-        match ast.decls.get(e).kind() {
-            DeclKind::CXXRecord | DeclKind::Enum | DeclKind::Namespace => true,
-            DeclKind::ClassTemplate
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization => {
-                !self.is_moved(e) && e.index() < self.edit_front()
-            }
-            DeclKind::Typedef | DeclKind::TypeAlias => {
-                self.place_of(e).is_some_and(|p| self.stable(e, p))
-            }
-            _ => false,
-        }
-    }
-
     /// Scans written type `q` (its sugar read, not its canonical type).
     /// Returns true (unverified) when it holds an operand whose lookups
     /// have no written reference (`decltype`, `typeof(expr)`, a splice, a
     /// pack index), a placeholder (`auto`, a deduced class template), a
     /// dependent form, or a form this walk does not handle: deny by
-    /// default. Sets `value` when it holds a value: a non-type template
+    /// default (table B). Sets `scan.value` when it holds a value: a non-type template
     /// argument anywhere in a written template-id (a nested-name prefix
     /// included; `sizeof`, `alignof` and `noexcept` operands live there),
     /// an array bound, a `noexcept(expr)`, a bit-precise or vector width,
@@ -2651,8 +3149,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// that is (or is a member of) a specialization, whose arguments the
     /// written form does not show. Typedef sugar stops the walk (the
     /// typedef is checked as a name the signature writes, by its own
-    /// written type).
-    fn written_scan(&self, q: crate::ids::QualType, depth: u32, value: &mut bool) -> bool {
+    /// written type). Notes in `scan.elab` the classes an unqualified
+    /// elaborated-type-specifier names.
+    fn written_scan(&self, q: crate::ids::QualType, depth: u32, scan: &mut Scan) -> bool {
         use crate::types::{ExcSpec, TypeOfOperand, TypeView};
         let ast = self.ast;
         let types = &ast.types;
@@ -2662,17 +3161,25 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let next = depth + 1;
         match types.view(q.ty()) {
-            TypeView::Builtin(_)
-            | TypeView::TemplateTypeParm(_)
-            | TypeView::InjectedClassName { .. }
-            | TypeView::Typedef { .. } => false,
+            TypeView::Builtin(_) | TypeView::TemplateTypeParm(_) | TypeView::Typedef { .. } => {
+                false
+            }
+            // The current instantiation of a class template (or partial
+            // specialization): a dependent form, whose arguments the
+            // written form does not show.
+            TypeView::InjectedClassName { pattern, .. } => {
+                if self.in_specialization(pattern) {
+                    scan.value = true;
+                }
+                true
+            }
             TypeView::BitInt { .. } => {
-                *value = true;
+                scan.value = true;
                 false
             }
             TypeView::Record(d) | TypeView::Enum(d) => {
                 if self.in_specialization(d) {
-                    *value = true;
+                    scan.value = true;
                 }
                 false
             }
@@ -2690,26 +3197,26 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::SubstTemplateTypeParm { replacement: p, .. }
             | TypeView::UnaryTransform { base: p, .. }
             | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => {
-                self.written_scan(p, next, value)
+                self.written_scan(p, next, scan)
             }
             TypeView::Vector { elem, .. } => {
-                *value = true;
-                self.written_scan(elem, next, value)
+                scan.value = true;
+                self.written_scan(elem, next, scan)
             }
             TypeView::ConstantArray(a) => {
-                *value = true;
-                self.written_scan(a.elem, next, value)
+                scan.value = true;
+                self.written_scan(a.elem, next, scan)
             }
             TypeView::QualifiedArray { base, .. } => {
-                self.written_scan(crate::ids::QualType::new(base, 0), next, value)
+                self.written_scan(crate::ids::QualType::new(base, 0), next, scan)
             }
             TypeView::MemberPointer { pointee, class } => {
-                self.written_scan(pointee, next, value)
-                    || self.written_scan(crate::ids::QualType::new(class, 0), next, value)
+                self.written_scan(pointee, next, scan)
+                    || self.written_scan(crate::ids::QualType::new(class, 0), next, scan)
             }
             TypeView::Function(p) => {
                 match types.exc_spec(&p) {
-                    ExcSpec::NoexceptExpr { .. } => *value = true,
+                    ExcSpec::NoexceptExpr { .. } => scan.value = true,
                     ExcSpec::None
                     | ExcSpec::Nothrow
                     | ExcSpec::DynamicNone
@@ -2717,41 +3224,21 @@ impl<'a, 'c> View<'a, 'c> {
                     | ExcSpec::BasicNoexcept => {}
                     _ => return true,
                 }
-                self.written_scan(p.ret, next, value)
-                    || types.params(&p).iter().any(|&x| self.written_scan(x, next, value))
+                self.written_scan(p.ret, next, scan)
+                    || types.params(&p).iter().any(|&x| self.written_scan(x, next, scan))
             }
-            TypeView::Elaborated { nns, named, .. } => {
-                let mut cur = nns;
-                for _ in 0..STABLE_DEPTH {
-                    step(1);
-                    let Some(id) = cur else {
-                        return self.written_scan(named, next, value);
-                    };
-                    cur = match types.nns_view(id) {
-                        Nns::Global => None,
-                        Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
-                            prefix
-                        }
-                        Nns::Type { prefix, ty, .. } => {
-                            if self.written_scan(ty, next, value) {
-                                return true;
-                            }
-                            prefix
-                        }
-                        Nns::Identifier { .. } | Nns::Splice(_) => return true,
-                    };
-                }
-                true
+            TypeView::Elaborated { keyword, nns, named } => {
+                self.elaborated_scan(keyword, nns, named, next, scan)
             }
             TypeView::TemplateSpecialization { args, .. } => {
-                self.written_args_scan(args, next, value)
+                self.written_args_scan(args, next, scan)
             }
             _ => true,
         }
     }
 
     /// [`View::written_scan`] over a written template argument list.
-    fn written_args_scan(&self, list: crate::ids::ArgListId, depth: u32, value: &mut bool) -> bool {
+    fn written_args_scan(&self, list: crate::ids::ArgListId, depth: u32, scan: &mut Scan) -> bool {
         use crate::types::ArgView;
         if depth >= STABLE_DEPTH {
             return true;
@@ -2760,10 +3247,10 @@ impl<'a, 'c> View<'a, 'c> {
         for a in types.args(list) {
             step(1);
             let unverified = match a.view() {
-                ArgView::Type(t) => self.written_scan(t, depth + 1, value),
+                ArgView::Type(t) => self.written_scan(t, depth + 1, scan),
                 ArgView::Template(_) => false,
                 ArgView::Value { .. } | ArgView::Expr { .. } => {
-                    *value = true;
+                    scan.value = true;
                     false
                 }
                 ArgView::Null
@@ -2778,6 +3265,50 @@ impl<'a, 'c> View<'a, 'c> {
         false
     }
 
+    /// [`View::written_scan`] of an elaborated type: notes an unqualified
+    /// elaborated-type-specifier's class in `scan.elab` (looked up as one,
+    /// [basic.lookup.elab], E1), walks the type prefixes of its
+    /// nested-name-specifier, then the named type.
+    fn elaborated_scan(
+        &self,
+        keyword: crate::types::TagKeyword,
+        nns: Option<crate::ids::NnsId>,
+        named: crate::ids::QualType,
+        next: u32,
+        scan: &mut Scan,
+    ) -> bool {
+        use crate::types::{TagKeyword, TypeView};
+        let types = &self.ast.types;
+        if nns.is_none()
+            && matches!(
+                keyword,
+                TagKeyword::Struct | TagKeyword::Class | TagKeyword::Union | TagKeyword::Enum
+            )
+            && let TypeView::Record(d) | TypeView::Enum(d) = types.view(named.ty())
+        {
+            scan.elab.push(self.ast.first(d));
+        }
+        let mut cur = nns;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            let Some(id) = cur else {
+                return self.written_scan(named, next, scan);
+            };
+            cur = match types.nns_view(id) {
+                Nns::Global => None,
+                Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
+                Nns::Type { prefix, ty, .. } => {
+                    if self.written_scan(ty, next, scan) {
+                        return true;
+                    }
+                    prefix
+                }
+                Nns::Identifier { .. } | Nns::Splice(_) => return true,
+            };
+        }
+        true
+    }
+
     /// True when class or enumeration `d`, or a class around it, is a
     /// template specialization (its arguments are not in the written
     /// form that reached it).
@@ -2789,16 +3320,34 @@ impl<'a, 'c> View<'a, 'c> {
             let Some(c) = cur else { return false };
             match ast.decls.get(c).kind() {
                 DeclKind::CXXRecord | DeclKind::Enum => {}
-                DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization => return true,
-                _ => return false,
+                DeclKind::Namespace | DeclKind::TranslationUnit => return false,
+                // A class template specialization (explicit or partial), a
+                // function (a local class), a template pattern, a linkage
+                // block or any other context: one, or not known not to be
+                // one.
+                _ => return true,
             }
-            if ast.spec_info(c).is_some() {
+            if ast.spec_info(c).is_some() || ast.described_template(c).is_some() {
                 return true;
             }
             cur = ast.semantic_parent(c);
         }
         true
+    }
+
+    /// True when declaration `e`, found by a name signature `s` writes,
+    /// is local to `s` wherever `s` is written: a parameter or template
+    /// parameter written inside `s`. Nothing else is skipped: a class an
+    /// elaborated-type-specifier names or declares there is checked (E1,
+    /// E2).
+    fn local_to(&self, e: DeclId, s: DeclId) -> bool {
+        matches!(
+            self.ast.decls.get(e).kind(),
+            DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+        ) && self.declared_within(e, s)
     }
 
     /// True when declaration `e` is written inside `s` (its lexical

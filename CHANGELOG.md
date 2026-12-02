@@ -918,12 +918,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   function or enumerator of its name is answered; two functions are
   compared by parameter-type-list only when both are *stable*, a
   memoized check that denies by default: a declaration before the first
-  edit, one after it whose signature names nothing the view adds or
-  removes, or a moved one whose names bind to the only entity of their
-  name on its new scope chain, each name finding a class, enumeration,
-  namespace, builtin type or a stable typedef; anything else, such as a
-  variable, constant, alias template, a `decltype` operand or a value in
-  a parameter type, is unverified and conflicts). A namespace re-homed
+  edit, or a function or typedef whose every written name passes a closed
+  table matched exhaustively by role, lookup kind and entity kind, with
+  identity and class content kept apart (a class used as a qualifier
+  needs its definition and member before the edit, or a direct nested
+  class or enumeration of a plain class), elaborated-type-specifiers that
+  could declare refused, default template arguments that must be
+  identity-only, and friends only in base-less, non-templated classes;
+  anything else, such as a variable, constant, alias template, a
+  `decltype` operand or a value in a parameter type, is unverified and
+  conflicts; a refusal is meant to be retried through an exact path). A namespace re-homed
   or created where its name is already declared, or an unnamed namespace
   re-homed or created, is refused (the view does not merge namespaces).
   An `extern "C"` or `export` block in the view is an
@@ -941,8 +945,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   each removed one deleted) is accepted by kiln, an answered lookup equals
   kiln's plain lookup on that program, ambiguous and empty results
   included; the tests check it differentially on every view test, a
-  fixed-seed generator (300 units; 2,500 for each of three seeds with
-  `KILN_NSQ_GEN_FULL=1`, `KILN_NSQ_SEED` to pick one) and
+  fixed-seed generator of gadgets and carriers (300 units; 2,500 for each
+  of six seeds with `KILN_NSQ_GEN_FULL=1`, `KILN_NSQ_SEED` to pick one;
+  every accept arm of the stability table must be hit with a matched
+  answer, counted by a test-only tally that also names each refusal's
+  rule), a negative twin per refusing rule and
   a completeness corpus, pasting
   at the start of the destination's first opening and at the end of its
   last. A lookup under a view costs time linear in the view's size plus
@@ -959,7 +966,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   nested-name-specifier. `LookupTables::keys` iterates the lookup table's
   keys.
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
-  the namespaces a lookup walks. Requested by a refactoring tool. The closure
+  the namespaces a lookup walks (under a view, refused where a moved
+  using-directive adds a second route to a namespace). Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,
   whose behaviour is unchanged. Nothing is stored.
 
