@@ -12,6 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::RouteSetId;
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -159,9 +160,11 @@ pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance
 #[derive(Debug, Default)]
 pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
-    /// `UnresolvedLookupExpr`) awaiting `note_pattern_udirs`,
-    /// `note_written_call_lookup`, or `note_written_direct_call`.
+    /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Complete ordinary routes for each candidate of a pending non-dependent
+    /// name, captured at lookup and consumed when overload resolution binds it.
+    pub name_routes: FxHashMap<kiln_ast::ExprId, Vec<(DeclId, RouteSetId)>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
     /// `udl_template_call`), keyed by the built UDL expression and consumed
     /// by `note_written_udl`.

@@ -212,12 +212,14 @@ impl Sema<'_, '_> {
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
         if let Some(x) = pending {
             self.ast.written_refs.defer(id, x);
+            self.note_overload_walk(id, x);
+        } else if let Some(x) = e
+            && entity.is_some()
+        {
+            self.note_function_name_routes(id, x);
         }
         if let Some(x) = node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
-            if pending.is_some() {
-                self.note_pattern_udirs(id, x);
-            }
             self.note_pattern_found(id, x);
         }
         Some(id)
@@ -413,8 +415,7 @@ impl Sema<'_, '_> {
     }
 
     /// Stores the ordinary-lookup walk provenance of unqualified function or
-    /// overload expression `e` for `note_pattern_udirs`,
-    /// `note_written_call_lookup`, and `note_written_direct_call` (WP-3885),
+    /// overload expression `e` for written-name or direct-call recording,
     /// reusing the original lookup with no re-walk.
     #[inline]
     pub(crate) fn note_expr_walk_prov(
@@ -430,15 +431,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The dependent overloaded name `x` of entry `id` (a dependent call's
-    /// callee, a template-id with dependent arguments): for each
-    /// declaration its ordinary lookup found at the definition, records the
-    /// using-directive it was found through (§18.9.1) and its definition-time
-    /// ordinary lookup routes (§18.16, WP-3885). For unqualified names, reuses
-    /// the walk provenance already captured by the original lookup (no new
-    /// lookup); for qualified names, runs only when a using-directive is
-    /// visible.
-    fn note_pattern_udirs(&mut self, id: WrittenRefId, x: ExprId) {
+    /// Records ordinary routes of the lookup for overloaded name `x` at
+    /// the point it was written, before target-type selection or template
+    /// instantiation can change which declarations and directives are
+    /// visible. Dependent patterns also remember their using-directives.
+    fn note_overload_walk(&mut self, id: WrittenRefId, x: ExprId) {
         if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr {
             return;
         }
@@ -452,15 +449,17 @@ impl Sema<'_, '_> {
         }
         let r = *self.ast.written_refs.get(id);
         let unqual = r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0;
+        let dependent = r.flags & REF_DEPENDENT != 0;
         if unqual {
-            let Some(p) = self.written_walk_prov.exprs.get(&x).cloned() else {
+            let Some(p) = self.written_walk_prov.exprs.remove(&x) else {
                 return;
             };
-            let has_udir = !p.udirs.is_empty();
+            let has_udir = dependent && !p.udirs.is_empty();
             let own_raws: Option<Vec<DeclId>> = (!p.in_block)
                 .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
                 .flatten();
             let mut seen_keys = Vec::new();
+            let mut routes_by_candidate = Vec::new();
             for d in decls {
                 let target = self.ast.strip_shadow(d);
                 let key = self.ast.first(target);
@@ -474,7 +473,10 @@ impl Sema<'_, '_> {
                 {
                     self.ast.written_refs.note_pattern_udir(id, key, u);
                 }
-                if !self.is_member_or_builtin_fn(target) {
+                let kind = self.kind_of(target);
+                if (kind.is_function() || kind == DeclKind::FunctionTemplate)
+                    && !self.is_member_or_builtin_fn(target)
+                {
                     let (ord_routes, ord_ok) = self.collect_ordinary_routes_with_raws(
                         key,
                         &p,
@@ -486,13 +488,21 @@ impl Sema<'_, '_> {
                             &ord_routes,
                             ROUTES_COMPLETE,
                         );
-                        self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
+                        if dependent {
+                            self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
+                        } else {
+                            routes_by_candidate.push((key, rs));
+                        }
                     }
                 }
             }
+            if !routes_by_candidate.is_empty() {
+                self.written_walk_prov.name_routes.insert(x, routes_by_candidate);
+            }
             return;
         }
-        if !self.any_using_directive()
+        if !dependent
+            || !self.any_using_directive()
             || !decls.iter().any(|&d| self.in_namespace_scope(self.ast.strip_shadow(d)))
         {
             return;
@@ -1079,6 +1089,7 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
         {
             self.fill_written_provenance(id);
+            self.note_function_name_routes(id, x);
         } else if self.ast.written_refs.has_spec_pending() {
             self.resolve_written_spec(x, Some(d), found, naming);
         }
@@ -1097,6 +1108,7 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
         {
             self.fill_written_provenance(id);
+            self.note_function_name_routes(id, x);
         }
     }
 
@@ -1145,7 +1157,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
-        let ord_prov = self.written_walk_prov.exprs.remove(&named);
+        self.written_walk_prov.name_routes.remove(&named);
         let mut r = *self.ast.written_refs.get(w);
         if let Some(f) = facts
             && let Some((how, set)) = self.written_call_lookup(r.entity, r.found, f)
@@ -1164,8 +1176,78 @@ impl Sema<'_, '_> {
             && name != DeclName::EMPTY
             && let Some(entity) = r.entity
         {
-            let rs = self.compute_call_routes(&r, name, entity, ord_prov.as_ref(), facts);
+            let rs = if self.is_member_or_builtin_fn(entity) {
+                self.intern_empty_complete_routes(&[name])
+            } else if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
+                let (routes, ord_ok) = if r.how == RefLookup::Both {
+                    (
+                        self.ast.written_refs.routes(w).to_vec(),
+                        self.ast.written_refs.routes_complete(w),
+                    )
+                } else {
+                    (Vec::new(), true)
+                };
+                let winner_key = self.winner_lookup_key(entity);
+                let adl = facts
+                    .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
+                    .unwrap_or_default();
+                self.intern_nonmember_routes(r.how, &[name], routes, ord_ok, adl)
+            } else {
+                return;
+            };
             self.ast.written_refs.set_routes(w, rs);
+        }
+    }
+
+    /// The name of an in-scope written reference to a non-member function.
+    pub(crate) fn unqualified_function_name(&self, r: &WrittenRef, d: DeclId) -> Option<DeclName> {
+        let kind = self.kind_of(d);
+        if r.qualifier.link() != QualLink::None
+            || r.flags & REF_MEMBER != 0
+            || r.role != RefRole::Expr
+            || !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+            || self.is_member_or_builtin_fn(d)
+        {
+            return None;
+        }
+        let name = self.ast.decls.get(self.winner_lookup_key(d)).name();
+        (name != DeclName::EMPTY).then_some(name)
+    }
+
+    /// Attaches ordinary routes to a direct name or to the selected
+    /// function of an overload set. An unproven route is incomplete, even
+    /// when the entity itself was resolved.
+    fn note_function_name_routes(&mut self, id: WrittenRefId, x: ExprId) {
+        let r = *self.ast.written_refs.get(id);
+        let Some(entity) = r.entity else { return };
+        let Some(name) = self.unqualified_function_name(&r, entity) else { return };
+        let key = self.winner_lookup_key(entity);
+        let set = if self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr {
+            let routes = self.written_walk_prov.name_routes.remove(&x);
+            routes
+                .and_then(|v| v.into_iter().find_map(|(d, set)| (d == key).then_some(set)))
+                .unwrap_or_else(|| self.pattern_function_name_routes(id, key, name))
+        } else {
+            let prov = self.written_walk_prov.exprs.remove(&x);
+            self.compute_ordinary_routes(name, entity, prov.as_ref())
+        };
+        self.ast.written_refs.set_routes(id, set);
+    }
+
+    /// Reuses the pattern name's ordinary lookup for the selected
+    /// specialization or substitution. New lookup cannot supply this evidence.
+    pub(crate) fn pattern_function_name_routes(
+        &mut self,
+        id: WrittenRefId,
+        key: DeclId,
+        name: DeclName,
+    ) -> RouteSetId {
+        match self.ast.written_refs.pattern_ord_routes(id, key) {
+            Some(routes) => {
+                let routes = routes.to_vec();
+                self.ast.written_refs.intern_routes(&[name], &routes, ROUTES_COMPLETE)
+            }
+            None => self.ast.written_refs.intern_routes(&[name], &[], 0),
         }
     }
 
@@ -1205,43 +1287,26 @@ impl Sema<'_, '_> {
         if name == DeclName::EMPTY {
             return;
         }
-        let rs = self.compute_call_routes(&r, name, entity, ord_prov.as_ref(), None);
+        let rs = self.compute_ordinary_routes(name, entity, ord_prov.as_ref());
         self.ast.written_refs.set_routes(id, rs);
     }
 
-    /// Computes and interns the route set for a resolved non-dependent
-    /// unqualified call of `name` selecting `entity`, reusing `ord_prov`
-    /// captured by the original lookup (no re-walk, WP-3885).
-    fn compute_call_routes(
+    /// The ordinary routes of a direct function name from its original
+    /// lookup, including the empty complete set for a member or builtin call.
+    fn compute_ordinary_routes(
         &mut self,
-        r: &WrittenRef,
         name: DeclName,
         entity: DeclId,
-        ord_prov: Option<&crate::lookup::WalkProvenance>,
-        facts: Option<&crate::overload::adl::AdlFacts>,
+        prov: Option<&crate::lookup::WalkProvenance>,
     ) -> RouteSetId {
-        let names = [name];
         if self.is_member_or_builtin_fn(entity) {
-            return self.intern_empty_complete_routes(&names);
+            return self.intern_empty_complete_routes(&[name]);
         }
         let winner_key = self.winner_lookup_key(entity);
-        let (ord_routes, ord_ok) = if matches!(r.how, RefLookup::Unqualified | RefLookup::Both) {
-            match ord_prov {
-                Some(p) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
-                None => (Vec::new(), false),
-            }
-        } else {
-            (Vec::new(), true)
-        };
-        let adl_routes = if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
-            match facts {
-                Some(f) => self.collect_adl_routes(name, winner_key, &f.assoc),
-                None => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        self.intern_nonmember_routes(r.how, &names, ord_routes, ord_ok, adl_routes)
+        let (routes, ok) = prov.map_or((Vec::new(), false), |p| {
+            self.collect_ordinary_routes_from_walk(winner_key, name, p)
+        });
+        self.intern_nonmember_routes(RefLookup::Unqualified, &[name], routes, ok, Vec::new())
     }
 
     /// The canonical lookup key for selected function `entity`: its
@@ -2089,7 +2154,13 @@ impl Sema<'_, '_> {
             return;
         };
         let lo = self.ast.exprs.get(early).loc();
-        let _ = self.ast.written_refs.repoint(lo, old, new, found);
+        if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
+            && self.winner_lookup_key(old) != self.winner_lookup_key(new)
+            && let Some(name) = self.unqualified_function_name(self.ast.written_refs.get(id), new)
+        {
+            let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
+            self.ast.written_refs.set_routes(id, set);
+        }
     }
 
     /// The overload set `from` goes on as the set `to`.

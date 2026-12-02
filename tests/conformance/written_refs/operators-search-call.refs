@@ -1,6 +1,6 @@
 9:32-9:33  expr  'x' -> x@9:20 in=inc@9:12
 11:12-11:13  type  'F' -> F@8:7 in=S::operator int (*)(int)@11:3
-11:31-11:34  expr  'inc' -> inc@9:12 in=S::operator int (*)(int)@11:3
+11:31-11:34  expr  'inc' -> inc@9:12 in=S::operator int (*)(int)@11:3 routes=ord(::->inc@9:12)
 14:40-14:41  expr  'x' -> x@14:22 in=T::operator()@14:7
 16:9-16:10  type  'S' -> S@10:8 in=a@16:5
 16:12-16:13  operator  '(' -> S::operator int (*)(int)@11:3 close=16:14 in=a@16:5 how=member routes=none search=operator():member+conversions

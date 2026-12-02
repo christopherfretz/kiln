@@ -8277,6 +8277,8 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified call (including direct non-overloaded calls such as
   block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
   member calls);
+- an unqualified non-call expression selecting a non-member function,
+  such as `&f` or a function-to-pointer conversion;
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -8289,6 +8291,18 @@ no re-walk), and ADL routes re-scan the associated namespaces for the
 selected winner only; the resulting route sets are interned in
 `WrittenRefs`.
 
+For a non-call name, ordinary lookup supplies the candidates and
+`[over.over]` can select a function using the target type. The selected
+function receives the same ordinary routes as a call selecting that
+function, including using-shadows and each proven using-directive path.
+Non-call names do not perform argument-dependent lookup. Overload sets
+preserve ordinary routes by candidate at the point of lookup. A function
+template specialization uses its primary template's lookup key. When
+definition-time routes are unavailable, the set is incomplete. This
+includes template-ids resolved before the written name was recorded,
+such as `&f<int>` when the parser resolves it directly, and template-ids
+retargeted to a different template without route evidence.
+
 **Presence (WP-3959).** A route set is present on **every** row of the
 kinds above (once its lookup selected a function, or failed as a
 resolved row records) and **absent** on every other row. Absence is
@@ -8296,9 +8310,8 @@ therefore information, never a hole: `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
-- `NotInScope`: no route set; the row's lookup is not one of the kinds
-  above (a qualified name, a member access, a use of a name that is not
-  the callee of a call, ...). It never means "unknown";
+- `NotInScope`: no route set for a lookup outside the scope above,
+  such as a qualified name or a non-call member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a member or built-in winner, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
@@ -8306,14 +8319,11 @@ and the `Ast::token_less_route_state` forwarder) answers
 
 `route_set_id`/`routes_complete` stay as they were (`routes_complete` is
 `route_state == Complete`). The check is part of the invariant test
-(§18.16.5, **P**): every row of an unqualified call — a `CallExpr` whose
-callee, through parentheses and implicit conversions, is an unqualified
-`DeclRefExpr` — of an operator or of a literal operator that selects a
-non-member function has a route set (allocation and deallocation
-functions, `[expr.new]`/`[expr.delete]`, are not operator lookups and
-have none). In
-particular the per-specialization row of a dependent call keeps its
-route set (and `how`, and its ADL set) when building the call
+(§18.16.5, **P**): every unqualified function name, operator, or literal
+operator row that selects a non-member function has a route set.
+Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
+are outside this invariant. The per-specialization row of a dependent
+call keeps its route set (and `how`, and its ADL set) when building the call
 instantiates a constexpr winner's definition whose own overload
 resolutions run before the call's lookup is described (§18.9.4; the
 resolution's rows are kept per overload set, not in a single
@@ -8523,7 +8533,7 @@ specializations.
   (32 B), and `TokenLessSelection` (48 B since WP-3957) carry `routes: Option<RouteSetId>`
   inline. Route sets are interned by `(flags, names, routes)` into
   `WrittenRefs::{route_sets, route_names, route_items, route_index}`.
-  Definition-time ordinary routes for dependent calls and operators are
+  Definition-time ordinary routes for dependent names and operators are
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope;
   a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
@@ -8573,7 +8583,9 @@ specializations.
   `crates/kiln_parse/tests/written_refs.rs`
   (`wp3885_lookup_routes_and_bringers_through_the_api`,
   `wp3885_subst_keys_direct_calls_and_fail_closed`,
-  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`,
+  `noncall_function_references_share_ordinary_lookup_routes`,
+  `noncall_template_ids_keep_only_proven_routes`),
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
   including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
@@ -8592,7 +8604,8 @@ specializations.
   `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
   `adl_routes_and_bringers_round_trip_through_module_image`),
-  `tests/conformance/written_refs/adl-routes.cpp`, and
+  `tests/conformance/written_refs/adl-routes.cpp`,
+  `tests/conformance/written_refs/noncall-function-routes.cpp`, and
   `tests/conformance/written_refs/kd1-routes*.cpp` (WP-3959: one golden
   at C++17 and C++20, through `#include`, `-include` and a PCH). Directive paths
   (WP-3961): `crates/kiln_ast/src/written_refs_carry.rs`

@@ -127,6 +127,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
   PCH snapshots carry the marks (`FORMAT_VERSION` 227). Off, memory, the
   snapshot and the dump are unchanged (spec/ast.md §18.17).
+### Added (WP-3962)
+
+- Written references to unqualified non-member functions now record
+  ordinary lookup routes in non-call expressions, including when a
+  target type selects an overload. Missing definition-time evidence is
+  reported as incomplete.
 
 ### Fixed (WP-3946)
 
