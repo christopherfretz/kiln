@@ -2694,14 +2694,7 @@ mod tests {
                 KeyRowRec { words: [1, NONE, NONE, NONE, NONE, NONE, NONE], flags: 1, how: 0 },
             ],
             keys_left_out: [1, 3],
-            token_less: Vec::new(),
-            friend_head_refs: Vec::new(),
-            search_pool: Vec::new(),
-            search_rows: Vec::new(),
-            spec_search_rows: Vec::new(),
-            spec_misses: Vec::new(),
-            ref_paths: Vec::new(),
-            pattern_paths: Vec::new(),
+            ..RefsRec::default()
         }));
         img
     }
@@ -2759,9 +2752,9 @@ mod tests {
 
     #[test]
     fn independent_directive_paths_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
         let img = with_ref_paths();
         assert_eq!(decode(&encode(&img)), Ok(img));
-        type Corrupt = (&'static str, fn(&mut RefsRec));
         let corrupt: [Corrupt; 8] = [
             ("entry out of bounds", |t| t.ref_paths[0].0 = 999_999),
             ("duplicate entry", |t| t.ref_paths.push(t.ref_paths[1])),
