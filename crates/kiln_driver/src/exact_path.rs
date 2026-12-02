@@ -35,12 +35,12 @@ use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
 use kiln_parse::ParseOptions;
 use kiln_sema::target::Target;
-use kiln_source::{DirCache, Overlay, Resolved, SourceManager, SourcePathStyle};
+use kiln_source::{DirCache, FileId, Overlay, Resolved, SourceManager, SourcePathStyle};
 
 use crate::args::DriverMode;
 use crate::constexpr_opts::ConstexprOpts;
 use crate::front_end::{
-    FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport, entry_args, run_front_end,
+    Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport, entry_args, run_front_end,
 };
 use crate::toolchain::{LangStd, StdLib};
 
@@ -96,6 +96,13 @@ pub struct ExactPathConfig {
     macro_prefix_map: Vec<(String, String)>,
     source_path_style: SourcePathStyle,
     constexpr: ConstexprOpts,
+    /// Content digests (`size`, 128-bit FNV-1a) of every BMI file configured or
+    /// loaded during `P`, keyed by normalized absolute path (checked as
+    /// [`ExactPathError::InputDrift`] rather than configuration mismatch).
+    bmi_contents: BTreeMap<PathBuf, Option<Content>>,
+    /// Content digests of consulted resources (`#embed`, probed files) with
+    /// known content in `P`, keyed by physical/logical [`FileIdentity`].
+    consulted_contents: BTreeMap<FileIdentity, Content>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,8 +223,48 @@ impl ExactPathConfig {
             macro_prefix_map: a.macro_prefix_map.clone(),
             source_path_style: a.source_path_style,
             constexpr: a.constexpr.clone(),
+            bmi_contents: collect_bmi_contents(fe),
+            consulted_contents: collect_consulted_contents(fe),
         }
     }
+}
+
+fn collect_bmi_contents(fe: &FrontEnd<'_, '_>) -> BTreeMap<PathBuf, Option<Content>> {
+    let a = fe.args;
+    let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
+    for p in fe.pp.loaded_bmi_files() {
+        let abs = a.work_dir.absolute(p).unwrap_or_else(|_| p.clone());
+        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
+    }
+    for (_, p) in &a.module_files {
+        let resolved = a.fs_path(p);
+        let abs = a.work_dir.absolute(&resolved).unwrap_or_else(|_| resolved.into_owned());
+        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
+    }
+    for p in &a.nameless_module_files {
+        let resolved = a.fs_path(p);
+        let abs = a.work_dir.absolute(&resolved).unwrap_or_else(|_| resolved.into_owned());
+        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
+    }
+    let mut out = BTreeMap::new();
+    for p in paths {
+        let content = std::fs::read(&p).ok().map(|bytes| Content::of(&bytes));
+        out.insert(p, content);
+    }
+    out
+}
+
+fn collect_consulted_contents(fe: &FrontEnd<'_, '_>) -> BTreeMap<FileIdentity, Content> {
+    let mut out = BTreeMap::new();
+    for c in fe.consulted {
+        if let Some(content) = c.content {
+            let path = Path::new(&c.path);
+            let abs = fe.args.work_dir.absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            let ident = file_identity_of_path(&abs);
+            out.insert(ident, content);
+        }
+    }
+    out
 }
 
 /// The text edits and moved declarations describing the transformation from
@@ -280,6 +327,14 @@ pub enum ExactPathError {
         /// Human-readable description of what differed between `P` and `P'`.
         detail: String,
     },
+    /// An unedited source file, edited file (against `P + edit`), consulted
+    /// `#embed` resource, or loaded BMI file drifted between `P` and `P'`.
+    InputDrift {
+        /// Path of the source file, resource, or BMI whose content drifted.
+        path: PathBuf,
+        /// Human-readable description of the drift.
+        detail: String,
+    },
     /// A [`MovedDecl`] entry is malformed (out-of-range `DeclId`, duplicate
     /// `DeclId`, empty/inverted/out-of-bounds target range, nonexistent target
     /// file, original extent not removed by an edit, or target range not
@@ -331,6 +386,9 @@ impl fmt::Display for ExactPathError {
             ),
             Self::ConfigMismatch { detail } => {
                 write!(f, "exact-path re-run configuration mismatch between P and P': {detail}")
+            }
+            Self::InputDrift { path, detail } => {
+                write!(f, "exact-path re-run input drift for '{}': {detail}", path.display())
             }
             Self::InvalidMove { decl, detail } => {
                 write!(f, "invalid moved declaration {decl:?}: {detail}")
@@ -494,9 +552,20 @@ pub fn run_exact_path<R: Send>(
         return Err(ExactPathError::PchRefused { flag: "-emit-pch".to_owned() });
     }
 
-    let mut overlay = options.overlay.as_deref().cloned().unwrap_or_default();
+    for (path, p_content) in &p_config.bmi_contents {
+        let cur = std::fs::read(path).ok().map(|bytes| Content::of(&bytes));
+        if &cur != p_content {
+            return Err(ExactPathError::InputDrift {
+                path: path.clone(),
+                detail: "BMI file contents changed between P and P'".to_owned(),
+            });
+        }
+    }
+
+    let base_overlay = options.overlay.as_deref();
+    let mut overlay = base_overlay.cloned().unwrap_or_default();
     let (resolved_edits, edited_meta) =
-        apply_file_edits(p_sm, &args.work_dir, &mut overlay, &edit.file_edits)?;
+        apply_file_edits(p_sm, &args.work_dir, base_overlay, &mut overlay, &edit.file_edits)?;
     let resolved_moves =
         resolve_moves(p_ast, p_sm, &args.work_dir, &resolved_edits, &edited_meta, &edit.moves)?;
 
@@ -507,6 +576,7 @@ pub fn run_exact_path<R: Send>(
 
     let raw = run_front_end(argv0, &expanded_cl, p_prime_options, |fe_prime| {
         check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
+        check_input_drift(p_sm, p_config, fe_prime, &edited_meta)?;
         validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
         let decl_map = DeclMap::build(
             p_ast,
@@ -570,6 +640,7 @@ fn compute_inserted_spans(sorted_reps: &[TextReplacement]) -> Vec<(u32, u32)> {
 fn apply_file_edits(
     p_sm: &SourceManager,
     work_dir: &kiln_source::WorkDir,
+    base_overlay: Option<&Overlay>,
     overlay: &mut Overlay,
     file_edits: &[FileEdit],
 ) -> Result<(Vec<ResolvedFileEdit>, BTreeMap<FileIdentity, EditedFileMeta>), ExactPathError> {
@@ -584,6 +655,12 @@ fn apply_file_edits(
         let ident = file_identity_of_path(&abs);
         if !seen_files.insert(ident.clone()) {
             return Err(ExactPathError::DuplicateFileEdit { path: fe.path.clone() });
+        }
+        if let Some(base_ov) = base_overlay
+            && !base_ov.is_empty()
+            && let Some(p_fid) = find_loaded_in_sm(p_sm, &abs, &ident)
+        {
+            check_base_overlay_matches_p(p_sm, p_fid, base_ov, &abs, &fe.path)?;
         }
         let original_bytes = read_original_bytes(p_sm, overlay, &abs, &ident)
             .map_err(|source| ExactPathError::OverlayIo { path: fe.path.clone(), source })?;
@@ -852,6 +929,10 @@ fn config_mismatch(detail: impl Into<String>) -> ExactPathError {
     ExactPathError::ConfigMismatch { detail: detail.into() }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "exhaustive field-by-field configuration equivalence check"
+)]
 fn check_exact_path_config(
     expected: &ExactPathConfig,
     actual: &ExactPathConfig,
@@ -931,8 +1012,177 @@ fn check_exact_path_config(
     if expected.expanded_argv != actual.expanded_argv {
         return Err(config_mismatch("expanded command-line argv differs between P and P'"));
     }
-    debug_assert_eq!(expected, actual, "all ExactPathConfig fields must be checked");
+    // Exhaustive field check: every non-drift field of ExactPathConfig is
+    // compared above; `bmi_contents` and `consulted_contents` are checked as
+    // `ExactPathError::InputDrift` in `check_input_drift`.
+    let ExactPathConfig {
+        driver_mode: _,
+        expanded_argv: _,
+        work_dir: _,
+        search_identity: _,
+        embed_dirs: _,
+        sysroot: _,
+        isysroot: _,
+        resource_dir: _,
+        gcc_toolchain: _,
+        gcc_install_dir: _,
+        stdlib: _,
+        module_files: _,
+        nameless_module_files: _,
+        prebuilt_module_paths: _,
+        modules_cache_path: _,
+        module_cache: _,
+        env_vars: _,
+        lang: _,
+        target: _,
+        parse: _,
+        trigraphs: _,
+        dollars: _,
+        reproducible_time: _,
+        macro_prefix_map: _,
+        source_path_style: _,
+        constexpr: _,
+        bmi_contents: _,
+        consulted_contents: _,
+    } = expected;
     Ok(())
+}
+
+fn check_base_overlay_matches_p(
+    p_sm: &SourceManager,
+    p_fid: FileId,
+    base_overlay: &Overlay,
+    abs: &Path,
+    display_path: &Path,
+) -> Result<(), ExactPathError> {
+    let mut cache = DirCache::default();
+    let base_bytes = match base_overlay.resolve(abs, &mut cache) {
+        Resolved::Disk { replaced: Some(content), .. } | Resolved::Created { content, .. } => {
+            content.bytes().map_err(|e| ExactPathError::OverlayIo {
+                path: display_path.to_path_buf(),
+                source: std::io::Error::other(e),
+            })?
+        }
+        Resolved::Disk { redirected: Some(at), .. } => {
+            let v = std::fs::read(at).map_err(|source| ExactPathError::OverlayIo {
+                path: display_path.to_path_buf(),
+                source,
+            })?;
+            Arc::from(v)
+        }
+        Resolved::Missing => {
+            return Err(ExactPathError::InputDrift {
+                path: display_path.to_path_buf(),
+                detail: "base overlay removes an edited file that was loaded in P".to_owned(),
+            });
+        }
+        _ => return Ok(()),
+    };
+    let matches_text = base_bytes.as_ref() == p_sm.text(p_fid).as_bytes();
+    let matches_orig = p_sm.original_bytes(p_fid).as_deref() == Some(base_bytes.as_ref());
+    if !matches_text && !matches_orig {
+        return Err(ExactPathError::InputDrift {
+            path: display_path.to_path_buf(),
+            detail: "base overlay modifies edited file differently from P".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn check_input_drift(
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    edited_meta: &BTreeMap<FileIdentity, EditedFileMeta>,
+) -> Result<(), ExactPathError> {
+    // 1. Loaded / configured BMI file contents must not have drifted between P and P'.
+    let actual_bmis = collect_bmi_contents(fe_prime);
+    for (path, p_content) in &p_config.bmi_contents {
+        if let Some(a_content) = actual_bmis.get(path)
+            && a_content != p_content
+        {
+            return Err(ExactPathError::InputDrift {
+                path: path.clone(),
+                detail: "BMI file contents changed between P and P'".to_owned(),
+            });
+        }
+    }
+
+    // 2. Every non-synthetic source file loaded in P' must match P + edit
+    //    (edited files byte-for-byte against edited_bytes; unedited files
+    //    byte-for-byte against P's loaded text).
+    let mut p_loaded: BTreeMap<FileIdentity, FileId> = BTreeMap::new();
+    for fid in p_sm.file_ids() {
+        if p_sm.is_loaded(fid)
+            && let Some(ident) = file_identity_in_sm(p_sm, fid)
+        {
+            p_loaded.entry(ident).or_insert(fid);
+        }
+    }
+    let n_sm = fe_prime.sm;
+    for n_fid in n_sm.file_ids() {
+        if !n_sm.is_loaded(n_fid) {
+            continue;
+        }
+        let Some(ident) = file_identity_in_sm(n_sm, n_fid) else {
+            continue;
+        };
+        let n_text = n_sm.text(n_fid);
+        let display_path =
+            n_sm.disk_path(n_fid).unwrap_or_else(|| PathBuf::from(n_sm.file_name(n_fid)));
+        if let Some(meta) = edited_meta.get(&ident) {
+            let matches_text = n_text.as_bytes() == meta.edited_bytes.as_ref();
+            let matches_orig =
+                n_sm.original_bytes(n_fid).as_deref() == Some(meta.edited_bytes.as_ref());
+            if !matches_text && !matches_orig {
+                return Err(ExactPathError::InputDrift {
+                    path: display_path,
+                    detail: "edited file contents in P' differ from P + edit".to_owned(),
+                });
+            }
+        } else if let Some(&p_fid) = p_loaded.get(&ident)
+            && n_text != p_sm.text(p_fid)
+        {
+            return Err(ExactPathError::InputDrift {
+                path: display_path,
+                detail: "unedited file contents changed between P and P'".to_owned(),
+            });
+        }
+    }
+
+    // 3. Consulted resources (`#embed`, probed files) present in both P and P'
+    //    that are not in `file_edits` must have identical contents.
+    for c in fe_prime.consulted {
+        let Some(pp_content) = c.content else { continue };
+        let path = Path::new(&c.path);
+        let abs = fe_prime.args.work_dir.absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let ident = file_identity_of_path(&abs);
+        if edited_meta.contains_key(&ident) {
+            continue;
+        }
+        if let Some(&p_content) = p_config.consulted_contents.get(&ident)
+            && p_content != pp_content
+        {
+            return Err(ExactPathError::InputDrift {
+                path: PathBuf::from(&c.path),
+                detail: "consulted resource contents changed between P and P'".to_owned(),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+fn find_loaded_in_sm(
+    p_sm: &SourceManager,
+    abs_path: &Path,
+    ident: &FileIdentity,
+) -> Option<FileId> {
+    if let Some(fid) = p_sm.loaded_file(abs_path) {
+        return Some(fid);
+    }
+    p_sm.file_ids()
+        .find(|&fid| p_sm.is_loaded(fid) && file_identity_in_sm(p_sm, fid).as_ref() == Some(ident))
 }
 
 fn check_config_equivalence(
@@ -997,13 +1247,8 @@ fn read_original_bytes(
     abs_path: &Path,
     ident: &FileIdentity,
 ) -> std::io::Result<Vec<u8>> {
-    if let Some(fid) = p_sm.loaded_file(abs_path) {
+    if let Some(fid) = find_loaded_in_sm(p_sm, abs_path, ident) {
         return Ok(p_sm.text(fid).as_bytes().to_vec());
-    }
-    for fid in p_sm.file_ids() {
-        if p_sm.is_loaded(fid) && file_identity_in_sm(p_sm, fid).as_ref() == Some(ident) {
-            return Ok(p_sm.text(fid).as_bytes().to_vec());
-        }
     }
     if !base_overlay.is_empty() {
         let mut cache = DirCache::default();

@@ -325,6 +325,7 @@ impl Sema<'_, '_> {
             kind,
             &mut |d| self.accept(d, kind),
             &mut |raw| self.module_visible_redecl(raw),
+            &mut |_, _| {},
             &mut |decl, nominated, via| {
                 if prov {
                     p.udirs.push(UdirHit { decl, nominated, via: UdirVia::Namespace(via) });

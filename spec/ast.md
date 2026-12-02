@@ -1743,8 +1743,10 @@ and read-only tooling queries on a finished `Ast`:
   branch that yields an acceptable declaration), parameterized by an `accept`
   predicate, a `visible` hook (module visibility:
   `Sema::module_visible_redecl` during parsing; `Ast::module_visibility()` /
-  `Ast::module_visible_redecl` on a finished `Ast`), and a using-directive hit
-  provenance sink (`UdirHit` for `Sema`, no-op for plain lookup).
+  `Ast::module_visible_redecl` on a finished `Ast`), an `on_arrive(n, via)`
+  arrival hook invoked first in the closure visit callback before collecting
+  local entries, and a using-directive hit provenance sink (`UdirHit` for
+  `Sema`, no-op for plain lookup).
   `Sema::lookup_qualified_walk` delegates its namespace branch directly to
   `Ast::walk_ns_qualified`, retaining only the dependent-context check, class
   member lookup, and lookup-mark recording.
@@ -1815,36 +1817,54 @@ to `P'`'s `Ast`:
     matched no declaration in `P'`.
   - `Ambiguous`: multiple `P'` candidates matched or multiple `P`
     declarations competed for the same `P'` declaration.
+  - `OwnerUnmapped`: the declaration's semantic owner in `P` did not map to
+    its candidate's semantic owner in `P'` (including interior declarations of
+    a rejected/unmapped moved block, or parameters, template patterns,
+    members, shadows, and locals evicted by the owner-coherence fixed-point).
 - **Mapping rules:**
   1. `TranslationUnit`: `p_ast.tu -> pp_ast.tu`.
-  2. **Moved declarations** (`MovedDecl`): matched by `(target_file,
-     target_start, target_end, DeclKind, portable_name)` in `P'` (narrowed
-     by shifted `own`/`name` spans when the moved text length is unchanged),
-     and filtered for compatibility: either the pasted §19 source bytes equal
-     the original §19 extent bytes in `P` (covering verbatim moves even when
-     enclosing namespace qualification changes) or, for typed and templated
-     declarations, the canonical printed signature (`DiagNames` canonical
-     type text and template parameter signature) matches—rejecting swapped
-     overloads (such as `void f(int)` vs `void f(double)`) with
-     `UnmappedReason::NoCounterpart`. Declarations strictly inside a moved
-     compound declaration (such as members of a moved class or
-     parameters/locals of a moved function) shift rigidly by
-     `target_start - orig_start` into `target_file` when length is preserved
-     and undergo the same compatibility check, or become
-     `ExtentChangedByEdit` otherwise.
-  3. **Kept declarations in unedited files** (untouched headers included):
-     matched by physical file identity (`(dev, ino)` on Unix, normalized path
-     elsewhere), exact §19 byte range, `DeclKind`, portable name, and
-     matching semantic owner path (narrowed by per-file inclusion ordinal for
-     headers included multiple times, plus `own`/`name` spans).
-  4. **Kept declarations in edited files:** byte ranges are shifted through
+  2. **Kept declarations in unedited and edited files (Pass 1A, plus unique
+     TU-scope builtins):** matched first so all untouched prelude entities
+     (namespaces, tags, unnamed structs/enums, concepts, primary templates,
+     builtins) are already in `forward` before moved declarations are checked.
+     Unedited files (untouched headers included) match by physical file
+     identity (`(dev, ino)` on Unix, normalized path elsewhere), exact §19
+     byte range, `DeclKind`, portable name, and matching semantic owner path
+     (narrowed by per-file inclusion ordinal for headers included multiple
+     times, plus `own`/`name` spans). Edited files shift byte ranges through
      that file's sorted, non-overlapping `TextReplacement`s; any replacement
      overlapping a declaration's extent yields `DeletedByEdit` or
      `ExtentChangedByEdit` (for braced `Namespace`, `LinkageSpec`, and
      `Export` scopes, edits strictly inside `{ ... }` that leave the header
      and closing `}` untouched shift the closing offset cleanly so enclosing
      namespaces remain mapped across member moves).
-  5. **Owner-mapped implicits and builtins (fixed-point pass):** implicit
+  3. **Moved declarations (Pass 1B & Pass 1C, strictly deny-by-default):**
+     explicit `MovedDecl`s match by `(target_file, target_start, target_end,
+     DeclKind, portable_name)` in `P'` (narrowed by shifted `own`/`name` spans
+     when length is unchanged) and are filtered by structural semantic
+     compatibility (`crates/kiln_ast/src/exact_map_equiv.rs`) against
+     `forward`—with no verbatim-bytes bypass and no default-allow fallback:
+     every `DeclKind` is handled exhaustively, verifying canonical function
+     signatures (parameter/return types, cv/ref qualifiers, variadic/static/
+     exception-spec bits, trailing `requires`-clauses, specialization args),
+     template heads (parameter kinds, packs, NTTP types and constrained `auto`
+     concepts, nested TTP parameter lists, type-constraints, template-head
+     `requires`-clauses, and pattern compatibility), concepts, partial and
+     explicit specialization primary templates and canonical arguments,
+     `Using`/`UsingEnum`/`UsingDirective`/`NamespaceAlias`/unresolved-using
+     qualifiers and shadow targets, typed value/alias declarations, and an
+     explicit allow-list of named primary tags/scopes. Referenced entities
+     (including unnamed structs/enums, concepts, tags, and namespaces) must
+     resolve to the same entity via `forward` (or canonical specialization
+     structure), rejecting swapped overloads, swapped constraints/specializations,
+     unnamed-type swaps, and verbatim moves that silently rebind names (`Tag`
+     rebinding from `A::Tag` to `B::Tag`) while mapping valid moves (such as
+     requalifying `Tag -> A::Tag`). Interior declarations of a moved compound
+     declaration are strictly gated on their enclosing explicit `MovedDecl`
+     being mapped in `forward` (yielding `OwnerUnmapped` otherwise), shift
+     rigidly when length is preserved (`ExtentChangedByEdit` otherwise), and
+     undergo the same deny-by-default semantic compatibility and owner checks.
+  4. **Owner-mapped implicits and builtins (Pass 2, fixed-point):** implicit
      class special members (injected-class-name, default/copy/move
      constructor, copy/move assignment, destructor) of a mapped class map by
      unique role; implicit `UsingShadow` / `ConstructorUsingShadow`
@@ -1859,6 +1879,14 @@ to `P'`'s `Ast`:
      `ParmVar`s and template parameters map by index through their mapped
      owner; unique TU-scope implicit `__builtin_*` / `BuiltinTemplate` /
      predefined compiler declarations map by `(DeclKind, name)`.
+  5. **Universal owner-coherence fixed-point (Pass 3):** after Pass 2 and all
+     collision evictions, every mapped non-TU, non-explicitly-moved declaration
+     `d -> d'` must satisfy `owner_P'(d') == forward(owner_P(d))` across all
+     AST ownership edges (template -> pattern/tparams, partial-spec/TTP ->
+     tparams, function -> params, using -> shadows, closure -> owner,
+     binding -> decomp, implicit guide -> class template, and `ctx`/lexical
+     parent), and template/pattern pairs remain mutually coherent. Violations
+     are evicted to a fixed point with `UnmappedReason::OwnerUnmapped`.
 - **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
   `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
   `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /

@@ -1993,37 +1993,48 @@ lookup on the edited program `P'`:
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
   valid UTF-8, non-whitespace, non-mid-identifier boundaries. Inside
-  `DeclMap::build`, moved declarations additionally require verbatim §19
-  extent byte equality or matching canonical printed signature (`DiagNames`
-  type text / template parameter signature) so swapped overloads yield
-  `UnmappedReason::NoCounterpart` instead of mapping to the wrong overload.
-- **Mandatory configuration equivalence and PCH refusal:** `P'` runs through
-  `run_front_end` with the exact `argv0`, expanded `command_line`,
-  `options.environment`, `options.working_directory`, and `options.pch_probe`
-  of the TU, enabling `FrontEndOptions::decl_extents = true` on `P'` without
-  altering C++ language semantics. `P` must have been parsed with
-  `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled` otherwise),
-  and the caller must supply `p_config: &ExactPathConfig` captured from `P`'s
-  `FrontEnd` via `ExactPathConfig::from_front_end` (there is no unchecked
-  variant). Before building `DeclMap` or invoking `f`, `run_exact_path`
-  unconditionally compares `P` and `P'` across every configuration dimension:
-  full expanded `argv` (including `@response` file expansion), driver mode,
-  effective working directory, realized header-search list
-  (`SearchList::identity_text`) and `--embed-dir=`, sysroot / `-isysroot` /
-  `-resource-dir` / GCC toolchain / `-stdlib=`, `-fmodule-file=` /
-  `-fprebuilt-module-path=` / module-cache configuration, relevant environment
-  variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
-  `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `SDKROOT`, plus driver,
-  toolchain, time, and cache variables), `<built-in>` predefines buffer,
-  `<command line>` buffer (`-D`/`-U`/`-include`/`-imacros`), `LangStd`,
-  `Target`, complete semantic `ParseOptions` (including
-  `-f[no-]access-control`, `-f[no-]exceptions`, `-f[no-]rtti`, contracts,
-  permissive mode, and target features), and preprocessor/constexpr options,
-  refusing any difference with `ExactPathError::ConfigMismatch`. Any PCH flag
-  (`-include-pch`, `-Xclang -include-pch`, `-emit-pch`, or a probed
-  `<h>.pch`/`.gch` detected via structured `DiagId::drv_front_end_unsupported`
-  + arg `"-include-pch"` when `options.pch_probe` is true) is refused with
-  `ExactPathError::PchRefused`.
+  `DeclMap::build`, moved declarations and moved-block interiors undergo
+  strictly deny-by-default structural semantic compatibility checks (covering
+  canonical types, qualifiers, constraints, template heads, specializations,
+  using targets/qualifiers, and entity identity via `forward`, with no
+  verbatim-bytes bypass) plus fixed-point owner coherence so swapped or
+  rebound declarations and their interior patterns/parameters/members yield
+  `UnmappedReason::NoCounterpart` / `UnmappedReason::OwnerUnmapped` instead of
+  cross-mapping.
+- **Mandatory configuration equivalence, input-drift detection, and PCH refusal:**
+  `P'` runs through `run_front_end` with the exact `argv0`, expanded
+  `command_line`, `options.environment`, `options.working_directory`, and
+  `options.pch_probe` of the TU, enabling `FrontEndOptions::decl_extents = true`
+  on `P'` without altering C++ language semantics. `P` must have been parsed
+  with `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled`
+  otherwise), and the caller must supply `p_config: &ExactPathConfig` captured
+  from `P`'s `FrontEnd` via `ExactPathConfig::from_front_end` (there is no
+  unchecked variant). Before building `DeclMap` or invoking `f`,
+  `run_exact_path` unconditionally checks:
+  1. **Configuration equivalence:** compares `P` and `P'` across every
+     configuration dimension (full expanded `argv`, driver mode, effective
+     working directory, realized header-search list and `--embed-dir=`,
+     sysroot / `-isysroot` / `-resource-dir` / GCC toolchain / `-stdlib=`,
+     `-fmodule-file=` / `-fprebuilt-module-path=` / module-cache
+     configuration, relevant environment variables, `<built-in>` predefines
+     buffer, `<command line>` buffer, `LangStd`, `Target`, complete semantic
+     `ParseOptions`, and preprocessor/constexpr options), refusing any
+     difference with `ExactPathError::ConfigMismatch`.
+  2. **Input drift (`ExactPathError::InputDrift`):** verifies that `P' = P + edit`
+     with zero silent drift across all inputs: every unedited source file
+     loaded in both `P` and `P'` must match `P`'s text byte-for-byte; every
+     edited file in `edit.file_edits` must not be modified differently from `P`
+     by a caller-supplied base `options.overlay` and its loaded text in `P'`
+     must match `P + edit` byte-for-byte; every consulted resource (`#embed` /
+     probed file with content) present in both `P` and `P'` outside
+     `file_edits` must have identical content digest; and every configured or
+     loaded BMI file (`.pcm`) must have identical size and 128-bit FNV-1a
+     content digest (`Content::of`) between `P` and `P'`. Any drift returns
+     `ExactPathError::InputDrift`.
+  3. **PCH refusal:** any PCH flag (`-include-pch`, `-Xclang -include-pch`,
+     `-emit-pch`, or a probed `<h>.pch`/`.gch` detected via structured
+     `DiagId::drv_front_end_unsupported` + arg `"-include-pch"` when
+     `options.pch_probe` is true) is refused with `ExactPathError::PchRefused`.
 - **Total declaration map, module visibility, and lookup helper:** inside
   `f(&ExactPathUnit)`, the caller sees `unit.front_end` (`&FrontEnd` for `P'`)
   and `unit.decl_map` (`&DeclMap`, spec/ast.md §4.3.3), with
@@ -2040,7 +2051,8 @@ lookup on the edited program `P'`:
   manager, preprocessor, and Oven is dropped when `run_exact_path` returns,
   and `DeclMap` is reclaimed when `ExactPathReport` drops. Identical inputs
   produce byte-identical `DeclMap` and lookup answers sequentially and across
-  threads. Tests: `crates/kiln_driver/tests/exact_path_lookup.rs`.
+  threads. Tests: `crates/kiln_driver/tests/exact_path_lookup.rs`,
+  `crates/kiln_driver/tests/exact_path_attack.rs`.
 
 ### Working directory (WP-2121)
 

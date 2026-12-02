@@ -772,8 +772,10 @@ impl Ast {
     /// using-directives exist, performs a depth-first walk of nominated
     /// namespaces in declaration order (visiting each namespace once,
     /// stopping along any branch that yields an acceptable declaration),
-    /// reporting each contributed raw entry to `on_udir_hit(decl, nominated, via)`
-    /// and uniting the results through [`Ast::filter_lookup`].
+    /// notifying `on_arrive(nominated, via)` upon entering each nominated
+    /// namespace (before collecting local entries), reporting each contributed
+    /// raw entry to `on_udir_hit(decl, nominated, via)`, and uniting the
+    /// results through [`Ast::filter_lookup`].
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn walk_ns_qualified<E: LookupEdgeProvider>(
@@ -784,6 +786,7 @@ impl Ast {
         kind: LookupKind,
         accept: &mut impl FnMut(DeclId) -> bool,
         visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        on_arrive: &mut impl FnMut(DeclId, DeclId),
         on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
     ) -> FilteredLookup {
         let holder = self.primary_context(ctx);
@@ -807,6 +810,7 @@ impl Ast {
                 );
             },
             |n, via| {
+                on_arrive(n, via);
                 let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
                 if self.filter_lookup(here.iter().copied(), kind, accept, visible).is_empty() {
                     return false;
@@ -1047,6 +1051,7 @@ impl Ast {
             kind,
             &mut |d| self.accept_lookup(d, kind, self.lang_c),
             &mut |raw| self.module_visible_redecl(raw, &vis),
+            &mut |_, _| {},
             &mut |_, _, _| {},
         );
         self.classify_ns_lookup(&filtered, kind)

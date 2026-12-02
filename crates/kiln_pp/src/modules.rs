@@ -286,6 +286,9 @@ pub(crate) struct ModState {
     scanned: Vec<String>,
     /// The imports that met the image gate, in order.
     image_log: Vec<ImageImport>,
+    /// Resolved paths of every module file (`.pcm`) successfully loaded during
+    /// this run, in load order (deduplicated).
+    loaded_bmi_files: Vec<PathBuf>,
 }
 
 impl ModState {
@@ -316,6 +319,7 @@ impl ModState {
             main_unit,
             scanned,
             image_log,
+            loaded_bmi_files,
         } = self;
         let field = if !building.is_empty() || !unit_replay.is_empty() {
             "building: inside an imported unit"
@@ -329,7 +333,11 @@ impl ModState {
             "module: a module declaration was read"
         } else if record.is_some() {
             "record: a module file is being recorded"
-        } else if !replays.is_empty() || main_replay.is_some() || main_carried.is_some() {
+        } else if !replays.is_empty()
+            || main_replay.is_some()
+            || main_carried.is_some()
+            || !loaded_bmi_files.is_empty()
+        {
             "replays: a module file was replayed"
         } else if !scanned.is_empty() {
             "scanned: an import was scanned"
@@ -1138,6 +1146,12 @@ impl Preprocessor<'_, '_> {
                 return None;
             }
         }
+        let resolved_bmi = self.sm.work_dir().join_str(path).into_owned();
+        if let Some(m) = &mut self.modules
+            && !m.loaded_bmi_files.contains(&resolved_bmi)
+        {
+            m.loaded_bmi_files.push(resolved_bmi);
+        }
         Some(c)
     }
 
@@ -1433,6 +1447,12 @@ impl Preprocessor<'_, '_> {
     /// (spec/modules.md §11.11 "Part 2a").
     pub fn image_imports(&self) -> &[ImageImport] {
         self.modules.as_ref().map_or(&[], |m| &m.image_log)
+    }
+
+    /// Resolved paths of every module file (`.pcm`) successfully loaded during
+    /// this preprocessing run (in load order, deduplicated).
+    pub fn loaded_bmi_files(&self) -> &[PathBuf] {
+        self.modules.as_ref().map_or(&[], |m| &m.loaded_bmi_files)
     }
 
     /// Starts replaying unit `key` from the capsule `c` of module file
