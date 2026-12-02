@@ -14,6 +14,9 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/udir_paths.rs"]
+mod udir_paths;
+
 const SRC: &str = "namespace n { int f(int); int f(long); int v; }\n\
                    struct S { int m; };\n\
                    int g(S s) { return n::f(n::v) + s.m; }\n";
