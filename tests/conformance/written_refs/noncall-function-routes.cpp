@@ -1,6 +1,6 @@
 // Non-call references to unqualified non-member functions use the same
-// ordinary lookup routes as calls (spec/ast.md §18.16, WP-3962). An
-// overload's target type selects the declaration, and the route preserves
+// ordinary lookup routes as calls ([basic.lookup.unqual], WP-3962).
+// The target type selects the overload ([over.over]). The route preserves
 // the using-declaration or using-directive through which it was found.
 //@ std: c++20
 //@ written-refs: noncall-function-routes.refs
