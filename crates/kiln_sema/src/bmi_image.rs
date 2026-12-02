@@ -27,6 +27,7 @@ use kiln_ast::decl::{
     FnSpec, FnStorage, FriendKind, FriendTarget, InitStyle, ParamData, TagKind, TemplLinkKind,
     TlsKind, VarPlaceholder, VarSpec, VarStorage,
 };
+use kiln_ast::ids::ListId;
 use kiln_ast::modules::{Owner, UnitKind};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::stmt::StmtKind;
@@ -104,7 +105,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 125;
+pub(crate) const IMAGE_VERSION: u32 = 126;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -4500,8 +4501,6 @@ impl Writer<'_, '_, '_> {
             }
             None => NONE,
             Some(p) if self.implicit_prev(d, p) => NONE,
-            // WP-1352: an explicit specialization's written declaration.
-            Some(p) if self.fn_spec_prev(d, p) => NONE,
             Some(p) => self
                 .recs
                 .get(&p)
@@ -4825,10 +4824,14 @@ impl Writer<'_, '_, '_> {
             }
             self.fn_sugar(i, written)?;
         }
+        // The Function record carries no default arguments on a written
+        // explicit specialization. The reader defers them from the
+        // primary template after loading its default expressions.
+        let write_default = self.img.cspecs.get_fn(i).is_none();
         let mut params = Vec::with_capacity(plist.len());
         for (k, p) in plist.into_iter().enumerate() {
             let g = g0 + k as u32;
-            params.push(self.param(p, g)?);
+            params.push(self.param(p, g, write_default)?);
             if ast.decls.get(p).has(DeclFlags::HAS_ATTRS) {
                 self.param_attrs(p, i, params.len() as u32 - 1)?;
             }
@@ -5097,7 +5100,7 @@ impl Writer<'_, '_, '_> {
     }
 
     /// Parameter `p`, the image's parameter `g`.
-    fn param(&mut self, p: DeclId, g: u32) -> W<ParamRec> {
+    fn param(&mut self, p: DeclId, g: u32, write_default: bool) -> W<ParamRec> {
         let ast = &self.s.ast;
         let pd = *ast.decls.param(p).ok_or("a malformed parameter")?;
         let n = ast.decls.get(p);
@@ -5106,7 +5109,7 @@ impl Writer<'_, '_, '_> {
         // A late-parsed default argument ([class.mem]/7) that parsing
         // finished is an ordinary one (WP-1307); instantiation drops the
         // bit too.
-        let pflags = if pd.default_arg.is_some() {
+        let pflags = if pd.default_arg.is_some() || !write_default {
             pd.flags & !ParamData::DEFAULT_ARG_PENDING
         } else {
             pd.flags
@@ -5117,7 +5120,7 @@ impl Writer<'_, '_, '_> {
             return Err("a parameter with an adjusted type or a pack");
         }
         let orig = pd.original_ty.map(|q| self.qref(q)).transpose()?;
-        if let Some(e) = pd.default_arg {
+        if let Some(e) = pd.default_arg.filter(|_| write_default) {
             // Patched by `walk_roots`.
             self.bs.roots.push(Root::Default(g, e));
         }
@@ -6360,14 +6363,14 @@ impl Sema<'_, '_> {
                     } else if prev.is_none() && r.flags & DEP == 0 {
                         prev = self.image_global_new_delete_prev(&h, kind, fty);
                     }
-                    let f = if kind == DeclKind::CXXDeductionGuide {
-                        self.builder().deduction_guide(h, fty, spec)
-                    } else if let Some(f) =
+                    let (f, matched_params) = if kind == DeclKind::CXXDeductionGuide {
+                        (self.builder().deduction_guide(h, fty, spec), ListId::EMPTY)
+                    } else if let Some(built) =
                         self.image_fn_spec(img, &mut tys, &ids, i as u32, &h, fty, spec)
                     {
-                        f
+                        built
                     } else {
-                        self.builder().function(h, kind, fty, spec, prev)
+                        (self.builder().function(h, kind, fty, spec, prev), ListId::EMPTY)
                     };
                     self.ast.templates.pattern_next = false;
                     if *deferred && kind == DeclKind::CXXDestructor && prev.is_none() {
@@ -6402,6 +6405,7 @@ impl Sema<'_, '_> {
                     if !ps.is_empty() {
                         let _ = self.builder().set_params(f, &ps);
                     }
+                    self.carry_function_spec_params(f, matched_params);
                     params_all.extend_from_slice(&ps);
                     match *body {
                         FnBody::None => {}
@@ -6967,7 +6971,7 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
-        self.image_spec_defaults(img, &ids, main);
+        self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);

@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3996)
+
+- Function template specializations begin their redeclaration chains at
+  the first written explicit declaration, in that declaration's file.
+- Declaration images use version 126 for the written specialization
+  records and their carried default-argument references.
+
+### Added (WP-3997)
+
+- `kiln_driver::visibility_options` and `kiln_codegen::visibility_options`
+  expose AST visibility inputs from parsed arguments and code generation
+  options, respectively.
+
 ### Fixed (WP-3919, WP-3920)
 
 - The written-reference table records the per-specialization rows of

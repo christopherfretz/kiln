@@ -116,17 +116,6 @@ impl Writer<'_, '_, '_> {
         if (ast.decls.var(d).is_none() && !func) || ast.first(d) != d {
             return Ok(false);
         }
-        // WP-1352: an explicit specialization's first declaration has no
-        // record of its own ([`super::fnspec`]).
-        if self.fn_spec_first(d) {
-            // Counted as the unit's declaration, carried or not with its
-            // written one.
-            let root = self.census_root(d);
-            if let Some(c) = self.census.as_mut() {
-                let _ = c.seen.insert(root);
-            }
-            return Ok(true);
-        }
         let Some((_, si)) = ast.spec_info(d) else { return Ok(false) };
         let explicit = func
             && ast.template_info(si.from).is_none()

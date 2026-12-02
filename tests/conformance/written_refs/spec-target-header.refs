@@ -25,6 +25,6 @@ spec_target_hdr.h:18:22-18:23  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 
 14:15-14:17  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=static_assert@14:1
 14:19-14:20  expr  'v' -> hs::v@spec_target_hdr.h:16:27 found=hs::v@spec_target_hdr.h:15:34 q=14:15 in=static_assert@14:1
 15:20-15:22  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=use@15:5
-15:24-15:25  expr  'f' -> hs::f<int>@spec_target_hdr.h:11:24 found=hs::f@spec_target_hdr.h:11:24 q=15:20 in=use@15:5
+15:24-15:25  expr  'f' -> hs::f<int>@spec_target_hdr.h:12:17 found=hs::f@spec_target_hdr.h:11:24 q=15:20 in=use@15:5
 15:31-15:33  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=use@15:5
 15:35-15:36  expr  'f' -> hs::f<long>@spec_target_hdr.h:11:24 found=hs::f@spec_target_hdr.h:11:24 q=15:31 in=use@15:5
