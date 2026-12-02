@@ -7559,7 +7559,9 @@ the selection happens:
   awaits): the coroutine. They are built at its first `co_await` or
   `co_yield`, which may be inside a variable's initializer; their rows
   are pinned (`WrittenRefs::pin_token_less_since`) and no claim moves
-  them.
+  them. In a specialization they are built with no initializer claimant
+  (`Sema::written_tl_claimant` is cleared around them), so they are held
+  by the coroutine's pattern (`in=ct spec=ct<int>`).
 - Every other role: the context a name written at the causing construct
   gets when recorded (`Sema::ctx`, a requires-expression's parameter scope
   giving way to the context around it): the function, lambda call

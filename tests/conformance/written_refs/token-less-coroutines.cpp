@@ -108,3 +108,15 @@ void use_dep() {
   dep_await(aw_ns::AdlAw{});
   dep_await(Ready{});
 }
+
+// Templated coroutines whose first `co_await`/`co_yield` is in a variable's
+// initializer: the specialization's implicit suspend rows are held by the
+// coroutine pattern (in=ct, cy, CM::m, the lambda's operator()), not by `v`.
+template <class T> Task ct() { T v = co_await Ready{}; co_return v; }
+template Task ct<int>();
+template <class T> Task cy() { T v = co_yield 1; co_return v; }
+template Task cy<long>();
+template <class T> struct CM { Task m() { T v = co_await Ready{}; co_return v; } };
+template struct CM<int>;
+template <class T> auto glam = []() -> Task { T v = co_await Ready{}; co_return v; };
+Task use_glam() { return glam<int>(); }

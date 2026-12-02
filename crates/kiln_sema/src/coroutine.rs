@@ -864,9 +864,15 @@ impl Sema<'_, '_> {
     fn build_suspends(&mut self, promise: DeclId) -> Option<(ExprId, ExprId)> {
         let f = self.func.as_ref()?.decl;
         let floc = self.ast.decls.get(f).loc();
+        // The implicit suspends are held by the coroutine (spec/ast.md
+        // §18.15.1): no variable whose initializer holds the first
+        // `co_await` claims them, neither by a later claim (the pin) nor,
+        // in a specialization, as the claimant of its initializer.
         let tl = self.ast.written_refs.token_less_mark();
+        let claimant = self.written_tl_claimant.take();
         let init = self.build_suspend(promise, "initial_suspend", 0, floc);
         let fin = init.and_then(|_| self.build_suspend(promise, "final_suspend", 1, floc));
+        self.written_tl_claimant = claimant;
         if self.records_written_refs() {
             self.ast.written_refs.pin_token_less_since(tl, f);
         }
