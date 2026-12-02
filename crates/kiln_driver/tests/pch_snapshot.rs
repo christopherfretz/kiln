@@ -311,6 +311,36 @@ mod product {
         }
     }
 
+    /// WP-4050: old closure numbers can be stored in a snapshot of the
+    /// same schema from a build with the same version and no commit ID.
+    #[test]
+    fn old_closure_numbering_replays() {
+        let d = built("old-closure-numbering", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_section(&pch, |bytes| {
+            let (header, body) = bytes.split_at(12); // magic and format version
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let count = id.len();
+            id.retain(|(name, _)| name != "Itanium closure numbering");
+            assert_eq!(id.len(), count - 1);
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(d.join("h.pch"), &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
     /// `pch` with its record text's lines rewritten by `edit` (a line it
     /// maps to `None` is kept) and the `end` checksum written again; the
     /// section block after the text is kept.

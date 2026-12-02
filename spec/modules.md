@@ -6007,6 +6007,12 @@ word did not change for it. Bit 512 (WP-1310) is a `CXXDefaultArgExpr` or
 builtin: the location and context its values are for and a `bool`, the
 `__impl` object too (rejected on any other kind).
 
+An ordinary carried `CXXDefaultArgExpr` names the parameter and the
+context of the use. Import instantiates the default from the template
+pattern and assigns the inline function's closure numbers (WP-4050,
+spec/abi.md §8.9). A carried call in an older image also instantiates
+its default with the current numbering. The image format stays at 129.
+
 The carried kinds (`EXPR_KINDS`, `STMT_KINDS`; append-only tables, the
 record's kind byte is the index):
 
