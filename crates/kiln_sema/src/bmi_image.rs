@@ -27,6 +27,7 @@ use kiln_ast::decl::{
     FnSpec, FnStorage, FriendKind, FriendTarget, InitStyle, ParamData, TagKind, TemplLinkKind,
     TlsKind, VarPlaceholder, VarSpec, VarStorage,
 };
+use kiln_ast::ids::ListId;
 use kiln_ast::modules::{Owner, UnitKind};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::stmt::StmtKind;
