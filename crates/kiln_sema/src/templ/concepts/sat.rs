@@ -136,19 +136,33 @@ impl Sema<'_, '_> {
         // A redeclared member template: the pattern's constraints with
         // the specialization's levels outside the template's own.
         let remapped;
-        let levels = if let Some((_, outer)) = self.inst.concepts.member_constraints.get(&tmpl)
+        let (levels, remapped_member) = if let Some((_, outer)) =
+            self.inst.concepts.member_constraints.get(&tmpl)
             && self.ast.template_info(tmpl).is_some()
             && let Some(own) = levels.levels.last()
         {
             let mut m = outer.clone();
             m.levels.push(*own);
             remapped = m;
-            &remapped
+            (&remapped, true)
         } else {
-            levels
+            (levels, false)
         };
+        // A constrained local entity inside a function (`member_constraints`
+        // + `constraint_has_enclosing_fn`) bypasses the cross-entity
+        // `atom_cache` so distinct `template for` iterations cannot share
+        // iteration-local atoms, while fixing its outer levels on `tmpl`
+        // itself lets repeated calls to the same instantiated lambda or
+        // local-class member hit `sat_cache` (WP-3953).
+        let local_member_fixed = (remapped_member
+            || (self.ast.template_info(tmpl).is_none()
+                && self.inst.concepts.member_constraints.contains_key(&tmpl)))
+            && self.constraint_has_enclosing_fn(tmpl);
         let key = (tmpl, self.ast.types.canonical_args(shown));
-        let cacheable = levels.levels.len() == 1;
+        let cacheable = levels.levels.len() == 1
+            || (local_member_fixed
+                && !self.levels_dependent(levels)
+                && self.inst.concepts.partial_access.is_none());
         if cacheable && let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
             if self.eval_replay.is_some() {
@@ -171,12 +185,13 @@ impl Sema<'_, '_> {
         if cacheable {
             self.inst.concepts.checking.push(key);
         }
+        let errors = self.errors_so_far();
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
         if cacheable {
             self.inst.concepts.checking.pop();
         }
         let id = self.inst.concepts.push(s);
-        if cacheable {
+        if cacheable && (levels.levels.len() == 1 || self.errors_so_far() == errors) {
             self.inst.concepts.sat_cache.insert(key, id);
         }
         id
