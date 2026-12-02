@@ -22,10 +22,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-bmi-image`. An out-of-class `template<> template<>
   W<int>::W(short) {}` redefines that specialization; with a single
   `template<>` the definition matches no declaration, as in clang.
-- A variable template or static data member template declared with a
-  class template placeholder (`template<class T> H v = T{};`) deduces
-  its type when a specialization is named, so `decltype(v<int>)` is
-  `H<int>` ([dcl.type.class.deduct]/1, [temp.inst]/7).
 
 ### Fixed (WP-4018)
 
@@ -77,6 +73,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `Ast::udir_path` reports the first verified using-directive path of a
   written reference, including type, variable, namespace and qualified
   names. Its status is independent of exhaustive lookup routes.
+
+### Fixed (WP-4021, WP-4025, WP-4026)
+
+- Array types from cached variable-template specializations complete from
+  a later definition when an expression needs the bound.
+- Qualified friend declarators search the named scope before looking up
+  parameter names from the friend's enclosing scopes.
+- Rejected block-scope qualified function declarations keep their
+  parameters in the lexical declaration's context.
 
 ### Fixed (WP-3996)
 

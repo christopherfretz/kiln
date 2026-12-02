@@ -4218,7 +4218,7 @@ impl Parser<'_, '_> {
             }
             if self.at(Punct::Tilde) || self.at_kw(Kw::Operator) {
                 d.qualifier = qual;
-                entered = qual.map_or(0, |q| self.s.act_on_enter_declarator_scope(q));
+                entered = self.s.act_on_enter_declarator_suffix_scope(d);
                 self.parse_special_declarator_id(d);
             } else if let Some(n) = self.ident() {
                 // In a friend declaration with a type specifier the name
@@ -4270,7 +4270,7 @@ impl Parser<'_, '_> {
                 // Enter declarator scope after the entire declarator-id
                 // (including any template-argument-list, [basic.lookup.unqual]/1, /6,
                 // WP-3868).
-                entered = qual.map_or(0, |q| self.s.act_on_enter_declarator_scope(q));
+                entered = self.s.act_on_enter_declarator_suffix_scope(d);
             } else if qual.is_some() {
                 self.error_here(DiagId::parse_expected_unqualified_id);
                 d.invalid = true;
@@ -4309,10 +4309,8 @@ impl Parser<'_, '_> {
             // qualified declarator-id; the suffixes after the parentheses
             // (`X (*C<X>::f())(T)`) are still in it ([basic.lookup.unqual]/1,
             // [dcl.meaning]; clang's `ParseDirectDeclarator` re-enters it).
-            if !d.invalid
-                && let Some(q) = d.qualifier
-            {
-                entered = self.s.act_on_enter_declarator_scope(q);
+            if !d.invalid {
+                entered = self.s.act_on_enter_declarator_suffix_scope(d);
             }
         } else if self.at_kw(Kw::Operator)
             && d.ctx != DeclaratorContext::TypeName

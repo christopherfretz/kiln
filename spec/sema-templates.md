@@ -4161,7 +4161,10 @@ with a `VarTemplateSpecialization` decl.
   `sizeof`/`alignof` (the point of instantiation is the operand's
   location, an outer parenthesis included), a call argument (deduction
   of `T (&)[N]`), the initializer of a reference or placeholder variable
-  (`auto&`, `int (&r)[3] = v<int>`) and a range-for range. A variable
+  (`auto&`, `int (&r)[3] = v<int>`) and a range-for range. When the
+  specialization's declaration was formed before its variable template
+  was defined, a use needing the bound instantiates the initializer of
+  the now-reachable definition ([temp.inst]/7 and /9, WP-4021). A variable
   usable in constant expressions is instantiated when referenced
   (below), so `decltype(v<int>)` and `v<int>[2]` in a constant
   expression see the bound too. An explicit instantiation definition
@@ -4171,6 +4174,7 @@ with a `VarTemplateSpecialization` decl.
   instantiation of 'v' does not match expected type 'char[2]'". Tests:
   `tests/conformance/temp.inst/p4-var-template-unknown-bound.cpp`,
   `var-template-unknown-bound-completed.cpp`,
+  `var-template-late-array-bound-run.cpp`,
   `var-template-unknown-bound-constexpr.cpp` (clang 19 rejects the
   subscript reads), `var-template-unknown-bound-errors.cpp`,
   `tests/conformance/temp.explicit/var-template-unknown-bound.cpp`,
