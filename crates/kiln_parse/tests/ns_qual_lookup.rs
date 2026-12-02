@@ -2997,6 +2997,75 @@ fn counterfactual_elaborated_tag_can_change_a_moved_class_declaration_set() {
     }
 }
 
+/// [dcl.type.elab]/3: an early paste can introduce a tag in an
+/// existing namespace before the tag reference can find its original
+/// declaration. An inline destination also contributes the tag to
+/// qualified lookup in its parent.
+#[test]
+fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
+    for (src, destination, queries, late_tag) in [
+        (
+            "namespace T { void k(); } struct Plain {}; \
+             namespace S { void f(struct Plain*); } namespace T {}",
+            "T",
+            &["T"][..],
+            true,
+        ),
+        (
+            "namespace P { inline namespace T { void k(); } } struct Plain {}; \
+             namespace S { void f(struct Plain*); }",
+            "P::T",
+            &["P", "P::T"][..],
+            true,
+        ),
+        (
+            "struct Plain; namespace T { void k(); } struct Plain {}; \
+             namespace S { void f(struct Plain*); } namespace T {}",
+            "T",
+            &["T"][..],
+            false,
+        ),
+    ] {
+        let unit = parse(src);
+        let source = NsRef::Real(unit.ns("S"));
+        let target = NsRef::Real(unit.ns(destination));
+        let function = unit.decl("S", "f");
+        let cf = NsCounterfactual {
+            add: &[(target, function)],
+            remove: &[(source, function)],
+            ..Default::default()
+        };
+        let counts = [usize::from(late_tag), 0];
+        for (rewrite, count) in
+            moved_sources(&unit, &cf).expect("both placements").into_iter().zip(counts)
+        {
+            let pasted = parse(&rewrite);
+            for scope in queries {
+                let found = lookup_in_namespace(
+                    &pasted.ast,
+                    NsRef::Real(pasted.ns(scope)),
+                    pasted.id("Plain"),
+                    &NsCounterfactual::NONE,
+                )
+                .unwrap();
+                assert_eq!(found.found.len(), count, "{scope} in {rewrite}");
+            }
+        }
+        for scope in queries {
+            if late_tag {
+                kiln_ast::ns_lookup::view_tally();
+                let at = NsRef::Real(unit.ns(scope));
+                let answer = lookup_in_namespace(&unit.ast, at, unit.id("Plain"), &cf);
+                let used = kiln_ast::ns_lookup::view_tally();
+                assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "{scope}: {answer:?}");
+                assert!(used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"), "{used:?}");
+            } else {
+                assert_eq!(unit.qc(scope, "Plain", &cf), "");
+            }
+        }
+    }
+}
+
 /// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
 /// is its parent's, so re-homing it would move the directive too, which
 /// the view does not model: refused (clang 19 on the moved source: `A`
