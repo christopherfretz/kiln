@@ -154,6 +154,12 @@ impl<'a> Preprocessor<'a, '_> {
                     Diag::new(DiagId::note_macro_expansion_here, mspan)
                         .arg(self.interner.as_str(mname)),
                 );
+                // This directive was rejected as embedded in a macro argument
+                // and was NOT executed: record it as inactive so exact-path
+                // directive sequence verification catches it.
+                if let Some((_, _, active)) = &mut self.pending_dir_obs {
+                    *active = false;
+                }
                 self.finish_directive();
                 self.shadow_dropped_directive();
                 if self.record.is_some() && dir != Some(Dir::Pragma) {

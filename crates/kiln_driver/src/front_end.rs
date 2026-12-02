@@ -265,6 +265,12 @@ pub struct FrontEnd<'r, 'sm> {
     pub consulted: &'r [Consulted],
     /// The lookup log, when `record_lookups` was set.
     pub lookups: Option<&'r LookupLog>,
+    /// Declaration-affecting pragma-state transition log recorded when §19
+    /// declaration extents are enabled (empty otherwise; WP-3994).
+    pub pragma_state_log: &'r [kiln_sema::PragmaStateEvent],
+    /// Error/fatal diagnostics `(DiagId, message)` observed during this run
+    /// (empty on clean compiles; WP-3994).
+    pub(crate) error_diags: &'r [(Option<DiagId>, String)],
     /// The parsed driver arguments of this run (expanded `argv`, working
     /// directory, sysroot, `-fmodule-file` map, environment, etc.).
     pub(crate) args: &'r Args,
@@ -594,12 +600,15 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) search_identity: &'u str,
 }
 
+type ErrorDiagLog = Arc<Mutex<Vec<(Option<DiagId>, String)>>>;
+
 /// The entry's hooks in the job: the preprocessor's, the parser's
 /// token table, and the closure.
 pub(crate) struct Hooks<'h> {
     pub(crate) pp: PpHooks,
     /// `FrontEndOptions::token_table`.
     pub(crate) token_table: bool,
+    error_diags: ErrorDiagLog,
     see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
 }
 
@@ -609,6 +618,7 @@ impl Hooks<'_> {
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
+        let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fe = FrontEnd {
             sm: unit.sm,
             interner: unit.interner,
@@ -624,6 +634,8 @@ impl Hooks<'_> {
             token_table: unit.tu.token_table.as_ref(),
             consulted: &consulted,
             lookups: lookups.as_ref(),
+            pragma_state_log: &unit.tu.pragma_state_log,
+            error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,
         };
@@ -702,6 +714,7 @@ pub(crate) fn consulted(
 pub(crate) struct Host {
     out: Option<SharedWriter>,
     first: Arc<Mutex<Option<FirstError>>>,
+    error_diags: ErrorDiagLog,
     errors: Cell<u32>,
     warnings: Cell<u32>,
     fatal: Cell<bool>,
@@ -712,6 +725,7 @@ impl Host {
         Host {
             out,
             first: Arc::new(Mutex::new(None)),
+            error_diags: Arc::new(Mutex::new(Vec::new())),
             errors: Cell::new(0),
             warnings: Cell::new(0),
             fatal: Cell::new(false),
@@ -732,7 +746,12 @@ impl Engines for Host {
     ) -> DiagEngine<'s> {
         // As `crate::make_engine`.
         let inner = self.out.as_ref().map(|w| kiln_diag::format_sink(w.clone(), opts, prefix));
-        let tee = Tee { inner, first: Arc::clone(&self.first), show_option: opts.show_option };
+        let tee = Tee {
+            inner,
+            first: Arc::clone(&self.first),
+            error_diags: Arc::clone(&self.error_diags),
+            show_option: opts.show_option,
+        };
         DiagEngine::new(sm, opts, tee)
     }
 
@@ -747,6 +766,7 @@ impl Engines for Host {
 struct Tee {
     inner: Option<Box<dyn DiagSink + Send>>,
     first: Arc<Mutex<Option<FirstError>>>,
+    error_diags: ErrorDiagLog,
     show_option: bool,
 }
 
@@ -757,6 +777,10 @@ impl DiagSink for Tee {
 
     fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, args: &[String]) {
         if matches!(d.level, Level::Error | Level::Fatal) {
+            self.error_diags
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((d.id, d.message.clone()));
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             if first.is_none() {
                 let mut message = d.message.clone();
@@ -902,7 +926,12 @@ fn run_here<R>(
             overlay_failures: Vec::new(),
             fixed_date_time: fixed_date_time.cloned(),
         };
-        let mut hooks = Hooks { pp, token_table: options.token_table, see: &mut see };
+        let mut hooks = Hooks {
+            pp,
+            token_table: options.token_table,
+            error_diags: Arc::clone(&host.error_diags),
+            see: &mut see,
+        };
         SyntaxJob(job).run_hooked(&host, &mut hooks);
         overlay_failures = std::mem::take(&mut hooks.pp.overlay_failures);
     });

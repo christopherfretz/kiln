@@ -53,6 +53,8 @@ pub enum Event {
     },
     /// `#pragma ms_struct on` (`on`) or `off` / `reset`.
     PragmaMsStruct {
+        /// The `ms_struct` token.
+        loc: Loc,
         /// `on`.
         on: bool,
     },

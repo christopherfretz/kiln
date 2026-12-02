@@ -203,6 +203,7 @@ pub use kiln_oven::{
 };
 pub use kiln_oven::{HostCalls, HostError, HostOut};
 pub use never_constant::BuiltinQuery;
+pub use pragma_pack::{PragmaStateEvent, PragmaStateSnapshot};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
 pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
@@ -735,6 +736,9 @@ pub struct Sema<'a, 'sm> {
     /// The `#pragma clang attribute push` groups, innermost last (clang
     /// `PragmaAttributeStack`).
     pub(crate) pragma_attrs: Vec<pragma_attr::PragmaAttrGroup>,
+    /// Declaration-affecting pragma-state transition log recorded when §19
+    /// declaration extents are enabled (WP-3994; scratch, never snapshotted).
+    pub(crate) pragma_state_log: Vec<PragmaStateEvent>,
     /// Functions declared with a parameter that needed the missing-
     /// `typename` recovery: no qualified redeclaration matches them
     /// (spec/sema-templates.md, clang's invalid declaration).
@@ -1787,6 +1791,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             weak_pending: Vec::new(),
             extname_pending: Vec::new(),
             pragma_attrs: Vec::new(),
+            pragma_state_log: Vec::new(),
             missing_typename_fns: kiln_source::fx::FxHashSet::default(),
             extern_c: kiln_source::fx::FxHashMap::default(),
             oven: Some(Box::new(Oven::new(Budget::default()))),

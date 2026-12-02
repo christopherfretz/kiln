@@ -1994,20 +1994,34 @@ lookup on the edited program `P'`:
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
   valid UTF-8, non-whitespace, non-mid-identifier boundaries. **D6 (preprocessor-
-  observed directives and `_Pragma`):** when `record_lookups` is on, `kiln_pp`
-  records every `#` directive actually lexed by the preprocessor (both active
-  directives and directives inside skipped `#if`/`#ifdef`/`#elif`/`#else`
-  groups) AND every `_Pragma(...)` operator (both direct and macro-expanded) in
-  execution order with physical `FileIdentity`, file-local byte span, kind,
-  active/taken state, and 128-bit payload digest (`Preprocessor::observed_directives`).
-  `run_exact_path` refuses with `ExactPathError::InvalidMove` if any directive
-  or `_Pragma` in `P` overlaps a replacement's removed span, edit split
-  boundary, or moved declaration's original extent, or if any directive or
-  `_Pragma` in `P'` overlaps a replacement's inserted span or moved target
-  extent, or if `P`'s shifted directive+`_Pragma` sequence differs from `P'`'s
-  in any edited file (catching line-spliced or block-comment-swallowed
-  directives, flipped conditions, or moved `_Pragma`); any unedited-file
-  divergence refuses with `ExactPathError::InputDrift`. When `paste_floor: Some(floor)` is supplied,
+  observed directives and `_Pragma`):** when front-end hook lookup recording is
+  on (`FrontEndOptions::record_lookups`; not enabled for PCH-producer prefix
+  recording), `kiln_pp` records every `#` directive actually lexed by the
+  preprocessor (both active directives and directives inside skipped
+  `#if`/`#ifdef`/`#elif`/`#else` groups; embedded directives rejected by
+  `pp_embedded_directive` are recorded with `active = false`) AND every
+  `_Pragma(...)` operator (both direct and macro-expanded) in execution order
+  with physical `FileIdentity`, file-local byte span, kind, active/taken state,
+  and 128-bit payload digest (`Preprocessor::observed_directives`; pragmas whose
+  operands are macro-expanded by Kiln—`#pragma clang attribute`, `#pragma omp`,
+  and loop-hint pragmas—digest their macro-expanded token stream so `__LINE__`
+  or `__COUNTER__` changes are detected). `run_exact_path` refuses with
+  `ExactPathError::InvalidMove` if any directive or `_Pragma` in `P` overlaps a
+  replacement's removed span, edit split boundary, or moved declaration's
+  original extent, or if any directive or `_Pragma` in `P'` overlaps a
+  replacement's inserted span or moved target extent, or if `P`'s shifted
+  directive+`_Pragma` sequence differs from `P'`'s in any edited file (catching
+  line-spliced, block-comment-swallowed, or macro-argument-embedded directives,
+  flipped conditions, expanded-pragma token drift, or moved `_Pragma`); any
+  unedited-file divergence refuses with `ExactPathError::InputDrift`.
+  **New `P'` error diagnostics and moved-declaration pragma state (deny by
+  default):** `run_exact_path` refuses with `ExactPathError::InvalidMove`
+  whenever `P'` emits any error diagnostic that was not already present in `P`
+  (comparing error count and `(DiagId, message)` multiset), and whenever any
+  `MovedDecl`'s active declaration-affecting pragma state (`#pragma pack`,
+  `#pragma options align`, `#pragma ms_struct`, `#pragma GCC visibility`,
+  `#pragma clang attribute push/pop`, `#pragma clang section`) differs between
+  its original location in `P` and its target location in `P'`. When `paste_floor: Some(floor)` is supplied,
   `run_exact_path` enforces WP-4032 condition (d) both pre-parse (via
   `validate_paste_floor_in_p`) and post-parse on the real `P'` (via
   `validate_paste_floor_in_p_prime`), refusing invalid, modified/touched

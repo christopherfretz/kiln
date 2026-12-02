@@ -336,6 +336,7 @@ impl Sema<'_, '_> {
     /// `ActOnPragmaAttributeEmptyPush`).
     pub fn act_on_pragma_attribute_push(&mut self, loc: Loc, namespace: Option<Symbol>) {
         self.pragma_attrs.push(PragmaAttrGroup { loc, namespace, entries: Vec::new() });
+        self.record_pragma_state(loc);
     }
 
     /// `#pragma clang attribute [NS.]pop` (clang `ActOnPragmaAttributePop`):
@@ -359,6 +360,7 @@ impl Sema<'_, '_> {
                 .note(DiagId::note_pragma_attribute_region_ends_here, Span::empty(loc));
             self.emit(d);
         }
+        self.record_pragma_state(loc);
     }
 
     /// One attribute of a `#pragma clang attribute` with its parsed
@@ -453,6 +455,7 @@ impl Sema<'_, '_> {
             rules: chosen,
             used: false,
         });
+        self.record_pragma_state(pragma);
     }
 
     /// At the end of the translation unit: a group still open is an error

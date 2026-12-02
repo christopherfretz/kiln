@@ -269,6 +269,9 @@ impl Preprocessor<'_, '_> {
                                         | ("clang", Some("loop" | "attribute"))
                                 );
                             self.rest_of_pragma(&mut toks, expand);
+                            if expand && self.opts.record_directives {
+                                self.note_expanded_pragma_digest(intro, &toks);
+                            }
                         }
                         self.pass_pragma(intro, span, start, toks);
                     }
@@ -288,8 +291,25 @@ impl Preprocessor<'_, '_> {
                                 Some("unroll" | "nounroll" | "unroll_and_jam" | "nounroll_and_jam")
                             ));
                     self.rest_of_pragma(&mut toks, expand);
+                    if expand && self.opts.record_directives {
+                        self.note_expanded_pragma_digest(intro, &toks);
+                    }
                 }
                 self.pass_pragma(intro, span, start, toks);
+            }
+        }
+    }
+
+    fn note_expanded_pragma_digest(&mut self, intro: PragmaIntroducer, toks: &[Token]) {
+        let digest = self.digest_tokens(toks);
+        match intro {
+            PragmaIntroducer::Directive => self.pending_dir_digest_override = Some(digest),
+            PragmaIntroducer::Operator => {
+                if let Some(ev) = self.observed_directives.last_mut()
+                    && ev.kind == crate::ObservedDirectiveKind::PragmaOp
+                {
+                    ev.digest = digest;
+                }
             }
         }
     }

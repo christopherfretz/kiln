@@ -2543,7 +2543,7 @@ fn generator_single_decl_moves_both_extreme_placements() {
                                 unit.name,
                                 qualified_name(p_ast, decl)
                             );
-                            let out = run_exact_path(
+                            let out = match run_exact_path(
                                 p_ast,
                                 p_sm,
                                 &cfg,
@@ -2580,8 +2580,12 @@ fn generator_single_decl_moves_both_extreme_placements() {
                                         .collect();
                                     (findings, sig_ch, missing_ctrls)
                                 },
-                            )
-                            .unwrap_or_else(|e| panic!("[{move_label}] run_exact_path: {e}"));
+                            ) {
+                                Ok(o) => o,
+                                // Ill-formed P' moves are refused with InvalidMove (MED-2b).
+                                Err(ExactPathError::InvalidMove { .. }) => continue,
+                                Err(e) => panic!("[{move_label}] run_exact_path: {e}"),
+                            };
 
                             if out.report.errors > 0 {
                                 continue;
@@ -2615,7 +2619,7 @@ fn generator_single_decl_moves_both_extreme_placements() {
                             let paste_at =
                                 paste_offset_for_dst(p_ast, p_sm, &dst_openings, at_start);
                             let edit = build_multi_move_edit(p_ast, p_sm, &main, pair, paste_at);
-                            let out = run_exact_path(
+                            let out = match run_exact_path(
                                 p_ast,
                                 p_sm,
                                 &cfg,
@@ -2629,8 +2633,11 @@ fn generator_single_decl_moves_both_extreme_placements() {
                                     let moves: BTreeSet<DeclId> = pair.iter().copied().collect();
                                     check_decl_map_oracle(p_ast, n_ast, n_sm, u.decl_map, &moves)
                                 },
-                            )
-                            .unwrap();
+                            ) {
+                                Ok(o) => o,
+                                Err(ExactPathError::InvalidMove { .. }) => continue,
+                                Err(e) => panic!("[multi:{}:{src_ns}->{dst_ns}] {e}", unit.name),
+                            };
                             if out.report.errors == 0 {
                                 valid_p_prime_moves += 1;
                                 let findings = out.report.value.unwrap();
@@ -5505,6 +5512,416 @@ fn stage2_review_high3_floor_boundary_and_floor_replaced() {
             },
         )
         .unwrap();
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+// ===========================================================================
+// Stage-2 r3 Review Root-Fix Attack Tests (MED-2, MED-1, LOW-1)
+// ===========================================================================
+
+/// Stage-2 r3 MED-2:
+/// (a) Wrapping a kept `#pragma pack(1)` inside a macro argument (`IGN(` after
+///     `int a;` and `)` after `int b;`) hits `pp_embedded_directive` so the
+///     pragma is NOT executed. Both `active = false` in `observed_directives`
+///     AND the deny-by-default new-`P'`-error gate MUST refuse with
+///     `ExactPathError::InvalidMove`.
+/// (b) Any edit with zero directive changes that introduces a compile error in
+///     `P'` not present in `P` MUST also be refused with `InvalidMove`.
+#[test]
+fn stage2_r3_med2_embedded_directive_and_p_prime_new_error() {
+    let dir = Scratch::new("s2-r3-med2-embedded");
+    let code = concat!(
+        "#define IGN(x)\n",
+        "int a;\n",
+        "#pragma pack(1)\n",
+        "int b;\n",
+        "struct S { char c; int i; };\n",
+        "constexpr unsigned sz = sizeof(S);\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+
+        // (a) Insert `IGN(` after `int a;` and `)` after `int b;`.
+        let after_a = u32_of(code.find("int a;").unwrap() + "int a;".len());
+        let after_b = u32_of(code.find("int b;").unwrap() + "int b;".len());
+        let ign_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![
+                    TextReplacement::insert(after_a, "\nIGN("),
+                    TextReplacement::insert(after_b, "\n)"),
+                ],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err_a = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ign_edit,
+            |_| (),
+        )
+        .expect_err("embedded directive inside macro argument MUST be refused");
+        assert!(
+            matches!(err_a, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for IGN(... #pragma pack(1) ...), got {err_a:?}"
+        );
+
+        // (b) Pure syntax/type error in P' (no directive touched at all) when P had 0 errors.
+        let end = u32_of(code.len());
+        let bad_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(end, "UnknownType broken_decl;\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err_b = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &bad_edit,
+            |_| (),
+        )
+        .expect_err("P' introducing a new error diagnostic MUST be refused");
+        assert!(
+            matches!(err_b, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for new P' error diagnostic, got {err_b:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 r3 MED-1: moving a declaration across ANY state-changing pragma
+/// (`#pragma pack`, `#pragma GCC visibility`, `#pragma clang attribute`) MUST
+/// refuse with `ExactPathError::InvalidMove`, while moving within the SAME
+/// pragma state region MUST succeed!
+#[test]
+fn stage2_r3_med1_pragma_state_pack_visibility_clang_attr() {
+    // 1. `#pragma pack(1)` around second `namespace N`, moving `struct S` to
+    //    first `namespace N` (outside pack(1)) -> refused with InvalidMove;
+    //    moving `struct S` to `namespace SamePack` (inside pack(1)) -> succeeds!
+    {
+        let dir = Scratch::new("s2-r3-med1-pack");
+        let code = concat!(
+            "namespace N {\n",
+            "}\n",
+            "#pragma pack(1)\n",
+            "namespace N {\n",
+            "struct S { char c; int i; };\n",
+            "}\n",
+            "namespace SamePack {\n",
+            "}\n",
+            "#pragma pack()\n",
+            "static_assert(sizeof(N::S) == 5);\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let s_decl = named(p_ast, DeclKind::CXXRecord, "S")[0];
+            let n_openings = find_ns_openings(p_ast, "N");
+            assert_eq!(n_openings.len(), 2);
+            // Move S from second `namespace N` (packed) into first `namespace N` (unpacked).
+            let paste_first_n = paste_offset_for_dst(p_ast, p_sm, &[n_openings[0]], true);
+            let bad_edit = build_move_edit(p_ast, p_sm, &main, s_decl, paste_first_n);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &bad_edit,
+                |_| (),
+            )
+            .expect_err("moving struct S out of #pragma pack(1) MUST be refused");
+            assert!(
+                matches!(err, ExactPathError::InvalidMove { .. }),
+                "expected InvalidMove for #pragma pack(1) escape, got {err:?}"
+            );
+
+            // Positive control: moving S into `SamePack` (still under `#pragma pack(1)`),
+            // without the `static_assert` referencing `N::S`:
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+
+        // Positive control in clean unit without `static_assert(sizeof(N::S))`.
+        let pos_code = concat!(
+            "#pragma pack(1)\n",
+            "namespace Src {\n",
+            "struct S { char c; int i; };\n",
+            "}\n",
+            "namespace Dst {\n",
+            "}\n",
+            "#pragma pack()\n",
+        );
+        let pos_main = dir.write("pos.cpp", pos_code);
+        let pos_cl: Vec<String> = ["-fsyntax-only", "-std=c++20", pos_main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let rp = run_front_end("kiln++", &pos_cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let s_decl = named(p_ast, DeclKind::CXXRecord, "S")[0];
+            let dst_open = find_ns_openings(p_ast, "Dst");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_open, true);
+            let edit = build_move_edit(p_ast, p_sm, &pos_main, s_decl, paste_at);
+            let moves_set: BTreeSet<DeclId> = [s_decl].into_iter().collect();
+            let ok = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &pos_cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
+                    assert!(
+                        check_decl_map_oracle(
+                            p_ast,
+                            u.front_end.ast,
+                            u.front_end.sm,
+                            u.decl_map,
+                            &moves_set
+                        )
+                        .is_empty()
+                    );
+                    assert!(u.decl_map.get(s_decl).is_some(), "same-pack move MUST map");
+                },
+            )
+            .expect("moving struct S within same #pragma pack(1) region MUST succeed");
+            assert_eq!(ok.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(rp.errors, 0);
+    }
+
+    // 2. `#pragma GCC visibility push(hidden)` / `pop`: moving OUT and moving INTO -> refused!
+    {
+        let dir = Scratch::new("s2-r3-med1-vis");
+        let code = concat!(
+            "namespace Out {\n",
+            "void f_out();\n",
+            "}\n",
+            "#pragma GCC visibility push(hidden)\n",
+            "namespace In {\n",
+            "void f_in();\n",
+            "}\n",
+            "#pragma GCC visibility pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f_in = named(p_ast, DeclKind::Function, "f_in")[0];
+            let f_out = named(p_ast, DeclKind::Function, "f_out")[0];
+            let out_ns = find_ns_openings(p_ast, "Out");
+            let in_ns = find_ns_openings(p_ast, "In");
+
+            // Move f_in OUT of hidden visibility region.
+            let edit_out = build_move_edit(
+                p_ast,
+                p_sm,
+                &main,
+                f_in,
+                paste_offset_for_dst(p_ast, p_sm, &out_ns, true),
+            );
+            let err1 = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_out,
+                |_| (),
+            )
+            .expect_err("moving decl out of #pragma GCC visibility push(hidden) MUST be refused");
+            assert!(
+                matches!(err1, ExactPathError::InvalidMove { decl, .. } if decl == f_in),
+                "expected InvalidMove for visibility exit, got {err1:?}"
+            );
+
+            // Move f_out INTO hidden visibility region.
+            let edit_in = build_move_edit(
+                p_ast,
+                p_sm,
+                &main,
+                f_out,
+                paste_offset_for_dst(p_ast, p_sm, &in_ns, true),
+            );
+            let err2 = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_in,
+                |_| (),
+            )
+            .expect_err("moving decl into #pragma GCC visibility push(hidden) MUST be refused");
+            assert!(
+                matches!(err2, ExactPathError::InvalidMove { decl, .. } if decl == f_out),
+                "expected InvalidMove for visibility entry, got {err2:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 3. `#pragma clang attribute push(...)` / `pop`: moving OUT and moving INTO -> refused!
+    {
+        let dir = Scratch::new("s2-r3-med1-clang-attr");
+        let code = concat!(
+            "namespace Out {\n",
+            "void g_out();\n",
+            "}\n",
+            "#pragma clang attribute push(__attribute__((annotate(\"tagged\"))), apply_to = function)\n",
+            "namespace In {\n",
+            "void g_in();\n",
+            "void stay_in();\n",
+            "}\n",
+            "#pragma clang attribute pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let g_in = named(p_ast, DeclKind::Function, "g_in")[0];
+            let g_out = named(p_ast, DeclKind::Function, "g_out")[0];
+            let out_ns = find_ns_openings(p_ast, "Out");
+            let in_ns = find_ns_openings(p_ast, "In");
+
+            // Move g_in OUT of `#pragma clang attribute push` region.
+            let edit_out = build_move_edit(
+                p_ast,
+                p_sm,
+                &main,
+                g_in,
+                paste_offset_for_dst(p_ast, p_sm, &out_ns, true),
+            );
+            let err1 = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_out,
+                |_| (),
+            )
+            .expect_err("moving decl out of #pragma clang attribute push MUST be refused");
+            assert!(
+                matches!(err1, ExactPathError::InvalidMove { decl, .. } if decl == g_in),
+                "expected InvalidMove for clang attribute exit, got {err1:?}"
+            );
+
+            // Move g_out INTO `#pragma clang attribute push` region.
+            let edit_in = build_move_edit(
+                p_ast,
+                p_sm,
+                &main,
+                g_out,
+                paste_offset_for_dst(p_ast, p_sm, &in_ns, true),
+            );
+            let err2 = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_in,
+                |_| (),
+            )
+            .expect_err("moving decl into #pragma clang attribute push MUST be refused");
+            assert!(
+                matches!(err2, ExactPathError::InvalidMove { decl, .. } if decl == g_out),
+                "expected InvalidMove for clang attribute entry, got {err2:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r3 LOW-1: a line-number shift above a kept `#pragma clang attribute`
+/// whose operand expands `__LINE__` changes the macro-expanded token digest in
+/// `Preprocessor::observed_directives()` and MUST be refused with `InvalidMove`.
+#[test]
+fn stage2_r3_low1_expanded_pragma_operand_line_shift() {
+    let dir = Scratch::new("s2-r3-low1-pragma-line");
+    let code = concat!(
+        "#define STR1(x) #x\n",
+        "#define STR(x) STR1(x)\n",
+        "namespace Top {}\n",
+        "#pragma clang attribute push(__attribute__((annotate(STR(__LINE__)))), apply_to = function)\n",
+        "void tagged();\n",
+        "#pragma clang attribute pop\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let at = u32_of(code.find("namespace Top").unwrap());
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(at, "\n// shift line\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("__LINE__ shift inside #pragma clang attribute MUST be refused");
+        assert!(
+            matches!(err, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for expanded pragma operand drift, got {err:?}"
+        );
     })
     .unwrap();
     assert_eq!(r.errors, 0);

@@ -123,7 +123,7 @@ pub(crate) fn classify(
         "float_control" => crate::fp_pragma::float_control(cx, loc, rest, end),
         "weak" => weak(cx, loc, rest, end),
         "redefine_extname" => redefine_extname(cx, rest, end),
-        "ms_struct" => ms_struct(cx, rest, end),
+        "ms_struct" => ms_struct(cx, loc, rest, end),
         "unroll" => unroll_hint(cx, "unroll", start, loc, rest, end),
         "nounroll" => unroll_hint(cx, "nounroll", start, loc, rest, end),
         "unroll_and_jam" => unroll_hint(cx, "unroll_and_jam", start, loc, rest, end),
@@ -389,7 +389,7 @@ fn redefine_extname(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<E
 
 /// `#pragma ms_struct on|off|reset` (clang's `PragmaMSStructHandler`):
 /// anything else, or tokens after it, are ignored with a warning.
-fn ms_struct(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Event> {
+fn ms_struct(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
     let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
     let on = match cx.word(rest.first()) {
         Some("on") => true,
@@ -403,7 +403,7 @@ fn ms_struct(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Event> {
         cx.report_what(DiagId::parse_pragma_extra_tokens, "ms_struct", at(1));
         return None;
     }
-    Some(Event::PragmaMsStruct { on })
+    Some(Event::PragmaMsStruct { loc, on })
 }
 
 /// `#pragma GCC visibility push(v)` / `pop` (clang's
@@ -597,7 +597,7 @@ impl Parser<'_, '_> {
             Event::PragmaOptionsAlign { loc, kind } => {
                 self.s.act_on_pragma_options_align(kind, loc);
             }
-            Event::PragmaMsStruct { on } => self.s.act_on_pragma_ms_struct(on),
+            Event::PragmaMsStruct { loc, on } => self.s.act_on_pragma_ms_struct(loc, on),
             Event::LoopHints { before, hints } => {
                 // Applied when the statement at `before` is parsed.
                 if let Some((_, v)) = self.loop_hints.iter_mut().find(|(l, _)| *l == before) {

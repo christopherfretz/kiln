@@ -1959,6 +1959,12 @@ architecture enforcing **Invariant I**:
 - **Determinism:** every map and index uses deterministic `DeclId` order;
   `DeclMap::to_canonical_string` produces byte-identical output across
   sequential, multi-threaded, reverse-sweep, and permuted-proposer runs.
+  Driver-level exact-path re-run (`spec/driver.md`) additionally enforces
+  deny-by-default refusal (`ExactPathError::InvalidMove`) whenever `P'`
+  introduces any error diagnostic absent in `P` or whenever a `MovedDecl`'s
+  source and destination differ in active declaration-affecting pragma state
+  (`#pragma pack` / `#pragma options align` / `#pragma ms_struct` /
+  `#pragma GCC visibility` / `#pragma clang attribute` / `#pragma clang section`).
   Zero PCH/BMI schema change.
 
 ### 4.4 Redeclaration chains

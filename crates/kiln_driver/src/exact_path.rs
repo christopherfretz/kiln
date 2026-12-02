@@ -28,7 +28,8 @@ pub use kiln_ast::exact_map::{
 };
 use kiln_ast::exact_map::{
     ResolvedFileEdit, ResolvedMove, build_file_id_map, file_identity_in_sm, file_identity_of_path,
-    validate_and_apply_replacements, validate_paste_floor_in_p, validate_paste_floor_in_p_prime,
+    is_before_in_tu, validate_and_apply_replacements, validate_paste_floor_in_p,
+    validate_paste_floor_in_p_prime,
 };
 use kiln_ast::ids::DeclId;
 use kiln_ast::names::DeclName;
@@ -36,7 +37,8 @@ use kiln_diag::DiagId;
 use kiln_parse::ParseOptions;
 use kiln_pp::{LookupLog, ObservedDirectiveKind};
 use kiln_sema::target::Target;
-use kiln_source::{DirCache, FileId, Overlay, Resolved, SourceManager, SourcePathStyle};
+use kiln_sema::{PragmaStateEvent, PragmaStateSnapshot};
+use kiln_source::{DirCache, FileId, Loc, Overlay, Resolved, SourceManager, SourcePathStyle};
 
 use crate::args::DriverMode;
 use crate::constexpr_opts::ConstexprOpts;
@@ -134,6 +136,17 @@ pub struct ExactPathConfig {
     /// [`FileIdentity`], file-local byte span, kind, active/taken state, and
     /// 128-bit payload digest.
     observed_directives: Vec<ObservedDirectiveEntry>,
+    /// Declaration-affecting pragma-state transition log recorded during `P`
+    /// (`#pragma pack`, `#pragma options align`, `#pragma ms_struct`,
+    /// `#pragma GCC visibility`, `#pragma clang attribute`, `#pragma clang section`),
+    /// compared at source vs destination of every [`MovedDecl`].
+    pragma_state_log: Vec<PragmaStateEvent>,
+    /// Error count emitted while parsing `P`.
+    p_error_count: u32,
+    /// Multiset of `(DiagId, message)` error diagnostics emitted while parsing
+    /// `P` (empty on clean parses). Any new error in `P'` not present in `P`
+    /// refuses with [`ExactPathError::InvalidMove`].
+    p_error_diags: BTreeMap<(Option<DiagId>, String), u32>,
 }
 
 /// One preprocessor-observed `#` directive (active or inside a skipped
@@ -280,6 +293,9 @@ impl ExactPathConfig {
             fixed_date_time: fe.pp.date_time().cloned().unwrap_or_else(current_utc_date_time),
             timestamp_expansions: collect_timestamp_expansions(fe),
             observed_directives: collect_observed_directives(fe),
+            pragma_state_log: fe.pragma_state_log.to_vec(),
+            p_error_count: fe.diags.error_count(),
+            p_error_diags: collect_error_multiset(fe.error_diags),
         }
     }
 
@@ -437,6 +453,16 @@ fn collect_timestamp_expansions(
             entry.1.push(spelling.clone());
             entry.1.sort();
         }
+    }
+    out
+}
+
+fn collect_error_multiset(
+    diags: &[(Option<DiagId>, String)],
+) -> BTreeMap<(Option<DiagId>, String), u32> {
+    let mut out = BTreeMap::new();
+    for (id, msg) in diags {
+        *out.entry((*id, msg.clone())).or_insert(0) += 1;
     }
     out
 }
@@ -854,7 +880,16 @@ pub fn run_exact_path<R: Send>(
                 &pp_dirs,
                 &edited_meta,
             )?;
+            // Deny by default: refuse if P' introduced any error diagnostic
+            // that was not already present in P.
+            check_p_prime_new_errors(p_ast, p_config, fe_prime)?;
             validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
+            // Certify that every moved declaration lands under the exact same
+            // active declaration-affecting pragma state (`#pragma pack`,
+            // `#pragma options align`, `#pragma ms_struct`,
+            // `#pragma GCC visibility`, `#pragma clang attribute`,
+            // `#pragma clang section`) as at its original site in P.
+            check_moved_pragma_states(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
             let decl_map = DeclMap::build(
                 p_ast,
                 p_sm,
@@ -889,6 +924,13 @@ pub fn run_exact_path<R: Send>(
         && fe_err.args.first().map(String::as_str) == Some("-include-pch")
     {
         return Err(ExactPathError::PchRefused { flag: "-include-pch (probed)".to_owned() });
+    }
+    if raw.value.is_none() && raw.errors > p_config.p_error_count {
+        let detail = raw.first_error.as_ref().map_or_else(
+            || "P' failed with new fatal error diagnostic(s)".to_owned(),
+            |e| format!("P' failed with new error diagnostic: {}", e.message),
+        );
+        return Err(ExactPathError::InvalidMove { decl: p_ast.tu, detail });
     }
 
     let (value, decl_map) = match raw.value {
@@ -1120,6 +1162,121 @@ fn check_full_directive_sequence(
             "preprocessed directive/_Pragma sequence diverged at event #{idx} in an unedited file (D6)"
         ),
     })
+}
+
+/// Refuses with [`ExactPathError::InvalidMove`] if `P'` emitted any error
+/// diagnostic that was not already present in `P` (deny by default).
+fn check_p_prime_new_errors(
+    p_ast: &Ast,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+) -> Result<(), ExactPathError> {
+    let pp_count = fe_prime.diags.error_count();
+    let pp_diags = collect_error_multiset(fe_prime.error_diags);
+    for ((id, msg), &new_n) in &pp_diags {
+        let old_n = p_config.p_error_diags.get(&(*id, msg.clone())).copied().unwrap_or(0);
+        if new_n > old_n {
+            return Err(ExactPathError::InvalidMove {
+                decl: p_ast.tu,
+                detail: format!("P' introduced new error diagnostic not present in P: {msg}"),
+            });
+        }
+    }
+    if pp_count > p_config.p_error_count {
+        return Err(ExactPathError::InvalidMove {
+            decl: p_ast.tu,
+            detail: format!(
+                "P' emitted {pp_count} error diagnostic(s), exceeding P's {}",
+                p_config.p_error_count
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Active declaration-affecting pragma state immediately before `loc` in
+/// translation-unit source order.
+fn pragma_state_at(sm: &SourceManager, log: &[PragmaStateEvent], loc: Loc) -> PragmaStateSnapshot {
+    let mut active = PragmaStateSnapshot::default();
+    for ev in log {
+        if is_before_in_tu(sm, ev.loc, loc) {
+            active = ev.state.clone();
+        }
+    }
+    active
+}
+
+/// Enumerates every file-range base `Loc` in `sm` grouped by [`FileIdentity`].
+fn file_range_bases_in_sm(sm: &SourceManager) -> BTreeMap<FileIdentity, Vec<Loc>> {
+    let id_map = build_file_id_map(sm);
+    let mut out: BTreeMap<FileIdentity, Vec<Loc>> = BTreeMap::new();
+    let limit = sm.file_loc_space_used();
+    let mut cur: u64 = 1;
+    while cur < limit {
+        let Ok(loc_raw) = u32::try_from(cur) else {
+            break;
+        };
+        let probe = Loc::from_raw(loc_raw);
+        let Some((lo, hi)) = sm.entry_bounds(probe) else {
+            cur += 1;
+            continue;
+        };
+        if let Some((fid, _)) = sm.offset_of(lo)
+            && let Some(ident) = id_map.get(&fid)
+        {
+            out.entry(ident.clone()).or_default().push(lo);
+        }
+        cur = u64::from(hi.to_raw()) + 1;
+    }
+    out
+}
+
+/// Verifies that every moved declaration's destination in `P'` is under the
+/// exact same active declaration-affecting pragma state (`#pragma pack`,
+/// `#pragma options align`, `#pragma ms_struct`, `#pragma GCC visibility`,
+/// `#pragma clang attribute`, `#pragma clang section`) as its original
+/// location in `P`.
+fn check_moved_pragma_states(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    moves: &[ResolvedMove],
+) -> Result<(), ExactPathError> {
+    if moves.is_empty()
+        || (p_config.pragma_state_log.is_empty() && fe_prime.pragma_state_log.is_empty())
+    {
+        return Ok(());
+    }
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
+    for m in moves {
+        let Some(ext) = p_ast.decl_extents.get(m.decl) else {
+            continue;
+        };
+        let orig_loc = p_sm.expansion_loc(ext.full.lo);
+        if !orig_loc.is_file() {
+            continue;
+        }
+        let orig_state = pragma_state_at(p_sm, &p_config.pragma_state_log, orig_loc);
+        let Some(bases) = pp_bases.get(&m.target_file) else {
+            continue;
+        };
+        for &base in bases {
+            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+                continue;
+            };
+            let target_state = pragma_state_at(fe_prime.sm, fe_prime.pragma_state_log, target_loc);
+            if orig_state != target_state {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    detail: format!(
+                        "active pragma state differs between moved declaration's source and destination (source={orig_state:?}, target={target_state:?})"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn compute_inserted_spans(sorted_reps: &[TextReplacement]) -> Vec<(u32, u32)> {
@@ -1561,6 +1718,9 @@ fn check_exact_path_config(
         fixed_date_time: _,
         timestamp_expansions: _,
         observed_directives: _,
+        pragma_state_log: _,
+        p_error_count: _,
+        p_error_diags: _,
     } = expected;
     Ok(())
 }

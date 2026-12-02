@@ -395,6 +395,7 @@ impl Sema<'_, '_> {
                 }
             },
         }
+        self.record_pragma_state(loc);
     }
 
     /// Namespace definition `ns` with visibility attribute: the pragma
@@ -402,6 +403,8 @@ impl Sema<'_, '_> {
     pub(crate) fn push_namespace_visibility(&mut self, ns: DeclId) {
         self.vis_stack.push(None);
         self.vis_namespaces.push(ns);
+        let at = self.ast.decls.get(ns).loc();
+        self.record_pragma_state(at);
     }
 
     /// The end (`}` at `end`) of namespace definition `ns`: pops its
@@ -424,6 +427,7 @@ impl Sema<'_, '_> {
                 break;
             }
         }
+        self.record_pragma_state(end);
     }
 }
 

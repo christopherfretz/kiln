@@ -763,7 +763,9 @@ impl Job<'_> {
         let record = a.pch.record_lookups || hooks.is_some_and(|h| h.record_lookups);
         let resolver = include_resolver(a, sm, list, record, observer);
         let mut opts = self.pp_options_for(predefines, staged);
-        opts.record_directives = record;
+        // Gate directive recording strictly on front-end hook recording (NOT PCH
+        // producer `a.pch.record_lookups`, whose snapshot discards them).
+        opts.record_directives = hooks.is_some_and(|h| h.record_lookups);
         if let Some(h) = hooks {
             if h.pp_record {
                 if !opts.pp_record {

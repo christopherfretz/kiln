@@ -145,7 +145,92 @@ impl PackStack {
     }
 }
 
+/// Portable snapshot of the active declaration-affecting pragma state at a
+/// point in a translation unit (comparable across `P` and `P'`; WP-3994).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PragmaStateSnapshot {
+    /// Active `#pragma pack` / `#pragma options align` top value:
+    /// `(align_mode_tag, pack_attr, max_align_bytes)`.
+    pub pack: (u8, bool, u16),
+    /// Active `#pragma ms_struct` state.
+    pub ms_struct: bool,
+    /// Active `#pragma GCC visibility` top (`Some(0=default, 1=hidden, 2=protected)`
+    /// or `None` when none / suspended by a namespace visibility attribute).
+    pub visibility: Option<u32>,
+    /// Active `#pragma clang attribute` pushed entries in stack order:
+    /// `(namespace, attr_name, match_rules, group_line_digest)`.
+    pub clang_attrs: Vec<(Option<String>, String, Vec<u16>, u128)>,
+    /// Active `#pragma clang section` names `(bss, data, rodata, relro, text)`.
+    pub clang_sections: [Option<Vec<u8>>; 5],
+}
+
+/// One pragma-state transition observed by [`Sema`] during parsing, ordered in
+/// translation-unit source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PragmaStateEvent {
+    /// Expansion location of the pragma or namespace-visibility boundary.
+    pub loc: Loc,
+    /// Active declaration-affecting pragma state immediately after this event.
+    pub state: PragmaStateSnapshot,
+}
+
+fn fnv1a_128(bytes: &[u8]) -> u128 {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    let mut h = OFFSET;
+    for &b in bytes {
+        h ^= u128::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
+}
+
 impl Sema<'_, '_> {
+    /// Records the current declaration-affecting pragma state at `loc` when
+    /// §19 declaration extents are enabled (zero overhead when off).
+    pub(crate) fn record_pragma_state(&mut self, loc: Loc) {
+        if !self.ast.decl_extents.is_on() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let exp = sm.expansion_loc(loc);
+        let at = if exp.is_file() { exp } else { loc };
+        if !at.is_file() {
+            return;
+        }
+        let clang_sections = std::array::from_fn(|i| {
+            self.clang_sections.0[i].map(|(lit, _)| self.ast.strings.bytes(lit).to_vec())
+        });
+        let mut clang_attrs = Vec::new();
+        for g in &self.pragma_attrs {
+            let ns = g.namespace.map(|s| self.ast.symbols().as_str(s).to_owned());
+            let g_exp = sm.expansion_loc(g.loc);
+            let line_digest = sm.offset_of(g_exp).map_or(0, |(fid, off)| {
+                let tail = sm.text(fid).as_bytes().get(off as usize..).unwrap_or(&[]);
+                let end = tail.iter().position(|&b| b == b'\n' || b == b'\r').unwrap_or(tail.len());
+                fnv1a_128(&tail[..end])
+            });
+            for e in &g.entries {
+                let rules: Vec<u16> = e.rules.iter().map(|&r| r as u16).collect();
+                clang_attrs.push((ns.clone(), e.name.clone(), rules, line_digest));
+            }
+        }
+        let state = PragmaStateSnapshot {
+            pack: (self.pack.current.mode as u8, self.pack.current.pack_attr, self.pack.current.n),
+            ms_struct: self.ms_struct_pragma,
+            visibility: self.vis_stack.last().and_then(|top| top.map(|(v, _)| v)),
+            clang_attrs,
+            clang_sections,
+        };
+        self.pragma_state_log.push(PragmaStateEvent { loc: at, state });
+    }
+
+    /// Consumes and returns the pragma-state transition log recorded during
+    /// parsing (empty unless §19 declaration extents were enabled).
+    pub fn take_pragma_state_log(&mut self) -> Vec<PragmaStateEvent> {
+        std::mem::take(&mut self.pragma_state_log)
+    }
+
     /// `#pragma pack(...)` at `loc` (its `pack` token), parsed by the
     /// parser (clang `PragmaPackHandler`) into `action`, the label and the
     /// alignment; clang's `ActOnPragmaPack`.
@@ -192,6 +277,7 @@ impl Sema<'_, '_> {
             }
         }
         self.pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
+        self.record_pragma_state(loc);
     }
 
     /// `#pragma options align=k` / `#pragma align=k` at `loc` (the
@@ -224,6 +310,7 @@ impl Sema<'_, '_> {
             }
         };
         self.pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
+        self.record_pragma_state(loc);
     }
 
     /// The end of the translation unit: every push without its pop

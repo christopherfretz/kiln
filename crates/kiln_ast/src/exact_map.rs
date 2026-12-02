@@ -1646,7 +1646,7 @@ fn classify_evicted_reason(
 /// Compares two file locations in exact translation-unit token order
 /// (analogous to clang's `SourceManager::isBeforeInTranslationUnit`).
 /// Returns `true` iff `a` strictly precedes `b`.
-pub(crate) fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
+pub fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let ea = sm.expansion_loc(a);
     let eb = sm.expansion_loc(b);
     if !ea.is_file() || !eb.is_file() || ea == eb {

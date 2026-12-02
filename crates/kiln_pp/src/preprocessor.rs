@@ -542,6 +542,9 @@ pub struct Preprocessor<'a, 'd> {
     /// Pending `#` directive currently being read (`(hash_loc, kind, active)`),
     /// finalized in [`Self::finish_directive`].
     pub(crate) pending_dir_obs: Option<(Loc, ObservedDirectiveKind, bool)>,
+    /// Optional expanded-token digest override for pragmas whose operands are
+    /// macro-expanded (`#pragma clang attribute`, `#pragma omp`, loop hints).
+    pub(crate) pending_dir_digest_override: Option<u128>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
     /// A directive line is being read (the lexer yields `Eod`).
@@ -695,6 +698,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             timestamp_expansions: Vec::new(),
             observed_directives: Vec::new(),
             pending_dir_obs: None,
+            pending_dir_digest_override: None,
             paste_buf: String::new(),
             in_directive: false,
             dir_eod: None,
@@ -898,12 +902,48 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         &self.observed_directives
     }
 
+    pub(crate) fn digest_tokens(&self, toks: &[Token]) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        // Domain separator so expanded-token digests cannot collide with raw text.
+        feed(b"exp-toks\0");
+        for t in toks {
+            let tag: u8 = match t.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[tag]);
+            let sp = self.spelling(t);
+            feed(sp.as_bytes());
+            feed(&[0xff]);
+        }
+        h
+    }
+
     pub(crate) fn record_observed_directive(
         &mut self,
         hash_loc: Loc,
         end_loc: Loc,
         kind: ObservedDirectiveKind,
         active: bool,
+        digest_override: Option<u128>,
     ) {
         let Some((file, start)) = self.sm.offset_of(hash_loc) else {
             return;
@@ -913,8 +953,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             .offset_of(end_loc)
             .filter(|(f, _)| *f == file)
             .map_or(start, |(_, e)| e.max(start));
-        let bytes = self.sm.text(file).as_bytes().get(start as usize..end as usize).unwrap_or(&[]);
-        let digest = fnv1a_128(bytes);
+        let digest = digest_override.unwrap_or_else(|| {
+            let bytes =
+                self.sm.text(file).as_bytes().get(start as usize..end as usize).unwrap_or(&[]);
+            fnv1a_128(bytes)
+        });
         self.observed_directives.push(ObservedDirective {
             file,
             start,
@@ -1343,8 +1386,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
+        let digest_override = self.pending_dir_digest_override.take();
         if let Some((hash_loc, kind, active)) = self.pending_dir_obs.take() {
-            self.record_observed_directive(hash_loc, eod.span.lo, kind, active);
+            self.record_observed_directive(hash_loc, eod.span.lo, kind, active, digest_override);
         }
         let keep = self.lex_opts.keep_comments;
         if let Some(Frame::File(f)) = self.frames.last_mut() {
@@ -1939,5 +1983,63 @@ mod observed_directive_tests {
             obs.iter().filter(|e| e.kind == ObservedDirectiveKind::PragmaOp).collect();
         assert_eq!(pragmas.len(), 2);
         assert_ne!(pragmas[0].digest, pragmas[1].digest);
+    }
+
+    #[test]
+    fn observed_directives_expanded_pragma_digests_and_embedded_inactive() {
+        let run = |src: &str| -> Vec<ObservedDirective> {
+            let sm = SourceManager::new();
+            let fid = sm.add_virtual("main.cpp", src.to_owned()).unwrap();
+            let interner = Interner::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.record_directives = true;
+            opts.parser_pragmas = true;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(fid);
+            while !matches!(pp.next_item(), PpItem::Token(t) if t.kind == TokKind::Eof) {}
+            pp.observed_directives().iter().filter(|e| e.file == fid).copied().collect()
+        };
+
+        // LOW-1: shifting line number changes expanded `__LINE__` inside
+        // `#pragma clang attribute`, `#pragma omp`, and `#pragma clang loop`!
+        let body = concat!(
+            "#define STR1(x) #x\n",
+            "#define STR(x) STR1(x)\n",
+            "#pragma clang attribute push(__attribute__((annotate(STR(__LINE__)))), apply_to = function)\n",
+            "#pragma clang attribute pop\n",
+            "#pragma omp parallel num_threads(__LINE__)\n",
+            "#pragma clang loop unroll_count(__LINE__)\n",
+        );
+        let a = run(body);
+        let b = run(&format!("\n\n{body}"));
+        let a_pragmas: Vec<u128> = a
+            .iter()
+            .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .map(|e| e.digest)
+            .collect();
+        let b_pragmas: Vec<u128> = b
+            .iter()
+            .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .map(|e| e.digest)
+            .collect();
+        assert_eq!(a_pragmas.len(), 4);
+        assert_eq!(b_pragmas.len(), 4);
+        // `clang attribute push(...)`, `omp ...`, and `clang loop ...` all contain
+        // `__LINE__` and MUST produce different expanded-token digests; `pop` stays equal!
+        assert_ne!(a_pragmas[0], b_pragmas[0], "clang attribute __LINE__ digest must differ");
+        assert_eq!(a_pragmas[1], b_pragmas[1], "clang attribute pop digest must stay equal");
+        assert_ne!(a_pragmas[2], b_pragmas[2], "omp __LINE__ digest must differ");
+        assert_ne!(a_pragmas[3], b_pragmas[3], "clang loop __LINE__ digest must differ");
+
+        // MED-2a: `#pragma pack(1)` embedded inside macro arguments (`IGN(...)`)
+        // hits `pp_embedded_directive` and MUST be recorded with `active == false`.
+        let emb = run(concat!("#define IGN(x)\n", "IGN(\n", "#pragma pack(1)\n", ")\n",));
+        let p = emb
+            .iter()
+            .find(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .expect("embedded pragma recorded");
+        assert!(!p.active, "embedded directive dropped by pp_embedded_directive must be inactive");
+        assert!(!p.taken, "embedded directive dropped by pp_embedded_directive must not be taken");
     }
 }

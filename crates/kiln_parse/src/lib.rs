@@ -402,6 +402,9 @@ pub struct ParsedTu {
     /// token the parser split as its pieces. For
     /// [`continue_preprocessed`], the tokens after the prefix.
     pub token_table: Option<TokenTable>,
+    /// Declaration-affecting pragma-state transition log recorded when §19
+    /// declaration extents are enabled (empty otherwise; WP-3994).
+    pub pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
 }
 
 impl ParsedTu {
@@ -713,6 +716,7 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
+    let pragma_state_log = s.take_pragma_state_log();
     let (mut ast, oven) = s.into_parts();
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling
@@ -749,6 +753,7 @@ fn finish_tu<'a, 'sm>(
         image_census,
         tokens,
         token_table,
+        pragma_state_log,
     };
     (tu, src.into_preprocessor())
 }
