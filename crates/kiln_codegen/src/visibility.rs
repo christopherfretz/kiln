@@ -28,8 +28,13 @@ const fn ast_vis(v: Visibility) -> kiln_ast::visibility::Visibility {
     }
 }
 
-/// The visibility query's inputs from the code generation options.
-pub(crate) fn visibility_options(opts: &CodegenOptions) -> VisibilityOptions {
+/// The AST visibility query's inputs from the code generation options.
+///
+/// Use this with `kiln_ast::visibility::VisibilityQuery` to query the
+/// same value and type visibility policy as codegen. The query describes
+/// definition visibility. LLVM linkage and declaration visibility rules
+/// still apply when emitting a symbol.
+pub fn visibility_options(opts: &CodegenOptions) -> VisibilityOptions {
     VisibilityOptions {
         value: ast_vis(opts.visibility),
         ty: ast_vis(opts.type_visibility),

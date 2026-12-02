@@ -4493,8 +4493,6 @@ impl Writer<'_, '_, '_> {
             }
             None => NONE,
             Some(p) if self.implicit_prev(d, p) => NONE,
-            // WP-1352: an explicit specialization's written declaration.
-            Some(p) if self.fn_spec_prev(d, p) => NONE,
             Some(p) => self
                 .recs
                 .get(&p)

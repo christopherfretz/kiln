@@ -6845,7 +6845,9 @@ visibility, `-fvisibility=`), `type_visibility` (vtables and RTTI; equal to
 1 hidden, 2 protected; spec/sema.md "Visibility attributes"), which
 include those `#pragma GCC visibility push` gives a declaration. The
 `getLVForDecl` part is the finished-unit query `kiln_ast::visibility`
-(spec/ast.md §29.3; WP-3851), held per module as `Cg::vis`; `visibility.rs`
+(spec/ast.md §29.3; WP-3851), held per module as `Cg::vis`.
+`kiln_codegen::visibility_options(&CodegenOptions)` supplies its AST query
+options to codegen and its callers (WP-3997). `visibility.rs`
 keeps what is code generation's own (below, and `dso_local`).
 
 **Where it applies.** A definition takes its entity's computed

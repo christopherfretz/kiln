@@ -10685,9 +10685,11 @@ explicit specialization errors remain. The blockers are:
   `act_on_function_spec_declarator` matches by [temp.deduct.decl]
   (`deduce_funcaddr`, which substitutes explicit args into the whole
   function type, then `more_specialized`) with clang's no-match /
-  ambiguous / after-instantiation errors; an explicit specialization is an
-  unregistered redeclaration of the specialization
-  (`AstBuilder::function_spec_redecl`). Members of class template
+  ambiguous / after-instantiation errors. The matched function template
+  specialization becomes the first written declaration in place
+  (`AstBuilder::declare_first_function_spec`, WP-3996). Later written
+  declarations join that chain (`AstBuilder::function_spec_redecl`).
+  Members of class template
   specializations (`template<> int A<int>::f()`, `template int A<char>::f();`,
   `extern template`) go through `member_of_spec_candidate` and
   `act_on_explicit_member_{spec,inst}` (MemberSpecInfo transitions).

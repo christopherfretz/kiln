@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3996)
+
+- Function template specializations begin their redeclaration chains at
+  the first written explicit declaration, in that declaration's file.
+
+### Added (WP-3997)
+
+- `kiln_codegen::visibility_options` maps code generation options to the
+  inputs used by AST visibility queries.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI

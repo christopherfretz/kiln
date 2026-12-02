@@ -2,19 +2,16 @@
 //! image (WP-1352, spec/modules.md §11.11 "Forms carried by WP-1352").
 //!
 //! `template <> double strtod_<double>(const char *, char **);`
-//! ([temp.expl.spec]) is two declarations in sema: the specialization the
-//! declaration matched (made by deduction, `SpecKind::Undeclared`, then
-//! marked explicit) and the written declaration, a redeclaration of it
-//! (`function_spec_redecl`) with its own parameters, specifiers and body,
-//! listed in its lexical context but in no lookup table. The writer makes
-//! no record for the first: the written declaration is a `Function`
-//! record with no previous declaration, listed in the specialization
+//! ([temp.expl.spec]) adopts the specialization matched by deduction as
+//! the written declaration, with its own parameters, specifiers and body.
+//! The writer makes a `Function` record with no previous declaration,
+//! listed in the specialization
 //! section (`cspecs`, as an explicit class or variable specialization)
 //! with its function template's record and the converted arguments. A
 //! body naming the specialization names that record. The reader finds or
 //! makes the specialization through `get_function_spec`, marks it
-//! explicit as `act_on_explicit_function_spec` does, and builds the
-//! record as its redeclaration.
+//! explicit as `act_on_explicit_function_spec` does, and adopts it
+//! as the written declaration.
 //!
 //! What the unit's uses set on the first declaration (`USED`,
 //! `REFERENCED`) is the `fsuses` section, (record, bits) pairs: the reader
@@ -91,26 +88,6 @@ pub(super) fn validate_fn_spec_uses(img: &Image) -> Res<()> {
 }
 
 impl Writer<'_, '_, '_> {
-    /// Whether `d` is the first declaration of an explicit specialization
-    /// of a carried function template at namespace scope: it has no
-    /// record (its written declaration stands for it).
-    pub(super) fn fn_spec_first(&self, d: DeclId) -> bool {
-        let ast = &self.s.ast;
-        ast.decls.function(d).is_some()
-            && ast.first(d) == d
-            && ast.redecls_of(d).nth(1).is_some()
-            && ast.spec_info(d).is_some_and(|(_, si)| {
-                si.kind == SpecKind::ExplicitSpecialization
-                    && self.recs.contains_key(&ast.first(si.template))
-            })
-    }
-
-    /// Whether `d`'s previous declaration `p` is such a first
-    /// declaration (`d` then has no previous record).
-    pub(super) fn fn_spec_prev(&self, d: DeclId, p: DeclId) -> bool {
-        self.s.ast.first(d) == p && self.fn_spec_first(p)
-    }
-
     /// Lists record `i`, written declaration `d` of an explicit
     /// specialization of a function template, in the specialization
     /// section; `false` when `d` is no such declaration.
@@ -122,10 +99,10 @@ impl Writer<'_, '_, '_> {
         let s = ast.first(d);
         let Some((_, si)) = ast.spec_info(s) else { return Ok(false) };
         let si = *si;
-        if s == d || si.kind != SpecKind::ExplicitSpecialization {
+        if si.kind != SpecKind::ExplicitSpecialization {
             return Ok(false);
         }
-        if ast.redecls_of(s).count() != 2 {
+        if s != d || ast.redecls_of(s).nth(1).is_some() {
             return Err(REDECLARED);
         }
         let ns = |c: Option<DeclId>| {
@@ -158,8 +135,6 @@ impl Writer<'_, '_, '_> {
         if bits != 0 {
             self.img.fsuses.uses.push((i, bits));
         }
-        // A body naming the specialization names the written declaration.
-        self.recs.insert(s, i);
         Ok(true)
     }
 }
@@ -193,14 +168,13 @@ impl Sema<'_, '_> {
             x.from = info.template;
             x.point_of_instantiation = Loc::INVALID;
         });
-        if info.kind != SpecKind::ExplicitSpecialization {
-            self.ast.decls.respecify_function(s, fspec);
-            if self.ast.annots.has_list(s) {
-                self.ast.annots.clear(s);
-            }
-        }
         let lexical = h.lexical.unwrap_or(h.ctx);
-        let f = self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec);
+        let f = if info.kind == SpecKind::ExplicitSpecialization {
+            self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec)
+        } else {
+            self.declare_first_function_spec(s, lexical, h.loc, ty, fspec);
+            s
+        };
         self.image_set_written(img, tys, ids, c, sugared, f);
         Some(f)
     }

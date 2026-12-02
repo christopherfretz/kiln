@@ -1200,11 +1200,14 @@ impl Sema<'_, '_> {
                 x.point_of_instantiation = Loc::INVALID;
             }
         });
-        if info.kind != SpecKind::ExplicitSpecialization {
-            self.ast.decls.respecify_function(s, fspec);
-            self.drop_pattern_annotations(s);
-        }
-        Some(self.declare_explicit_spec(s, ds, d, ty, fspec, name_loc))
+        let lexical = self.ctx;
+        let f = if info.kind == SpecKind::ExplicitSpecialization {
+            self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec)
+        } else {
+            self.declare_first_function_spec(s, lexical, name_loc, ty, fspec);
+            s
+        };
+        Some(self.finish_explicit_spec_decl(f, ds, d))
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument
@@ -1642,21 +1645,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Promotes the match to its written declaration. References and
+    /// specialization keys already naming it retain the same identity.
+    pub(crate) fn declare_first_function_spec(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        ty: QualType,
+        fspec: kiln_ast::decl::FnSpec,
+    ) {
+        for p in self.param_decls(spec) {
+            self.inst.lazy_defaults.remove(&p);
+        }
+        self.uninstantiated_exc.remove(&spec);
+        self.drop_pattern_annotations(spec);
+        self.builder().declare_first_function_spec(spec, lexical, loc, ty, fspec);
+    }
+
     /// The new declaration of an explicit specialization `s` (of a
     /// function template, or a member function of a class template
     /// specialization) with its parameters, its own annotations
     /// ([dcl.attr.annotation]/1) and its own attributes.
-    fn declare_explicit_spec(
-        &mut self,
-        s: DeclId,
-        ds: &DeclSpec,
-        d: &Declarator,
-        ty: QualType,
-        fspec: kiln_ast::decl::FnSpec,
-        name_loc: Loc,
-    ) -> DeclId {
+    fn finish_explicit_spec_decl(&mut self, f: DeclId, ds: &DeclSpec, d: &Declarator) -> DeclId {
         let lexical = self.ctx;
-        let f = self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec);
         // The template arguments as written on this declaration (an
         // instantiation-dependent `sizeof(sizeof(f(T())))` in a class
         // template stays an expression), beside the converted ones of
@@ -1706,7 +1718,7 @@ impl Sema<'_, '_> {
             self.check_decl_attrs(f, &mut attrs);
         }
         if !attrs.is_empty() {
-            let _ = self.builder().attach_attrs(f, &attrs);
+            self.builder().prepend_attrs(f, &attrs);
         }
         f
     }
@@ -1789,7 +1801,9 @@ impl Sema<'_, '_> {
             self.ast.decls.respecify_function(m, member);
             self.drop_pattern_annotations(m);
         }
-        Some(self.declare_explicit_spec(m, ds, d, ty, fspec, name_loc))
+        let lexical = self.ctx;
+        let f = self.builder().function_spec_redecl(m, lexical, name_loc, ty, fspec);
+        Some(self.finish_explicit_spec_decl(f, ds, d))
     }
 
     /// `template<> T C<args>::s ...;` for static data member `m` of an

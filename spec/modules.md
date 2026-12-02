@@ -3915,17 +3915,16 @@ function entries).
   `act_on_explicit_member_inst` does. A definition stays refused.
 - *Explicit specializations of function templates*
   ([temp.expl.spec], `template <> double __do_strtod<double>(...)`).
-  The writer makes no record for the specialization sema made by
-  deduction; the written declaration is a `Function` record with no
+  The written declaration is a `Function` record with no
   `prev`, listed in `cspecs` as a template kind 0 entry (no head,
   converted arguments, one per parameter, no pack). Bodies naming the
   specialization name that record. `fsuses` keeps what the unit's uses
   set on the specialization: `u32 n`, then per entry `u32 rec, u8
   bits` (bit 0 `USED`, bit 1 `REFERENCED`, nonzero), ascending, rec a
   listed function entry. The reader finds or makes the specialization
-  with `get_function_spec`, marks it explicit, builds the record as its
-  redeclaration (`function_spec_redecl`) and, after the bodies, applies
-  `fsuses`. Still refused: one declared more than once, one with a pack
+  with `get_function_spec`, marks it explicit, adopts it as the written
+  declaration (WP-3996) and, after the bodies, applies `fsuses`.
+  Still refused: one declared more than once, one with a pack
   argument, one not at namespace scope ("a template specialization:
   ...").
 - *Substituted parameters of uncarried templates*. A
