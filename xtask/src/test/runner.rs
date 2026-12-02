@@ -207,8 +207,20 @@ impl Problem {
 
 type Check = Result<(), Problem>;
 
-fn limited_test_command(cmd: &Command, cap: Option<MemLimit>, _kiln_compiler: bool) -> Command {
-    process::limited(cmd, cap)
+/// Wraps a test command without counting spare glibc arenas against a
+/// capped Kiln compile's address space (WP-4074).
+fn limited_test_command(cmd: &Command, cap: Option<MemLimit>, kiln_compiler: bool) -> Command {
+    let mut limited = process::limited(cmd, cap);
+    if cfg!(all(target_os = "linux", target_env = "gnu"))
+        && kiln_compiler
+        && cap.is_some()
+        && std::env::var_os("MALLOC_ARENA_MAX").is_none()
+        && !cmd.get_envs().any(|(key, _)| key == "MALLOC_ARENA_MAX")
+    {
+        // glibc's explicit arena_max tunable takes precedence over this default.
+        limited.env("MALLOC_ARENA_MAX", "1");
+    }
+    limited
 }
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
