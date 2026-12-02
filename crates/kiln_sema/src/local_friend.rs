@@ -510,10 +510,12 @@ impl Sema<'_, '_> {
             }
         }
         let block = block?;
-        if let Some(p) = prev {
+        if let Some(raw) = prev {
+            let p = self.ast.strip_shadow(raw);
             if self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
-                self.prepare_friend_tag_binding(InnermostNamespace, Some(p), None, false);
+                let via = self.ast.shadow_using(raw);
+                self.prepare_friend_tag_binding(InnermostNamespace, Some(p), via, false);
                 return Some(p);
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);

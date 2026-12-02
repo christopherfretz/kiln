@@ -148,7 +148,7 @@ fn image_friends_are_not_carried() {
             assert_eq!(target, ast.first(expected));
         }
         let b = ast.friend_binding(friends[2]);
-        assert_eq!(b.rule, FriendBindingRule::InnermostNamespaceSubtree);
+        assert_eq!(b.rule, FriendBindingRule::InnermostNamespace);
         assert!(!b.introduces);
         let via = b.via.expect("image-carried using-declaration");
         assert_eq!(ast.decls.get(via).kind(), DeclKind::Using);
@@ -197,7 +197,7 @@ fn friend_binding_dump_survives_a_snapshot() {
     );
     let peer = direct.lines().find(|l| l.contains("bound=N::Sub::Peer@")).unwrap_or("");
     assert!(
-        peer.contains("InnermostNamespaceSubtree") && peer.contains("via=N::Peer@"),
+        peer.contains("FriendBinding InnermostNamespace bound=") && peer.contains("via=N::Peer@"),
         "{direct}"
     );
     let overload = direct.lines().find(|l| l.contains("bound=Right::pick<int>@")).unwrap_or("");

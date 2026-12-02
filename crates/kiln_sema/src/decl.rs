@@ -12232,8 +12232,10 @@ impl Sema<'_, '_> {
             return p;
         }
         let local_raw: Vec<DeclId> = self.ast.lookup_local(ns, DeclName::ident(n)).iter().collect();
-        let (prev, ns, via) = self.find_friend_class_template_in_namespace(ns, &local_raw, &lookup);
-        let rule = self.class_template_friend_namespace_rule(enclosing_ns, prev);
+        let (prev, ns, raw) =
+            self.find_friend_class_template_in_namespace(ns, n, &local_raw, &lookup);
+        let rule = self.class_template_friend_namespace_rule(enclosing_ns, raw);
+        let via = raw.and_then(|d| self.ast.shadow_using(d));
         let dependent = head.is_some_and(|l| self.ast.templates.param_list(l).depth > 0);
         let prev = prev.map(|d| self.pattern_of(d).unwrap_or(d));
         if let Some(p) = prev {
@@ -12310,6 +12312,7 @@ impl Sema<'_, '_> {
     fn find_friend_class_template_in_namespace(
         &self,
         ns: DeclId,
+        name: Symbol,
         local_raw: &[DeclId],
         lookup: &crate::lookup::Found,
     ) -> (Option<DeclId>, DeclId, Option<DeclId>) {
@@ -12323,7 +12326,7 @@ impl Sema<'_, '_> {
         // in `ns`) is the one redeclared, in its own namespace
         // (clang `CheckClassTemplate`: `OutermostContext->Encloses`).
         if let Some(d) = prev {
-            (Some(d), ns, None)
+            (Some(d), ns, Some(d))
         } else {
             let nested_in_ns = |d: DeclId| {
                 let c = self.ast.decls.get(d).ctx()?;
@@ -12338,19 +12341,23 @@ impl Sema<'_, '_> {
                 .last()
                 .copied()
                 .and_then(nested_in_ns)
-                .map(|hit| (hit, lookup.found.last().copied()))
+                .map(|(d, c)| {
+                    let raw = self
+                        .exact_friend_class_hit(ns, name, d)
+                        .or_else(|| lookup.found.last().copied())
+                        .unwrap_or(d);
+                    (d, c, raw)
+                })
                 .or_else(|| {
                     local_raw
                         .iter()
                         .copied()
                         .filter(|&d| self.kind_of(d) == DeclKind::UsingShadow)
                         .find_map(|s| {
-                            nested_in_ns(self.ast.strip_shadow(s)).map(|hit| (hit, Some(s)))
+                            nested_in_ns(self.ast.strip_shadow(s)).map(|(d, c)| (d, c, s))
                         })
                 });
-            nested.map_or((None, ns, None), |((d, c), raw)| {
-                (Some(d), c, raw.and_then(|d| self.ast.shadow_using(d)))
-            })
+            nested.map_or((None, ns, None), |(d, c, raw)| (Some(d), c, Some(raw)))
         }
     }
 

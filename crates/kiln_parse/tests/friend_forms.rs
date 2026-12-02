@@ -1158,7 +1158,7 @@ fn friend_bindings_report_subtree_using_declarations_and_replay() {
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     for (rule, target, via, count) in [
         (InnermostNamespaceSubtree, Some("InlineCase::Nested::A"), None, 1),
-        (InnermostNamespaceSubtree, Some("UDeclCase::Nested::A"), Some("UDeclCase::A"), 3),
+        (InnermostNamespace, Some("UDeclCase::Nested::A"), Some("UDeclCase::A"), 3),
         (InnermostNamespaceSubtree, Some("UDirCase::Nested::A"), None, 1),
         (InnermostNamespace, None, None, 1),
         (InnermostNamespace, Some("Outside::A"), Some("Replay::A"), 1),
@@ -1307,11 +1307,22 @@ fn friend_bindings_report_class_key_namespace_nominations() {
         "../../../tests/conformance/temp.friend/class-template-nominee-outer-directive-run.cpp"
     );
     let outer_template_expected = [(InnermostNamespace, "outer::legacy::X", None, true)];
+    let exact_template = include_str!(
+        "../../../tests/conformance/temp.friend/class-template-friend-using-declaration-run.cpp"
+    );
+    let exact_template_expected =
+        [(InnermostNamespace, "legacy::impl::X", Some("legacy::X"), false); 4];
+    let local = include_str!(
+        "../../../tests/conformance/class.friend/local-class-friend-using-declaration-run.cpp"
+    );
+    let local_expected = [(InnermostNamespace, "legacy::impl::X", Some("X"), false)];
     for (src, expected) in [
         (direct, &direct_expected[..]),
         (controls, &controls_expected[..]),
         (outer, &outer_expected[..]),
         (outer_template, &outer_template_expected[..]),
+        (exact_template, &exact_template_expected[..]),
+        (local, &local_expected[..]),
     ] {
         let (parsed, rows) = parse_with(src, false, |ast, _| {
             let names = AstNames::for_debug_info(ast);

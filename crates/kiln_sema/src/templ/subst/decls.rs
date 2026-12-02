@@ -2662,7 +2662,7 @@ impl Substituter<'_, '_, '_> {
     /// hidden friend templates, inline namespaces of `ns`, and using-declarators
     /// in `ns` naming a class template in any namespace — never using the
     /// point-of-instantiation scope), returning
-    /// `(found_template, target_namespace, using-declaration)`. A prior template found at the
+    /// `(found_template, target_namespace, found_declaration)`. A prior template found at the
     /// pattern's definition in an enclosed unnamed namespace already set
     /// `pat_rec`'s semantic context to that namespace, so `lookup_local(ns, …)`
     /// finds it directly without consulting the current scope.
@@ -2690,7 +2690,7 @@ impl Substituter<'_, '_, '_> {
                         && self.sema.ast.first(c) != self.sema.ast.first(ns)
                 })
                 .unwrap_or(ns);
-            return (Some(d), target_ns, None);
+            return (Some(d), target_ns, Some(d));
         }
         if let Some((d, c, s)) = local_raw
             .iter()
@@ -2704,7 +2704,7 @@ impl Substituter<'_, '_, '_> {
                     .then_some((d, c, s))
             })
         {
-            return (Some(d), c, self.sema.ast.shadow_using(s));
+            return (Some(d), c, Some(s));
         }
         (None, ns, None)
     }
@@ -2736,7 +2736,7 @@ impl Substituter<'_, '_, '_> {
         let list = self.friend_head(info.params, None)?;
         self.sema.ast.written_refs.alias_friend_head_refs(info.params, list);
         let depth = self.sema.ast.templates.param_list(list).depth;
-        let (prev_tmpl, ns, via) = if depth == 0 {
+        let (prev_tmpl, ns, raw) = if depth == 0 {
             self.find_prev_friend_class_template(ns, name)
         } else {
             (None, ns, None)
@@ -2802,12 +2802,15 @@ impl Substituter<'_, '_, '_> {
         }
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t_inst));
         let binding = if depth == 0 {
-            let rule = self.sema.class_template_friend_namespace_rule(record, prev_tmpl);
-            let via = via.or_else(|| {
-                (prev_tmpl.map(|t| self.sema.ast.first(t)) == binding.bound)
-                    .then_some(binding.via)
-                    .flatten()
-            });
+            // Replaying a friend through its target's namespace loses the
+            // original using-shadow there. Keep the pattern's using-declaration
+            // when replay finds the same entity, or use the newly found shadow.
+            let same = prev_tmpl.is_some_and(|t| Some(self.sema.ast.first(t)) == binding.bound);
+            let via = binding
+                .via
+                .filter(|_| same)
+                .or_else(|| raw.and_then(|d| self.sema.ast.shadow_using(d)));
+            let rule = self.sema.class_template_friend_namespace_rule(record, via.or(raw));
             kiln_ast::FriendBinding {
                 rule,
                 bound: heads_match.then_some(t_inst),
