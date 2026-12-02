@@ -134,7 +134,7 @@ impl PlacementIndex {
             if matches!(ast.decls.get(decl).kind(), DeclKind::LinkageSpec | DeclKind::Export)
                 && extent.body.is_valid()
             {
-                let lo = opening_edge(sm, extent.body.lo, false);
+                let lo = after_lbrace(ast, sm, opts, extent.body.lo);
                 let hi = opening_edge(sm, extent.body.hi, true);
                 for span in project(sm, &sources, lo, hi, false) {
                     if span.lo < span.hi {
@@ -220,23 +220,20 @@ fn namespace_bodies(
     scopes: &mut Vec<Body>,
 ) {
     let mut wrappers = FxHashMap::default();
+    let mut lexical = FxHashMap::default();
     for opening in ast.namespace_defs() {
-        let w = wrapper(ast, opening.decl);
+        let w = wrapper(ast, &mut lexical, opening.decl);
         wrappers
             .entry(ast.first(opening.decl))
             .and_modify(|entry: &mut (Option<DeclId>, bool)| entry.1 |= entry.0 != w)
             .or_insert((w, false));
     }
     for opening in ast.namespace_defs() {
-        let lo = if opening.lbrace.is_macro() {
-            opening_edge(sm, opening.lbrace, true)
-        } else {
-            kiln_lex::token_end(sm, ast.symbols(), opening.lbrace, opts).unwrap_or(Loc::INVALID)
-        };
+        let lo = after_lbrace(ast, sm, opts, opening.lbrace);
         let hi = opening.rbrace.map(|r| opening_edge(sm, r, false));
         let spans_files = hi.is_none_or(|hi| sm.same_entry_distance(lo, hi).is_none());
         let different_wrapper =
-            wrapper(ast, opening.decl).is_some() && wrappers[&ast.first(opening.decl)].1;
+            lexical[&opening.decl].is_some() && wrappers[&ast.first(opening.decl)].1;
         let Some(hi) = hi.or_else(|| sm.entry_bounds(lo).map(|(_, end)| end)) else {
             continue;
         };
@@ -253,6 +250,14 @@ fn namespace_bodies(
             let end = span.hi.with_offset(1);
             scopes.push((Span::new(span.lo, end), opening.decl, scope));
         }
+    }
+}
+
+fn after_lbrace(ast: &Ast, sm: &SourceManager, opts: LexOptions, brace: Loc) -> Loc {
+    if brace.is_macro() {
+        opening_edge(sm, brace, true)
+    } else {
+        kiln_lex::token_end(sm, ast.symbols(), brace, opts).unwrap_or(Loc::INVALID)
     }
 }
 
@@ -357,9 +362,28 @@ fn project(
     out
 }
 
-fn wrapper(ast: &Ast, opening: DeclId) -> Option<DeclId> {
-    std::iter::successors(ast.decls.lexical_ctx(opening), |&d| ast.decls.lexical_ctx(d))
-        .find(|&d| matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export))
+fn wrapper(
+    ast: &Ast,
+    known: &mut FxHashMap<DeclId, Option<DeclId>>,
+    opening: DeclId,
+) -> Option<DeclId> {
+    let mut path = Vec::new();
+    let mut scope = Some(opening);
+    let found = loop {
+        let Some(d) = scope else { break None };
+        if let Some(&w) = known.get(&d) {
+            break w;
+        }
+        if matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+            break Some(d);
+        }
+        path.push(d);
+        scope = ast.decls.lexical_ctx(d).filter(|&p| p != d);
+    };
+    for d in path {
+        known.insert(d, found);
+    }
+    found
 }
 
 fn scope_changes(ast: &Ast, bodies: Vec<Body>) -> Vec<(Loc, Option<PlacementScope>)> {

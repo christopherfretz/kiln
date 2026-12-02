@@ -125,6 +125,7 @@ fn namespace_opening_and_members_are_lexical() {
 fn members_and_linkage_blocks_close_their_interiors() {
     let src = "namespace N {\n               extern \"C\" { int c; }\n               extern \"C++\" { int cpp; }\n               struct R { int field; }; enum E { val };\n               int f() { return 0; } int init = f();\n               }";
     with_structure(src, &[], |u| {
+        assert_eq!(u.at(before(src, "{ int c;")), Err(R::NotMemberBoundary));
         for token in ["int c;", "int cpp;"] {
             assert_eq!(u.at(before(src, token)), Err(R::InsideLinkageOrExport));
         }
