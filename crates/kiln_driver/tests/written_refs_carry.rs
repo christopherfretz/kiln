@@ -68,7 +68,10 @@ fn flags(src: &str) -> Vec<String> {
         if let Some(s) = l.strip_prefix("//@ std:") {
             s.trim().clone_into(&mut std);
         } else if let Some(a) = l.strip_prefix("//@ args:") {
-            out.extend(a.split_whitespace().map(str::to_owned));
+            // `%{test_dir}` is the test's directory, as the harness
+            // substitutes it (spec/harness.md).
+            let dir = corpus().display().to_string();
+            out.extend(a.split_whitespace().map(|w| w.replace("%{test_dir}", &dir)));
         }
     }
     out.insert(0, format!("-std={std}"));
