@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3962)
+
+- Written references to unqualified non-member functions now record
+  ordinary lookup routes in non-call expressions, including when a
+  target type selects an overload. Missing definition-time evidence is
+  reported as incomplete.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI

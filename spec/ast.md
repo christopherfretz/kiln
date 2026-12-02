@@ -7736,6 +7736,8 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified call (including direct non-overloaded calls such as
   block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
   member calls);
+- an unqualified expression name selecting a non-member function, such as
+  `&f` or a function-to-pointer conversion;
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -7747,6 +7749,16 @@ lookup provenance is carried directly out of the original lookup (with
 no re-walk), and ADL routes re-scan the associated namespaces for the
 selected winner only; the resulting route sets are interned in
 `WrittenRefs`.
+
+For a non-call name, ordinary lookup supplies the candidates and
+`[over.over]` can select a function using the target type. The selected
+function receives the same ordinary routes as a call selecting that
+function. Non-call names do not perform argument-dependent lookup.
+Overload sets preserve ordinary routes by candidate at the point of
+lookup. A function template specialization uses its primary template's
+lookup key, including the using-shadow when applicable. When the
+definition-time routes are unavailable or a template-id is retargeted
+to a different template without route evidence, the set is incomplete.
 
 #### 18.16.2 Bringers (A1–A2)
 
@@ -7882,7 +7894,8 @@ function declaration).
   `crates/kiln_parse/tests/written_refs.rs`
   (`wp3885_lookup_routes_and_bringers_through_the_api`,
   `wp3885_subst_keys_direct_calls_and_fail_closed`,
-  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`,
+  `noncall_function_references_share_ordinary_lookup_routes`),
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
   including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
@@ -7891,7 +7904,8 @@ function declaration).
   `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
   `adl_routes_and_bringers_round_trip_through_module_image`), and
-  `tests/conformance/written_refs/adl-routes.cpp`.
+  `tests/conformance/written_refs/adl-routes.cpp` and
+  `tests/conformance/written_refs/noncall-function-routes.cpp`.
 
 ## 19. The declaration-extent table (WP-2090)
 

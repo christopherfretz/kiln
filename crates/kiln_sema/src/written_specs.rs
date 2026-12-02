@@ -561,7 +561,12 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) -> WrittenPush {
-        self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, None)
+        let r = *self.ast.written_refs.get(w);
+        let routes = entity.and_then(|d| {
+            self.unqualified_function_name(&r, d)
+                .map(|name| self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
+        });
+        self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }
 
     /// [`Self::push_written_spec`] with a dependent operator's facts
