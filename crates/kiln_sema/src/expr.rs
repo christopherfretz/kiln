@@ -7619,13 +7619,21 @@ impl Sema<'_, '_> {
         let first = self.ast.first(v);
         let member =
             self.ast.instantiated_from(first).is_some() && self.inst_owner(first).is_some();
-        if self.kind_of(v) != DeclKind::Var || !(member || self.is_implicit_var_spec(first)) {
+        let implicit_var = self.is_implicit_var_spec(first);
+        if self.kind_of(v) != DeclKind::Var || !(member || implicit_var) {
             return e;
         }
         // The point of instantiation is the operand's location, an outer
         // parenthesis included (clang `E->getExprLoc()`).
         let loc = self.expr_loc(e);
-        self.instantiate_static_member_def(self.ast.first(v), loc);
+        if implicit_var && !self.inst.member_defs.contains(&first) {
+            // The specialization may have been declared before the template's
+            // definition was seen. Find that definition at this use, where
+            // the expression needs its bound ([temp.inst]/9).
+            self.instantiate_late_var_spec(first, loc);
+        } else {
+            self.instantiate_static_member_def(first, loc);
+        }
         // The latest declaration that knows the bound: the instantiated
         // definition (clang names `getDefinition()`).
         let complete = |s: &Self, x: DeclId| {

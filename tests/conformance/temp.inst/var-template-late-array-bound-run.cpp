@@ -3,7 +3,6 @@
 // already formed the specialization's declaration. WP-4021.
 //@ expect: run
 //@ strict-diags
-//@ xfail(kiln): WP-4021, a cached specialization keeps its unknown bound after the definition
 
 template<class T> extern T tx[];
 int *saved = tx<int>;
