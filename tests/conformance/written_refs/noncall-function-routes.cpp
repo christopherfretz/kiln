@@ -92,3 +92,15 @@ IntFn explicit_id = &identity<int>;
 
 template<class T> constexpr auto* dependent_id() { return &identity<T>; }
 static_assert(dependent_id<int>()(2) == 2);
+
+namespace leaf {
+template<class T> constexpr T chained(T value) { return value; }
+}
+namespace middle {
+using namespace leaf;
+}
+namespace dependent {
+using namespace middle;
+template<class T> constexpr auto* from_chain() { return &chained<T>; }
+static_assert(from_chain<int>()(3) == 3);
+}

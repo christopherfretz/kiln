@@ -5664,6 +5664,14 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         assert_eq!(Some(route.found), selected.found);
         assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
 
+        let (_, chained) = refs
+            .specs()
+            .find(|(_, r)| {
+                r.entity.is_some() && sm.span_text(refs.get(r.entry).range) == Some("chained")
+            })
+            .expect("the instantiated name reached by transitive using-directives");
+        assert_eq!(refs.spec_route_state(chained), RouteState::Incomplete);
+
         let mut checked = 0;
         for (id, r) in refs.iter() {
             if r.role != RefRole::Expr
