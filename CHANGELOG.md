@@ -14,6 +14,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   a namespace member boundary suitable for a paste. It returns the
   opening and neighbouring members, or a closed refusal reason.
 
+### Fixed (WP-4034)
+
+- An explicit instantiation definition of a class template no longer
+  reports a spurious "duplicate explicit instantiation" error for a member
+  class that is declared and later defined (a forward declaration in the
+  class followed by its definition, in class or out of class): each member
+  class is instantiated once, as in clang. The regression never shipped
+  in a release.
+
 ### Fixed (WP-3861)
 
 - An in-class explicit specialization of a constructor or `operator=`
