@@ -2119,7 +2119,10 @@ impl SourceManager {
     }
 
     /// The location of byte `offset` of `file`. `offset == text.len()` is
-    /// the end-of-file location.
+    /// the end-of-file location. In the buffer's own range: a location
+    /// of a header lexed through [`add_inclusion`](Self::add_inclusion) is
+    /// in that inclusion's range instead, and an offset read from it maps
+    /// back with [`loc_in_range_of`](Self::loc_in_range_of).
     ///
     /// # Panics
     /// If `file` is identify-only or `offset > text(file).len()`.
@@ -2146,6 +2149,19 @@ impl SourceManager {
     /// [`expansion_loc`](Self::expansion_loc) first).
     pub fn offset_of(&self, loc: Loc) -> Option<(FileId, u32)> {
         self.find_file(loc).map(|(id, _, off)| (id, off))
+    }
+
+    /// The location of byte `offset` in the file range holding the file
+    /// location `anchor`: [`loc`](Self::loc) for the buffer's own range or
+    /// the inclusion `anchor` is in (WP-3866). A caller that reads a
+    /// buffer's text after [`offset_of`](Self::offset_of) maps an offset
+    /// back with this, never with [`loc`](Self::loc), so that the result
+    /// stays in `anchor`'s location space: ordered against `anchor`, with
+    /// `anchor`'s include stack. `None` for invalid, unknown and macro
+    /// locations and for an offset past the end-of-file location.
+    pub fn loc_in_range_of(&self, anchor: Loc, offset: u32) -> Option<Loc> {
+        let (r, _) = self.find_range(anchor)?;
+        (offset <= r.len).then(|| Loc(r.start + offset))
     }
 
     fn find_file(&self, loc: Loc) -> Option<(FileId, &FileEntry, u32)> {

@@ -38,8 +38,8 @@ use kiln_ast::written_refs::{
     REF_GROUP, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RootSlot, RootTag, Route,
     RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
     SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome,
-    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRef,
-    WrittenRefId, search_names, search_reversible,
+    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
+    WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
@@ -60,7 +60,7 @@ const ENTRY_BYTES: usize = 9 * 4 + 3;
 const SPEC_BYTES: usize = 8 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
-const LEAD_BYTES: usize = 7 * 4;
+const LEAD_BYTES: usize = 8 * 4;
 const FOUND_SET_BYTES: usize = 2 + 4;
 const FOUND_ROW_BYTES: usize = 2 * 4;
 /// The smallest group: its count and two declarations.
@@ -88,8 +88,9 @@ pub(super) struct AdlSetRec {
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
-/// `2 = AdlFriend`), `found` declaration word, `a` (`scope`/`ns`/`class`),
-/// `b` (`udir` or `NONE`).
+/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain), `found`
+/// declaration word, `a` (`scope`/`ns`/`class`), `b` (`udir` or `NONE`;
+/// for tag 3 an index into `route_chains`, WP-3961).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct RouteImgRec {
     tag: u8,
@@ -181,13 +182,16 @@ pub(super) enum NodeRec {
 pub(super) struct RefsRec {
     sets: Vec<AdlSetRec>,
     route_strings: Vec<String>,
+    /// The directive chains of tag-3 routes: declaration words, two or
+    /// more each (spec/ast.md §18.16.4, WP-3961).
+    route_chains: Vec<Vec<u32>>,
     route_sets: Vec<RouteSetImgRec>,
     entries: Vec<EntryRec>,
     specs: Vec<SpecRec>,
     nodes: Vec<NodeRec>,
     udirs: Vec<[u32; 3]>,
     spec_ord_routes: Vec<[u32; 3]>,
-    leads: Vec<[u32; 7]>,
+    leads: Vec<[u32; 8]>,
     found_sets: Vec<FoundRec>,
     found_rows: Vec<[u32; 2]>,
     groups: Vec<Vec<u32>>,
@@ -292,6 +296,7 @@ struct RefMemos {
     adl: FxHashMap<AdlSetId, u32>,
     routes: FxHashMap<RouteSetId, u32>,
     strs: FxHashMap<Symbol, u32>,
+    chains: FxHashMap<UdirChainId, u32>,
 }
 
 impl Writer<'_, '_, '_> {
@@ -365,8 +370,27 @@ impl Writer<'_, '_, '_> {
         for r in t.routes_of(s) {
             let found = self.ref_word(r.found)?;
             let item = match r.kind {
-                RouteKind::Ordinary { scope, udir } => {
-                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: self.ref_opt(udir)? }
+                RouteKind::Ordinary { scope, udir: None } => {
+                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: NONE }
+                }
+                RouteKind::Ordinary { scope, udir: Some(UdirPath::One(d)) } => {
+                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: self.ref_word(d)? }
+                }
+                RouteKind::Ordinary { scope, udir: Some(UdirPath::Chain(c)) } => {
+                    let b = if let Some(&i) = memos.chains.get(&c) {
+                        i
+                    } else {
+                        let words = t
+                            .udir_chain(c)
+                            .iter()
+                            .map(|&d| self.ref_word(d))
+                            .collect::<Option<Vec<u32>>>()?;
+                        let i = out.route_chains.len() as u32;
+                        out.route_chains.push(words);
+                        memos.chains.insert(c, i);
+                        i
+                    };
+                    RouteImgRec { tag: 3, found, a: self.ref_word(scope)?, b }
                 }
                 RouteKind::AdlNamespace { ns } => {
                     RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE }
@@ -511,7 +535,8 @@ impl Writer<'_, '_, '_> {
                 let (colon, tilde) = (self.ref_loc(l.colon)?, self.ref_loc(l.tilde)?);
                 let (spec, close) = (self.ref_loc(l.spec)?, self.ref_loc(l.close)?);
                 let (langle, rangle) = (self.ref_loc(l.langle)?, self.ref_loc(l.rangle)?);
-                out.leads.push([entry, colon, tilde, spec, close, langle, rangle]);
+                let expr = self.ref_loc(l.expr)?;
+                out.leads.push([entry, colon, tilde, spec, close, langle, rangle, expr]);
             }
         }
         Ok(())
@@ -971,6 +996,13 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
     for s in &t.route_strings {
         b.str(s);
     }
+    b.len(t.route_chains.len());
+    for c in &t.route_chains {
+        b.len(c.len());
+        for &w in c {
+            b.u32(w);
+        }
+    }
     b.len(t.route_sets.len());
     for rs in &t.route_sets {
         b.u8(rs.flags);
@@ -1162,6 +1194,15 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     b.u32(t.keys_left_out[1]);
 }
 
+/// The `N` words of a fixed-size record, in order.
+fn u32_words<const N: usize>(r: &mut Rd) -> Res<[u32; N]> {
+    let mut words = [0; N];
+    for x in &mut words {
+        *x = r.u32()?;
+    }
+    Ok(words)
+}
+
 fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(ADL_SET_BYTES)? {
         let (ns, cls) = (r.u32()?, r.u32()?);
@@ -1184,6 +1225,14 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(4)? {
         t.route_strings.push(r.str()?);
+    }
+    for _ in 0..r.count(4)? {
+        let n = r.count(4)?;
+        let mut words = Vec::with_capacity(n);
+        for _ in 0..n {
+            words.push(r.u32()?);
+        }
+        t.route_chains.push(words);
     }
     for _ in 0..r.count(ROUTE_SET_BYTES)? {
         let flags = r.u8()?;
@@ -1217,17 +1266,11 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     let mut t = RefsRec::default();
     decode_sets_and_routes(&mut r, &mut t)?;
     for _ in 0..r.count(ENTRY_BYTES)? {
-        let mut words = [0; 9];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.entries.push(EntryRec { words, role: r.u8()?, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(SPEC_BYTES)? {
-        let mut words = [0; 8];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(NODE_BYTES)? {
@@ -1247,7 +1290,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.spec_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(LEAD_BYTES)? {
-        t.leads.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
+        t.leads.push(u32_words(&mut r)?);
     }
     for _ in 0..r.count(FOUND_SET_BYTES)? {
         let (how, flags) = (r.u8()?, r.u8()?);
@@ -1272,10 +1315,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     decode_keys(&mut r, &mut t)?;
     for _ in 0..r.count(TOKEN_LESS_BYTES)? {
         let cause_kind = r.u8()?;
-        let mut words = [0; 9];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.token_less.push(TokenLessRec {
             cause_kind,
             words,
@@ -1379,10 +1419,12 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
             && rs.routes.iter().all(|rt| match rt.tag {
                 0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b),
                 1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE,
+                3 => word_ok(rt.found) && word_ok(rt.a) && (rt.b as usize) < t.route_chains.len(),
                 _ => false,
             })
     });
-    ok_sets && ok_route_sets
+    let ok_chains = t.route_chains.iter().all(|c| c.len() >= 2 && c.iter().all(|&w| word_ok(w)));
+    ok_sets && ok_route_sets && ok_chains
 }
 
 /// Every word of the section is in range: declarations are records, the
@@ -1443,7 +1485,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     // a specifier's token only on an entry after a specifier, a closing
     // token only on an `operator` entry.
     let ok_leads = t.leads.windows(2).all(|w| w[0][0] < w[1][0])
-        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle]| {
+        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle, _]| {
             entry < ne && {
                 let e = &t.entries[entry as usize];
                 let qual = e.words[5];
@@ -1912,8 +1954,16 @@ impl Sema<'_, '_> {
                     let kind = match rt.tag {
                         0 => RouteKind::Ordinary {
                             scope: self.ast.first(dec(rt.a)?),
-                            udir: dec(rt.b),
+                            udir: dec(rt.b).map(UdirPath::One),
                         },
+                        3 => {
+                            let words = t.route_chains.get(rt.b as usize)?;
+                            let dirs = words.iter().map(|&w| dec(w)).collect::<Option<Vec<_>>>()?;
+                            RouteKind::Ordinary {
+                                scope: self.ast.first(dec(rt.a)?),
+                                udir: self.ast.written_refs.intern_udir_path(&dirs),
+                            }
+                        }
                         1 => RouteKind::AdlNamespace { ns: self.ast.first(dec(rt.a)?) },
                         2 => RouteKind::AdlFriend { class: self.ast.first(dec(rt.a)?) },
                         _ => return None,
@@ -2200,9 +2250,11 @@ impl Sema<'_, '_> {
 
     /// The tokens of the unit's entries outside their ranges (spec/ast.md
     /// §18.11.2): a leading `::`, a destructor's `~`, a specifier's first
-    /// token, the `]` or `)` closing an `operator` entry (§18.13).
+    /// token, the `]` or `)` closing an `operator` entry (§18.13), and
+    /// the expression's location of an entry whose range was mapped into
+    /// one location space (§18.2.1).
     fn image_leads(&mut self, t: &RefsRec, pushed: &[WrittenRefId], loc: &dyn Fn(u32) -> Loc) {
-        for &[entry, colon, tilde, spec, close, langle, rangle] in &t.leads {
+        for &[entry, colon, tilde, spec, close, langle, rangle, expr] in &t.leads {
             let some = |o: u32| (o != NONE).then(|| loc(o));
             let id = pushed[entry as usize];
             self.ast.written_refs.set_lead(id, some(colon), some(tilde), some(close));
@@ -2211,6 +2263,9 @@ impl Sema<'_, '_> {
             }
             if let (Some(l), Some(r)) = (some(langle), some(rangle)) {
                 self.ast.written_refs.set_args(id, l, r);
+            }
+            if let Some(e) = some(expr) {
+                self.ast.written_refs.set_expr_lo(id, e);
             }
         }
     }
@@ -2345,12 +2400,14 @@ mod tests {
                 bringers: vec![1],
             }],
             route_strings: vec!["f".into()],
+            route_chains: vec![vec![1, 7]],
             route_sets: vec![RouteSetImgRec {
                 flags: ROUTES_COMPLETE,
                 names: vec![(0, 0), (1, u32::from(OverloadedOperator::EqualEqual as u8))],
                 routes: vec![
                     RouteImgRec { tag: 0, found: 1, a: LEX_TU, b: NONE },
                     RouteImgRec { tag: 1, found: 1, a: 0, b: NONE },
+                    RouteImgRec { tag: 3, found: 1, a: LEX_TU, b: 0 },
                 ],
             }],
             entries: vec![
@@ -2382,7 +2439,10 @@ mod tests {
             ],
             udirs: vec![[1, 1, 0]],
             spec_ord_routes: vec![[1, 1, 0]],
-            leads: vec![[1, NONE, 4, NONE, NONE, NONE, NONE], [2, NONE, NONE, 0, NONE, NONE, NONE]],
+            leads: vec![
+                [1, NONE, 4, NONE, NONE, NONE, NONE, NONE],
+                [2, NONE, NONE, 0, NONE, NONE, NONE, NONE],
+            ],
             found_sets: vec![FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] }],
             found_rows: vec![[1, 0]],
             groups: vec![vec![7, 1]],
@@ -2464,7 +2524,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 57 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 57] = [
+        let corrupt: [Corrupt; 60] = [
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -2478,6 +2538,9 @@ mod tests {
             ("route set unknown flag", |t| t.route_sets[0].flags = 0x80),
             ("route set bad name string", |t| t.route_sets[0].names[0] = (0, 9)),
             ("route set bad route tag", |t| t.route_sets[0].routes[0].tag = 9),
+            ("route chain past the chains", |t| t.route_sets[0].routes[2].b = 1),
+            ("route chain of one directive", |t| t.route_chains[0] = vec![1]),
+            ("route chain past the records", |t| t.route_chains[0][1] = 1000),
             ("spec ord route past route sets", |t| t.spec_ord_routes[0][2] = 9),
             ("row of no entry", |t| t.specs[0].words[0] = 4),
             ("row of no specialization", |t| t.specs[0].words[1] = NONE),
@@ -2497,7 +2560,9 @@ mod tests {
             ("lead of no entry", |t| t.leads[1][0] = 4),
             ("a `::` on an entry without one", |t| t.leads[0][1] = 4),
             ("a specifier on an entry without one", |t| t.leads[0][3] = 4),
-            ("leads out of order", |t| t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE])),
+            ("leads out of order", |t| {
+                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE]);
+            }),
             ("a closing token on an entry that is no operator", |t| t.leads[0][4] = 4),
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),
             ("found set of an unknown lookup", |t| t.found_sets[0].how = 99),

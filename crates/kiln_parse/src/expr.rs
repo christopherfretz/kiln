@@ -525,6 +525,14 @@ impl Parser<'_, '_> {
             {
                 return self.parse_paren_list_rest(lhs, at, op_tok.span);
             }
+            // clang's `isNotExpressionStart` after a comma operator
+            // classifies the name that follows (`TryAnnotateName`).
+            if op == Some(BinaryOp::Comma)
+                && let Some((end, NameClass::Value(_), _)) = self.scan_name(self.pos())
+                && end == self.pos() + 1
+            {
+                self.note_classified(self.pos());
+            }
             let mut middle = None;
             let mut colon = None;
             if op.is_none() {
@@ -2965,7 +2973,8 @@ impl Parser<'_, '_> {
             return Some(self.s.act_on_undeclared_call_name(name, nl));
         }
         if qual.is_none() && self.at(Punct::LParen) {
-            return Some(self.s.act_on_call_name(name, nl));
+            let classified = self.was_classified(nl);
+            return Some(self.s.act_on_call_name(name, nl, classified));
         }
         let e = self.s.act_on_id_expression_in(name, nl, qual, self.whole_addr_operand(start));
         if self.s.clang_compat >= 22

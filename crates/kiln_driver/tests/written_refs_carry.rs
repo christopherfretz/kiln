@@ -70,16 +70,20 @@ fn flags(src: &str) -> Vec<String> {
         if let Some(s) = l.strip_prefix("//@ std:") {
             s.trim().clone_into(&mut std);
         } else if let Some(a) = l.strip_prefix("//@ args:") {
+            // `%{test_dir}` is the test's directory, as the harness
+            // substitutes it (spec/harness.md).
+            let test_dir = corpus().display().to_string();
             let mut include = false;
             for w in a.split_whitespace() {
-                let dir = if include { Some(w) } else { w.strip_prefix("-I") };
+                let w = w.replace("%{test_dir}", &test_dir);
+                let dir = if include { Some(w.as_str()) } else { w.strip_prefix("-I") };
                 include = w == "-I";
                 out.push(match dir {
                     Some(d) if !d.is_empty() && Path::new(d).is_relative() => {
                         let abs = root.join(d).to_string_lossy().into_owned();
                         if w == d { abs } else { format!("-I{abs}") }
                     }
-                    _ => w.to_owned(),
+                    _ => w.clone(),
                 });
             }
         }

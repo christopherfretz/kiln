@@ -11,8 +11,10 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::ids::TemplateParamListId;
+use kiln_ast::types::TagKeyword;
 use kiln_diag::DiagId;
 
+use crate::decl::TagUse;
 use crate::declspec::DeclaratorContext;
 use crate::scope::{Ns, Scope, ScopeKind};
 use crate::templ::HeadBuild;
@@ -40,6 +42,53 @@ impl Substituter<'_, '_, '_> {
             return Ok(x);
         }
         Err(SubstFail)
+    }
+
+    /// Redeclares a class-scope explicit specialization of a member
+    /// class template in the instantiated enclosing class (CWG 727,
+    /// clang `VisitClassTemplateSpecializationDecl`).
+    pub(crate) fn member_explicit_class_spec(&mut self, m: DeclId) -> SubstResult<DeclId> {
+        let Some((_, info)) = self.sema.ast.spec_info(m).map(|(i, s)| (i, *s)) else {
+            return Err(SubstFail);
+        };
+        let Some(pattern) = self.sema.pattern_of(info.template) else { return Err(SubstFail) };
+        let Some(&DeclOrPack::Decl(new_pattern)) = self.locals.get(&pattern) else {
+            return Err(SubstFail);
+        };
+        let Some(tmpl) = self.sema.template_of(new_pattern) else { return Err(SubstFail) };
+        let loc = self.sema.ast.decls.get(m).loc();
+        let written = self.sema.ast.templates.args_as_written(m).unwrap_or(info.args);
+        let args = self.args(written, loc)?;
+        let args = self.sema.ast.types.args(args).to_vec();
+        let keyword = match self.sema.ast.decls.record(m).map(|r| r.tag) {
+            Some(kiln_ast::decl::TagKind::Class) => TagKeyword::Class,
+            Some(kiln_ast::decl::TagKind::Union) => TagKeyword::Union,
+            _ => TagKeyword::Struct,
+        };
+        let is_definition = self.sema.ast.definition(m) == Some(m);
+        let use_ = if is_definition { TagUse::Definition } else { TagUse::Declaration };
+        let spec = self
+            .sema
+            .act_on_explicit_class_spec(
+                keyword,
+                tmpl,
+                &args,
+                &[],
+                use_,
+                kiln_source::Span::empty(loc),
+            )
+            .map_err(|()| SubstFail)?;
+        self.locals.insert(m, DeclOrPack::Decl(spec));
+        let pattern = self.sema.ast.first(m);
+        if let Some((i, _)) = self.sema.ast.spec_info(spec) {
+            self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
+        }
+        // Clang instantiates the definition with the enclosing class's
+        // arguments as soon as it sees the defining declaration.
+        if is_definition {
+            self.class_body(spec, m, None);
+        }
+        Ok(spec)
     }
 
     /// Redeclares explicit specialization `m` of a member variable
@@ -309,6 +358,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            c_linkage: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {
@@ -346,6 +396,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            c_linkage: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {

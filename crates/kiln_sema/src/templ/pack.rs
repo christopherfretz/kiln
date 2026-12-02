@@ -799,7 +799,7 @@ impl Substituter<'_, '_, '_> {
         operands: Option<&[ExprId]>,
         f: impl FnOnce(&mut Sema) -> ExprId,
     ) -> ExprId {
-        self.sema.oper_override = self.sema.oper_rebuild_set(e);
+        self.sema.oper_override = self.oper_rebuild_set(e);
         let r = f(self.sema);
         self.sema.oper_override = None;
         if self.sema.ast.written_refs.has_pattern_nodes() {

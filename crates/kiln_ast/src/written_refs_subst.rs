@@ -16,10 +16,10 @@ use std::fmt::Write as _;
 use kiln_source::Loc;
 
 use super::{
-    AdlSet, PatternNode, ROUTES_COMPLETE, RefMark, RootSlot, RootTag, Route, SPEC_BUILTIN,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_rewrite_flags,
-    dump_udir,
+    AdlSet, PatternNode, ROUTES_COMPLETE, RefMark, RootSlot, RootTag, Route, RouteState,
+    SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    dump_rewrite_flags, dump_udir,
 };
 use crate::ids::{ArgListId, DeclId};
 use crate::mem::MemRow;
@@ -185,6 +185,12 @@ impl WrittenRefs {
     /// True when keyed row `r` has [`ROUTES_COMPLETE`] set (§18.16).
     pub fn subst_routes_complete(&self, r: &SubstRef) -> bool {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
+    /// [`route_state`](Self::route_state) of keyed row `r` (§18.16.1,
+    /// WP-3959).
+    pub fn subst_route_state(&self, r: &SubstRef) -> RouteState {
+        self.route_state_of(r.routes)
     }
 
     /// True when every substitution the compilation completed can have
