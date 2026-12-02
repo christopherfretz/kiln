@@ -75,9 +75,9 @@
 65:27-65:30  expr  'in2' -> DD::in2@52:15 in=DD::f@48:7
 65:31-65:32  member  'v' -> B::Inner::v@15:22 in=DD::f@48:7
 65:35-65:36  expr  'e' -> DD::e@53:7 in=DD::f@48:7
-65:33-65:34  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+65:33-65:34  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 65:39-65:41  expr  'e2' -> DD::e2@54:11 in=DD::f@48:7
-65:37-65:38  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+65:37-65:38  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 65:44-65:46  expr  'nt' -> DD::nt@55:13 in=DD::f@48:7
 65:47-65:48  member  'v' -> B::NT<int>::v@26:36 in=DD::f@48:7
 65:51-65:54  expr  'nt2' -> DD::nt2@56:17 in=DD::f@48:7
@@ -88,11 +88,11 @@
 66:22-66:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=DD::f@48:7
 66:26-66:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 66:30-66:31  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=66:26 in=DD::f@48:7
-67:12-67:13  expr  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7
+67:12-67:13  expr  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7 routes=none
 67:24-67:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7
 67:30-67:32  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 67:34-67:35  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=67:30 in=DD::f@48:7
-68:12-68:13  expr  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7
+68:12-68:13  expr  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7 routes=none
 68:18-68:19  expr  'h' -> DD::h@46:7 in=DD::f@48:7
 68:31-68:32  member  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7
 68:43-68:44  member  'h' -> DD::h@46:7 in=DD::f@48:7
@@ -104,24 +104,24 @@
 69:22-69:23  member  's' -> B::s@20:14 found=DD::s@38:12 in=DD::f@48:7
 69:26-69:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 69:30-69:31  expr  's' -> B::s@20:14 found=DD::s@38:12 q=69:26 in=DD::f@48:7
-70:12-70:14  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7
+70:12-70:14  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7 routes=none
 70:25-70:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7
 70:32-70:34  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 70:36-70:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=70:32 in=DD::f@48:7
-71:12-71:13  expr  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
-71:22-71:23  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
+71:12-71:13  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
+71:22-71:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
 71:26-71:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-71:30-71:31  expr  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
+71:30-71:31  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
 72:12-72:14  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
-72:20-72:22  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
+72:20-72:22  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
 72:39-72:41  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
 72:53-72:55  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
 72:66-72:68  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 72:70-72:72  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:66 in=DD::f@48:7
 72:78-72:80  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 72:82-72:84  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:78 in=DD::f@48:7
-73:12-73:15  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
-73:21-73:24  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
+73:12-73:15  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=none
+73:21-73:24  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=none
 73:41-73:44  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
 73:56-73:59  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
 73:70-73:72  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
@@ -133,7 +133,7 @@
 74:38-74:40  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 74:42-74:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=74:38 in=DD::f@48:7
 74:58-74:60  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=DD::f@48:7
-74:50-74:51  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+74:50-74:51  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 75:20-75:22  expr  'pm' -> DD::pm@59:10 in=DD::f@48:7
 75:34-75:36  expr  'pg' -> DD::pg@60:10 in=DD::f@48:7
 75:50-75:53  expr  'ph0' -> DD::ph0@61:15 in=DD::f@48:7
@@ -152,12 +152,12 @@
 85:26-85:27  member  'm' -> B::m@17:7 in=Direct::f@81:7
 85:30-85:36  nns  'Direct' -> Direct@80:8 in=Direct::f@81:7 how=injected
 85:38-85:39  expr  'm' -> B::m@17:7 q=85:30 in=Direct::f@81:7
-85:42-85:43  expr  'g' -> B::g@18:7 in=Direct::f@81:7
+85:42-85:43  expr  'g' -> B::g@18:7 in=Direct::f@81:7 routes=none
 85:54-85:55  member  'g' -> B::g@18:7 in=Direct::f@81:7
 85:60-85:66  nns  'Direct' -> Direct@80:8 in=Direct::f@81:7 how=injected
 85:68-85:69  expr  'g' -> B::g@18:7 q=85:60 in=Direct::f@81:7
 86:12-86:14  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7
-86:20-86:22  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7
+86:20-86:22  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7 routes=none
 86:33-86:35  expr  'vt' -> B::vt@25:43 found=B::vt@25:43 in=Direct::f@81:7
 87:20-87:22  expr  'pm' -> Direct::pm@83:10 in=Direct::f@81:7
 87:34-87:36  expr  'pg' -> Direct::pg@84:10 in=Direct::f@81:7
@@ -201,7 +201,7 @@
 105:14-105:16  expr  'in' -> in@93:13 in=outside@91:5
 105:17-105:18  member  'v' -> B::Inner::v@15:22 in=outside@91:5
 105:21-105:22  expr  'e' -> e@94:9 in=outside@91:5
-105:19-105:20  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+105:19-105:20  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 105:25-105:27  expr  'nt' -> nt@95:15 in=outside@91:5
 105:28-105:29  member  'v' -> B::NT<int>::v@26:36 in=outside@91:5
 105:33-105:35  expr  'at' -> at@96:15 in=outside@91:5
@@ -210,7 +210,7 @@
 106:17-106:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
 106:22-106:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5
 106:28-106:30  expr  'dd' -> dd@91:16 in=outside@91:5
-106:27-106:28  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 search=operator&:member+unqualified+adl()
+106:27-106:28  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 adl-bring=::<-DD@30:8,B@13:8 routes=none search=operator&:member+unqualified+adl()
 106:33-106:34  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5
 106:37-106:39  expr  'dd' -> dd@91:16 in=outside@91:5
 106:40-106:42  nns  'DD' -> DD@30:8 in=outside@91:5
@@ -223,7 +223,7 @@
 107:19-107:22  expr  'pdd' -> pdd@91:24 in=outside@91:5
 107:24-107:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5
 107:32-107:34  expr  'dd' -> dd@91:16 in=outside@91:5
-107:31-107:32  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 search=operator&:member+unqualified+adl()
+107:31-107:32  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 adl-bring=::<-DD@30:8,B@13:8 routes=none search=operator&:member+unqualified+adl()
 107:37-107:38  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5
 107:43-107:45  expr  'dd' -> dd@91:16 in=outside@91:5
 107:46-107:48  nns  'DD' -> DD@30:8 in=outside@91:5
@@ -252,9 +252,9 @@
 110:32-110:34  nns  'DD' -> DD@30:8 in=outside@91:5
 110:36-110:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=110:32 in=outside@91:5
 111:10-111:12  expr  'dd' -> dd@91:16 in=outside@91:5
-111:13-111:14  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:13-111:14  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
 111:17-111:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
-111:22-111:23  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:22-111:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
 112:10-112:12  expr  'dd' -> dd@91:16 in=outside@91:5
 112:13-112:15  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
 112:21-112:23  expr  'dd' -> dd@91:16 in=outside@91:5
@@ -289,10 +289,10 @@
 114:42-114:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=114:38 in=outside@91:5
 115:10-115:12  expr  'dd' -> dd@91:16 in=outside@91:5
 115:13-115:15  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5
-115:8-115:9  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+115:8-115:9  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 115:18-115:21  expr  'pdd' -> pdd@91:24 in=outside@91:5
 115:23-115:25  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5
-115:16-115:17  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 search=operator+:unqualified+adl()
+115:16-115:17  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 116:11-116:13  expr  'dd' -> dd@91:16 in=outside@91:5
 116:15-116:17  expr  'pm' -> pm@97:8 in=outside@91:5
 116:22-116:24  expr  'dd' -> dd@91:16 in=outside@91:5
@@ -320,22 +320,22 @@
 117:73-117:75  expr  'dm' -> dm@103:8 in=outside@91:5
 117:80-117:81  expr  'd' -> d@91:36 in=outside@91:5
 117:83-117:85  expr  'dg' -> dg@104:8 in=outside@91:5
-token-less  16:17  builtin-conversion -> (builtin) how=builtin
-token-less  49:12  builtin-conversion -> (builtin) how=builtin
-token-less  50:20  builtin-conversion -> (builtin) how=builtin
-token-less  57:18  builtin-conversion -> (builtin) how=builtin
-token-less  58:23  builtin-conversion -> (builtin) how=builtin
-token-less  61:24  builtin-conversion -> (builtin) how=builtin
-token-less  65:35  builtin-conversion -> (builtin) how=builtin
-token-less  65:39  builtin-conversion -> (builtin) how=builtin
-token-less  65:59  builtin-conversion -> (builtin) how=builtin
-token-less  74:58  builtin-conversion -> (builtin) how=builtin
-token-less  82:12  builtin-conversion -> (builtin) how=builtin
-token-less  92:18  builtin-conversion -> (builtin) how=builtin
-token-less  96:20  builtin-conversion -> (builtin) how=builtin
-token-less  99:22  builtin-conversion -> (builtin) how=builtin
-token-less  105:21  builtin-conversion -> (builtin) how=builtin
-token-less  105:32  builtin-conversion -> (builtin) how=builtin
-token-less  105:39  builtin-conversion -> (builtin) how=builtin
-token-less  115:13  builtin-conversion -> (builtin) how=builtin
-token-less  115:23  builtin-conversion -> (builtin) how=builtin
+token-less  16:17  builtin-conversion -> (builtin) in=B@13:8 how=builtin
+token-less  49:12  builtin-conversion -> (builtin) in=DD::a@49:8 how=builtin
+token-less  50:20  builtin-conversion -> (builtin) in=DD::b@50:12 how=builtin
+token-less  57:18  builtin-conversion -> (builtin) in=DD::at@57:13 how=builtin
+token-less  58:23  builtin-conversion -> (builtin) in=DD::at2@58:17 how=builtin
+token-less  61:24  builtin-conversion -> (builtin) in=DD::ph0@61:15 how=builtin
+token-less  65:35  builtin-conversion -> (builtin) in=DD::f@48:7 how=builtin
+token-less  65:39  builtin-conversion -> (builtin) in=DD::f@48:7 how=builtin
+token-less  65:59  builtin-conversion -> (builtin) in=DD::f@48:7 how=builtin
+token-less  74:58  builtin-conversion -> (builtin) in=DD::f@48:7 how=builtin
+token-less  82:12  builtin-conversion -> (builtin) in=Direct::a@82:8 how=builtin
+token-less  92:18  builtin-conversion -> (builtin) in=a@92:10 how=builtin
+token-less  96:20  builtin-conversion -> (builtin) in=at@96:15 how=builtin
+token-less  99:22  builtin-conversion -> (builtin) in=ph0@99:13 how=builtin
+token-less  105:21  builtin-conversion -> (builtin) in=outside@91:5 how=builtin
+token-less  105:32  builtin-conversion -> (builtin) in=outside@91:5 how=builtin
+token-less  105:39  builtin-conversion -> (builtin) in=outside@91:5 how=builtin
+token-less  115:13  builtin-conversion -> (builtin) in=outside@91:5 how=builtin
+token-less  115:23  builtin-conversion -> (builtin) in=outside@91:5 how=builtin

@@ -86,6 +86,17 @@ pub struct AstNames<'a> {
     /// `__PRETTY_FUNCTION__` prints its parameter and return types, so a
     /// recording printer can stand in for the `Ast`.
     pub plain_ast: bool,
+    /// Print floating-point template arguments losslessly with shortest
+    /// round-trip digits and type suffix ([`crate::consts::format_float_exact`],
+    /// WP-3883) rather than clang's 6-digit `%e` form. Default `false` keeps
+    /// clang-matching outputs unchanged; enabled for entity keys
+    /// ([`Self::for_keys`], [`Self::type_key`], [`Self::decl_key`]) and
+    /// tool-facing dumps.
+    pub exact_floats: bool,
+    /// Print only the base name of the file in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
+    /// used by `WrittenRefs::dump`, spec/ast.md §18.6, WP-3895).
+    pub basename_locations: bool,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -110,6 +121,8 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            exact_floats: false,
+            basename_locations: false,
         }
     }
 
@@ -128,7 +141,17 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            exact_floats: false,
+            basename_locations: false,
         }
+    }
+
+    /// These names, printing only the base name in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)`).
+    #[must_use]
+    pub fn with_basename_locations(mut self) -> Self {
+        self.basename_locations = true;
+        self
     }
 
     /// Names over `ast` under clang's debug-information printing policy
@@ -161,7 +184,7 @@ impl<'a> AstNames<'a> {
     /// whose unnamed classes and closures print their location in
     /// `sources`: [`Self::type_key`].
     pub fn for_keys(ast: &'a Ast, sources: &'a SourceManager) -> Self {
-        AstNames { key: true, ..AstNames::with_sources(ast, sources) }
+        AstNames { key: true, exact_floats: true, ..AstNames::with_sources(ast, sources) }
     }
 
     /// The key of type `q` (spec/types.md §12.1): its canonical type
@@ -176,7 +199,7 @@ impl<'a> AstNames<'a> {
     /// diagnostic printers follow clang instead, which prints some of
     /// these alike (`store<Local>`, `S<nullptr>`).
     pub fn type_key(&self, q: QualType) -> String {
-        let names = AstNames { key: true, ..*self };
+        let names = AstNames { key: true, exact_floats: true, ..*self };
         let mut s = String::new();
         write_type(&self.ast.types, &names, q, PrintOptions::CANONICAL, &mut s);
         s
@@ -189,7 +212,7 @@ impl<'a> AstNames<'a> {
     /// its function with its ordinal (`f()::x#2`). A pointer or
     /// reference template argument names its object so in a type's key.
     pub fn decl_key(&self, d: DeclId) -> String {
-        let names = AstNames { key: true, ..*self };
+        let names = AstNames { key: true, exact_floats: true, ..*self };
         let mut s = String::new();
         names.write_key_decl(d, &mut s);
         s
@@ -224,6 +247,10 @@ impl<'a> AstNames<'a> {
                 | DeclKind::Enum
         );
         if self.is_unnamed(d) {
+            if let Some(v) = self.ast.templates.param_object_value(d) {
+                self.write_value(self.ast.consts.ty(v), v, out);
+                return;
+            }
             if let Some(td) = self.ast.decls.typedef_for_anon(d) {
                 self.write_name(td, out);
             } else if kind == DeclKind::Namespace {
@@ -791,8 +818,30 @@ impl<'a> AstNames<'a> {
         }
     }
 
-    /// One component of a qualified name.
-    fn write_component(&self, d: DeclId, out: &mut String) {
+    /// Appends the single name component of declaration `d`, without any
+    /// enclosing scope qualifiers (`::`), template argument lists, function
+    /// parameter lists, source locations (` at F:L:C`), or local-entity
+    /// ordinals (`#2`).
+    ///
+    /// - Named declarations write their unqualified name via
+    ///   [`Self::write_name`] (identifiers, `operator+`, constructor/destructor
+    ///   class names, `operator T`, `operator""_x`, `<deduction guide for S>`).
+    /// - Unnamed declarations write their typedef-for-linkage name if one
+    ///   exists; otherwise `(anonymous namespace)` for a namespace,
+    ///   `(lambda)` for a closure when [`Self::closure_as_lambda`] is set,
+    ///   `(unnamed <tag>)` for a non-anonymous unnamed record when
+    ///   [`Self::local_scopes`] is set, `(anonymous <tag>)` for any other
+    ///   unnamed record, `(anonymous enum)` for an unnamed enumeration, and
+    ///   nothing for any other unnamed declaration (such as unnamed parameters
+    ///   or fields).
+    /// - When [`Self::spans`] is set, records the corresponding function-name
+    ///   span (marked `SYNTHESIZED` for synthesized anonymous/unnamed/lambda
+    ///   components).
+    ///
+    /// Use [`Self::write_qualified_name`] or [`Self::write_scope_prefix`] to
+    /// include enclosing scopes, or [`Self::decl_key`] for a unique entity
+    /// key.
+    pub fn write_component(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
         let kind = n.kind();
         if self.is_unnamed(d) {
@@ -908,14 +957,17 @@ impl<'a> AstNames<'a> {
         if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
         {
-            let file = self
-                .path_prefix_map
-                .iter()
-                .rev()
-                .find_map(|(old, new)| {
-                    p.file_name.strip_prefix(old.as_str()).map(|rest| format!("{new}{rest}"))
-                })
-                .unwrap_or_else(|| p.file_name.to_string());
+            let file = if self.basename_locations {
+                p.file_name.rsplit(['/', '\\']).next().unwrap_or(p.file_name).to_string()
+            } else {
+                self.path_prefix_map
+                    .iter()
+                    .rev()
+                    .find_map(|(old, new)| {
+                        p.file_name.strip_prefix(old.as_str()).map(|rest| format!("{new}{rest}"))
+                    })
+                    .unwrap_or_else(|| p.file_name.to_string())
+            };
             let _ = write!(out, " at {}:{}:{}", file, p.line, p.col);
         }
         out.push(')');
@@ -1054,8 +1106,7 @@ impl<'a> AstNames<'a> {
                 (s != 0).then_some(u64::from(s))
             }
             TypeView::BitInt { width, .. } => {
-                let bytes = u64::from(width).div_ceil(8);
-                Some(bytes.next_power_of_two().max(1))
+                Some(types.target().bit_int_size_align_bits(width).0 / 8)
             }
             TypeView::Pointer(_)
             | TypeView::LValueRef(_)
@@ -1064,7 +1115,22 @@ impl<'a> AstNames<'a> {
                 let p = u64::from(types.target().pointer_bytes);
                 (p != 0).then_some(p)
             }
-            TypeView::ConstantArray(a) => self.size_of(a.elem).map(|s| s * a.size),
+            TypeView::ConstantArray(a) => self.size_of(a.elem)?.checked_mul(a.size),
+            TypeView::Complex(e) => self.size_of(e)?.checked_mul(2),
+            TypeView::Vector { elem, count, kind, .. } => {
+                let elem_is_bool = matches!(
+                    types.canonical_view(elem),
+                    TypeView::Builtin(crate::types::BuiltinType::Bool)
+                );
+                let elem_bits = self.size_of(elem)?.checked_mul(8)?;
+                let (bits, _) = crate::types::TargetTypes::vector_width_align_bits(
+                    kind,
+                    elem_is_bool,
+                    elem_bits,
+                    count,
+                )?;
+                Some(bits / 8)
+            }
             TypeView::Record(d) => self.ast.layouts.get(self.ast.first(d)).map(|l| l.size),
             TypeView::Enum(d) => {
                 self.ast.decls.enumeration(d)?.int_type.and_then(|t| self.size_of(t))
@@ -1170,7 +1236,7 @@ impl<'a> AstNames<'a> {
                 27 => Shape::NullPtr,
                 28 => Shape::Reflection,
                 3..=19 => self.int_shape(b),
-                20..=26 => self.float_kind(b).map_or(Shape::Unknown, Shape::Float),
+                20..=26 | 48..=52 => self.float_kind(b).map_or(Shape::Unknown, Shape::Float),
                 _ => Shape::Unknown,
             },
             TypeView::BitInt { signed, width, .. } => {
@@ -1190,6 +1256,25 @@ impl<'a> AstNames<'a> {
                 Some(stride) => Shape::Array { elem: e, stride, len: 2 },
                 None => Shape::Unknown,
             },
+            // Fixed-length GNU/clang vectors: `bool` ext vectors pack one bit
+            // per lane; other vectors store `count` contiguous lanes (WP-3896).
+            TypeView::Vector { elem, count, kind, .. } => {
+                if kind == crate::types::VectorKind::Ext
+                    && matches!(
+                        types.canonical_view(elem),
+                        TypeView::Builtin(crate::types::BuiltinType::Bool)
+                    )
+                {
+                    Shape::Vector { elem, stride: 0, len: u64::from(count), bit_packed: true }
+                } else {
+                    match self.size_of(elem) {
+                        Some(stride) => {
+                            Shape::Vector { elem, stride, len: u64::from(count), bit_packed: false }
+                        }
+                        None => Shape::Unknown,
+                    }
+                }
+            }
             TypeView::Record(d) => self.record_shape(d),
             TypeView::Enum(d) => {
                 let Some(int) = self.ast.decls.enumeration(d).and_then(|e| e.int_type) else {
@@ -1228,16 +1313,36 @@ impl<'a> AstNames<'a> {
         };
         let union = self.ast.decls.record(def).is_some_and(|r| r.tag == TagKind::Union);
         let mut members = Vec::new();
-        for &(base, off) in &*layout.bases {
-            let Some(ty) = self.ast.decls.get(base).ty() else { return Shape::Unknown };
-            members.push(Member {
-                name: String::new(),
+        // A base subobject: a class with virtual bases occupies its
+        // non-virtual part only (its virtual bases are the most derived
+        // object's).
+        let base = |b: DeclId, off: u64, is_virtual: bool| -> Option<Member> {
+            let ty = self.ast.decls.get(b).ty()?;
+            let size = match self
+                .ast
+                .definition(b)
+                .and_then(|d| self.ast.layouts.get(self.ast.first(d)))
+            {
+                Some(l) if !l.vbases.is_empty() => l.nv_size,
+                _ => self.size_of(ty).unwrap_or(0),
+            };
+            let mut name = String::new();
+            self.write_name(b, &mut name);
+            Some(Member {
+                name,
                 ty,
                 offset_bits: off * 8,
-                size: self.size_of(ty).unwrap_or(0),
+                size,
                 bit_width: None,
                 field: None,
-            });
+                base_class: Some(self.ast.first(b)),
+                is_virtual,
+                mutable: false,
+            })
+        };
+        for &(b, off) in &*layout.bases {
+            let Some(m) = base(b, off, false) else { return Shape::Unknown };
+            members.push(m);
         }
         for (i, f) in self.fields(def).enumerate() {
             let Some(&offset_bits) = layout.fields.get(i) else { return Shape::Unknown };
@@ -1251,6 +1356,7 @@ impl<'a> AstNames<'a> {
                 .map(|w| w as u32);
             let mut name = String::new();
             self.write_name(f, &mut name);
+            let mutable = self.ast.decls.field(f).is_some_and(crate::decl::FieldData::is_mutable);
             members.push(Member {
                 name,
                 ty,
@@ -1258,7 +1364,17 @@ impl<'a> AstNames<'a> {
                 size: if bit_width.is_some() { 0 } else { self.size_of(ty).unwrap_or(0) },
                 bit_width,
                 field: Some(f),
+                base_class: None,
+                is_virtual: false,
+                mutable,
             });
+        }
+        // Every virtual base, at its offset in the complete object
+        // (spec/ast.md §9.1 "Designators", C2).
+        for &(b, off) in &*layout.vbases {
+            if let Some(m) = base(b, off, true) {
+                members.push(m);
+            }
         }
         Shape::Record { members, union }
     }
@@ -1384,6 +1500,10 @@ impl<'a> AstNames<'a> {
             // clang's `VisitDeclRefExpr`: the qualifier as written, then
             // the name.
             ExprKind::DeclRefExpr => {
+                if let Some(v) = ast.templates.param_object_value(exprs.decl(e)) {
+                    self.write_value(ast.consts.ty(v), v, out);
+                    return;
+                }
                 let extra = exprs.decl_ref_extra(e);
                 if self.expr_types.canonical {
                     // clang's `FailedBooleanConditionPrinterHelper`: a
@@ -2096,6 +2216,61 @@ impl AstNames<'_> {
             Some((DeclId::from_raw(x.a())?, crate::ids::ArgListId::from_raw(x.b())?))
         }))
     }
+
+    /// Writes the unscoped name of `decl` (for unnamed/anonymous tags, the
+    /// `(anonymous struct at ...)` / `(unnamed enum at ...)` text alone,
+    /// without prepending `decl`'s enclosing scopes).
+    pub(crate) fn write_unscoped_decl_name(&self, decl: DeclId, out: &mut String) {
+        self.write_decl_name_inner(decl, false, false, out);
+    }
+
+    fn write_decl_name_inner(
+        &self,
+        decl: DeclId,
+        scoped: bool,
+        scope_anonymous: bool,
+        out: &mut String,
+    ) {
+        if self.key {
+            self.write_key_name(decl, out);
+            return;
+        }
+        let n = self.ast.decls.get(decl);
+        let tag = matches!(
+            n.kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        );
+        if tag && self.is_unnamed(decl) {
+            if let Some(td) = self.ast.decls.typedef_for_anon(decl) {
+                if scoped {
+                    self.append_scope(self.ast.decls.get(td).ctx(), 0, out);
+                }
+                self.write_name(td, out);
+            } else {
+                // An anonymous struct/union cannot be written, so its type
+                // only appears bare (the implicit member), which clang
+                // prints scoped.
+                let anonymous = scope_anonymous
+                    && self
+                        .ast
+                        .decls
+                        .record(decl)
+                        .is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS));
+                if scoped || anonymous {
+                    self.append_scope(n.ctx(), 0, out);
+                }
+                self.write_unnamed_tag(decl, out);
+            }
+            return;
+        }
+        if scoped {
+            self.append_scope(n.ctx(), 0, out);
+        }
+        self.write_name(decl, out);
+    }
 }
 
 impl TypeNames for AstNames<'_> {
@@ -2164,44 +2339,7 @@ impl TypeNames for AstNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
-        if self.key {
-            self.write_key_name(decl, out);
-            return;
-        }
-        let n = self.ast.decls.get(decl);
-        let tag = matches!(
-            n.kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-                | DeclKind::Enum
-        );
-        if tag && self.is_unnamed(decl) {
-            if let Some(td) = self.ast.decls.typedef_for_anon(decl) {
-                if scoped {
-                    self.append_scope(self.ast.decls.get(td).ctx(), 0, out);
-                }
-                self.write_name(td, out);
-            } else {
-                // An anonymous struct/union cannot be written, so its type
-                // only appears bare (the implicit member), which clang
-                // prints scoped.
-                let anonymous = self
-                    .ast
-                    .decls
-                    .record(decl)
-                    .is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS));
-                if scoped || anonymous {
-                    self.append_scope(n.ctx(), 0, out);
-                }
-                self.write_unnamed_tag(decl, out);
-            }
-            return;
-        }
-        if scoped {
-            self.append_scope(n.ctx(), 0, out);
-        }
-        self.write_name(decl, out);
+        self.write_decl_name_inner(decl, scoped, true, out);
     }
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {
@@ -2221,6 +2359,7 @@ impl TypeNames for AstNames<'_> {
             );
         let opts = ValueOptions {
             include_type: integral,
+            exact_floats: self.exact_floats && !self.debug_info,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -2245,6 +2384,7 @@ impl TypeNames for AstNames<'_> {
         }
         let opts = ValueOptions {
             include_type: true,
+            exact_floats: self.exact_floats && !self.debug_info,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -2297,6 +2437,10 @@ impl PrintEnv for AstNames<'_> {
         self.shape_at(ty, 0)
     }
 
+    fn size_of(&self, ty: QualType) -> Option<u64> {
+        AstNames::size_of(self, ty)
+    }
+
     fn float_suffix(&self, ty: QualType) -> &'static str {
         use crate::types::BuiltinType as B;
         match self.ast.types.builtin(ty) {
@@ -2312,10 +2456,42 @@ impl PrintEnv for AstNames<'_> {
         }
     }
 
+    fn template_float_suffix(&self, ty: QualType) -> Option<&'static str> {
+        use crate::types::BuiltinType as B;
+        Some(match self.ast.types.builtin(ty)? {
+            B::Float => "f",
+            B::Double => "",
+            B::LongDouble => "L",
+            B::Float16 => "f16",
+            B::Half => "fp16",
+            B::BFloat16 => "bf16",
+            B::Float128 => "Q",
+            B::StdFloat128 => "f128",
+            B::Float32 => "f32",
+            B::Float64 => "f64",
+            B::Float32x => "f32x",
+            B::Float64x => "f64x",
+            _ => return None,
+        })
+    }
+
     fn decl_name(&self, decl: DeclId, out: &mut String) {
         // The object of a CWG 3135 holding variable is named as its
         // binding (`b`, `n::b.y`).
         let decl = self.ast.holding_object_binding(decl).unwrap_or(decl);
+        // A template parameter object ([temp.param]/8) prints as its
+        // class-type value: `F{1e-1}` under `exact_floats`, and clang's
+        // `<template param F{1.000000e-01}>` otherwise.
+        if let Some(v) = self.ast.templates.param_object_value(decl) {
+            if self.exact_floats && !self.debug_info {
+                self.write_value(self.ast.consts.ty(v), v, out);
+            } else {
+                out.push_str("<template param ");
+                self.write_value(self.ast.consts.ty(v), v, out);
+                out.push('>');
+            }
+            return;
+        }
         if self.key {
             // `&x` of a static local `x` names its function (`&f()::x`),
             // a function its signature (`&f(int)`).
@@ -2334,9 +2510,11 @@ impl PrintEnv for AstNames<'_> {
     }
 
     fn same_unqualified(&self, a: QualType, b: QualType) -> bool {
-        // Array element cv too: `&obj.arr` of a const `obj` points to a
-        // `const int[2]` while the member is an `int[2]`.
-        self.ast.types.same_unqualified(a, b)
+        // Similar types ([conv.qual]/2; WP-3914): array element cv, nested
+        // pointer cv, and unknown-bound arrays all designate the same object
+        // (e.g. `&obj.arr` of a const `obj` points to `const int[2]`, and
+        // `const int (&)[]` binds to `int[3]`).
+        self.ast.types.similar(a, b)
     }
 
     fn type_name(&self, ty: QualType, out: &mut String) {
@@ -2494,8 +2672,16 @@ impl PrintEnv for Ast {
         AstNames::new(self).shape(ty)
     }
 
+    fn size_of(&self, ty: QualType) -> Option<u64> {
+        AstNames::new(self).size_of(ty)
+    }
+
     fn float_suffix(&self, ty: QualType) -> &'static str {
         AstNames::new(self).float_suffix(ty)
+    }
+
+    fn template_float_suffix(&self, ty: QualType) -> Option<&'static str> {
+        AstNames::new(self).template_float_suffix(ty)
     }
 
     fn decl_name(&self, decl: DeclId, out: &mut String) {
@@ -2534,4 +2720,47 @@ impl PrintEnv for Ast {
 /// True if `f` is a decl that carries `DeclFlags::IMPLICIT`.
 pub(super) fn is_implicit(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::IMPLICIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::types::{BuiltinType, TargetTypes, TypeContext, VectorKind};
+
+    #[test]
+    fn vector_size_of_and_array_shape() {
+        let mut target = TargetTypes::default();
+        target.size_align[BuiltinType::Int as usize] = (4, 4);
+        target.size_align[BuiltinType::Bool as usize] = (1, 1);
+        let mut tc = TypeContext::new(target);
+
+        let cases = [
+            (tc.vector(QualType::INT, 4, VectorKind::Generic), 16),
+            (tc.vector(QualType::INT, 3, VectorKind::Ext), 16),
+            (tc.vector(QualType::INT, 5, VectorKind::Ext), 32),
+            (tc.vector(QualType::BOOL, 1, VectorKind::Ext), 1),
+            (tc.vector(QualType::BOOL, 4, VectorKind::Ext), 1),
+            (tc.vector(QualType::BOOL, 8, VectorKind::Ext), 1),
+            (tc.vector(QualType::BOOL, 9, VectorKind::Ext), 2),
+            (tc.vector(QualType::BOOL, 24, VectorKind::Ext), 4),
+            (tc.vector(QualType::BOOL, 33, VectorKind::Ext), 8),
+        ];
+        let arrays: Vec<_> =
+            cases.iter().map(|&(v, sz)| (tc.constant_array(v, 2, None), v, sz)).collect();
+
+        let ast = Ast::new(Arc::new(Interner::new()), tc);
+        let names = AstNames::new(&ast);
+
+        for (v, sz) in cases {
+            assert_eq!(names.size_of(v), Some(sz));
+        }
+        for (arr, elem, stride) in arrays {
+            assert_eq!(names.size_of(arr), Some(stride * 2));
+            assert_eq!(names.shape(arr), Shape::Array { elem, stride, len: 2 });
+        }
+    }
 }

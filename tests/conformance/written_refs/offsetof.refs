@@ -5,7 +5,7 @@
 29:44-29:45  designator  'b' -> M::b@19:6 in=o1@29:25 exp=29:30
 29:49-29:50  designator  'c' -> In::c@14:7 in=o1@29:25 exp=29:30
 30:49-30:50  type  'S' -> S@21:8 in=o2@30:25
-30:52-30:53  designator  'u' -> S::S::(anonymous union at tests/conformance/written_refs/offsetof.cpp:24:3)::u@25:9 in=o2@30:25
+30:52-30:53  designator  'u' -> S::(anonymous union at offsetof.cpp:24:3)::u@25:9 in=o2@30:25
 31:56-31:57  type  'S' -> S@21:8 in=o3@31:42 exp=31:47
 31:63-31:64  expr  'N' -> N@31:15 in=o3@31:42 exp=31:47
 31:59-31:60  designator  'a' -> S::a@23:5 in=o3@31:42 exp=31:47
@@ -28,4 +28,4 @@
 38:62-38:63  type  'S' -> S@21:8 in=static_assert@38:1 exp=38:53
 38:65-38:66  designator  'a' -> S::a@23:5 in=static_assert@38:1 exp=38:53
 38:67-38:68  designator  'b' -> M::b@19:6 in=static_assert@38:1 exp=38:53
-token-less  38:39  builtin-conversion -> (builtin) how=builtin
+token-less  38:39  builtin-conversion -> (builtin) in=static_assert@38:1 how=builtin

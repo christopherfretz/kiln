@@ -24,5 +24,5 @@
 31:9-31:10  expr  'b' -> b@29:12 in=local@27:5
 32:10-32:11  expr  'y' -> y@28:17 in=local@27:5
 32:12-32:13  member  'w' -> lib::Shape::w@11:20 in=local@27:5
-token-less  29:8  get[0] -> (builtin) how=builtin
-token-less  29:8  get[1] -> (builtin) how=builtin
+token-less  29:8  get[0] -> (builtin) in=(anonymous)@29:8 how=builtin routes=none
+token-less  29:8  get[1] -> (builtin) in=(anonymous)@29:8 how=builtin routes=none

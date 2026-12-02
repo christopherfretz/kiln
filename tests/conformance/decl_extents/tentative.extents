@@ -16,7 +16,7 @@ Var 'x'  full=23:3-23:14 ; own=23:6-23:13 name=23:7-23:8 'x' specs-end=23:6
 ParmVar '(anonymous)'  full=24:9-24:12 - own=24:12-24:12 specs-end=24:12
 ParmVar '(anonymous)'  full=24:7-24:13 - own=24:8-24:13 specs-end=24:8
 Function 'stmts()::t'  full=24:3-24:15 ; own=24:5-24:14 name=24:5-24:6 't' specs-end=24:4
-TemplateTypeParm 'U'  full=26:11-29:5 - name=26:17-26:18 'U'
 Var '(lambda at tentative.cpp:26:30)::local'  full=27:3-27:17 ; own=27:7-27:16 name=27:7-27:12 'local' specs-end=27:6
+TemplateTypeParm 'U'  full=26:11-29:5 - name=26:17-26:18 'U'
 CXXRecord 'L'  full=26:1-30:13 ; own=30:1-30:12 name=30:8-30:9 'L' body=30:10-30:12
 ClassTemplate 'L'  full=26:1-30:13 ; own=30:1-30:12 name=30:8-30:9 'L' body=30:10-30:12

@@ -659,6 +659,126 @@ pub enum ArgError {
     IncompatibleFpEvalMethod(u8),
 }
 
+/// `p` as an absolute path, `.` and `..` resolved lexically against
+/// `cwd` (`-fkiln-pp-shadow-volatile=`).
+fn lexical_abs(cwd: &str, p: &str) -> String {
+    let mut parts: Vec<&str> =
+        if p.starts_with('/') { Vec::new() } else { cwd.split('/').collect() };
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            c => parts.push(c),
+        }
+    }
+    parts.retain(|c| !c.is_empty());
+    format!("/{}", parts.join("/"))
+}
+
+/// `p` (relative to `cwd`) with every symbolic link, `.` and `..`
+/// resolved (`None` when it does not exist or is not UTF-8).
+fn canonical(cwd: &str, p: &str) -> Option<String> {
+    let c = std::fs::canonicalize(std::path::Path::new(cwd).join(p)).ok()?;
+    c.to_str().map(str::to_owned)
+}
+
+/// `name` (resolved against `cwd`) lies under one of `prefixes` (each
+/// from [`lexical_abs`]) at a path-component boundary
+/// (`-fkiln-pp-shadow-volatile=`).
+fn under_prefix(prefixes: &[String], cwd: &str, name: &str) -> bool {
+    let n = lexical_abs(cwd, name);
+    prefixes.iter().any(|p| {
+        p == "/" || n.strip_prefix(p.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    })
+}
+
+/// The `(device, inode)` of the file or directory at `p`, symbolic links
+/// followed (`None` where it does not exist or the platform has none).
+#[cfg(unix)]
+fn file_identity(p: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// The `-fkiln-pp-shadow-volatile=` prefixes, resolved against the
+/// working directory: a name is volatile when, resolved lexically or with
+/// its symbolic links resolved, it lies under a prefix (resolved the same
+/// two ways), or when it or a directory above its canonical path is the
+/// file or directory a prefix names (by identity: a hard link to a
+/// prefix file, a prefix spelled in another case on a case-insensitive
+/// file system). The prefixes are resolved once, when the classifier is
+/// built: a prefix that does not exist then matches only lexically, and
+/// `dirs` keeps its answers for the whole run.
+struct VolatileRoots {
+    cwd: String,
+    prefixes: Vec<String>,
+    ids: Vec<(u64, u64)>,
+    /// Directories already checked: whether it or a directory above it
+    /// has an identity in `ids`.
+    dirs: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, bool>>,
+}
+
+impl VolatileRoots {
+    fn new(cwd: String, roots: &[String]) -> VolatileRoots {
+        let mut prefixes = Vec::new();
+        let mut ids = Vec::new();
+        for p in roots {
+            prefixes.push(lexical_abs(&cwd, p));
+            if let Some(c) = canonical(&cwd, p) {
+                prefixes.push(c);
+            }
+            if let Some(id) = file_identity(&std::path::Path::new(&cwd).join(p)) {
+                ids.push(id);
+            }
+        }
+        VolatileRoots { cwd, prefixes, ids, dirs: std::sync::Mutex::default() }
+    }
+
+    /// Whether the file found as `name` is volatile.
+    fn contains(&self, name: &str) -> bool {
+        if under_prefix(&self.prefixes, &self.cwd, name) {
+            return true;
+        }
+        let Ok(c) = std::fs::canonicalize(std::path::Path::new(&self.cwd).join(name)) else {
+            return false;
+        };
+        if c.to_str().is_some_and(|c| under_prefix(&self.prefixes, &self.cwd, c)) {
+            return true;
+        }
+        if self.ids.is_empty() {
+            return false;
+        }
+        if file_identity(&c).is_some_and(|id| self.ids.contains(&id)) {
+            return true;
+        }
+        let mut dirs = self.dirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The directories above `c`, innermost first, up to the first one
+        // already checked.
+        let mut fresh = Vec::new();
+        let mut known = false;
+        for d in c.ancestors().skip(1) {
+            if let Some(&v) = dirs.get(d) {
+                known = v;
+                break;
+            }
+            fresh.push(d);
+        }
+        // Outermost first: each answer covers the directories above it.
+        for d in fresh.into_iter().rev() {
+            known = known || file_identity(d).is_some_and(|id| self.ids.contains(&id));
+            dirs.insert(d.to_path_buf(), known);
+        }
+        known
+    }
+}
+
 /// The parsed command line.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -706,6 +826,11 @@ pub struct Args {
     /// Outside a precompiled header's identity, part of an implicit
     /// module's cache key.
     pub written_ref_keys: bool,
+    /// `-fkiln-written-ref-marks`: record the written-reference table's
+    /// lookup-time marks and directive index (spec/ast.md §18.17) too;
+    /// sets `written_refs`. Outside a precompiled header's identity and an
+    /// implicit module's cache key (a module image carries no marks).
+    pub written_ref_marks: bool,
     /// `-fkiln-static-init-facts`: record each static variable's
     /// static-initialization fact (spec/ast.md §25) for a tooling client;
     /// codegen then reads it. Outside a precompiled header's identity (a
@@ -743,12 +868,18 @@ pub struct Args {
     /// `-fkiln-dump-friend-forms` (`-fsyntax-only`): print every friend's
     /// written form (spec/ast.md §23.6).
     pub dump_friend_forms: bool,
+    /// `-fkiln-dump-friend-bindings` (`-fsyntax-only`): print friend lookup decisions.
+    pub dump_friend_bindings: bool,
     /// `-fkiln-pp-record[=full|structure]`: keep the preprocessing record
     /// (spec/pp.md "Preprocessing record") and print nothing (to measure it).
     pub pp_record: bool,
     /// Scope of the preprocessing record (`-fkiln-pp-record=full` or
     /// `-fkiln-pp-record=structure`, default `Full`; WP-3729).
     pub pp_record_scope: kiln_pp::PpRecordScope,
+    /// `-fkiln-pp-record-resolve-skipped`: opt-in sub-option of
+    /// `-fkiln-pp-record` that resolves header-name operands of skipped-group
+    /// inclusion directives without perturbing state (WP-3865).
+    pub pp_record_resolve_skipped: bool,
     /// `-fkiln-dump-pp-record`: keep the preprocessing record and print it
     /// (with `-E` in place of the preprocessed text, after the origins of
     /// the output's macro-expanded tokens).
@@ -756,6 +887,16 @@ pub struct Args {
     /// `-fkiln-dump-pp-record=source-order`: the dump, with each
     /// condition's reads in source order ([`kiln_pp::DumpOptions`]).
     pub dump_pp_record_source_order: bool,
+    /// `-fkiln-pp-shadow-volatile=<prefix>` (repeatable): shadow
+    /// preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
+    /// preprocessing"), a file being volatile when its name, without a
+    /// leading `./`, starts with one of these at a path-component
+    /// boundary.
+    pub pp_shadow_volatile: Vec<String>,
+    /// `-fkiln-pp-shadow-havoc=f1|all` (`None`: not given, `f1`).
+    pub pp_shadow_havoc: Option<kiln_pp::Havoc>,
+    /// `-fkiln-pp-shadow-params` (reserved: `Shadow::params`).
+    pub pp_shadow_params: bool,
     /// `-fkiln-builtin-literals`: keep the builtin-macro literal table
     /// (`PpOptions::builtin_literals`, spec/ast.md §22): which builtin
     /// macro each literal came from, shown by `-fdump-ast`.
@@ -1455,6 +1596,36 @@ impl Input {
 }
 
 impl Args {
+    /// The first shadow-preprocessing flag given (for the error when the
+    /// full record is off).
+    fn pp_shadow_flag(&self) -> Option<String> {
+        if let Some(v) = self.pp_shadow_volatile.first() {
+            Some(format!("-fkiln-pp-shadow-volatile={v}"))
+        } else if let Some(h) = self.pp_shadow_havoc {
+            Some(format!("-fkiln-pp-shadow-havoc={}", h.name()))
+        } else {
+            self.pp_shadow_params.then(|| "-fkiln-pp-shadow-params".to_owned())
+        }
+    }
+
+    /// Shadow preprocessing as the `-fkiln-pp-shadow-*` flags ask
+    /// (`None`: none given).
+    pub(crate) fn pp_shadow(&self) -> Option<kiln_pp::Shadow> {
+        self.pp_shadow_flag()?;
+        let cwd =
+            self.work_dir.current().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let roots = VolatileRoots::new(cwd, &self.pp_shadow_volatile);
+        let volatile =
+            kiln_pp::VolatileFn(std::sync::Arc::new(move |f: &kiln_pp::ShadowFile<'_>| {
+                roots.contains(f.name)
+            }));
+        Some(kiln_pp::Shadow {
+            volatile,
+            havoc: self.pp_shadow_havoc.unwrap_or_default(),
+            params: self.pp_shadow_params,
+        })
+    }
+
     /// How `-fkiln-dump-pp-record` prints.
     pub(crate) fn pp_record_dump_options(&self) -> kiln_pp::DumpOptions {
         kiln_pp::DumpOptions { reads_in_source_order: self.dump_pp_record_source_order }
@@ -1693,6 +1864,12 @@ impl Args {
         if a.action != Action::Preprocess && (a.print.comments || a.print.macro_comments) {
             let flag = if a.print.comments { "-C" } else { "-CC" };
             a.errors.push(ArgError::OnlyAllowedWith(flag.to_owned(), "-E".to_owned()));
+        }
+        // Shadow preprocessing reads the full preprocessing record.
+        if let Some(flag) = a.pp_shadow_flag()
+            && !((a.pp_record || a.dump_pp_record) && a.pp_record_scope.is_full())
+        {
+            a.errors.push(ArgError::OnlyAllowedWith(flag, "-fkiln-pp-record=full".to_owned()));
         }
         a.errors.extend(a.coverage.errors().into_iter().chain(a.debug.errors()));
         let _ = a.fp.resolve(a.predef.ofast, a.clang22(), &mut a.errors);
@@ -2191,6 +2368,10 @@ impl Args {
                 self.written_refs = true;
                 self.written_ref_keys = true;
             }
+            "-fkiln-written-ref-marks" => {
+                self.written_refs = true;
+                self.written_ref_marks = true;
+            }
             "-fkiln-static-init-facts" => self.static_init_facts = true,
             "-fkiln-fn-names" => self.fn_names = true,
             "-fkiln-dump-fn-names" => {
@@ -2206,6 +2387,7 @@ impl Args {
             "-fkiln-dump-expr-extents" => self.dump_expr_extents = true,
             "-fkiln-dump-stmt-extents" => self.dump_stmt_extents = true,
             "-fkiln-dump-friend-forms" => self.dump_friend_forms = true,
+            "-fkiln-dump-friend-bindings" => self.dump_friend_bindings = true,
             "-fkiln-pp-record" | "-fkiln-pp-record=full" => {
                 self.pp_record = true;
                 self.pp_record_scope = kiln_pp::PpRecordScope::Full;
@@ -2214,7 +2396,14 @@ impl Args {
                 self.pp_record = true;
                 self.pp_record_scope = kiln_pp::PpRecordScope::Structure;
             }
+            "-fkiln-pp-record-resolve-skipped" => {
+                self.pp_record = true;
+                self.pp_record_resolve_skipped = true;
+            }
             "-fkiln-builtin-literals" => self.builtin_literals = true,
+            "-fkiln-pp-shadow-havoc=f1" => self.pp_shadow_havoc = Some(kiln_pp::Havoc::F1),
+            "-fkiln-pp-shadow-havoc=all" => self.pp_shadow_havoc = Some(kiln_pp::Havoc::All),
+            "-fkiln-pp-shadow-params" => self.pp_shadow_params = true,
             "-fkiln-dump-pp-record" => self.dump_pp_record = true,
             "-fkiln-dump-pp-record=source-order" => {
                 self.dump_pp_record = true;
@@ -2281,6 +2470,10 @@ impl Args {
                         )),
                     }
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pp-record=") {
+                    self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
+                } else if let Some(v) = arg.strip_prefix("-fkiln-pp-shadow-volatile=") {
+                    self.pp_shadow_volatile.push(v.to_owned());
+                } else if let Some(v) = arg.strip_prefix("-fkiln-pp-shadow-havoc=") {
                     self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pch-image=") {
                     self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
@@ -4019,11 +4212,65 @@ mod tests {
             assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
         }
 
+        // WP-3865: `-fkiln-pp-record-resolve-skipped` defaults to off and
+        // enables `pp_record` without clobbering `pp_record_scope`.
+        assert!(!parse("t.cpp").pp_record_resolve_skipped);
+        let a = parse("-fkiln-pp-record-resolve-skipped t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record && a.pp_record_resolve_skipped);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+        let a = parse("-fkiln-pp-record=structure -fkiln-pp-record-resolve-skipped t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record && a.pp_record_resolve_skipped);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
+
         // Invalid value is rejected.
         let a = parse("-fkiln-pp-record=bogus t.cpp");
         assert_eq!(
             a.errors,
             [ArgError::InvalidFlagValue("-fkiln-pp-record=bogus".into(), "bogus".into())]
+        );
+    }
+
+    /// WP-3906: the shadow-preprocessing flags, which need the full
+    /// preprocessing record.
+    #[test]
+    fn pp_shadow_flags() {
+        let a = parse(
+            "-fkiln-pp-record -fkiln-pp-shadow-volatile=own -fkiln-pp-shadow-volatile=./b t.cpp",
+        );
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert_eq!(a.pp_shadow_volatile, ["own", "./b"]);
+        let sh = a.pp_shadow().expect("shadow on");
+        assert_eq!(sh.havoc, kiln_pp::Havoc::F1);
+        assert!(!sh.params);
+        let pre =
+            [lexical_abs("/w", "own"), lexical_abs("/w", "./b/"), lexical_abs("/w", "/x/../y")];
+        let f = |n: &str| under_prefix(&pre, "/w", n);
+        assert!(f("own/a.h") && f("./own/a.h") && f("own") && f("b/c.h") && f("./b"));
+        assert!(f("/w/own/a.h") && f("x/../own/a.h") && f("/y/z.h") && f("../y/z.h"));
+        assert!(!f("owner/a.h") && !f("x/own/a.h") && !f("bb.h") && !f("/own/a.h"));
+        let a =
+            parse("-fkiln-dump-pp-record -fkiln-pp-shadow-havoc=all -fkiln-pp-shadow-params t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        let sh = a.pp_shadow().expect("shadow on");
+        assert_eq!(sh.havoc, kiln_pp::Havoc::All);
+        assert!(sh.params);
+        assert!(parse("-fkiln-pp-record t.cpp").pp_shadow().is_none());
+        let need = |f: &str| {
+            vec![ArgError::OnlyAllowedWith(f.to_owned(), "-fkiln-pp-record=full".to_owned())]
+        };
+        assert_eq!(parse("-fkiln-pp-shadow-params t.cpp").errors, need("-fkiln-pp-shadow-params"));
+        assert_eq!(
+            parse("-fkiln-pp-record=structure -fkiln-pp-shadow-volatile=a t.cpp").errors,
+            need("-fkiln-pp-shadow-volatile=a")
+        );
+        assert_eq!(
+            parse("-fkiln-pp-record -fkiln-pp-shadow-havoc=stacked t.cpp").errors,
+            [ArgError::InvalidFlagValue(
+                "-fkiln-pp-shadow-havoc=stacked".to_owned(),
+                "stacked".to_owned()
+            )]
         );
     }
 }

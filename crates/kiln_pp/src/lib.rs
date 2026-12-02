@@ -45,6 +45,7 @@ mod profile;
 mod record;
 mod resolver;
 mod search;
+mod shadow;
 mod snap;
 pub mod state;
 mod tok;
@@ -71,7 +72,10 @@ pub use modules::{
     DirectiveKind, DirectiveParts, ImageImport, ModuleDirective, ModuleOptions, StdModuleCache,
     StdModuleFile, has_module_lines, header_unit_key, header_unit_key_in,
 };
-pub use options::{ClangCompat, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope};
+pub use options::{
+    ClangCompat, Havoc, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope, Shadow,
+    ShadowFile, VolatileFn,
+};
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
 };
@@ -79,10 +83,11 @@ pub use preprocessor::{Marker, PpItem, Preprocessor};
 pub use print::{PrintOptions, print_macros, print_preprocessed};
 pub use record::{
     Arg, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
-    DumpOptions, ExpFlags, ExpIx, Expansion, ImageUnit, IncContext, IncIx, IncKind, IncOutcome,
-    Inclusion, Made, MadeKind, Origin, ParamUse, PpRecord, Query, Read, ReadKind, ReadOwner,
-    RecordCarry, RecordFlags, SkippedIncIx, SkippedIncOperandKind, SkippedInclusion, StackEvent,
-    StackKind, Undef, Use,
+    Divergence, DumpOptions, ExpFlags, ExpIx, Expansion, ImageUnit, IncContext, IncIx, IncKind,
+    IncOutcome, Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Provenance,
+    Query, Read, ReadKind, ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats,
+    SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro,
+    SkippedMacroIx, SkippedMacroKind, StackEvent, StackKind, Undef, Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{

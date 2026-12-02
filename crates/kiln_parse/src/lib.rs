@@ -155,6 +155,10 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-keys`; spec/ast.md §18.14): off by default,
     /// effective only with `written_refs`.
     pub written_ref_keys: bool,
+    /// Record the lookup-time marks of the written-reference table
+    /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
+    /// effective only with `written_refs`.
+    pub written_ref_marks: bool,
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
@@ -167,6 +171,10 @@ pub struct ParseOptions {
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
+    /// Check the declaration-order contract at the end of the unit
+    /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
+    /// [`Self::decl_extents`].
+    pub decl_order_verify: bool,
     /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
     /// §27, WP-3703): off by default.
     pub clause_extents: bool,
@@ -215,6 +223,11 @@ pub struct ParseOptions {
     /// silent-failure marks (`Sema::verify_subst_failed`, spec/ast.md
     /// §4.1) and report each violation as an error.
     pub verify_subst_failed: bool,
+    /// At the end of the unit, check every written-reference range
+    /// against the range contract (spec/ast.md §18.2.1, WP-3866;
+    /// `KILN_VERIFY_WRITTEN_REFS=1`, `-fkiln-dump-written-refs`) and
+    /// report each fault as an error. Effective only with `written_refs`.
+    pub verify_written_refs: bool,
     /// The unit is a prefix ([`kiln_sema::Sema::tu_prefix`]): a header
     /// being precompiled, or the PCH producer's snapshot pass.
     pub prefix: bool,
@@ -234,6 +247,7 @@ impl Default for ParseOptions {
             record_image: false,
             image_census: false,
             verify_subst_failed: false,
+            verify_written_refs: false,
             prefix: false,
             exceptions: true,
             rtti: true,
@@ -267,9 +281,11 @@ impl Default for ParseOptions {
             cfg_dump: false,
             written_refs: false,
             written_ref_keys: false,
+            written_ref_marks: false,
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
+            decl_order_verify: false,
             decl_extents: false,
             clause_extents: false,
             token_table: false,
@@ -494,10 +510,11 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.cfg_dump = opts.cfg_dump;
     s.ast.written_refs.set_on(opts.written_refs);
     s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    s.set_written_ref_marks(opts.written_ref_marks);
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
-    s.ast.decl_extents.set_on(opts.decl_extents);
+    s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     s.ast.clause_extents.set_on(opts.clause_extents);
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
@@ -675,10 +692,18 @@ fn finish_tu<'a, 'sm>(
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
     let (mut s, mut src) = p.finish();
+    // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
+    s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
     s.flush_subst_failed();
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
+    }
+    if opts.verify_written_refs {
+        s.report_written_ref_faults();
+    }
+    if opts.decl_order_verify {
+        s.report_decl_order_violations(src.source_manager());
     }
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
@@ -688,7 +713,25 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
-    let (ast, oven) = s.into_parts();
+    let (mut ast, oven) = s.into_parts();
+    // Copy data member descriptions from the Oven onto the finished AST so
+    // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling
+    // can inspect `Reflectee::DataMemberSpec` without needing codegen first.
+    if oven.dms_count() > 0 {
+        let dms = (1..=oven.dms_count())
+            .filter_map(|i| u32::try_from(i).ok().and_then(kiln_ast::ids::DmsId::try_new))
+            .filter_map(|id| oven.dms(id))
+            .map(|d| kiln_ast::reflect::DmsDesc {
+                ty: d.ty,
+                name: d.name,
+                alignment: d.alignment,
+                bit_width: d.bit_width,
+                nua: d.nua,
+                annotations: oven.dms_annots(d.annots).to_vec(),
+            })
+            .collect();
+        ast.reflections.set_dms(dms);
+    }
     let tokens = src.token_count();
     // The splits are known only now (spec/parse.md §2.6).
     let token_table = src
@@ -819,6 +862,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues the prefix's (spec/ast.md §18.10.1).
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
     // The consumer records from its own options; a restored prefix's
@@ -826,7 +870,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.fn_names.set_on(opts.fn_names);
     p.s.ast.fn_names.set_verify(opts.fn_names_verify);
     // The consumer records from its own options (spec/ast.md §19.6).
-    p.s.ast.decl_extents.set_on(opts.decl_extents);
+    p.s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     // The consumer records from its own options (spec/ast.md §27.4).
     p.s.ast.clause_extents.set_on(opts.clause_extents);
     if opts.header_unit {

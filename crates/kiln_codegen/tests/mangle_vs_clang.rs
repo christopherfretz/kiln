@@ -275,3 +275,68 @@ fn kiln_names_demangle() {
     eprintln!("kiln_names_demangle: {checked} demangled names checked");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// WP-3926: mangling a generic (or templated) lambda whose trailing
+/// requires-clause names its own init-capture(s) must terminate with a valid
+/// Itanium encoding (`dtdefpT <name>`) rather than recursing forever through
+/// `operator()`'s requires-clause. (Clang 19 and 22 SIGSEGV on this, so it
+/// is verified directly and via demangler round-trip here.)
+#[test]
+fn lambda_own_init_capture_requires_clause_mangles() {
+    let src = r"
+template <class T>
+int generic_in_template(T v) {
+    auto lam = [x = v, y = 1](auto t) requires requires { x + y + t; } { return x + y + t; };
+    return lam(2);
+}
+template <class T>
+int nongeneric_in_template(T v) {
+    auto lam = [x = v](int a) requires requires { x + a; } { return x + a; };
+    return lam(3);
+}
+int nested_generic() {
+    auto outer = [x = 10](auto a) requires requires { x + a; } {
+        auto inner = [y = x + a, &x](auto b) requires requires { y + x + b; } {
+            return y + x + b;
+        };
+        return inner(2);
+    };
+    return outer(20);
+}
+int call_all() {
+    return generic_in_template(1) + nongeneric_in_template(2) + nested_generic();
+}
+";
+    let names = kiln_names(src, Arch::AArch64).expect("parse and mangle");
+    assert!(
+        names.contains(
+            "_ZZ19generic_in_templateIiEiT_ENKUlS0_E_clIiEEDaS0_QrqXplpldtdefpT1xdtdefpT1yfp_E"
+        ),
+        "missing generic_in_template lambda mangling in {names:#?}"
+    );
+    assert!(
+        names.contains("_ZZ22nongeneric_in_templateIiEiT_ENKUliE_clEiQrqXpldtdefpT1xfp_E"),
+        "missing nongeneric_in_template lambda mangling in {names:#?}"
+    );
+    assert!(
+        names.iter().any(|n| n.contains("nested_generic")
+            && n.contains("dtdefpT1y")
+            && n.contains("dtdefpT1x")),
+        "missing nested_generic lambda mangling in {names:#?}"
+    );
+    for tool in ["llvm-cxxfilt-22", "llvm-cxxfilt-19", "llvm-cxxfilt"] {
+        if let Some(demangled) = demangle_with(tool, &names) {
+            assert!(
+                demangled.iter().any(|d| d.contains("generic_in_template<int>")
+                    && d.contains("requires requires { (*this).x + (*this).y + fp; }")),
+                "unexpected demangled names from {tool}: {demangled:#?}"
+            );
+            assert!(
+                demangled.iter().any(|d| d.contains("nongeneric_in_template<int>")
+                    && d.contains("requires requires { (*this).x + fp; }")),
+                "unexpected demangled names from {tool}: {demangled:#?}"
+            );
+            break;
+        }
+    }
+}

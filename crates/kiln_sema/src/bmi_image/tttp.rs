@@ -129,13 +129,7 @@ impl Writer<'_, '_, '_> {
             // `nns::template name`: carried as the type `nns::template
             // name<>`, from which the importer takes it back.
             TemplateName::DependentIdentifier { nns, name } => {
-                let steps = self.nns_steps(nns)?;
-                let name = self.sym_ix(name);
-                let kw = kiln_ast::types::TagKeyword::Typename as u8;
-                let rec = TyRec::Dep(DepTy::Tmpl { kw, steps, name, args: Vec::new() });
-                let ty = super::BUILTINS + 1 + self.img.types.len() as u32;
-                self.img.types.push(rec);
-                return Ok(ArgRec::DepTemplate(ty, pack));
+                return Ok(ArgRec::DepTemplate(self.dep_tname_carrier(nns, name)?, pack));
             }
             _ => return Err(TNAME),
         };
@@ -144,6 +138,23 @@ impl Writer<'_, '_, '_> {
             return Err(TNAME);
         }
         Ok(ArgRec::Template(rec, pack))
+    }
+
+    /// The carrier type `nns::template name<>` of a dependent template
+    /// name (WP-1342; [`dep_tname_ty`] checks it, the importer takes the
+    /// name back with [`Sema::image_dep_tname`]).
+    pub(super) fn dep_tname_carrier(
+        &mut self,
+        nns: kiln_ast::ids::NnsId,
+        name: kiln_source::symbol::Symbol,
+    ) -> W<u32> {
+        let steps = self.nns_steps(nns)?;
+        let name = self.sym_ix(name);
+        let kw = kiln_ast::types::TagKeyword::Typename as u8;
+        let rec = TyRec::Dep(DepTy::Tmpl { kw, steps, name, args: Vec::new() });
+        let ty = super::BUILTINS + 1 + self.img.types.len() as u32;
+        self.img.types.push(rec);
+        Ok(ty)
     }
 
     /// The record of the template template parameter a specialization
@@ -332,13 +343,8 @@ impl Sema<'_, '_> {
                 (self.template_name_for(d), pack)
             }
             ArgRec::DepTemplate(_, pack) => {
-                let TypeView::DependentTemplateSpecialization { nns, name, .. } =
-                    self.ast.types.view(ty.ty())
-                else {
-                    return TemplateArg::NULL;
-                };
-                let n = TemplateName::DependentIdentifier { nns, name };
-                (self.ast.types.template_name(n), pack)
+                let Some(n) = self.image_dep_tname(ty) else { return TemplateArg::NULL };
+                (n, pack)
             }
             _ => return self.image_arg(ty, a),
         };
@@ -347,6 +353,17 @@ impl Sema<'_, '_> {
             1 => TemplateArg::template_expansion(n, None),
             k => TemplateArg::template_expansion(n, Some(k - 2)),
         }
+    }
+
+    /// The dependent template name `nns::template name` whose carrier
+    /// type is `ty` (`nns::template name<>`, WP-1342).
+    pub(super) fn image_dep_tname(&mut self, ty: kiln_ast::QualType) -> Option<TemplateNameId> {
+        let TypeView::DependentTemplateSpecialization { nns, name, .. } =
+            self.ast.types.view(ty.ty())
+        else {
+            return None;
+        };
+        Some(self.ast.types.template_name(TemplateName::DependentIdentifier { nns, name }))
     }
 
     /// The template a specialization type's record `d` names: a template

@@ -56,8 +56,10 @@ impl Substituter<'_, '_, '_> {
             }
         } else if let Some(f) = ast.decls.function(d) {
             let s = f.spec;
-            if s.storage() == FnStorage::Static {
-                ds.storage = Some((StorageSpec::Static, loc));
+            match s.storage() {
+                FnStorage::Static => ds.storage = Some((StorageSpec::Static, loc)),
+                FnStorage::Extern => ds.storage = Some((StorageSpec::Extern, loc)),
+                FnStorage::None => {}
             }
             if s.is_inline() {
                 ds.inline = Some(loc);
@@ -122,7 +124,9 @@ impl Substituter<'_, '_, '_> {
                     TypeView::Function(p) => p.ret(),
                     _ => return Err(SubstFail),
                 };
-                let ret = self.ty(ret, loc)?;
+                // Written after `operator` (spec/sema-templates.md §5.8).
+                let (scope, _) = self.ret_written_scope(d, false, loc);
+                let ret = self.with_written_scope(scope, |s| s.ty(ret, loc))?;
                 dr.special = Some((SpecialName::Conversion(ret), loc));
             }
             DeclNameKind::LiteralOperator => {
@@ -216,6 +220,7 @@ impl Substituter<'_, '_, '_> {
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         if ctx == DeclaratorContext::Member {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
@@ -299,6 +304,7 @@ impl Substituter<'_, '_, '_> {
             self.locals.insert(b, DeclOrPack::Decl(nb));
         }
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         Ok((ds, v))
     }
 
@@ -441,6 +447,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(&l) = self.sema.inst.concepts.placeholder_locs.get(&d) {
             self.sema.inst.concepts.placeholder_locs.insert(v, l);
         }
+        if let Some(&l) = self.sema.templ.ctad_var_type_locs.get(&d) {
+            let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
+        }
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
@@ -456,22 +465,28 @@ impl Substituter<'_, '_, '_> {
         let outer = self.sema.note_var_init_subst(Some(v));
         let recovery = self.sema.call_recovery.take();
         let last = self.recovered_call.take();
+        let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
+        self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
         let recovered = std::mem::replace(&mut self.sema.call_recovery, recovery);
         let top = std::mem::replace(&mut self.recovered_call, last);
         self.sema.note_var_init_subst(outer);
         self.sema.lambda_mangle.var = saved;
         if let Ok(i) = i {
+            // The initialization's conversions are the initializer's too.
+            let claimant = self.sema.enter_written_tl_claimant(v);
             match i {
                 Some(i) => self.sema.act_on_init(v, i),
                 None => self.sema.act_on_uninit(v),
             }
+            self.sema.written_tl_claimant = claimant;
             Ok(())
         } else if let Some((d, ty)) = recovered
             && d == depth
             && self.sema.diags.error_count() > errors
             && !self.sema.has_undeduced_type(v)
+            && !self.sema.ast.decls.get(v).ty().is_some_and(|t| self.sema.is_ctad_placeholder(t))
         {
             // A call of the initializer failed where clang builds a
             // `RecoveryExpr` (an overloaded call, a member function call;
@@ -572,8 +587,10 @@ impl Substituter<'_, '_, '_> {
             {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
-                let loc = n.loc();
-                let tys = match self.expand_pattern(|s| s.element_ty(pat, loc))? {
+                let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
+                let tys = match self
+                    .with_written_scope(scope, |s| s.expand_pattern(|s| s.element_ty(pat, loc)))?
+                {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
                         // Still a pack: a parameter pack of a template
@@ -723,12 +740,20 @@ impl Substituter<'_, '_, '_> {
     /// start is known (a parameter, a field), so a declarator such as
     /// `int (*p)(T::type)` finds its own; else the last one before the
     /// declarator-id, or where it would be.
-    fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
+    pub(crate) fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
         match self.sema.ast.decls.cold.begin_loc.get(d) {
-            Some(&begin) if begin < loc => {
-                WrittenScope { anchor: loc, side: WrittenSide::After, bound: begin }
-            }
-            _ => WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc },
+            Some(&begin) if begin < loc => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::After,
+                bound: begin,
+                limit: Loc::INVALID,
+            },
+            _ => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Before,
+                bound: loc,
+                limit: Loc::INVALID,
+            },
         }
     }
 
@@ -737,7 +762,7 @@ impl Substituter<'_, '_, '_> {
     /// return type is written before the declarator-id; a conversion
     /// function's type after `operator`; a trailing return type after the
     /// last parameter.
-    pub(super) fn ret_written_scope(
+    pub(crate) fn ret_written_scope(
         &self,
         d: DeclId,
         trailing: bool,
@@ -746,7 +771,15 @@ impl Substituter<'_, '_, '_> {
         let ast = &self.sema.ast;
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
-            return (WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc }, true);
+            return (
+                WrittenScope {
+                    anchor: loc,
+                    side: WrittenSide::Before,
+                    bound: loc,
+                    limit: Loc::INVALID,
+                },
+                true,
+            );
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.
@@ -755,7 +788,36 @@ impl Substituter<'_, '_, '_> {
             Some(&arrow) if trailing => arrow,
             _ => last.map_or(loc, |p| ast.decls.get(p).loc().max(loc)),
         };
-        (WrittenScope { anchor: loc, side: WrittenSide::After, bound }, false)
+        (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
+    }
+
+    /// The occurrence rule (§5.8) of pattern function `d`'s return type
+    /// (`part` `None`) or of its parameter `part`'s type, for a
+    /// substitution of it at `anchor` (a call substituting explicit
+    /// template arguments, a deduction's whole function type).
+    pub(crate) fn signature_scope(
+        &self,
+        d: DeclId,
+        part: Option<usize>,
+        anchor: Loc,
+    ) -> WrittenScope {
+        let ast = &self.sema.ast;
+        let sc = match part {
+            None => {
+                let trailing = ast
+                    .decls
+                    .get(d)
+                    .ty()
+                    .and_then(|t| ast.types.proto_of(t.ty()))
+                    .is_some_and(|p| p.info().trailing_return());
+                self.ret_written_scope(d, trailing, ast.decls.get(d).loc()).0
+            }
+            Some(j) => match self.params_of(d).get(j) {
+                Some(&p) => self.decl_written_scope(p, ast.decls.get(p).loc()),
+                None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
+            },
+        };
+        WrittenScope { anchor, ..sc }
     }
 
     /// Return type `ret` of pattern function `d` substituted, with `d`'s
@@ -1095,6 +1157,24 @@ impl Substituter<'_, '_, '_> {
         // redeclaring a function keeps that function's own as well, on
         // its earlier declarations.
         self.class_attrs(f, d);
+        // A `weak` attribute written on an out-of-line redeclaration or
+        // definition of the pattern already seen when the class
+        // specialization is instantiated makes the instantiated member
+        // declaration weak too (`extern_weak` under `extern template`,
+        // WP-3952), as clang's `mergeDeclAttributes` + `InstantiateAttrs`.
+        if !self.sema.ast.is_weak_decl(f) {
+            let ast = &self.sema.ast;
+            let weak = ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(r))
+                    .map(|a| *ast.attrs.get(a))
+                    .find(|n| n.kind == AttrKind::WEAK)
+            });
+            if let Some(n) = weak {
+                let a = self.sema.ast.attrs.push(n);
+                self.sema.builder().append_attrs(f, &[a]);
+            }
+        }
         // The pattern's GNU `noreturn` function type (spec/types.md §5.4;
         // clang's `TransformFunctionProtoType` keeps the `ExtInfo`): the
         // rebuilt declarator carries no attributes, so the bit is set on
@@ -1259,6 +1339,128 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// The written types of variable template specialization `spec`,
+    /// substituted from pattern `pattern` (declared type `pty` at
+    /// `ploc`): its written declared type when it has expressions, then
+    /// the types written in the pattern's other declarations (spec/ast.md
+    /// §18.9.1): all but `pattern` itself, or all but the first for a
+    /// member (`member`), whose first one its class's instantiation
+    /// substituted.
+    pub(crate) fn var_written_types(
+        &mut self,
+        spec: DeclId,
+        pattern: DeclId,
+        (pty, ploc): (QualType, Loc),
+        member: bool,
+    ) {
+        let scope = self.decl_written_scope(pattern, ploc);
+        if !self.sema.contains_placeholder(pty)
+            && !self.sema.is_ctad_placeholder(pty)
+            && let Some(pw) = self.sema.ast.decls.written_decl_type(pattern)
+            && let Ok(sw) = self.with_written_scope(scope, |sub| sub.ty(pw, ploc))
+            && self.sema.ast.types.has_written_exprs(sw)
+        {
+            self.sema.builder().set_written_decl_type(spec, sw);
+        }
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let skip = [if member { self.sema.ast.first(pattern) } else { pattern }];
+        for r in self.other_redecls(pattern, &skip) {
+            self.written_types_of(spec, r);
+        }
+    }
+
+    /// The types written in the redeclarations of `pdef`, the
+    /// definition an instantiation of `key` is made from, other than the
+    /// first declaration (an out-of-line member definition, a function
+    /// template declared and then defined, a declaration between them):
+    /// the instantiation declared `key` from the first declaration, so
+    /// these occurrences are substituted here, quietly, only for their
+    /// per-specialization rows (spec/ast.md §18.9.1 "Completeness").
+    pub(crate) fn redecl_written_types(&mut self, key: DeclId, pdef: DeclId) {
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let first = self.sema.ast.first(pdef);
+        for r in self.other_redecls(pdef, &[first]) {
+            self.written_types_of(key, r);
+        }
+    }
+
+    /// The declarations of `d`'s entity but those of `skip`, in the
+    /// same scope as `d`, written outside a class or as a friend of a
+    /// class that is not templated. A friend declared in a class template
+    /// (or a member class of one, or of a specialization) is substituted
+    /// with that class's arguments, which an instantiation of `d`'s
+    /// entity does not have: it is not one of them (spec/ast.md §18.9.1
+    /// "Not covered yet").
+    pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
+        let ast = &self.sema.ast;
+        let ctx = ast.decls.get(d).ctx();
+        let plain_class = |l: DeclId| {
+            self.sema.kind_of(l) == DeclKind::CXXRecord
+                && ast.instantiated_from(l).is_none()
+                && !self.sema.in_templated_class(Some(l))
+        };
+        ast.redecls_of(d)
+            .filter(|&r| {
+                let rc = ast.decls.get(r).ctx();
+                let lex = ast.decls.lexical_ctx(r);
+                !skip.contains(&r)
+                    && rc == ctx
+                    && (lex == rc
+                        || lex.is_none_or(|l| {
+                            !kiln_ast::assoc::is_class_kind(self.sema.kind_of(l)) || plain_class(l)
+                        }))
+            })
+            .collect()
+    }
+
+    /// The types written in declaration `pdef` of `key`'s pattern: a
+    /// function's return and parameter types (the definition's parameters
+    /// already mapped, for a trailing return type that names them); a
+    /// variable's type. A substitution that fails drops what it recorded
+    /// and notes a miss at `pdef` instead.
+    pub(crate) fn written_types_of(&mut self, key: DeclId, pdef: DeclId) {
+        let Some(mark) = self.sema.written_spec_mark() else { return };
+        let frame = self.sema.inst.stack.frames.last_mut().map(|f| f.sfinae.replace(true));
+        self.sema.push_sfinae_state();
+        let loc = self.sema.ast.decls.get(pdef).loc();
+        let t = self.decl_ty(pdef);
+        let ok = if let TypeView::Function(p) = self.sema.ast.types.view(t.ty()) {
+            let (ret_scope, _) = self.ret_written_scope(pdef, p.info().trailing_return(), loc);
+            let r = self.sema.templ.conv_written_ret.get(&pdef).copied().unwrap_or(p.ret());
+            let ret = self.with_written_scope(ret_scope, |s| s.ty(r, loc)).is_ok();
+            ret && self.params_of(pdef).into_iter().all(|q| {
+                let at = self.sema.ast.decls.get(q).loc();
+                let pd = self.sema.ast.decls.param(q).copied();
+                let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
+                let scope = self.decl_written_scope(q, at);
+                let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
+                self.with_written_scope(scope, |s| {
+                    match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
+                        Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                        None => s.ty(t, at).is_ok(),
+                    }
+                })
+            })
+        } else {
+            let scope = self.decl_written_scope(pdef, loc);
+            self.with_written_scope(scope, |s| s.ty(t, loc)).is_ok()
+        };
+        let st = self.sema.pop_sfinae_state();
+        if let (Some(old), Some(f)) = (frame, self.sema.inst.stack.frames.last_mut()) {
+            f.sfinae = old;
+        }
+        if !ok || st.errors > 0 {
+            let refs = &mut self.sema.ast.written_refs;
+            refs.drop_specs_since(mark.0, |k| k == key);
+            refs.drop_token_less_since(mark.1, |k| k == key);
+            self.sema.note_written_spec_miss(loc);
+        }
+    }
+
     /// The signature of function template specialization `spec` of
     /// pattern `pat` (§6.1 step 4, clang's `SubstFunctionType` under
     /// `FinishTemplateArgumentDeduction`): parameters, return type and
@@ -1277,7 +1479,11 @@ impl Substituter<'_, '_, '_> {
         // and stops at the first failure, so a leading return type is
         // substituted before the parameters and a trailing one after
         // (clang `TransformFunctionProtoType`).
-        let leading_ret = (!info.trailing_return()).then(|| self.ret_ty(pat, p.ret(), loc));
+        // Each return type's dependent names are its own occurrences
+        // (§5.8), as when the declaration is instantiated.
+        let (ret_scope, _) = self.ret_written_scope(pat, info.trailing_return(), loc);
+        let leading_ret = (!info.trailing_return())
+            .then(|| self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc)));
         let (params, leading_ret) = match leading_ret {
             Some(Err(e)) => (Err(e), None),
             Some(Ok(r)) => (self.param_infos(pat), Some(r)),
@@ -1298,7 +1504,7 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => self.ret_ty(pat, p.ret(), loc)?,
+                None => self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc))?,
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);
@@ -1804,7 +2010,7 @@ impl Substituter<'_, '_, '_> {
         // `typedef T x;` names its type from its decl-specifiers (or
         // before `x`), `using x = T;` after `x`.
         let scope = if n.kind() == DeclKind::TypeAlias {
-            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc }
+            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc, limit: Loc::INVALID }
         } else {
             self.decl_written_scope(d, loc)
         };
@@ -1956,11 +2162,14 @@ impl Substituter<'_, '_, '_> {
         // `int`, whose enumerators are still declared.
         let mut failed = false;
         let fixed = if data.is_fixed() {
+            // Written after the enumeration's name (§5.8).
             data.int_type.map(|t| {
-                self.ty(t, loc).unwrap_or_else(|_| {
-                    failed = true;
-                    QualType::INT
-                })
+                self.with_written_scope(WrittenScope::after(loc), |s| s.ty(t, loc)).unwrap_or_else(
+                    |_| {
+                        failed = true;
+                        QualType::INT
+                    },
+                )
             })
         } else {
             None
@@ -2144,7 +2353,7 @@ impl Substituter<'_, '_, '_> {
             Some(TagKind::Union) => TagKeyword::Union,
             _ => TagKeyword::Struct,
         };
-        let x = self.sema.act_on_local_friend_tag(kw, name, loc, n.loc()).ok_or(SubstFail)?;
+        let x = self.sema.act_on_local_friend_tag(kw, name, loc, n.loc(), true).ok_or(SubstFail)?;
         self.locals.insert(t, DeclOrPack::Decl(x));
         let ty = self.sema.tag_type(x);
         let mut ds = DeclSpec::new(loc);
@@ -2161,6 +2370,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         ty: QualType,
         owned_tag: Option<DeclId>,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         // `friend struct Z;` that first declared `Z` in the enclosing
@@ -2185,11 +2395,14 @@ impl Substituter<'_, '_, '_> {
         }
         // `friend Ts...;` ([class.friend]/3, P2893): one friend
         // per element of the expansion.
-        let tys = if crate::templ::pack::type_pattern(self.sema, ty).is_some() {
-            self.expand_types(&[ty], loc)?
-        } else {
-            vec![self.ty(ty, loc)?]
-        };
+        // Written after `friend` (§5.8).
+        let tys = self.with_written_scope(WrittenScope::after(loc), |s| {
+            if crate::templ::pack::type_pattern(s.sema, ty).is_some() {
+                s.expand_types(&[ty], loc)
+            } else {
+                s.ty(ty, loc).map(|t| vec![t])
+            }
+        })?;
         let mut last = None;
         for ty in tys {
             let mut ds = DeclSpec::new(loc);
@@ -2197,9 +2410,34 @@ impl Substituter<'_, '_, '_> {
             ds.named = Some(ty);
             ds.type_loc = Some(loc);
             ds.friend = Some(loc);
-            last = self.sema.act_on_friend(&ds, ty, None, loc).or(last);
+            if let Some(fd) = self.sema.act_on_friend(&ds, ty, None, loc) {
+                let target = self.sema.friend_type_binding_target(ty);
+                self.sema.write_friend_binding(
+                    fd,
+                    kiln_ast::FriendBinding { bound: target, introduces: false, ..binding },
+                );
+                last = Some(fd);
+            }
         }
         Ok(last)
+    }
+
+    /// Adopts any prototype `ParmVar`s created while substituting a friend
+    /// declaration's type (e.g., `decltype(p)` naming a pattern friend
+    /// parameter) onto the instantiated `Friend` declaration (or `record` on
+    /// failure; WP-4018).
+    fn adopt_subst_friend_params(&mut self, after: u32, record: DeclId, fd: Option<DeclId>) {
+        let owner = fd.unwrap_or(record);
+        let len = self.sema.decl_count();
+        for i in after + 1..=len {
+            let d = DeclId::new(i);
+            if self.sema.kind_of(d) == DeclKind::ParmVar
+                && self.sema.ast.decls.get(d).ctx() == Some(record)
+                && self.sema.unowned_params.remove(&d)
+            {
+                self.sema.ast.decls.set_param_owner(d, owner);
+            }
+        }
     }
 
     /// `friend Z<T>::Z(typename T::t);` in a class template (see
@@ -2216,8 +2454,9 @@ impl Substituter<'_, '_, '_> {
         let head = self.sema.ast.lists.at::<TemplateParamListId>(row.heads, 0);
         // `friend Z<T>::Z(typename T::t);`: matched in the class the
         // substituted specifier names ([class.friend]/4, [temp.friend]/1).
-        let ty = self.ty(ty, loc)?;
+        let after = self.sema.decl_count();
         let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let ty = self.ty(ty, loc)?;
         let class = if let Some(n) = row.qualifier {
             let n = self.nns(n, loc)?;
             if self.nns_still_dependent(n) {
@@ -2228,6 +2467,7 @@ impl Substituter<'_, '_, '_> {
                 let target = FriendTarget::Type { ty, owned_tag: None };
                 let fd = self.sema.builder().friend(record, loc, target);
                 self.sema.record_instantiated_friend_form(d, fd, Some(n));
+                self.adopt_subst_friend_params(after, record, Some(fd));
                 return Ok(Some(fd));
             }
             self.nns_context(n, loc)?
@@ -2238,24 +2478,61 @@ impl Substituter<'_, '_, '_> {
             if self.sema.in_dependent_class(c) { self.find_instantiated_decl(c, loc)? } else { c }
         };
         let cx = row.specs.constexpr_kind();
-        if let Some(h) = head {
+        let res = if let Some(h) = head {
             // Its head keeps the pattern's parameters: equivalence does
             // not look at their depth.
-            return Ok(Some(self.sema.befriend_special_template(
-                record,
-                class,
-                (kind, cx),
-                ty,
-                h,
-                loc,
-            )));
+            Some(self.sema.befriend_special_template(record, class, (kind, cx), ty, h, loc))
+        } else {
+            self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc)
+        };
+        self.adopt_subst_friend_params(after, record, res);
+        Ok(res)
+    }
+
+    /// Substitutes a friend function-template specialization (`[temp.friend]/1.3`,
+    /// e.g. `friend bool operator==<>(const X&, const X&);` or
+    /// `friend void Q<T>::f<int>(int);`) and adopts any newly created prototype
+    /// `ParmVar`s onto the instantiated `Friend` declaration.
+    fn friend_spec_decl(
+        &mut self,
+        d: DeclId,
+        row: kiln_ast::friend_form::FriendForm,
+        fty: QualType,
+        loc: Loc,
+    ) -> SubstResult<Option<DeclId>> {
+        // `friend void Q<T>::f<int>(int);`: the member templates found
+        // in the dependent `Q<T>` are those of the instantiated class
+        // (`Q<int>::f`), whose specialization is the friend, not one of
+        // the pattern's template.
+        let mut templates: Vec<DeclId> = self.sema.ast.lists.iter(row.found).collect();
+        for t in &mut templates {
+            if self.sema.declaring_class(*t).is_some_and(|c| self.sema.in_dependent_class(c)) {
+                *t = self.find_instantiated_decl(*t, loc)?;
+            }
         }
-        Ok(self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc))
+        let after = self.sema.decl_count();
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let ty = self.ty(fty, loc)?;
+        let written: Vec<TemplateArg> =
+            row.args.map(|a| self.sema.ast.types.args(a).to_vec()).unwrap_or_default();
+        let args =
+            written.iter().map(|&a| self.template_arg(a, loc)).collect::<SubstResult<Vec<_>>>()?;
+        let errors = self.sema.written_spec_errors();
+        let at = (row.name, row.name_loc);
+        let r = self.sema.instantiate_friend_spec(record, d, at, &templates, ty, &args);
+        self.adopt_subst_friend_params(after, record, r);
+        // Its written name's row (spec/ast.md §18.9.4).
+        if let Some(e) = errors {
+            self.sema.note_written_spec_friend(d, r, e);
+        }
+        Ok(r)
     }
 
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
         let loc = self.sema.ast.decls.get(d).loc();
+        let binding = self.sema.ast.friend_binding(d);
+        let rule = binding.rule;
         // The friend's written form (spec/ast.md §23) says how it is
         // matched per specialization.
         let row = self.sema.ast.decls.friend_form_row(d).copied();
@@ -2263,34 +2540,7 @@ impl Substituter<'_, '_, '_> {
         if let (Some(row), Some(fty)) = (row, fn_ty)
             && row.kind == kiln_ast::friend_form::FriendFormKind::Specialization
         {
-            // `friend bool operator==<>(const X&, const X&);`
-            // ([temp.friend]/1.3).
-            // `friend void Q<T>::f<int>(int);`: the member templates found
-            // in the dependent `Q<T>` are those of the instantiated class
-            // (`Q<int>::f`), whose specialization is the friend, not one of
-            // the pattern's template.
-            let mut templates: Vec<DeclId> = self.sema.ast.lists.iter(row.found).collect();
-            for t in &mut templates {
-                if self.sema.declaring_class(*t).is_some_and(|c| self.sema.in_dependent_class(c)) {
-                    *t = self.find_instantiated_decl(*t, loc)?;
-                }
-            }
-            let ty = self.ty(fty, loc)?;
-            let written: Vec<TemplateArg> =
-                row.args.map(|a| self.sema.ast.types.args(a).to_vec()).unwrap_or_default();
-            let args = written
-                .iter()
-                .map(|&a| self.template_arg(a, loc))
-                .collect::<SubstResult<Vec<_>>>()?;
-            let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
-            let errors = self.sema.written_spec_errors();
-            let at = (row.name, row.name_loc);
-            let r = self.sema.instantiate_friend_spec(record, d, at, &templates, ty, &args);
-            // Its written name's row (spec/ast.md §18.9.4).
-            if let Some(e) = errors {
-                self.sema.note_written_spec_friend(d, r, e);
-            }
-            return Ok(r);
+            return self.friend_spec_decl(d, row, fty, loc);
         }
         if let Some(mf) = self.sema.member_friends.by_friend.get(&d).cloned()
             && let FriendTarget::Type { ty, .. } = self.sema.ast.decls.friend_target(d)
@@ -2298,12 +2548,18 @@ impl Substituter<'_, '_, '_> {
         {
             // `template<class T> friend class A<T>::Member;`
             // ([temp.friend]/5): its own parameters stay.
+            let after = self.sema.decl_count();
+            let record = self.sema.current_class().map(|c| c.record);
             let nns = self.nns(q, loc)?;
             let ty = self.ty(ty, loc)?;
             let depth = self.args.retained_depth(mf.depth());
             let valid = self.check_instantiated_member_friend_class(row, &mf, nns, ty, depth, loc);
             let at = (depth, self.args);
-            return Ok(self.sema.instantiate_member_friend((d, &mf), nns, ty, at, valid, loc));
+            let res = self.sema.instantiate_member_friend((d, &mf), nns, ty, at, valid, loc);
+            if let Some(record) = record {
+                self.adopt_subst_friend_params(after, record, res);
+            }
+            return Ok(res);
         }
         if let (Some(row), Some(fty)) = (row, fn_ty)
             && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
@@ -2318,9 +2574,9 @@ impl Substituter<'_, '_, '_> {
             // only; its instantiation befriends nothing yet (WP-1466
             // follow-up, spec/sema-class.md).
             FriendTarget::Type { ty, .. } if self.sema.ast.types.is_function(ty) => Ok(None),
-            FriendTarget::Type { ty, owned_tag } => self.friend_type(ty, owned_tag, loc),
+            FriendTarget::Type { ty, owned_tag } => self.friend_type(ty, owned_tag, binding, loc),
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::ClassTemplate => {
-                self.friend_class_template(t, row, loc)
+                self.friend_class_template(t, row, binding, loc)
             }
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::FunctionTemplate => {
                 self.friend_function_template(t, loc).map(Some)
@@ -2336,6 +2592,7 @@ impl Substituter<'_, '_, '_> {
                 // each specialization befriends the same member.
                 let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
                 let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(f));
+                self.sema.record_friend_binding(fd, rule, Some(f), false);
                 let first = self.sema.ast.first(f);
                 self.sema.push_friend(first);
                 Ok(Some(fd))
@@ -2354,6 +2611,14 @@ impl Substituter<'_, '_, '_> {
                 let r = self.function_decl(f, ctx, Some(loc));
                 self.sema.friend_template_apart = saved;
                 let r = r?;
+                if matches!(
+                    rule,
+                    kiln_ast::friend_form::FriendBindingRule::EnclosingClass
+                        | kiln_ast::friend_form::FriendBindingRule::Implicit
+                ) {
+                    let b = self.sema.ast.friend_binding(r);
+                    self.sema.record_friend_binding(r, rule, b.bound, false);
+                }
                 // A friend redeclaring a member of another class
                 // (`friend R B<T>::f(...)`) is no member of this one: the
                 // member keeps its own pattern (that of `B<A>`, an
@@ -2393,6 +2658,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         t: DeclId,
         row: Option<kiln_ast::friend_form::FriendForm>,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
@@ -2407,7 +2673,7 @@ impl Substituter<'_, '_, '_> {
             && row.is_none()
             && self.sema.ast.decls.get(t).misc().friend() != FriendKind::None
         {
-            return self.instantiate_unqual_friend_class_template(t, record, loc);
+            return self.instantiate_unqual_friend_class_template(t, record, binding, loc);
         }
         let t = if in_class { self.find_instantiated_decl(t, loc)? } else { t };
         let written_head = row
@@ -2415,6 +2681,10 @@ impl Substituter<'_, '_, '_> {
             .and_then(|r| self.sema.ast.lists.iter::<TemplateParamListId>(r.heads).last());
         let (ok, sub_head) = self.check_friend_class_head(t, written_head);
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
+        self.sema.write_friend_binding(
+            fd,
+            kiln_ast::FriendBinding { bound: ok.then_some(t), introduces: false, ..binding },
+        );
         if ok {
             let first = self.sema.ast.first(t);
             self.sema.push_friend(first);
@@ -2444,7 +2714,7 @@ impl Substituter<'_, '_, '_> {
     /// hidden friend templates, inline namespaces of `ns`, and using-declarators
     /// in `ns` naming a class template in any namespace — never using the
     /// point-of-instantiation scope), returning
-    /// `(found_template, target_namespace)`. A prior template found at the
+    /// `(found_template, target_namespace, found_declaration)`. A prior template found at the
     /// pattern's definition in an enclosed unnamed namespace already set
     /// `pat_rec`'s semantic context to that namespace, so `lookup_local(ns, …)`
     /// finds it directly without consulting the current scope.
@@ -2452,7 +2722,7 @@ impl Substituter<'_, '_, '_> {
         &self,
         ns: DeclId,
         name: kiln_ast::names::DeclName,
-    ) -> (Option<DeclId>, DeclId) {
+    ) -> (Option<DeclId>, DeclId, Option<DeclId>) {
         let local_raw: Vec<DeclId> = self.sema.ast.lookup_local(ns, name).iter().collect();
         if let Some(d) = local_raw
             .iter()
@@ -2472,9 +2742,9 @@ impl Substituter<'_, '_, '_> {
                         && self.sema.ast.first(c) != self.sema.ast.first(ns)
                 })
                 .unwrap_or(ns);
-            return (Some(d), target_ns);
+            return (Some(d), target_ns, Some(d));
         }
-        if let Some((d, c)) = local_raw
+        if let Some((d, c, s)) = local_raw
             .iter()
             .copied()
             .filter(|&d| self.sema.kind_of(d) == DeclKind::UsingShadow)
@@ -2483,12 +2753,12 @@ impl Substituter<'_, '_, '_> {
                 let c = self.sema.ast.redecl_context(self.sema.ast.decls.get(d).ctx()?);
                 (self.sema.kind_of(d) == DeclKind::ClassTemplate
                     && self.sema.kind_of(c) == DeclKind::Namespace)
-                    .then_some((d, c))
+                    .then_some((d, c, s))
             })
         {
-            return (Some(d), c);
+            return (Some(d), c, Some(s));
         }
-        (None, ns)
+        (None, ns, None)
     }
 
     /// [temp.friend]/1, [temp.over.link]/6, [namespace.memdef]/3 (WP-3781):
@@ -2504,6 +2774,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         t: DeclId,
         record: DeclId,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         let info = *self.sema.ast.template_info(t).ok_or(SubstFail)?;
@@ -2517,8 +2788,11 @@ impl Substituter<'_, '_, '_> {
         let list = self.friend_head(info.params, None)?;
         self.sema.ast.written_refs.alias_friend_head_refs(info.params, list);
         let depth = self.sema.ast.templates.param_list(list).depth;
-        let (prev_tmpl, ns) =
-            if depth == 0 { self.find_prev_friend_class_template(ns, name) } else { (None, ns) };
+        let (prev_tmpl, ns, raw) = if depth == 0 {
+            self.find_prev_friend_class_template(ns, name)
+        } else {
+            (None, ns, None)
+        };
 
         let (prev_pat, prev_t, old, heads_match) = if let Some(pt) = prev_tmpl {
             let prev_pat = self.sema.pattern_of(pt).map(|p| self.sema.ast.latest(p));
@@ -2579,6 +2853,26 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t_inst));
+        let binding = if depth == 0 {
+            // Replaying a friend through its target's namespace loses the
+            // original using-shadow there. Keep the pattern's using-declaration
+            // when replay finds the same entity, or use the newly found shadow.
+            let same = prev_tmpl.is_some_and(|t| Some(self.sema.ast.first(t)) == binding.bound);
+            let via = binding
+                .via
+                .filter(|_| same)
+                .or_else(|| raw.and_then(|d| self.sema.ast.shadow_using(d)));
+            let rule = self.sema.class_template_friend_namespace_rule(record, via.or(raw));
+            kiln_ast::FriendBinding {
+                rule,
+                bound: heads_match.then_some(t_inst),
+                via: heads_match.then_some(via).flatten(),
+                introduces: heads_match && prev_t.is_none(),
+            }
+        } else {
+            kiln_ast::FriendBinding { introduces: false, ..binding }
+        };
+        self.sema.write_friend_binding(fd, binding);
         self.sema.ast.templates.dependent_depth -= 1;
 
         if heads_match {

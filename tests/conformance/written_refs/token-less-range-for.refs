@@ -65,7 +65,7 @@
 52:17-52:20  expr  'arr' -> arr@51:7 in=non_dep@47:6
 52:22-52:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 52:29-52:30  expr  'x' -> x@52:13 in=non_dep@47:6
-54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=non_dep@47:6
+54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=using-directive@54:5
 55:19-55:20  expr  'u' -> u@47:40 in=non_dep@47:6
 55:22-55:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 55:29-55:30  expr  'x' -> x@55:15 in=non_dep@47:6
@@ -79,51 +79,51 @@
 63:20-63:23  expr  'sum' -> sum@61:7 in=dep_loop@60:24
 63:27-63:28  expr  'x' -> x@63:13 in=dep_loop@60:24
 63:24-63:26  operator  '+=' -> (dependent) in=dep_loop@60:24 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
-63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
-63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::V>@60:24 how=builtin
-63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::W>@60:24 how=builtin
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin routes=none
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::V>@60:24 how=builtin routes=none
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::W>@60:24 how=builtin routes=none
 64:10-64:13  expr  'sum' -> sum@61:7 in=dep_loop@60:24
 67:14-67:15  nns  'n' -> n@7:11 in=v@67:20
 67:17-67:18  type  'V' -> n::V@14:8 q=67:14 in=v@67:20
 67:23-67:24  nns  'n' -> n@7:11 in=w@67:29
 67:26-67:27  type  'W' -> n::W@25:8 q=67:23 in=w@67:29
-69:3-69:11  expr  'dep_loop' -> dep_loop<n::V>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::V@14:8
+69:3-69:11  expr  'dep_loop' -> dep_loop<n::V>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::V@14:8 adl-bring=n@7:11<-n::V@14:8 routes=ord(::->dep_loop@60:24)
 69:12-69:13  expr  'v' -> v@67:20 in=use_dep@67:6
-70:3-70:11  expr  'dep_loop' -> dep_loop<n::W>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::W@25:8
+70:3-70:11  expr  'dep_loop' -> dep_loop<n::W>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::W@25:8 adl-bring=n@7:11<-n::W@25:8 routes=ord(::->dep_loop@60:24)
 70:12-70:13  expr  'w' -> w@67:29 in=use_dep@67:6
-71:3-71:11  expr  'dep_loop' -> dep_loop<int[2]>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=
+71:3-71:11  expr  'dep_loop' -> dep_loop<int[2]>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns= routes=ord(::->dep_loop@60:24)
 71:12-71:15  expr  'arr' -> arr@68:7 in=use_dep@67:6
-token-less  49:3  range-begin -> n::V::begin@16:6 how=member
-token-less  49:3  range-end -> n::V::end@17:6 how=member
-token-less  49:3  range-ne -> n::It::operator!=@10:8 how=member
-token-less  49:3  range-inc -> n::It::operator++@11:7 how=member
-token-less  49:3  range-deref -> n::It::operator*@12:7 how=member
-token-less  50:3  range-begin -> n::begin@28:7 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
-token-less  50:3  range-end -> n::end@29:7 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
-token-less  50:3  range-ne -> n::operator!=@22:6 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
-token-less  50:3  range-inc -> n::operator++@23:8 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
-token-less  50:3  range-deref -> n::operator*@24:5 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
-token-less  52:3  range-begin -> (builtin) how=builtin
-token-less  52:3  range-end -> (builtin) how=builtin
-token-less  55:5  range-begin -> URange::begin@43:16 how=member
-token-less  55:5  range-end -> URange::end@44:16 how=member
-token-less  55:5  range-ne -> udir_ns::operator!=@36:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
-token-less  55:5  range-inc -> udir_ns::operator++@37:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
-token-less  55:5  range-deref -> udir_ns::operator*@38:5 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
-token-less  62:3  range-begin -> n::V::begin@16:6 how=member
-token-less  62:3  range-end -> n::V::end@17:6 how=member
-token-less  62:3  range-ne -> n::It::operator!=@10:8 how=member
-token-less  62:3  range-inc -> n::It::operator++@11:7 how=member
-token-less  62:3  range-deref -> n::It::operator*@12:7 how=member
-token-less  63:3  range-begin -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
-token-less  63:3  range-begin -> n::V::begin@16:6 spec=dep_loop<n::V>@60:24 how=member
-token-less  63:3  range-begin -> n::begin@28:7 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
-token-less  63:3  range-end -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
-token-less  63:3  range-end -> n::V::end@17:6 spec=dep_loop<n::V>@60:24 how=member
-token-less  63:3  range-end -> n::end@29:7 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
-token-less  63:3  range-ne -> n::It::operator!=@10:8 spec=dep_loop<n::V>@60:24 how=member
-token-less  63:3  range-ne -> n::operator!=@22:6 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
-token-less  63:3  range-inc -> n::It::operator++@11:7 spec=dep_loop<n::V>@60:24 how=member
-token-less  63:3  range-inc -> n::operator++@23:8 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
-token-less  63:3  range-deref -> n::It::operator*@12:7 spec=dep_loop<n::V>@60:24 how=member
-token-less  63:3  range-deref -> n::operator*@24:5 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  49:3  range-begin -> n::V::begin@16:6 in=non_dep@47:6 how=member routes=none
+token-less  49:3  range-end -> n::V::end@17:6 in=non_dep@47:6 how=member routes=none
+token-less  49:3  range-ne -> n::It::operator!=@10:8 in=non_dep@47:6 how=member names=operator!=,operator== routes=none
+token-less  49:3  range-inc -> n::It::operator++@11:7 in=non_dep@47:6 how=member routes=none
+token-less  49:3  range-deref -> n::It::operator*@12:7 in=non_dep@47:6 how=member routes=none
+token-less  50:3  range-begin -> n::begin@28:7 in=non_dep@47:6 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8 adl-bring=n@7:11<-n::W@25:8 routes=adl-ns(n@7:11->n::begin@28:7)
+token-less  50:3  range-end -> n::end@29:7 in=non_dep@47:6 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8 adl-bring=n@7:11<-n::W@25:8 routes=adl-ns(n@7:11->n::end@29:7)
+token-less  50:3  range-ne -> n::operator!=@22:6 in=non_dep@47:6 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 names=operator!=,operator== routes=adl-ns(n@7:11->n::operator!=@22:6)
+token-less  50:3  range-inc -> n::operator++@23:8 in=non_dep@47:6 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 routes=adl-ns(n@7:11->n::operator++@23:8)
+token-less  50:3  range-deref -> n::operator*@24:5 in=non_dep@47:6 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 routes=adl-ns(n@7:11->n::operator*@24:5)
+token-less  52:3  range-begin -> (builtin) in=non_dep@47:6 how=builtin routes=none
+token-less  52:3  range-end -> (builtin) in=non_dep@47:6 how=builtin routes=none
+token-less  55:5  range-begin -> URange::begin@43:16 in=non_dep@47:6 how=member routes=none
+token-less  55:5  range-end -> URange::end@44:16 in=non_dep@47:6 how=member routes=none
+token-less  55:5  range-ne -> udir_ns::operator!=@36:6 in=non_dep@47:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8 adl-bring=udir_ns@32:11<-udir_ns::UIt@33:8 names=operator!=,operator== routes=ord(::,udir=udir_ns@54:5->udir_ns::operator!=@36:6),adl-ns(udir_ns@32:11->udir_ns::operator!=@36:6)
+token-less  55:5  range-inc -> udir_ns::operator++@37:6 in=non_dep@47:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8 adl-bring=udir_ns@32:11<-udir_ns::UIt@33:8 routes=ord(::,udir=udir_ns@54:5->udir_ns::operator++@37:6),adl-ns(udir_ns@32:11->udir_ns::operator++@37:6)
+token-less  55:5  range-deref -> udir_ns::operator*@38:5 in=non_dep@47:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8 adl-bring=udir_ns@32:11<-udir_ns::UIt@33:8 routes=ord(::,udir=udir_ns@54:5->udir_ns::operator*@38:5),adl-ns(udir_ns@32:11->udir_ns::operator*@38:5)
+token-less  62:3  range-begin -> n::V::begin@16:6 in=dep_loop@60:24 how=member routes=none
+token-less  62:3  range-end -> n::V::end@17:6 in=dep_loop@60:24 how=member routes=none
+token-less  62:3  range-ne -> n::It::operator!=@10:8 in=dep_loop@60:24 how=member names=operator!=,operator== routes=none
+token-less  62:3  range-inc -> n::It::operator++@11:7 in=dep_loop@60:24 how=member routes=none
+token-less  62:3  range-deref -> n::It::operator*@12:7 in=dep_loop@60:24 how=member routes=none
+token-less  63:3  range-begin -> (builtin) in=dep_loop@60:24 spec=dep_loop<int[2]>@60:24 how=builtin routes=none
+token-less  63:3  range-begin -> n::V::begin@16:6 in=dep_loop@60:24 spec=dep_loop<n::V>@60:24 how=member routes=none
+token-less  63:3  range-begin -> n::begin@28:7 in=dep_loop@60:24 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8 adl-bring=n@7:11<-n::W@25:8 routes=adl-ns(n@7:11->n::begin@28:7)
+token-less  63:3  range-end -> (builtin) in=dep_loop@60:24 spec=dep_loop<int[2]>@60:24 how=builtin routes=none
+token-less  63:3  range-end -> n::V::end@17:6 in=dep_loop@60:24 spec=dep_loop<n::V>@60:24 how=member routes=none
+token-less  63:3  range-end -> n::end@29:7 in=dep_loop@60:24 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8 adl-bring=n@7:11<-n::W@25:8 routes=adl-ns(n@7:11->n::end@29:7)
+token-less  63:3  range-ne -> n::It::operator!=@10:8 in=dep_loop@60:24 spec=dep_loop<n::V>@60:24 how=member names=operator!=,operator== routes=none
+token-less  63:3  range-ne -> n::operator!=@22:6 in=dep_loop@60:24 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 names=operator!=,operator== routes=adl-ns(n@7:11->n::operator!=@22:6)
+token-less  63:3  range-inc -> n::It::operator++@11:7 in=dep_loop@60:24 spec=dep_loop<n::V>@60:24 how=member routes=none
+token-less  63:3  range-inc -> n::operator++@23:8 in=dep_loop@60:24 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 routes=adl-ns(n@7:11->n::operator++@23:8)
+token-less  63:3  range-deref -> n::It::operator*@12:7 in=dep_loop@60:24 spec=dep_loop<n::V>@60:24 how=member routes=none
+token-less  63:3  range-deref -> n::operator*@24:5 in=dep_loop@60:24 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8 adl-bring=n@7:11<-n::AdlIt@19:8 routes=adl-ns(n@7:11->n::operator*@24:5)

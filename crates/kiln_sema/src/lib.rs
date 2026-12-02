@@ -169,6 +169,7 @@ mod visibility;
 mod vla;
 mod weak_import;
 mod written_keys;
+mod written_marks;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -372,6 +373,10 @@ pub struct Sema<'a, 'sm> {
     /// A GNU dialect (`-std=gnu++NN`): some extension warnings are
     /// off by default (clang's `*_in_gnu_mode` diagnostics, WP-183).
     pub gnu: bool,
+    /// The options the unit's tokens were lexed with, for measuring a
+    /// token the parser no longer holds by lexing it again
+    /// (`Sema::token_end`; set by the parser, `None` before it runs).
+    pub lex_opts: Option<kiln_lex::LexOptions>,
     /// GNU89 inline semantics in C (`-fgnu89-inline`, or before C99):
     /// an `extern inline` definition is inline-only and may be followed
     /// by another definition (clang `canRedefineFunction`, WP-1286).
@@ -511,6 +516,14 @@ pub struct Sema<'a, 'sm> {
     /// `ExcessPrecisionNotSatisfied`: the first such division's operator,
     /// and per wider type its count (starting at its index in the list).
     pub(crate) complex_div_unmet: (Option<Loc>, Vec<(QualType, usize)>),
+    /// The last tokens the parser consumed while the written-reference
+    /// table is on (`Sema::note_consumed_token`): a recorded name's
+    /// tokens are checked to be one run of source text
+    /// (spec/ast.md §18.2.1).
+    pub(crate) recent_toks: written_refs::RecentTokens,
+    /// Transient ordinary-lookup provenance carried from the original lookup
+    /// to written-reference route recording (WP-3885; empty when off).
+    pub(crate) written_walk_prov: lookup::WrittenWalkScratch,
     /// `-fkiln-dump-cfg`: build the graph of every analysed body and
     /// append its dump to [`Sema::cfg_out`] (spec/sema.md §7.5.1).
     pub cfg_dump: bool,
@@ -752,8 +765,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) prototype_params: Vec<decl::PrototypeFrame>,
     /// The contexts of the qualified declarator-ids being parsed
     /// ([`Sema::act_on_enter_declarator_scope`]), the scope depth each
-    /// one's scopes end at, and the context to restore.
-    pub(crate) declarator_records: Vec<(DeclId, usize, DeclId)>,
+    /// one's scopes end at, the context to restore, and any prototype
+    /// parameters created while the scope was active.
+    pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,
@@ -770,6 +784,17 @@ pub struct Sema<'a, 'sm> {
     /// decomposition declared in a template, which instantiation
     /// deduces anew (the pattern's own may be deduced, spec/sema.md).
     pub(crate) decomp_written: kiln_source::fx::FxHashMap<DeclId, QualType>,
+    /// Instantiated local declarations and closures (their classes and
+    /// call operators) by the pattern declaration each was substituted
+    /// from, which `Ast::instantiated_from` does not record: the holders
+    /// of per-specialization token-less rows (spec/ast.md §18.15.1,
+    /// WP-3957). Empty unless written references are recorded.
+    pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// The instantiated variable whose initializer is being substituted
+    /// and the context around it then: a per-specialization token-less row
+    /// recorded in that context is held by the variable, as the pattern's
+    /// names in the initializer are (spec/ast.md §18.15.1).
+    pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).
     pub(crate) binding_packs: kiln_source::fx::FxHashSet<DeclId>,
@@ -910,6 +935,9 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set by [`Sema::act_on_call_name`] for a callee the parser
+    /// classified; taken by the id-expression it builds.
+    pub(crate) classified_call_ref: bool,
     /// Building the type of a function parameter pack's declarator:
     /// a declarator whose type is in error recovers as clang's
     /// `GetFullTypeForDeclarator` does (an erroneous base or chunk is
@@ -1003,6 +1031,9 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
+    /// marks off.
+    pub(crate) lmarks: written_marks::LookupMarks,
     /// Transient capture/rewrite scratch for NTTP overload-set resolution
     /// (WP-3826).
     pub(crate) nttp_resolve: templ::NttpResolveScratch,
@@ -1441,6 +1472,8 @@ pub struct Sema<'a, 'sm> {
     /// The class the last `friend class X;` declared ([`TagUse::Friend`]),
     /// taken by [`Sema::act_on_friend`] as the `FriendDecl`'s owned tag.
     pub(crate) friend_tag: Option<DeclId>,
+    /// The tag lookup decision carried to the next friend declaration.
+    pub(crate) pending_friend_tag_binding: Option<kiln_ast::friend_form::FriendBinding>,
     /// Set by the parser for the class declaration after an extraneous
     /// `template<>` (`template<> struct S;`): clang's
     /// `err_template_tag_noparams`, emitted by [`Sema::act_on_tag`] (after
@@ -1665,6 +1698,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             expansion_element_init: false,
             expansion_vars: Vec::new(),
             gnu: false,
+            lex_opts: None,
             gnu89_inline: false,
             c: None,
             clang_compat: 22,
@@ -1694,6 +1728,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             fp_eval_on_command_line: false,
             complex_promoted: false,
             complex_div_unmet: (None, Vec::new()),
+            recent_toks: written_refs::RecentTokens::default(),
+            written_walk_prov: lookup::WrittenWalkScratch::default(),
             cfg_dump: false,
             cfg_stats: false,
             full_deduction: false,
@@ -1763,6 +1799,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             requires_param_scopes: 0,
             concept_uses: None,
             decomp_written: kiln_source::fx::FxHashMap::default(),
+            written_tl_patterns: kiln_source::fx::FxHashMap::default(),
+            written_tl_claimant: None,
             binding_packs: kiln_source::fx::FxHashSet::default(),
             shadow_ctor: Vec::new(),
             binding_pack_elems: kiln_source::fx::FxHashMap::default(),
@@ -1792,6 +1830,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,
             declarator_field: false,
@@ -1813,6 +1852,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),
@@ -1917,6 +1957,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             elided_ctors: kiln_source::fx::FxHashMap::default(),
             temp_copy_second_step: false,
             friend_tag: None,
+            pending_friend_tag_binding: None,
             extraneous_tag_head: None,
             nested_tag: false,
             declarator_type_invalid: false,
@@ -2668,13 +2709,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
 }
 
 /// clang's `NoSFINAE` errors: reported even in a SFINAE context, not a
-/// substitution failure (a constraint whose satisfaction depends on
-/// itself, [temp.constr.atomic]/3).
+/// substitution failure ([temp.constr.atomic]/3: a constraint whose
+/// satisfaction depends on itself, a non-`bool` atomic constraint, or a
+/// non-constant constraint expression).
 fn is_sfinae_report(id: DiagId) -> bool {
     // `err_template_recursion_depth_exceeded` is `NoSFINAE` too: a
     // satisfaction check that recurses in a deduction stops with it
     // (WP-1456).
-    matches!(id, DiagId::sema_constraint_depends_on_self | DiagId::sema_template_recursion_depth)
+    matches!(
+        id,
+        DiagId::sema_constraint_depends_on_self
+            | DiagId::sema_template_recursion_depth
+            | DiagId::sema_non_bool_atomic_constraint
+            | DiagId::sema_non_constant_constraint
+    )
 }
 
 /// An access-control error ([class.access]) that clang's

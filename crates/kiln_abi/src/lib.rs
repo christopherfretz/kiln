@@ -13,6 +13,7 @@ pub mod branch_protection;
 pub mod call;
 pub mod dump;
 pub mod dump_blocks;
+pub mod emission;
 pub mod irtype;
 pub mod layout;
 pub mod mangle;

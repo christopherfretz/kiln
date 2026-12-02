@@ -24,6 +24,7 @@ pub mod consteval_only;
 pub mod consts;
 pub mod decl;
 pub mod decl_extents;
+pub mod decl_order;
 pub mod diag_names;
 pub mod dump;
 pub mod expr;
@@ -43,6 +44,7 @@ pub mod modules;
 pub mod multiversion;
 pub mod names;
 mod neon_builtins;
+pub mod ns_lookup;
 pub mod oper_lookup;
 pub mod reach;
 pub mod redecl;
@@ -67,6 +69,7 @@ mod x86_builtins;
 
 pub use ast::{Ast, UsingNamed};
 pub use builder::{AstBuilder, DeclHead};
+pub use friend_form::{FriendBinding, FriendBindingRule};
 pub use ids::{
     AnnId, ArgListId, AttrId, BlobId, ConstValueId, DeclId, DmsId, ExprId, LambdaId, ListId, NnsId,
     ProfileId, QualType, RawId, RedeclGroupId, ReflectionId, StmtId, StringLitId, TemplateNameId,
@@ -74,4 +77,8 @@ pub use ids::{
 };
 pub use lists::IdLists;
 pub use mem::{HeapSize, MemReport, MemRow, VecDims};
+pub use ns_lookup::{
+    NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet,
+    NsViewError, lookup_in_namespace, ns_closure, resolve_ns_path,
+};
 pub use templates::SpecWrittenArgs;

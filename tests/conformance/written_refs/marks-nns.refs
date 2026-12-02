@@ -1,0 +1,31 @@
+21:9-21:10  nns  'X' -> X@15:27 in=a@21:5 mark=@21:5
+21:17-21:18  nns  'Y' -> X<int>::Y@16:10 q=21:9 in=a@21:5 mark=@21:5
+21:20-21:21  expr  'z' -> X<int>::Y::z@17:22 q=21:17 in=a@21:5 mark=@21:5
+26:3-26:4  nns  'X' -> X@15:27 in=v1@26:17 mark=@25:6
+26:12-26:13  nns  'Y' -> X<char>::Y@16:10 q=26:3 in=v1@26:17 mark=@25:6
+26:15-26:16  type  'V' -> X<char>::Y::V@18:11 q=26:12 in=v1@26:17 mark=@25:6
+27:3-27:4  type  'T' -> T@22:8 in=t@27:5 mark=@26:17
+27:7-27:8  nns  'X' -> X@15:27 in=t@27:5 mark=@27:5
+27:16-27:17  nns  'Y' -> X<long>::Y@16:10 q=27:7 in=t@27:5 mark=@27:5
+27:19-27:20  expr  'z' -> X<long>::Y::z@17:22 q=27:16 in=t@27:5 mark=@27:5
+28:9-28:11  expr  'v1' -> v1@26:17 in=f@25:6 mark=@27:5
+28:19-28:20  expr  't' -> t@27:5 in=f@25:6 mark=@27:5
+35:17-35:18  nns  'B' -> B@30:27 in=B<int>::In::q@35:29 mark=@32:16
+35:25-35:27  nns  'In' -> B<int>::In@31:10 q=35:17 in=B<int>::In::q@35:29 mark=@32:16
+35:29-35:30  redecl  'q' -> B<int>::In::q@32:16 q=35:25 in=B<int>::In::q@35:29 mark=@32:16
+43:9-43:10  nns  'W' -> W@36:27 in=c@43:5 mark=@43:5
+43:27-43:28  nns  'M' -> W<char>::M@37:29 q=43:9 in=c@43:5 mark=@43:5
+43:35-43:36  expr  'k' -> W<char>::M<int>::k@38:22 q=43:27 in=c@43:5 mark=@43:5
+44:1-44:2  nns  'W' -> W@36:27 in=c5@44:29 mark=@43:5
+44:19-44:20  nns  'M' -> W<bool>::M@37:29 q=44:1 in=c5@44:29 mark=@43:5
+44:27-44:28  type  'V' -> W<bool>::M<int>::V@39:11 q=44:19 in=c5@44:29 mark=@43:5
+45:9-45:10  template  'W' -> W@36:27 in=e@45:5 mark=@45:5
+45:28-45:29  template  'h' -> W<long>::h<int>@41:26 found=W<long>::h@41:26 in=e@45:5 mark=@45:5
+47:3-47:4  nns  'W' -> W@36:27 in=v2@47:33 mark=@46:6
+47:22-47:23  nns  'M' -> W<short>::M@37:29 q=47:3 in=v2@47:33 mark=@46:6
+47:31-47:32  type  'V' -> W<short>::M<long>::V@39:11 q=47:22 in=v2@47:33 mark=@46:6
+47:38-47:39  nns  'W' -> W@36:27 in=v2@47:33 mark=@47:33
+47:60-47:61  nns  'M' -> W<unsigned int>::M@37:29 q=47:38 in=v2@47:33 mark=@47:33
+47:69-47:70  expr  'k' -> W<unsigned int>::M<char>::k@38:22 q=47:60 in=v2@47:33 mark=@47:33
+48:9-48:11  expr  'v2' -> v2@47:33 in=g@46:6 mark=@47:33
+marks: 30 rows, 0 no-context, 0 imported, 0 directives

@@ -17,7 +17,7 @@ mod record;
 mod subobject;
 
 use kiln_ast::decl::DeclFlags;
-use kiln_ast::types::{BuiltinType, RecordLayout, TypeView, VectorKind};
+use kiln_ast::types::{BuiltinType, RecordLayout, TargetTypes, TypeView, VectorKind};
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
@@ -413,21 +413,19 @@ impl<'a> Layouter<'a> {
                 i
             }
             TypeView::Vector { elem, count, kind, .. } => {
-                // clang `getTypeInfo`: an ext_vector of `bool` packs one
-                // bit per element (`isExtVectorBoolType`).
-                let bool_ext = kind == VectorKind::Ext
-                    && matches!(
-                        ast.types.canonical_view(elem),
-                        TypeView::Builtin(BuiltinType::Bool)
-                    );
+                // clang `getTypeInfo`: shared width rule with `AstNames::size_of`
+                // (`TargetTypes::vector_width_align_bits`, WP-3915).
+                let elem_is_bool =
+                    matches!(ast.types.canonical_view(elem), TypeView::Builtin(BuiltinType::Bool));
                 let e = self.type_info(elem);
-                let bits = if bool_ext { 1 } else { e.width };
-                let mut width = bits.saturating_mul(u64::from(count)).max(8);
-                let mut align = width;
-                if !align.is_power_of_two() {
-                    align = align.checked_next_power_of_two().unwrap_or(1 << 63);
-                    width = align_to(width, align);
-                }
+                let (width, mut align) =
+                    TargetTypes::vector_width_align_bits(kind, elem_is_bool, e.width, count)
+                        .unwrap_or_else(|| {
+                            let bits =
+                                if kind == VectorKind::Ext && elem_is_bool { 1 } else { e.width };
+                            let raw = bits.saturating_mul(u64::from(count)).max(8);
+                            (align_to(raw, 1 << 63), 1 << 63)
+                        });
                 if t.max_vector_align_bits != 0 {
                     align = align.min(t.max_vector_align_bits);
                 }
@@ -698,5 +696,173 @@ mod tests {
         let mut lay = Layouter::new(&ast, &tgt);
         let _ = lay.record(s);
         assert_eq!(lay.into_complete_cache().len(), 2, "both complete");
+    }
+
+    fn vector_cases_for_target(triple: &str, tc: &mut TypeContext) -> Vec<(String, QualType)> {
+        use kiln_ast::types::VectorKind;
+
+        let scalar_elems = [
+            ("char", BuiltinType::Char.qual_type()),
+            ("schar", BuiltinType::SChar.qual_type()),
+            ("uchar", BuiltinType::UChar.qual_type()),
+            ("short", BuiltinType::Short.qual_type()),
+            ("ushort", BuiltinType::UShort.qual_type()),
+            ("int", BuiltinType::Int.qual_type()),
+            ("uint", BuiltinType::UInt.qual_type()),
+            ("long", BuiltinType::Long.qual_type()),
+            ("ulong", BuiltinType::ULong.qual_type()),
+            ("llong", BuiltinType::LongLong.qual_type()),
+            ("int128", BuiltinType::Int128.qual_type()),
+            ("uint128", BuiltinType::UInt128.qual_type()),
+            ("float16", BuiltinType::Float16.qual_type()),
+            ("bfloat16", BuiltinType::BFloat16.qual_type()),
+            ("float", BuiltinType::Float.qual_type()),
+            ("double", BuiltinType::Double.qual_type()),
+            ("long_double", BuiltinType::LongDouble.qual_type()),
+            ("bitint17", tc.bit_int(true, 17)),
+            ("bitint129", tc.bit_int(true, 129)),
+        ];
+
+        let mut cases: Vec<(String, QualType)> = Vec::new();
+        // `bool` ext vectors: 1-bit packed lanes, power-of-two rounding.
+        for lanes in [1u32, 3, 4, 8, 9, 16, 24, 32, 33, 64] {
+            let v = tc.vector(QualType::BOOL, lanes, VectorKind::Ext);
+            cases.push((format!("{triple} Ext bool x{lanes}"), v));
+        }
+        // Generic and Ext vectors across all scalar elements and lane counts.
+        for &(name, elem) in &scalar_elems {
+            for lanes in [1u32, 2, 3, 4, 5, 8] {
+                cases.push((
+                    format!("{triple} Generic {name} x{lanes}"),
+                    tc.vector(elem, lanes, VectorKind::Generic),
+                ));
+                cases.push((
+                    format!("{triple} Ext {name} x{lanes}"),
+                    tc.vector(elem, lanes, VectorKind::Ext),
+                ));
+            }
+        }
+        // NEON and NEON poly vectors (64-bit and 128-bit).
+        for (name, elem, lanes) in [
+            ("schar", BuiltinType::SChar.qual_type(), 8u32),
+            ("schar", BuiltinType::SChar.qual_type(), 16),
+            ("short", BuiltinType::Short.qual_type(), 4),
+            ("short", BuiltinType::Short.qual_type(), 8),
+            ("int", BuiltinType::Int.qual_type(), 2),
+            ("int", BuiltinType::Int.qual_type(), 4),
+            ("float16", BuiltinType::Float16.qual_type(), 4),
+            ("bfloat16", BuiltinType::BFloat16.qual_type(), 8),
+            ("float", BuiltinType::Float.qual_type(), 4),
+            ("double", BuiltinType::Double.qual_type(), 2),
+        ] {
+            cases.push((
+                format!("{triple} Neon {name} x{lanes}"),
+                tc.vector(elem, lanes, VectorKind::Neon),
+            ));
+        }
+        for (name, elem, lanes) in [
+            ("uchar", BuiltinType::UChar.qual_type(), 8u32),
+            ("uchar", BuiltinType::UChar.qual_type(), 16),
+            ("ushort", BuiltinType::UShort.qual_type(), 4),
+            ("ushort", BuiltinType::UShort.qual_type(), 8),
+            ("uint128", BuiltinType::UInt128.qual_type(), 1),
+        ] {
+            cases.push((
+                format!("{triple} NeonPoly {name} x{lanes}"),
+                tc.vector(elem, lanes, VectorKind::NeonPoly),
+            ));
+        }
+        // Fixed-length SVE data and predicate vectors (128..=2048 bits).
+        for bits in [128u32, 256, 512, 1024, 2048] {
+            cases.push((
+                format!("{triple} SveFixedData int32 ({bits}b)"),
+                tc.vector(QualType::INT, bits / 32, VectorKind::SveFixedData),
+            ));
+            cases.push((
+                format!("{triple} SveFixedData float16 ({bits}b)"),
+                tc.vector(BuiltinType::Float16.qual_type(), bits / 16, VectorKind::SveFixedData),
+            ));
+            cases.push((
+                format!("{triple} SveFixedPredicate ({bits}b)"),
+                tc.vector(QualType::UCHAR, bits / 64, VectorKind::SveFixedPredicate),
+            ));
+        }
+        cases
+    }
+
+    /// WP-3915: `kiln_abi::layout` and `AstNames::size_of` must agree on the
+    /// byte size of every `VectorKind` across scalar element types on both
+    /// `AArch64` and x86-64, while unknown element types keep returning `None`
+    /// (`Shape::Unknown`).
+    #[test]
+    fn vector_size_matches_ast_names() {
+        use kiln_ast::consts::{PrintEnv, Shape};
+        use kiln_ast::dump::AstNames;
+        use kiln_ast::types::VectorKind;
+
+        let all_kinds = [
+            VectorKind::Generic,
+            VectorKind::Neon,
+            VectorKind::NeonPoly,
+            VectorKind::Ext,
+            VectorKind::SveFixedData,
+            VectorKind::SveFixedPredicate,
+        ];
+        // Exhaustiveness guard: adding a new `VectorKind` fails to compile
+        // until it is covered here.
+        for kind in all_kinds {
+            match kind {
+                VectorKind::Generic
+                | VectorKind::Neon
+                | VectorKind::NeonPoly
+                | VectorKind::Ext
+                | VectorKind::SveFixedData
+                | VectorKind::SveFixedPredicate => {}
+            }
+        }
+
+        for triple in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
+            let tgt = target(triple).expect("target");
+            let mut tc = TypeContext::new(tgt.types.clone());
+            let cases = vector_cases_for_target(triple, &mut tc);
+
+            let mut ast = Ast::new(Arc::new(Interner::new()), tc);
+            let tu = ast.tu;
+            let fwd_name = DeclName::ident(ast.symbols().intern("Incomplete"));
+            let fwd = ast.builder().record(
+                DeclHead::new(tu, fwd_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let incomplete_ty = QualType::unqual(ast.types.record_type(fwd));
+            let void_vec = ast.types.vector(QualType::VOID, 4, VectorKind::Generic);
+            let incomplete_vec = ast.types.vector(incomplete_ty, 4, VectorKind::Generic);
+            let void_arr = ast.types.constant_array(void_vec, 2, None);
+
+            let names = AstNames::new(&ast);
+            let mut lay = Layouter::new(&ast, &tgt);
+            for (label, v) in cases {
+                let layout_info = lay.type_info(v);
+                assert_eq!(layout_info.width % 8, 0, "{label}: width not byte-multiple");
+                let layout_bytes = layout_info.width / 8;
+                assert_eq!(
+                    names.size_of(v),
+                    Some(layout_bytes),
+                    "{label}: AstNames::size_of drifted from kiln_abi::layout"
+                );
+            }
+
+            // Unknown element types must keep returning `None` / `Shape::Unknown`.
+            assert_eq!(names.size_of(void_vec), None, "{triple}: void vector size");
+            assert_eq!(names.shape(void_vec), Shape::Unknown, "{triple}: void vector shape");
+            assert_eq!(names.size_of(incomplete_vec), None, "{triple}: incomplete vector size");
+            assert_eq!(
+                names.shape(incomplete_vec),
+                Shape::Unknown,
+                "{triple}: incomplete vector shape"
+            );
+            assert_eq!(names.size_of(void_arr), None, "{triple}: array of void vector size");
+            assert_eq!(names.shape(void_arr), Shape::Unknown, "{triple}: array of void vector");
+        }
     }
 }

@@ -559,7 +559,10 @@ pays nothing for it.
     (`Sema::substituted_lambda_never_dependent`), though its body still
     names the open template parameter (a lambda in a default template
     argument checked for `p<T>` in an alias template, GCC's
-    g++.dg/cpp2a/lambda-uneval16.C). (Sema itself keeps dependent call
+    g++.dg/cpp2a/lambda-uneval16.C; a lambda in an alias template
+    substituted with dependent arguments gets a dependent closure
+    instead and never gets here, WP-3860, spec/sema-lambda.md
+    "Always-dependent closures"). (Sema itself keeps dependent call
     arguments out of an `enable_if` condition's evaluation, spec/sema.md
     §4.) The compiler checks each expression where it
     compiles it (`rv`, `rv_inner`, `init_inner`, `lv`, `effect`;
@@ -1044,7 +1047,11 @@ pays nothing for it.
   is a writable static allocation (`Origin::Var`) holding `value`, or
   indeterminate without one; its `mutable` members are outside their
   lifetime, so reading or writing them faults. Any other variable's
-  object is external: every access faults. `const_context` is clang's
+  object is external (`Origin::External`, unbacked): every data access
+  and dynamic-type read (`VCall`, `typeid`) faults, while `Op::SetVptr`
+  on entry to its destructor is a no-op (`RunState::destroying_var`,
+  WP-3940) so a defaulted or empty `constexpr` virtual destructor has
+  constant destruction under C++20+. `const_context` is clang's
   "is constant-initialized static" flag (lax evaluation, `RunState`).
   Silent, not recorded; an outermost evaluation (false when nested); the
   temporary object is freed (`Memory::free_static`, "Abstract memory")
@@ -3503,6 +3510,31 @@ exists; otherwise the assignment is "assignment to object outside its
 lifetime" ([basic.life]/7)
 (`tests/conformance/class.union/constexpr-destroy-member-then-union.cpp`,
 `tests/conformance/basic.life/constexpr-lifetime-union-ended.cpp`).
+Union member activations (`Op::SetActive`) and active-member checks
+(`Op::ActiveCheck`) collected along an lvalue chain are deferred until the
+full lvalue—including array subscript indices—has been evaluated
+(`Compiler::pending_unions`, `lv_defer`, `flush_union_ops`, WP-3947), so
+`u.b[(u.a[0] = 7, 1)] = 5` and `u.b[u.a[0]] = 5` evaluate their indices
+before activating `b` at store time, and parenthesized, comma, and
+conditional LHS forms outside `[class.union.general]/6` `S(E)` check
+rather than activate.
+Active-member activation by assignment (`P1330R0`) is gated on C++20+
+(`cxx_year() >= 2020`, WP-3976): before C++20, `Access::Write` to a union
+member emits `Op::ActiveCheck` (`ak::ASSIGN`) rather than `Op::SetActive`,
+and a trivial class-member `operator=` evaluates its object as `Access::Addr`
+so `Op::EndLife` aux 4 rejects an inactive member with `ak::MEMBER_CALL`,
+while assigning to the already active member or trivially assigning a whole
+union object stays valid
+(`tests/conformance/class.union/constexpr-assign-active-member-cxx17{,-errors}.cpp`).
+For overloaded operators invoked in operator notation (`CXXOperatorCallExpr`),
+`=` and all compound assignments (`+=`..`>>=`) evaluate their right-hand
+operand before their left-hand operand in `method_call` (both inline trivial
+copy/move assignment from C++14 on and general member calls via pre-evaluated
+arguments) and `call_frame_with_args` (non-member and explicit-object-parameter
+calls), while `<<`, `>>`, `[]`, `->*`, `,`, `&&`, `||` and explicit
+`.operator=`/`operator+=` calls keep left-to-right order (`[over.match.oper]/2`,
+WP-3969, WP-3976; `tests/conformance/over.match.oper/eval-order-run.cpp`,
+`tests/conformance/expr.ass/constexpr-trivial-assign-eval-order-cxx14.cpp`).
 No new memory state: the entry already existed and is removed with the
 destruction. Clang 19 accepts destroying a union with a user-provided
 destructor twice and reading a member after it; kiln rejects both.
@@ -3640,7 +3672,45 @@ offset (`Types::has_subobject`; a member or base the pointer reaches
 later, `p->k` of `const S *p = &u.s`, may be one the other member holds
 too; past 256 scalars or 1024 pairs the level is tagged). A member that
 holds no data (an empty class) never is. Each ambiguous level emits `VoidCast`
-aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. A chain
+aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. The
+decayed array member a subscript steps within is tagged before the step
+whatever the subscript's access (`Compiler::tag_array_base`; an address
+access tagged it already), so the element step of `u.b[0][1] = 7` stays
+in `b` and not a sibling array over the same bytes (WP-3869). The
+subscript's access does not tell whether its element lvalue escapes: a
+member access, base class cast or `.*` reads its object for a read and a
+read-modify-write alike, so the subscript of `int &r = ++v.b[1].e` is
+compiled as a read. What decides is the root glvalue, marked in
+`Compiler::light_lv`: the operand of an lvalue-to-rvalue load, or the left
+operand (parentheses skipped) of an assignment, compound assignment or
+increment compiled as a discarded-value expression. The mark passes from
+a `.` member access, a base class cast or a `.*` to its object, and from
+a subscript to the array it steps within (the row `u.b[i]` of
+`u.b[i][j]`), and through nothing else (`Compiler::pass_light`). A
+subscript the mark reaches yields an element lvalue that only that load
+or discarded write uses; the member access already checks the active
+member and the tag only serves the element step, so a union level is
+tagged only where another member holds an array whose element type is
+alike one of the subscripted array's (its rows included) at overlapping
+bytes with another start or element count (`Compiler::tag_array_chain`;
+past 64 rows, 1024 pairs or 4096 visited subobjects the level is tagged).
+`union { int a[64]; int b[64]; }` has one extent, so `x += u.a[i]`,
+`u.a[i] += 3;` and `v.b[i].e += 1;` keep the untagged fast path
+(whole-array table, no `extent_picked` walk; WP-3904). Every other
+subscript, whatever its access, may yield an element lvalue that outlives
+the access (`int &r = ++u.b[1]`, `&(u.b[1] = 7)`, `int &r = ++v.b[1].e`,
+`(v.b[1].*pm += 1)`, `++w.b[1].k` through a base, `(v.b[1] = E{5})`), so
+every union level is tagged (`Compiler::tag_union_chain`) as for an
+address access: a later read or write through it after `a` becomes
+active, a subtraction from a pointer into `a`, and its template argument
+selector (`_0`) all see `b`.
+A `.*` / `->*` (`Op::MpAddr`) keeps the object pointer's tags and adds,
+for each union on the member pointer's access path (`MpEntry::unions`:
+its class when a union, the anonymous unions of [class.union.anon])
+that has another data member, the member the path takes
+(`Oven::mp_desig`): `u.*pm` designates the member `pm` names as `u.b`
+does, so `(u.*pm)[2]` and `(u.*pm) + 1` step within it and a constant
+formed from it keeps it in its union path (WP-3903). A chain
 stops at a variable, a call, a reference member, a virtual base and a
 pointer dereference other than `(&x)->m`; a pointer from there has the
 tags its value carries.
@@ -3718,7 +3788,14 @@ lambda capture, a reference member).
 - a pointer subtraction (`PtrSub`, `Oven::desig_apart`): two pointers
   into one union object whose paths name different members of it are not
   elements of one array ([expr.add]/5), "subtracted pointers are not
-  elements of the same array", as clang says (GCC 16.1 accepts).
+  elements of the same array", as clang says (GCC 16.1 accepts);
+- pointer arithmetic and subtraction off the array-allocation step
+  (`Oven::ptr_add_desig`, `Oven::ptr_sub_desig`): the extent is found
+  within the members the path names (`Types::extent_picked`; "Object
+  model" under Classes), not in a sibling array over the same bytes, so `past`
+  and the element index are the designated member's (WP-3869). A tagged
+  register skips the whole-array table (`ptr_add_member`), which does
+  not know the members.
 Pointer equality and the relational operators compare addresses
 ([expr.eq]: `&u.a == &u.b` is true; [expr.rel]/5: `&u.a < &u.b` is false,
 as the operands compare equal), as clang and GCC do. A
@@ -4168,7 +4245,19 @@ resolves (WP-201). A class's members may overlap too: an empty
 ([intro.object]/9; libc++ `layout_stride::mapping`'s empty `extents`
 before its `strides` array), so `Types::extent_in` tries every
 non-bit-field member containing the byte, union or not, and takes the
-first that resolves (WP-282). Extents compare element types up to array-element
+first that resolves (WP-282). An empty base class is no field, so no
+extent holds it: pointer arithmetic on a pointer to one (`&static_cast<E
+&>(d) + 1`) falls back to `Oven::empty_base_extent`, an object that is
+no array element ([expr.add]/4), found by `Types::empty_base_owner` on
+the cold path (WP-3869). Within a union the extent is that of the
+first array member holding the byte, unless the pointer carries a union
+member designator (`vm/udesig.rs`) naming a member of that union: then
+only that member is walked (`Types::extent_picked`, from
+`Oven::ptr_add_desig` and `Oven::ptr_sub_desig`, which skip the
+whole-array table), so `&u.m.q.b + 1` in `union { S m; int arr[2]; }`
+is one past `q.b`, not `arr[1]`, and `&u.s[0].y + 1` beside `int
+i[4]` is one past `s[0].y` ([expr.add]/4, WP-3869). Untagged pointers
+pay nothing. Extents compare element types up to array-element
 qualifiers (`Types::same_unqualified`): `p[1][2]` through a `const S&`
 designates the member `P[2][3]` although the subscript's element type is
 `const P[3]` (WP-201). A function named by a `DeclRefExpr` or a member access
@@ -4292,6 +4381,14 @@ every union subobject of the allocation's type (`(0, 0)` without one;
 `Types::union_hull`, computed at layout), and the access to the whole
 object (offset 0, the allocation's own type), the walk's first step;
 an access outside the hull crosses no union and checks nothing.
+The union subobjects of a type (`Types::unions`, the `union_pos` runs
+the hull, a copy, a destruction and a release walk) are listed once per
+`(offset, union type)`, the key of their active-member entry
+(`mem::UKey`): two members of one union that hold the same union at
+the same offset (`union { N a; N b; }`) share one entry, so the list
+is linear in the type's size, not exponential in its nesting depth
+(WP-3869: 40 levels of such unions used to take minutes and gigabytes
+to lay out).
 `Memory::may_be_active` (a member access's `bi::UNION_LIVE` and the
 other active-member questions) remembers its last `true` answer with the
 epoch it holds at, in a `Cell` on `Memory`. `Types::holds_no_data`

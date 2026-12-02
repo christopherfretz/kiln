@@ -105,6 +105,13 @@ impl MacroDef {
         self.builtin.is_some()
     }
 
+    /// Which builtin macro this is, if any (`__LINE__`, `__FILE__`,
+    /// `__FILE_NAME__`, `__COUNTER__`, `__INCLUDE_LEVEL__`, `__has_include`,
+    /// `_Pragma`, ...; WP-3977).
+    pub fn builtin(&self) -> Option<Builtin> {
+        self.builtin
+    }
+
     /// Has been expanded at least once.
     pub fn is_used(&self) -> bool {
         self.used.get()

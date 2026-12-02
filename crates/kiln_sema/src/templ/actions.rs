@@ -254,6 +254,7 @@ impl Sema<'_, '_> {
         prefix: Option<(DeclId, NnsId)>,
         name: Symbol,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         if let Some((p, pn)) = prefix
             && self.is_dependent_ctx(p)
@@ -306,8 +307,12 @@ impl Sema<'_, '_> {
             self.note_written_loc(WrittenKey::Nns(n), loc);
             return Some((self.decltype_scope_marker(), n));
         }
-        let (ctx, spelled) =
-            self.act_on_nested_name_written(prefix.map(|(p, n)| (p, Some(n))), name, loc)?;
+        let (ctx, spelled) = self.act_on_nested_name_written(
+            prefix.map(|(p, n)| (p, Some(n))),
+            name,
+            loc,
+            require_complete,
+        )?;
         let n = self.nns_component(prefix.map(|p| p.1), ctx, spelled);
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             self.note_written_loc(WrittenKey::Nns(n), loc);
@@ -455,6 +460,7 @@ impl Sema<'_, '_> {
         &mut self,
         ty: QualType,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
         if self.ast.types.flags(ty.ty()).contains(TypeFlags::DEPENDENT) {
@@ -466,7 +472,7 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         };
-        if !self.require_complete_nns(ty, loc) {
+        if require_complete && !self.require_complete_nns(ty, loc) {
             return None;
         }
         Some((self.ast.definition(r).unwrap_or(r), n))
@@ -499,6 +505,7 @@ impl Sema<'_, '_> {
         ty: QualType,
         template_kw: bool,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix, ty, template_kw });
         // A dependent `X<args>::` is completed at instantiation; its point
@@ -537,9 +544,11 @@ impl Sema<'_, '_> {
             }
         }
         if !self.is_dependent_type(ty) {
-            // [expr.prim.id.qual]/1: the class must be complete; an
-            // alias template specialization may name an enumeration.
-            if !self.require_complete_nns(ty, loc) {
+            // [expr.prim.id.qual]/1: the class must be complete when a
+            // member name follows `::`; a pointer-to-member declarator
+            // (`E<int>::*`, [dcl.mptr]/1, [temp.inst]/2, WP-3931) does not
+            // require completeness or instantiate the specialization.
+            if require_complete && !self.require_complete_nns(ty, loc) {
                 return None;
             }
             let t = &self.ast.types;
@@ -943,10 +952,15 @@ impl Sema<'_, '_> {
         if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
             return e;
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => self.lookup_qualified_expr_name(q, name),
             None => match name.as_ident() {
-                Some(id) => self.lookup_name(id, LookupKind::Ordinary),
+                Some(id) if self.records_written_refs() && self.inst.stack.is_empty() => {
+                    let (f, p) =
+                        self.lookup_name_provenance(DeclName::ident(id), LookupKind::Ordinary);
+                    (f, Some(p))
+                }
+                Some(id) => (self.lookup_name(id, LookupKind::Ordinary), None),
                 None => return e,
             },
         };
@@ -977,6 +991,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         if decls.len() != found.decls.len() {
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         let r = if decls.len() < 2 {
@@ -1006,6 +1021,7 @@ impl Sema<'_, '_> {
             let found = found.found.clone();
             self.ovl.ule_found.insert(r, crate::overload::UleFound { found, naming: Some(naming) });
         }
+        self.note_expr_walk_prov(r, walk_prov);
         r
     }
 
@@ -1144,7 +1160,12 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         loc: Loc,
     ) -> ExprId {
-        let found = self.lookup_name(name, LookupKind::Ordinary);
+        let (found, walk_prov) = if self.records_written_refs() && self.inst.stack.is_empty() {
+            let (f, p) = self.lookup_name_provenance(DeclName::ident(name), LookupKind::Ordinary);
+            (f, Some(p))
+        } else {
+            (self.lookup_name(name, LookupKind::Ordinary), None)
+        };
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         if !self.template_id_uses_adl(&decls, found.naming) {
             // Ordinary lookup found only non-template functions and
@@ -1168,6 +1189,7 @@ impl Sema<'_, '_> {
             loc,
         );
         self.ast.note_unresolved_found(e, &found.found);
+        self.note_expr_walk_prov(e, walk_prov);
         e
     }
 
@@ -1295,9 +1317,13 @@ impl Sema<'_, '_> {
             Some(q) => self.declare_implicit_named(q, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
-            None => self.lookup_name_dn(name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => self.lookup_qualified_expr_name(q, name),
+            None if self.records_written_refs() && self.inst.stack.is_empty() => {
+                let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
+                (f, Some(p))
+            }
+            None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         let functions = decls.iter().all(|&d| {
@@ -1321,6 +1347,7 @@ impl Sema<'_, '_> {
             }
             let e = self.builder().unresolved_lookup(name, &decls, true, None, Some(list), loc);
             self.ast.note_unresolved_found(e, &found.found);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         if decls.is_empty() && qualifier.is_none() {
@@ -1345,6 +1372,7 @@ impl Sema<'_, '_> {
             let found = found.found.clone();
             self.ovl.ule_found.insert(e, crate::overload::UleFound { found, naming: Some(naming) });
         }
+        self.note_expr_walk_prov(e, walk_prov);
         e
     }
 
@@ -1867,10 +1895,44 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// `template<params> concept name = e;` ([temp.concept]/1); the head
-    /// was consumed by [`Sema::take_template_head`].
+    /// The concept `name` at `loc` of `template<params> concept name =`,
+    /// made at its name, before its constraint-expression: its locus is
+    /// immediately after its concept-name ([basic.scope.pdecl]), so the
+    /// declarations in the constraint-expression follow it (spec/ast.md
+    /// §4.6). Clang 22 makes it visible to its own constraint-expression
+    /// unless the scope already declares that name.
+    pub fn act_concept_start(
+        &mut self,
+        head: TemplateParamListId,
+        name: Symbol,
+        loc: Loc,
+    ) -> DeclId {
+        let visible = self.clang_compat >= 22 && self.lookup_current_scope(name).is_empty();
+        let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
+        let c = self.builder().concept_deferred(h, head);
+        if !visible {
+            self.builder().unregister_name(c);
+        }
+        c
+    }
+
+    /// Concept `c` ([`Sema::act_concept_start`]) whose constraint-expression
+    /// failed to parse (diagnosed): invalid, out of lookup, with an error
+    /// expression as its constraint.
+    pub fn act_concept_failed(&mut self, c: DeclId, loc: Loc) {
+        self.builder().unregister_name(c);
+        let e = self.act_on_error_expr(&[], loc);
+        self.builder().set_concept_constraint(c, e);
+        self.invalidate(c);
+        self.act_on_concept_error();
+    }
+
+    /// `template<params> concept name = e;` ([temp.concept]/1): finishes
+    /// concept `c` ([`Sema::act_concept_start`]); the head was consumed by
+    /// [`Sema::take_template_head`].
     pub fn act_concept(
         &mut self,
+        c: DeclId,
         head: TemplateParamListId,
         name: Symbol,
         loc: Loc,
@@ -1878,6 +1940,9 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let _ = self.take_template_head(None);
         self.templ.cur = None;
+        // Check for previous declarations without finding the concept
+        // that was temporarily visible in its own definition.
+        self.builder().unregister_name(c);
         // [temp.concept]: a concept-definition inhabits a namespace scope
         // (clang `ActOnConceptDefinition`, at the name).
         if self.in_local_scope() || self.kind_of(self.ctx) == DeclKind::CXXRecord {
@@ -1913,10 +1978,9 @@ impl Sema<'_, '_> {
         // the name in the scope (clang `CheckConceptRedefinition`: the new
         // concept is not added to the scope; WP-3856).
         let conflict = merged.is_none() && self.diagnose_concept_redefinition(name, head, e, loc);
-        let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
-        let c = self.builder().concept(h, head, e);
-        if merged.is_some() || conflict {
-            self.builder().unregister_name(c);
+        self.builder().set_concept_constraint(c, e);
+        if merged.is_none() && !conflict {
+            self.builder().reregister_name(c);
         }
         self.module_check_concept_exposure(c);
         c

@@ -43,31 +43,31 @@
 36:3-36:4  type  'V' -> V@13:8 in=v@36:5
 36:8-36:9  type  'W' -> W@14:8 in=w@36:10
 36:13-36:14  type  'N' -> N@15:8 in=n@36:15
-37:10-37:13  expr  'len' -> len<V>@23:42 found=len@23:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8
+37:10-37:13  expr  'len' -> len<V>@23:42 found=len@23:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8 adl-bring=::<-V@13:8 routes=ord(::->len@23:42),adl-ns(::->len@23:42)
 37:14-37:15  expr  'v' -> v@36:5 in=use@35:5
-37:19-37:22  expr  'len' -> len<W>@23:42 found=len@23:42 in=use@35:5 how=both adl-ns=:: adl-cls=W@14:8
+37:19-37:22  expr  'len' -> len<W>@23:42 found=len@23:42 in=use@35:5 how=both adl-ns=:: adl-cls=W@14:8 adl-bring=::<-W@14:8 routes=ord(::->len@23:42),adl-ns(::->len@23:42)
 37:23-37:24  expr  'w' -> w@36:10 in=use@35:5
-37:28-37:33  expr  'again' -> again<V>@24:42 found=again@24:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8
+37:28-37:33  expr  'again' -> again<V>@24:42 found=again@24:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8 adl-bring=::<-V@13:8 routes=ord(::->again@24:42),adl-ns(::->again@24:42)
 37:34-37:35  expr  'v' -> v@36:5 in=use@35:5
-37:39-37:43  expr  'len2' -> len2<V>@25:24 found=len2@25:24 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8
+37:39-37:43  expr  'len2' -> len2<V>@25:24 found=len2@25:24 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8 adl-bring=::<-V@13:8 routes=ord(::->len2@25:24),adl-ns(::->len2@25:24)
 37:44-37:45  expr  'v' -> v@36:5 in=use@35:5
 37:53-37:54  type  'V' -> V@13:8 in=use@35:5
 37:49-37:52  template  'Box' -> Box@26:27 in=use@35:5
 37:58-37:61  member  'get' -> Box<V>::get@27:7 in=use@35:5
-37:66-37:70  expr  'pick' -> pick<V>@30:42 found=pick@30:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8
+37:66-37:70  expr  'pick' -> pick<V>@30:42 found=pick@30:42 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8 adl-bring=::<-V@13:8 routes=ord(::->pick@30:42),adl-ns(::->pick@30:42)
 37:71-37:72  expr  'v' -> v@36:5 in=use@35:5
-38:10-38:14  expr  'pick' -> pick<W>@29:24 found=pick@29:24 in=use@35:5 how=both adl-ns=:: adl-cls=W@14:8
+38:10-38:14  expr  'pick' -> pick<W>@29:24 found=pick@29:24 in=use@35:5 how=both adl-ns=:: adl-cls=W@14:8 adl-bring=::<-W@14:8 routes=ord(::->pick@29:24),adl-ns(::->pick@29:24)
 38:15-38:16  expr  'w' -> w@36:10 in=use@35:5
-38:20-38:24  expr  'pick' -> pick<N>@29:24 found=pick@29:24 in=use@35:5 how=both adl-ns=:: adl-cls=N@15:8
+38:20-38:24  expr  'pick' -> pick<N>@29:24 found=pick@29:24 in=use@35:5 how=both adl-ns=:: adl-cls=N@15:8 adl-bring=::<-N@15:8 routes=ord(::->pick@29:24),adl-ns(::->pick@29:24)
 38:25-38:26  expr  'n' -> n@36:15 in=use@35:5
-38:30-38:34  expr  'body' -> body<V>@31:24 found=body@31:24 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8
+38:30-38:34  expr  'body' -> body<V>@31:24 found=body@31:24 in=use@35:5 how=both adl-ns=:: adl-cls=V@13:8 adl-bring=::<-V@13:8 routes=ord(::->body@31:24),adl-ns(::->body@31:24)
 38:35-38:36  expr  'v' -> v@36:5 in=use@35:5
-38:40-38:44  expr  'body' -> body<N>@31:24 found=body@31:24 in=use@35:5 how=both adl-ns=:: adl-cls=N@15:8
+38:40-38:44  expr  'body' -> body<N>@31:24 found=body@31:24 in=use@35:5 how=both adl-ns=:: adl-cls=N@15:8 adl-bring=::<-N@15:8 routes=ord(::->body@31:24),adl-ns(::->body@31:24)
 38:45-38:46  expr  'n' -> n@36:15 in=use@35:5
 38:56-38:57  type  'V' -> V@13:8 in=use@35:5
 38:50-38:55  concept  'Sized' -> Sized@17:9 in=use@35:5
 38:67-38:68  type  'W' -> W@14:8 in=use@35:5
 38:61-38:66  concept  'Sized' -> Sized@17:9 in=use@35:5
-token-less  22:63  builtin-conversion -> (builtin) how=builtin
-token-less  38:50  builtin-conversion -> (builtin) how=builtin
-token-less  38:61  builtin-conversion -> (builtin) how=builtin
+token-less  22:63  builtin-conversion -> (builtin) in=Small@22:9 how=builtin
+token-less  38:50  builtin-conversion -> (builtin) in=use@35:5 how=builtin
+token-less  38:61  builtin-conversion -> (builtin) in=use@35:5 how=builtin

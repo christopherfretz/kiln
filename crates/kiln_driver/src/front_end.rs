@@ -78,6 +78,15 @@ pub struct FrontEndOptions {
     /// spec/pp.md "Preprocessing record", WP-3729). Default:
     /// [`kiln_pp::PpRecordScope::Full`].
     pub pp_record_scope: kiln_pp::PpRecordScope,
+    /// Shadow preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
+    /// preprocessing", WP-3906): the record's reads say whether they may
+    /// differ without the volatile files' directives. Implies the full
+    /// record. Default: off.
+    pub pp_shadow: Option<kiln_pp::Shadow>,
+    /// Resolve header-name operands of skipped-group inclusion directives
+    /// (`PpOptions::pp_record_resolve_skipped`, spec/pp.md "Preprocessing
+    /// record", WP-3865); implies `pp_record`. Off by default.
+    pub pp_record_resolve_skipped: bool,
     /// Record the written-reference table (`ParseOptions::written_refs`,
     /// spec/ast.md §18), as `-fkiln-written-refs` on the command line
     /// does, and print nothing: the closure reads it as
@@ -89,6 +98,11 @@ pub struct FrontEndOptions {
     /// `-fkiln-written-ref-keys` on the command line does; implies
     /// `written_refs`. Off by default (WP-3540).
     pub written_ref_keys: bool,
+    /// Record the table's lookup-time marks and directive index too
+    /// (`ParseOptions::written_ref_marks`, spec/ast.md §18.17), as
+    /// `-fkiln-written-ref-marks` on the command line does; implies
+    /// `written_refs`. Off by default (WP-3918).
+    pub written_ref_marks: bool,
     /// Record the declaration-extent table (`ParseOptions::decl_extents`,
     /// spec/ast.md §19), as `-fkiln-decl-extents` on the command line does,
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
@@ -161,8 +175,11 @@ impl Default for FrontEndOptions {
             environment: Environment::process(),
             pp_record: false,
             pp_record_scope: kiln_pp::PpRecordScope::Full,
+            pp_shadow: None,
+            pp_record_resolve_skipped: false,
             written_refs: false,
             written_ref_keys: false,
+            written_ref_marks: false,
             decl_extents: false,
             clause_extents: false,
             static_init_facts: false,
@@ -187,8 +204,11 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("environment", &self.environment)
             .field("pp_record", &self.pp_record)
             .field("pp_record_scope", &self.pp_record_scope)
+            .field("pp_shadow", &self.pp_shadow)
+            .field("pp_record_resolve_skipped", &self.pp_record_resolve_skipped)
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
+            .field("written_ref_marks", &self.written_ref_marks)
             .field("decl_extents", &self.decl_extents)
             .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
@@ -480,12 +500,17 @@ pub(crate) fn payload_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// The library entry's part of [`crate::pp_cmd::Job::build_preprocessor_with`]:
 /// whether to record lookups, and where header search's events go.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct PpHooks {
     pub(crate) record_lookups: bool,
     /// `FrontEndOptions::pp_record`.
     pub(crate) pp_record: bool,
     /// `FrontEndOptions::pp_record_scope`.
     pub(crate) pp_record_scope: kiln_pp::PpRecordScope,
+    /// `FrontEndOptions::pp_shadow`.
+    pub(crate) pp_shadow: Option<kiln_pp::Shadow>,
+    /// `FrontEndOptions::pp_record_resolve_skipped`.
+    pub(crate) pp_record_resolve_skipped: bool,
     /// `FrontEndOptions::consulted_bytes`.
     pub(crate) consulted_bytes: bool,
     pub(crate) events: SearchEvents,
@@ -806,8 +831,10 @@ fn run_here<R>(
     // The command line's `-fkiln-written-refs`: the parser's option, and
     // the module cache's key of a module built in process (a module file
     // carries the table its producer recorded, spec/ast.md §18.10.2).
-    args.written_refs |= options.written_refs || options.written_ref_keys;
+    args.written_refs |=
+        options.written_refs || options.written_ref_keys || options.written_ref_marks;
     args.written_ref_keys |= options.written_ref_keys;
+    args.written_ref_marks |= options.written_ref_marks;
     args.decl_extents |= options.decl_extents;
     args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;
@@ -833,8 +860,10 @@ fn run_here<R>(
         let events = SearchEvents::default();
         let pp = PpHooks {
             record_lookups: options.record_lookups,
-            pp_record: options.pp_record,
+            pp_record: options.pp_record || options.pp_record_resolve_skipped,
             pp_record_scope: options.pp_record_scope,
+            pp_shadow: options.pp_shadow.clone(),
+            pp_record_resolve_skipped: options.pp_record_resolve_skipped,
             consulted_bytes: options.consulted_bytes,
             events,
             overlay: overlay.cloned(),

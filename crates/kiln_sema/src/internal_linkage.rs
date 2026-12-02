@@ -74,8 +74,12 @@ impl Sema<'_, '_> {
             let name = format!("'{}'", self.attr_shown(&node, "internal_linkage"));
             // `SubjectList<[Var, Function, CXXRecord]>`; a `Var` of a
             // kind other than exactly `VarDecl` (a parameter, a variable
-            // template specialization, a decomposition) gets the
-            // hand-written list, without the serial comma.
+            // template specialization or partial specialization, a
+            // decomposition) gets the hand-written list, without the
+            // serial comma. Dropped there, the attribute leaves the
+            // partial specialization's instantiations their usual linkage
+            // (`template<class T> [[clang::internal_linkage]] int v<T*>`:
+            // `_Z1vIPiE` is `linkonce_odr`, clang 19 and 22; WP-3942).
             let what = match kind {
                 k if k.is_function() => None,
                 DeclKind::CXXRecord
@@ -85,7 +89,11 @@ impl Sema<'_, '_> {
                     if self.ast.decls.decomp_bindings(d).is_none()
                         && !matches!(
                             self.ast.templ_link(d).get(),
-                            Some((TemplLinkKind::Specialization, _))
+                            Some((
+                                TemplLinkKind::Specialization
+                                    | TemplLinkKind::PartialSpecialization,
+                                _
+                            ))
                         ) =>
                 {
                     None
@@ -113,7 +121,8 @@ impl Sema<'_, '_> {
                 continue;
             }
             if (kind.is_function() || kind == DeclKind::Var)
-                && let Some(prev) = self.ast.prev(d)
+                && let Some(prev) =
+                    self.attr_merge_prev(d).or_else(|| self.first_function_spec_attr_match(d))
                 && !self.ast.has_internal_linkage_attr(prev)
             {
                 self.internal_linkage_on_redecl(d, prev, node, name, &mut dropped_redecl);
@@ -162,9 +171,10 @@ impl Sema<'_, '_> {
     }
 
     /// Diagnoses `internal_linkage` attribute `node` (shown as `name`)
-    /// added by redeclaration `d` of `prev`, which lacks it (clang
-    /// `checkNewAttributesAfterDef` first: after the definition it is
-    /// ignored with a warning; else an error, once per declaration).
+    /// added by redeclaration `d` of `prev`, which lacks it: on a
+    /// variable after its definition it is ignored with a warning (clang
+    /// `checkNewAttributesAfterDef`); else an error, once per declaration,
+    /// on a function even after its definition.
     fn internal_linkage_on_redecl(
         &mut self,
         d: DeclId,
@@ -173,10 +183,23 @@ impl Sema<'_, '_> {
         name: String,
         reported: &mut bool,
     ) {
+        // clang `MergeVarDecl` runs `checkNewAttributesAfterDef` before
+        // `mergeInternalLinkageAttr` (so after a variable definition it is a
+        // `-Wignored-attributes` warning); `MergeFunctionDecl` checks first,
+        // so a function's is `err_attribute_missing_on_first_decl` even after
+        // its definition.
         let def = if self.kind_of(d) == DeclKind::Var {
-            self.ast.redecls_of(prev).find(|&r| r != d && self.ast.is_var_definition(r))
+            let c = self.is_c();
+            self.ast.redecls_of(prev).find(|&r| {
+                r != d
+                    && if c {
+                        self.ast.decls.var(r).is_some_and(|v| v.init.is_some())
+                    } else {
+                        self.ast.is_var_definition(r)
+                    }
+            })
         } else {
-            self.ast.definition(prev).filter(|&f| f != d)
+            None
         };
         if let Some(def) = def {
             let prev_def =

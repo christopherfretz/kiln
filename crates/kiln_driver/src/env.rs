@@ -67,12 +67,29 @@ pub(crate) fn fn_names_verify(env: &Environment) -> bool {
     env.var_os("KILN_FN_NAMES_VERIFY").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_DECL_ORDER_VERIFY=1` is set in `env`: the front end
+/// records the declaration-extent table and checks the declaration-order
+/// contract at the end of the unit (spec/ast.md §4.6; a corpus run with
+/// it set checks every unit).
+pub(crate) fn decl_order_verify(env: &Environment) -> bool {
+    env.var_os("KILN_DECL_ORDER_VERIFY").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_STATIC_INIT_FACTS=1` is set in `env`: a compile to code
 /// records the static-initialization facts and code generation reads
 /// them, as `-fkiln-static-init-facts` (spec/ast.md §25.6; a corpus run
 /// with it set checks that the IR does not change).
 pub(crate) fn static_init_facts(env: &Environment) -> bool {
     env.var_os("KILN_STATIC_INIT_FACTS").is_some_and(|v| v == "1")
+}
+
+/// Whether `KILN_VERIFY_WRITTEN_REFS=1` is set in `env`: the
+/// written-reference table records, and at the end of the unit every
+/// entry's range is checked against the range contract, a fault being an
+/// error (spec/ast.md §18.2.1, WP-3866; `KILN_VERIFY_WRITTEN_REFS=1
+/// cargo xtask test <dirs>` runs a corpus under the check).
+pub(crate) fn verify_written_refs(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_WRITTEN_REFS").is_some_and(|v| v == "1")
 }
 
 /// Whether `KILN_WREF_RAW` is set in `env`: the written-reference dump

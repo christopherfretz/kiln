@@ -1,10 +1,10 @@
 // Dependent new- and delete-expressions (spec/ast.md §18.13.6, stage
-// 6c): a new-expression whose type or operand is dependent, or a
-// delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
+// 6c): a new-expression whose allocated type, array bound, or placement
+// argument is dependent (WP-3902: type-dependent or pack placement arg),
+// or a delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
 // selects its allocation or deallocation function at instantiation
 // ([expr.new]/12, [expr.delete]/9). Its keyword is a DEPENDENT entry with
-// no found set (the lookup is in the class's scope, then the global
-// scope: nothing is looked up at the definition), and each
+// no found set (nothing is looked up at the definition), and each
 // specialization that reaches it a row naming the function selected,
 // `how=qualified`: the class's own, or the global replaceable one (a
 // function like any other, not `(builtin)`). `::new` and `::delete` keep
@@ -57,4 +57,21 @@ void use(void *buf) {
   discard<int>(nullptr);
   Box<C> bc;
   Box<int> bi;
+}
+
+// WP-3902: when the allocated type and array bound are non-dependent and no
+// placement argument is type-dependent or an unexpanded pack, `operator new`
+// resolves at the template definition with no per-specialization rows (even
+// when the initializer is dependent or a placement argument is value-dependent).
+struct X {
+  X(int);
+};
+struct Placed {
+  static void *operator new(size_t, int);
+};
+template <class T> X *a(void *b, T t) { return new (b) X(t); }
+template <int N> Placed *v() { return new (N) Placed; }
+void use_resolved_at_def() {
+  a((void *)0, 1);
+  v<1>();
 }

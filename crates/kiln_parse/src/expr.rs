@@ -525,6 +525,13 @@ impl Parser<'_, '_> {
             {
                 return self.parse_paren_list_rest(lhs, at, op_tok.span);
             }
+            // clang's `isNotExpressionStart` after a comma operator
+            // classifies the name that follows (`TryAnnotateName`).
+            if op == Some(BinaryOp::Comma)
+                && let Some((end, NameClass::Value(_), _)) = self.scan_name(self.pos())
+            {
+                self.note_classified(self.pos(), end);
+            }
             let mut middle = None;
             let mut colon = None;
             if op.is_none() {
@@ -1213,9 +1220,9 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        self.s.enter_unevaluated();
+        self.s.enter_noexcept_expr();
         let e = self.parse_expression();
-        self.s.exit_unevaluated();
+        self.s.exit_noexcept_expr();
         let Some(e) = e else {
             self.skip_until(&[Punct::RParen], false, true);
             return Some(self.s.act_on_error_expr(&[], loc));
@@ -2053,6 +2060,7 @@ impl Parser<'_, '_> {
             self.bump();
             DeclName::ident(name)
         };
+        let name_end = self.tok_at(self.pos().saturating_sub(1)).span.hi;
         self.note_wname(nl, link);
         if template_kw {
             // `e.template f<args>` ([temp.names]/5): a template name.
@@ -2065,7 +2073,12 @@ impl Parser<'_, '_> {
             } else {
                 None
             };
-            return Some(self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow));
+            // The name is looked up once its arguments are parsed: its
+            // lookup notes under the name (spec/ast.md §18.17.1).
+            self.s.set_lookahead_key(name_end);
+            let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
+            self.s.set_lookahead_key(Loc::INVALID);
+            return Some(r);
         }
         let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
         // `e.f<args>` naming a member function template ([temp.names]/3).
@@ -2965,9 +2978,17 @@ impl Parser<'_, '_> {
             return Some(self.s.act_on_undeclared_call_name(name, nl));
         }
         if qual.is_none() && self.at(Punct::LParen) {
-            return Some(self.s.act_on_call_name(name, nl));
+            let classified = self.was_classified(nl);
+            return Some(self.s.act_on_call_name(name, nl, classified));
         }
-        let e = self.s.act_on_id_expression_in(name, nl, qual, self.whole_addr_operand(start));
+        let classified_call = qual.is_some() && self.at(Punct::LParen) && self.was_classified(nl);
+        let e = self.s.act_on_id_expression_in(
+            name,
+            nl,
+            qual,
+            self.whole_addr_operand(start),
+            classified_call,
+        );
         if self.s.clang_compat >= 22
             && qual.is_none()
             && class == NameClass::Undeclared

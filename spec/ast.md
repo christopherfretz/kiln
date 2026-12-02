@@ -185,7 +185,16 @@ struct DeclNode {        // 28 bytes
   removed (WP-2477).
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
-  definitions, friends, local externs): flag `HAS_LEXICAL_CTX`.
+  definitions, friends, local externs, redeclarations/definitions in a
+  reopened namespace or linkage specification whose semantic `ctx` is an
+  earlier opening): flag `HAS_LEXICAL_CTX`. For every written declaration
+  `d` — including a definition or redeclaration of a class template
+  explicit or partial specialization, variable template explicit or
+  partial specialization, function template explicit specialization,
+  member class specialization, or opaque enumeration that redeclares an
+  earlier declaration — `DeclArena::lexical_ctx(d)` is the opening
+  (namespace opening, linkage specification, class, or TU) that directly
+  contains `d` (WP-3874).
 - The namespace definition a namespace-scope declaration belongs to
   (clang's `getDeclContext()`, each `namespace N { }` a context of its
   own) is `ctx` unless the sparse map `written_ns` (memory row
@@ -380,6 +389,20 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
 - `Ast::strip_shadow(d)` looks through a `UsingShadow`;
   `Ast::resolve_alias(d)` follows alias chains to the namespace's first
   declaration.
+- `Ast::alias_chain(d)` (WP-3937) iterates the targets of a
+  `NamespaceAlias` in hop order — each intermediate `NamespaceAlias`
+  followed by the final `Namespace` as its first declaration (matching
+  `Ast::resolve_alias(d)`). For a dependent namespace alias
+  (`namespace X = [:r:];` in a template), whose target is stored as a
+  `TypeAlias` carrying the splice (`kiln_sema/src/splice.rs`),
+  `alias_chain` yields that `TypeAlias` as its last element rather than
+  a `Namespace`. For
+  `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
+  `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
+  `NamespaceAlias`; bounded to `10_000` hops (`Ast::MAX_ALIAS_HOPS`) so
+  malformed cyclic chains terminate. Reuses `Ast::using_target` with no
+  extra AST storage. `Ast::resolve_alias(d)` builds on it. Tests:
+  `crates/kiln_ast/tests/builder.rs`, `crates/kiln_parse/tests/using_linkage.rs`.
 - `prev` replaces an earlier shadow of the same target (or an earlier
   alias to the same namespace) in the lookup table; it is not yet a
   redeclaration-chain link (no `Redecl` payload for these kinds), so
@@ -841,7 +864,13 @@ fields used by fewer than ~5% of decls of a kind go there.
   through ids. Class scopes, namespaces and the TU are tables.
 - Lookup *rules* (hiding, using-directives, ADL, two-phase) are sema's;
   the AST answers `lookup_local(ctx, name) -> &[DeclId]` and
-  `members(ctx) -> impl Iterator<DeclId>` (lexical order).
+  `members(ctx) -> impl Iterator<DeclId>` (lexical order). For every
+  namespace opening (and linkage specification) `opening`,
+  `members(opening)` lists exactly the declarations written directly in
+  `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
+  — including redeclarations and definitions of explicit and partial
+  specializations and opaque enumerations declared in an earlier opening
+  (WP-3874).
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
@@ -851,6 +880,844 @@ fields used by fewer than ~5% of decls of a kind go there.
   ([namespace.def.general]/7); `LookupTables::using_directives(ctx)` and
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
+  `LookupTables::keys()` iterates every `(context, name)` key, in no
+  order (a scan of the whole table, for §4.3.1's written-name check).
+
+#### 4.3.1 Qualified lookup into a namespace on the finished unit (WP-3848)
+For tooling clients that read the `Ast` after the translation unit (no
+live sema), `kiln_ast::ns_lookup` answers `N::name` by [namespace.qual]/2,
+on the unit as it is or under a counterfactual view (a client moving
+declarations asks what lookup would find after the move; kiln applies the
+hiding, the closure and the using-declarations, the client does not):
+
+```rust
+pub enum NsRef { Real(DeclId), New(u32 /* index into cf.new_ns */) }
+pub struct NewNs { pub parent: NsRef, pub name: Symbol, pub inline: bool }
+pub struct NsCounterfactual<'a> {
+    pub new_ns: &'a [NewNs],
+    pub rehome_ns: &'a [(DeclId /*namespace*/, NsRef /*new parent*/)],
+    pub add: &'a [(NsRef /*namespace*/, DeclId)],
+    pub remove: &'a [(NsRef /*namespace*/, DeclId)],
+}                                   // Default / NsCounterfactual::NONE: the unit
+pub fn lookup_in_namespace(ast: &Ast, ns: NsRef, name: DeclName,
+                           cf: &NsCounterfactual) -> Result<NsLookup, NsViewError>
+pub fn resolve_ns_path(ast: &Ast, cf: &NsCounterfactual, from: NsRef,
+                       path: &[Symbol]) -> Result<Option<NsRef>, NsViewError>
+pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual)
+                  -> Result<Vec<(NsRef, Vec<NsRef> /*path*/)>, NsViewError>
+pub struct NsLookup { pub found: Vec<NsFound> }
+pub struct NsFound { pub decl: NsRef, pub how: NsHow }
+pub enum NsHow { Own, Inline { via: NsRef }, UsingDecl(NsUsing),
+                 Directive { path: Vec<NsRef>, directive: Option<DeclId>, held: NsHeld } }
+pub enum NsHeld { Own, Inline { via: NsRef }, UsingDecl(NsUsing) }
+pub struct NsUsing { pub using_decl: Option<DeclId>, pub shadow: Option<DeclId>,
+                     pub at: NsRef, pub set: NsUsingSet }
+pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
+pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
+                       RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
+                       NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
+                       Unanswerable(DeclId), UsingNamesNothing(DeclId) }
+```
+
+- **Rule.** `ns` is a namespace (any declaration of it, or an alias,
+  followed), the translation unit (`::name`), or a view namespace; `name`
+  is any `DeclName` the tables key (identifiers, operator-function-ids).
+  It answers *ordinary* qualified lookup ([namespace.qual]/2: `N::name`
+  in an expression or a declarator), which considers every kind of
+  declaration. It does not answer the type-only lookups, which ignore
+  what is not a type (or namespace) and so may search the closure past
+  an own set that holds only non-types: the name after a class-key or
+  `enum` (`struct N::S`, [basic.lookup.elab]) and a nested-name-specifier
+  component (`N::S::m`, [basic.lookup.qual.general]/1). With
+  `namespace D { struct S {}; } namespace N { int S; using namespace D; }`,
+  `N::S` is the variable alone, while `struct N::S` names `D::S`, which
+  this query does not report. `resolve_ns_path` does the
+  nested-name-specifier lookup for namespaces.
+  The *own set* of a namespace `X` is what `X` declares under `name`
+  (all reopenings) plus what its inline namespace set declares
+  ([namespace.def.general]/7), without `ADL_ONLY` hidden friends
+  ([namespace.memdef]/3). If `N`'s own set is not empty it is the result
+  and the using-directive closure is not searched. Otherwise the result
+  is the union of the own sets of the namespaces of `N`'s closure: the
+  namespaces nominated by `N`'s namespace-scope using-directives (those of
+  its inline namespaces included, §4.3), then transitively those
+  nominated by each nominated namespace whose own set is empty. Each
+  namespace is searched once, so a cycle ends; `N` itself is never
+  searched again. Block-scope directives are not in the tables and are
+  not followed; an unnamed namespace is reached through its implicit
+  directive ([namespace.unnamed]/1). The answer is the one at the end of
+  the unit: the point of the query does not matter (a position-aware
+  variant is WP-3696 package 5a); a using-declaration's own point does
+  (below).
+- **Sets, never verdicts.** Every member of an overload set is returned;
+  ambiguity (two namespaces of the closure) is not resolved. A class or
+  enumeration and a variable, function or enumerator of its name in one
+  own set are both reported: the client applies [basic.scope.hiding]/2
+  (in an ordinary lookup the type is hidden). Each entity is reported once (by first
+  declaration); one both declared in a namespace and named by that
+  namespace's own using-declaration (`using ::f;` in `::`) is reported
+  `Own`. `decl` is `Real(d)`, `d` the latest declaration of its
+  entity (under a view, in declaration order: of declarations added
+  together, the last) or what a using-declaration brings in, or `New(i)` for a view
+  namespace found by its name (`NsFound::decl_id` gives the `DeclId` when
+  there is one).
+- **How** (`NsHow`). `Own`: declared in `N`. `Inline { via }`: declared
+  in inline namespace `via` (the innermost; first declaration or view
+  namespace) of `N`'s set. `UsingDecl(NsUsing)`: brought in by a
+  using-declaration of `N` or its inline set (this wins over `Inline`):
+  `using_decl` is the `Using`/`UsingEnum`, `shadow` the unit's
+  `UsingShadow` of that declaration (`None` when only the view brings it
+  in), `at` the namespace holding the using-declaration (where the unit
+  declares it, or the `add` namespace), `set` below.
+  `Directive { path, directive, held }`: found through the closure;
+  `path` lists the nominated namespaces (first declarations) from the one
+  `N`'s directive names to the one holding the declaration, `held` how
+  that namespace holds it (the three variants above), and `directive` is
+  the earliest `UsingDirective` declaration in `N` (any reopening, its
+  inline set, through `extern "C++"`/`export` blocks; an `add`ed one after
+  the unit's) that nominates `path[0]`. Every recorded directive has its
+  declaration (parsed or imported from a module image), so `None` is not
+  expected on a finished unit.
+- **Order guarantees.** Own results: table order (order of first
+  declaration, §4.3); under a view that changes the namespace tree, then
+  the entries of real namespaces moved into the inline set, re-homed and
+  new namespaces named `name`; then `add`s in slice order. A
+  using-declaration contributes, at its first entry, its whole set in the
+  order of the recomputing lookup. Directive results: the closure is
+  walked breadth first, each namespace's directives in declaration order
+  (`add`ed ones last, in slice order), so `path` is a shortest chain and,
+  among chains of that length, the first in declaration order; results
+  come in that visiting order, each namespace's own set in its order. An
+  entity two chains reach is reported once, with the first chain so found
+  (the shortest).
+- **Exact or refused.** Under a view kiln answers exactly or says it
+  cannot: a refused using-declaration set is flagged
+  (`NsUsingSet::NotRecomputed`), a refused lookup is
+  `NsViewError::Unanswerable`, a view that makes the program ill-formed
+  is `NsViewError::UsingNamesNothing`. It never returns a stale or
+  approximated answer unflagged.
+- **Contract.** Let P be the unit and V a view, and P′ any program
+  obtained by pasting each added declaration's text anywhere in an
+  opening of its destination and deleting each removed one.
+  "Well-formed" means kiln's own front end accepts the program with no
+  error. If P′ is well-formed apart from the outcomes of the queried
+  lookups themselves, and the view returns `Ok` with no `NotRecomputed`
+  flag, the result equals kiln's plain query on P′, an ambiguous result
+  (several entities) and an empty one (nothing found) included: the
+  queried lookup's own failure is an answer, not "anything". Same
+  declarations (kept ones by identity, moved ones by their pasted
+  copies), same `how`, same entity grouping, for every placement. If P′
+  is ill-formed elsewhere (conflicts in the destination and the like),
+  any result is permitted: the conflict refusals below are best-effort
+  diagnostics, not part of the contract. The tests check the contract
+  differentially (`assert_view_matches_move`): each view written out as
+  a program with the added declarations pasted at the start of their
+  destination's first opening and, separately, at the end of its last
+  opening, parsed by kiln and asked the plain query, a rejected program
+  skipped. The added declarations are pasted in declaration order
+  (moved redeclarations keep their order). Each found entity is
+  compared by its namespace's path and the texts of its declarations
+  there, the reported declaration by its text and its ordinal among
+  them, a namespace by its path, and `how` by namespace paths and the
+  text and namespace of the using-declaration or directive taken.
+- **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
+  the plain answer, on the plain path (the unit's tables and shadows,
+  `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
+  - `new_ns[i]` is a namespace that does not exist in the unit, named
+    `NsRef::New(i)`, a member of `parent` under `name`, inline if
+    `inline` (then its members are its parent's, as for a real one). It
+    has no members but what the view adds.
+  - `rehome_ns (d, p)`: namespace declaration `d` (not an alias) keeps its
+    identity and its whole content (members, using-directives, inline
+    namespaces, nested ones included) and becomes a member of `p`: its
+    name leaves its old parent and is found in `p`; if it is inline, its
+    members leave the old parent's inline set and join `p`'s. The last
+    entry for a namespace wins. This is the only way to move a namespace.
+  - Layout collisions are refused, every lookup under the view
+    `Unanswerable` ([namespace.def.general]/2 looks the name up in the
+    parent and its inline namespace set): a namespace re-homed or created
+    where the new parent (or a namespace of its inline set in the view)
+    declares its name (a namespace, which it would extend: the view does
+    not merge namespaces; anything else, an error), where the view adds a
+    declaration of the name, or where another re-homed or new namespace
+    takes the same name. Re-homing an unnamed namespace (its implicit
+    using-directive, [namespace.unnamed]/1, stays with the old parent)
+    and creating one are refused too. The blame is the declaration met,
+    else the namespace (for a new one, its nearest real enclosing
+    namespace).
+  - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
+    its own name (an unscoped enumeration's enumerators and a
+    namespace-scope anonymous union's members are added and removed as
+    declarations of their own, below), hides `ns`'s closure like any own declaration, and
+    is found through `ns`'s inline enclosing namespaces and through
+    directives reaching `ns`. The view does not say where an added
+    declaration is inserted, so it has no place in the declaration order:
+    a point-of-declaration check that meets one is refused (below). An
+    added declaration whose entity has another declaration the view does
+    not remove is a partial move (the pasted declaration would declare a
+    different entity, or redeclare one elsewhere): a lookup that meets it
+    is `Unanswerable(declaration)`. A template's explicit specializations
+    and partial specializations (their written declarations) count as its
+    declarations, and an explicit instantiation of it (no declaration the
+    view could remove) always makes its move partial. A class template
+    moves partially too when a member's explicit specialization written
+    outside the class (`template<> void A<int>::m() {}`, which the view
+    cannot remove), a member's explicit instantiation, a member template
+    with explicit or partial specializations, or a written deduction
+    guide of its namespace not in `remove` is left behind. A friend
+    declaration, a block-scope `extern` declaration or a redeclaration in
+    an `extern "C"` block elsewhere left behind is a partial move too
+    (refused, though some such moves are well-formed). An explicit
+    specialization or partial specialization in `add` is found only
+    through its template: it is skipped when its template is added to the
+    same namespace, and `Unanswerable(specialization)` for a lookup of
+    its name there otherwise. An unscoped enumeration's enumerators, a
+    namespace-scope anonymous union's members (the table's
+    `IndirectField`s; the union's variable and class carry them) and a
+    namespace-scope structured binding declaration's bindings (its
+    unnamed variable carries them, [dcl.struct.bind]) are declared in
+    the namespace with what carries them: a lookup that meets
+    one removed without its carrier, or kept while its carrier is
+    removed, is `Unanswerable(member)`; one of a member's name in a
+    namespace its carrier is added to without it, or a member added
+    without its carrier, is `Unanswerable(declaration added)`. Moved
+    along, each is an added declaration like any other (the conflict
+    test below included). A tuple-like binding's holding variable
+    moves with its binding and takes no part in the conflict test.
+    A class or enumeration first declared by an elaborated-type-specifier
+    ([dcl.type.elab]/3, [basic.scope.pdecl]/7: `void f(struct E*);`
+    declares `E` in `f`'s namespace) is carried the same way by the
+    declarations whose extent contains the specifier (inside `extern
+    "C"`/`export` blocks too; found by binary search in the namespace's
+    member extents, §19): a lookup that meets such a class whose carrier
+    is removed while a declaration of it stays, or which is removed
+    without its carrier, is `Unanswerable(class)`; one of its name in a
+    namespace a carrier is added to without it (or without another
+    declaration of it) is `Unanswerable(declaration added)`. Moving the
+    class with its carriers answers. An added declaration whose written
+    unqualified class-key or type name (§18 `Type` references outside
+    function bodies) names a class of a namespace that does not enclose
+    the destination, which the destination may declare anew or find
+    differently, is refused the same way; without the written-reference
+    and extent tables, any class of the name in the unit refuses. An
+    added class carries its friends into its new namespace
+    ([namespace.memdef]/3: an unqualified friend is looked up in, or
+    declares a member of, the innermost enclosing namespace). The view
+    reads every declaration of the class (a class template's pattern),
+    and of each class and class template nested in it, a nested class
+    defined outside its class included, at most 64 deep; an added class
+    nested deeper makes every lookup in its new namespace
+    `Unanswerable(class)`. Carried are: friend functions and function
+    templates of the class's namespace (a qualified friend naming it is
+    counted as well, an over-refusal); friend classes, that is each
+    unqualified `friend class-key identifier` that names a class of a
+    namespace (not one found in a class scope: the class itself, a class
+    enclosing the friend, a base's member) or declares one; and friends
+    named by an unqualified template-id (`friend void g<>(int);`,
+    `friend class D<int>;`, under the template's name; a friend read
+    from a module image, whose written form is not carried, too). A
+    lookup of a friend's name in the class's new namespace is
+    `Unanswerable(friend's declaration or class)` when the friend may
+    conflict with, or redeclare, a declaration there (the test below): a
+    friend of a templated class (a class template, a partial
+    specialization, or a class nested in one) may have dependent types
+    and conflicts with any declaration of another entity; a friend
+    class conflicts with any declaration of the name but a class (a
+    template, a typedef, a variable or a function there make
+    `friend class D;` ill-formed or refused; another class is befriended
+    instead, and with none the friend declares one, which no qualified
+    lookup finds); a friend named by a template-id is always refused (its
+    template is looked up again from the new place). An elaborated
+    friend the view cannot name makes every lookup there refused. The
+    friends themselves are never found. A class with a member declared
+    outside it (`void C::m() {}`, `struct C::D {...};`, `int C::v;`, in
+    any namespace) is a partial move: those declarations stay behind
+    (the view cannot move a class member), where the move makes them
+    ill-formed. An added
+    declaration that may conflict with, or redeclare, a declaration of its
+    name in its new namespace is `Unanswerable(declaration)` too: an own
+    entry there (hidden friends included, a using-declaration's shadows as
+    its set in the view), a namespace the view puts there, another
+    `add` there, from any namespace (a using-declaration's set may have
+    grown since they stood together; another added using-declaration
+    counts by its set recomputed there, and always when the declaration
+    checked is a using-declaration too or two using-declarations of the
+    name are added there), or a friend an added class carries there. Two
+    declarations of different entities may
+    conflict unless both are functions without C language linkage whose
+    parameter-type-lists (or `...`) differ, or one is a function and the
+    other a function template ([basic.scope.scope]/4), or one is a class
+    or enumeration (not a template or specialization) and the other a
+    variable, function, function template or enumerator (the type is
+    hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
+    template and the rest are refused. A function is compared by its
+    parameter-type-list only when it is *stable* where it stands in the
+    view, both functions of a pair; otherwise it may conflict with any
+    other entity of its name. Stability is decided by default denial
+    (`View::stable`). The *edit front* is the first declaration (in
+    declaration order) the view removes or the first opening of a
+    namespace it adds to (the start of the unit when it creates or
+    re-homes a namespace). *ΔNames* is every name the view adds or
+    removes anywhere: an added or removed declaration's own name and the
+    names it carries (an unscoped enumeration's enumerators, a
+    using-declaration's shadows', the classes its
+    elaborated-type-specifiers declare or, for an added declaration, may
+    declare anew in its new namespace), or every name when the view
+    creates or re-homes a namespace, adds or removes a using-directive or
+    namespace alias, or moves a declaration whose carried names are not
+    known. A deduction guide added or removed puts its template's name
+    in ΔNames (it changes what the name deduces). A declaration's
+    signature is its declaration outside a
+    function body and default arguments ([dcl.fct]/5), with the
+    base-specifiers of the classes around it.
+    A declaration is stable when one of these holds, and unstable
+    otherwise:
+    - R0, frozen prefix: a declaration the view does not move that
+      precedes the edit front (nothing before the first edit can bind
+      differently).
+    - After the front (kept) or moved: a function or typedef (a function
+      template is not: its template-head also decides redeclaration)
+      whose signature passes table B, rule K, the elaborated rule E2,
+      and, for each written reference of its signature (outside a
+      function body and default arguments), table A. A missing
+      written-reference table or extent, or a nesting deeper than 64,
+      makes it unstable.
+
+    Two properties of a type entity are kept apart. *ID*: the name
+    binds to the same entity in every program the view stands for, and
+    that entity's identity does not depend on the move. *CONTENT*: a
+    lookup into a class (its members, bases, in-class
+    using-declarations, and for a specialization its instantiation)
+    finds the same member. A class used as a type needs ID; a class used
+    as a qualifier needs ID for itself and CONTENT for the name after
+    it. Every row is matched exhaustively, by role and lookup kind and
+    then by entity kind: no arm accepts by default.
+
+    Table A, written names (`role`, `how`, §18.7.2). *Bind*: a kept
+    declaration's name, and a moved one's qualified name, is not in
+    ΔNames; a moved declaration's unqualified name finds, at its new
+    place, the only entity of its name on the chain of its new
+    namespace and each namespace enclosing it in the view (their own
+    sets, the namespaces their using-directives nominate included), or
+    is a direct member of a class around it (rule K).
+
+    | role | how | rule |
+    |---|---|---|
+    | `Type`, `Template` | `Unqualified`, `Qualified` | Bind, then ID by entity: a class or enumeration not (in) a specialization or template; a typedef or alias declaration stable where it stands; a class template by rule T; a using-declaration's shadow by its target. Anything else (variables, enumerators, functions, alias templates, concepts) is unstable. |
+    | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
+    | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
+    | `Type`, `Nns`, `Elaborated` | `Injected` | Accept arm *injected-own* (tally `+A:injected-own`), with exactly these preconditions: the name is unqualified; it is written inside the definition of the class it names (a class around the declaration); that class is not (in) a specialization; rule K holds for the declaration. It is then found in class scope, before any namespace, wherever the class goes, and names the class (ID). Every other injected-class-name (a base's, a class template's, a qualified one) is refused by rule *injected* (`-A:injected`). |
+    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
+    | `Elaborated` | `Qualified` | As a qualified `Type`. |
+    | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
+    | any | `None`, `Member`, `Adl`, `Both`, `Builtin` | Unstable; a builtin name without an entity is skipped. A qualifier through a `decltype`, a splice or a member access is unstable. |
+
+    A name the declaration itself declares (its declarator-id, a
+    parameter, a template parameter) is skipped. E2: an
+    elaborated-type-specifier that declares its class (`void f(struct
+    S*);`: written elsewhere it may name an existing class instead,
+    [basic.lookup.elab]), a class-specifier inside the declaration, or a
+    class of its namespace with no extent: stable only by R0.
+
+    Table B, type forms (the written types, sugar included, never the
+    canonical type: a function's parameter types as written, a
+    typedef's aliased type). Builtin, cv, pointer, reference, array
+    without a bound, parenthesized, function without `noexcept(expr)`,
+    member pointer, elaborated with a namespace or type prefix,
+    template-id: walk the children. A *value*: a non-type template
+    argument anywhere in a written template-id (a nested-name prefix
+    included: `W<sizeof(S)>::Inner`), an array bound, `noexcept(expr)`,
+    a bit-precise or vector width, a class or enumeration reached
+    without its template-id sugar that is (or is a member of) a
+    specialization; `sizeof`, `alignof` and `noexcept` operands live
+    there. A value makes the declaration unstable when its signature
+    writes any name with an entity (`sizeof(S)` reads `S`'s
+    definition). An operand (`decltype`, `typeof(expr)`, a splice, a
+    pack index), a placeholder (`auto`, a deduced class template), a
+    dependent form or any form the walk does not handle makes it
+    unstable: what the operand reads (a deduction guide, an overload)
+    has no written reference to check.
+
+    Table C, implicit inputs (no written reference; one rule each):
+
+    | input | carried by | rule |
+    |---|---|---|
+    | T: default template arguments | a template-id of a class template | Every declaration of the template precedes the front (none is moved: a later redeclaration may add a default whose names bind differently), and each default argument is identity-only: built from the template's own parameters, builtins, cv, pointers, references and template-ids of class templates (rule T again), with namespace qualifiers only. No member after `::`, no value, no operand, no alias template (`allocator<T>`, `char_traits<C>`, `default_delete<T>` pass; `sizeof`, `typename X<T>::type`, `decltype(...)` do not). The specialization's identity is then a function of the written arguments' ID. |
+    | specialization content | a class qualifier | CONTENT C1 only. |
+    | values, operands | table B | Unstable, as table B says. |
+    | K: class-scope lookup | a declaration written inside a class (a friend a moved class carries) | Each class around it, out to its namespace (through `extern` and `export` blocks only), is not templated, not (in) a specialization, and defined with no base-specifier; else unstable. A name then binds to a direct member of such a class or goes to the namespace rules. |
+    | declaring effect of an elaborated-type-specifier | table A, `Elaborated` | E1, E2, with the carrier rule and ΔNames. |
+    | template-head, constraints | a function template | Unstable after the front. |
+    | alias template substitution | an alias template | Unstable. |
+    | parameter type adjustment | decay, top-level cv | A function of the written type's identity: nothing to check. |
+
+    The functions (and function templates) a namespace's table holds
+    under the name are grouped into entities as in the unit only when
+    they stay put: with two or more of their declarations left in the
+    view (redeclarations included, C language linkage aside), each must
+    be stable where it stands, else the lookup reaching that namespace
+    is `Unanswerable(the first one that is not)`. Two or more
+    declarations of one function the view adds to one namespace stay one
+    entity only when each is stable there, else
+    `Unanswerable(the first one that is not)`: `void g(struct B2*);
+    typedef B2 Base; void g(Base*);` with both `g` moved away from that
+    `Base` declares two. `void f(W<int>); void
+    f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
+    class template `W` and a guide moved in before them, they declare
+    two. Memoized per `(namespace, name)`.
+
+    Route uniqueness: the program the view stands for orders an added
+    (moved or added) using-declaration or using-directive against the
+    kept ones by where the text is pasted, so which route reaches an
+    entity can depend on the paste. When an entity of the result is
+    reached by two or more routes and one of them uses an added edge,
+    the lookup is `Unanswerable(that added declaration)`. A route is a
+    holding in a namespace's own set (declared there, through an inline
+    namespace, through a using-declaration: each distinct one counts),
+    times the routes to that namespace through the using-directive
+    closure: a namespace with two incoming directives from the
+    namespaces the walk expands (two in one namespace nominating it
+    included), or reached from such a namespace, has several. An edge
+    is added when the view adds its using-declaration or
+    using-directive, or its namespace joins an inline set only in the
+    view; a route through an added edge stays added transitively. The
+    route that is the only one is answered. Applied to the query's own
+    lookup, not to a using-declaration's recomputation (which reports a
+    set, not a route). `void g(char); namespace A { using ::g; }
+    namespace B { using ::g; }` with `A`'s using-declaration moved to
+    `B`: `B`'s lookup of `g` is refused (pasted first, the moved one is
+    the route).
+
+    Completeness grows only by adding one accept arm per change, with
+    its proof, its generator carrier and a live negative twin (a fixed
+    case whose plain lookup really differs between P and P′, which the
+    view refuses), never by removing a hazard. A widening of an
+    existing arm (the injected-class-name of a class template or of a
+    class with bases, a qualified use) stays a refusal until it is its
+    own arm with that evidence. A refusal is expected to
+    be retried through an exact path that reparses the moved program
+    (WP-3994; no API yet). A block-scope `extern` declaration of the name whose
+    innermost enclosing namespace is the new one counts as a declaration
+    there and conflicts with any other entity (it is not compared). A
+    lookup of a name that a block-scope function or `extern` variable
+    declaration inside an added declaration declares is
+    `Unanswerable(the added declaration)`: it binds the name in the new
+    namespace ([dcl.meaning.general]/3.5), which the view does not
+    check. A
+    `UsingDirective` adds its directive to `ns` (its target is the
+    nominated namespace; an alias resolves). A
+    `Using`, `UsingEnum` or one of their shadows (which stands for its
+    using-declaration) adds the using-declaration, `at` = `ns`. A
+    `NamespaceAlias` is found under its name and `resolve_ns_path`
+    follows it. `add`s are never removed.
+  - `remove (ns, d)` drops declaration `d` from `ns`: the entity stays a
+    member while an ordinary declaration of it there (not a friend
+    declaration, not a block-scope `extern`) is left, so removing a
+    friend declaration keeps the namespace-scope one, removing the
+    namespace-scope one leaves a hidden friend (not found), and moving an
+    entity declared twice removes both declarations. A remaining
+    declaration is reported in place of a removed one. `ns` must be the
+    namespace `d` is a member of past `extern "C"`/`export` blocks (for a
+    shadow, its using-declaration's); any other namespace, such as the
+    enclosing namespace of the inline namespace that declares `d`, is
+    `NotAMember` (an inline namespace's members are removed from the
+    inline namespace, and so from its enclosing ones). Scoping matters for one entity declared
+    in two namespaces (`extern "C"` functions): removing `a::f` keeps
+    `b::f`. Removing a `Using` or one of its shadows removes the
+    using-declaration; removing a `UsingDirective` drops that directive
+    (the namespace still nominates the target if another directive of it
+    does).
+  - **Using-declarations are recomputed.** Under a non-empty view each
+    using-declaration found brings in a qualified lookup of its
+    using-declarator's name in the namespace its qualifier named in the
+    unit (identity kept under re-homing; `::` is the translation unit),
+    by this same rule under the same view, recursively
+    (`NsUsingSet::Recomputed`), seeing only what precedes the
+    using-declaration ([namespace.udecl]/11), the rule the unit's
+    shadows follow: a declaration counts when an ordinary declaration of
+    its entity in that namespace (not a friend declaration, not a
+    block-scope `extern`) comes before the using-declaration in the
+    unit's declaration order, a using-directive when it does. So an
+    unrelated view gives the plain answer, one declared after it is not
+    brought in, and a removed target is not. An added declaration or
+    using-directive met by the recomputation, an added using-declaration
+    itself, and a re-homing that moves one of a declaration and the
+    using-declaration (inside a re-homed namespace) without the other
+    leave the order unknown: the set is refused (`NotRecomputed`), never
+    guessed. An added using-declaration (moved into real namespace `t`)
+    is recomputed with no point of declaration and is exact when every
+    place in `t` gives the same set: its qualifier still names the same
+    namespace written anywhere in `t` (each component, looked up with
+    only the declarations and using-directives that precede `t`'s first
+    declaration, finds exactly the namespace or alias it found in the
+    unit: the first one, unless after `::`, only when no namespace from
+    `t` out to the translation unit declares its name nor does any
+    namespace their using-directives, or the translation unit's,
+    nominate, transitively; it is then looked up in the translation
+    unit, each later one in the namespace before it), `t` is not inside a re-homed namespace, the lookup meets no added
+    declaration or using-directive and none inside a re-homed namespace,
+    and every declaration and using-directive it reads (nested
+    recomputations included) precedes `t`'s first declaration, and
+    nothing it brings in may conflict with a declaration of its name in
+    `t`, before or after ([namespace.udecl]/14; the test of added
+    declarations above); otherwise `NotRecomputed`. Each
+    declaration brought in is reported as the declaration the unit's
+    shadow names (unless the view removes that declaration), else its
+    latest declaration before the using-declaration that the view keeps;
+    for an added using-declaration, its latest declaration before `t`'s
+    first declaration, and an entity redeclared between `t`'s first and
+    last openings is `Unanswerable(that declaration)`. The unit's lookup
+    table keeps one shadow per entity: when the view removes it with its
+    using-declaration, another using-declaration of the same namespace
+    naming that entity (`using ::g; using ::g;`) still brings it in. A using-declaration whose set becomes empty makes
+    the program ill-formed ([namespace.udecl]/1): the lookup that reaches
+    it is `NsViewError::UsingNamesNothing(using-declaration)`, also
+    through other using-declarations. When the set cannot be recomputed
+    exactly, the unit's shadows are reported flagged
+    `NsUsingSet::NotRecomputed`: a `using enum`, an enumeration or class
+    qualifier; a qualifier whose written name the view may change (below);
+    an order the view leaves unknown (above); a recomputation that
+    reaches a refused using-declaration (the flag propagates outward) or
+    a refused directive, or finds a namespace;
+    recomputations nested past 64 deep. Recomputations are cached per
+    query, so diamonds of using-declarations cost one recomputation each.
+  - **Written names are not re-resolved in place.** The namespace names
+    written in using-directives and using-declarations were resolved in
+    the unit; kiln does not redo that lookup under the view, it checks
+    whether the view may change it, and refuses then. An added
+    using-directive or using-declaration is written somewhere new: its
+    name is looked up again from the new namespace, on the unit (not
+    under the view), component by component with only what precedes the
+    new namespace's first declaration, or is that declaration (a
+    namespace's name is declared at its opening, so `namespace X {
+    namespace AX = X; }` is answered), the rule for added
+    using-declarations above; it must name what it named in the unit,
+    and the test of whether the view may change the written name (below)
+    applies on top. Otherwise, or when the name is not known, the
+    namespace is a new one, or it is inside a re-homed namespace, the
+    directive is `Unanswerable(directive)` (an implicit directive writes
+    no name and is kept). A namespace alias's target is
+    a written name too: `resolve_ns_path` following an alias, and an
+    alias given as a namespace position (the query, a parent, an `add`
+    or `remove` namespace), are `Unanswerable(alias)` when the view may
+    change its written target (the test below), or adds the alias where
+    the target as written does not name the same namespace (the
+    positional test above). A `remove` in any namespace, not only at
+    either end of a move, is seen by every lookup that reaches it. The written name of a
+    using-declaration is its nested-name-specifier (always known); a
+    using-directive's comes from the written-reference table (§18), found
+    through the declaration-extent table (§19) entry of the directive's
+    name, so it is known only when both tables were on (an unnamed
+    namespace's implicit directive writes nothing). The view may change a
+    known written name when it creates or re-homes a namespace, or adds
+    or removes a declaration (any kind, a using-declaration by its
+    shadows' names too), named like a component; adds or removes a
+    using-directive nominating a namespace in which a component's name
+    is found (nested-name-specifier lookup, in the unit); re-homes a
+    namespace that encloses the directive or using-declaration (lexically
+    or semantically) when the first component is unqualified (the scopes
+    its unqualified lookup searches move); re-homes a namespace that
+    holds, itself or in a nested namespace (4096 checked, else assumed),
+    a namespace whose own set, inline set or nominated namespaces find a
+    component's name in the unit (what it contributes moves with it: an
+    inline set, and where a using-directive's names appear,
+    [namespace.udir]/2); or may change an alias component's own written
+    target (followed 16 deep). Any other re-homing leaves the written
+    name as it is, so `using namespace std;` and `using std::swap;` are
+    answered under a re-homing unrelated to `std`. An unknown
+    written name may change under any view that creates or re-homes a
+    namespace, or adds or removes an alias, a type, a using-declaration
+    or a using-directive. A lookup that walks a directive whose written
+    name may change is `NsViewError::Unanswerable(directive)`; a
+    using-declaration's set is `NotRecomputed`. Moving functions and
+    variables refuses only as stated above: a possible conflict or
+    redeclaration in the new namespace (with a friend a moved class
+    carries there too), a partial move, a variable moved apart from the
+    anonymous union members or structured bindings it carries, or a
+    point-of-declaration check (a using-declaration recomputed with a
+    bound, or one added) that meets the added declaration, whose place
+    in the declaration order the view does not give.
+  - **Cost.** A lookup under a view costs time linear in the size of
+    `add` and `remove` plus the declarations of the name it looks up
+    and the namespaces it walks, apart from the using-declaration
+    recomputations it meets: `add` and `remove` are indexed once per
+    query (by namespace, by namespace and entity, by namespace and
+    name, the friends added classes carry by namespace and name, in one
+    walk of their declarations, and the names they declare for the
+    written-name checks), so each walked namespace reads only its own
+    adds, and of those only the ones a lookup of the name must read:
+    each namespace's adds are indexed once per query by their own names
+    (a using-declaration's shadows' too) and the names they may carry
+    or declare (an unscoped enumeration's enumerators, the classes their
+    elaborated-type-specifiers declare, the classes they name; an add
+    whose carried names are not known, such as an unnamed variable or
+    one without an extent, is read for every name). The stability check
+    (`View::stable`) reads the names a signature writes from positional
+    indexes of the written-reference table (unqualified, qualified and
+    base-specifier entries) and its parameter types' structure, ΔNames
+    and the edit front once per query, and, per name and namespace, the
+    namespaces from a moved declaration's destination out; each answer
+    is cached per query. The conflict test keys
+    what a namespace declares under the name by parameter-type-list
+    (functions without C language linkage), function template or other,
+    once per query and name, so n overloads moved together cost O(n)
+    per lookup of their name; a using-declaration's set there is keyed
+    the same way, so two sets of n compare in O(n). The written-name check of each directive
+    or using-declaration met also asks whether a namespace the added and
+    removed using-directives nominate finds a component's name, once per
+    name and query: the lookups run only when a namespace those reach
+    (through using-directives and inline namespaces) has a table entry
+    for the name, found by probing each table until the probes exceed
+    the unit's table count, then from one scan of its keys
+    (`LookupTables::keys`), so n directives moved together cost O(n)
+    plus at most that scan per lookup (the closure walk's visited set is
+    hashed past 32 namespaces, and the per-query caches and the
+    written-reference index are hashed too). The walk keeps each
+    namespace's parent and first directive in hash maps, and the
+    directive naming a target is found from a per-namespace index of its
+    directives by target, built once per query, so n directives cost
+    O(n), not O(n^2). The scaling tests count work units
+    (`ns_lookup::view_steps`: each own set read, each add read there,
+    each declaration the conflict test puts or compares, each written
+    name and type node the stability check reads) rather than wall
+    time. The elaborated-class checks read each lexical
+    context's member extents sorted once per query, a class's carriers
+    by binary search, and the unqualified class names written in an
+    added declaration from an index of the written-reference table by
+    name; the block-scope `extern` declarations are indexed by namespace
+    and name in one scan of the unit, once per query that needs them.
+  - A move is an `add` at the destination plus a scoped `remove` at the
+    source. To move an entity, list every declaration of it in `remove`
+    and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
+    plus the move (`legacy => acme`: `new_ns [acme in ::]`, `rehome_ns
+    [(legacy::a, New(0))]`, `add`/`remove` for `legacy`'s other members).
+  - **Errors** (`NsViewError`, checked before any lookup): a `DeclId`
+    past the unit (`NoSuchDecl`), a `New` index past `new_ns`
+    (`NoSuchNewNs`), a namespace position (the query, a parent, an `add`
+    or `remove` namespace) naming a declaration that is not a namespace,
+    alias or the translation unit (`NotANamespace`), a `rehome_ns` entry
+    that is not a `Namespace` declaration (`RehomeNotNamespace`), a
+    `Namespace` declaration, or an `extern "C"` or `export` block
+    (`LinkageSpec`, `Export`), in `add` or `remove`
+    (`NamespaceInAddRemove`: use `rehome_ns`, or list the block's
+    members), a `remove` naming a namespace the declaration is
+    not a member of (`NotAMember`), a cycle in the view's namespace tree
+    (`ParentCycle`). Then, while answering: `Unanswerable` and
+    `UsingNamesNothing` above.
+- **`resolve_ns_path(ast, cf, from, path)`** names a namespace under the
+  view: each component is looked up in the current namespace with the
+  rule above, as a nested-name-specifier ([basic.lookup.qual.general]/1:
+  only namespaces, aliases and types are considered, so a function or
+  variable of the same name neither answers nor hides), following
+  aliases. `Ok(None)` when a component finds nothing, a type, or two
+  different namespaces; an empty path is `from`. A refusal met on the
+  way is the error.
+- **`ns_closure(ast, ns, cf)`** lists the namespaces a lookup in `ns`
+  walks when nothing stops it: `ns`'s whole using-directive closure, `ns`
+  excluded, breadth first, each with its path (the same shortest-chain
+  rule as `Directive`).
+- **Shared with sema.** The closure walk is
+  `ns_lookup::walk_closure(start, order, edges, visit)`, generic over the
+  namespace representation; sema's qualified lookup
+  (`Sema::lookup_qualified_walk`) calls it through
+  `walk_using_directive_closure` depth first with its own per-namespace
+  acceptance (lookup kind filter), the query breadth first over the
+  view. Both
+  visit the same set of namespaces. The visited set is a list up to 32
+  namespaces and a hash set past it.
+- **Cost.** Computed from the existing tables (`lookup_local`,
+  `using_dirs`, `inline_children`, member lists); nothing is stored, no
+  per-declaration memory. Finding `directive` scans the member lists of
+  `N`'s reopenings once per distinct `path[0]`; a non-empty view reads
+  each walked namespace's directive declarations from its member lists
+  instead of `using_dirs`, once per namespace per query (cached in the
+  query). A recomputed using-declaration costs one nested lookup, once
+  per query. Checking a directive's written name reads an index of the
+  written-reference table's directive and alias entries, built by the
+  first view that needs it (one scan) and shared by later queries on
+  the unit (a query builds its own if the table has grown since); each
+  written name is checked once per query, a re-homing by a walk of the
+  re-homed namespace's subtree. The paths are built incrementally (each
+  namespace's path extends its parent's), so the cost is linear in the
+  size of the output.
+- Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
+  over reopenings; nested inline namespaces and one reopened non-inline;
+  a three-directive chain with a cycle; own name hides the closure; two
+  chains to one declaration; using-declarations; hidden friend; an
+  operator-function-id; unnamed namespaces; a block-scope directive;
+  counterfactual add, scoped remove and move; a destination namespace
+  that does not exist (`legacy => acme`); new and re-homed inline
+  namespaces, nested ones included; added and removed using-directives,
+  using-declarations, shadows and aliases; a using-declaration recomputed
+  (an overload removed), refused when the recomputation meets an added
+  declaration (`to_s` moved from after the using-declaration to the
+  namespace it names, in source order), an added using-directive, an
+  added using-declaration or a re-homing moving a declaration relative to
+  it; per-declaration removal (a friend declaration, a namespace-scope
+  one, one of two redeclarations); a partial move (only a definition)
+  refused, the full move answered, the remaining declaration reported;
+  an added `using std::swap;` exact, and refused for each failed
+  condition (the first component redeclared in the new namespace or
+  nominated at the translation unit, an added declaration met, a later
+  declaration of the name); its qualifier looked up from the new
+  namespace by position (an alias declared after it, unqualified and
+  after `::`; a component declared in a later reopening; a component made
+  ambiguous by a later inline namespace: refused; a namespace reopened
+  later: answered); a conflict with the new namespace's function of the
+  same parameter-type-list (before and after) or variable refused,
+  another overload answered; a function moved next to one of the same
+  parameter-type-list, a class next to its declaration, or a function
+  next to a using-declaration bringing such a one in, refused, another
+  overload answered; a shadow whose declaration is removed reporting
+  the one left; a function template moved without its explicit
+  specialization or with an explicit instantiation refused, with the
+  specialization answered, moved with it answered, moved alone refused;
+  a using-declaration moved with an overload from its namespace
+  (answered, refused once the named namespace gained a clashing
+  overload); an added using-directive's written name looked up from its
+  new namespace (a nearer namespace of the name, one a directive there
+  makes visible, an alias declared after it: refused; the same
+  namespace, and after `::`: answered; a namespace declared after the
+  destination: refused); an unscoped enumeration and an anonymous union
+  moved without their members (refused at both ends), with them
+  (answered), an enumerator alone and one into a namespace with a
+  function of its name (refused); a removal in a third namespace seen
+  through a directive, a using-declaration (recomputed; emptied: an
+  error) and an alias on a qualifier (refused); a namespace or alias
+  added under a component's name (a using-declaration's qualifier and a
+  using-directive's name refused; an alias's target followed by
+  `resolve_ns_path` or given as the namespace refused, an unrelated new
+  namespace answered; an alias moved where the target names another
+  namespace refused); an alias moved into the namespace it names
+  (answered); a directive moved into a namespace declared before its
+  target (refused); a move of 4,000 enumerators and 16,000 functions
+  whose lookup stays within a constant factor of the same move without
+  enumerators (linear cost); a class moved with a friend that conflicts
+  in its new namespace (return type, a second definition, a friend
+  redeclaring a function of the old namespace, a nested class's friend,
+  a friend function template, against an added declaration and another
+  moved class's friend: refused; another parameter-type-list and no
+  declaration there: answered); a friend of a class template, of a
+  member class template (against a return type and a definition), of a
+  nested class defined outside its class (refused); a member defined
+  outside its class (function, nested class, static data member, a
+  nested class's function, a class template's function: the class
+  refused; members defined inside: answered); a `friend class D;`
+  against a class template, a typedef (refused), another class, none,
+  and one found in the class (answered); a friend template-id
+  (refused); friends 10 deep (refused against a function there;
+  others answered) and a class nested 70 deep (refused); a namespace
+  re-homed or created where its new parent (or an inline namespace
+  there) declares a namespace or variable of its name, or beside another
+  of the same name (refused); an unnamed namespace re-homed or created
+  (refused); a class, function, variable, typedef or class template
+  moved without the class its elaborated-type-specifier declares (a
+  member's, a friend's, inside `extern "C++"`: refused at both ends),
+  with it (answered), and one naming an existing class of the old
+  namespace (refused) or a global class, or naming it in a function
+  body (answered); a class template moved without a member explicit
+  specialization, member explicit instantiation, member template
+  specialization or deduction guide left behind (refused), with the
+  guide (answered); a block-scope `extern` of the moved name in the
+  destination, in a function or a member function, of either
+  signature (refused) and of another name (answered); a class moved
+  beside a variable, function or enumerator of its name and a variable
+  beside a class (answered), a class beside a typedef or an
+  enumeration, a class template beside a variable and a function
+  template beside an enumerator (refused); a lookup through a star and
+  a chain of 1,000, 2,000 and 4,000 directives (linear cost) and an
+  `ns_closure` of such a chain (bounded by its output's size); a
+  structured
+  binding declaration moved
+  without its bindings, a binding without it (refused at both ends) and
+  all together, tuple-like too (answered); 1,000, 2,000 and 4,000
+  using-directives moved together (linear cost); 2,000 overloads moved
+  together against 500 (four times the work units), and a moved
+  using-declaration of 2,000 overloads beside another against 500 (the
+  same); a lookup walking
+  1,000 using-directives with 4,000 adds against 1,000 (the same work
+  units: each namespace reads its own adds); a function moved next to an
+  overload whose parameter types it shares only after the move (a class
+  or typedef of the same name nearer the destination, a qualifier's
+  namespace there, a constant in an array bound, a type through a
+  using-directive, the other overload moved too, a moved class's
+  friend, a destination function `f(S)` once `S` and `f(T)` move in, a
+  moved typedef, alias chain, constant, reference variable, function
+  typedef or alias template whose own names read differently, a
+  typedef reached by a qualified name, a parameter written with
+  `decltype` (a removed deduction guide making it the moved function's
+  type, a parameter's type): refused, or one function) and
+  with names that read the same (a type of an enclosing namespace, a
+  `::`-qualified, a class through a
+  using-directive of the unit, a default argument calling a function:
+  answered); two functions of the destination that redeclare one
+  entity until a class template and its guide move in before them
+  (refused); a value in a written nested-name prefix
+  (`W<sizeof(S)>::Inner`, a class or an enumeration member: refused); a
+  moved using-declaration beside the destination's own (in it, in its
+  inline namespace, through a third namespace's directive) and a moved
+  directive reaching a namespace a kept one reaches (refused), and one
+  reaching a namespace only it reaches (answered); a namespace's own `using ::f;` beside `f`'s declaration
+  (`Own`); two using-declarations of one entity, either moved out (the
+  other still brings it in); a moved using-declaration naming an
+  entity redeclared before the destination (its latest declaration) or
+  between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
+  destination (refused); the differential harness on every view test
+  above, on a fixed-seed generator (1,000 units; 2,500 for each of six
+  seeds with `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` picks one; every
+  generated declaration carries a unique comment token, and a
+  using-declaration or directive taken is keyed by its ordinal among
+  those written alike), built from gadgets (each a meaning a move can
+  change: a shadowing typedef or class, an array size read by
+  `sizeof`, a specialization selected by a value, `Cond<...>::type`, an
+  argument-dependent `probe`, a tag declared or named, a deduction
+  guide) reached through carriers (one per row of tables A to C: a
+  terminal name, namespace and class qualifiers, inherited and typedef
+  members, injected names, in-class using-declarations, typedef and
+  alias chains, bases, template arguments and defaults, member
+  pointers, array bounds, `noexcept(expr)`, elaborated specifiers,
+  nested classes and enumerations, friends in classes with and without
+  bases, a template redeclared after the front with a default),
+  well-formed by construction (the published rejection rate counts
+  generated sources kiln rejects, under 30%; separately, about 25% of
+  the moved programs the harness writes are ill-formed or unspellable
+  and skipped); members moved, removed only or left; every name looked
+  up in the source, the destination and the unit. A test-only tally
+  (`view_tally`) names the accept arm of each stable answer and the
+  rule of each refusal; the harness prints both. The default run (in
+  CI: one seed, 1,000 units) must hit every accept arm at least 10
+  times with a matched answer and every gated refusal rule at least
+  once; the full run (`KILN_NSQ_GEN_FULL=1`, six seeds of 2,500 units,
+  at least 50 hits per accept arm) is the check before landing a
+  change to the stability test. A negative twin per refusing
+  rule of tables A to C (a fixed case the view refuses by that rule,
+  its gadget asserted live: the moved program's entity count differs
+  from what the written types give), the earlier review repros, and a
+  completeness corpus that must answer (library-style parameters
+  declared before the edit, `std::string` and `std::vector<int>`
+  shaped; a class moved with its functions; a class through the unit's
+  using-directive; a lookup the move makes ambiguous; a direct nested
+  class through its class after the front; an elaborated specifier
+  naming a class of the prefix; a base-less class moved with its
+  hidden friend and a namespace `operator<<`; `std::vector<S>` and
+  `std::unique_ptr<S>` with `S` moved along); `ns_closure` under a
+  view refusing a closure whose routes the move reorders; an `extern "C"`
+  block in `add` and `remove` (an error) and its member moved
+  (answered); a `using enum` flagged
+  and the flag propagated through another using-declaration; an emptied
+  using-declaration (directly and through another) an error; the
+  point-of-declaration rule (a later overload, a hidden friend
+  redeclared later, a later redeclaration); the depth bound and a
+  40-deep diamond; written names checked with and without the
+  written-reference table (a new namespace, an added alias, a re-homing,
+  `::`-qualified, a function move); re-homings under `using namespace
+  std;` and `using std::swap;` (unrelated: answered; an inline namespace
+  declaring `std` moved in, the enclosing namespace moved: refused); the directive-declaration path with
+  an unnamed namespace and `extern "C++"`; `extern "C"` scoped removal; a
+  removal from the wrong namespace; every other `NsViewError`, parent
+  cycles included; `resolve_ns_path`; `ns_closure`; every plain query
+  also under an unrelated view, which must give the same answer), each
+  plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
@@ -859,7 +1726,13 @@ fields used by fewer than ~5% of decls of a kind go there.
 For a template declaration (whose payload carries no `RedeclGroup` of its
 own), `prev(d)` follows the template's pattern redeclaration chain back to
 the previous template (`described_template`), just as `first(d)` and
-`latest(d)` do (WP-3781).
+`latest(d)` do (WP-3781). For a friend function template instantiated from a
+class template pattern (`Substituter::friend_function_template`, WP-3897),
+`instantiated_from` is recorded only on the instantiated friend template
+declaration itself — never on an earlier written namespace-scope declaration
+in the same redeclaration chain (`Sema::inst_template` and
+`Sema::inst_lexical_class` find the defining friend redeclaration along
+`redecls_of`).
 Types and template keys refer to `first` (spec/types.md: `Record(first)`),
 lookup returns `latest`, codegen emits from `definition`. A redeclaration
 merges into its predecessor's group (sema checks compatibility). The
@@ -874,42 +1747,100 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
 mangling, reflection and tooling clients (which read the `Ast` after the
 translation unit, when sema is gone) ask one computation:
 
-- `Ast::linkage(d) -> Linkage { None, Internal, Module, External }` is
-  the language rule of [basic.link]/3-6. A variable, function, named
-  class or enumeration (or one with a typedef name for linkage
-  purposes), template or concept at namespace scope is internal in an
-  unnamed namespace or when `static` (or a non-template, non-volatile
-  `const` variable that is not `inline`, `extern`, attached to a named
-  module or of C language linkage), module when attached to a named
-  module and not exported, else external. A member takes its class's
-  linkage. A local entity has none, except a block-scope function
-  declaration or `extern` variable, which has its first declaration's
-  ([basic.link]/6). When it is the first, it declares a member of the
-  innermost enclosing namespace ([dcl.meaning.general]/3.5), so
-  [basic.link]/4 makes it internal in a function of an unnamed namespace
-  (`namespace { void g() { extern int v; } }`; WP-2623) and external
-  otherwise, whatever its function's linkage (`static void g() { extern
-  int v; }` declares an external `v`). **`extern "C"` in an unnamed
-  namespace** (WP-2624): a function or variable whose target scope is a
-  namespace (a block-scope `extern` one included) and whose first
-  declaration is in an `extern "C"` context keeps external linkage (and
-  C language linkage) in an unnamed namespace. This follows clang
-  (`getLVForNamespaceScopeDecl`, `getLVForLocalDecl`), not the letter of
-  [basic.link]/4 as CWG 1113 and CWG 1603 left it (every name in an
-  unnamed namespace is internal, and [dcl.link]/1, /4 then give it no
-  language linkage), which GCC 16.1 follows (internal; a local symbol
-  that keeps the C name; distinct from a global `extern "C"` entity of
-  the same name). Kiln takes clang's model because its sema already does
-  (such a declaration is one entity with a global `extern "C"`
-  declaration of the same name, CWG 14), and its symbol is clang's (an
-  unmangled external name). `Ast::extern_c_escapes_unnamed_namespace`
-  owns the exception; `Ast::linkage`, `Ast::is_extern_c` and the
-  mangler's `has_internal_linkage` all read it. A namespace is
-  internal when unnamed or inside an unnamed one. Anything else (an
-  alias, a data member, an enumerator, a parameter, a deduction guide, a
-  closure type, a using-declaration or shadow) has none. Reflection's
-  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage`
-  read it (spec/reflection.md).
+- `Ast::formal_linkage(d) -> Linkage { None, Internal, Module, External }`
+  is the language rule of [basic.link]/3-6 (clang
+  `NamedDecl::getFormalLinkage`), without declared-type or
+  template-argument weakening. A variable, function, named class or
+  enumeration (or one with a typedef name for linkage purposes), template
+  or concept at namespace scope is internal in an unnamed namespace or
+  when `static` (or a non-template, non-volatile `const` variable that is
+  not `inline`, `extern`, attached to a named module or of C language
+  linkage), module when attached to a named module and not exported, else
+  external. A member takes its class's linkage. A local entity has none,
+  except a block-scope function declaration or `extern` variable, which
+  has its first declaration's ([basic.link]/6). When it is the first, it
+  declares a member of the innermost enclosing namespace
+  ([dcl.meaning.general]/3.5), so [basic.link]/4 makes it internal in a
+  function of an unnamed namespace (`namespace { void g() { extern int v;
+  } }`; WP-2623) and external otherwise, whatever its function's linkage
+  (`static void g() { extern int v; }` declares an external `v`).
+  **`extern "C"` in an unnamed namespace** (WP-2624): a function or
+  variable whose target scope is a namespace (a block-scope `extern` one
+  included) and whose first declaration is in an `extern "C"` context
+  keeps external linkage (and C language linkage) in an unnamed
+  namespace. This follows clang (`getLVForNamespaceScopeDecl`,
+  `getLVForLocalDecl`), not the letter of [basic.link]/4 as CWG 1113 and
+  CWG 1603 left it (every name in an unnamed namespace is internal, and
+  [dcl.link]/1, /4 then give it no language linkage), which GCC 16.1
+  follows (internal; a local symbol that keeps the C name; distinct from
+  a global `extern "C"` entity of the same name). Kiln takes clang's
+  model because its sema already does (such a declaration is one entity
+  with a global `extern "C"` declaration of the same name, CWG 14), and
+  its symbol is clang's (an unmangled external name).
+  `Ast::extern_c_escapes_unnamed_namespace` owns the exception;
+  `Ast::formal_linkage`, `Ast::linkage`, `Ast::is_extern_c` and the
+  mangler's `has_internal_linkage` all read it. A namespace is internal
+  when unnamed or inside an unnamed one, and external otherwise (including
+  the global namespace `TranslationUnit`). Anything else (an alias, a
+  data member, an enumerator, a parameter, a deduction guide, a closure
+  type, a using-declaration or shadow) has none. Reflection's
+  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage` and
+  sema's redeclaration and module-exposure checks read `formal_linkage`
+  (spec/reflection.md).
+- `Ast::linkage(d) -> Linkage` (WP-3899) is the effective / symbol
+  linkage (clang `NamedDecl::getLinkageInternal`), starting from
+  `formal_linkage` (and `TemplateParamObject` from its type and value)
+  and weakening:
+  - explicit specializations, partial specializations, and instantiations
+    of function and class templates by the template's own linkage, and
+    specializations of function, class, and variable templates by the
+    linkage of every entity named by their template arguments (for
+    variable-template specializations, explicit specializations keep
+    their own declared linkage, instantiations take `static` from the
+    matched pattern, and only `[[clang::internal_linkage]]` on the
+    pattern weakens; template-argument weakening walks recursively
+    through compound types, parameter packs, nested specializations,
+    template template arguments, pointer / reference / member-pointer /
+    reflection / class-type NTTPs and `TemplateParamObject`s, and
+    closure types or local classes; a template argument never weakens to
+    `Linkage::None`, and the global namespace `^^::`, global namespace
+    aliases to non-TU-local namespaces, kept type aliases before
+    canonicalization, and `DataMemberSpec` types/annotations match
+    `kiln_abi::mangle::reflect`);
+  - non-`extern "C"` namespace-scope and class-member functions and
+    variables by their declared type (parameter types and non-deduced
+    return type for functions; variable type for variables), agreeing
+    with `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage for
+    every emitted symbol with linkage.
+- `Ast::is_tu_local(d) -> Option<bool>` (WP-3899) implements
+  [basic.link]/15-16 bullet by bullet on the finished `Ast`, independent
+  of `Ast::linkage`:
+  - `Some(true)` for unnamed namespaces (and namespaces inside them);
+    entities with internal formal linkage (/15.1.1); entities without
+    linkage (including type aliases/typedefs, function parameters, local
+    variables/classes/enums, and lambda closures) declared or introduced
+    within the definition of a TU-local entity (/15.1.2); namespace
+    aliases in a TU-local scope or aliasing a TU-local namespace; unnamed
+    types (unnamed classes/enums without a typedef name for linkage
+    purposes, and closure types) defined outside a class-specifier,
+    function body, or initializer (/15.2); specializations and partial
+    specializations of a TU-local template (/15.3) or with a TU-local
+    template argument (/15.4, /16, including reflection values, base
+    relationships `(D, B)` when `D` or `B` is TU-local per /16.3.2, and
+    `DataMemberSpec`s per /16.3.3), and members of TU-local class
+    template specializations; and `TemplateParamObject`s whose type or
+    value is TU-local (/16).
+  - `Some(false)` when none of /15.1-15.4 applies (e.g. locals inside a
+    non-TU-local function, a lambda in the initializer of a non-TU-local
+    variable, a namespace-scope variable or function with external formal
+    linkage whose declared type names a TU-local type — an exposure, not
+    TU-local — and non-entities such as data members and enumerators).
+    Note: /15.5 (specializations whose declaration or body is a module
+    exposure) requires sema's exposure state and is not checked here.
+  - `None` when undecidable on the AST (e.g. a cyclic dependency, an
+    unpopulated `DataMemberSpec` description, an unevaluated/dependent
+    template argument expression or type, or an unknown lifetime-extended
+    temporary).
 - `Ast::is_extern_c(d)` is clang's `isExternC`, the symbol view mangling
   and codegen read (`kiln_abi::mangle::is_extern_c` delegates): the
   first declaration is lexically inside an `extern "C"` linkage
@@ -921,6 +1852,30 @@ translation unit, when sema is gone) ask one computation:
   `extern "C"` context keeps it, as in clang (above), a block-scope
   `extern` one in an `extern "C"` function included. In C every function and
   variable with linkage has it.
+- `Ast::is_file_context(d) -> bool` (WP-3945; `crates/kiln_ast/src/linkage.rs`):
+  true when `d`'s semantic context (`ctx`) is a `Namespace` or
+  `TranslationUnit` (or `None`, i.e. `ast.tu`), looking through
+  `LinkageSpec` (`extern "C"` / `extern "C++"`) and `Export`
+  (`export { ... }`) blocks; bounded to `MAX_CTX` steps. Returns `true`
+  for global/namespace declarations, declarations inside namespace-scope
+  `extern "C"` or `export` blocks, namespaces, `ast.tu`, and unqualified
+  hidden friend functions (whose semantic context is the enclosing
+  namespace); returns `false` for class members (including out-of-line
+  definitions), function parameters/locals/block-scope `extern`s,
+  enumerators (whose semantic context is the `Enum`), and `Friend`
+  nodes. `kiln_abi::mangle` delegates to it.
+- `Ast::is_anonymous_namespace(ns) -> bool` and
+  `Ast::is_inline_namespace(ns) -> bool` (WP-3935; `crates/kiln_ast/src/linkage.rs`):
+  per-entity namespace predicates for tooling clients.
+  `is_anonymous_namespace(ns)` is true when `ns` is an unnamed namespace
+  (`NamespaceData::ANONYMOUS`). `is_inline_namespace(ns)` is true when
+  `ns` is a `Namespace` whose original definition (`Ast::first(ns)`)
+  carries `NamespaceData::INLINE` ([namespace.def.general]/3: every
+  reopening inherits the original definition's inlineness; distinct from
+  `Ast::written_inline(ns)` in §19.4, which reports whether the `inline`
+  keyword was written on that specific opening), and `false` for
+  non-namespaces (including `TranslationUnit` and `NamespaceAlias`).
+  `AstBuilder::is_inline_namespace` delegates to it.
 - `Ast::language_linkage(d) -> LanguageLinkage { Cxx, C, None }` is
   [dcl.link] for tooling clients: `C` when `is_extern_c(d)` (and `d`
   has linkage), `Cxx` for any other function or variable whose name has
@@ -938,6 +1893,156 @@ reads the payloads. Tests: `crates/kiln_parse/tests/using_linkage.rs`,
 `tests/conformance/dcl.link/extern-c-unnamed-namespace-ir.cpp`,
 `tests/conformance/meta.reflection.queries/linkage-block-scope-extern.cpp`,
 `tests/conformance/meta.reflection.queries/linkage-extern-c-unnamed-namespace.cpp`.
+
+### 4.6 Declaration order (WP-3900)
+
+The declaration arena is append-only (§2), so `DeclId` order is the
+order in which sema made the declarations. For tooling clients (a
+client asking "was `D` declared before this using-directive?") it is
+also the order of the declarations' loci, within this class:
+
+**The ordered class.** The written declarations of the translation unit
+(the declarations with a §19 row, `-fkiln-decl-extents`), excluding the
+exemptions below. Namespace- and block-scope declarations of every kind
+are in it: namespaces, aliases, using-directives and -declarations,
+variables, functions, their parameters and locals, classes and
+enumerations (their own declarations; their members are inside their
+bodies), templates and their parameters, concepts, structured bindings,
+the declarations of lambdas' bodies. `Ast::decl_order(sm)` (a
+`DeclOrder`, in `kiln_ast::decl_order`, built from the §19 table in one
+walk) answers `contains(d)`: `d` has a row, this unit owns it, and it is
+none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off form.
+
+**The guarantee.** For two declarations `a` and `b` of the ordered
+class, `a < b` exactly when `a`'s locus ([basic.scope.pdecl]) precedes
+`b`'s in the translation unit. Sema makes each declaration at its
+locus:
+
+- a declarator's declaration immediately after its complete declarator,
+  before its initializer, trailing requires-clause or body: its
+  parameters, the classes an elaborated-type-specifier in it declares
+  and the declarations in its default arguments, `noexcept` operand and
+  trailing return type precede it (`void f(struct Q*, int a = [] { int
+  k = 0; return k; }())`: `Q`, the first parameter, `a`, `k`, `f`), and
+  a variable precedes the declarations in its initializer;
+- a class, enumeration, namespace or concept immediately after its name
+  (a class's simple-template-id included): the declarations in a
+  base-clause, an enumeration's body or a concept's
+  constraint-expression follow it (a concept is made at its name, out
+  of lookup until its definition is complete, WP-3900);
+- a template parameter after its complete template-parameter
+  ([basic.scope.pdecl]/9): the declarations in its default argument
+  precede it (it is made after its default, WP-3900); a template's
+  parameters precede the templated declaration;
+- an enumerator after its enumerator-definition, an alias-declaration
+  after its defining-type-id, a namespace alias, a using-directive, a
+  `static_assert` and a consteval block at their end: the declarations
+  in them precede them (sema makes a `static_assert` and a consteval
+  block from their finished condition, a consteval block's body being
+  that of its synthesized lambda);
+- a for-range-declaration's variables (and an expansion statement's)
+  after the for-range-initializer ([stmt.ranged]/1, [stmt.expand]).
+
+Macro expansions change nothing (the tokens reach the parser in order:
+`#define M using namespace al; struct A {};` then `M` gives `al` < the
+directive < `A`). Comparing two `DeclId`s is O(1); the client needs no
+position.
+
+**Exemptions** (each confirmed by the investigation, WP-3900;
+`DeclOrder::contains` is false for each):
+
+- *Class bodies.* Member function bodies, default arguments, default
+  member initializers and exception specifications are parsed when the
+  outermost class completes (spec/parse.md §2.4), default member
+  initializers before the member function bodies written above them, so
+  their declarations (locals, using-directives, lambdas' locals, a class
+  an elaborated-type-specifier in a late-parsed default argument
+  declares at namespace scope) follow members written after them. Every
+  declaration written in a class body is exempt.
+- *Trailing requires-clauses.* A function's trailing requires-clause is
+  parsed before sema makes the function, since it takes part in
+  matching redeclarations ([basic.scope.scope]/4), so the declarations
+  in it (a requires-expression's parameters, lambdas' declarations, a
+  class an elaborated-type-specifier there declares) precede the
+  function and its template although its locus is before them: `void
+  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. The
+  declarations written from the start of the clause's expression to the
+  function's body (or the end of its declaration) are exempt; the
+  function itself is not.
+- *Enum-bases.* A named enumeration's enum-base is parsed before sema
+  makes the enumeration, since its fixed underlying type takes part in
+  matching redeclarations, so the declarations in it precede the
+  enumeration although its locus is before them (`enum E :
+  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). The declarations written
+  between the enumeration's name and its body are exempt; the
+  enumeration is not.
+- *Specializations.* An explicit specialization or explicit
+  instantiation of a class, function or variable template, or of a
+  member of a class template specialization, is keyed by the
+  specialization's `DeclId` (§19.1 "Keys"), which an earlier use may
+  have made (`S<int>* p;` before `template <> struct S<int> {};`).
+  Likewise a declaration written again under one `DeclId` (a repeated
+  specialization declaration, a repeated opaque enumeration
+  declaration): only its first row is ordered.
+- *Labels.* A label first named by a `goto` before its definition is
+  declared at the `goto`. The table does not say which came first, so
+  every label is exempt.
+- *Imported declarations.* Declarations an imported module or header
+  unit owns (`ModuleTable::owner(d).unit != 0`) are made when the
+  import builds them, in the image's record order (§19.7 `unordered`).
+
+Outside the class, and not written: implicit declarations (special
+members declared lazily at first use, implicit deduction guides,
+builtins and library builtins declared at first call), instantiations
+and their members (an instantiated function's using-directives and
+locals included), and the declarations an error recovery skipped have
+no row and no place in the order. Not suspects: tentative parsing
+declares nothing (spec/parse.md §2.1: the disambiguation scanner only
+classifies names), and a PCH snapshot restores its prefix's
+declarations before the main file's, in their own order.
+
+**The verifier.** `DeclOrder::violations` (`Ast::decl_order_violations(sm)`)
+walks the §19 rows in `DeclId` order, skipping the declarations
+`contains` rejects (it checks labels as below). From each row it bounds
+where the declaration's locus can be, in translation-unit order
+(`decl_order::tu_position`: the `#include` chain down to the file
+location, the expansion point for a macro token):
+
+- exactly, for the kinds whose locus is a token: a class, enumeration,
+  namespace or concept at the end of its name; a template parameter,
+  enumerator, alias-declaration, namespace alias, using-directive,
+  `static_assert` or consteval block at the end of its row; a linkage
+  specification or `export` block at its start;
+- between its name (its first token when unnamed) and the start of its
+  initializer (a variable), of its trailing requires-clause or body (a
+  function), or the end of its row (any other declarator, a
+  using-declaration);
+- a label at or before its definition's name;
+- a structured binding, and a variable whose row ends with neither a
+  `;` nor a `}` (`DeclEnd::Other`: a for-range-declaration's, a
+  condition's), at or after its name only: the row does not bound a
+  for-range variable's locus.
+
+It reports each declaration whose latest possible locus is before the
+earliest possible locus of a declaration with a smaller `DeclId`. Its
+limits: the tokens of one macro expansion compare equal (their
+locations follow the order the expansion allocated them in, not the
+order the parser reads them: a macro argument's tokens are not where
+its parameter is); a declarator made early or late within its bounds
+(a parameter made after its default argument, a variable after its
+initializer's first token) is not caught; structured bindings,
+for-range and condition variables are checked only against the
+declarations after them; labels only against those before them.
+`KILN_DECL_ORDER_VERIFY=1` in a kiln++'s environment turns the table on
+and reports each violation as the error `kiln internal check failed
+(KILN_DECL_ORDER_VERIFY): ...` (`drv_verify_decl_order`), so
+`KILN_DECL_ORDER_VERIFY=1 cargo xtask test tests/conformance` checks
+every unit of the corpus (WP-3900: no violation over its 8,850 tests).
+Tests: `crates/kiln_parse/tests/decl_order.rs` (the repro, the
+suspects, each nested locus above and each exemption by `DeclId`, the
+class-body exemption, and the checker over corpus directories in CI),
+`tests/conformance/decl_extents/order-using-directive.cpp` (the dump
+prints rows in `DeclId` order).
 
 ## 5. Expressions
 ### 5.1 Header
@@ -2034,7 +3139,16 @@ has no row; clang's `VisitCXXMethodDecl`), so a non-type argument no
 parameter deduces (`h<8>()`) still selects it; its `SpecInfo.from` is
 the pattern class's declaration, whose definition it is instantiated
 from (clang's member specialization info), the one exception to "an
-explicit specialization is never instantiated" ([temp.expl.spec]/7).
+explicit specialization is never instantiated" ([temp.expl.spec]/7)
+for functions. A class-scope explicit specialization of a member class
+template is likewise entered in each enclosing instantiation's member
+template. Its `SpecInfo.from` points to the written class specialization.
+`spec_pattern_class` returns that specialization's definition when
+mapping members, just as it selects the matched partial's definition
+or the primary's for other instantiations. A class-scope explicit
+specialization contributes no parameter level of its own. A template
+declared inside it substitutes its own arguments after those of the
+enclosing class (WP-3965).
 
 ### 8.4 Deduction results, substitution, instantiation stack
 - Deduction produces a `DeducedArgs` scratch (a `Vec<TemplateArg>` with
@@ -2065,7 +3179,11 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
 
 - `templates.oper_lookups: kiln_ast::oper_lookup::OperLookups`, insert-
   only: per expression (`ColdMap<ExprId, OperSetId>`, map name
-  `oper_lookup`) an interned set of `OperCandidate { decl, found }`
+  `oper_lookup`) and per statement (`ColdMap<StmtId, OperSetId>`, map
+  name `oper_lookup_stmt`, for dependent `CXXForRangeStmt` and coroutine
+  template body statements carrying the `operator co_await` set for
+  implicit `initial_suspend`/`final_suspend`, WP-3888) an interned set
+  of `OperCandidate { decl, found }`
   (`found` is the `UsingShadow` through which lookup found `decl`, else
   `decl`), in lookup order. Sets are interned by content (one `Vec` of
   spans into one `Vec` of candidates, and a content-hash index), so the
@@ -2077,14 +3195,19 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   whose operands can instantiate to a class or enumeration type — e.g.
   `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
   trigger `[over.match.oper]/1` and records nothing either, matching
-  §18.13.6, WP-3717; likewise every `&&` and `||` on a constraint's
+  §18.13.6, WP-3717, except for dependent `co_await`/`co_yield` (where
+  `await_transform`/`yield_value` can produce a class awaitable from any
+  operand type, WP-3805) and binary folds over `->*` (where an
+  intermediate built-in `p ->* m` on pointer and pointer-to-member
+  operands can yield a class or enumeration lvalue for a later `->*`,
+  WP-3842); likewise every `&&` and `||` on a constraint's
   normalization spine — top-level and parenthesized requires-clauses to
   any nesting depth, concept definitions, nested requirements, and
   substituted/instantiated constraints — is built via
   `act_on_constraint_binary` and records nothing, §18.12.4.1, WP-3775).
   A dependent expression that a
-  substitution rebuilds, still dependent (a generic lambda's body),
-  shares the set of its pattern.
+  substitution rebuilds, still dependent (a generic lambda's body or a
+  partially expanded fold), shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
   `OperLookups::set_of(e)` gives the interned id (equal ids are equal
   sets), `OperLookups::span(id) -> SetSpan { start, len }` where its
@@ -2385,8 +3508,109 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     pointer's designator names) computes it; the Oven calls it when it
     freezes a pointer whose register carries a union member designator
     (spec/oven.md "Union member designators"). A pointer without a
-    pointee type (a `void *` with no `designated`) and a past-the-end
-    pointer keep `NONE`.
+    pointee type (a `void *` with no `designated`) keeps `NONE`. A
+    past-the-end pointer (`past`, or at the end of its complete object)
+    lists the members of the object it is past (rule C4 below: `&t.u.a
+    + 1` and `&t.u.b + 1` are different values, WP-3869).
+  - **Designators** (WP-3869). The full designator of a pointer is
+    **derived on demand**, never stored: `consts::designate` is the one
+    walk from `(root type, offset, pointee, past, unions)` to a
+    `Designator`, and printing (§9.3), mangling (spec/abi.md,
+    `lvalue_path`), the union-path rules above (`canonical_union_path`,
+    `union_members_entered`, `union_path_member`) and clients
+    (`ConstStore::designator(value, env) -> Option<Designator>`) all
+    consume it.
+    ```rust
+    struct Designator {
+        root: PtrBase, root_ty: QualType, // the base object and its type
+        steps: Vec<Step>,                 // outermost first
+        past: bool,                       // one past the end of what `steps` designates
+        object_ty: QualType,              // the designated object's type, cv accumulated
+        natural: bool,                    // pointee type == object type (else a cast)
+        offset: u64,                      // the value's offset: derived, not identity
+    }
+    enum Step { Base { class: DeclId, is_virtual: bool },
+                Field { field: DeclId, union_index: Option<u32> },
+                Index(u64), Opaque }
+    ```
+    The value keeps only the identity-bearing extras a `(base, offset)`
+    pointer cannot recover, and only when it needs them: `past` (an
+    interior past-the-end pointer) and `unions` (a union entered off its
+    default member); every other pointer stores neither (`false`,
+    `NONE`) and pays nothing, in the Oven or in the store.
+    `designate` makes the canonical form:
+    - **C1** One direct base per `Base` step, never flattened
+      (`Shape::Record` lists direct bases first, then fields, then
+      every virtual base at its complete-object offset).
+    - **C2** A virtual base is one `Base { is_virtual: true }` step from
+      the most-derived class of the enclosing complete object (the root,
+      a member, an array element), however the source converted to it;
+      a base subobject is never entered by its own virtual bases.
+    - **C3** "Object + past": a past-the-end pointer designates the
+      object it is past, plus `past`. `&s.a + 1` is `[Field a]` + past,
+      `a + len` is `[.., Index(len - 1)]` + past (an `Index` never
+      equals the length), `&x + 1` is `[]` + past. `past` is the stored
+      bit or the offset being the complete object's size (whose
+      past-ness the offset implies, so the value stores `false`). The
+      object past is the one of the pointee type that ends at the
+      offset: the walk below runs at `offset - sizeof(pointee)`.
+    - **C4** Every union step carries `union_index` (its member's
+      position among the union's fields), the default member included.
+      The member is the one the union path names, if it holds the
+      target there, else the union's default member.
+    - **C5** For a `void *` with `designated`, the steps designate the
+      object the conversion named (of type `designated`), and `natural`
+      is false.
+    - **C6** Members at one offset (an empty base, a
+      `[[no_unique_address]]` member) are told apart by the target
+      type: a class is entered by its first member, in `Shape::Record`
+      order, that covers the position and holds a subobject of the
+      target type there; the walk stops at the outermost subobject of
+      the target type at offset 0.
+    - **C7** The record is total: where no member, element or base holds
+      the target (an incomplete type, a pointee without a size, a
+      reinterpreted offset), the steps end in `Opaque`.
+    Identity laws, for valid template arguments of one type:
+    - **L1** These are equivalent: template-argument-equivalent
+      ([temp.type]/2), equal `(root, steps, past)`, equal
+      `ConstValueId`, equal kiln mangling.
+    - **L2** The record never depends on which redeclaration was seen
+      first (bases are first declarations) or how the argument was
+      spelled (`&s.a + 1`, `s.a_arr + 1`, `(&s.a)[1]` meet in the Oven's
+      `(base, offset, past)`).
+    - **L3** The mangling is a function of the record: `so <type of the
+      designated object> L <base> E [<offset>] <union-selector per
+      union step> [p if past] E`, the plain `L <base> E` form when
+      there are no steps and no past.
+    The walk is linear in the depth of the designated subobject: each
+    level chooses one member (no backtracking), and "holds a subobject
+    of the target type" is memoized per `(type, position)` for the walk,
+    so a type whose unions repeat one member type (`union { N a; N
+    b; }`, nested 40 deep) costs depth times members.
+    The Oven freezes a pointer into a union in this canonical form
+    (`consts::canonical_union_pointer`, the cold path of a register
+    that carries a union member designator). Its arithmetic steps
+    within the members the designator names (spec/oven.md "Union
+    member designators"), so `past` reaches the freeze intact; the freeze still
+    re-derives it from the walk for a pointer the arithmetic gave
+    without a designator. Past the end of an element another element
+    follows, the pointer designates that element (C3); a pointer the
+    walk at its offset cannot lead through the members its designator
+    names, but the walk past the object before it can, is one past the
+    end of that object (`&u.a + 1` beside `int b[2]`). A union path
+    names members, not positions (`&q.b` and `&r.b` of two `union {
+    int a; int b; }` members share one), so it is `past` that tells
+    one past the end of `q.b` from `r.b` at the same address:
+    arithmetic that took a sibling array's extent would lose it.
+    A member pointer's `natural` (its own type: no base/derived path
+    and the member's declared type as pointee) is derived the same way,
+    `Ast::member_pointer_natural(value)`, not stored: it is a function
+    of `(ty, member, path)`, so it never splits a value.
+    `PrintEnv::size_of(ty)` (default `None`) gives the sizes C3 needs;
+    `PrintEnv::write_pointer(value, out) -> bool` (default false) lets
+    a client print a pointer-like value itself: the printer calls it
+    for every pointer, top-level or inside an aggregate, and uses its
+    text when it returns true.
   - `Function` bases carry offset 0 except in a C address constant
     (`(char *)f + 1`, C23 6.6p9, WP-1304).
   - A `LabelDiff` base is the difference of two label addresses as an
@@ -2600,15 +3824,23 @@ context-free defaults (`NoEnv`):
   - `Pointer { pointee, reference }`, `MemberPointer`, `Reflection`,
     `NullPtr`;
   - `Array { elem, stride, len }`;
+  - `Vector { elem, stride, len, bit_packed }` (fixed-length GNU/clang
+    vectors, WP-3896; `bit_packed` is true for 1-bit-per-lane `bool` ext
+    vectors; vector byte sizes share `TargetTypes::vector_width_align_bits`
+    with `kiln_abi::layout`, WP-3915; integer lanes print in plain decimal
+    without casts or char quotes, matching clang's `APValue::printPretty`);
   - `Record { members, union }`, with each `Member` carrying name, type,
     bit offset, size, bit-field width and `FieldDecl`, bases first;
   - `Unknown`.
 - Names: `decl_name` (default `#d17`), `decl_type`, `type_name` (default
   `#t5`), `enumerator`, `reflection` (default `^^#r3`).
-- A pointer's designator (`&u.b`, `&v.t.x`) enters each union by the
-  member its union path names, else by the union's default member
-  (§9.1 "Union paths"); other records are walked as before, each member
-  holding the byte tried in order until one holds the pointee.
+- `size_of(ty)` (default `None`; C3 of §9.1 "Designators") and
+  `write_pointer(value, out) -> bool` (default false: the printer's own
+  spelling).
+- A pointer's designator is `consts::designate`'s (§9.1
+  "Designators"): it enters each union by the member its union path
+  names, else by the union's default member, and other records by the
+  first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
 enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
@@ -2636,17 +3868,22 @@ whether it is exact: false when some part printed as a placeholder (an
   none for `double` and `__fp16`): `1.`, `2.F`, `2.99999992E-5F` (WP-410).
 - **Null values of any kind:** `nullptr`.
 - **Pointers** print as `&name` plus a designator:
-  - The designator is recovered by walking the base's type
-    (`decl_type`, or the `Const` value's type) through array elements
-    `[i]` (one-past-the-end included) and fields `.f`. Bases add no
-    designator.
+  - The designator is `consts::designate`'s (§9.1 "Designators") from
+    the base's type (`decl_type`, or the `Const` value's type), printed
+    as clang's `APValue::printPretty`: an `Index` step `[i]`, a `Field`
+    step `.f`, a `Base` step nothing, except that every field after a
+    base step names the last such base (`&d.B::x`, `&vd.VB::v`). A
+    past-the-end pointer whose last step is `Index(i)` prints `[i + 1]`
+    (`&arr[2]`, `&ua.b[2]`), any other ` + 1` (`&s.a + 1`, `&t.u.b +
+    1`, `&x + 1`, `&d + 1` for `static_cast<B *>(&d) + 1`; WP-3869).
   - The walk stops when the offset is 0 and the type equals the pointee:
     `&arr` vs `&arr[0]`, `&s.in.y`, `&arr[3]`. The types are compared
     ignoring top-level cv, including the cv of array elements
     (`PrintEnv::same_unqualified`, clang `hasSameUnqualifiedType`), so a
     `const int (*)[2][2]` to the `int[2][2]` member of a const object
     prints `&fake.c`, not `&fake.c[0][0]` (WP-792).
-  - If no designator can be recovered, the pointer prints as `&name+off`.
+  - If no designator can be recovered (an `Opaque` step), the pointer
+    prints as `&name+off`.
   - String literals print as `"hi"` at offset 0, otherwise `&"hi"[1]`
     (index in code units, with the `u8`/`u`/`U`/`L` prefix).
   - Other bases: `&f` (function), `&#c12.a` (a `Const` base),
@@ -2657,7 +3894,17 @@ whether it is exact: false when some part printed as a placeholder (an
 - **Aggregates:** `{1, 2, {3}}`.
   - Bases are nested braces. Unnamed bit-fields are skipped, and named
     bit-fields are decoded at bit offsets.
-  - A union with an active member prints `{.x = 1}`; with none, `{}`.
+  - A union with a named active member prints `{.x = 1}`; with an
+    unnamed active member (an anonymous struct or union member), it prints
+    `{.<anon N> = ...}` where `N` is the active member's 0-based index in
+    the record's field list (`U{.<anon 0> = {1, 0}}`,
+    `U{.<anon 1> = {1, 0}}`, nested
+    `U2{.<anon 0> = {.<anon 1> = {1}}}`, WP-3884 — clang's own
+    `.U::(anonymous struct at F:L:C) = ...` embeds paths and collides for
+    macro-expanded anonymous members). Unnamed bit-fields are counted in
+    that 0-based field-list index (`[class.bit]/2` notes they are not
+    members; counting them keeps every field's index distinct). With no
+    active member, `{}`.
   - An aggregate deeper than `max_depth` prints as `{...}`. After
     `max_elems` elements the list ends with `, ...`.
   - An aggregate of `Unknown` shape prints as `{...}`, and an undecodable
@@ -2697,11 +3944,36 @@ whether it is exact: false when some part printed as a placeholder (an
   named, a member or base subobject is a braced list as in the dump
   (`Out{{2}, 1}`, `D{{1}, 2}`; clang's `APValue::printPretty`). The GCC
   form (`gcc`) names every class (`Out{In{2}, 1}`).
-- **Floats** print as clang's `APValue::printPretty` (`GetApproxValue`):
-  the value rounded to `double` (to nearest, ties to even) in C's `%e`
-  form, six digits after the point and an exponent of at least two
-  digits (`1.000000e+00`, `-0.000000e+00`, `1.234568e+08`), an infinity
-  `INF` / `-INF`, any NaN `nan` (`consts::format_float_clang`; WP-1414).
+- **Floats** print by default as clang's `APValue::printPretty`
+  (`GetApproxValue`): rounded to `double` (to nearest, ties to even) in
+  C's `%e` form with six digits after the point, a signed exponent of at
+  least two digits, and no suffix (`1.000000e+00`, `-0.000000e+00`,
+  `1.234568e+08`), `INF` / `-INF`, `nan` (`consts::format_float_clang`;
+  WP-1414), used for diagnostics, constant-evaluation notes, AST and
+  vtable dumps, DWARF debug information, and `__PRETTY_FUNCTION__`.
+  With `exact_floats` (enabled for entity keys via
+  `AstNames::for_keys`, written-reference dumps, declaration-extent
+  dumps, and function-name dump labels/sort keys, WP-3883), floats print
+  losslessly (`consts::format_float_exact`):
+  finite values (including `-0e0` vs `0e0` and subnormals) use the
+  shortest round-trip decimal in `{:e}` notation (`format_float`) followed
+  by the type's suffix (`""` for `double`, `f` for `float`, `L` for
+  `long double`, `f16` for `_Float16`, `fp16` for `__fp16`, `bf16` for
+  `__bf16`, `Q` for `__float128`, `f128` for `_Float128`,
+  `f32`/`f64`/`f32x`/`f64x` for the extended types); infinities print
+  `inf` / `-inf` and NaNs distinguish sign, quiet vs signaling, and
+  payload (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, or x87
+  `nan(raw:0x...)` for clear integer bit), prefixed with `(<type>)` for
+  non-`double` types (`(float)inf`, `(float)nan`). On x86_64, x87 80-bit
+  `long double` encodings canonicalize like LLVM `APFloat` when entering
+  constant evaluation (`consts::canonicalize_float_bits`):
+  pseudo-denormals (`exp == 0`, integer bit set) become canonical normals
+  (`exp == 1`) and unnormals (`exp` in `1..0x7fff`, integer bit clear)
+  become `exp == 0x7fff` NaNs (matching pseudo-infinity / pseudo-NaN), so
+  distinct template arguments never print alike. A pointer or reference
+  to a `TemplateParamObject` prints its class-type value (`&F{1e-1}`)
+  under `exact_floats`, and clang's `&<template param F{1.000000e-01}>`
+  in default clang form.
   `gcc_float` keeps GCC's form (spec/reflection.md §3.9).
 - Everything else prints as in the dump.
 - The type (suffix or cast) shows only where clang's `IncludeType` asks
@@ -2866,7 +4138,22 @@ These refine or replace the text above where they differ; each says why.
    rule); the high bit of each raw entry is `via_inline`.
 6. **Lookup placement.** `ctx` is first mapped through `redecl_context`
    (skips `LinkageSpec`/`Export`) and `primary_context` (namespace → first
-   declaration; class/enum → its definition, else itself). Only TU,
+   declaration; class/enum → its definition, else itself). Beside them,
+   `Ast::enclosing_namespace(d) -> DeclId` (WP-3924) walks semantic
+   contexts (`DeclNode::ctx`) from `d` through classes, functions,
+   enumerations, `LinkageSpec`, `Export`, and any other non-namespace
+   declaration to the innermost enclosing `Namespace` or `TranslationUnit`
+   (itself included when `d` is already one), with `primary_context`
+   applied so reopened namespaces return their first declaration and
+   `TranslationUnit` (`self.tu`) counts as the global namespace. Inline
+   namespaces are not skipped (an inline namespace returns itself, and its
+   members return that inline namespace). Following semantic contexts
+   means a `DeclKind::Friend` node yields its befriending class's
+   enclosing namespace, while the befriended declaration (`Function`,
+   `CXXRecord`, …) yields its own semantic enclosing namespace (the
+   befriending class's namespace for an unqualified hidden friend; the
+   nominated namespace for a qualified cross-namespace friend such as
+   `friend void M::g();`). Only TU,
    Namespace, CXXRecord, ClassTemplate(Partial)Specialization and Enum own
    tables; a decl in any other context (function, block) gets no table
    entry and is not appended to a member list. Unscoped enumerators are
@@ -3016,7 +4303,7 @@ impls and their classification tables; every other table derives `Snap`.
   restoring compilation's own option decides whether that section is
   read or skipped (§18.10.1). Within the table, the scratch of one
   declaration or instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`, empty at rest) is transient, its two
+  `spec_last`, `spec_watch`, `spec_key`, empty at rest) is transient, its two
   indexes (`adl_index`, `spec_seen`) are rebuilt, and its `on` bit is
   the restoring compilation's.
 - **Validated** on read (an `Invalid` error, never a panic): arena
@@ -3067,6 +4354,7 @@ field `Ast::written_refs`. Built in stages:
 | 6 | operator uses and user-defined-literal suffixes outside dependent contexts: roles `operator` and `ud-suffix`, flags `REWRITTEN` and `REVERSED`, the closing token of `[]` and `()` (§18.13) | WP-2820 |
 | 6b | dependent operators, folds, their found sets and per-specialization rows, `SPEC_BUILTIN` rows, dependent `(` (§18.13.6) | WP-2910 |
 | 6c | `new`, `delete` and `co_await` entries, dependent ones with their rows (§18.13.6) | WP-2911 |
+| | lookup-time marks: per row the declaration count when its lookup ran, a block-directive bit, per-specialization ADL marks, and the unit's using-directive index (§18.17) | WP-3918 |
 
 ### 18.1 Contract
 
@@ -3101,7 +4389,7 @@ field `Ast::written_refs`. Built in stages:
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
-| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1) |
+| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
@@ -3154,6 +4442,154 @@ of a globally qualified name and the `~` of a destructor name, are in a
 cold side table (§18.11.2); the location an expression stores for a
 name is `name_lo(id)` (§18.11.1).
 
+#### 18.2.1 The range contract (WP-3866)
+
+Every entry's `range` is a half-open range `[lo, hi)` with `lo < hi`
+in **one location space**: both ends are in the same file range (the
+buffer's own range or one inclusion of it, spec/source.md "Types") or
+in the same macro expansion entry, so `same_entry_distance(lo, hi)` is
+`Some` and is the name's length in bytes. `hi` is the end of the name's
+last token, the location just past its last byte, in that same space
+(an entry is `[base, base + len]` with one extra position precisely so
+that it holds that end). The source manager's mapping is monotone on
+such a range: `spelling_loc(lo)` and `spelling_loc(hi)` are file
+locations of one file range exactly `hi - lo` apart. So a tooling
+client's path
+
+```
+let sp = Span::new(sm.spelling_loc(e.range.lo), sm.spelling_loc(e.range.hi));
+sm.editable_file_range(sp)   // Some((file, begin, end)), begin < end
+```
+
+gives the bytes of the name where it is spelled (in a `#define` for a
+name from a macro body, in the argument for one from a macro argument,
+in the header for one in an included file), and is never `None` for an
+entry: the spelling of a range is one file range, which rule 1 of
+spec/source.md "Editable file ranges" maps to itself. (`editable_range`
+of the raw `range` is a different question, what editing the name's
+*use* edits, and is `None` for a name inside a macro body, as spec/source.md
+documents.)
+
+A range is measured from the token the parser consumed; where the
+parser no longer holds the token, sema re-reads the text from the
+token's start (`Sema::token_end`, which hands a name with a `\u`, `\U` or `\N{...}`
+universal-character-name or a line splice to the lexer's own
+`kiln_lex::token_end`, so `caf\u00e9` and `a\` newline `b` are measured
+whole, `written_refs/ucn-splice.cpp`) and maps the end back with
+`SourceManager::loc_in_range_of(start, offset)`, never
+`SourceManager::loc(file, offset)`, which is the buffer's own range:
+for a name in an included header that put `hi` before `lo` (a
+specialization target, an explicit instantiation's, a deduction
+guide's or constructor's declarator-id; a tooling client dropped 156
+references of LLVM's `lib/Support` over it).
+
+A name whose tokens come from different spaces is mapped into one when
+it is recorded (`SourceManager::one_space_range`, spec/source.md
+"Ranges in one location space"): an operator-function-id or
+conversion-function-id whose `operator` a macro spells while the
+operator or type after it is written in the file (`R{}.OP==(r)`,
+`&R::OP==`, `OP int()` with `#define OP operator`) spans from the
+invocation `OP` to the end of its last token, the file range a reader
+sees; a name entirely inside one macro body or argument keeps its macro
+locations. The mapping is exact: it never takes in text of a token the
+name does not have.
+
+A name whose tokens are not one run of source text in one space, so no
+range covers exactly its text, is recorded **inexact**: its range is
+the name's first token (still a valid range under the contract) and
+its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). Sema checks
+every name with the last 32 tokens the parser consumed
+(`RecentTokens`, fed by `Parser::bump` while the table is on), where
+it finds the name's tokens by its ends. The name is exact only when
+all of these hold, and inexact otherwise (it fails closed):
+
+- **All its tokens are kept.** A name of more than one token that is
+  no longer all in the window (longer than 32 tokens, `operator
+  decltype(1+1+...)`, or recorded after 32 more were consumed) is
+  inexact whatever its text; one token is exact.
+- **Each gap is blank.** Between two neighbouring tokens,
+  `SourceManager::gap_range` (spec/source.md "Ranges in one location
+  space") must find one space holding both, in order, and the text
+  there must be whitespace, comments or line splices. So an `#include`
+  between two tokens (`decltype(` before a header that spells `1`),
+  a directive between them (`#define`, `#undef`, `#pragma`), text a
+  macro body puts between them (`R{}.VA(x)(r)` with
+  `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==`), tokens
+  from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
+  `#define P(a, b) a b`, whose invocation spells the comma, or
+  `Q(==, operator)` with the arguments in the other order, at any
+  level of nesting: `#define P(a, b) I(a) b`; two invocations,
+  `I(operator) I(==)`, are fine), text an empty macro expansion leaves
+  between a token
+  and the edge of its argument (`R{}.W(operator EF(junk)) ==(r)` with
+  `#define EF(x)`, or an empty object-like macro there) and a token
+  pasted from two arguments (`CAT(oper, ator)==`) each make the name
+  inexact. Blanks there are fine (`W( operator /**/) ==`).
+- **The name maps into one space.** `one_space_range` must give a
+  range: `operator` before an `#include` whose header spells `==`, and
+  `W(R{}.OP) == r` with `#define W(x) x` (where the invocation also
+  spells `R{}.`), are inexact, and so is a name whose first token
+  begins a macro argument after an empty expansion
+  (`R{}.W(EF(junk) operator) ==(r)`), or whose last token ends one
+  before such an expansion: the mapping checks both edges the same
+  way, and an argument other than the first (start) or last (end) of
+  its invocation fails it too: stepping out of the macro takes in the
+  other arguments' text (`R{}.W(SEL(junk, operator)) ==(r)` with
+  `#define SEL(a, b) b`). The check reads forwards, so a `(` in a
+  comment (`W(EF(junk) // (` with `operator) ==` on the next line) is
+  not taken for the invocation's. A token of the name that a
+  function-like macro's body spells makes the mapping take in the
+  whole invocation, so the invocation's arguments must be blank too,
+  apart from an argument the name's first token begins or its last
+  ends: `R{}.OPN(junk) ==(r)` with `#define OPN(z) operator`,
+  `R{}.operator EQF(junk)(r)` with `#define EQF(z) ==`, and an
+  invocation whose parentheses hold a directive are inexact, while
+  `R{}.OPN() ==(r)` and `C{}.OPF(int)()` with
+  `#define OPF(t) operator t` map to the invocation.
+  The mapping also fails, and the name is inexact, when its first and
+  last tokens come from two arguments of one invocation with a token of
+  the macro body between them (`C{}.PK(operator, int)()` with
+  `#define PK(a, b) a const b`), and when it would be a range of a macro
+  body that covers a parameter (`M2(R{}, ==)(r)` with
+  `#define M2(o, x) o.operator x`: the body spells `o.operator x`,
+  which every use of `M2` shares, and editing it would edit the
+  definition, not this name). A name whose tokens a macro body spells
+  entirely keeps its body range: there the body's text is the name.
+
+A tooling client that rewrites names skips an inexact entry
+or handles it by hand; it never edits text that is not the name. The
+mapping happens before the check, so the check still holds every
+recorded entry to the contract. The expression keeps its
+own location (the macro location of `operator`), so such an entry
+records it as `RefLead::expr` (`WrittenRefs::expr_lo`) and `name_lo`
+returns it: the join (§18.11.1) is unchanged.
+
+The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
+the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
+`SpellingNotOrdered`, `NotEditable`: the client path above gave
+nothing, an inverted range or one splitting a UTF-8 character).
+`Sema::push_written_ref` debug-asserts that a new entry is valid and
+ordered. At the end of the unit (`ParseOptions::verify_written_refs`)
+every entry is checked and each fault is the error
+`drv_verify_written_refs`: always with `-fkiln-dump-written-refs`, so
+every `written-refs:` test checks its ranges, and for any compile under
+`KILN_VERIFY_WRITTEN_REFS=1`, which turns the table on
+(`KILN_VERIFY_WRITTEN_REFS=1 cargo xtask test tests/conformance`, or
+`libcxx --gate m3`: every compile inherits the variable). The variable
+also turns the table on for a PCH producer, so `written_refs/pch-off.cpp`,
+whose premise is a producer without the table, differs under it; no
+other test changes. The lane over `tests/conformance` found one other
+fault, fixed with it: `Sema::token_end` measured an identifier of
+non-ASCII characters (a designator `ことば`) as one byte, splitting a
+UTF-8 character. A non-ASCII character is now measured whole and
+continues an identifier unless it is Unicode whitespace
+(`kiln_lex::is_unicode_whitespace`, the lexer's own rule: a no-break
+space after a name is whitespace, not part of it), and `$` continues
+one (`written_refs/utf8-names.cpp`, `written_refs/unicode-whitespace.cpp`).
+Review found the operator-name case above
+(`written_refs/operator-from-macro.cpp`). The libc++ M3 gate (642
+tests) is clean under it.
+
 ### 18.3 `enclosing`
 
 Stored, not derived from ranges. **The rule**: a name is held by the
@@ -3172,7 +4608,7 @@ edit of this name changes": the unit to check again. The cases
 |---|---|
 | a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
 | a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
-| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration |
+| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018) |
 | a field with a default member initializer | the initializer, also late-parsed |
 | a concept definition | its constraint-expression |
 | an alias-declaration (an alias template's pattern) | its type-id |
@@ -3180,13 +4616,13 @@ edit of this name changes": the unit to check again. The cases
 | a `static_assert` | its condition and message: the `StaticAssert` declaration (a `DeclId` without a name; the dump prints `static_assert@<line>:<col>` of its keyword) |
 | a template | its template-head (each template parameter's type and default argument, the requires-clause): held by the templated declaration, the same declaration that holds the rest of the template's names (a function template's function, a class template's class, an alias template's alias, a variable template's variable); where no template owns the head's parameter list (a class or variable template partial specialization, an out-of-line member of a class template), the declaration the head's declaration declared; an enclosing head (`template<class T> template<class U>`) is held by the same declaration |
 | stage 3: a using-declarator, a namespace alias, a tag declared by a class-, enum- or elaborated-type-specifier | its qualifier and name (the target of an alias); a tag its class-head-name and qualifier, an explicit or partial class specialization's template name |
+| a using-directive (WP-3901) | its qualifier and the nominated namespace's name: its `nns` and `using-directive` entries, at namespace and block scope and when a macro writes it; the `UsingDirective` declaration (a `DeclId` without a name; the dump prints `using-directive@<line>:<col>` of its `using`) |
 
 Not holders: a template parameter (its names are the template's: an
 edit of them changes the template's signature, and the parameter is no
 unit of its own), a requires-expression's parameter scope (its names
 are held by the context around it), a friend's tag names (held by the
-class granting friendship), a using-directive (it declares no named
-entity) and an explicit instantiation of a function or variable (it
+class granting friendship) and an explicit instantiation of a function or variable (it
 declares nothing; its names are held by the context its qualifier
 enters).
 
@@ -3206,8 +4642,13 @@ templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else
 `parsed`, the last declaration the head's simple-declaration declared).
-An enumerator and a `static_assert` claim with `claim_written_names`,
-names only: their closures keep the lexical context (§5.9). The same
+An enumerator, a `static_assert` and a using-directive (its mark taken
+before its qualifier, WP-3901) claim with `claim_written_names`, names
+only: their closures keep the lexical context (§5.9). A using-directive
+whose operand is a splice (`using namespace [:^^a::n:];`) records no
+`using-directive` entry, and the names in the splice's operand keep the
+lexical context; one whose namespace name is not found (diagnosed)
+makes no declaration, so its entries keep the lexical context too. The same
 marks and claims decide closure owners otherwise (§5.9, WP-2023):
 every other claim also claims the closures created since its mark,
 and template parameters claim closures (not names).
@@ -3609,7 +5050,10 @@ stage 1.
 - **Macros.** `range` holds the token locations the lexer gives, so an
   entry for a name from a macro body or argument has a macro-expansion
   location and the source manager maps it to its spelling and expansion
-  points as for diagnostics.
+  points as for diagnostics. Its end is the name's spelling end, in the
+  inclusion the spelling is in: a header's text is spelled in the range
+  its `#include` entered, not the buffer's own range
+  (`header-macro-span.cpp`, WP-3918).
 - **Templates.** Inside a pattern, a non-dependent name has its entity
   as resolved at definition; a dependent name (`DependentScopeDeclRefExpr`,
   dependent members, a dependent call's callee, a dependent
@@ -3707,7 +5151,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -3716,18 +5160,25 @@ name and `:` when not in the main file. `<spelling>` is the source text
 of the range. The fields after `exp=` are the lookup provenance
 (§18.7.5). `<entity>`, `found=` and `in=` print the declaration's
 qualified name (lambdas as `(lambda)`; a function or template
-parameter unqualified) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
+parameter unqualified; anonymous structs/unions and other unnamed tags
+print each enclosing scope once and use only the file's base name in
+`at <basename>:<line>:<col>`, never a cwd-relative command-line path,
+WP-3895) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
 for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `close=` the `]` or `)`
+and `tilde=` gives the `~` of a destructor name; `expr=` the
+expression's location of an entry whose range was mapped into one
+location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, and `rewritten` and `reversed`
-its flags (§18.13); `args=` the `<` and `>` of a friend function
+its flags (§18.13); `inexact` an entry whose range is only the name's
+first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its
-keyword's position. A
+keyword's position, a using-directive `using-directive@` and the
+position of its `using` (WP-3901). A
 ud-suffix's position is a column inside its
 literal token. `exp=` is the outermost expansion point of a name written in
 a macro. The harness directive `written-refs: <golden>`
@@ -3998,12 +5449,23 @@ After `exp=` (§18.6), in this order and each only when present:
   default;
 - `udir=<ns>@<line>:<col>`: the nominated namespace's qualified name at
   the directive's location;
-- `adl-ns=`, `adl-cls=`, `adl-enum=`: the set's namespaces (`::` for the
-  global namespace), classes and enumerations, comma-separated, each
-  printed as `<entity>` is, except that an unnamed class or enumeration
-  prints as `(anonymous)@<line>:<col>` (its location names it); a list
-  that is empty is not printed, and an empty set prints `adl-ns=` alone
-  with nothing after it.
+- `adl-ns=`, `adl-cls=`, `adl-enum=`, `adl-bring=`: the set's namespaces
+  (`::` for the global namespace), classes and enumerations,
+  comma-separated, each printed as `<entity>` is (using the file's base
+  name and single enclosing scopes for anonymous members, §18.6,
+  WP-3895), except that an unnamed class or enumeration prints as
+  `(anonymous)@<line>:<col>` (its location names it); a list that is
+  empty is not printed, and an empty set prints `adl-ns=` alone with
+  nothing after it. When per-namespace bringers are recorded (§18.16,
+  WP-3885), `adl-bring=` follows as semicolon-separated
+  `<ns><-<b1>,<b2>` pairs in `adl-ns` order;
+- `names=<n1>,<n2>` and `routes=...` (§18.16, WP-3885): `names=` lists
+  the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
+  `routes=` prints `incomplete` when `ROUTES_COMPLETE` is clear, `none`
+  for an empty complete route set (member or built-in selection), or
+  comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
+  (a directive chain joined by `>`, §18.16.4, WP-3961),
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
 
 #### 18.7.6 Cost
 
@@ -4271,6 +5733,111 @@ a separate table: the main table keeps one entry per written name.
   equal however each spelled the arguments (an alias, a
   using-declaration, a qualified name: [temp.type]/1 makes them one
   specialization).
+- **Completeness** (WP-3919). The guarantee covers exactly these
+  dependent entries (role and pattern node, §18.9.4), called *covered*:
+  a dependent type (`PatternNode::Type`: a typename-specifier or a
+  dependent template-id, role `type` or `template`; a dependent
+  elaborated-type-specifier, role `type` in `struct T::Y *p` and
+  `elaborated` in `friend struct T::Y;`) and the dependent
+  components of its qualifier (role `nns`); a dependent template name
+  written as a template template argument or default
+  (`PatternNode::Template`, role `template`) and its qualifier's
+  components; a dependent using-declarator (`PatternNode::Decl`, role
+  `using-decl`) and its qualifier's components; and a dependent friend
+  specialization named by an identifier (`PatternNode::Decl`, §23).
+  These are covered wherever they are written, in particular in every
+  kind of template-head: a class, function, variable or alias
+  template's, a concept's, a member template's, and a generic lambda's
+  in any context (a function or class template, a member of a local
+  class, a nested lambda, a variable template's initializer, or no
+  template at all; `written_refs/inst-alias-concept-head.cpp`,
+  `inst-lambda-head.cpp`). An alias template's or a concept's rows have
+  the template as `spec` (neither has specializations that are
+  declarations, §18.9.2), one per distinct resolution. For a
+  covered entry, no rows (`specs_of(entry)` empty) means no
+  instantiation of this translation unit substituted it, as long as
+  `spec_misses()` is empty and `unrecorded()` names no source of the
+  entry (§18.10.3). The exceptions, by design: a substitution failure, a
+  check that is not an instantiation (§18.9.2's last paragraph) and an
+  alias specialization reused (§18.9.3) record nothing; the first is
+  benign, since a resolution dropped with a failed substitution cannot
+  change that failure (the specialization is not formed), and the
+  last records nothing new (the reused specialization's rows are
+  already there, keyed by the alias template). A partial specialization
+  match is a check: its resolutions are covered only with keyed
+  written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
+  `PartialMatch` key (`key=partial:...` in the dump); without keys a
+  client cannot learn from the table which names a match resolved. A
+  `std::meta::substitute` that succeeds is not such a check: the
+  template-id it forms records its rows as any use of it would
+  (§18.9.2). A member
+  template's declaration substituted by its class's instantiation
+  records nothing for the names that depend on the member template's
+  own parameters (§18.9.4 "Further nodes"); and an entry in the
+  template-head of a redeclaration that is not the first declaration
+  (`ast.first(D) != D` for the entry's enclosing `D`; an out-of-line
+  member template definition `template <class P> template <class T,
+  typename T::X *Q> int C<P>::g(T) {}`, a function template declared and
+  then defined) gets no rows: an instantiation substitutes the first
+  declaration's head, whose entries get the rows. A client maps such an
+  entry to the first declaration's head by parameter position. The
+  types the redeclaration writes outside its template-head do get rows
+  (WP-3919, `written_refs/spec-redecl-types.cpp`,
+  `spec-redecl-conversion.cpp`, `spec-redecl-conversion-once.cpp`,
+  `spec-redecl-member-var.cpp`, `spec-redecl-default-arg.cpp`): when the definition is instantiated,
+  every declaration of a member function, function template or static
+  data member other than its first (written outside a class, or as a
+  friend of a class that is not templated; a friend naming a member of
+  a class template, `template<class T> friend typename T::Y C<T>::m();`
+  in a plain class, is not a redeclaration, in clang
+  (`-Wunsupported-friend`) or kiln, and gets no row and no miss)
+  substitutes its own return
+  and parameter
+  types (or the member's type) at its own occurrences
+  (`Substituter::redecl_written_types` over `other_redecls`, each a
+  SFINAE-quiet pass: a failure drops what it recorded and notes a
+  miss), keyed by the member, the function template specialization or
+  the static data member. A variable template's specialization does the
+  same for the template's other declarations (`template <class T>
+  extern typename T::Y vt;` and its definition each get a row), and a
+  member variable template's out-of-line definition for its type and
+  array bound (keyed by the member's specialization; the in-class
+  declaration's rows are keyed by the class). An out-of-line conversion
+  function definition takes its declared type from the in-class
+  declaration when its exception specification is inherited
+  ([except.spec]/5); the target it wrote is kept
+  (`TemplState::conv_written_ret`, carried by a PCH snapshot and by a
+  module image as its `conv_written` rows) and substituted instead, so it gets
+  its own row there too, also when the two declarations spell the
+  target through different sugar (`operator X()` in the class with
+  `using X = typename T::Y;`, `operator typename T::Y()` outside;
+  `written_refs/spec-redecl-conversion-sugar.cpp`). A default template argument inherited
+  by a later declaration gets its row at the occurrence after the `=`
+  that wrote it. A redeclaration's trailing
+  requires-clause gets no rows by design: it is equivalent to the
+  first declaration's ([temp.over.link]/7), whose check records the
+  rows, and a client maps it by position, as for the template-head. A
+  covered recording site that substitutes a dependent name and cannot
+  find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
+  "Misses"). A client that relies on "no rows, never substituted"
+  refuses (or falls back to a conservative answer) when `spec_misses()`
+  is not empty; a miss names the specialization whose rows are
+  incomplete and where the name was substituted, so a client may narrow
+  the refusal to the entries of that specialization's template.
+  **Not covered yet** (no rows is not proof): dependent expressions
+  (role `expr`/`member`, `PatternNode::Expr`; misses are WP-3933),
+  dependent operators (`PatternNode::Oper`), dependent calls' overload
+  sets, and every other role; and the noexcept-specifier of a
+  redeclaration that is not the first declaration (an out-of-line
+  member function's, a function template declared and then defined):
+  the instantiation substitutes the first declaration's, so the types
+  written in the redeclaration's get no rows and no miss; and a friend
+  declaration of a function template written in a class template (or in
+  a member class of one): its types are substituted with the class's
+  arguments when the class is instantiated, and an instantiation of the
+  function template does not substitute them again, so a hidden friend
+  definition named later at namespace scope gets no rows and no miss
+  for them. For those, no rows means only that none was recorded.
 - **Off.** Recording sites test one map, empty when off
   (`has_pattern_nodes`, §18.9.4): nothing is allocated and nothing is
   recorded; §18.9.6 measures it.
@@ -4278,7 +5845,8 @@ a separate table: the main table keeps one entry per written name.
   `spec(id)`, `spec_len()`, `specs_of(entry)` (an entry's rows),
   `specs_for(spec)` (a specialization's rows), `specs_naming(d)` (rows
   whose `entity` or `found` is `d`), `specs_by_entry()` (one pass, for
-  clients that query many entries), `spec_adl_set(&row)`. A rename of
+  clients that query many entries), `spec_adl_set(&row)`,
+  `spec_misses()` (the misses, §18.9.4, in recording order). A rename of
   `d` edits the ranges of the main-table entries naming `d` and of the
   pattern entries of `specs_naming(d)`'s rows, and the entries whose
   found set has `d` (`entries_finding(d)`, §18.12.1), which also cover
@@ -4409,7 +5977,21 @@ instantiation stack (§8.4) from the innermost frame:
   member template's declaration gets a row for the class specialization
   (the class's instantiation substitutes the member template's
   declaration) and one for each member template specialization (its
-  signature's substitution).
+  signature's substitution). A name in the member template's
+  template-head that depends on its own parameters (a non-type
+  parameter's type `typename T::X *Q` or `T::template Z<int> *Q`, a
+  default argument `class U = typename T::X`, WP-3919) gets its row on
+  the pattern's entry with the key a top-level template's head would
+  have, the member template of the class specialization standing for
+  the template: a member function template's rows are re-keyed to the
+  specialization its deduction forms (`M3<int>::g<n::S, nullptr>`); a
+  member class, alias or variable template's are keyed by the member
+  template of the class specialization (`C1<int>::I`, `A1<int>::I`,
+  `V1<int>::v`), as `KN`'s and `vn`'s are by the template. The same
+  holds at any depth (a member template of a member template:
+  `O<int>::M<long>::g<n::S, nullptr, n::S::X>`) and for a member
+  template of a class template partial specialization
+  (`PS<char, int>::g<...>`);
 
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
@@ -4422,7 +6004,11 @@ instantiation stack (§8.4) from the innermost frame:
   declaration for the atoms of its own requires-clause or
   type-constraint, a function or class template's templated declaration
   (`len2`), a member of a class template specialization as itself
-  (`Box<V>::get`). The satisfying arguments are not in the key:
+  (`Box<V>::get`). The check of a function template's trailing
+  requires-clause substitutes the function's parameters, so it records
+  rows for the types written in the parameter declarations too, keyed
+  by the template (`len2`), beside the specialization's own rows for
+  them. The satisfying arguments are not in the key:
   satisfaction is a check, not a specialization ([temp.constr.decl]),
   and the rows are one per distinct resolution, as an alias template's.
   The key does not depend on which check reached the atom, so a hit of
@@ -4441,7 +6027,15 @@ body substitution, a structured binding's initializer) are transparent.
 A frame that is a check, not an instantiation, stops the walk with no
 key, so nothing is recorded: partial specialization matching,
 default-argument checking, template template argument matching,
-building deduction guides, `std::meta::substitute`. A partial
+building deduction guides. `std::meta::substitute`
+([meta.reflection.substitute]) forms its template-id under a
+`MetaSubstitution` SFINAE frame of the template; the frames inside it
+key the rows as for any use of that template-id (an alias template's
+aliased type and a default template argument: the template; a
+concept's satisfaction: the concept), and the frame keeps the rows
+keyed by the template when the substitution succeeds (a failure drops
+them, §18.9.3; WP-3919,
+`tests/conformance/written_refs/inst-meta-substitute.cpp`). A partial
 specialization match has no `specs()` key; with keys on it is recorded
 in the keyed table, under its `PartialMatch` key (§18.14).
 
@@ -4529,7 +6123,12 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   for the operator token of a dependent operator expression `e` (§18.13.6;
   slot 1 is a binary fold's second token, else 0), apart from
   `Expr(e)` because a dependent `t->m` is the node of both `->` and
-  `m`.
+  `m`, and `PatternNode::Template(n, loc)` for a dependent template name
+  `n` (`nns::template name`, interned) written as a template template
+  argument or a template template parameter's default (`Def<T::template
+  Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
+  name's location, which is also recorded as its written location
+  (`WrittenKey::Template(n)`, §5.8's map for a template name).
 - **Expressions.** `Substituter::expr` and `Substituter::callee` look
   the pattern node up after each rebuild. The rebuilt node's target
   (`written_target`, §18.4) gives the row: a declaration, a concept or a
@@ -4566,13 +6165,38 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   whose qualifier is still dependent after the substitution (a generic
   lambda's body rebuilt by the enclosing template's instantiation:
   `typename U::type`, `typename Pair<T, U>::type`,
-  `U::template rebind<T>`) is rebuilt as a new dependent type; that
-  type, at the substitution's anchor location, becomes a further pattern
-  node of the same entry (`note_spec_still_dependent`), and the call
-  operator specialization's instantiation, which substitutes the rebuilt
-  type at the same anchor (a rebuilt type has no §5.8 locations of its
-  own), resolves it and records the row keyed as §18.9.2 says for a
-  generic lambda.
+  `U::template rebind<T>`; a member template's head substituted by its
+  class's instantiation: `typename T::X` with `T` the member template's
+  redeclared parameter) is rebuilt as a new dependent type. The rebuilt
+  type is written where the pattern's type was: the substitution adds
+  the pattern type's occurrence to the rebuilt type's §5.8 locations
+  (`rebuilt_still_dependent`, whether or not recording is on, so a
+  diagnostic in the later substitution points at the name as written, as
+  clang's does), and the rebuilt type at that occurrence becomes a
+  further pattern node of the same entry (`note_spec_still_dependent`).
+  The instantiation that resolves it (the call operator specialization;
+  the member template specialization, which substitutes its head with
+  an anchor of its own: the use for a non-type parameter's type, the
+  default argument's location for a default) finds the occurrence
+  nearest its anchor as for any dependent type, and records the row
+  keyed as §18.9.2 says (WP-3919: before, the rebuilt node was keyed by
+  the class instantiation's anchor, which the member template
+  specialization's anchor never matched, and its rows were lost).
+- **Template names** (WP-3919). `Substituter::template_name` resolves a
+  dependent template name `nns::template name` to the member template
+  `d` of the substituted qualifier's class and records the row on its
+  entry, `PatternNode::Template(n, loc)` at the occurrence nearest the
+  anchor (as for a type), with `d`, the shadow lookup found it through,
+  the naming class, and rows for its qualifier's dependent components
+  (`note_spec_template_name`). One still dependent (a member template's
+  template template parameter default `T::template Z` substituted by its
+  class's instantiation) is rebuilt with the substituted qualifier and
+  written where the pattern's was, its node standing for the same entry
+  (`rebuilt_template_name`), so the member template specialization
+  resolves it; a pack expansion `Ts::template Z...` gets a row per
+  element. Keys as §18.9.2 says: `TT<int>::I` for a member class
+  template's default, `TT2<int>::g<n::S, n::S::Z>` for a member function
+  template's.
 - **Further nodes.** A rebuild that leaves a node still dependent adds a
   further pattern node of the same entry only when the rebuilt node
   differs from the one substituted. A member template's signature and
@@ -4665,7 +6289,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `attach_nttp_type_constraint` builds a constrained placeholder
   non-type parameter's immediately-declared constraint from the written
   `Auto` type (`view`, not `canonical_view`) so its dependent arguments
-  keep their pattern-node `TypeId`s (WP-3743).
+  keep their pattern-node `TypeId`s (WP-3743). A deduced placeholder
+  whose type-constraint has dependent arguments (`C<typename T::X> auto
+  v = 0;` in a function template's body, a function template's
+  `C<typename T::X> auto` return type, a variable template declared
+  `C<typename T::X> auto`, also under a declarator: `C<...> auto *p`) is
+  deduced at instantiation ([dcl.type.auto.deduct]/2): the template's
+  declared type holds the dependent `auto` (`Sema::dependent_auto`),
+  which keeps the type-constraint's arguments as written
+  (`written_placeholder_args`, not the canonical ones), so their
+  substitution by the instantiation records each name's row, keyed by
+  the instantiation (the function template specialization, the variable
+  template specialization, §18.9.2; WP-3920). A generic lambda's
+  constrained parameter (`[](C<typename T::X> auto p)` in a template) is
+  an invented template parameter of its call operator, checked at a call
+  per the constraint rule (§18.9.2).
 - **Template-head types and deferred `explicit(expr)`.** A dependent
   non-type template parameter type substituted under
   `PriorArgSubstitution` (`nttp_arg_param_type`), a template-template
@@ -4676,6 +6314,76 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
   `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743).
 
+- **Misses** (WP-3919). Each covered recording site (§18.9.1
+  "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
+  kept once) when it finds no pattern node for what it substituted,
+  while the instantiation has a key (§18.9.2) and pattern nodes are not
+  suspended: `spec` the key the row would have had, `at` the name's
+  written occurrence (or the substitution's anchor when it has none).
+  The sites: `note_written_spec_node` for a dependent type it resolved
+  (`PatternNode::Type`) and for a dependent template name
+  (`PatternNode::Template`) whose written locations were recorded (one
+  the substituter formed itself, a member template of the current
+  instantiation, was never written as such and has no entry);
+  `note_written_spec_using` for an `UnresolvedUsingValue` or
+  `UnresolvedUsingTypename` pattern (a resolved using-declarator has no
+  node by design), `at` its name; `dependent_tag_name` for a dependent
+  elaborated-type-specifier, whether it names a class of its kind or
+  not (its `PatternNode::Type`; the parser notes the friend form's node,
+  `note_written_type_node`); `note_written_spec_friend` for a
+  dependent friend specialization named by an identifier (an
+  operator-function-id such as `operator+ <>` has no entry to miss), `at`
+  its name. A failure inside a SFINAE context, which records nothing
+  anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
+  substituted as a qualifier component: its row is the qualifier
+  entry's (role `nns`), not a type node's. Expression sites
+  (`note_written_spec_expr`, operators, calls) note no miss yet
+  (WP-3933): a member of the current instantiation written `this->m` or
+  `R::m` is resolved at definition (its entry is not dependent and has
+  no node), so a missing node alone does not mean a dropped row there.
+  A dependent type's row lands on the occurrence of its name that the
+  substitution stands for (spec/sema-templates.md §5.8's written
+  scopes: a declaration's type, a return type, each parameter's type, a
+  conversion function's type after `operator`, an enumeration's base
+  after its name, a friend's type after `friend`, an alias template's
+  aliased type after its `using`, a base-specifier, a type requirement
+  after its `typename`, a concept-id's arguments in order, and a type or
+  qualifier written in an expression, from the expression's start to its
+  end), so a type written twice (`typename T::X a = typename T::X{};`)
+  gets a row at each place. The choice is checked, not trusted: an
+  expression's scope with no occurrence of the type in its range gives
+  no pattern node, a miss at the anchor; and an occurrence chosen by
+  distance alone is a guess: it notes a miss at that occurrence and
+  records **no** row (a row there may belong to another occurrence,
+  and the table never holds a wrong row). With no scope applied, the
+  choice is a guess when the dependent type or template name has more
+  than one occurrence; with a scope applied, it is a guess when the
+  occurrence lies outside the scope (on the wrong side of its bound),
+  however many there are: the one occurrence of an out-of-line
+  definition's type may be another declaration's. Dependent template
+  names (`PatternNode::Template`, the `WrittenKey::Template` occurrences
+  of `T::template Z`) are guessed and noted the same way as types
+  (`written_refs/spec-redecl-template-names.cpp`). The
+  guesses are a set of occurrences (`Substituter::written_guessed`,
+  hashed): a guess adds its occurrence, a scoped choice of the same
+  occurrence removes it, and the recording site takes it out as it
+  notes the miss, so a guess is answered once and a stale one cannot
+  turn a later scoped choice into a miss (WP-3919;
+  `written_refs/inst-written-twice.cpp`, `spec-occurrence-scopes.cpp`).
+  Types written through a macro have their expansion's location, which
+  cannot tell two occurrences of one macro apart: those are guesses
+  (`written_refs/spec-explicit-pch.cpp`, the corpus's only `spec-miss`
+  lines, carried in a PCH snapshot as by an include).
+  A miss is the fail-closed backstop of §18.9.1's completeness: a
+  silent drop would let a client read "no rows" as "never substituted".
+  Apart from that macro case the corpus has none: no other
+  `written_refs` test's dump has a `spec-miss` line. A table restored from an unrecorded prefix
+  (§18.10.3) may note misses for the prefix's templates, which the
+  `unrecorded` line already flags. Misses are carried with the rows
+  (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
+  a module image as `spec, loc` pairs (a miss of a specialization the
+  image does not carry is left out: the importer makes its rows again).
+
 #### 18.9.5 The dump
 
 After each entry's line (§18.6), its rows, sorted and without
@@ -4683,6 +6391,14 @@ duplicates (so the order of instantiation does not show):
 
 ```
 <line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity>|(unresolved) [found=<decl>] spec=<specialization> [naming=<class>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=...] [adl-cls=...] [adl-enum=...]
+```
+
+The dump's first lines after the `unrecorded` lines (§18.10.3) are the
+misses (§18.9.4), sorted (`<line>:<col>` as on a row's line, with a
+file prefix outside the main file):
+
+```
+spec-miss  <line>:<col> spec=<specialization>
 ```
 
 The positions, role and spelling are the entry's. `<entity>`, `found=`
@@ -4757,6 +6473,8 @@ drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 the other class's; the rows with the uses swapped, compared sorted;
 `template_head_and_guide_explicit_spec_refs` and
 `sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743;
+`member_template_head_and_placeholder_rows_are_complete` for WP-3919
+and WP-3920;
 `explicit_bool_spec_refs_and_alias_guide_link` and
 `alias_guide_explicit_bool_inside_fn_template_spec` for WP-3794;
 `lambda_requires_and_enclosing_dependent_names` and
@@ -4786,7 +6504,30 @@ image (`inst-default-targ`, `inst-default-targ-pch`,
 `inst-default-targ-module-*`), template-head entries (NTTP type, NTTP
 placeholder type-constraint, TTP head NTTP type) and deferred
 `explicit(expr)` on deduction guide and constructor templates
-(`inst-template-head`, WP-3743; `inst-explicit-bool`, WP-3794), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
+(`inst-template-head`, WP-3743; `inst-explicit-bool`, WP-3794),
+member template heads (a non-type parameter's dependent type, a
+`T::template Z<int>` type and a default type argument in member
+function, class, alias and variable templates; the three reduced
+repros; unused controls; two levels; a partial specialization's member
+template; two specializations of one member class template resolving
+its default differently, two rows under one key; carried by a
+precompiled header:
+`inst-member-template-head`, `inst-member-template-head-pch`,
+`inst-member-template-head-pch-include`, WP-3919), dependent template
+names as template template arguments and defaults (a class member, a
+function body, member class and function templates' defaults, a
+template's own default, two levels, a pack expansion, unused controls;
+carried by a module image: `inst-template-template-arg`,
+`inst-template-template-arg-module-image`,
+`inst-template-template-arg-module-replay`, WP-3919), dependent names
+in alias template and concept heads (`inst-alias-concept-head`) and in
+generic lambda heads in a function template, a class template, a local
+class, a nested lambda, a variable template's initializer and no
+template (`inst-lambda-head`; both also through a PCH and a module
+image, WP-3919), deduced placeholders
+with a dependent type-constraint (a body variable, a return type, a
+variable template, under a pointer declarator, a generic lambda's
+parameter, used and unused: `inst-placeholder-constraint`, WP-3920), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
 (`inst-adl-single`, `inst-adl-single-error`),
 using-directives at file, namespace and block scope, with
 argument-dependent lookup and both (`inst-udir`), dependent types a
@@ -4846,14 +6587,15 @@ names to be carried.
   ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
   §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
   records and their rows (`search_pool`, `search_rows`,
-  `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213).
-  Maps are
+  `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
+  and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
+  `FORMAT_VERSION` 229). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
   de-duplication index, from the sets and the live rows. **Transient**: the scratch of one
   declaration or one instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`), empty at the end of a prefix.
+  `spec_last`, `spec_watch`, `spec_key`), empty at the end of a prefix.
 - **Validated** on read (an `Invalid` error, never a panic): every
   entry, row and set id in range, every qualifier before the entry it
   qualifies, the leads sorted and each `::` on a globally qualified
@@ -4893,8 +6635,10 @@ names to be carried.
   and the friend template-head written-ref ranges (`friend_head_refs`:
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
-  `IMAGE_VERSION` 116), and the operator search records with their
-  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117). The
+  `IMAGE_VERSION` 116), the operator search records with their
+  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
+  the misses of its carried specializations (§18.9.4, WP-3919,
+  `IMAGE_VERSION` 125). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -4935,8 +6679,11 @@ A source whose names could have been carried but were not is listed by
 `WrittenRefs::unrecorded()`, never left as a silent gap:
 
 - `Unrecorded::Prefix { files }`: the snapshot was made with recording
-  off and the consumer records; `files` is the number of files the
-  restored source manager holds (the prefix's files, ids `0..files`).
+  off and the consumer records; `files` is `SourceManager::file_count()`
+  at snapshot time (every file loaded by the prefix has `id < files`;
+  an identify-only `FileId` created by a prefix `#embed` or skipped-inclusion
+  probe also has `id < files` and promotes in place if the consumer later
+  `#include`s it, in which case its consumer-side references are recorded).
   The restored table starts empty.
 - `Unrecorded::Module { module, files }`: the unit `module` (its key)
   was built from an image made with recording off; `files` are its
@@ -5021,7 +6768,9 @@ tool that reports on a call) finds the entry of its name by location.
   role `expr`, `member` or `template` has
   `WrittenRefs::name_lo(id) == ast.exprs.get(e).loc()`, and its
   `entity` is `ast.exprs.decl(e)`. `name_lo(id)` is `range.lo`, except
-  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2).
+  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2),
+  and for a name whose range was mapped into one location space, where
+  it is the expression's location (`expr_lo(id)`, §18.2.1).
   `ExprNode::loc()` is the one location either expression kind stores:
   the name's, never the qualifier's or the object expression's. A name
   sema resolves once more after recording it follows: a function
@@ -5109,15 +6858,17 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle }` (28
-bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
+(32 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
 name whose `qualifier` is `SPECIFIER` (WP-2828), the closing `]` or `)`
 of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 `<` and `>` of the template argument list after a friend function
-template specialization's name (WP-3008), each `Loc::INVALID` when
+template specialization's name (WP-3008), and the location of the
+name's expression when `range` was mapped into one location space and
+starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
 absent. A cold side table, sorted by entry, holds a row only for the
 entries that have one:
 
@@ -5331,7 +7082,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
-| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, recorded unconditionally even for non-overloadable operands, WP-3805) | `ADL` |
+| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
 An unqualified name in a class template with a dependent base: the
@@ -5879,7 +7630,9 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   specialization: an operand whose type is a class, an enumeration or
   dependent and not a pointer, array or function type (for `[]`, `=`
   and `()`: the object or callee only, [over.sub]/1, [over.ass]/1,
-  [over.call]/1), and no operand containing an error. A fold over
+  [over.call]/1), or a binary `->*` fold (whose intermediate built-in
+  `p ->* m` can produce a class or enumeration lvalue, WP-3842), and no
+  operand containing an error. A fold over
   `int` non-type template parameters, `p + 1` with `p` of type `T *`,
   `a[i]` with `a` of type `T[3]` have no entry.
 - **Found set** (§18.12.2). For an operator other than `=`, `[]`, `()`
@@ -5993,8 +7746,12 @@ destructor's own lookup have no token of their own: no entry. Not yet
 using-declaration (`using B::operator new;`) has `found` empty, not
 the using-shadow (the new-expression keeps the function only).
 
-A new-expression whose allocated type or an operand is dependent, and
-a delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
+A new-expression whose allocated type (including a placeholder `auto`
+deduced from a dependent initializer), array bound, or placement
+argument is dependent — specifically, a dependent allocated type, a
+dependent array bound, or a type-dependent or unexpanded-pack placement
+argument (WP-3902, matching clang `BuildCXXNew`) — and a
+delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
 select nothing at the definition: a `DEPENDENT` entry with no found set
 (nothing is looked up at the definition) and the pattern node
 `PatternNode::Oper(e, 0)` of the expression. Each specialization that
@@ -6002,9 +7759,13 @@ reaches it has a row naming the function selected, `how=qualified`
 (`spec=make<C>` names `C::operator new`, `spec=make<int>` the global
 one). A specialization of a dependent one that selected no function
 would get a `SPEC_BUILTIN` row; every valid specialization selects one
-(the global functions count), so none is expected in practice. A
-non-dependent new- or delete-expression in a template (`new int`) is
-resolved at the definition and has no rows.
+(the global functions count), so none is expected in practice. Any other
+new- or delete-expression in a template — including `new int` and a
+new-expression whose allocated type and array bound are non-dependent
+and whose placement arguments have no type-dependent or unexpanded-pack
+operands (even if the initializer is dependent or a placement argument
+is value-dependent) — is resolved at the definition and has no
+per-specialization rows.
 
 **Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
 `co_await` keyword of `co_await e` names the `operator co_await` applied
@@ -6201,7 +7962,13 @@ the image's node tag 3 (entry, expression, slot; a slot of 2 or more is
 rejected), so a consumer's or importer's instantiations of a dependent
 operator from the PCH or module record their rows: PCH
 `FORMAT_VERSION` 168, `IMAGE_VERSION` 91. The flag `SPEC_BUILTIN` is a
-`SpecRef::flags` bit and needs no new column.
+`SpecRef::flags` bit and needs no new column. WP-3919 adds
+`PatternNode::Template(n, loc)` to the snapshot's section (and
+`WrittenKey::Template(n)` to the snapshotted written locations), and
+carries both in the image by the dependent template name's carrier type
+`nns::template name<>` (WP-1342): node tag 4 (entry, carrier type,
+location) and written-location key tag 2 (the carrier type), each
+validated to be such a carrier.
 `Inputs/refs_pch.h` and `Inputs/refs_mod.cppm` end with an overloaded
 `+`, a `[]` with its close and a ud-suffix, then a dependent `t + t`
 and a fold `(t + ...)` the consumer instantiates, so `pch.refs` and
@@ -7098,13 +8865,14 @@ off, nothing is allocated and every recording site pays one branch on
 #### 18.15.1 Contract and row shape
 
 `Ast::token_less_selections()` (and `WrittenRefs::token_less_selections()`)
-yields the live rows (`TokenLessSelection`, 40 bytes, a `size_of` unit
+yields the live rows (`TokenLessSelection`, 48 bytes, a `size_of` unit
 test) in recording order:
 
 | field | type | meaning |
 |---|---|---|
 | `cause` | `TokenLessCause` (8) | the AST node that caused the selection: `Expr(ExprId)`, `Stmt(StmtId)`, `Decl(DeclId)`, or `None` when imported from a module image whose non-inline function body was not carried |
 | `loc` | `Loc` (4) | source location of the causing construct (used for deterministic dump ordering and module-image entries whose body is not carried) |
+| `holder` | `Option<DeclId>` (4) | the declaration whose definition holds the implicit use (WP-3957; "Holders" below) |
 | `spec` | `Option<DeclId>` (4) | the specialization whose instantiation made this selection (§18.9.2), or `None` for non-dependent code (including non-dependent selections inside a template definition) |
 | `entity` | `Option<DeclId>` (4) | the selected declaration (a specialization where one is selected, canonical first declaration as §18.2), or `None` when a built-in operation was selected |
 | `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (the template of a specialization, or a using-shadow) |
@@ -7114,6 +8882,69 @@ test) in recording order:
 | `role` | `TokenLessRole` (1) | which compiler-initiated selection this row records (§18.15.2) |
 | `how` | `RefLookup` (1) | how lookup found `entity`: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` |
 | `flags` | `u8` (1) | `REF_REWRITTEN` and `REF_REVERSED` for rewritten/reversed comparisons (`RangeNe`, `DefaultedCmpMember`); `TOKEN_LESS_DEAD` (`0x80`) for rows dropped by SFINAE rollback (never exposed through the read API) |
+
+**Holders** (WP-3957). A tooling client reads a row as "this use, held
+by `holder`, reached `entity` through `routes`", so `holder` follows the
+rule of an entry's `enclosing` (§18.3), as if a name were written where
+the selection happens:
+
+- `DefaultedCmpMember`: the defaulted comparison function itself, the
+  particular declaration defaulted (an out-of-class `= default` is held by
+  that definition; the implicit `==` of a defaulted `<=>` by that `==`).
+  `cause` stays its first declaration.
+- `TupleSize`, `TupleElement`, `Get`: the decomposition declaration (it
+  holds its initializer's names, [dcl.struct.bind]/1), at namespace or
+  block scope alike.
+- A coroutine's implicit initial and final suspend points
+  (`promise-initial-suspend`, `promise-final-suspend` and the
+  `operator-co-await`, await-hook and conversion rows of those two
+  awaits): the coroutine. They are built at its first `co_await` or
+  `co_yield`, which may be inside a variable's initializer; their rows
+  are pinned (`WrittenRefs::pin_token_less_since`) and no claim moves
+  them. In a specialization they are built with no initializer claimant
+  (`Sema::written_tl_claimant` is cleared around them), so they are held
+  by the coroutine's pattern (`in=ct spec=ct<int>`).
+- Every other role: the context a name written at the causing construct
+  gets when recorded (`Sema::ctx`, a requires-expression's parameter scope
+  giving way to the context around it): the function, lambda call
+  operator, class or namespace whose body holds it. A declaration that
+  claims the names parsed since its mark (§18.3: a variable with its
+  initializer, a field with its default member initializer, an
+  enumerator, a `static_assert`, a templated declaration with its
+  template-head) claims the non-dependent rows (`spec: None`) recorded
+  since the same mark by the same test (`WrittenRefs::claim`; a claim that
+  makes a row a duplicate of a live one drops it), so a conversion in a
+  variable's initializer is held by the variable, as the initializer's
+  names are.
+- A per-specialization row (`spec: Some`) is held by the pattern's
+  holder, as a per-specialization expression row is held by its pattern
+  entry's `enclosing` (§18.12): `spec=` names the specialization, `in=`
+  the pattern declaration that holds the construct (`Box::sum`, not
+  `Box<int>::sum`, for a range-for in a member function of `Box<int>`;
+  the pattern's `operator==` for a defaulted comparison of a class
+  template specialization). It is the declaration of the definition as
+  written that the holder in the instantiation, or the nearest
+  declaration around it inside the specialization, was substituted from,
+  through every enclosing instantiation: a member or the specialization
+  (`Ast::instantiated_from`), a block-scope variable or decomposition, a
+  closure or its call operator (`Sema::written_tl_patterns`, recorded as
+  the substitution makes them). A row recorded while a variable's
+  initializer is substituted, in the context around that variable, is
+  held by the variable, as the pattern's claim gives its initializer's
+  names (`in=Box::@109:10` for a dependent structured binding,
+  `in=f(type-parameter-0-0 &)::(lambda)::operator()` for a range-for in a
+  lambda of `f`).
+  Where the construct lies outside the specialization (a default
+  template argument substituted while deducing at the call) the
+  templated declaration holds it, as it holds its template-head's names
+  (§18.3); so does a specialization whose definition is not
+  instantiated (its template's pattern). Claims never touch these rows.
+
+`holder` is `None` only where an entry's `enclosing` is too: a row
+imported from a module image whose holder is a declaration of a
+non-inline function body the image does not carry (§18.15.5), and rows
+built by hand through the API. Every row the compiler records itself has
+one.
 
 Exact duplicate rows are kept once. `WrittenRefs::truncate` truncates
 `token_less` back to a `RefMark` if a caller rewinds a mark (the
@@ -7157,6 +8988,16 @@ can query `Ast::token_less_for(cause)` directly:
 | `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
 | `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
 | `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+
+No other implicit call has a row: a copy or move constructor that
+initializes an object from one of its own class (or a derived one; a
+written expression or declaration names the class there), a destructor
+run at the end of a scope or full-expression, a temporary's or
+member's, and an implicitly declared or defaulted copy or move
+assignment operator's member-wise calls. These have no lookup a
+refactoring client could redirect apart from the class itself, which
+the written type names (WP-3957 states the boundary; nothing is
+recorded for them).
 
 #### 18.15.3 Templates
 
@@ -7203,8 +9044,11 @@ Dump (`-fkiln-dump-written-refs`): when at least one live row exists,
 main entries and `keys` block, one line per row:
 
 ```
-token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
+token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [in=<holder>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
 ```
+
+`in=` prints the holder as an entry's does (§18.6: `(tu)` for the
+translation unit; a pattern without template arguments).
 
 `[<index>]` is printed for indexed roles (`tuple-element`, `get`,
 `defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
@@ -7213,15 +9057,19 @@ entity)` so instantiation order does not affect the dump.
 #### 18.15.5 Carriage and cost
 
 - **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
-  rows (`FORMAT_VERSION` 203), validated on restore (every `adl` id in
-  range; live rows indexed in `token_less_seen`).
+  rows (`FORMAT_VERSION` 203; with `holder` and the instantiation map `Sema::written_tl_patterns` that pattern holders are found through since 228, WP-3957), validated
+  on restore (every `adl` id in range; live rows indexed in
+  `token_less_seen`).
 - **Module images.** The `refs` section (spec/modules.md §11.11)
   carries `token_less` (`IMAGE_VERSION` 112): `cause` maps through
   `expr_word`, `stmt_word`, or `ref_word` when the node belongs to a
   carried body/declaration, or `TokenLessCause::None` when from a
   non-inline function body omitted by the image (preserving `loc` so the
-  dump matches a replay identically). Entries in the preamble are
-  skipped (the importer records them by replaying the preamble).
+  dump matches a replay identically). `holder` is a tenth word
+  (`IMAGE_VERSION` 124, WP-3957), `NONE` when the image does not carry the
+  holder's declaration (the importer's row then has `holder: None`).
+  Entries in the preamble are skipped (the importer records them by
+  replaying the preamble).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++2c`, release build):
   - Off: zero allocations and one predictable branch at each recording
@@ -7240,13 +9088,718 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 (`token_less_round_trip_and_validation`),
 `crates/kiln_parse/tests/written_refs.rs`
 (`token_less_selections_through_the_api`,
-`token_less_off_records_nothing`),
+`token_less_off_records_nothing`, `token_less_holders_and_claims`),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`token_less_pch_and_module_round_trip`), and
 `tests/conformance/written_refs/token-less-*.cpp`
 (`token-less-range-for`, `token-less-struct-bind`,
 `token-less-conversions`, `token-less-new-delete`,
-`token-less-coroutines`, `token-less-defaulted-cmp`).
+`token-less-coroutines`, `token-less-defaulted-cmp`; holders and
+defaulted-comparison routes, WP-3957: `token-less-holders`,
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+pair `token-less-pch` / `token-less-pch-include`).
+
+### 18.16 Lookup routes of the selected function (WP-3885)
+
+Requested by a tooling client that moves `using detail::operator|;` or
+other namespace-scope declarations across namespaces: knowing only the
+associated namespaces (`AdlSet::namespaces`) and the resolved entity does
+not tell which associated entity brought each namespace, which lookup
+names were considered, or every lookup route (including `UsingShadow`s
+even on function template specializations) through which the selected
+function was found.
+
+#### 18.16.1 Scope and zero-cost opt-in
+
+Everything in this section is recorded **only** when written references
+are on (`Sema::records_written_refs()`). When written references are off,
+bringer tracking in `AssocSet` is disabled (`track_bringers == false`),
+no route sets are computed or interned, and the tracked heap memory is
+byte-identical to a build without this feature.
+
+Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
+`TokenLessSelection` row whose lookup is:
+
+- an unqualified call (including direct non-overloaded calls such as
+  block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
+  member calls);
+- an unqualified non-call expression selecting a non-member function,
+  such as `&f` or a function-to-pointer conversion;
+- an operator (`[over.match.oper]`);
+- a literal operator (`RefRole::UdSuffix`);
+- an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
+  `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
+  `OperatorCoAwait`, `DefaultedCmpMember`).
+
+Bringers and routes are computed without adding new lookups: ordinary
+lookup provenance is carried directly out of the original lookup (with
+no re-walk), and ADL routes re-scan the associated namespaces for the
+selected winner only; the resulting route sets are interned in
+`WrittenRefs`.
+
+For a non-call name, ordinary lookup supplies the candidates and
+`[over.over]` can select a function using the target type. The selected
+function receives the same ordinary routes as a call selecting that
+function, including using-shadows and each proven using-directive path.
+Non-call names do not perform argument-dependent lookup. Overload sets
+preserve ordinary routes by candidate at the point of lookup. A function
+template specialization uses its primary template's lookup key. When
+definition-time routes are unavailable, the set is incomplete. This
+includes template-ids resolved before the written name was recorded,
+such as `&f<int>` when the parser resolves it directly, and template-ids
+retargeted to a different template without route evidence.
+
+**Presence (WP-3959).** A route set is present on **every** row of the
+kinds above (once its lookup selected a function, or failed as a
+resolved row records) and **absent** on every other row. Absence is
+therefore information, never a hole: `route_state(id) -> RouteState`
+(with `spec_route_state`, `subst_route_state`, `token_less_route_state`
+and the `Ast::token_less_route_state` forwarder) answers
+
+- `NotInScope`: no route set for a lookup outside the scope above,
+  such as a qualified name or a non-call member access;
+- `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
+  of them (empty for a member or built-in winner, C1);
+- `Incomplete`: the set is present but fail-closed (C5); a client treats
+  its routes as unknown and refuses.
+
+`route_set_id`/`routes_complete` stay as they were (`routes_complete` is
+`route_state == Complete`). The check is part of the invariant test
+(§18.16.5, **P**): every unqualified function name, operator, or literal
+operator row that selects a non-member function has a route set.
+Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
+are outside this invariant. The per-specialization row of a dependent
+call keeps its route set (and `how`, and its ADL set) when building the call
+instantiates a constexpr winner's definition whose own overload
+resolutions run before the call's lookup is described (§18.9.4; the
+resolution's rows are kept per overload set, not in a single
+last-resolution slot).
+
+#### 18.16.2 Bringers (A1–A2)
+
+`AdlSet` carries, for each namespace in `adl_set.namespaces()`, the
+associated entities that brought it (`AdlSet::namespace_bringers(ns_idx)`,
+`AdlSet::namespaces_with_bringers()`). Templates of template template
+arguments count as associated entities (`[basic.lookup.argdep]/3.2`).
+
+- **A1:** every namespace in `adl_set.namespaces()` has at least one
+  bringer.
+- **A2 (`[basic.lookup.argdep]/3`):** entity `b` brings namespace `N` iff
+  one of the following holds:
+  - `N` is `E`, the innermost enclosing namespace of `b`;
+  - `N` is reached from `E` by repeatedly adding the enclosing namespace
+    of an inline namespace;
+  - `N` is reached by repeatedly adding the inline namespaces directly
+    contained in a namespace already in the set.
+
+#### 18.16.3 Looked-up names (B)
+
+`lookup_names(row) -> &[DeclName]` lists the written name first, followed
+by each rewritten name whose candidates were considered
+(`[over.match.oper]/3.4` in C++20+: e.g., `!=` -> `[operator!=,
+operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
+`[operator==]`).
+
+#### 18.16.4 Routes of the selected function (C1–C6)
+
+`routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
+and `RouteKind` is:
+
+- `Ordinary { scope: DeclId, udir: Option<UdirPath> }`, where `udir` is
+  the path of using-directives that made `found` visible, if any, and
+  `scope` is the namespace, translation unit, or function owning the block
+  scope in which `found` appears to ordinary lookup (see "Directive
+  paths" below);
+- `AdlNamespace { ns: DeclId }`;
+- `AdlFriend { class: DeclId }`.
+
+**Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
+of one directive or `Chain(UdirChainId)` for two or more; the table
+interns chains (`WrittenRefs::intern_udir_path`, `udir_chain`), and
+`WrittenRefs::udir_path(&UdirPath)` / `route_udirs(&Route) -> &[DeclId]`
+give the directives as one slice either way (empty for a route without
+directives). A path lists its directives in order: the first is active in
+a scope of the lookup ([basic.lookup.unqual]/2: a block scope or a
+namespace scope the lookup point is in, the namespace's inline namespace
+set included), each later one inhabits the namespace (or one of its
+inline namespaces) that the one before it nominates
+([namespace.udir]/4), and the last nominates the namespace whose lookup
+table holds `found`. The rules:
+
+- **One route per path.** Every distinct path that makes `found` visible
+  where the lookup stopped gets its own route: two directives nominating
+  the same namespace (in one scope, as a source file and a file it
+  includes both write; in a block scope and an enclosing namespace; in a
+  namespace and one of its inline namespaces) give two routes, a diamond
+  (two paths into one namespace) gives one route per path, and a step
+  whose namespace holds several directives nominating the next
+  namespace multiplies the paths through it. Identical paths (the same
+  directives, as when an inline namespace's directive is seen from the
+  namespace itself and from the inline namespace) give one route.
+- **Simple paths.** A path visits each namespace at most once, so a cycle
+  of directives (`p` nominates `q`, `q` nominates `p`) ends the walk and
+  adds no route beyond the paths without the cycle.
+- **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
+  nearest namespace (or the translation unit) enclosing both the
+  nominated namespace holding `found` and the namespace that stands for
+  the first directive's scope (that namespace, or the innermost
+  namespace enclosing a block scope): for a chain, the first directive's
+  scope counts, not the scopes of the later directives (a directive
+  reached transitively is active in the scope of the first). A path
+  counts only when the namespace scope where lookup stopped encloses its
+  `scope`; one whose names appear farther out was never searched.
+- **Order.** Routes without directives come first, in lookup order;
+  then the directive routes, sorted by their paths compared directive by
+  directive in declaration order (the order the directives were
+  declared in the translation unit, a precompiled prefix's and an
+  imported unit's before the importer's own).
+- **Fail closed (C5).** Route collection clears `ROUTES_COMPLETE` when a
+  step's namespace holds no directive nominating the next namespace (a
+  directive the walk saw but whose declaration is not in the AST), and
+  when the paths exceed `MAX_UDIR_PATH_STEPS` (2^18 arrivals visited
+  plus directives written; a lattice of diamonds has exponentially many
+  paths).
+- **Cost.** The walk records the directive graph it explores (one edge
+  per directive table entry it pops) only when provenance is asked for,
+  and keeps it only when the scope it stopped in has a directive hit.
+  Route collection indexes that graph once, enumerates the simple paths
+  backwards from the hit's namespace, and maps each step to directive
+  declarations through a per-namespace index built by one scan of the
+  namespace's members and extended as directives are declared
+  (`note_udir_decl`): linear in the directives on the paths it reports.
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`udir_path_routes_scale_linearly`) checks a star of 1000 namespaces
+  each nominating one hub (1000 two-directive routes), 1000 directives
+  to one namespace in one scope (1000 one-directive routes) and a chain
+  of 1000 directives (one 1000-directive route), each whole compile under
+  one second in a debug build. The unqualified walk itself
+  (`visible_using_directives`) indexes the namespaces it has reached by
+  hash once there are more than 16 and takes the entries consumed at a
+  scope in one stable pass; both were linear per directive before, so a
+  scope with N directives cost O(N^2) per lookup. An unqualified lookup
+  still visits every directive in scope, so N unqualified namespace
+  names in N directives of one scope cost O(N^2) overall (the test's
+  file-scope directives are written `using namespace ::n;`).
+- **Dump.** A one-directive route prints `udir=<ns>@<l:c>` as before
+  WP-3961; a chain prints its directives joined by `>`:
+  `ord(<scope>,udir=<ns1>@<l:c>><ns2>@<l:c>->found)` (§18.7.5). A client
+  of the API tells them apart by the `UdirPath` variant or by the length
+  of `route_udirs`.
+
+**A written reference's first path (WP-4004).** `Ast::udir_path(id) ->
+&[DeclId]` gives one verified path even for an entry outside the scope
+of route sets. This includes type, variable and namespace names, as well
+as a qualified lookup that follows directives in the scope named by its
+qualifier ([namespace.qual]/2). Its first directive is active at the
+unqualified lookup site or in the namespace named by the qualifier.
+Later directives and the last nominated namespace follow `UdirPath`'s
+ordering above. Inline visibility alone adds no directive.
+
+The row uses the first eligible directive chain in lookup discovery
+order to the declaration returned by lookup. The final nominated
+namespace's table holds `found`, including its using-shadow, or a
+redeclaration of `found` when module visibility selected an earlier
+one. A directly found declaration needs no directive. If provenance
+has no exact declaration match, the search uses the canonical entity.
+When the lookup table coalesces duplicate directives to one nominee,
+the path uses the earliest matching directive of that step's holder.
+Overload resolution selects the path recorded for the winner at the
+written name.
+`WrittenRefs::pattern_udir_path(id, candidate)` looks up a dependent
+pattern's candidate by its canonical declaration, and
+`Ast::spec_udir_path` and `Ast::subst_udir_path` expose the corresponding
+path for a selected specialization or substitution row.
+
+`Ast::udir_path_status` returns `Absent`, `Complete(UdirPath)`, or
+`FailClosed`. `Complete` requires every directive to be verified. Both
+`Absent` and `FailClosed` give the empty slice. The specialization and
+substitution queries have corresponding status methods. An exhaustive
+route set can be incomplete because it reached its cap while the first
+path is complete. First arrivals are selected before enumerating all
+routes. A missing step in the first path makes that row fail closed even
+if the final directive is known. The original terminal directive and
+`WrittenRefs::udir_path(&UdirPath)` remain available as before.
+
+Entry paths and per-candidate paths use cold provenance storage and share
+the interned chain table with route sets. PCH and declaration images carry
+the path status and remap every directive ID. The `udir_paths` parser
+tests cover discovery order, qualified and block lookup, overload and
+dependent selection, first paths with and without the exhaustive cap,
+and a failed verification. The driver written-reference carriage suite
+compares the paths across declaration-image import and replay.
+
+`found` is the visible declaration as lookup returned it, **before
+shadows are stripped** and without collapsing redeclarations across
+scopes via `first`: the `UsingShadow` when there is one (including when
+the selected entity is a function template specialization), or the
+visible redeclaration in the lookup scope (for example, an `extern "C"`
+redeclaration in the associated namespace or a block-local `extern`
+function declaration).
+
+- **C1:** `routes` is non-empty iff a non-member function was selected.
+  A member function/operator or a built-in candidate gives empty `routes`
+  with `ROUTES_COMPLETE` set.
+- **C2:** all routes are listed; there is no first-wins. The same
+  function found in multiple associated namespaces, or by both ordinary
+  lookup and ADL, or through multiple using-directives / friend classes
+  gets one `Route` per distinct route.
+- **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
+  iff there is no `Ordinary` route (and at least one ADL route);
+  `how == Both` iff routes of both kinds exist; `how == Unqualified` iff
+  at least one `Ordinary` route and no ADL route exist.
+- **C4:** for `AdlNamespace { ns }`, `ns` is in `adl_set.namespaces()`
+  and is the exact namespace declaring `found` (for a shadow, the
+  namespace of the using-declaration; a function declared in an inline
+  namespace `v1` gets no second route through its enclosing namespace).
+  For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
+  `Ordinary { scope, udir }`, when `udir` is `Some`, every directive of
+  the path is a `UsingDirective`, the last one's nominated namespace
+  encloses `found` (up to inline namespaces), each earlier one nominates
+  the namespace (up to inline namespaces) holding the next, and `scope`
+  is a namespace or translation unit enclosing the last nominated
+  namespace; when `udir` is `None`,
+  `scope` is the namespace/translation unit enclosing `found` (up to
+  inline namespaces) or the function lexically owning block-local
+  `found`.
+- **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
+  queried via `routes_complete(id)`, `spec_routes_complete(row)`,
+  `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
+  **Fail closed:** if a route cannot be computed exactly, `ROUTES_COMPLETE`
+  is left clear and no partial list is marked complete. The cases that
+  remain (WP-3961 completed directive chains and several directives to
+  one namespace): a dependent token-less selection whose
+  definition-context ordinary walk provenance was not stored (some
+  `operator co_await` and defaulted-comparison rows),
+  an ordinary lookup that stopped in a class scope, a directive path step
+  that maps to no directive declaration, and directive paths past
+  `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
+  `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
+  this three-valued (WP-3959): `Complete` when the flag is set,
+  `Incomplete` when a set is present without it, and `NotInScope` when
+  the row has no set, which by §18.16.1 is never a hole. Because every
+  in-scope row has a set, C1–C4 apply to every complete in-scope row
+  rather than to whichever rows happened to get one.
+- **C6:** a rewritten or reversed comparison carries the routes of the
+  rewritten name's lookup (`operator==` or `operator<=>`), and the row
+  carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
+
+**Defaulted comparisons** (WP-3957). A defaulted comparison's
+subobject comparisons use the unqualified operator lookups of its
+definition context ([class.compare.default]/1), captured at its
+`= default` (`CompareState::lookups`, clang's
+`lookupOperatorsForDefaultedFunction`) and possibly analyzed much later
+(at the class's completion, or at a first use elsewhere). While written
+references are recorded, the same capture keeps, for each non-member
+function it found, the `Ordinary` routes and the direct using-directive
+that walk gave (`CompareState::ord_routes`, `CmpOrdRoutes`: the
+function's lookup key, `udir`, `complete`, `routes`; carried in PCH
+snapshots with the sema state). A `DefaultedCmpMember` row whose
+operator was found by ordinary lookup takes its `Ordinary` routes and
+`udir` from there, so they are what an operator expression written at
+the `= default` gets: complete through a using-declaration, a direct
+using-directive or a using-directive chain (`UdirPath::Chain`, WP-3961;
+also for the implicit `==` of a defaulted `<=>`, which shares the
+`<=>`'s capture). A secondary comparison's rewritten `<=>` or
+`==` takes the same path; in a valid program it is found by
+argument-dependent lookup alone (with clang, a candidate ordinary lookup
+finds there is the best match without rewriting, which deletes the
+function, [class.compare.secondary]/2), so its routes are `adl-*`.
+A class template specialization's defaulted comparison is analyzed
+inside its instantiation, whose ordinary walk runs in the template's
+scopes, and gets its routes from that walk as before. Fail closed: a
+capture made with written references off (a prefix built without them)
+or carried in a module image (`ord_routes` is not in the image) leaves
+the row `routes=incomplete`, as does a winner the stored walk did not
+find. A dependent range-for's operators (`OperSetId` of the
+definition, no walk provenance) still fail closed in its
+specializations.
+
+#### 18.16.5 Storage, API, carriage and cost
+
+- **Storage.** `WrittenRef` stays 28 bytes: `routes: Option<RouteSetId>`
+  lives in `RefExtra` alongside `adl`. `SpecRef` (36 B), `SubstRef`
+  (32 B), and `TokenLessSelection` (48 B since WP-3957) carry `routes: Option<RouteSetId>`
+  inline. Route sets are interned by `(flags, names, routes)` into
+  `WrittenRefs::{route_sets, route_names, route_items, route_index}`.
+  Definition-time ordinary routes for dependent names and operators are
+  cached in `WrittenRefs::spec_ord_routes` so template instantiations can
+  combine them with live ADL routes without re-walking the wrong scope;
+  a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
+  WP-3957).
+- **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
+  `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
+  plus `spec_*`, `subst_*`, and
+  `token_less_*` variants (and `Ast::token_less_*` forwarders); on
+  `AdlSet`: `namespace_bringers`, `bringers`, `namespaces_with_bringers`.
+- **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
+  slices, `route_sets`, `route_names`, `route_items`, and
+  `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
+  route flags, intern uniqueness, and id bounds; since WP-3961
+  `FORMAT_VERSION` 225 also carries the directive chains `udir_chains` /
+  `udir_chain_items`, validated as in-range spans of two or more
+  directives interned once, every `UdirPath::Chain` of a route in range).
+  The module image `refs` section carries `AdlSetRec` bringers,
+  `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
+  indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
+  `route_strings` and route tag 3 for an `Ordinary` route through a
+  chain, `b` its index).
+- **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
+  -std=c++26`, harness profile) against the pre-WP-3885 baseline
+  (`06efadd70`):
+  - **Off (baseline vs WP-3885):** tracked heap is byte-identical
+    (`43,754,412` B live, `65,065,415` B reserved); `valgrind --tool=callgrind`
+    instruction count is `10,793,181,536` Ir (baseline) vs
+    `10,760,829,180` Ir (WP-3885, `-0.30%`); median wall/user time
+    `1.41 s / 1.37 s` vs `1.41 s / 1.32 s`; peak RSS `92,564 KB` vs
+    `92,568 KB`.
+  - **On (`-fkiln-written-refs`, baseline vs WP-3885):** `written_refs`
+    live heap grows from `14,608,220` to `18,966,092` B (`+4,357,872` B;
+    total live `58,362,632` -> `62,720,504` B; peak RSS `106,384 KB` ->
+    `110,892 KB`; `13,524` rows with `routes=`, `13,523` complete,
+    `2,397` with `adl-bring=`, `1,098` with `names=`). Because ordinary
+    provenance is reused directly from the original lookup with no
+    re-walk (also removing the pre-existing operator re-walk in
+    `note_written_oper_call`), `callgrind` instruction count drops from
+    `15,486,318,780` Ir (baseline on, `+43.5%` over off) to
+    `12,600,425,489` Ir (WP-3885 on, `+17.1%` over off, `-18.6%` vs
+    baseline on); median wall/user time `1.72 s / 1.68 s` ->
+    `1.62 s / 1.57 s`.
+- **Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+  (`adl_bringers_and_routes_round_trip_and_validate`),
+  `crates/kiln_sema/src/bmi_image/refs.rs` (`written_refs_section`,
+  `written_refs_section_is_validated`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`wp3885_lookup_routes_and_bringers_through_the_api`,
+  `wp3885_subst_keys_direct_calls_and_fail_closed`,
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`,
+  `noncall_function_references_share_ordinary_lookup_routes`,
+  `noncall_template_ids_keep_only_proven_routes`),
+  `crates/kiln_parse/tests/written_refs_accounting.rs`
+  (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
+  including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
+  ADL sets / 3,639 complete route sets, plus the presence invariant P of
+  §18.16.1 (WP-3959: 0 violations across 951 TUs / 1,882 call and
+  operator rows; before the fix 4 rows of unqualified calls in the corpus,
+  in `temp.inst/constexpr-mutual-recursion.cpp` and
+  `temp.friend/friend-template-body-names-own-specialization.cpp`, and
+  16 in `<bits/stdc++.h>`);
+  `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
+  ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
+  host's libstdc++; and
+  `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_ast/src/written_refs.rs` (`route_state_is_three_valued`,
+  `a_watched_set_keeps_its_rows_across_nested_resolutions`),
+  `crates/kiln_driver/tests/written_refs_carry.rs`
+  (`adl_routes_and_bringers_round_trip_through_pch`,
+  `adl_routes_and_bringers_round_trip_through_module_image`),
+  `tests/conformance/written_refs/adl-routes.cpp`,
+  `tests/conformance/written_refs/noncall-function-routes.cpp`, and
+  `tests/conformance/written_refs/kd1-routes*.cpp` (WP-3959: one golden
+  at C++17 and C++20, through `#include`, `-include` and a PCH). Directive paths
+  (WP-3961): `crates/kiln_ast/src/written_refs_carry.rs`
+  (`udir_chains_round_trip_and_validate`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`transitive_and_multi_path_using_directive_routes_are_complete`,
+  `udir_path_routes_scale_linearly`), the C4 path checks of
+  `routes_and_bringers_satisfy_invariants`, and
+  `tests/conformance/written_refs/udir-paths-*.cpp` (two directives, two-
+  and three-directive chains, a diamond, a cycle, block-scope, enclosing
+  and inline-namespace directives, and dependent calls in a function
+  template, a class template and a block scope, with one golden for a
+  textual include and a precompiled header and one for a module image
+  and its replay), `udir-chains.cpp` and `inst-udir.cpp`.
+
+### 18.17 Lookup-time marks (WP-3918)
+
+A client that asks "would this name still find the same declaration if
+the declarations around it changed" (a renamer checking for capture, a
+mover checking that a name stays visible) has to re-run the name's
+lookup as it ran: with the declarations that existed then, not the
+finished unit's. Kiln's declaration arena only grows, in declaration
+order, so the point a lookup ran is one number: how many declarations
+the unit held. This stage records that number per row, a bit for the
+one lookup input the number does not capture (a block-scope
+using-directive), and the unit's using-directives in order. It records
+only; re-running a lookup at a mark is a later stage's.
+
+Opt-in under the table: `ParseOptions::written_ref_marks` (the driver's
+`-fkiln-written-ref-marks`, which sets `-fkiln-written-refs`;
+`FrontEndOptions::written_ref_marks`; spec/driver.md). Off (the
+sub-switch or the table off) nothing in this section allocates, every
+lookup site tests one bool (`LookupMarks::on`), `Ast::memory()` has no
+row for it, and the snapshot section's rows and the image are those of
+a compiler without it, and so is the dump. Storage:
+`kiln_ast::written_refs` (`written_refs_marks.rs`); the marks are taken
+by sema
+(`kiln_sema::written_marks`).
+
+#### 18.17.1 The mark
+
+A row's **lookup-time mark** is `Ast::decls.len()` when kiln ran the
+lookup that made the row.
+
+> **Reading a mark: `<=`.** `DeclId`s are 1-based (`DeclId::index()`
+> of the first declaration is 1), so a declaration `d` existed when the
+> lookup ran exactly when **`d.index() <= mark`**. A mark is a count,
+> not the last id: `<` would drop the newest admitted declaration.
+> Every declaration a row's lookup found satisfies it
+> (`found_decl.index() <= mark`; checked on the corpus).
+
+It is taken inside the call that runs the lookup
+(not where the row is built, which may be later), and read as
+`WrittenRefs::mark_of(id) -> LookupMark`:
+
+| variant | meaning |
+|---|---|
+| `At { decls, block_directive }` | the lookup ran with `decls` declarations; `block_directive` is §18.17.2's bit |
+| `NoContext` | the row was made without a lookup, or without a mark (below) |
+| `Imported` | the row came from a module image (§18.17.5) |
+
+Stored as one `u32` per main row (`marks.rows`, parallel to the
+entries): bit 31 is `MARK_BLOCK_DIRECTIVE_VISIBLE`; the value bits hold
+the count, with `MARK_NO_CONTEXT` (`0x7FFF_FFFF`) and `MARK_IMPORTED`
+(`0x7FFF_FFFE`) reserved and counts clamped to `MARK_MAX`
+(`0x7FFF_FFFD`). `LookupMark::encode`/`decode` convert.
+
+Which lookup is a row's:
+
+- **The window.** The parser reports the end of each token it consumes
+  and of the token it is then at (`Sema::note_token_end`, from
+  `Parser::bump`). A lookup (`lookup_in_dn`, `lookup_name_scoped`,
+  `lookup_name_provenance`, whose walk keeps §18.7.1's provenance: a
+  user-defined literal's literal operator, a named
+  operator-function-id, a template-id's name; `lookup_in_class_dn`, a
+  non-dependent qualified walk, the parser's classification) notes its
+  mark under the end of the current token, of the last consumed token
+  and of the token before that one (a
+  nested-name-specifier's name is looked up once its `::` is consumed).
+  A lookup the parser's lookahead runs for a name ahead (tentative
+  parsing, `scan_name_walk`) notes under that name's end only
+  (`Sema::set_lookahead_key`), and so do two lookups that run while the
+  parser is not at their name: a nested-name-specifier's member
+  template named after `template` (`X<char>::template M<int>::k`,
+  classified while the parser is still at `template`) and a class
+  member access's `.template h<args>`, looked up once its template
+  arguments are parsed. Each note has a tier, weakest first:
+  `At` (the current token, or a lookahead's name), `Before` (the token
+  before the last consumed one) and `Consumed` (the last consumed
+  token). A note replaces one of a lower tier; at the same tier `At` and
+  `Consumed` replace and `Before` does not. So the lookup that ran once
+  the parser consumed a name overrides any that ran while the parser
+  was at it or looking ahead at it: a name after a template-id
+  (`X<int>::Y::z`) is classified ahead of its `::` and looked up again
+  once the `::` is consumed, after `X<int>` is instantiated, and takes
+  the later mark (`marks-nns.cpp`). A builtin function declared on its
+  first use (`Sema::lookup_builtin`) notes again once declared, so the
+  mark admits it. A row takes the note under the end of its range.
+- **Own notes.** A lookup that runs once the parser has left its token
+  notes under the token's start (`Sema::note_lookup_mark_at`): an
+  operator's lookup (`try_overloaded_operator`, a dependent operator's
+  definition-context lookup, `operator->`, the allocation and
+  deallocation functions of `new` and `delete`; taken once their
+  candidate searches ran, which may declare an implicit member they
+  find), a designator's
+  (`Sema::mark_written_ref_now`), a fold's (re-keyed from its `(` to
+  each operator token), and a declarator-id's or elaborated name's
+  redeclaration lookup, which runs once the declarator is complete
+  (`act_on_declarator` for a qualified, friend or explicit
+  specialization/instantiation declarator, `act_on_friend`,
+  `act_on_tag_qual`; the parser brackets the declarator's rows with
+  `Sema::begin_declarator_ref`/`end_declarator_ref`, so the rows of the
+  declarator-id take its mark), and a lambda capture's (marked when its
+  row is recorded, right after the lookup). Operator and designator
+  rows take only their own notes; the window notes at their end are
+  their operands'. An own note is read, not taken: a rewritten
+  comparison's two rows at one operator (§18.13) share its lookup.
+  While an operator's or `->`'s candidate search runs, the window takes
+  no notes (it is not at a name).
+- **Not noted.** Lookups inside an instantiation frame (the parser is
+  not at their names) and the table's own re-walks (`written_walk`,
+  `fill_written_provenance`). Notes no row took
+  are dropped at the end of each top-level declaration
+  (`Sema::end_ref_mark_notes`), so the notes held at once stay bounded
+  by one declaration's names.
+
+**(a) Complete-class contexts.** A member function body and a default
+member initializer ([class.mem.general]/7), like the other
+complete-class contexts kiln parses late, are parsed when the outermost
+enclosing class is complete; their names' lookups run then, so their
+marks are
+at the outermost class's end, after every member, also in a nested
+class (`marks-order.cpp`).
+
+**(b) Per-specialization rows.** A dependent name's main row has the
+template definition's mark (its ordinary, definition-context lookup,
+§18.12). Its per-specialization rows (§18.9) add the instantiation's
+argument-dependent lookup mark, read as `spec_mark_of(sid)`: the
+declaration count when that instantiation ran ADL for it, before
+overload resolution and what it instantiates (`AdlFacts::decls`: for a
+call taken in `adl_lookup_explained`; for an operator, when the
+instantiation's operator lookup ran ADL (`Sema::note_oper_adl` in
+`oper_set`, read by the explaining search `written_oper_search` at the
+same operator token), or else when that search starts), `NoContext`
+when it ran none. A client re-runs the ordinary part at the definition's
+mark and ADL at the instantiation's ([temp.dep.candidate]). The first
+ADL mark a row gets is kept. Stored as one `u32` per per-specialization
+row (`marks.spec_rows`, without bit 31).
+
+**NoContext.** Never an invented mark: a row gets `NoContext` when no
+lookup made it or no note reached it. By construction:
+
+- labels (a label is not found by name lookup);
+- a dependent row whose qualifier is dependent (a `decltype`/splice
+  specifier, or a dependent nested-name-specifier component): no lookup
+  ran at the definition (`Sema::written_qualifier_dependent`);
+- a dependent member access and other dependent rows whose name is
+  looked up only per specialization;
+- a row from a prefix snapshot made without marks (§18.17.5).
+
+The few rows made by a lookup that still lack a note are listed in the
+cost paragraph (§18.17.5).
+
+#### 18.17.2 The block-directive bit
+
+`MARK_BLOCK_DIRECTIVE_VISIBLE` is set when a block scope on sema's scope
+stack holds a using-directive at the lookup ([namespace.udir]/2: such
+a directive's nominated names are visible only to the rest of its
+block). A namespace-scope directive leaves it clear: the directive
+index and the mark decide its visibility. A client that sees the bit
+re-runs the lookup in the block (the directive index has the block's
+directives, `in=` the function that holds them). Not set on
+per-specialization marks.
+
+#### 18.17.3 The directive index
+
+`WrittenRefs::directives() -> &[RefDirective]`: every `UsingDirective`
+declaration of the unit written in the source, in declaration (arena)
+order (the copy an instantiation makes in an instantiated function body
+is left out: one made by an instantiation, §18.17.4; a directive in
+an explicit specialization of a member of an implicit instantiation,
+`template<> void X<int>::f() { using namespace n; }`, is written and
+listed), built from the
+arena when the parse ends (`Ast::build_ref_directives`, from
+`finish_tu`). `RefDirective` (8 bytes) is `{ decl, scope }`: the
+directive, whose mark is `decl.index()` (admitted at a lookup-time
+mark `m` exactly when `decl.index() <= m`), and its scope: the
+namespace (the translation unit for the global one), or, for a
+block-scope directive, the innermost function, lambda or other
+declaration whose body holds it (transparent contexts skipped).
+`directive_is_block(i)` reads a bit set (one `u64` per 64 directives);
+`directives_at(m)` is the admitted prefix (a binary search). The index
+is rebuilt, not carried: a restored prefix's directives are in the
+arena.
+
+#### 18.17.4 The dump
+
+With marks on, each main row of the dump (§18.6) ends with
+` mark=<m>` and, with the bit, ` block-udir`; each per-specialization
+row with an ADL mark ends with ` adl-mark=<m>`. `<m>` is `@<pos>`, the
+position of the last declaration written in a source file at or below
+the count (not implicit or injected, not in a system header, not made
+by an instantiation or inside one), so a golden does not move when kiln
+creates an implicit declaration; `start` when there is none; `none`
+and `imported` for the two sentinels. "Made by an instantiation" is
+exact: while marks are on, `Ast::begin_instantiation` and
+`end_instantiation` record each outermost instantiation's run of new
+declarations (`MarkTable::inst_decls`, merged when adjacent), which
+holds what it injects or substitutes (an injected friend and its
+template parameters, a requires-expression's parameters substituted for
+a satisfaction check). Declarations from the point marks were turned
+on (`MarkTable::runs_from`, set by `Sema::set_written_ref_marks`) are
+judged by the runs alone, beside a declaration that is itself an
+implicit instantiation or specialization (not an explicit one). A
+restored prefix made without marks has no runs: its declarations are
+judged by context, made by an instantiation when the semantic or
+lexical context chain reaches an implicit instantiation before it
+reaches an explicit specialization (of the class, or of a member: a
+member of `template<> struct X<int>::Y`, a local of
+`template<> void X<int>::f()`, is written although `X<int>` is
+instantiated; the member `X<int>`'s instantiation made, which such a
+specialization redeclares, is not). An implicit declaration (an implicit deduction guide's
+parameters) is skipped too (`marks-inst.cpp`, `marks-udir.cpp`,
+`written_ref_marks.rs` `a_prefix_without_runs_prints_marks_as_with_runs`).
+With `KILN_WREF_RAW`, `#<n>:` precedes the position (the raw count),
+and a main row with a mark adds ` found-decl=#<n>`, the index of the
+declaration its lookup found (its `found`, else its entity), for the
+§18.17.1 check. After the rows:
+
+```
+using-directive <pos> -> <namespace> in=<scope>|in=(tu) [block]
+marks: <rows> rows, <no-context> no-context, <imported> imported, <directives> directives
+```
+
+one line per directive in index order, then the summary. Off, none of
+these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
+`marks_leave_the_corpus_dump_unchanged`).
+
+#### 18.17.5 Carriage, memory and cost
+
+- **PCH snapshots.** `WrittenRefsSection` carries `marks_on`, `marks`,
+  `spec_marks` and `inst_decls` (snapshot `FORMAT_VERSION` 227); a restore checks
+  that the columns match the rows. A consumer that records marks
+  continues the prefix's marks; one made without marks gives the
+  prefix's rows `NoContext` (`mark=none`); a consumer that does not
+  record marks drops them (and the dump's printer then skips the
+  prefix's instantiation-made declarations by context alone). Marks are
+  outside the PCH identity (either
+  side may differ). The arena is restored as it was, so a restored
+  mark means what it meant in the producer.
+- **Module images.** The image carries no marks (`IMAGE_VERSION`
+  unchanged): a merged row's marks would index the exporting unit's
+  arena, which the importer does not have. Merged rows and their
+  per-specialization rows get `Imported` (`mark=imported`).
+- **Memory.** `Ast::memory()` row `written_refs.marks` (count: main
+  rows; bytes of both columns, the index and its bits, and the
+  instantiation runs), only when on;
+  its bytes are not in the `written_refs` row. Sema's pending notes:
+  row `sema.ref_mark_notes` (count: the most notes held at once).
+- **Cost.** Measured with a release build, `-fsyntax-only`, on
+  `#include <bits/stdc++.h>` (`-std=c++2c`) and on LLVM's
+  `llvm/lib/IR/Instructions.cpp` (`-std=c++17 -fno-exceptions
+  -fno-rtti`, its build's include paths):
+  - Off: the `-fkiln-memory-report` output is byte-identical to the
+    compiler without this stage on both inputs (re-checked against main
+    `7445c40de`); with the table on and marks off its live bytes are
+    identical and the `written_refs` row's reserved capacity differs by
+    64 B and 2,512 B. CPU time is within the host's noise (median of 31
+    interleaved runs: +2.1% and -1.9%).
+  - On: `written_refs.marks` is `1,004,892` B live for `229,285` rows
+    on `<bits/stdc++.h>` (4.38 B/row: 4 per row, the rest
+    per-specialization marks, 26 directives and the instantiation runs)
+    and `735,876` B for `146,898` rows on `Instructions.cpp` (5.01
+    B/row, 4 directives); the pending notes peak at about 5,300
+    (`sema.ref_mark_notes`, 90 KB reserved).
+  - NoContext: `17,805` and `6,786` rows, all but 2 and 0 of them
+    dependent rows with no definition-context lookup (dependent member
+    access, dependent operators and qualified names). The rest, made by
+    a lookup no note reaches, is a destructor template-id after `->` on
+    a dependent object (`~_Rb_tree_node<_Val>`, 2): a known gap, tracked
+    by WP-3932. (A nested-name-specifier's member template after
+    `template`, `__allocator_traits_base::template __rebind<...>::`, is
+    marked by its lookahead note, §18.17.1.)
+
+Tests: `crates/kiln_ast/src/written_refs_carry.rs`
+(`marks_encode_and_decode`, `marks_round_trip_and_are_validated`,
+`directive_index_prefix_and_block_bits`),
+`crates/kiln_driver/tests/written_ref_marks.rs` (the corpus with and
+without marks, and with `KILN_WREF_RAW` no row whose `found-decl`
+exceeds its mark; `mark=imported`; a prefix without marks, and its
+PCH round trip's raw dump held to the same check), and
+`tests/conformance/written_refs/marks-*.cpp` (`marks-order`: a name
+before and after a later declaration, member bodies and a default
+member initializer at the outermost class end, a lambda capture;
+`marks-template`: a
+definition mark and per-specialization `adl-mark`s; `marks-udir`:
+block-scope and namespace-scope directives and the index;
+`marks-no-context`: labels and dependent rows; `marks-nns`: a
+nested-name-specifier name after a template-id, at namespace and block
+scope, in a tentatively parsed declaration and in a declarator's
+qualifier; `marks-inst`: the printer skipping instantiation-made
+declarations; `marks-oper-names`: user-defined literals, named
+operator-function-id calls and template-ids, unqualified and
+qualified; `marks-pch` and `marks-pch-include`: a PCH round trip
+against the same prefix as an `-include`), and `header-macro-span.cpp`
+(the span fix, marks off).
 
 ## 19. The declaration-extent table (WP-2090)
 
@@ -7335,8 +9888,10 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   order, a shared row once per declaration), `len()` (rows, a shared
   row once),
   `module_decls()` (the module and import declarations' rows, §19.9),
-  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`
-  (§19.4),
+  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`,
+  `namespace_def(ast, d)`, `namespace_defs(ast)`, `verify_namespace_defs(ast)`
+  (§19.4), `decl_file_range(d, sm)`, `decl_row_file_range(d, n, sm)`,
+  `span_file_range(span, sm)` (§19.10),
   `dump(ast, sm, main)` (§19.7). Helpers on the row: `semi()` (the `;`
   as a span), `qualified_name()` (`[qual, name.hi)`), `prefix()` (the
   decl-specifier part shared by a declarator group).
@@ -7438,51 +9993,99 @@ and `c` is the start of `a` (so `qualified_name()` of `c` is `a::b::c`).
 An inline component (`a::inline b`) is the same. A namespace alias is
 one row from `namespace` to `;` with `name` the alias.
 
-**Headers** (WP-3850). `NamespaceData::INLINE` is the namespace's
-inlineness, which an extension takes from the original definition
-whether it repeats the keyword or not ([namespace.def.general]/3), so
-it cannot say which opening wrote `inline`; a client that rewrites a
-header also needs its shape without re-lexing it. So each opening (each
-row above: a plain opening, a reopening, the anonymous one, each
-component of a nested definition) has a `NamespaceHead` (12 bytes):
+**Headers and namespace-definition records** (WP-3850, WP-3875).
+`NamespaceData::INLINE` is the namespace's inlineness, which an extension
+takes from the original definition whether it repeats the keyword or not
+([namespace.def.general]/3), so it cannot say which opening wrote `inline`;
+a client that rewrites or indexes a header also needs its exact token shape
+and lexical parent without re-lexing it. So each opening (each row above:
+a plain opening, a reopening, the anonymous one, each component of a nested
+definition) has a `NamespaceHead` (16 bytes):
 
 | field | meaning |
 |---|---|
 | `namespace_kw` | the definition's `namespace` keyword (shared by the components of `a::b::c`) |
 | `inline_kw` | the `inline` written on this opening: before `namespace`, or after the `::` before its component (`a::inline b`); invalid when none, also for an extension of an inline namespace that omits it; recorded for an extension that sema rejects for adding it to a non-inline namespace |
-| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive) |
+| `rbrace` | the closing `}` token consumed at the end of the definition's body (exact raw `Loc`, including digraph `%>` or a macro token; invalid when error recovery hit EOF without a `}`; WP-3875) |
+| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive, an `#include`) |
 
 The header is the tokens from the opening's `inline` or `namespace` to
 its `{`, both included (a leading `export` and the declaration's other
 leading tokens are not part of it). Each component's name is its row's
-`name`. Locations are raw token locations (§19.6): an `inline` from a
-macro (`#define INL inline`) is a macro location whose `spelling_loc` is
-in the `#define` and whose `expansion_loc` is the use. The parser
-records the openings of a definition together, before its body, and
-reads the flags by looking ahead from the header's first token to its
-`{` (no token is consumed, no event fires early).
+`name`, and its `{` is its row's `body.lo`. Locations are raw token
+locations (§19.6): an `inline` or `namespace` from a macro (`#define INL
+inline`, `#define NS namespace foo {`) is a macro location whose
+`spelling_loc` is in the `#define` and whose `expansion_loc` is the use,
+and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
+`}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
+location into another file. The parser records the openings of a definition
+together, before its body, reads the flags by looking ahead from the
+header's first token to its `{` (no token is consumed, no event fires
+early), and records `rbrace` when closing the body.
+
+**Namespace-definition view (`NamespaceDef`, WP-3875).**
+`DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
+`ExactSizeIterator` `DeclExtents::namespace_defs(ast)` /
+`Ast::namespace_defs()`) return a `NamespaceDef` per namespace opening in
+declaration order, assembled on demand from `ns_heads`, the opening's
+`DeclExtent`, and `ast.decls.lexical_ctx(d)` (0 extra bytes stored):
+
+| field | type | meaning |
+|---|---|---|
+| `decl` | `DeclId` | the `Namespace` declaration this opening built |
+| `parent` | `DeclId` | lexical parent (`TranslationUnit`, enclosing `Namespace`, `LinkageSpec` for `extern "C++" {}`, `Export` for `export {}` / `export namespace`) |
+| `namespace_kw` | `Loc` | raw `Loc` of `namespace` |
+| `inline_kw` | `Option<Loc>` | raw `Loc` of `inline` written on this opening, if any |
+| `name` | `Option<Span>` | raw name token span; explicitly `None` for an anonymous namespace |
+| `lbrace` | `Loc` | raw `Loc` of `{` |
+| `rbrace` | `Option<Loc>` | raw `Loc` of `}`; `None` only when EOF error recovery consumed no `}` |
+| `component_index` | `u32` | 0-based index within a nested-namespace-definition (`0` when non-nested) |
+| `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
+| `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
+| `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
+
+**Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
+`decl_extents` is on, every non-implicit `Namespace` declaration the parser
+built has a `NamespaceDef` row — including macro-written definitions,
+definitions inside `extern "C++" {}` or `export {}`, anonymous namespaces,
+and multi-file definitions — and every `NamespaceDef` names a written
+`Namespace` with valid `namespace_kw` and `lbrace`, matching name presence,
+in-bounds `component_index < component_count`, consistent `first_decl`, and
+`parent == lexical_ctx`. Off, `namespace_defs()` is empty and
+`namespace_def(d)` is `None`. `-fsyntax-only` runs `verify_namespace_defs`
+whenever `-fkiln-decl-extents` (or `-fkiln-dump-decl-extents`) is on, and
+`cargo xtask extents` passes `-fkiln-decl-extents` and fails any unit whose
+invariant check fails, so every unit of the corpus sweep verifies it.
 
 Read access on `DeclExtents`: `namespace_head(d)` (opening `d`'s
 header), `namespace_openings(d)` (the openings of `d`'s definition in
 source order, `a`, `b`, `c` for any of them: the adjacent heads that
 share the `namespace` keyword), `written_inline(d)` (and
-`Ast::written_inline(d)`, `NamespaceHead::inline()`); `None` / empty
-when `d` has no header or the table is off. Write:
-`set_namespace_head(d, h)`.
+`Ast::written_inline(d)`, `NamespaceHead::inline()`), `namespace_def(ast,
+d)` / `Ast::namespace_def(d)`, `namespace_defs(ast)` /
+`Ast::namespace_defs()`, `verify_namespace_defs(ast)`; `None` / empty when
+`d` has no header or the table is off. Write: `set_namespace_head(d, h)`
+and `set_namespace_rbrace(d, rbrace)`.
 
-Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 16 bytes
-per namespace opening, ascending by declaration; nothing in the row
-(whose three padding bytes cannot hold a `Loc`), nothing per other
-declaration, and nothing when the table is off: it is opt-in with the
-table. A namespace definition is never parsed tentatively, so
-`truncate` leaves the list alone. On `<bits/stdc++.h>` (libstdc++ 14,
-`-std=c++26`): 688 namespace openings, 27 with a written `inline`, 285
-with an attribute in the header, 314 not spelled (the library's
-namespace macros); `decl_extents` grows by 11,008 bytes live (688 x 16,
-4,568,156 to 4,579,164, +0.24%; total accounted memory +0.02%); off,
-the memory report is unchanged (no `decl_extents` row). The dump
-(§19.7) appends ` ns=<L:C>`, ` inline=<L:C>` (` inline-exp=<L:C>` from
-a macro), ` header-attrs` and ` header-unspelled` to a namespace's row.
+Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 20 bytes
+per namespace opening (16 bytes for `NamespaceHead` + 4 for `DeclId`),
+ascending by declaration; nothing in the row (whose three padding bytes
+cannot hold a `Loc`), nothing per other declaration, and nothing when the
+table is off: it is opt-in with the table. A namespace definition is never
+parsed tentatively, so `truncate` leaves the list alone. On
+`<bits/stdc++.h>` (libstdc++ 14, `-std=c++26`): 688 namespace openings,
+27 with a written `inline`, 285 with an attribute in the header, 314 not
+spelled (the library's namespace macros), 22 nested components, 38 inside
+`LinkageSpec`; `ns_heads` holds 13,760 bytes live (688 × 20, +2,752 B over
+WP-3850's 11,008 B; total `decl_extents` 4,581,916 B live and reserved);
+off, the memory report has no `decl_extents` row (0 bytes allocated). The
+dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
+` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
+(` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
+(when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
+` header-unspelled` to a namespace's row.
 
 ### 19.5 Declarator groups
 
@@ -7526,16 +10129,24 @@ way.
   129; 146 since WP-2091, which adds the module and import declarations'
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
   WP-2541, which adds the written attributes of §19.2; 213 since
-  WP-3850, which adds the namespace headers of §19.4), with its
-  on bit; the consumer then sets that bit from its own
-  options. `-fkiln-decl-extents` is part of the PCH identity (a producer
-  and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
-  makes the producer take two passes.
+  WP-3850, which adds the namespace headers of §19.4; 219 since WP-3875,
+  which adds `NamespaceHead::rbrace`, `DeclExtents::imported_ranges`,
+  `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`),
+  with its on bit; the consumer then sets that bit from its own
+  options. `DeclExtents`'s `Snap` codec preserves and validates
+  `imported_ranges` (including checking each `Ok` `FileRange`'s `FileId`
+  and byte range against the restored `SourceManager` via
+  `DeclExtents::check_restored_files`); note that a PCH containing an
+  `import` currently replays rather than snapshotting. `-fkiln-decl-extents`
+  is part of the PCH identity (a producer and a consumer must agree);
+  `-fkiln-dump-decl-extents` is not, and makes the producer take two passes.
 - **Module images** (spec/modules.md §11.11; IMAGE_VERSION 62, 79
   since WP-2091, 81 since WP-2470, which carries every row of a
   declaration written more than once, 84 since WP-2541, which carries
   the rows' written attributes of §19.2, 117 since WP-3850, which
-  carries the namespace openings' headers of §19.4). A
+  carries the namespace openings' headers of §19.4, 121 since WP-3875,
+  which adds `rbrace` to each namespace header entry and carries each
+  extent row's pre-computed file-range verdict of §19.10). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -7572,7 +10183,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [inline=<L:C> [inline-exp=<L:C>]] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
@@ -7670,16 +10281,159 @@ module fragment's `module;` and the private module fragment's
 a directive the preprocessor rejected. Rows of a unit built from a
 module image: §19.6.
 
-Tests: `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
+### 19.10 Declaration file ranges (WP-3875)
+
+Raw extent spans (§19.6) keep lexer token locations, which may lie inside
+macro expansions or span included files. For tooling clients that need the
+source-file bytes a declaration's text occupies, `DeclExtents::decl_file_range(d, sm)`
+(forwarded as `Ast::decl_file_range(d, sm)`), `DeclExtents::decl_row_file_range(d, n, sm)`,
+and `DeclExtents::span_file_range(span, sm)` compute `Result<FileRange, FileRangeError>`
+directly from the recorded extent row and `SourceManager` (0 bytes of extra
+storage on parsed TUs; rows imported from a module image carry their
+pre-computed verdict in `DeclExtents::imported_ranges`):
+
+- `FileRange { file: FileId, start: u32, end: u32 }` (12 bytes): the
+  smallest contiguous byte range `[start, end)` in one `SourceManager`
+  buffer (`file`) that contains every recorded token/span of the
+  declaration (`full`, `own`, `name`, `qual`, `body`, `specs_end`, any
+  `NamespaceHead` keywords/`}`, and any `WrittenAttr` spans). Byte offsets
+  are relative to `sm.text(file)` (helper `FileRange::text(sm)` slices it).
+  For lazily-loaded or recorded module/snapshot files, returning `Ok`
+  requires that `SourceManager::file_matches_disk(file)` succeed:
+  - **Path-identity rule.** The path resolved by the importer from the
+    buffer's name (`sm.work_dir().join(sm.file_name(file))`) and the
+    exporter's verified absolute disk path (`ImageFile::path` for
+    declaration-image files, `CapsuleFile::disk_path` for replayed module
+    files) must both refer to the same regular on-disk file (identical
+    `FileKey` — `(dev, ino)` on Unix, canonical path elsewhere — and not
+    overlaid). If the importer runs in another working directory where an
+    exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
+    the exporter's verified file — including when a decoy or byte-identical
+    copy exists at the importer-relative path — `file_matches_disk` fails
+    closed and returns `Err(FileRangeError::StaleFile)`.
+  - **Content check.** The verified on-disk file's decoded UTF-8 bytes must
+    still match the buffer's recorded byte length and **64-bit FNV-1a**
+    content hash (`kiln_source::hash::content_hash`, not cryptographic).
+  - **Caching and non-rechecked origins.** Disk verification (both
+    path-identity and 64-bit FNV-1a content check) runs **once per buffer
+    per process** and is cached via `OnceLock`. Normal `Disk`, `Virtual`,
+    and `Overlay` buffers are not re-checked against the filesystem, so a
+    long-lived client holding a `SourceManager` can still observe `Ok`
+    after a subsequent on-disk edit.
+  A stale, missing, path-mismatched, or stand-in recorded copy returns
+  `Err(FileRangeError::StaleFile)`.
+- **Macro invocations included.** Every macro-expanded token walks outward
+  through `SourceManager::expansion_info` to its outermost invocation in
+  one file, including the entire invocation: macro name through closing `)`
+  for function-like macros (including multi-line invocations and tokens
+  coming from macro arguments or nested macro expansions), or macro name
+  for object-like macros. Unlike `SourceManager::editable_file_range`
+  (spec/source.md "Editable file ranges"), which refuses a declaration that
+  does not begin and end on macro-expansion boundaries (e.g. one of two
+  declarations produced by a single macro), `decl_file_range` includes the
+  whole enclosing invocation.
+- **Never approximate.** When no single contiguous file range exists, the
+  query returns an explicit `Err(FileRangeError)` rather than a partial or
+  repaired range. Beyond checking every recorded span endpoint, both
+  `decl_row_file_range` and `span_file_range` check the interior of the
+  candidate file range `[start, end)` against `SourceManager`'s lazily
+  indexed `#include`/`#embed` sites and cross-file macro invocation
+  endpoints (`SourceManager::has_inclusion_or_embed_in`,
+  `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
+  linear scan). The interior check is conservative: any recorded inclusion
+  inside `[start, end)` — including a zero-token `#include` that actually
+  entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
+  skipped re-include (include guard or `#pragma once`) records no inclusion
+  and gives `Ok`, as do normal single-file macro invocations inside
+  `[start, end)` and directives outside `[start, end)`.
+  - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
+    is off, or `d` is implicit or an instantiation).
+  - `FileRangeError::SpansFiles`: the declaration's tokens (after macro
+    expansion) lie in more than one file or more than one `#include`
+    inclusion of a file (including a multi-file namespace whose `namespace`
+    and `}` lie in one header while its name and `{` lie in an included
+    header), or an `#include`/`#include_next`/`#import` or `#embed`
+    directive occurs inside `[start, end)` (or a span endpoint comes from
+    `#embed`).
+  - `FileRangeError::MacroSpansFiles`: a macro invocation contributing a
+    token — or any cross-file macro invocation starting in `[start, end)`
+    or ending in `(start, end]` — has its outermost start and end in
+    different files or inclusions (e.g. `F(` at the end of a header closed
+    by `3)` in the includer).
+  - `FileRangeError::Synthetic`: a token has no real file location
+    (invalid, unknown, or expanded directly inside `<built-in>`,
+    `<command line>`, or `<scratch space>`).
+  - `FileRangeError::Imported`: `span_file_range` (or a recomputation on a
+    row without a stored verdict) touched a file range or macro expansion
+    entry recreated from a partial module-image location table
+    (`SourceManager::is_partial_entry`), where uncarried interior
+    `#include`/`#embed`/cross-file macro records are absent. Use
+    `decl_file_range` / `decl_row_file_range` to query an imported
+    declaration's stored verdict.
+  - `FileRangeError::StaleFile`: the target `SourceManager` buffer comes
+    from a lazily-loaded or recorded module/snapshot file whose on-disk
+    bytes no longer match the buffer's recorded length and 64-bit FNV-1a
+    hash (modified — including same-length edits — or missing), whose
+    importer-resolved buffer name (`sm.work_dir().join(sm.file_name(file))`)
+    does not identify the same on-disk file (`FileKey`) as the exporter's
+    verified absolute path, or which is a recorded fallback stand-in copy.
+- **Module images (`-fkiln-bmi-image`).** A module image carries only
+  source-manager records referenced by carried locations, so an interior
+  `#include`, `#embed`, or cross-file macro whose tokens are not carried
+  (e.g. a `static_assert` inside an included header) leaves no inclusion or
+  expansion record in the importer's `SourceManager`. `Locs::build_rooted`
+  marks every recreated file range and macro expansion base in
+  `SourceManager::partial_bases`, so `span_file_range` on any imported span
+  fails closed with `Err(FileRangeError::Imported)`. To ensure an imported
+  declaration never falsely returns `Ok`, the image writer evaluates
+  `decl_row_file_range` against the exporting unit's complete
+  `SourceManager` and stores each carried row's `Result<FileRange, FileRangeError>`
+  verdict in the `extents` section (a 1-byte `OkSameAsFull` tag when `Ok`
+  matches the row's carried raw `full` span, an explicit `Ok` file-table
+  index + byte range otherwise, or a 1-byte `FileRangeError` tag). On
+  import, `DeclExtents::imported_ranges` stores the remapped verdict per
+  imported row, and `decl_row_file_range` / `decl_file_range` return it
+  directly (after verifying `SourceManager::file_matches_disk` for `Ok`
+  verdicts) without recomputing from partial import-side records
+  (preserving exact verdicts across transitive module images; mutating a
+  row via `set`, `get_mut`, `entry`, `add_attr`, `set_namespace_head`, or
+  `set_namespace_rbrace` clears its stored verdict).
+
+Tests: `crates/kiln_source/src/manager.rs`
+(`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`,
+`file_matches_disk_enforces_path_identity_against_work_dir`),
+`crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
 module rows only when on, the trimmed capacity;
-`namespace_heads_group_by_definition`, WP-3850),
+`namespace_heads_group_by_definition`, WP-3850/WP-3875;
+`imported_file_ranges_preserve_verdicts_and_rollback`,
+`mutating_imported_row_clears_stored_verdict`,
+`imported_range_snapshot_round_trip_and_file_bounds`, WP-3875),
+`crates/kiln_sema/src/bmi_image.rs`
+(`extent_verdicts_compact_encoding_and_validation`, `fuzz_never_panics`),
+`crates/kiln_sema/src/snap.rs`
+(`get_ast_checks_imported_file_range_bounds`),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
-declarations and copies, and no instantiation has one;
-`written_inline_is_per_opening` and `namespace_header_shape`, WP-3850),
-`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`)
+declarations and copies, no instantiation has one, and
+`verify_namespace_defs` passes; `written_inline_is_per_opening` and
+`namespace_header_shape`, WP-3850; `namespace_defs_multifile_repro`,
+`namespace_defs_all_forms_and_parents`, `decl_file_range_macros`,
+`decl_file_range_errors`, `decl_file_range_interior_directives_and_macros`,
+and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
+`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
+verifying `namespace_defs()` round-trip and invariant),
+`crates/kiln_driver/tests/modules_bmi.rs`
+(`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
+`image_span_file_range_rejects_partial_records`,
+`stale_module_files_do_not_return_ok_file_ranges`,
+`image_cross_dir_decoy_buffers_do_not_return_ok_file_ranges`,
+`replay_cross_dir_identical_copy_does_not_return_ok_file_ranges`,
+verifying exact `decl_file_range` agreement, `span_file_range` fail-closed
+`Imported` rejection, path-identity enforcement across working directories,
+and `StaleFile` detection across module compilation,
+`-fkiln-bmi-image`, replay, and transitive module re-exports, WP-3875)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
 `module-image.cpp`/`module-replay.cpp` for an image without a preamble,
@@ -7689,7 +10443,9 @@ and a header unit; `elaborated-refs.cpp`, `stmt-decls.cpp` and
 `contract-result.cpp` for WP-2629/WP-2630; `written-inline.cpp`,
 `written-inline-mismatch.cpp` and `namespace-header.cpp` for the
 namespace headers of §19.4, which `namespaces.cpp`, `pch.cpp` and the
-module pair also carry, WP-3850).
+module pair also carry, WP-3850; `ns-split-a.cpp`, `ns-split-c.cpp`, and
+`ns-unclosed-eof.cpp` for multi-file and EOF-unclosed namespace
+definitions, WP-3875).
 
 ## 20. Public tables for tooling clients (WP-2024)
 
@@ -7763,16 +10519,36 @@ sequence, the one `TypeContext::profile` interns. A typed walk of
 those words (which of them are canonical type, nested-name-specifier,
 argument-list, template-name and declaration ids) is not public yet.
 
-### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545)
+### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545, WP-3881)
 
 A client that keys anything on a printed type name uses the key printer,
-`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)`: two
-different types never print alike there. The diagnostic printer
-(`DiagNames`, clang's text) and the dump printer (`AstNames`, the AST
-dump's and debug information's text) follow clang, which prints, for
-example, `S<(int *)nullptr>` and `S<(char *)nullptr>` both as
-`S<nullptr>`, and a `Local` class of `f()` and one of `g()` both as
+`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)` (and
+`decl_key(d)` for declarations): two different types or template-argument
+values never print alike there (with lossless floating-point values
+including canonicalized x87 80-bit `long double` encodings, and
+`.<anon N> = ...` union members where `N` is the 0-based index in the
+record's field list, counting unnamed bit-fields even though
+`[class.bit]/2` notes they are not members, so indices cannot collide).
+Written-reference dumps (`WrittenRefs::dump`), declaration-extent dumps
+(`DeclExtents::dump`), and function-name dump labels and sort keys
+(`FnNames::dump`, `FnNames::iter`, while keeping the printed
+`__PRETTY_FUNCTION__` bytes in clang form) also enable `exact_floats`. The
+diagnostic printer (`DiagNames`, clang's text) and the default dump
+printer (`AstNames`, AST/vtable dumps, and `AstNames::for_debug_info`)
+follow clang, which prints, for example, `S<(int *)nullptr>` and
+`S<(char *)nullptr>` both as `S<nullptr>`, `1.0` and `1.0f` both as
+`1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
+
+`AstNames::write_component(d, out)` (WP-3881) is public for tooling
+clients that assemble qualified names component by component: it appends
+only declaration `d`'s own component (its unqualified name via
+`write_name`, or for unnamed declarations its typedef-for-linkage name,
+`(anonymous namespace)`, `(lambda)` under `closure_as_lambda`,
+`(unnamed <tag>)` under `local_scopes`, `(anonymous <tag>)`, or
+`(anonymous enum)`; nothing for unnamed parameters/fields), without any
+enclosing scope qualifiers, template argument lists, function parameters,
+source locations, or local-entity ordinals.
 
 ### 20.6 Stability
 
@@ -8569,6 +11345,71 @@ code: a friend class template declaration has none, and a friend
 function template declaration with one must be a definition
 ([temp.param]/12), which a qualified friend never is ([class.friend]/6).
 
+### 23.7 Friend binding (WP-4003)
+
+`Ast::friend_binding(d)` returns a `FriendBinding` for each `Friend`
+declaration, including substituted declarations whose types and names
+were matched during instantiation. It records the rule selected by sema
+when the friend was formed, independently of the written-form table:
+
+- `InnermostNamespace` searches the closest enclosing namespace for an
+  unqualified friend declaration. The exact-scope redeclaration search
+  excludes declarations in inline namespaces of that scope. A local class
+  uses its closest enclosing non-class scope. When a class-template friend
+  instantiates, a using-declaration in the exact scope can name a template
+  outside it.
+- `InnermostNamespaceSubtree` is ordinary lookup of an unqualified
+  class-key friend or friend class template from the class scope, restricted
+  to names that appear in the innermost enclosing namespace (WP-4009 for
+  non-template friends). An inline namespace, a using-declaration or a
+  using-directive can supply a candidate from a descendant. For a directive
+  or directive chain, [namespace.udir]/2 places the nominated names in the
+  closest namespace enclosing the directive's scope and the nominee. Names
+  that appear in an outer namespace are outside the friend search, even
+  when the nominee is nested inside the friend's namespace. This differs
+  from Clang 19 and 22 for a non-template class-key friend. A non-template
+  friend can match a using-shadow in the subtree whose target is outside it.
+  Moving a using-declaration or directive can change the binding. A direct
+  spelling of the same class-key target takes priority over a spelling
+  reached through a directive. An exact-scope match or an introduction
+  uses `InnermostNamespace`.
+- `Ordinary` covers ordinary lookup of an unqualified template-id or an
+  unqualified tagless friend type.
+- `Qualified` covers a qualified name, including constructors, destructors,
+  conversion functions, and qualified template-ids.
+- `EnclosingClass` covers unqualified friends matched to an enclosing
+  class's member, including a member class template (WP-3737).
+- `Implicit` covers compiler-generated friends with no written lookup.
+
+`bound` is the canonical first declaration of the selected entity. A
+resolved function template-id names its specialization. When
+`Ast::spec_info(bound)` returns `Some((_, info))`, `info.template` gives
+the primary template. A dependent pattern can name the known candidate
+template before a specialization is selected. `None` means that lookup
+has no unique candidate or the type names no declaration. `via` is the
+using-declaration that owns the selected using-shadow, when one was
+selected. A dependent, unresolved lookup can have no unique candidate or
+using-declaration. Its candidate paths are retained until matching selects
+one during substitution. `introduces` records the declaration created at
+that stage. A non-dependent class-key friend without its own template head
+can introduce a namespace tag while parsing the pattern. Its instantiation
+binds the same existing tag. An unqualified function or class-template
+friend whose declaration is deferred reports false in the pattern, and an
+instantiation reports true when its lookup creates the declaration.
+
+Bindings use one cold row per friend, with a twelve-byte value holding the
+rule, optional declaration IDs, and introduction flag. PCH format 232 carries
+the rows. Declaration image version 127 carries the same binding for each
+friend record it supports, with record indices for the two optional declarations.
+
+`-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>
+bound=<decl>@<loc> [template=<primary>@<loc>] [via=<using-decl>@<loc>]
+introduces=<bool>` with `-fsyntax-only`. The bound field is `none` without a
+declaration. A bound function specialization also prints its primary template.
+Names retain inline namespace components. Locations use the conventions in §23.6.
+Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
+and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.
+
 ## 24. Function-name spans (WP-3280)
 
 `__PRETTY_FUNCTION__`, `__FUNCTION__`, `__func__`,
@@ -8753,7 +11594,8 @@ fn-name '<bytes>' of <function>@<loc>
 ```
 
 `<entity>` is `(dependent)` for a dependent entry; a specialization is
-printed with its arguments, a parameter unqualified. Positions are
+printed with its canonical arguments (with `exact_floats`, WP-3883,
+while `<bytes>` stays in clang form), a parameter unqualified. Positions are
 `line:col` in the main file and `file:line:col` elsewhere. After a
 restored PCH the dump starts with `fn-names: strings of the restored
 prefix have no records`.
@@ -9425,14 +12267,36 @@ that is not a definition keeps only an explicit visibility
 `dso_local`.
 
 What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); the internal
-linkage clang gives an entity named only through types of internal
-linkage, which `Ast::linkage` does not model, so such a specialization
-answers its computed visibility, not default; and, within a cycle (a
-closure type naming its own owner variable), the answer may depend on
-which declaration was asked first, as in code generation.
+declaration's symbol when it is not a definition (above); and, within a
+cycle (a closure type naming its own owner variable), the answer may depend
+on which declaration was asked first, as in code generation. (Specializations
+with TU-local template arguments now have `Linkage::Internal` from
+`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
 
-### 29.4 Tests
+### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /15-16; WP-3899)
+
+`Ast::formal_linkage(d)` (§4.5) computes the pure language-rule linkage of
+[basic.link]/3-6 (used by reflection's `has_*_linkage` queries and sema's
+redeclaration and module-exposure checks). `Ast::linkage(d)` (§4.5)
+computes effective / symbol linkage (clang `NamedDecl::getLinkageInternal`),
+weakening function and class template specializations and partial
+specializations by their template, weakening all specializations by their
+template arguments (recursively through compound types, packs, nested
+specializations, template template arguments, pointer/reference/member-pointer/reflection/class-type
+NTTPs and `TemplateParamObject`s, and closure types or local classes) —
+while variable-template explicit specializations keep their own declared
+linkage, instantiations take `static` from the matched pattern, and only
+`[[clang::internal_linkage]]` on the pattern weakens — and weakening
+non-`extern "C"` namespace-scope and class-member functions and variables
+by their declared type, agreeing with `kiln_abi::mangle::is_internal_symbol`
+and LLVM IR linkage for every emitted symbol with linkage. `Ast::is_tu_local(d) -> Option<bool>` (§4.5)
+implements [basic.link]/15.1-15.4 and /16 bullet by bullet independently
+of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
+`DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
+memoization that never permanently caches cycle-tainted intermediate
+results.
+
+### 29.5 Tests
 
 `crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
 `var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
@@ -9440,10 +12304,16 @@ which declaration was asked first, as in code generation.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
-`visibility_template_arguments`, `visibility_inlines_hidden`. That the
-existing callers keep their behaviour is the corpus (the
-`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
-`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
-evaluator's "declared here" note used a narrower copy of §29.1 that took
-an in-class static data member with an initializer for a definition:
+`visibility_template_arguments`, `visibility_inlines_hidden`,
+`linkage_specialization_tu_local_args`, `is_tu_local_queries`,
+`is_tu_local_basic_link_15`, `linkage_reflection_args`;
+`crates/kiln_codegen/tests/linkage_ir_sweep.rs` (symbol-by-symbol sweep
+comparing `Ast::linkage`, `is_internal_symbol`, and LLVM IR linkage). That
+the existing callers keep their behaviour is the corpus (the
+`basic.lookup.argdep`, `basic.link/tu-local-specialization-linkage-ir.cpp`,
+`basic.link/exposure-ttp-tu-local.cpp`, `class.static.data`,
+`depr.static.constexpr`, `temp.expl.spec` and `tests/codegen/visibility_*`
+tests). The constant evaluator's "declared here" note used a narrower copy
+of §29.1 that took an in-class static data member with an initializer for
+a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

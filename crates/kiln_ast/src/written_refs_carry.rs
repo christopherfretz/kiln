@@ -10,15 +10,18 @@
 //! | field | class |
 //! |---|---|
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
-//! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs` | state: the per-specialization table, its pattern nodes and their using-directives |
+//! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
+//! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
+//! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
+//! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
-//! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
+//! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
@@ -26,18 +29,22 @@ use std::collections::HashMap;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead,
-    RefRole, RootSlot, RootTag, SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
-    TokenLessSelection, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
+    RefExtra, RefLead, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
+use crate::decl::DeclKind;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
+use crate::names::{DeclName, DeclNameKind};
 
 /// The snapshot form of a recorded table: its state fields, each map as
 /// its entries sorted by key (so the bytes do not depend on hashing).
@@ -47,11 +54,18 @@ pub struct WrittenRefsSection {
     pending: Vec<(ExprId, WrittenRefId)>,
     extra: Vec<(WrittenRefId, RefExtra)>,
     adl_sets: Vec<AdlSet>,
+    route_sets: Vec<RouteSetRec>,
+    route_names: Vec<DeclName>,
+    route_items: Vec<Route>,
+    udir_chains: Vec<UdirChainRec>,
+    udir_chain_items: Vec<DeclId>,
     udir_cache: Vec<((DeclId, DeclId), Option<DeclId>)>,
     designators: Vec<(Loc, WrittenRefId)>,
     specs: Vec<SpecRef>,
     spec_nodes: Vec<(PatternNode, WrittenRefId)>,
     spec_udirs: Vec<((WrittenRefId, DeclId), DeclId)>,
+    pattern_udir_paths: Vec<((WrittenRefId, DeclId), RefUdirPath)>,
+    spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
@@ -80,6 +94,18 @@ pub struct WrittenRefsSection {
     search_rows: Vec<(WrittenRefId, OperSearchId)>,
     /// The per-specialization search rows, sorted by row.
     spec_search_rows: Vec<(SpecRefId, OperSearchId)>,
+    /// The rows no recording site could place (§18.9.4 "Misses"), in
+    /// recording order, each once.
+    spec_misses: Vec<SpecMiss>,
+    /// The producer recorded lookup-time marks (§18.17, WP-3918).
+    marks_on: bool,
+    /// One stored mark per entry, with `marks_on`.
+    marks: Vec<u32>,
+    /// One stored argument-dependent lookup mark per per-specialization
+    /// row, with `marks_on`.
+    spec_marks: Vec<u32>,
+    /// The runs of declarations instantiations made, with `marks_on`.
+    inst_decls: Vec<(u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -113,16 +139,24 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 
 impl WrittenRefs {
     fn section(&self) -> WrittenRefsSection {
+        let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         WrittenRefsSection {
             entries: self.entries.clone(),
             pending: sorted(&self.pending),
             extra: sorted(&self.extra),
             adl_sets: self.adl_sets.clone(),
+            route_sets: self.route_sets.clone(),
+            route_names: self.route_names.clone(),
+            route_items: self.route_items.clone(),
+            udir_chains: self.udir_chains.clone(),
+            udir_chain_items: self.udir_chain_items.clone(),
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
             spec_nodes: sorted(&self.spec_nodes),
             spec_udirs: sorted(&self.spec_udirs),
+            pattern_udir_paths: sorted(&self.pattern_udir_paths),
+            spec_ord_routes: sorted(&self.spec_ord_routes),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             found_rows: self.found_rows.clone(),
@@ -145,6 +179,11 @@ impl WrittenRefs {
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
+            spec_misses: self.spec_misses.clone(),
+            marks_on,
+            marks,
+            spec_marks,
+            inst_decls,
         }
     }
 
@@ -193,10 +232,12 @@ impl WrittenRefs {
             return Err("a root slot of no substitution key");
         }
         let nsets = s.adl_sets.len();
+        let nroutes = s.route_sets.len();
         let rows_ok = s.subst_rows.iter().all(|r| {
             r.entry.index() < n
                 && s.entries[r.entry.index()].flags & REF_DEPENDENT != 0
                 && r.adl.is_none_or(|a| (a.0.get() as usize) <= nsets)
+                && r.routes.is_none_or(|rt| (rt.0.get() as usize) <= nroutes)
         });
         if !rows_ok {
             return Err("a keyed row of an entry out of range or not dependent");
@@ -231,30 +272,36 @@ impl WrittenRefs {
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let subst = Self::subst_from_section(&mut s)?;
-        Ok(WrittenRefs { subst, ..Self::from_section_main(s, on)? })
+        let marks = (
+            s.marks_on,
+            std::mem::take(&mut s.marks),
+            std::mem::take(&mut s.spec_marks),
+            std::mem::take(&mut s.inst_decls),
+        );
+        let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
+        Ok(t)
     }
 
-    /// [`from_section`](Self::from_section) but the keyed table (left
-    /// empty).
-    fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
-        let n = s.entries.len();
-        let entry_ok = |id: WrittenRefId| id.index() < n;
-        let set_ok =
-            |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
-        for (i, r) in s.entries.iter().enumerate() {
-            if let QualLink::Entry(q) = r.qualifier.link()
-                && q.index() >= i
-            {
-                return Err("a written-reference qualifier that does not precede its entry");
-            }
+    /// The per-specialization misses' index; refuses a miss kept twice.
+    fn validate_spec_misses(
+        misses: &[SpecMiss],
+    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
+        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
+        if seen.len() != misses.len() {
+            return Err("a per-specialization miss kept twice");
         }
-        // Leads: by entry, once each, a `::` only on a global qualifier,
-        // a specifier's first token only on a specifier qualifier, a
-        // closing token only on an `operator` entry, a template argument
-        // list's `<` with its `>`.
+        Ok(seen)
+    }
+
+    /// Leads: by entry, once each, a `::` only on a global qualifier, a
+    /// specifier's first token only on a specifier qualifier, a closing
+    /// token only on an `operator` entry, a template argument list's `<`
+    /// with its `>`.
+    fn validate_leads(s: &WrittenRefsSection) -> Result<(), &'static str> {
         let leads_ok = s.leads.windows(2).all(|w| w[0].entry < w[1].entry)
             && s.leads.iter().all(|l| {
-                entry_ok(l.entry) && {
+                l.entry.index() < s.entries.len() && {
                     let e = &s.entries[l.entry.index()];
                     let link = e.qualifier.link();
                     (!l.colon.is_valid() || link == QualLink::Global)
@@ -266,22 +313,44 @@ impl WrittenRefs {
         if !leads_ok {
             return Err("a written-reference lead out of order or on the wrong entry");
         }
+        Ok(())
+    }
+
+    /// [`from_section`](Self::from_section) but the keyed table (left
+    /// empty).
+    fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
+        let n = s.entries.len();
+        let entry_ok = |id: WrittenRefId| id.index() < n;
+        let set_ok =
+            |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
+        let route_ok =
+            |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
+        for (i, r) in s.entries.iter().enumerate() {
+            if let QualLink::Entry(q) = r.qualifier.link()
+                && q.index() >= i
+            {
+                return Err("a written-reference qualifier that does not precede its entry");
+            }
+        }
+        Self::validate_leads(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
-            && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl))
+            && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
             && s.designators.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_nodes.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_udirs.iter().all(|&((id, _), _)| entry_ok(id))
-            && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl));
+            && s.pattern_udir_paths.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.pattern_udir_paths
+                .iter()
+                .all(|&((id, _), p)| entry_ok(id) && p != RefUdirPath::Absent)
+            && s.spec_ord_routes.iter().all(|&((id, _), r)| entry_ok(id) && route_ok(Some(r)))
+            && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl) && route_ok(r.routes));
         if !ok {
             return Err("a written-reference id out of range");
         }
-        let mut adl_index = HashMap::with_capacity(s.adl_sets.len());
-        for (i, set) in s.adl_sets.iter().enumerate() {
-            let id = AdlSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
-            if adl_index.insert(set.clone(), id).is_some() {
-                return Err("an argument-dependent set interned twice");
-            }
-        }
+        let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
+        let udir_chain_index = Self::validate_udir_chains(&s)?;
+        let route_index = Self::validate_routes(&s)?;
         let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
             return Err(
@@ -290,7 +359,7 @@ impl WrittenRefs {
         }
         let spec_seen = Self::validate_specs(&s.specs)?;
         let (token_less_seen, token_less_pattern, token_less_by_cause) =
-            Self::validate_token_less(&s.token_less, set_ok)?;
+            Self::validate_token_less(&s.token_less, set_ok, route_ok)?;
         let fhr_ok = s.friend_head_refs.windows(2).all(|w| w[0].0 < w[1].0)
             && s.friend_head_refs
                 .iter()
@@ -299,6 +368,7 @@ impl WrittenRefs {
             return Err("a friend head reference range out of order or out of range");
         }
         let search = Self::validate_search(&s)?;
+        let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -308,12 +378,21 @@ impl WrittenRefs {
             extra: s.extra.into_iter().collect(),
             adl_sets: s.adl_sets,
             adl_index,
+            route_sets: s.route_sets,
+            route_names: s.route_names,
+            route_items: s.route_items,
+            route_index,
+            udir_chains: s.udir_chains,
+            udir_chain_items: s.udir_chain_items,
+            udir_chain_index,
             udir_cache: s.udir_cache.into_iter().collect(),
             designators: s.designators.into_iter().collect(),
             inst_target: None,
             specs: s.specs,
             spec_nodes: s.spec_nodes.into_iter().collect(),
             spec_udirs: s.spec_udirs.into_iter().collect(),
+            pattern_udir_paths: s.pattern_udir_paths.into_iter().collect(),
+            spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -332,8 +411,107 @@ impl WrittenRefs {
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
             search,
+            spec_misses: s.spec_misses,
+            spec_miss_seen,
             ..WrittenRefs::default()
         })
+    }
+
+    fn validate_adl_sets(adl_sets: &[AdlSet]) -> Result<HashMap<AdlSet, AdlSetId>, &'static str> {
+        let mut adl_index = HashMap::with_capacity(adl_sets.len());
+        for (i, set) in adl_sets.iter().enumerate() {
+            if !Self::adl_set_ok(set) {
+                return Err("an argument-dependent set's bringer slices are malformed");
+            }
+            let id = AdlSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
+            if adl_index.insert(set.clone(), id).is_some() {
+                return Err("an argument-dependent set interned twice");
+            }
+        }
+        Ok(adl_index)
+    }
+
+    fn adl_set_ok(set: &AdlSet) -> bool {
+        let ends = set.bringer_ends_raw();
+        let bringers = set.bringers_raw();
+        if ends.is_empty() {
+            return bringers.is_empty();
+        }
+        if ends.len() != set.namespaces().len() {
+            return false;
+        }
+        let mut prev = 0u32;
+        for &end in ends {
+            if end <= prev {
+                return false;
+            }
+            prev = end;
+        }
+        prev as usize == bringers.len()
+    }
+
+    /// The directive chains of `Ordinary` routes (§18.16.4, WP-3961): each a
+    /// span of two or more items in range, interned once.
+    fn validate_udir_chains(
+        s: &WrittenRefsSection,
+    ) -> Result<HashMap<Box<[DeclId]>, UdirChainId>, &'static str> {
+        let mut index = HashMap::with_capacity(s.udir_chains.len());
+        for (i, c) in s.udir_chains.iter().enumerate() {
+            let lo = c.start as usize;
+            let Some(dirs) = s.udir_chain_items.get(lo..lo.saturating_add(c.len as usize)) else {
+                return Err("a directive chain past its items");
+            };
+            if dirs.len() < 2 {
+                return Err("a directive chain of fewer than two directives");
+            }
+            if index.insert(dirs.into(), UdirChainId::from_index(i)).is_some() {
+                return Err("a directive chain interned twice");
+            }
+        }
+        Ok(index)
+    }
+
+    fn validate_routes(
+        s: &WrittenRefsSection,
+    ) -> Result<HashMap<RouteSetKey, RouteSetId>, &'static str> {
+        let chain_ok = |r: &Route| match r.kind {
+            RouteKind::Ordinary { udir: Some(UdirPath::Chain(c)), .. } => {
+                c.index() < s.udir_chains.len()
+            }
+            _ => true,
+        };
+        if !s.route_items.iter().all(chain_ok) {
+            return Err("a route's directive chain out of range");
+        }
+        for &name in &s.route_names {
+            let Some(n) = DeclName::from_raw(name.to_raw()) else {
+                return Err("a lookup route name with a reserved tag");
+            };
+            if n.kind() == DeclNameKind::Operator && n.as_operator().is_none() {
+                return Err("a lookup route operator name out of range");
+            }
+        }
+        let mut route_index = HashMap::with_capacity(s.route_sets.len());
+        for (i, r) in s.route_sets.iter().enumerate() {
+            if r.flags & !ROUTES_COMPLETE != 0 {
+                return Err("a route set with unknown flags");
+            }
+            let nlo = r.names_start as usize;
+            let Some(names) = s.route_names.get(nlo..nlo.saturating_add(r.names_len as usize))
+            else {
+                return Err("a route set past its lookup names");
+            };
+            let rlo = r.routes_start as usize;
+            let Some(routes) = s.route_items.get(rlo..rlo.saturating_add(r.routes_len as usize))
+            else {
+                return Err("a route set past its routes");
+            };
+            let id = RouteSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
+            if route_index.insert((r.flags, names.into(), routes.into()), id).is_some() {
+                return Err("a route set interned twice");
+            }
+        }
+        Ok(route_index)
     }
 
     /// The search records of a section (§18.13.10): each well formed and
@@ -411,9 +589,10 @@ impl WrittenRefs {
     fn validate_token_less(
         rows: &[TokenLessSelection],
         set_ok: impl Fn(Option<AdlSetId>) -> bool,
+        route_ok: impl Fn(Option<RouteSetId>) -> bool,
     ) -> Result<TokenLessIndices, &'static str> {
-        if !rows.iter().all(|r| set_ok(r.adl)) {
-            return Err("a token-less selection's ADL set id out of range");
+        if !rows.iter().all(|r| set_ok(r.adl) && route_ok(r.routes)) {
+            return Err("a token-less selection's ADL or route set id out of range");
         }
         let mut seen = HashMap::with_capacity(rows.len());
         let mut pattern = FxHashMap::default();
@@ -499,6 +678,7 @@ impl Ast {
         let s: WrittenRefsSection = sub.get()?;
         let checked = self
             .check_ids(&sub)
+            .and_then(|()| self.check_ref_udir_paths(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -535,6 +715,43 @@ impl WrittenRefs {
 }
 
 impl Ast {
+    /// An independently recorded complete path names only directives,
+    /// with no repeated declaration. Validate each shared chain once.
+    /// Called after the carried declaration IDs have been range checked.
+    fn check_ref_udir_paths(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let is_directive = |d| self.decls.get(d).kind() == DeclKind::UsingDirective;
+        let mut checked = FxHashSet::default();
+        let paths = s
+            .extra
+            .iter()
+            .map(|&(_, x)| x.path)
+            .chain(s.pattern_udir_paths.iter().map(|&(_, path)| path));
+        for path in paths {
+            match path {
+                RefUdirPath::Complete(UdirPath::One(d)) if !is_directive(d) => {
+                    return Err("a reference path naming a non-directive declaration");
+                }
+                RefUdirPath::Complete(UdirPath::Chain(c)) if checked.insert(c) => {
+                    let Some(row) = s.udir_chains.get(c.index()) else {
+                        return Err("a reference path's directive chain out of range");
+                    };
+                    let start = row.start as usize;
+                    let Some(dirs) =
+                        s.udir_chain_items.get(start..start.saturating_add(row.len as usize))
+                    else {
+                        return Err("a reference path's directive chain past its items");
+                    };
+                    let mut seen = FxHashSet::default();
+                    if dirs.len() < 2 || !dirs.iter().all(|&d| is_directive(d) && seen.insert(d)) {
+                        return Err("an invalid reference directive chain");
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// The untyped payload of each carried substitution key (§18.14.5): a
     /// `DefaultArg`'s parameter is a declaration, a `PartialMatch`'s
     /// deduced list 0 or an argument list, both in this AST's arenas; and
@@ -630,6 +847,173 @@ mod tests {
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
     }
 
+    /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
+    /// recording order with their index rebuilt (a miss noted again after
+    /// the restore is kept once); a miss carried twice, or of a
+    /// declaration past the reading AST's (the id check every carried
+    /// declaration gets), is rejected.
+    #[test]
+    fn spec_misses_round_trip_and_are_validated() {
+        let tu = DeclId::new(ast_tu_index());
+        let m = SpecMiss { spec: tu, at: Loc::from_raw(9) };
+        let n = SpecMiss { spec: tu, at: Loc::from_raw(4) };
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let _ = ast.written_refs.push(entry(RefQualifier::NONE));
+        ast.written_refs.note_spec_miss(m);
+        ast.written_refs.note_spec_miss(n);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.spec_misses(), &[m, n]);
+        back.written_refs.note_spec_miss(m);
+        assert_eq!(back.written_refs.spec_misses().len(), 2, "the index is rebuilt");
+        let mut section = ast.written_refs.section();
+        section.spec_misses.push(m);
+        assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
+        let mut far = new_ast();
+        far.written_refs.set_on(true);
+        let _ = far.written_refs.push(entry(RefQualifier::NONE));
+        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        let bytes = put(&far);
+        let mut rd = Reader::new(&bytes);
+        let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
+        assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
+    }
+
+    /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the
+    /// declaration count and the block-directive bit; the sentinels decode
+    /// to their variants and a huge count clamps below them.
+    #[test]
+    fn marks_encode_and_decode() {
+        use crate::written_refs::{LookupMark, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT};
+        let at = |decls, block_directive| LookupMark::At { decls, block_directive };
+        assert_eq!(LookupMark::decode(LookupMark::encode(7, false)), at(7, false));
+        assert_eq!(LookupMark::decode(LookupMark::encode(7, true)), at(7, true));
+        assert_eq!(LookupMark::decode(MARK_NO_CONTEXT), LookupMark::NoContext);
+        assert_eq!(LookupMark::decode(MARK_IMPORTED), LookupMark::Imported);
+        assert_eq!(LookupMark::encode(usize::MAX, false), MARK_MAX);
+        assert_eq!(
+            LookupMark::decode(LookupMark::encode(usize::MAX, true)).decls(),
+            Some(MARK_MAX)
+        );
+        assert_eq!(LookupMark::NoContext.decls(), None);
+    }
+
+    /// spec/ast.md §18.17.5 (WP-3918): marks are kept only under the
+    /// sub-switch, a row pushed before it is on reads `NoContext`, a
+    /// truncation drops the marks with the rows, and both columns round
+    /// trip through a snapshot; a column that does not match its rows is
+    /// rejected, and a consumer without marks drops them.
+    #[test]
+    fn marks_round_trip_and_are_validated() {
+        use crate::written_refs::{LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT};
+        let tu = DeclId::new(ast_tu_index());
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        // Off: a pushed mark is not kept.
+        let early = ast.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext);
+        assert!(ast.written_refs.marks_mem_row().is_none());
+        ast.written_refs.set_marks_on(true);
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext, "padded");
+        let blk =
+            ast.written_refs.push_marked(entry(RefQualifier::NONE), LookupMark::encode(5, true));
+        let blk = blk.unwrap();
+        let imp = ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_IMPORTED).unwrap();
+        let unmarked =
+            ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_NO_CONTEXT).unwrap();
+        assert_eq!(
+            ast.written_refs.mark_of(blk),
+            LookupMark::At { decls: 5, block_directive: true }
+        );
+        assert_eq!(ast.written_refs.mark_counts(), (2, 1));
+        // A truncation drops the marks of the dropped rows.
+        let keep = ast.written_refs.mark(0);
+        let late = ast.written_refs.push_marked(entry(RefQualifier::NONE), 9).unwrap();
+        assert_eq!(ast.written_refs.mark_of(late).decls(), Some(9));
+        ast.written_refs.truncate(keep);
+        assert_eq!(ast.written_refs.mark_counts(), (2, 1));
+        ast.written_refs.set_mark(unmarked, LookupMark::encode(4, false));
+        assert_eq!(ast.written_refs.mark_counts(), (1, 1));
+        // A per-specialization row starts without an ADL mark.
+        let spec = SpecRef {
+            entry: blk,
+            spec: tu,
+            entity: None,
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::None,
+            routes: None,
+        };
+        let sid = ast.written_refs.push_spec(spec);
+        assert_eq!(ast.written_refs.spec_mark_of(sid), LookupMark::NoContext);
+        ast.written_refs.set_spec_mark(sid, LookupMark::encode(6, true));
+        let six = LookupMark::At { decls: 6, block_directive: false };
+        assert_eq!(ast.written_refs.spec_mark_of(sid), six, "the bit is not kept");
+        let row = ast.written_refs.marks_mem_row().expect("on");
+        assert_eq!(row.count, 4);
+        // The round trip.
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        back.written_refs.set_marks_on(true);
+        for id in [early, blk, imp, unmarked] {
+            assert_eq!(back.written_refs.mark_of(id), ast.written_refs.mark_of(id));
+        }
+        assert_eq!(back.written_refs.spec_mark_of(sid), six);
+        // A consumer without marks drops them.
+        back.written_refs.set_marks_on(false);
+        assert_eq!(back.written_refs.mark_of(blk), LookupMark::NoContext);
+        assert!(back.written_refs.marks_mem_row().is_none());
+        // A producer without marks: the consumer reads NoContext.
+        let mut plain = new_ast();
+        plain.written_refs.set_on(true);
+        let prefix = plain.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        let bytes = put(&plain);
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        back.written_refs.set_marks_on(true);
+        assert_eq!(back.written_refs.mark_of(prefix), LookupMark::NoContext);
+        // Columns that do not match their rows are rejected.
+        let section = ast.written_refs.section();
+        let mut short = section.clone();
+        short.marks.pop();
+        assert!(WrittenRefs::from_section(short, true).is_err(), "a short column");
+        let mut spec_long = section.clone();
+        spec_long.spec_marks.push(MARK_NO_CONTEXT);
+        assert!(WrittenRefs::from_section(spec_long, true).is_err(), "a long spec column");
+        let mut off = section;
+        off.marks_on = false;
+        assert!(WrittenRefs::from_section(off, true).is_err(), "a column without marks");
+    }
+
+    /// spec/ast.md §18.17.3 (WP-3918): the directive index answers the
+    /// prefix admitted at early mark and which directives are block-scope.
+    #[test]
+    fn directive_index_prefix_and_block_bits() {
+        use crate::written_refs::RefDirective;
+        let directive =
+            |d: u32, s: u32| RefDirective { decl: DeclId::new(d), scope: DeclId::new(s) };
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        t.set_marks_on(true);
+        let dirs: Vec<_> = (0..70).map(|i| (directive(10 + 2 * i, 1), i % 3 == 0)).collect();
+        t.set_directives(dirs);
+        assert_eq!(t.directives().len(), 70);
+        assert_eq!(t.directives_at(9).len(), 0);
+        assert_eq!(t.directives_at(10).len(), 1);
+        assert_eq!(t.directives_at(13).len(), 2);
+        assert_eq!(t.directives_at(u32::MAX).len(), 70);
+        assert!(t.directive_is_block(0) && !t.directive_is_block(1) && t.directive_is_block(69));
+        assert!(!t.directive_is_block(70));
+    }
+
     /// spec/ast.md §18.12: the found sets round trip (the content index
     /// rebuilt); a row out of order and a set interned twice are rejected.
     #[test]
@@ -717,6 +1101,7 @@ mod tests {
             entity: None,
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -928,6 +1313,7 @@ mod tests {
             entity: None,
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: SPEC_BUILTIN,
@@ -1000,6 +1386,7 @@ mod tests {
             entity: Some(tu),
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -1076,6 +1463,7 @@ mod tests {
             entity: Some(tu),
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -1214,11 +1602,13 @@ mod tests {
         let row = TokenLessSelection {
             cause: TokenLessCause::Decl(d1),
             loc: Loc::from_raw(5),
+            holder: None,
             spec: None,
             entity: Some(d1),
             found: None,
             udir: None,
             adl: Some(set),
+            routes: None,
             index: 2,
             role: TokenLessRole::Get,
             how: RefLookup::Adl,
@@ -1316,5 +1706,212 @@ mod tests {
         let mut oob = ast.written_refs.section();
         oob.friend_head_refs[1] = (h2, 1, 5);
         assert!(WrittenRefs::from_section(oob, true).is_err());
+    }
+
+    /// WP-3885: `AdlSet` bringer slices, interned `RouteSet`s (lookup names,
+    /// routes, `ROUTES_COMPLETE`), and `spec_ord_routes` round trip and reject
+    /// malformed sections (empty bringer span violating A1, unknown flags,
+    /// duplicate route sets, out-of-range ids).
+    #[test]
+    fn adl_bringers_and_routes_round_trip_and_validate() {
+        use crate::names::{DeclName, OverloadedOperator as OO};
+        use crate::written_refs::{ROUTES_COMPLETE, Route, RouteKind};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let id = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+
+        let adl = AdlSet::with_bringers(&[tu], &[], &[], &[&[tu]]);
+        ast.written_refs.set_adl(id, adl.clone());
+
+        let names = [DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)];
+        let routes = [
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: None } },
+            Route { found: tu, kind: RouteKind::AdlNamespace { ns: tu } },
+        ];
+        let rs = ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE);
+        ast.written_refs.set_routes(id, rs);
+        ast.written_refs.note_pattern_ord_routes(id, tu, rs);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        let b = &back.written_refs;
+        assert_eq!(b.adl_set(id), Some(&adl));
+        assert_eq!(b.adl_set(id).unwrap().namespace_bringers(0), &[tu]);
+        assert_eq!(b.lookup_names(id), &names);
+        assert_eq!(b.routes(id), &routes);
+        assert!(b.routes_complete(id));
+        assert_eq!(b.pattern_ord_routes(id, tu), Some(&routes[..]));
+        // Re-interning hits the rebuilt index.
+        let mut rebuilt = WrittenRefs::from_section(ast.written_refs.section(), true).unwrap();
+        assert_eq!(rebuilt.intern_routes(&names, &routes, ROUTES_COMPLETE), rs);
+
+        // Corrupt bringer ends (violates A1: empty bringer slice for a namespace).
+        let mut bad_a1 = ast.written_refs.section();
+        bad_a1.adl_sets[0] = AdlSet::from_raw_parts(&[tu], &[], &[], vec![0], vec![]);
+        assert!(WrittenRefs::from_section(bad_a1, true).is_err());
+
+        // Corrupt route set flag.
+        let mut bad_flag = ast.written_refs.section();
+        bad_flag.route_sets[0].flags = 0x80;
+        assert!(WrittenRefs::from_section(bad_flag, true).is_err());
+
+        // Duplicate interned route set.
+        let mut dup_rs = ast.written_refs.section();
+        dup_rs.route_sets.push(dup_rs.route_sets[0]);
+        assert!(WrittenRefs::from_section(dup_rs, true).is_err());
+
+        // Out-of-range RouteSetId on RefExtra.
+        let mut oob_rs = ast.written_refs.section();
+        oob_rs.extra[0].1.routes = Some(RouteSetId(std::num::NonZeroU32::new(9).unwrap()));
+        assert!(WrittenRefs::from_section(oob_rs, true).is_err());
+
+        // Out-of-range RouteSetId on spec_ord_routes.
+        let mut oob_ord = ast.written_refs.section();
+        oob_ord.spec_ord_routes[0].1 = RouteSetId(std::num::NonZeroU32::new(9).unwrap());
+        assert!(WrittenRefs::from_section(oob_ord, true).is_err());
+    }
+
+    /// WP-3961: `Ordinary` routes with one directive and with a directive
+    /// chain round trip (the chain interned once, rebuilt index hit) and
+    /// malformed chains are rejected (short, past the items, duplicated, a
+    /// route naming no chain).
+    #[test]
+    fn udir_chains_round_trip_and_validate() {
+        use crate::names::DeclName;
+        use crate::written_refs::{ROUTES_COMPLETE, Route, RouteKind, UdirPath};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let id = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let (d1, d2, d3) = (tu, tu, tu);
+        let t = &mut ast.written_refs;
+        assert_eq!(t.intern_udir_path(&[]), None);
+        assert_eq!(t.intern_udir_path(&[d1]), Some(UdirPath::One(d1)));
+        let chain = t.intern_udir_path(&[d1, d2, d3]).unwrap();
+        assert_eq!(t.intern_udir_path(&[d1, d2, d3]), Some(chain));
+        assert_eq!(t.udir_chain_count(), 1);
+        let routes = [
+            Route {
+                found: tu,
+                kind: RouteKind::Ordinary { scope: tu, udir: Some(UdirPath::One(d1)) },
+            },
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: Some(chain) } },
+        ];
+        assert_eq!(t.route_udirs(&routes[0]), &[d1]);
+        assert_eq!(t.route_udirs(&routes[1]), &[d1, d2, d3]);
+        let rs = t.intern_routes(&[DeclName::EMPTY], &routes, ROUTES_COMPLETE);
+        t.set_routes(id, rs);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        let b = &back.written_refs;
+        assert_eq!(b.routes(id), &routes);
+        assert_eq!(b.route_udirs(&b.routes(id)[1]), &[d1, d2, d3]);
+        let mut rebuilt = WrittenRefs::from_section(ast.written_refs.section(), true).unwrap();
+        assert_eq!(rebuilt.intern_udir_path(&[d1, d2, d3]), Some(chain));
+
+        let mut short = ast.written_refs.section();
+        short.udir_chains[0].len = 1;
+        assert!(WrittenRefs::from_section(short, true).is_err());
+        let mut past = ast.written_refs.section();
+        past.udir_chains[0].len = 9;
+        assert!(WrittenRefs::from_section(past, true).is_err());
+        let mut dup = ast.written_refs.section();
+        dup.udir_chains.push(dup.udir_chains[0]);
+        assert!(WrittenRefs::from_section(dup, true).is_err());
+        let mut oob = ast.written_refs.section();
+        oob.udir_chains.clear();
+        oob.udir_chain_items.clear();
+        assert!(WrittenRefs::from_section(oob, true).is_err());
+    }
+
+    fn ast_with_reference_directives() -> (Ast, [DeclId; 2]) {
+        use crate::decl::{DeclFlags, DeclMisc, NewDecl, Payload};
+
+        let mut ast = new_ast();
+        let mut ctx = ast.tu;
+        let dirs = ["A", "B"].map(|name| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            let loc = Loc::from_raw(5);
+            let ns = ast.builder().namespace(crate::DeclHead::new(ctx, name, loc), false, None);
+            let d = ast.decls.push(
+                NewDecl {
+                    kind: DeclKind::UsingDirective,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name: DeclName::EMPTY,
+                    ctx: Some(ctx),
+                    loc,
+                    ty: None,
+                },
+                Payload::None(ns.index()),
+            );
+            ctx = ns;
+            d
+        });
+        (ast, dirs)
+    }
+
+    #[test]
+    fn independent_directive_paths_round_trip() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        let target = ast.using_target(dirs[1]).unwrap();
+        let t = &mut ast.written_refs;
+        t.set_on(true);
+        let complete = t.push(entry(RefQualifier::NONE)).unwrap();
+        let incomplete = t.push(entry(RefQualifier::NONE)).unwrap();
+        let absent = t.push(entry(RefQualifier::NONE)).unwrap();
+        let path = t.intern_udir_path(&dirs).unwrap();
+        t.set_ref_udir_path(complete, RefUdirPath::Complete(path));
+        t.set_ref_udir_path(incomplete, RefUdirPath::FailClosed);
+        t.note_pattern_udir_path(absent, target, RefUdirPath::Complete(path));
+        let other = ast.tu;
+        t.note_pattern_udir_path(absent, other, RefUdirPath::FailClosed);
+
+        let bytes = put(&ast);
+        let (mut back, _) = ast_with_reference_directives();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        let t = &back.written_refs;
+        assert_eq!(t.ref_udir_path_status(complete), RefUdirPath::Complete(path));
+        assert_eq!(t.udir_path(&path), dirs);
+        assert_eq!(t.ref_udir_path_status(incomplete), RefUdirPath::FailClosed);
+        assert_eq!(t.ref_udir_path_status(absent), RefUdirPath::Absent);
+        let candidates: HashMap<_, _> = t.pattern_udir_paths().collect();
+        assert_eq!(candidates[&(absent, target)], RefUdirPath::Complete(path));
+        assert_eq!(candidates[&(absent, other)], RefUdirPath::FailClosed);
+    }
+
+    #[test]
+    fn independent_directive_paths_reject_invalid_complete_paths() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        let tu = ast.tu;
+        let t = &mut ast.written_refs;
+        t.set_on(true);
+        let id = t.push(entry(RefQualifier::NONE)).unwrap();
+        let valid = RefUdirPath::Complete(t.intern_udir_path(&dirs).unwrap());
+        t.set_ref_udir_path(id, valid);
+        for bad in [
+            RefUdirPath::Complete(UdirPath::One(tu)),
+            RefUdirPath::Complete(UdirPath::Chain(UdirChainId::from_index(1))),
+        ] {
+            ast.written_refs.extra.get_mut(&id).unwrap().path = bad;
+            let bytes = put(&ast);
+            let (mut back, _) = ast_with_reference_directives();
+            assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
+        }
+        ast.written_refs.extra.get_mut(&id).unwrap().path = valid;
+        for bad in [dirs[0], tu] {
+            ast.written_refs.udir_chain_items[1] = bad;
+            let bytes = put(&ast);
+            let (mut back, _) = ast_with_reference_directives();
+            assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
+        }
     }
 }

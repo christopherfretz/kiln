@@ -46,6 +46,7 @@
 //! | `lax_vector_conversions` | configuration | `-flax-vector-conversions=` |
 //! | `range_lifetime_extension` | configuration | `-std=` (C++23 and later) |
 //! | `gnu` | configuration | `-std=gnu++NN` |
+//! | `lex_opts` | configuration | the lexer's options (`-std=`, `-fdollars-in-identifiers`, ...), set by the parser |
 //! | `gnu89_inline` | configuration | `-fgnu89-inline` / C standard |
 //! | `c` | configuration | `-x c`, `-std=cNN` |
 //! | `clang_compat` | configuration | `-fclang-compat=` |
@@ -78,17 +79,20 @@
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
+//! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
 //! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
+//! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
 //! | `inst_outer_anchor` | transient | set inside `Sema::in_inst_context` only |
 //! | `eval_replay` | transient | set inside `EvalSession::run` only (spec/eval-session.md §5.1) |
 //! | `key_scopes` | transient | the substitutions whose written-reference keys are being recorded (spec/ast.md §18.14.3); its buffer pool is scratch |
+//! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_access`, `delayed_access_depth`, `delayed_deprecations`, `depr_points`, `depr_init`, `exempt_next_delay` | transient | open access and deprecation delay points |
@@ -140,7 +144,7 @@ macro_rules! sema_fields {
                 volatile_assigns, imm, invalid_defining, local_externs, c_param_tags,
                 dropped_qualified_locals, vis_stack, weak_pending, extname_pending, pragma_attrs,
                 missing_typename_fns, extern_c,
-                global_ops, braced_args, unowned_params, decomp_written,
+                global_ops, braced_args, unowned_params, decomp_written, written_tl_patterns,
                 binding_packs, shadow_ctor, binding_pack_elems, refs_minus_assign, attr_macros,
                 declared_returns, handler_type_locs, type_spec_locs, inline_fn_begin_locs,
                 ref_locs, inner_chunk_locs, pending_chunk_loc, constexpr_begin_locs,
@@ -164,7 +168,7 @@ macro_rules! sema_fields {
                 lambda_mangle,
                 size_t_sugar, signed_size_t_sugar, ptrdiff_t_sugar, modules],
             configuration: [target, abi, exceptions, rtti, access_control, reflection, coro_aligned_allocation,
-                lax_vector_conversions, range_lifetime_extension, gnu, gnu89_inline, c,
+                lax_vector_conversions, range_lifetime_extension, gnu, lex_opts, gnu89_inline, c,
                 clang_compat, cf_protection_branch, sve, sve_vector_bits, aarch64_cpu_valid,
                 target_features, x86_features, target_attr_features,
                 gnu_lib_builtins, no_builtin, no_builtin_fns, freestanding, contracts, sized_deallocation,
@@ -175,13 +179,13 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
-                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, contract_ctx, vis_namespaces,
+                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 friend_template_apart, range_for_outer_depth, unevaluated, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, ref_odr_at_build, potential_caps, misaligned,
-                deferred_call_refs, deferring_call_ref, extend_collector, agg_error_mark,
+                deferred_call_refs, deferring_call_ref, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,
                 ctor_diag_ty, direct_list_entity, list_param_note, list_ctor_active, ref_temp_note, mem_inits,
@@ -192,7 +196,7 @@ macro_rules! sema_fields {
                 trailing_notes, omitted_inits, diag_capture, subst_ledger, delayed_typos, typo_delay, open_specs,
                 spec_failures, spec_exempt, nc_strict_only, pending_alias_vla,
                 reverse_using_shadows, declarator_int_recovery, declarator_declares_fn, declarator_field,
-                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag,
+                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag, pending_friend_tag_binding,
                 pending_qualified_friend, pending_unsupported_friend,
                 pending_friend_class_head, pending_friend_class_qual,
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,
@@ -200,7 +204,8 @@ macro_rules! sema_fields {
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
-                cand_scratch, deduce_scratch, complex_div_unmet],
+                cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
+                written_walk_prov, lmarks],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],
@@ -393,13 +398,21 @@ fn put_ast(ast: &Ast, w: &mut Writer) {
 /// is skipped. `files` is the number of files the restored source manager
 /// holds, for the gap row of a section written with recording off
 /// (spec/ast.md §18.10.1).
-fn get_ast(r: &mut Reader<'_>, into: &mut Ast, files: u32) -> Result<(), SnapError> {
+fn get_ast(
+    r: &mut Reader<'_>,
+    into: &mut Ast,
+    sm: &kiln_source::SourceManager,
+) -> Result<(), SnapError> {
     let mut ast: Ast = r.get()?;
     if !std::ptr::eq(ast.symbols(), into.symbols()) {
         return Err(r.invalid::<Ast>(
             "the AST's interner is not the consumer's (read the interner first, in the same stream)",
         ));
     }
+    if let Err(why) = ast.decl_extents.check_restored_files(sm) {
+        return Err(r.invalid::<Ast>(why));
+    }
+    let files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
     ast.get_written_refs(r, (into.written_refs.is_on(), into.written_refs.subst_keys_on()), files)?;
     *into = ast;
     Ok(())
@@ -506,8 +519,7 @@ macro_rules! root_impl {
                 if self.snapshot_ready().is_err() || !self.is_fresh() {
                     return Err(r.invalid::<Self>("restore into a used Sema"));
                 }
-                let files = u32::try_from(self.diags.sm().file_count()).unwrap_or(u32::MAX);
-                at("Sema.ast", get_ast(r, &mut self.ast, files))?;
+                at("Sema.ast", get_ast(r, &mut self.ast, self.diags.sm()))?;
                 mark("ast");
                 if let Some(o) = &mut self.oven {
                     at("Sema.oven", get_oven(r, o))?;
@@ -697,5 +709,58 @@ mod tests {
         assert!(with.len() > want.len() && with.starts_with(&plain));
         // The reading side (skipped off, a gap row for an empty section)
         // is `kiln_ast`'s `off_writes_one_byte_and_reads_nothing`.
+    }
+
+    #[test]
+    fn get_ast_checks_imported_file_range_bounds() {
+        use kiln_ast::DeclId;
+        use kiln_ast::decl_extents::{DeclEnd, DeclExtent, FileRange, FileRangeError};
+        use kiln_source::SourceManager;
+
+        let interner = Arc::new(kiln_source::symbol::Interner::new());
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", "int x;\n".to_owned()).unwrap();
+        let sm2 = SourceManager::new();
+        let _ = sm2.add_virtual("a.cpp", String::new()).unwrap();
+        let oob_file = sm2.add_virtual("b.cpp", String::new()).unwrap();
+
+        let make = |verdict: Result<FileRange, FileRangeError>| {
+            let mut a = ast(&interner);
+            a.decl_extents.set_on(true);
+            let d = DeclId::new(1);
+            a.decl_extents.set(
+                d,
+                DeclExtent {
+                    full: Span::new(Loc::from_raw(1), Loc::from_raw(7)),
+                    end: DeclEnd::Semi,
+                    ..DeclExtent::default()
+                },
+            );
+            a.decl_extents.set_imported_file_range(d, verdict);
+            bytes(|w| {
+                w.put(&interner);
+                put_ast(&a, w);
+            })
+        };
+
+        let restore = |buf: &[u8]| {
+            let mut r = kiln_snap::Reader::new(buf);
+            let syms: Arc<kiln_source::symbol::Interner> = r.get().expect("interner");
+            let mut into = ast(&syms);
+            super::get_ast(&mut r, &mut into, &sm).map(|()| into)
+        };
+
+        let ok_bytes = make(Ok(FileRange { file, start: 0, end: 6 }));
+        let restored = restore(&ok_bytes).expect("valid imported FileRange restores");
+        assert_eq!(
+            restored.decl_extents.imported_file_range_at(DeclId::new(1), 0),
+            Some(Ok(FileRange { file, start: 0, end: 6 }))
+        );
+
+        let bad_file_bytes = make(Ok(FileRange { file: oob_file, start: 0, end: 1 }));
+        assert!(restore(&bad_file_bytes).is_err(), "out-of-bounds FileId must fail restore");
+
+        let bad_end_bytes = make(Ok(FileRange { file, start: 0, end: 99 }));
+        assert!(restore(&bad_end_bytes).is_err(), "end > file_len must fail restore");
     }
 }

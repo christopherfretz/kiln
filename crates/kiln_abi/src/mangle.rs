@@ -60,6 +60,11 @@ pub struct AnonIds {
     /// innermost unsupported subexpression), for a hard error
     /// ([`AnonIds::take_unmangleable`]; WP-818).
     unmangleable: Vec<ExprId>,
+    /// Members of member pointer values whose `this` adjustment could not
+    /// be computed (a class on the conversion path without a layout), for
+    /// an internal error ([`AnonIds::take_unlaid_member_pointers`];
+    /// WP-3903): a silent 0 would be a wrong symbol.
+    unlaid_mptrs: Vec<DeclId>,
     /// `-fclang-compat=19` (any version before 20): a member-like
     /// constrained friend template's name has no class prefix
     /// ([`Mangler::member_like_friend_class`]).
@@ -123,6 +128,14 @@ impl AnonIds {
     /// expression type", spec/abi.md §8.15).
     pub fn take_unmangleable(&mut self) -> Vec<ExprId> {
         std::mem::take(&mut self.unmangleable)
+    }
+
+    /// The members of member pointer template arguments mangled with this
+    /// table whose base conversion path had a class without a layout,
+    /// drained: each is an internal error, the symbol's `this` adjustment
+    /// being unknown (spec/abi.md §8.15, WP-3903).
+    pub fn take_unlaid_member_pointers(&mut self) -> Vec<DeclId> {
+        std::mem::take(&mut self.unlaid_mptrs)
     }
 
     /// The id of class `d` (first declaration), assigning the next one
@@ -482,16 +495,73 @@ fn is_unique_external(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(first);
     let own = match n.kind() {
         DeclKind::TemplateParamObject => return !param_object_externally_visible(ast, first),
-        DeclKind::Var => n.ty().is_some_and(|t| !type_externally_visible(ast, t)),
+        DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+            n.ty().is_some_and(|t| !type_externally_visible(ast, t))
+        }
         k if is_function_kind(k) => {
             n.ty().is_some_and(|t| !fn_type_externally_visible(ast, first, t))
         }
         _ => return false,
     };
-    // The template arguments of a function or variable template
+    // The template and template arguments of a function or variable template
     // specialization (clang `mergeTemplateLV`); a member of a class
-    // template specialization takes its class's (`tag_externally_visible`).
-    own || ast.spec_info(first).is_some_and(|(_, s)| !args_externally_visible(ast, s.args))
+    // template specialization takes its class's (`tag_externally_visible`,
+    // already checked by `has_internal_linkage`).
+    own || ast.spec_info(first).is_some_and(|(_, s)| {
+        let tmpl_internal =
+            if matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
+                // Explicit specializations of a `static` / `internal_linkage`
+                // variable template keep external linkage (clang
+                // `getLVForNamespaceScopeDecl`); instantiations copy `static` from
+                // their matched pattern (`s.from`), so only `internal_linkage` on
+                // `s.from` needs checking here.
+                s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    && var_spec_pattern_has_internal_attr(ast, s.from)
+            } else {
+                template_pattern_is_internal(ast, s.template)
+            };
+        tmpl_internal || !args_externally_visible(ast, s.args)
+    })
+}
+
+/// O(1) check whether template `t`'s own declaration/pattern has internal
+/// linkage at namespace scope (`static` or `[[clang::internal_linkage]]`,
+/// excluding `const` variable templates per CWG 2387). Enclosing unnamed
+/// namespaces and internal classes are checked separately by
+/// [`has_internal_linkage`].
+pub(super) fn template_pattern_is_internal(ast: &Ast, t: DeclId) -> bool {
+    let t = ast.first(t);
+    if ast.has_internal_linkage_attr(t) {
+        return true;
+    }
+    let Some(p) = ast.template_info(t).and_then(|i| i.pattern) else {
+        return false;
+    };
+    let p = ast.first(p);
+    if ast.has_internal_linkage_attr(p) {
+        return true;
+    }
+    if !is_file_context(ast, p) {
+        return false;
+    }
+    match ast.decls.get(p).kind() {
+        k if is_function_kind(k) => {
+            ast.decls.function(p).is_some_and(|f| f.spec.storage() == FnStorage::Static)
+        }
+        DeclKind::Var => ast.decls.var(p).is_some_and(|v| v.spec.storage() == VarStorage::Static),
+        _ => false,
+    }
+}
+
+/// O(1) check whether variable template specialization pattern `from` carries
+/// `[[clang::internal_linkage]]`.
+fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
+    let f = ast.first(from);
+    ast.has_internal_linkage_attr(f)
+        || ast
+            .template_info(f)
+            .and_then(|i| i.pattern)
+            .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
 /// clang's linkage of function `f`'s type as written: its parameter
@@ -620,7 +690,9 @@ impl<'a> Vis<'a> {
             ArgView::Value { ty, value } => self.ty(ty) && self.value(value),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 match ast.types.template_name_view(ast.types.canonical_template_name(n)) {
-                    TemplateName::Template(t) => !has_internal_linkage(ast, t),
+                    TemplateName::Template(t) => {
+                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                    }
                     _ => true,
                 }
             }
@@ -669,14 +741,27 @@ impl<'a> Vis<'a> {
             // externally visible only if that variable is. The variable's
             // own type is the closure, so only its declared linkage is
             // consulted (`IgnoreVarTypeLinkage`).
+            // A specialization's template arguments count too
+            // (`mergeTemplateLV`): `vt<(anonymous)::X>`'s closure is
+            // internal ([basic.link]/15; WP-3942).
             if let Some(c) = ast.exprs.lambdas.get(l).mangling.context
                 && matches!(
                     ast.decls.get(c).kind(),
                     DeclKind::Var | DeclKind::VarTemplateSpecialization
                 )
-                && has_internal_linkage(ast, c)
+                && (has_internal_linkage(ast, c)
+                    || ast.spec_info(c).is_some_and(|(_, s)| !self.args(s.args)))
             {
                 return false;
+            }
+            // A closure created in a default argument (of a member
+            // function, declared in its class) takes the function's
+            // linkage, whether or not the function is inline (clang
+            // `getLVForClosureType` with a `ParmVarDecl` context:
+            // `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr` for an
+            // out-of-line `DA::f`; WP-3942).
+            if let Some(p) = closure_param_ctx(ast, d) {
+                return ast.decls.get(p).ctx().is_some_and(|f| !is_internal_symbol(ast, f));
             }
             // A closure created in a function template specialization's
             // signature is externally visible if the template's pattern, its
@@ -690,16 +775,24 @@ impl<'a> Vis<'a> {
             // owner's linkage, its semantic context's; at file scope (a
             // default template argument there) it has none (clang
             // `getLVForClosureType`: the translation unit is not a
-            // `NamedDecl`; WP-1062).
-            if ast.exprs.lambdas.get(l).mangling.context.is_none()
-                && ast.decls.get(d).ctx().is_none_or(|c| {
-                    matches!(
-                        ast.decls.get(c).kind(),
-                        DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export
-                    )
-                })
-            {
-                return false;
+            // `NamedDecl`; WP-1062). Inside a function, clang takes the
+            // function's own linkage directly (even when the function is
+            // not inline, e.g. a variable template's `decltype` declared
+            // type; WP-3956).
+            if ast.exprs.lambdas.get(l).mangling.context.is_none() {
+                let Some(c) = ast.decls.get(d).ctx() else { return false };
+                let ck = ast.decls.get(c).kind();
+                if matches!(
+                    ck,
+                    DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export
+                ) {
+                    return false;
+                }
+                if is_function_kind(ck) {
+                    return !in_anon_ns(ast, d)
+                        && !ast.has_internal_linkage_attr(d)
+                        && !is_internal_symbol(ast, c);
+                }
             }
         } else if decl_name(ast, d).is_empty()
             && ast.decls.typedef_for_anon(d).is_none()
@@ -736,17 +829,9 @@ impl<'a> Vis<'a> {
 }
 
 /// True if `d`'s semantic context is a namespace (or the translation
-/// unit), looking through linkage specifications.
+/// unit), looking through linkage specifications and `export` blocks.
 fn is_file_context(ast: &Ast, d: DeclId) -> bool {
-    let mut c = ast.decls.get(d).ctx();
-    while let Some(ctx) = c {
-        match ast.decls.get(ctx).kind() {
-            DeclKind::TranslationUnit | DeclKind::Namespace => return true,
-            DeclKind::LinkageSpec | DeclKind::Export => c = ast.decls.get(ctx).ctx(),
-            _ => return false,
-        }
-    }
-    true
+    ast.is_file_context(d)
 }
 
 /// True if `d` (a function, member function, variable or static data
@@ -785,8 +870,9 @@ pub fn has_internal_linkage(ast: &Ast, d: DeclId) -> bool {
         if !tag_externally_visible(ast, ast.first(ctx)) {
             return true;
         }
-        // Its owner's linkage is the closure's own (above).
-        if closure_signature_fn(ast, ctx).is_some() {
+        // Its owner's linkage is the closure's own (`tag_externally_visible`
+        // above already accounts for its enclosing function/class/namespace).
+        if ast.closure_lambda(ctx).is_some() {
             return false;
         }
         c = effective_ctx(ast, ctx);
@@ -1419,6 +1505,18 @@ struct Mangler<'a, 'b> {
     /// The run decides [`Self::no_marker`] ([`mangle_rtti_with_marker_check`]):
     /// only then is a `$_N` class tested for the forms GCC marks.
     marker_check: bool,
+    /// Declarations whose `<encoding>` is currently being mangled (first
+    /// declaration ids), used to detect cycles and identify a lambda's own
+    /// init-captures named in its trailing requires-clause (WP-3926).
+    encoding_stack: Vec<DeclId>,
+    /// Requires-clause expressions currently being mangled, so an
+    /// instantiated lambda sharing its pattern's unsubstituted requires-clause
+    /// immediately recognizes references to its pattern's own init-captures
+    /// (WP-3926).
+    active_requires: Vec<ExprId>,
+    /// True if a cyclic `<encoding>` was cut short so the enclosing
+    /// expression can fail closed instead of overflowing the stack (WP-3926).
+    cycle_hit: bool,
 }
 
 /// The structor-variant spelling of one [`Mangler`] run.
@@ -1537,6 +1635,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             untagged: None,
             no_marker: false,
             marker_check: false,
+            encoding_stack: Vec::new(),
+            active_requires: Vec::new(),
+            cycle_hit: false,
         }
     }
 
@@ -1709,6 +1810,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.source_name(&decl_name(ast, d));
             return;
         }
+        let first = ast.first(d);
+        if self.encoding_stack.contains(&first) || self.encoding_stack.len() >= 128 {
+            self.cycle_hit = true;
+            return;
+        }
+        self.encoding_stack.push(first);
         let saved_extra = self.extra_tags.take();
         if is_fn {
             // Implicit tags: those of the return type that the name and
@@ -1731,6 +1838,76 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.name(d, v);
         }
         self.extra_tags = saved_extra;
+        self.encoding_stack.pop();
+    }
+
+    /// True if `d` is an init-capture variable of a lambda whose call
+    /// operator is currently being encoded on [`Self::encoding_stack`].
+    ///
+    /// An init-capture's semantic context is its lambda's `operator()`, so
+    /// encoding a reference to it inside that same `operator()`'s trailing
+    /// requires-clause via `L <entity(d)> E` would re-enter `encoding`
+    /// forever (WP-3926). It names the closure's member (`dtdefpT <name>`)
+    /// instead, matching implicit-object member access.
+    pub(super) fn is_own_init_capture(&self, d: DeclId) -> bool {
+        if self.active_requires.is_empty() {
+            return false;
+        }
+        let ast = self.ast;
+        if ast.decls.get(d).kind() != DeclKind::Var {
+            return false;
+        }
+        let Some(f) = ast.decls.get(d).ctx() else { return false };
+        let f_first = ast.first(f);
+        let in_active_requires = ast
+            .templates
+            .trailing_requires
+            .get(f)
+            .or_else(|| ast.templates.trailing_requires.get(f_first))
+            .is_some_and(|r| self.active_requires.contains(r))
+            || ast
+                .described_template(f)
+                .and_then(|t| self.head_requires(t))
+                .is_some_and(|r| self.active_requires.contains(&r));
+        if !in_active_requires
+            && !self.encoding_stack.iter().any(|&enc| self.encodes_fn(enc, f_first))
+        {
+            return false;
+        }
+        let Some(c) = ast.decls.get(f).ctx() else { return false };
+        let Some(l) = ast.closure_lambda(c) else { return false };
+        ast.exprs.lambdas.get(l).captures.iter().any(|cap| cap.init && cap.var == Some(d))
+    }
+
+    /// Whether active encoding `enc` (a first declaration) is `target` (a
+    /// first declaration), a specialization of `target`'s template, or
+    /// instantiated from `target`.
+    fn encodes_fn(&self, enc: DeclId, target: DeclId) -> bool {
+        let ast = self.ast;
+        let matches_chain = |mut cur: DeclId| {
+            for _ in 0..64 {
+                if cur == target {
+                    return true;
+                }
+                let Some(next) = ast.instantiated_from(cur) else { break };
+                let next = ast.first(next);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+            }
+            false
+        };
+        if matches_chain(enc) {
+            return true;
+        }
+        if let Some((t, _)) = self.spec_of(enc)
+            && let Some(p) = ast.template_info(t).and_then(|i| i.pattern)
+            && matches_chain(ast.first(p))
+        {
+            return true;
+        }
+        false
     }
 
     /// <name> <bare-function-type> of function `d`.
@@ -2941,12 +3118,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             Scalar::Float { kind, bits, .. } => self.float_literal(ty, kind.bits(), bits),
             Scalar::Null { .. } => self.null_literal(ty),
-            Scalar::Pointer { base, offset, designated, unions, .. } => {
+            Scalar::Pointer { base, offset, designated, past, unions, .. } => {
                 let sel = self.ast.consts.union_path(unions);
-                self.pointer_value(ty, base, offset, designated, sel, top);
+                self.pointer_value(ty, base, (offset, past), designated, sel, top);
             }
-            Scalar::MemberPtr { member, path, .. } => {
-                // `[X] [mc <type>] adL <member> E [E] [E]`.
+            Scalar::MemberPtr { member, path, derived, .. } => {
+                // `[X] [mc <type>] adL <member> E [<offset>] [E] [E]`.
                 if top {
                     self.out.push('X');
                 }
@@ -2958,8 +3135,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.entity(member);
                 self.out.push('E');
                 if !path.is_empty() {
-                    // The path adjustment (nonzero only for a non-primary
-                    // base) is not computed.
+                    // The `this` adjustment of the conversions, nonzero
+                    // for a non-primary base (WP-3869).
+                    match self.member_ptr_adjustment(member, path, derived) {
+                        Some(0) => {}
+                        // Fail closed: no symbol is right without the
+                        // adjustment (WP-3903).
+                        None => self.anon.unlaid_mptrs.push(member),
+                        Some(n) => {
+                            if n < 0 {
+                                self.out.push('n');
+                            }
+                            self.out.push_str(&n.unsigned_abs().to_string());
+                        }
+                    }
                     self.out.push('E');
                 }
                 if top {
@@ -2969,6 +3158,25 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // `L <info-type> <reflection> E` (spec/reflection.md §8.3).
             Scalar::Reflection { id, .. } => self.reflection_literal(ty, Some(id)),
         }
+    }
+
+    /// clang's `ASTContext::getMemberPointerPathAdjustment`: the byte
+    /// offset the base/derived conversions of a member pointer's `path`
+    /// (outermost first) add to `this`, negated for a pointer to a
+    /// derived class's member. `None` when a layout is not known.
+    fn member_ptr_adjustment(&self, member: DeclId, path: &[DeclId], derived: bool) -> Option<i64> {
+        let mut rd = self.ast.first(self.ast.semantic_parent(member)?);
+        let mut adj = 0u64;
+        for &step in path {
+            let step = self.ast.first(step);
+            let (base, der) = if derived { (step, rd) } else { (rd, step) };
+            let l = self.ast.layouts.get(self.ast.first(self.ast.definition(der)?))?;
+            let &(_, off) = l.bases.iter().find(|&&(b, _)| self.ast.first(b) == base)?;
+            adj += off;
+            rd = step;
+        }
+        let adj = i64::try_from(adj).ok()?;
+        Some(if derived { -adj } else { adj })
     }
 
     /// `L <type> <number> E` (`n` for negative; `0`/`1` for `bool`).
@@ -3041,7 +3249,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         &mut self,
         ty: QualType,
         base: PtrBase,
-        offset: u64,
+        (offset, past): (u64, bool),
         designated: Option<QualType>,
         sel: &[DeclId],
         top: bool,
@@ -3081,7 +3289,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         };
         let path = match base {
             PtrBase::Decl(_) | PtrBase::Temporary(_) => {
-                self.lvalue_path(obj_ty, offset, pointee, sel)
+                self.lvalue_path(obj_ty, (offset, past), pointee, sel)
             }
             _ => LvaluePath::default(),
         };
@@ -3134,91 +3342,32 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
-    /// The lvalue path from an object of type `obj` to the subobject at
-    /// byte `offset` of type `pointee` (kiln pointers are `(base,
-    /// offset)`; clang keeps the path). A union is entered by the member
-    /// union path `sel` names, else by its default member
-    /// ([`kiln_ast::consts::union_path_member`], WP-2200).
+    /// The lvalue path from an object of type `obj` to the subobject a
+    /// pointer at byte `offset` of type `pointee` designates (`past`: its
+    /// past-the-end bit): the designator of [`kiln_ast::consts::designate`]
+    /// (spec/ast.md §9.1 "Designators", WP-3869), whose union steps are
+    /// the `<union-selector>`s and whose past-the-end flag is `p`.
     fn lvalue_path(
         &self,
         obj: Option<QualType>,
-        offset: u64,
+        (offset, past): (u64, bool),
         pointee: Option<QualType>,
         sel: &[DeclId],
     ) -> LvaluePath {
-        let ast = self.ast;
-        let same = |a: QualType, b: QualType| {
-            ast.types.canonical(a).without_quals() == ast.types.canonical(b).without_quals()
-        };
         let mut r = LvaluePath::default();
-        let Some(mut cur) = obj else {
+        let Some(obj) = obj else {
             r.past_end = offset != 0;
             return r;
         };
-        let mut off = offset;
-        // Bounded by the nesting depth of the type.
-        for _ in 0..4096 {
-            if off == 0 && pointee.is_none_or(|p| same(p, cur)) {
-                break;
-            }
-            match ast.shape(cur) {
-                Shape::Array { elem, stride, len } if stride != 0 => {
-                    let i = off / stride;
-                    r.nonempty = true;
-                    if i >= len {
-                        r.past_end = true;
-                        break;
-                    }
-                    off -= i * stride;
-                    cur = elem;
-                }
-                Shape::Record { members, union } => {
-                    let inside = |m: &&Member| {
-                        let at = m.offset_bits / 8;
-                        m.bit_width.is_none()
-                            && m.offset_bits.is_multiple_of(8)
-                            && at <= off
-                            && (off < at + m.size || (off == at && m.size == 0))
-                    };
-                    let hit = if union {
-                        kiln_ast::consts::union_path_member(ast, &members, off, pointee, sel)
-                    } else {
-                        members
-                            .iter()
-                            .filter(inside)
-                            .find(|m| {
-                                off == m.offset_bits / 8 && pointee.is_some_and(|p| same(p, m.ty))
-                            })
-                            .or_else(|| members.iter().find(inside))
-                    };
-                    let Some(m) = hit else {
-                        // No member holds the byte: one past the end of the
-                        // last member or of a member array (`s.a + 2`),
-                        // which clang mangles as the past-the-end form
-                        // (`soiL_Z1sE8pE`).
-                        r.past_end = off != 0;
-                        break;
-                    };
-                    r.nonempty = true;
-                    if union {
-                        // <union-selector> ::= _ [<number>]
-                        let idx = members
-                            .iter()
-                            .filter(|x| x.field.is_some())
-                            .position(|x| x.field == m.field)
-                            .unwrap_or(0);
-                        r.selectors.push('_');
-                        if idx > 0 {
-                            r.selectors.push_str(&(idx - 1).to_string());
-                        }
-                    }
-                    off -= m.offset_bits / 8;
-                    cur = m.ty;
-                }
-                _ => {
-                    // Past the end of a complete scalar object.
-                    r.past_end = !r.nonempty && offset != 0;
-                    break;
+        let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
+        r.nonempty = !w.steps.is_empty();
+        r.past_end = w.past;
+        for s in &w.steps {
+            // <union-selector> ::= _ [<number>]
+            if let kiln_ast::consts::Step::Field { union_index: Some(i), .. } = *s {
+                r.selectors.push('_');
+                if i > 0 {
+                    r.selectors.push_str(&(i - 1).to_string());
                 }
             }
         }
@@ -3237,7 +3386,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn image_value(&mut self, img: &ByteImage<'_>, ty: QualType, at: u64, top: bool) {
         let ty = self.value_type(ty);
         let shape = self.ast.shape(ty);
-        let scalar = !matches!(shape, Shape::Array { .. } | Shape::Record { .. });
+        let scalar =
+            !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             if let ConstValue::Scalar(s) = self.ast.consts.get(v) {
                 self.scalar_value(ty, &s, top);
@@ -3269,7 +3419,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(ty);
                 self.out.push('E');
             }
-            Shape::Array { elem, stride, len } => {
+            Shape::Array { elem, stride, len }
+            | Shape::Vector { elem, stride, len, bit_packed: false } => {
                 self.out.push_str(if top { "Xtl" } else { "tl" });
                 self.ty(ty);
                 let mut n = len;
@@ -3281,6 +3432,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
             }
+            Shape::Vector { len, bit_packed: true, .. } => {
+                self.bool_vector_value(img, ty, at, len, top);
+            }
             Shape::Record { members, union: false } => {
                 let unnamed_bf = |m: &Member| m.bit_width.is_some() && m.name.is_empty();
                 let mut fields: Vec<&Member> =
@@ -3289,7 +3443,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     fields.pop();
                 }
                 let mut bases: Vec<&Member> =
-                    members.iter().filter(|m| m.field.is_none()).collect();
+                    members.iter().filter(|m| m.field.is_none() && !m.is_virtual).collect();
                 if fields.is_empty() {
                     while bases.last().is_some_and(|m| self.member_zero(img, m, at)) {
                         bases.pop();
@@ -3327,6 +3481,32 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "EE" } else { "E" });
             }
         }
+    }
+
+    /// Mangled bit-packed `bool` ext-vector constant: `[X]tl <vec-type>
+    /// (Lb0E|Lb1E)* E[E]`, trailing `false` lanes omitted (WP-3896).
+    fn bool_vector_value(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        len: u64,
+        top: bool,
+    ) {
+        self.out.push_str(if top { "Xtl" } else { "tl" });
+        self.ty(ty);
+        let bit_at = |i: u64| -> bool {
+            let b = at * 8 + i;
+            img.bytes.get((b / 8) as usize).is_some_and(|&x| (x >> (b % 8)) & 1 != 0)
+        };
+        let mut n = len;
+        while n > 0 && !bit_at(n - 1) {
+            n -= 1;
+        }
+        for i in 0..n {
+            self.out.push_str(if bit_at(i) { "Lb1E" } else { "Lb0E" });
+        }
+        self.out.push_str(if top { "EE" } else { "E" });
     }
 
     /// Member `m` of the record at byte `at` of `img`.
@@ -3390,7 +3570,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// clang `isZeroInitialized` for the object of type `ty` at byte `at`.
     fn image_zero(&self, img: &ByteImage<'_>, ty: QualType, at: u64) -> bool {
         let shape = self.ast.shape(ty);
-        let scalar = !matches!(shape, Shape::Array { .. } | Shape::Record { .. });
+        let scalar =
+            !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             return matches!(self.ast.consts.get(v), ConstValue::Scalar(Scalar::Null { .. }));
         }
@@ -3402,12 +3583,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
             Shape::Float(kind) => read_le(img.bytes, at, kind.value_bytes()) == 0,
             Shape::NullPtr | Shape::Pointer { .. } | Shape::MemberPointer => true,
             Shape::Unknown | Shape::Reflection => false,
-            Shape::Array { elem, stride, len } => {
+            Shape::Array { elem, stride, len }
+            | Shape::Vector { elem, stride, len, bit_packed: false } => {
                 (0..len).all(|i| self.image_zero(img, elem, at + i * stride))
             }
+            Shape::Vector { len, bit_packed: true, .. } => (0..len).all(|i| {
+                let b = at * 8 + i;
+                img.bytes.get((b / 8) as usize).is_none_or(|&x| (x >> (b % 8)) & 1 == 0)
+            }),
             Shape::Record { members, union: false } => members
                 .iter()
-                .filter(|m| !(m.bit_width.is_some() && m.name.is_empty()))
+                .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())))
                 .all(|m| self.member_zero(img, m, at)),
             Shape::Record { members, union: true } => self.union_zero(img, &members, at),
         }

@@ -329,6 +329,7 @@ fn write_arg(names: &AstNames<'_>, a: TemplateArg, include_type: bool, out: &mut
         ArgView::Value { value, .. } if include_type => {
             let opts = ValueOptions {
                 include_type: true,
+                exact_floats: names.exact_floats,
                 ..ValueOptions::with_style(PrintStyle::TemplateArg)
             };
             ast.consts.print(value, &ast.strings, names, &opts, out);

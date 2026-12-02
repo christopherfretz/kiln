@@ -396,6 +396,40 @@ member function is not a member template and is accepted. Tests:
 `temp.mem/p2-local-class-member-template.cpp`,
 `temp.mem/p2-local-class-abbreviated-template.cpp`.
 
+**C language linkage** ([temp.pre]/6, WP-3943). A template, a template
+explicit specialization or a partial specialization shall not have C
+language linkage: when the innermost linkage specification lexically
+enclosing the declaration (through namespaces, classes and functions,
+`Sema::enclosing_linkage_spec`) is `extern "C"`, it is "templates must
+have C++ linkage" (`sema_template_c_linkage`), noting "extern "C"
+language linkage specification begins here" at its `extern` (clang's
+`CheckTemplateDeclScope`, whose first check this is, so a local class's
+member template there gets this error instead). It is checked for the
+head the declaration takes as its own (`check_template_c_linkage`,
+from `check_template_in_local_class` and for a partial
+specialization), at that head's `template` keyword (the member's own
+head of an out-of-line member template definition; a member of a class
+template defined out of line takes no head of its own and is not
+reported), an abbreviated function template's where its declaration
+starts (clang 22; clang 19 gives no location), and for `template<>` at
+its keyword (`check_explicit_spec_c_linkage`). Not for an explicit
+instantiation, a concept, a lambda's template parameter list, a
+template template parameter's head, or during instantiation. The
+declaration stays valid (clang drops it, so its later uses cascade
+there); templates inside a reported class template, partial
+specialization, or explicitly specialized member class in the same
+`extern "C"` block are not reported again (`in_extern_c_class_template`,
+WP-3986a), as clang skips the invalid class's body, and explicit/partial
+class specializations in `extern "C"` skip their bodies (`explicit_spec_c_linkage`).
+`extern "C++"` inside `extern "C"` restores C++ linkage, so libstdc++'s
+wrapped headers compile there.
+Tests: `temp.pre/p6-template-c-linkage.cpp`,
+`temp.pre/p6-template-c-linkage-abbreviated.cpp`,
+`temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-extern-c-nested-template-friends.cpp`,
+`temp.pre/p6-template-cxx-linkage-ok.cpp`,
+`dcl.link/extern-c-template-specializations.cpp`.
+
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 
 **Kinds** ([temp.param]/2-3). A template template parameter is a *type*,
@@ -1973,13 +2007,18 @@ content, spec/ast.md §8.5, WP-2021; `=`, `[]`, `()` and `->` have no
 non-member candidates and record nothing). A dependent `co_await`
 (`DependentCoawaitExpr`) or `co_yield` (dependent `CoyieldExpr`) always
 records the definition-context lookup set for `operator co_await`
-regardless of the operand's type (WP-3805), since `await_transform` /
+regardless of the operand's type (WP-3805, WP-3842), since `await_transform` /
 `yield_value` may produce a class awaitable from a non-overloadable operand
 (`int`, `T*`, braced-init-list;
-`expr.await/dependent-coawait-nonoverloadable-{two-phase,ok}.cpp`). A fold-expression records the
+`expr.await/dependent-coawait-nonoverloadable-{two-phase,ok,lib-two-phase}.cpp`). A fold-expression records the
 set of its operator the same way (`act_fold`, WP-2625; clang's
-`CXXFoldExpr` callee): the instantiation combines the elements, and
-rebuilds a fold over an unexpanded slice, with it (`fold_combine`),
+`CXXFoldExpr` callee): binary `->*` folds record their definition-context
+`operator->*` set even when neither written operand is overloadable
+(`T*`, `X T::*`, WP-3842), because an intermediate built-in `p ->* m` can
+yield a class or enumeration lvalue for a later `->*`
+(`temp.variadic/fold-arrow-star-two-phase-{errors,run}.cpp`). The instantiation combines the elements, and
+rebuilds a fold over an unexpanded slice or a still-dependent binary step
+(preserving the pattern's `OperSetId` in `note_dependent_oper`), with it (`fold_combine`),
 since a fold instantiates to the operator expressions
 ([temp.variadic]/11), which take their definition-context candidates. A
 module image carries the set
@@ -2755,17 +2794,41 @@ instantiated class declares, which is still dependent (WP-812). A
 member class that is not yet defined at that point gets the member
 specialization kind `ExplicitInstantiationDefinition` (so its vtable and
 RTTI are emitted `weak_odr`); one already defined keeps its implicit
-kind (clang `InstantiateClassMembers`; `instantiate_members_of`). The
+kind (clang `InstantiateClassMembers`; `instantiate_members_of`). For
+defined non-template member functions (including `= default` and
+`= delete`), defined static data members (`inline`, C++17+ `constexpr`,
+or out-of-line definition; not a non-inline `static const` in-class
+initializer), and member classes (skipping
+friend declarations, `[class.friend]/6`, explicit specializations, and
+`exclude_from_explicit_instantiation` members), `instantiate_members_of`
+propagates `ExplicitInstantiationDefinition` /
+`ExplicitInstantiationDeclaration` and the point of instantiation (keeping
+any earlier implicit-use POI recorded by `queue_instantiation` or
+`instantiate_static_member_{def,init}`) and diagnoses duplicate explicit
+instantiation definitions (`[temp.spec.general]/5`) and `extern template`
+after definition (`[temp.explicit]/11`) in both member-after-class and
+class-after-member orders with unqualified member names (WP-3954; tests
+`temp.explicit/{duplicate-member-after-class-inst,member-after-class-inst-ok}.cpp`). The
 definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
 `MarkVTableUsed(..., true)`; WP-730,
 `temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A
-member explicit instantiation of a constructor or destructor
-(`template X<int>::X();`) reaches sema through the special-member
-declarator path and names the existing member (WP-170). An explicit
-instantiation may not be `inline` ("explicit instantiation cannot be
-'inline'"), nor `constexpr`/`consteval` when it names a function
+member explicit instantiation of a constructor, destructor, or member
+`operator=` (`template X<int>::X();`) reaches sema through the
+special-member declarator path and names the existing member (WP-170);
+in-class `= default` and `= delete` special members and defaulted
+comparisons (`operator==`, `operator<=>`) are already defined on their
+first declaration, so `act_on_explicit_member_inst` does not queue them as
+late undefined explicit instantiations, `instantiate_out_of_line_defaulted`
+synthesizes out-of-line defaulted comparisons (`weak_odr`), and
+`act_on_special_declarator` validates explicit-instantiation exception
+specifications with `check_inst_exc_spec` (allowing omitted `noexcept` per
+`[except.spec]/4`; WP-3972, tests
+`temp.explicit/defaulted-special-member-{ok,errors}.cpp`,
+`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). An
+explicit instantiation may not be `inline` ("explicit instantiation cannot
+be 'inline'"), nor `constexpr`/`consteval` when it names a function
 ("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
 the instantiation proceeds (clang `ActOnExplicitInstantiation`).
 
@@ -4298,7 +4361,15 @@ WP-070b):
   it is not default-initialized nor emitted (uses name an `external
   global`), a later one with an initializer (`= 1`, `{}`) is the
   definition rather than a redefinition, and one without an initializer
-  after the definition only redeclares it (`act_on_static_member`).
+  after the definition only redeclares it (`act_on_static_member` for
+  static data members of class templates; `act_on_explicit_var_spec` and
+  `act_on_uninit` for static data member templates, WP-3892, which also
+  merges `inline`/`constexpr`/`constinit`/`init_style` onto the existing
+  specialization when the defining declaration follows a non-defining
+  one and records the defining site on `SpecInfo::point_of_instantiation`
+  for redefinition notes without moving the first declaration's `loc`;
+  `temp.expl.spec/static-member-template-no-init-redecl-{run,ir}.cpp`,
+  `temp.expl.spec/static-member-template-redef-errors.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
@@ -5683,9 +5754,13 @@ formed it:
   an access check through it names the right member access.
 - An interned type written at several places resolves by occurrence,
   not by distance (WP-214). While a declaration's type is substituted,
-  `Substituter::written_scope` (a `WrittenScope`: anchor, side, bound)
-  says which occurrence it wrote, and `written_loc_in` picks it.
-  - *After* `bound`: the first occurrence at or after `bound`.
+  `Substituter::written_scope` (a `WrittenScope`: anchor, side, bound,
+  limit) says which occurrence it wrote, and `written_loc_in` picks it.
+  - *After* `bound`: the first occurrence at or after `bound`, and at or
+    before `limit` when one is set (an expression's end). A bounded
+    scope with no occurrence in its range gives the anchor itself, which
+    is no pattern node, so the per-specialization table notes a miss
+    rather than a row on another occurrence (spec/ast.md §18.9.4).
   - *Before* `bound`: the last occurrence at or before `bound`.
   - The scope applies only while the anchor matches. A type substituted
     at another anchor (a default argument, an initializer) falls back to
@@ -5695,7 +5770,11 @@ formed it:
     (*m)(T::type)` reports both access errors where clang does. Types are
     substituted in written order (a leading return type, then the
     parameters). Nested-name-specifiers do not advance: one occurrence
-    looks them up more than once.
+    looks them up more than once. Each element of a pack expansion
+    starts from the occurrences used before the expansion
+    (`written_snapshot`/`written_restore`, `templ/pack.rs`), so
+    `V<typename Ts::X..., typename Ts::X...>` resolves every element at
+    each of its two occurrences (WP-3919).
 - The rule each declaration uses (`subst/decls.rs`):
   - A parameter, field, variable, static data member or typedef whose
     decl-specifiers' start is recorded (`decls.cold.begin_loc`) uses
@@ -5705,14 +5784,72 @@ formed it:
     an instantiation keeps it while its type is still dependent.
     Otherwise the rule is *before* the declarator-id, or before where an
     unnamed parameter's name would be.
-  - A leading return type uses *before* the function's name.
-  - An alias-declaration uses *after* its name.
+  - A leading return type uses *before* the function's name, also when
+    a function template's signature is substituted for a deduction
+    (`function_spec_signature`).
+  - An alias-declaration uses *after* its name; an alias template's
+    aliased type, substituted for a use, *after* its `using`
+    (`templ/class.rs`; its diagnostics still point at the `using`). A
+    member alias template of a class specialization uses the `using` of
+    the template it was instantiated from (`alias_using_loc` of the
+    original pattern; its diagnostics keep the use's location).
+  - A base-specifier's type uses *after* the base-specifier's start.
+  - A concept-id's arguments checked for satisfaction use *after* the
+    concept's name, each argument after the occurrences the previous
+    one used (`subst_concept_arg_group`).
+  - A non-type template parameter's type uses *before* its name, and a
+    template parameter's default *after* its `=` (or after its name when
+    no `=` was recorded): when a member template's head is substituted
+    (`templ/member.rs`), when an argument's NTTP type is checked
+    (`nttp_type`) and when a default is used (`default_template_arg_in`,
+    `templ/args.rs`). A default inherited from an earlier declaration
+    uses the `=` of the declaration that wrote it
+    (`inherited_default_loc`), so its diagnostics point at that
+    occurrence, as clang's do (a member template of a class
+    specialization, a nested member template, a member of a partial
+    specialization: `temp.param/inherited-default-member-template-diag.cpp`).
   - A trailing return type uses *after* its `->`
     (`TemplState.trailing_arrow`, recorded when the trailing type is
     dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
     its own occurrence. A conversion function's type, and a trailing
     return type with no recorded `->`, use *after* the last parameter's
-    location.
+    location (for a conversion function, at least its `operator`; also
+    for its name's type when a class's instantiation substitutes it).
+  - An enumeration's base uses *after* the enumeration's name, a
+    friend's type (`friend struct T::Y;`) *after* the friend
+    declaration's start, and a variable template's declared type the
+    variable's rule. So does a member variable template's type, when
+    its class's instantiation substitutes the in-class declaration
+    (`member_var_template_pattern`) and an in-class partial
+    specialization of it (`templ/member.rs`, `decl_written_scope`).
+  - When a call with explicit template arguments substitutes a function
+    template's parameter and return types before the specialization
+    exists (`subst_explicit_param_types`), and when a deduction
+    substitutes the whole function type (`Substituter::own_fn_decl`,
+    the Function view of `subst/types.rs`), each part uses the rule of
+    the pattern's own declarator: the leading return type, each
+    parameter's type and the trailing return type
+    (`Substituter::signature_scope`).
+  - A redeclaration's types: when a member function, function
+    template or static data member is instantiated, each of its
+    declarations other than the first (`Substituter::other_redecls`:
+    same semantic context, outside a class or a friend of a class that
+    is not templated) has its own
+    return and parameter types (or its type) substituted once more
+    under these rules, quietly, for the per-specialization table only
+    (`Substituter::redecl_written_types`, `written_types_of`; the
+    instantiation itself keeps the first declaration's types,
+    spec/ast.md §18.9.1). A variable template's specialization does the
+    same for the template's other declarations, and a member variable
+    template's for its out-of-line definition (`templ/var.rs`). An
+    out-of-line conversion function definition, whose declared type is
+    the in-class declaration's when its exception specification is
+    inherited, keeps the target it wrote (`TemplState::conv_written_ret`,
+    `class/special/declare.rs`), which is substituted in its place, so
+    the *after*-`operator` rule finds its own occurrence whatever sugar
+    the in-class declaration spelled. A redeclaration's trailing
+    requires-clause and noexcept-specifier are not substituted again
+    (spec/ast.md §18.9.1).
 - Order. A leading return type is substituted before the parameters, so
   the first error reported is the first one written, as in clang's
   `TransformFunctionProtoType`. A trailing return type is substituted
@@ -5722,13 +5859,21 @@ formed it:
   and `h` fail at the first `T::type`, and clang reports it twice. Kiln
   does too: the member being substituted salts the dedup context
   (§10.2, `member_salt`).
-- Dependent names inside expressions (`T::x` in a default argument) are
-  not affected. The expression keeps its own location, so these are
-  exact without the table. A type operand of `sizeof`, `alignof` or
-  `typeid` is a type, though: it uses *after* the keyword
-  (`Substituter::ty_written_after`, WP-220), so `T::type f(int =
-  sizeof(T::type))` reports the default argument's own occurrence, not
-  the nearer return type's.
+- A type or qualifier written inside an expression uses *after* the
+  expression's start, limited to its end (`written_expr_scope`,
+  `subst/exprs.rs`; WP-220, WP-3919): the type operand of `sizeof`,
+  `alignof`, `typeid`, a type trait, `__builtin_bit_cast`, `va_arg`,
+  `offsetof`, `__builtin_convertvector` and `^^`; the type of every
+  cast, functional cast, compound literal, `T()`/`T{}` and
+  new-expression; and the qualifier of a qualified name (`T::x`,
+  `typename T::template B<int>::Y::v`, a dependent member template-id).
+  So `T::type f(int = sizeof(T::type))` reports the default argument's
+  own occurrence, not the nearer return type's, and `typename T::Y y =
+  typename T::Y{}` resolves each `T::Y` at its own place. A type an
+  expression has but does not write (a value-initialization's, an
+  `std::initializer_list`'s, a parenthesized aggregate
+  initialization's) takes no scope. A requires-expression's type
+  requirement uses *after* its `typename`.
 - `typename T::template Z<int>` checks the access of a member class or
   alias template when it is substituted ([class.access]/4; WP-220), as
   `typename T::type` does. A function template's access is checked by
@@ -7200,6 +7345,19 @@ The `SpecKind` transitions are those of §4.5.
   from `+0.0`). It mangles as clang: `X tl <type> <re> <im> E E`, trailing
   `+0` parts dropped (`AstNames::shape_at` gives the complex type the
   `Array` shape of `T[2]`).
+- **Vector arguments** (WP-3896): fixed-length GNU/clang vector types
+  (`vector_size`, `ext_vector_type`, including bit-packed `bool` ext
+  vectors) are structural from C++20 (as clang). The argument is
+  `TemplateArg::value(T, v)` with `v` the frozen lane image (`ByteImage`);
+  substituted, `nttp_value_expr` wraps `v` in a `ConstantExpr` around an
+  opaque prvalue, which the Oven thaws via `valued_leaf`/`thaw_obj_init`
+  (unwrapping `SubstNonTypeTemplateParmExpr` in `init_inner`) and codegen
+  lowers via `const_scalar_value`. `AstNames::shape_at` gives vector types
+  `Shape::Vector { elem, stride, len, bit_packed }` for lossless clang-format
+  printing (`{1, 2, 3, 4}`, `{true, false, true, false}`) and Itanium
+  mangling (`X tl <vec-type> <lanes> E E`, trailing `+0` lanes dropped;
+  `temp.arg.nontype/vector-argument-{run,print-errors,pch-run,module-run}.cpp`,
+  `tests/codegen/nttp_vector.cpp`).
 - **The object** is a `TemplateParamObject` decl (`IMPLICIT`, unnamed, in
   the TU, in no lookup or member list) memoized in
   `TemplateTables::{param_objects, param_object_values}`
@@ -10671,9 +10829,11 @@ explicit specialization errors remain. The blockers are:
   `act_on_function_spec_declarator` matches by [temp.deduct.decl]
   (`deduce_funcaddr`, which substitutes explicit args into the whole
   function type, then `more_specialized`) with clang's no-match /
-  ambiguous / after-instantiation errors; an explicit specialization is an
-  unregistered redeclaration of the specialization
-  (`AstBuilder::function_spec_redecl`). Members of class template
+  ambiguous / after-instantiation errors. The matched function template
+  specialization becomes the first written declaration in place
+  (`AstBuilder::declare_first_function_spec`, WP-3996). Later written
+  declarations join that chain (`AstBuilder::function_spec_redecl`).
+  Members of class template
   specializations (`template<> int A<int>::f()`, `template int A<char>::f();`,
   `extern template`) go through `member_of_spec_candidate` and
   `act_on_explicit_member_{spec,inst}` (MemberSpecInfo transitions).
@@ -10926,10 +11086,21 @@ explicit specialization errors remain. The blockers are:
   Vec<canonical ArgListId>) → (bool, records)`; `sat_atom` wraps
   `sat_atom_uncached`. An atom's `ExprId` belongs to one entity's
   constraint, so the key is that entity's levels; this replaces
-  `NormId` in §8.3's key. Not cached when a level is dependent or the
-  evaluation emitted or trapped an error. Single-level checks are
-  already served by `sat_cache`, so hits come from multi-level
-  constraints (member templates of class template specializations).
+  `NormId` in §8.3's key. Not cached when a level is dependent, when the
+  evaluation emitted or trapped an error, when `nested_locals` is active
+  for the entity, or when the entity is a constrained local entity
+  inside an enclosing function (`constraint_has_enclosing_fn`, WP-3953:
+  distinct `template for` iterations share the pattern atom `ExprId` and
+  template arguments while binding different iteration locals). Single-level
+  checks are already served by `sat_cache`; multi-level checks for
+  non-local member templates of class template specializations hit
+  `atom_cache`, while instantiated local entities (`member_constraints`
+  with `constraint_has_enclosing_fn`, non-dependent levels, and no
+  `partial_access`) are cached in `sat_cache` keyed by
+  `(tmpl, canonical_args)` (skipping cache insertion on a hard error) so
+  repeated calls to the same local lambda or local-class member reuse
+  their satisfaction result without colliding across `template for`
+  iterations.
   `SatCounters` gains `atoms`/`atom_hits`; the instantiation report's
   JSON totals row gains `"sat"`, `"sat_cached"`, `"atoms"`,
   `"atoms_cached"`, and the text format a `satisfaction: N (M cached)

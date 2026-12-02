@@ -684,11 +684,14 @@ impl Sema<'_, '_> {
                 ExprFlags::NONE,
             ));
         }
-        if self.ast.types.as_complex(ty).is_some() {
-            // A `_Complex` argument (a structural type, [temp.param]/7;
-            // clang `BuildExpressionFromNonTypeTemplateArgument`'s
-            // `StructuralValue`): the constant itself, as no literal of
-            // the language spells a complex value (WP-810).
+        if self.ast.types.as_complex(ty).is_some()
+            || matches!(self.ast.types.canonical_view(ty), TypeView::Vector { .. })
+        {
+            // A `_Complex` or GNU/clang vector argument (scalar extensions
+            // clang admits as structural types from C++20; clang
+            // `BuildExpressionFromNonTypeTemplateArgument`'s
+            // `StructuralValue`): the constant itself, as no literal of the
+            // language spells it (WP-810, WP-3896).
             let o = self.builder().opaque_value_of(ty, ValueCategory::PRValue, loc);
             return Some(self.builder().constant_expr(o, Some(v)));
         }
@@ -728,7 +731,7 @@ impl Sema<'_, '_> {
                 Some(self.builder().constant_expr(o, Some(v)))
             }
             Scalar::Pointer { ty: pty, base, offset, unions, .. }
-                if self.is_subobject_ptr(pty, base, offset) =>
+                if self.is_subobject_ptr(ty, pty, base, offset) =>
             {
                 self.subobject_arg_expr(ty, pty, base, (offset, unions), loc).or_else(|| {
                     // A pointer past the end of an object or array (`arr
@@ -764,14 +767,32 @@ impl Sema<'_, '_> {
                 };
                 let t = &self.ast.types;
                 if t.is_reference(ty) {
+                    if let Some(pt) = t.pointee(ty)
+                        && !t.same_type(self.ety(r), pt)
+                    {
+                        let vc = self.ast.exprs.get(r).value_category();
+                        return Some(self.builder().cast(
+                            ExprKind::ImplicitCastExpr,
+                            CastKind::NoOp,
+                            r,
+                            pt,
+                            vc,
+                            None,
+                            loc,
+                            ExprFlags::NONE,
+                        ));
+                    }
                     return Some(r);
                 }
                 let rt = self.ety(r);
-                // A pointer to the array itself (`int (*)[2]`, the argument
-                // `&arr`) takes its address below.
-                let to_array =
-                    self.ast.types.pointee(ty).is_some_and(|p| self.ast.types.is_array(p));
-                if self.ast.types.is_array(rt) && !to_array {
+                // A pointer to the whole array itself (`int (*)[2]`,
+                // `const int (*)[2]`, `const int (*)[]`, the argument `&arr`)
+                // takes its address below; a pointer to an array element
+                // (`int *` for `arr`, `const int (*)[3]` for `int m[2][3]`)
+                // decays ([conv.array]; WP-3914).
+                let to_whole_array =
+                    self.ast.types.pointee(ty).is_some_and(|p| self.ast.types.similar(rt, p));
+                if self.ast.types.is_array(rt) && !to_whole_array {
                     // `arr` as a pointer argument: the array decays ([conv.array]).
                     return crate::conv::implicit_convert(
                         self,
@@ -843,8 +864,12 @@ impl Sema<'_, '_> {
                 // instantiated ([temp.inst]/5). Its argument may come from
                 // a default template argument formed in a template head,
                 // where nothing is odr-used (`template<auto C =
-                // &X<T>::f>`, WP-1724).
-                if self.kind_of(member).is_function() {
+                // &X<T>::f>`, WP-1724). A pure virtual function is not
+                // named by an expression that forms a pointer to member
+                // ([basic.def.odr]/4): only referenced.
+                if self.is_pure_virtual(member) {
+                    self.ast.decls.set_flags(member, DeclFlags::REFERENCED);
+                } else if self.kind_of(member).is_function() {
                     self.mark_function_referenced(member, loc);
                 }
                 let mp = self.ast.types.member_pointer(declared, class_ty);

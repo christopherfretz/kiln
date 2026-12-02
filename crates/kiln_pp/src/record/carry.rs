@@ -16,7 +16,8 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::{FileId, Loc};
 
 use super::{
-    DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, RecordFlags, ptr,
+    DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
+    RecordFlags, SkippedIncResolution, SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -72,12 +73,14 @@ impl PpRecord {
         self.params = Vec::new();
         self.entries = Vec::new();
         self.undefs = Vec::new();
+        self.skipped_macros = Vec::new();
         self.by_ptr = kiln_source::fx::FxHashMap::default();
         self.aliases = Vec::new();
         self.pending_params = Vec::new();
         self.pending_end = Loc::INVALID;
         for x in &mut self.incs {
             x.name_exp = NONE;
+            x.provenance = Provenance::EMPTY;
             if let IncOutcome::SkippedGuard { def } = &mut x.outcome {
                 *def = None;
             }
@@ -92,7 +95,7 @@ impl PpRecord {
         self.images.push(ImageUnit { module: module.into(), at, files: files.into() });
     }
 
-    /// The pointer index of a decoded record.
+    /// The pointer index and `push_macro` index stacks of a decoded record.
     fn rebuild_index(&mut self) {
         self.by_ptr.clear();
         for (i, d) in self.defs.iter().enumerate() {
@@ -101,6 +104,7 @@ impl PpRecord {
         for (a, d) in &self.aliases {
             self.by_ptr.insert(ptr(a), *d);
         }
+        self.s3.rebuild_push_stacks();
     }
 
     fn check_structure_empty(&self) -> Result<(), &'static str> {
@@ -112,7 +116,9 @@ impl PpRecord {
                 || !self.params.is_empty()
                 || !self.entries.is_empty()
                 || !self.undefs.is_empty()
+                || !self.skipped_macros.is_empty()
                 || !self.aliases.is_empty()
+                || self.incs.iter().any(|x| !x.provenance.is_empty())
                 || !self.s3.is_structure_clean())
         {
             return Err("a structure-scoped record carries macro tables");
@@ -136,6 +142,7 @@ impl PpRecord {
             if guard
                 || !opt(i.name_exp, ne)
                 || !opt(i.parent, ni)
+                || !i.provenance.is_valid()
                 || i.file.is_some_and(|f| !file(f))
             {
                 return Err("an inclusion row out of range");
@@ -146,7 +153,11 @@ impl PpRecord {
                 s.kind,
                 IncKind::Include | IncKind::IncludeNext | IncKind::Import | IncKind::Embed
             );
-            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) {
+            let res_ok = match s.resolution {
+                SkippedIncResolution::Found(f) => file(f),
+                SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => true,
+            };
+            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) || !res_ok {
                 return Err("a skipped inclusion row out of range");
             }
         }
@@ -164,21 +175,31 @@ impl PpRecord {
         sym: &dyn Fn(kiln_lex::Symbol) -> bool,
         def: &dyn Fn(&MacroDef) -> bool,
     ) -> Result<(), &'static str> {
-        let (nd, ne, nc, ni) =
-            (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());
+        let (nd, ne, nc, ni, nl) = (
+            self.defs.len(),
+            self.exps.len(),
+            self.conds.len(),
+            self.incs.len(),
+            self.line_directives.len(),
+        );
         let below = |v: u32, n: usize| (v as usize) < n;
         let masked = |v: u32, n: usize| v & IX_MASK == IX_MASK || below(v & IX_MASK, n);
         if ne >= IX_MASK as usize
             || nc >= IX_MASK as usize
             || ni >= IX_MASK as usize
+            || nl >= IX_MASK as usize
             || self.skipped_inclusions.len() >= IX_MASK as usize
+            || self.skipped_macros.len() >= IX_MASK as usize
         {
             return Err("a table past its index space");
         }
         self.check_structure_empty()?;
+        if self.scope == PpRecordScope::Full && self.s3.cond_prov.len() != nc {
+            return Err("the conditional provenance table length mismatches conds");
+        }
         let mut params = 0usize;
         for d in &self.defs {
-            if !def(&d.def) {
+            if !def(&d.def) || !d.provenance.is_valid() {
                 return Err("a recorded definition is inconsistent");
             }
             let p = d.params as usize;
@@ -219,8 +240,19 @@ impl PpRecord {
             return Err("the entry rows are not sorted or name an expansion out of range");
         }
         for u in &self.undefs {
-            if !sym(u.name) || u.ended.is_some_and(|d| d.index() >= nd) {
+            if !sym(u.name) || !u.provenance.is_valid() || u.ended.is_some_and(|d| d.index() >= nd)
+            {
                 return Err("an #undef row out of range");
+            }
+        }
+        let opt = |v: u32, n: usize| v == NONE || (v as usize) < n;
+        for sm in &self.skipped_macros {
+            if sm.name.as_deref().is_some_and(str::is_empty)
+                || !opt(sm.cond, nc)
+                || !opt(sm.parent, ni)
+                || (sm.kind == SkippedMacroKind::Undef && sm.function_like)
+            {
+                return Err("a skipped macro row out of range");
             }
         }
         for c in &self.conds {
@@ -242,7 +274,7 @@ impl PpRecord {
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");
         }
-        self.s3.check(nd, ne, nc, ni, sym, file)
+        self.s3.check(nd, ne, nc, ni, nl, sym, file)
     }
 }
 
@@ -279,7 +311,7 @@ impl Preprocessor<'_, '_> {
         };
         let want_scope = fresh.scope;
         if r.remaining() == 0 {
-            fresh.set_flag(RecordFlags::RESTORED);
+            fresh.set_plain_flag(RecordFlags::RESTORED);
             return Ok(RecordCarry::NotCarried);
         }
         let mut rec: PpRecord = r.get().map_err(|e| e.within("PpRecord"))?;
@@ -294,7 +326,7 @@ impl Preprocessor<'_, '_> {
         match (rec.scope, want_scope) {
             (PpRecordScope::Structure, PpRecordScope::Full) => {
                 if let Some(fresh) = self.record.as_deref() {
-                    fresh.set_flag(RecordFlags::RESTORED);
+                    fresh.set_plain_flag(RecordFlags::RESTORED);
                 }
                 return Ok(RecordCarry::NarrowerScope);
             }
@@ -306,6 +338,7 @@ impl Preprocessor<'_, '_> {
             }
             (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
+        rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

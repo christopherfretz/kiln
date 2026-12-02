@@ -222,6 +222,14 @@ impl Substituter<'_, '_, '_> {
     /// The body of a function: a compound statement whose scope is the
     /// function's own (opened by `act_on_start_function_def`).
     pub(crate) fn body(&mut self, s: StmtId) -> StmtId {
+        // A coroutine template's body statement carries its definition-context
+        // `operator co_await` set for the implicit `initial_suspend` and
+        // `final_suspend` awaits (WP-3888).
+        if let Some(ord) = self.sema.ast.templates.oper_lookups.set_of_stmt(s)
+            && let Some(st) = self.sema.func.as_mut()
+        {
+            st.coro.get_or_insert_with(Default::default).suspend_oper_set = Some(ord);
+        }
         let n = *self.sema.ast.stmts.get(s);
         if n.kind() != StmtKind::CompoundStmt {
             return self.stmt(s);
@@ -274,6 +282,7 @@ impl Substituter<'_, '_, '_> {
             } else {
                 self.var_decl(v, DeclaratorContext::Condition)?
             };
+            self.note_active_fn_local(v2);
             let (v3, c) = self.sema.act_on_condition_var(v2, loc);
             return Ok((v3, Some(c)));
         }
@@ -332,12 +341,20 @@ impl Substituter<'_, '_, '_> {
                     .iter::<DeclId>(self.sema.ast.stmts.decl_stmt_decls(s))
                     .collect();
                 // clang's `SubstDecl`: an invalid pattern declaration
-                // (`Ts x;`, [temp.variadic]/12) does not instantiate, and
-                // its failed statement ends the enclosing compound
-                // statement (`TransformCompoundStmt`), silently.
+                // (`Ts x;`, [temp.variadic]/12; or an invalid non-dependent
+                // block-scope declaration) does not instantiate, and its
+                // failed statement ends the enclosing compound statement
+                // (`TransformCompoundStmt` -> `StmtError`), silently. Mark
+                // the body failed so an undeduced `auto` return type is not
+                // defaulted to `void` (WP-3927).
                 if ds.iter().any(|&d| self.sema.ast.decls.get(d).has(DeclFlags::INVALID)) {
                     self.failed_locals.extend_from_slice(&ds);
                     self.invalid_decl_stmt = true;
+                    if self.lambda_bodies == 0 {
+                        self.stmt_failed = true;
+                    } else {
+                        self.lambda_return_failed = true;
+                    }
                     return Err(SubstFail);
                 }
                 let mut out = Vec::with_capacity(ds.len());
@@ -883,7 +900,13 @@ impl Substituter<'_, '_, '_> {
             if !self.sema.act_on_for_range_decl(&ds, v) {
                 return Err(SubstFail);
             }
-            let oper_set = self.sema.ast.templates.oper_lookups.set_of_stmt(s);
+            let oper_set = self
+                .sema
+                .ast
+                .templates
+                .oper_lookups
+                .set_of_stmt(s)
+                .map(|id| self.remap_oper_set(id));
             let head = self.sema.instantiate_for_range(
                 init, range_name, range, temps, v, d.colon, loc, depth, oper_set,
             );
@@ -983,9 +1006,36 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Records instantiated local declaration `x` (and any structured
+    /// bindings of a decomposition) on the enclosing active function body
+    /// being substituted so deferred constraints on lambdas or local class
+    /// members see it before the body finishes (WP-3953).
+    pub(crate) fn note_active_fn_local(&mut self, x: DeclId) {
+        let Some(ctx) = self.sema.ast.decls.get(x).ctx() else { return };
+        let Some(frame) = self.sema.inst.stack.frames.iter_mut().rev().find(|f| f.entity == ctx)
+        else {
+            return;
+        };
+        frame.subst_locals.push(x);
+        if let Some(bs) = self.sema.ast.decls.decomp_bindings(x) {
+            for b in self.sema.ast.lists.iter::<DeclId>(bs) {
+                frame.subst_locals.push(b);
+            }
+        }
+    }
+
     /// A declaration of a declaration statement.
     #[allow(clippy::too_many_lines, reason = "one arm per declaration kind, listed exhaustively")]
     fn local_decl(&mut self, d: DeclId) -> SubstResult<DeclId> {
+        let res = self.local_decl_inner(d);
+        if let Ok(x) = res {
+            self.note_active_fn_local(x);
+        }
+        res
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one arm per declaration kind, listed exhaustively")]
+    fn local_decl_inner(&mut self, d: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(d).loc();
         match self.sema.kind_of(d) {
             DeclKind::Var if self.sema.ast.decls.decomp_bindings(d).is_some() => {
@@ -1053,9 +1103,13 @@ impl Substituter<'_, '_, '_> {
             // A block-scope function declaration ([basic.scope.block],
             // [temp.inst]/3): declared again with the substituted
             // signature in the instantiation's block, where a local
-            // class's friend finds it ([class.friend]/11).
+            // class's friend finds it ([class.friend]/11). Record
+            // `instantiated_from` so `Ast::spec_origin` and written-ref
+            // operator routes join the instantiated declaration back to
+            // its pattern declaration (WP-3927).
             DeclKind::Function => {
                 let x = self.function_decl(d, DeclaratorContext::Block, None)?;
+                self.sema.ast.templates.set_instantiated_from(x, d);
                 self.local_asm_label(d, x);
                 self.locals.insert(d, super::DeclOrPack::Decl(x));
                 Ok(x)

@@ -1478,8 +1478,16 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   unaffected). Test:
   `tests/conformance/class.default.ctor/constexpr-defaulted-vbase-order-cxx23.cpp`.
 - Before C++23 the per-subobject rule holds: each base's and each member's
-  selected constructor (default, copy or move as the member requires) or
-  assignment must be constexpr, a member without an initializer and a union
+  selected constructor (default, copy or move as the member requires),
+  assignment, or (in C++20, `subobjects_have_constexpr_dtor`, WP-3948)
+  destructor must be constexpr (for a union at clang compat >= 22, variant
+  members with non-trivial destructors delete the union's destructor rather
+  than clearing `DefaultedDestructorIsConstexpr`, while variant members with
+  trivial non-constexpr destructors—such as classes with virtual bases—make
+  the union's destructor non-constexpr and the union non-literal in C++20);
+  before C++20 a literal class requires `TRIVIAL_DTOR` (so a defaulted
+  virtual destructor is not literal in C++17). A member without an
+  initializer and a union
   are fine (P1331), and a virtual base makes it non-constexpr. A member's
   or base's class "has a constexpr default constructor" (clang
   `hasConstexprDefaultConstructor`, `Sema::has_constexpr_default_ctor`)
@@ -3654,16 +3662,25 @@ access, out-of-line declarator scope.**
   CWG1835) introduces the qualifier's first template-id; only one after
   the qualifier (`e.N::template f<T>`) applies to the member name (WP-789;
   `temp.names/template-kw-before-member-qualifier-run.cpp`).
-- *Out-of-line declarator scope* ([dcl.meaning]/1, [basic.scope.class]/1;
-  clang `ActOnCXXEnterDeclaratorScope`): after a qualified declarator-id
-  the parser calls `act_on_enter_declarator_scope(qualifier) -> usize`,
-  which pushes the scopes from the qualifier's context to the current
-  one (`push_scopes_between`) and sets `Sema.ctx` to the qualifier's
-  definition (`Sema.declarator_records`); `act_on_exit_declarator_scope`
-  undoes it. `act_on_enter_decl_initializer(v)` does the same for the
-  initializer of a qualified variable, and
-  `act_on_start_trailing_requires` for a trailing requires-clause (it now
-  returns `(usize, bool)`, passed back to `act_on_end_trailing_requires`).
+- *Out-of-line declarator scope* ([dcl.meaning]/1, [basic.scope.class]/1,
+  [basic.lookup.unqual]/1, /6; clang `ActOnCXXEnterDeclaratorScope`): after
+  a qualified declarator-id (including any specialization
+  `<template-argument-list>` on an identifier declarator-id, WP-3868) the
+  parser calls `act_on_enter_declarator_scope(qualifier) -> usize`,
+  entering both class and namespace qualifier scopes for unqualified name
+  lookup (standard-over-clang for namespace-qualified friends per C++23
+  [basic.lookup.unqual]/6, matching GCC 16), pushing the scopes from the
+  qualifier's context to the current one (`push_scopes_between`) and
+  setting `Sema.ctx` to the qualifier's definition
+  (`Sema.declarator_records`, which also preserves the pre-declarator `ctx`
+  so `tag_decl_context` declares new elaborated-type-specifier tags and
+  matches hidden friend tags in the enclosing lexical namespace or block
+  scope per [basic.scope.pdecl]/7.2 and [dcl.type.elab]/4);
+  `act_on_exit_declarator_scope` undoes it.
+  `act_on_enter_decl_initializer(v)` does the same for the initializer of a
+  qualified variable, and `act_on_start_trailing_requires` for a trailing
+  requires-clause (it now returns `(usize, bool)`, passed back to
+  `act_on_end_trailing_requires`).
   `this` in such a declarator names the qualifier's class.
   `rebuild_in_current_instantiation(type, declarator)` resolves a
   top-level decl-spec `typename C<X>::m` to the member of the current

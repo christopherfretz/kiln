@@ -4,7 +4,7 @@
 //! non-member and built-in candidates plus the C++20 rewritten
 //! comparisons — and the `CXXOperatorCallExpr` of the selected function.
 
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted};
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::expr::{BinaryOp, DeclRefExtra, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
@@ -291,8 +291,16 @@ impl Sema<'_, '_> {
     /// definition; its instantiation adds argument-dependent lookup only.
     /// Nothing is recorded when no operand can instantiate to a class or
     /// enumeration type ([over.match.oper]/1: overload resolution never runs),
-    /// except for `operator co_await`, where `await_transform` or `yield_value`
-    /// may produce a class awaitable from any operand type (WP-3805).
+    /// except for:
+    /// - `operator co_await`, where `await_transform` or `yield_value` may
+    ///   produce a class awaitable from any operand type (WP-3805);
+    /// - a binary fold-expression over `->*`, where an intermediate built-in
+    ///   `p ->* m` on pointer and pointer-to-member operands can yield a class
+    ///   or enumeration lvalue for a subsequent `->*` (WP-3842);
+    /// - a still-dependent operator or fold rebuilt from a pattern that
+    ///   already recorded a set, preserving that set across partial
+    ///   instantiations.
+    ///
     /// The set is the `Ast`'s (`templates.oper_lookups`, interned by
     /// content; spec/ast.md §8.5, WP-2021), so it outlives sema and a
     /// module image carries it. A dependent expression rebuilt by a
@@ -300,7 +308,14 @@ impl Sema<'_, '_> {
     pub(crate) fn note_dependent_oper(&mut self, e: ExprId, op: Option<OO>, operands: &[ExprId]) {
         let rebuilt = self.oper_override.take();
         let Some(op) = op.filter(|&o| has_nonmember_candidates(o)) else { return };
-        if op != OO::Coawait && !operands.iter().any(|&o| self.could_overload_operand(o)) {
+        let binary_arrow_star_fold = op == OO::ArrowStar
+            && self.ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr
+            && operands.len() == 2;
+        if op != OO::Coawait
+            && !binary_arrow_star_fold
+            && !matches!(rebuilt, Some((OperCands::Set(_), _)))
+            && !operands.iter().any(|&o| self.could_overload_operand(o))
+        {
             return;
         }
         let set = match rebuilt {
@@ -310,15 +325,29 @@ impl Sema<'_, '_> {
                 self.ast.templates.oper_lookups.intern(&fns)
             }
             None => {
+                let at = self.ast.exprs.get(e).loc();
+                self.note_lookup_mark_at(at, true);
                 let mut fns: Vec<OperCandidate> = Vec::new();
+                let mut dep_provs: Vec<(DeclName, crate::lookup::WalkProvenance)> = Vec::new();
+                let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
                 for name in [Some(op), rewritten_of(op)].into_iter().flatten() {
-                    let found = self.lookup_operator_name(DeclName::operator(name));
+                    let dn = DeclName::operator(name);
+                    let found = if track_prov {
+                        let (f, p) = self.lookup_operator_name_provenance(dn);
+                        dep_provs.push((dn, p));
+                        f
+                    } else {
+                        self.lookup_operator_name(dn)
+                    };
                     for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
                         let first = self.ast.first(d);
                         if !fns.iter().any(|o| self.ast.first(o.decl) == first) {
                             fns.push(OperCandidate { decl: d, found: f });
                         }
                     }
+                }
+                if track_prov && !dep_provs.is_empty() {
+                    self.written_walk_prov.last_dep_oper = Some((e, dep_provs));
                 }
                 self.ast.templates.oper_lookups.intern(&fns)
             }
@@ -367,6 +396,22 @@ impl Sema<'_, '_> {
         rewrites: bool,
         overloadable: bool,
     ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
+        self.oper_set_inner(form, op, ops, brs, nargs, loc, rewrites, overloadable, None)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operator form and its operands")]
+    fn oper_set_inner(
+        &mut self,
+        form: OperForm,
+        op: OO,
+        ops: &[ExprId],
+        brs: &[Option<InitList>],
+        nargs: usize,
+        loc: Loc,
+        rewrites: bool,
+        overloadable: bool,
+        mut provs: Option<&mut Vec<crate::lookup::OperWalkEntry>>,
+    ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
         let member_only = matches!(
             form,
             OperForm::Subscript | OperForm::Call | OperForm::Binary(BinaryOp::Assign)
@@ -407,6 +452,12 @@ impl Sema<'_, '_> {
                         .filter(|c| self.ast.decls.get(c.decl).name() == dn)
                         .map(|c| (c.decl, c.found))
                         .collect()
+                } else if let Some(out_provs) = provs.as_deref_mut() {
+                    let (found, p) = self.lookup_operator_name_provenance(dn);
+                    let list: Vec<(DeclId, DeclId)> =
+                        found.decls.iter().copied().zip(found.found.iter().copied()).collect();
+                    out_provs.push((dn, list.clone(), p));
+                    list
                 } else {
                     let found = self.lookup_operator_name(dn);
                     found.decls.iter().copied().zip(found.found.iter().copied()).collect()
@@ -452,6 +503,7 @@ impl Sema<'_, '_> {
                 for name in [Some(op), extra].into_iter().flatten() {
                     self.adl_lookup_dn(DeclName::operator(name), &adl_args, loc, &mut fns);
                 }
+                self.note_oper_adl(loc);
                 let adl: Vec<(DeclId, DeclId)> = fns[n_unqual..].to_vec();
                 for (d, f) in adl {
                     self.add_nonmember_oper(&mut set, d, f, op, extra, ops, &types, true);
@@ -541,8 +593,25 @@ impl Sema<'_, '_> {
                 let _ = c;
             }
         }
-        let (set, out, types, reversible) =
-            self.oper_set(form, op, &ops, &brs, args.len(), loc, rewrites, true);
+        let mut oper_provs = Vec::new();
+        let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
+        self.lmarks.suspend(true);
+        let (set, out, types, reversible) = self.oper_set_inner(
+            form,
+            op,
+            &ops,
+            &brs,
+            args.len(),
+            loc,
+            rewrites,
+            true,
+            track_prov.then_some(&mut oper_provs),
+        );
+        self.lmarks.suspend(false);
+        // The operator's lookups ran: the mark is taken once they have
+        // declared what they find (an implicit member, spec/ast.md
+        // §18.17.1).
+        self.note_lookup_mark_at(loc, true);
         let spelling = match form {
             OperForm::Binary(b) => b.spelling(),
             OperForm::Unary(u) => u.spelling(),
@@ -585,7 +654,8 @@ impl Sema<'_, '_> {
                 let chosen =
                     Chosen { f: c.func(), found: c.found, rewrite: c.rewrite, adl: c.adl_only };
                 self.end_set(set);
-                return self.finish_operator(form, op, chosen, &ops, &mut brs, args, loc, end);
+                return self
+                    .finish_operator(form, op, chosen, &ops, &mut brs, args, loc, end, oper_provs);
             }
             OvlOutcome::Deleted(b) => {
                 let f = set.cand(b).func();
@@ -741,7 +811,7 @@ impl Sema<'_, '_> {
         types: &[QualType],
         adl_only: bool,
     ) {
-        if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+        if self.is_invalid_candidate(d) {
             return;
         }
         let name = self.ast.decls.get(d).name().as_operator();
@@ -873,7 +943,7 @@ impl Sema<'_, '_> {
         // its declarations still compete.
         self.diagnose_member_ambiguity(&found, DeclName::operator(name), loc);
         for (&d, &f) in found.decls.iter().zip(&found.found) {
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 continue;
             }
             if self.kind_of(d) == DeclKind::FunctionTemplate {
@@ -1151,7 +1221,7 @@ impl Sema<'_, '_> {
 
     /// Builds the call of the selected operator function and the rest of
     /// a rewritten comparison ([over.match.oper]/10-11).
-    #[allow(clippy::too_many_arguments, reason = "the operator's parts")]
+    #[allow(clippy::too_many_arguments, reason = "operator selection and its operands")]
     fn finish_operator(
         &mut self,
         form: OperForm,
@@ -1162,6 +1232,7 @@ impl Sema<'_, '_> {
         written: &[ExprId],
         loc: Loc,
         end: Loc,
+        oper_provs: Vec<crate::lookup::OperWalkEntry>,
     ) -> OperResult {
         let Chosen { f, found, rewrite, adl } = chosen;
         let mut order: Vec<ExprId> = ops.to_vec();
@@ -1210,6 +1281,13 @@ impl Sema<'_, '_> {
             }
             if self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr {
                 self.ast.exprs.set_call_adl(c);
+            }
+        } else if !oper_provs.is_empty()
+            && !matches!(self.kind_of(f), DeclKind::CXXMethod | DeclKind::CXXConversion)
+        {
+            let inner = self.written_oper_peel(call);
+            if self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr {
+                self.written_walk_prov.opers.insert(inner, oper_provs);
             }
         }
         let OperForm::Binary(bop) = form else { return OperResult::Done(call) };

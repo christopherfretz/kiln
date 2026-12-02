@@ -1,0 +1,62 @@
+def command-line:A A command-line prov cmdline = 1 ended undef stack-reads-xcat.cpp:745
+def stack-reads-xcat.cpp:391 M file dir stack-reads-xcat.cpp:383..stack-reads-xcat.cpp:394 = 1 ended replaced stack-reads-xcat.cpp:427
+def stack-reads-xcat.cpp:427 M file dir stack-reads-xcat.cpp:419..stack-reads-xcat.cpp:430 = 0
+def stack-reads-xcat.cpp:439 PUSH_IF_1 file dir stack-reads-xcat.cpp:431..stack-reads-xcat.cpp:477 = _Pragma ( "push_macro(\"M\")" )
+def stack-reads-xcat.cpp:486 PUSH_IF_0 file dir stack-reads-xcat.cpp:478..stack-reads-xcat.cpp:495 =
+def stack-reads-xcat.cpp:504 XCAT(a, b) file dir stack-reads-xcat.cpp:496..stack-reads-xcat.cpp:522 = CAT ( a , b )
+param stack-reads-xcat.cpp:504 0 a stack-reads-xcat.cpp:509 uses b2:plain
+param stack-reads-xcat.cpp:504 1 b stack-reads-xcat.cpp:511 uses b4:plain
+def stack-reads-xcat.cpp:531 CAT(a, b) file dir stack-reads-xcat.cpp:523..stack-reads-xcat.cpp:544 = a ## b
+param stack-reads-xcat.cpp:531 0 a stack-reads-xcat.cpp:535 uses b0:paste
+param stack-reads-xcat.cpp:531 1 b stack-reads-xcat.cpp:537 uses b2:paste
+def builtin:_Pragma _Pragma builtin
+def stack-reads-xcat.cpp:630 S file dir stack-reads-xcat.cpp:622..stack-reads-xcat.cpp:635 = "M"
+def stack-reads-xcat.cpp:687 PS file dir stack-reads-xcat.cpp:679..stack-reads-xcat.cpp:709 = "push_macro(\"M\")"
+def stack-reads-xcat.cpp:762 PUSH_IF_A file dir stack-reads-xcat.cpp:754..stack-reads-xcat.cpp:800 = _Pragma ( "push_macro(\"M\")" )
+undef stack-reads-xcat.cpp:745 A ends command-line:A
+push stack-reads-xcat.cpp:395 M saves stack-reads-xcat.cpp:391
+push stack-reads-xcat.cpp:545/3 M saves stack-reads-xcat.cpp:427
+read stack-reads-xcat.cpp:545/3 expanded XCAT stack-reads-xcat.cpp:504 at stack-reads-xcat.cpp:545 exp stack-reads-xcat.cpp:545
+read stack-reads-xcat.cpp:545/3 left PUSH_IF_ undefined at stack-reads-xcat.cpp:550
+read stack-reads-xcat.cpp:545/3 expanded A command-line:A at stack-reads-xcat.cpp:560 exp stack-reads-xcat.cpp:560
+read stack-reads-xcat.cpp:545/3 expanded CAT stack-reads-xcat.cpp:531 at stack-reads-xcat.cpp:545:b0 exp stack-reads-xcat.cpp:545/1
+read stack-reads-xcat.cpp:545/3 expanded PUSH_IF_1 stack-reads-xcat.cpp:439 at stack-reads-xcat.cpp:545/1:paste(b0..b2) exp stack-reads-xcat.cpp:545/2
+read stack-reads-xcat.cpp:545/3 expanded _Pragma builtin:_Pragma at stack-reads-xcat.cpp:545/2:b0 exp stack-reads-xcat.cpp:545/3
+pop stack-reads-xcat.cpp:563 M restores stack-reads-xcat.cpp:427 replaces stack-reads-xcat.cpp:427 push stack-reads-xcat.cpp:545/3
+push stack-reads-xcat.cpp:636 M saves stack-reads-xcat.cpp:427
+read stack-reads-xcat.cpp:636 expanded S stack-reads-xcat.cpp:630 at stack-reads-xcat.cpp:655 exp stack-reads-xcat.cpp:655
+pop stack-reads-xcat.cpp:658 M restores stack-reads-xcat.cpp:427 replaces stack-reads-xcat.cpp:427 push stack-reads-xcat.cpp:636
+read stack-reads-xcat.cpp:658 expanded S stack-reads-xcat.cpp:630 at stack-reads-xcat.cpp:676 exp stack-reads-xcat.cpp:676
+push stack-reads-xcat.cpp:710 M saves stack-reads-xcat.cpp:427
+read stack-reads-xcat.cpp:710 expanded PS stack-reads-xcat.cpp:687 at stack-reads-xcat.cpp:718 exp stack-reads-xcat.cpp:718
+read stack-reads-xcat.cpp:710 expanded _Pragma builtin:_Pragma at stack-reads-xcat.cpp:710 exp stack-reads-xcat.cpp:710
+pop stack-reads-xcat.cpp:722 M restores stack-reads-xcat.cpp:427 replaces stack-reads-xcat.cpp:427 push stack-reads-xcat.cpp:710
+push stack-reads-xcat.cpp:801/3 M saves stack-reads-xcat.cpp:427
+read stack-reads-xcat.cpp:801/3 expanded XCAT stack-reads-xcat.cpp:504 at stack-reads-xcat.cpp:801 exp stack-reads-xcat.cpp:801
+read stack-reads-xcat.cpp:801/3 left PUSH_IF_ undefined at stack-reads-xcat.cpp:806
+read stack-reads-xcat.cpp:801/3 left A undefined at stack-reads-xcat.cpp:816
+read stack-reads-xcat.cpp:801/3 expanded CAT stack-reads-xcat.cpp:531 at stack-reads-xcat.cpp:801:b0 exp stack-reads-xcat.cpp:801/1
+read stack-reads-xcat.cpp:801/3 expanded PUSH_IF_A stack-reads-xcat.cpp:762 at stack-reads-xcat.cpp:801/1:paste(b0..b2) exp stack-reads-xcat.cpp:801/2
+read stack-reads-xcat.cpp:801/3 expanded _Pragma builtin:_Pragma at stack-reads-xcat.cpp:801/2:b0 exp stack-reads-xcat.cpp:801/3
+pop stack-reads-xcat.cpp:819 M restores stack-reads-xcat.cpp:427 replaces stack-reads-xcat.cpp:427 push stack-reads-xcat.cpp:801/3
+exp stack-reads-xcat.cpp:545 XCAT def stack-reads-xcat.cpp:504 end stack-reads-xcat.cpp:561 args a0=stack-reads-xcat.cpp:550..stack-reads-xcat.cpp:558/1 a1=stack-reads-xcat.cpp:560..stack-reads-xcat.cpp:561/1
+exp stack-reads-xcat.cpp:560 A def command-line:A parent stack-reads-xcat.cpp:545 end stack-reads-xcat.cpp:560
+exp stack-reads-xcat.cpp:545/1 CAT def stack-reads-xcat.cpp:531 name stack-reads-xcat.cpp:545:b0 parent stack-reads-xcat.cpp:545 end stack-reads-xcat.cpp:545:b5 args a0=stack-reads-xcat.cpp:545:a0@b2[0]<stack-reads-xcat.cpp:550..stack-reads-xcat.cpp:545:a0@b2<stack-reads-xcat.cpp:558/1 a1=stack-reads-xcat.cpp:545:a1@b4<stack-reads-xcat.cpp:560:b0..stack-reads-xcat.cpp:545:a1@b4<stack-reads-xcat.cpp:560:b0/1
+exp stack-reads-xcat.cpp:545/2 PUSH_IF_1 def stack-reads-xcat.cpp:439 name stack-reads-xcat.cpp:545/1:paste(b0..b2) parent stack-reads-xcat.cpp:545/1 end stack-reads-xcat.cpp:545/1:paste(b0..b2)
+exp stack-reads-xcat.cpp:545/3 _Pragma def builtin:_Pragma name stack-reads-xcat.cpp:545/2:b0 parent stack-reads-xcat.cpp:545/2 end stack-reads-xcat.cpp:545/2:b3 empty
+exp stack-reads-xcat.cpp:590 M def stack-reads-xcat.cpp:427 end stack-reads-xcat.cpp:590 in-directive
+exp stack-reads-xcat.cpp:655 S def stack-reads-xcat.cpp:630 end stack-reads-xcat.cpp:655 in-directive
+exp stack-reads-xcat.cpp:676 S def stack-reads-xcat.cpp:630 end stack-reads-xcat.cpp:676 in-directive
+exp stack-reads-xcat.cpp:718 PS def stack-reads-xcat.cpp:687 end stack-reads-xcat.cpp:718
+exp stack-reads-xcat.cpp:710 _Pragma def builtin:_Pragma end stack-reads-xcat.cpp:720 empty
+exp stack-reads-xcat.cpp:801 XCAT def stack-reads-xcat.cpp:504 end stack-reads-xcat.cpp:817 args a0=stack-reads-xcat.cpp:806..stack-reads-xcat.cpp:814/1 a1=stack-reads-xcat.cpp:816..stack-reads-xcat.cpp:817/1
+exp stack-reads-xcat.cpp:801/1 CAT def stack-reads-xcat.cpp:531 name stack-reads-xcat.cpp:801:b0 parent stack-reads-xcat.cpp:801 end stack-reads-xcat.cpp:801:b5 args a0=stack-reads-xcat.cpp:801:a0@b2[0]<stack-reads-xcat.cpp:806..stack-reads-xcat.cpp:801:a0@b2<stack-reads-xcat.cpp:814/1 a1=stack-reads-xcat.cpp:801:a1@b4[0]<stack-reads-xcat.cpp:816..stack-reads-xcat.cpp:801:a1@b4<stack-reads-xcat.cpp:817/1
+exp stack-reads-xcat.cpp:801/2 PUSH_IF_A def stack-reads-xcat.cpp:762 name stack-reads-xcat.cpp:801/1:paste(b0..b2) parent stack-reads-xcat.cpp:801/1 end stack-reads-xcat.cpp:801/1:paste(b0..b2)
+exp stack-reads-xcat.cpp:801/3 _Pragma def builtin:_Pragma name stack-reads-xcat.cpp:801/2:b0 parent stack-reads-xcat.cpp:801/2 end stack-reads-xcat.cpp:801/2:b3 empty
+made stack-reads-xcat.cpp:545/1:paste(b0..b2) PUSH_IF_1 = stack-reads-xcat.cpp:545/1:a0@b0[0]<stack-reads-xcat.cpp:545:a0@b2[0]<stack-reads-xcat.cpp:550 ## stack-reads-xcat.cpp:545/1:a1@b2[0]<stack-reads-xcat.cpp:545:a1@b4<stack-reads-xcat.cpp:560:b0
+made stack-reads-xcat.cpp:801/1:paste(b0..b2) PUSH_IF_A = stack-reads-xcat.cpp:801/1:a0@b0[0]<stack-reads-xcat.cpp:801:a0@b2[0]<stack-reads-xcat.cpp:806 ## stack-reads-xcat.cpp:801/1:a1@b2[0]<stack-reads-xcat.cpp:801:a1@b4[0]<stack-reads-xcat.cpp:816
+cond stack-reads-xcat.cpp:586 if not-taken cond stack-reads-xcat.cpp:589..stack-reads-xcat.cpp:591 group stack-reads-xcat.cpp:591..stack-reads-xcat.cpp:601
+read stack-reads-xcat.cpp:586 expanded M stack-reads-xcat.cpp:427 at stack-reads-xcat.cpp:590 exp stack-reads-xcat.cpp:590
+cond stack-reads-xcat.cpp:601 else taken open stack-reads-xcat.cpp:586 cond stack-reads-xcat.cpp:606..stack-reads-xcat.cpp:606 group stack-reads-xcat.cpp:606..stack-reads-xcat.cpp:615
+cond stack-reads-xcat.cpp:615 endif closes open stack-reads-xcat.cpp:586 cond stack-reads-xcat.cpp:621..stack-reads-xcat.cpp:621
+record complete

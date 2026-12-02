@@ -295,6 +295,7 @@ impl Substituter<'_, '_, '_> {
             // ([`DeferredRequires::pack`]): the expansion is complete.
             self.sema.ast.exprs.clear_unexpanded_pack(x);
         }
+        self.seed_all_enclosing_locals();
         let mut locals: Vec<(DeclId, DeclOrPack)> =
             self.locals.iter().map(|(&k, &v)| (k, v)).collect();
         locals.sort_unstable_by_key(|&(k, _)| k.raw());
@@ -368,14 +369,26 @@ impl Substituter<'_, '_, '_> {
         let entity = self.entity;
         let final_subst = self.final_subst;
         let lambda_bodies = self.lambda_bodies;
+        let enclosing_fns = self.enclosing_fns.clone();
+        let enclosing_locals_seeded = self.enclosing_locals_seeded;
         let mut s = Substituter::new(&mut *self.sema, &levels);
         s.locals = locals;
         s.pairs.clone_from(&pairs);
         s.entity = entity;
         s.final_subst = final_subst;
         s.lambda_bodies = lambda_bodies;
+        s.enclosing_fns = enclosing_fns;
+        s.enclosing_locals_seeded = enclosing_locals_seeded;
         s.set_deferred_pack(d.pack);
         s.requires_expr(d.pattern, loc)
+    }
+
+    /// Checks nested requirement `e` of `body` with all substituted locals
+    /// (including lazily seeded enclosing function locals).
+    fn sat_nested_with_locals(&mut self, body: DeclId, e: ExprId) -> bool {
+        self.seed_all_enclosing_locals();
+        let ls = self.locals.iter().map(|(&k, &v)| (k, v)).collect();
+        self.sema.sat_nested_requirement(body, e, self.args, ls)
     }
 
     /// The element of the enclosing expansion a deferred
@@ -384,6 +397,39 @@ impl Substituter<'_, '_, '_> {
         if let Some((i, len)) = pack {
             self.pack_index = Some(i);
             self.pack.expanding = (len > 0).then(|| (len, crate::templ::pack::PackName::outer()));
+        }
+    }
+
+    /// Checks type requirement `typename t;` at `loc`
+    /// ([expr.prim.req.type]), as [`Self::requirement`] does.
+    fn type_requirement(
+        &mut self,
+        body: DeclId,
+        t: QualType,
+        loc: Loc,
+        recs: &mut Vec<SatRecord>,
+        dependent: &mut bool,
+    ) -> Option<Requirement> {
+        let kind = FrameKind::RequirementInstantiation;
+        // The type is written after the requirement's `typename`: the
+        // same type in two requirements takes its own occurrence
+        // (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
+        let scope = crate::templ::written::WrittenScope::after(loc);
+        let sub = |s: &mut Self| s.with_written_scope(scope, |s| s.ty(t, loc).ok());
+        match self.sfinae_as(kind, body, loc, sub) {
+            Some((Some(x), Ok(()))) => {
+                *dependent |= self.sema.ast.types.qflags(x).intersects(
+                    TypeFlags::DEPENDENT_INSTANTIATION.union(TypeFlags::UNEXPANDED_PACK),
+                );
+                Some(Requirement::Type(x, loc))
+            }
+            Some((_, st)) => {
+                let first = st.err().flatten();
+                let text = self.sema.type_requirement_text(t);
+                recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
+                None
+            }
+            None => None,
         }
     }
 
@@ -416,25 +462,7 @@ impl Substituter<'_, '_, '_> {
                 *dependent |= dep_expr(self, x);
                 Some(Requirement::Simple(x))
             }
-            Requirement::Type(t, loc) => {
-                let _ = at;
-                let kind = FrameKind::RequirementInstantiation;
-                match self.sfinae_as(kind, body, loc, |s| s.ty(t, loc).ok()) {
-                    Some((Some(x), Ok(()))) => {
-                        *dependent |= self.sema.ast.types.qflags(x).intersects(
-                            TypeFlags::DEPENDENT_INSTANTIATION.union(TypeFlags::UNEXPANDED_PACK),
-                        );
-                        Some(Requirement::Type(x, loc))
-                    }
-                    Some((_, st)) => {
-                        let first = st.err().flatten();
-                        let text = self.sema.type_requirement_text(t);
-                        recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
-                        None
-                    }
-                    None => None,
-                }
-            }
+            Requirement::Type(t, loc) => self.type_requirement(body, t, loc, recs, dependent),
             Requirement::Compound { expr, noexcept, constraint } => {
                 let x = self.req_expr(body, expr, recs)?;
                 if dep_expr(self, x) {
@@ -471,9 +499,8 @@ impl Substituter<'_, '_, '_> {
                     // checked one by one are satisfied (an argument no
                     // atom's parameter mapping names failed).
                     // The atoms name the substituted local parameters.
-                    let locals = || self.locals.iter().map(|(&k, &v)| (k, v)).collect();
                     if !self.sema.levels_dependent(self.args)
-                        && self.sema.sat_nested_requirement(body, e, self.args, locals())
+                        && self.sat_nested_with_locals(body, e)
                     {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
                         return Some(Requirement::Nested(t));
@@ -502,8 +529,8 @@ impl Substituter<'_, '_, '_> {
                         recs.extend(r);
                         None
                     }
-                    Err(_) => {
-                        self.sema.error(DiagId::sema_non_constant_constraint, loc);
+                    Err(f) => {
+                        self.sema.emit_non_constant_constraint(loc, f);
                         None
                     }
                 }

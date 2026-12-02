@@ -552,13 +552,19 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     `AggExprEmitter::VisitBinAssign` and
     `VisitPointerToDataMemberBinaryOperator`; WP-1739);
   - an assignment operator call (`CXXOperatorCallExpr` with `=`, `+=`,
-    ... and a member callee) evaluates its right operand before the
-    object (clang `EvaluationOrder::ForceRightToLeft`): a trivial
-    copy/move assignment emits the source lvalue, then the object, then
-    the `memcpy` (nothing for an empty class); any other assignment
-    operator emits its argument, then the object, then names the callee.
-    `a.operator=(b)` keeps object-first order (WP-172;
-    `tests/codegen/assign_rhs_first.cpp`).
+    ..., `>>=`) evaluates its right operand before its left operand
+    (clang `EvaluationOrder::ForceRightToLeft`): for a member callee
+    (`emit_method_call`), a trivial copy/move assignment emits the source
+    lvalue, then the object, then the `memcpy` (nothing for an empty
+    class), and any other member assignment operator emits its argument,
+    then the object, then names the callee; for a non-member compound
+    assignment or a C++23 explicit-object-parameter (`deducing this`)
+    assignment operator (`emit_call_inner` / `emit_call_args_rtl`),
+    arguments are emitted right-to-left while keeping parameter order in
+    the call. Explicit `a.operator=(b)` and `operator+=(a, b)` calls keep
+    left-to-right order (WP-172, WP-3969;
+    `tests/codegen/assign_rhs_first.cpp`,
+    `tests/codegen/overloaded_operator_eval_order.cpp`).
   - a call of a builtin (callee a `BuiltinFnToFnPtr` cast of a
     `kiln_ast::decl::builtin` function) is never a call of the builtin
     (`builtins.rs`, clang `EmitBuiltinExpr`; landed in WP-088):
@@ -985,14 +991,23 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     The full decision rules, from `EmitAutoVarInit` to
     `EmitCXXConstructExpr`, are in `spec/landed/codegen/WP-1008.md`.
 - Constants (`consts.rs`): a union constant is its active member followed
-  by `[N x i8] undef` padding, typed as the union when the element types
+  by `[N x i8] undef` padding (one byte: `i8 undef`; zero bytes instead
+  where C's padding is zeroed), typed as the union when the element types
   match its IR type, else as a literal struct. The active member is the
   one the initializer list names, else the one the Oven recorded in the
   frozen image (`ByteImage::unions`; matched by offset and by the
   member's context, so nested unions at one offset resolve), so a union
   made active by an assignment in a constructor body or by a trivial copy
   assignment (libc++'s `std::string` constructors) is emitted, as clang
-  emits its `APValue` (WP-212). An image with no recorded member is
+  emits its `APValue` (WP-212). An active bit-field is not its storage
+  unit's type: as clang's `ConstantAggregateBuilder::addBits`, it is one
+  `i8` per byte its bits cover from the union's start (bits outside the
+  field zero), so `union { int i : 3; long l; }` with `.i = 1` is
+  `{ i8 1, [7 x i8] undef }` and a 40-bit field is five `i8`s; the
+  padding follows (WP-3950, `tests/codegen/union_bitfield_const.cpp`,
+  `tests/c/dcl/union-bitfield-constant-ir.c`). Every union constant (globals, arrays of unions, a local's
+  `__const` copy, template parameter objects) is built here. An image
+  with no recorded member is
   `zeroinitializer` when all its bytes are zero, else an error. When a
   global's definition has a different IR type from the declaration an
   earlier use created (a union, or a record holding one, initialized
@@ -3851,8 +3866,14 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   class whose key function is defined in this TU gets a strong
   `external` vtable; one whose key function is defined elsewhere gets an
   `external` declaration only; a class with no key function (or an
-  inline one) gets a `linkonce_odr` `unnamed_addr` definition in its own
-  COMDAT, as clang on ELF. Template patterns, dependent classes and
+  out-of-class `inline` one) gets a `linkonce_odr` `unnamed_addr` definition
+  in its own COMDAT, as clang on ELF. When the key function is defined
+  out-of-class as `inline` (and the class has external linkage), both the
+  key function (`Emit::is_emitted_inline_key_function`, clang `DeclMustBeEmitted`)
+  and the class's vtable/VTT/RTTI (`Cg::emit_key_function_vtables`) are
+  emitted `linkonce_odr` even when unused (WP-3951; in-class virtual
+  functions are not key functions and stay omitted when unused). Template
+  patterns, dependent classes and
   classes instantiated from a template (any kind but an explicit
   specialization) have no key function (Itanium 5.2.6, clang
   `computeKeyFunction`). A class under an explicit instantiation
@@ -3890,7 +3911,12 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   defined outside the class is an ordinary definition, and an in-class
   friend definition is emitted where used (WP-1620,
   `tests/conformance/temp.explicit/ir-friend-of-extern-template-defined-outside.cpp`). Implicitly declared special members are not
-  instantiations and are still emitted.
+  instantiations and are still emitted. A defined `weak` inline function
+  under `extern template` (or `gnu_inline`) is also emitted as a `weak`
+  definition even at `-O0` (`weak` overrides `GVA_AvailableExternally`),
+  without a trivial COMDAT (structors keep their `C5`/`D5` COMDAT), while a
+  non-inline member whose out-of-class definition carries `weak` before
+  `extern template` is declared `extern_weak` (WP-3952).
   An inline function carrying `always_inline` on any redeclaration
   (`Cg::is_always_inline_fn`) is the exception (WP-373, WP-389): as clang
   (`GVA_AvailableExternally`, kept at `-O0` only for `AlwaysInlineAttr`),
@@ -4015,7 +4041,12 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   `ir-bf16-sve-type-info-aarch64.cpp`), and pointers to them get a local
   `__pointer_type_info`. No other type kind reaches `Cg::rtti`: Sema
   rejects variably modified types in `typeid`, throws and handlers
-  (spec/sema.md §5.6). RTTI of a type that
+  (spec/sema.md §5.6). When RTTI is enabled, a class with
+  `__attribute__((weak))` (on any redeclaration) or any transitive base
+  class carrying it emits `_ZTI` and `_ZTS` as `weak_odr` in a COMDAT
+  (`Cg::record_is_weak_for_rtti`, clang `IsRecordTypeWeak`, WP-3955), while
+  its vtable keeps its normal linkage; under `-fno-rtti` exception-handling
+  RTTI stays `linkonce_odr`. RTTI of a type that
   involves an incomplete class has `internal` linkage, as has RTTI of a
   type without linkage or built from one (arrays and function types
   included, clang `getTypeInfoLinkage`). Linkage of class
@@ -4981,6 +5012,7 @@ enclosing class (`Cg::explicit_inst_kind`):
 | explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`) |
 | under an explicit instantiation definition | `GVA_StrongODR` | `weak_odr` in its own COMDAT, never deferred; vtable/RTTI `weak_odr`; C2/D2 in a C5/D5 COMDAT with `weak_odr` C1/D1 aliases |
 | under an explicit instantiation declaration | `GVA_AvailableExternally` (only defined when optimizing) | no definition; references name the external symbol; vtable an `external` declaration |
+| GNU `weak`, with a body, under an explicit instantiation declaration (or GNU inline) | `GVA_AvailableExternally`, but `weak` is tested first | `weak`, deferred until used (emitted unused when also GNU `used`: the emission query's `Always(Retained)`, spec/landed/abi/WP-3867.md rules 3 and 7), at every `-O` level; no COMDAT (a destructor keeps its D5 COMDAT, D1 an alias); `tests/codegen/weak_extern_template.cpp` (WP-3867) |
 | implicitly declared special member of either | `GVA_DiscardableODR` | `linkonce_odr` (not an instantiation) |
 | member (or member of a member class) declared `exclude_from_explicit_instantiation` | `GVA_DiscardableODR` | `linkonce_odr`, deferred until used: the enclosing class's explicit instantiation does not govern it (`Ast::excluded_from_explicit_instantiation`; libc++'s `_LIBCPP_HIDE_FROM_ABI`, WP-214; `tests/codegen/exclude_from_explicit_inst.cpp`) |
 | static local of a `weak_odr` function | `GVA_DiscardableODR` | `linkonce_odr` |
@@ -6829,7 +6861,10 @@ visibility, `-fvisibility=`), `type_visibility` (vtables and RTTI; equal to
 1 hidden, 2 protected; spec/sema.md "Visibility attributes"), which
 include those `#pragma GCC visibility push` gives a declaration. The
 `getLVForDecl` part is the finished-unit query `kiln_ast::visibility`
-(spec/ast.md §29.3; WP-3851), held per module as `Cg::vis`; `visibility.rs`
+(spec/ast.md §29.3; WP-3851), held per module as `Cg::vis`.
+`kiln_codegen::visibility_options(&CodegenOptions)` supplies its AST query
+options to codegen and its callers (WP-3997). The driver obtains these
+options from `kiln_driver::visibility_options(&Args)`. `visibility.rs`
 keeps what is code generation's own (below, and `dso_local`).
 
 **Where it applies.** A definition takes its entity's computed

@@ -3,23 +3,23 @@
 18:26-18:27  type  'T' -> T@18:17 in=(anonymous)@18:27
 21:8-21:9  nns  'C' -> C@11:8 in=Box::p@21:12
 24:3-24:6  type  'Box' -> Box@20:8 in=Outer::b@24:7
-42:17-42:18  expr  'f' -> f@7:5 in=(tu)
+42:17-42:18  expr  'f' -> f@7:5 in=(tu) routes=ord(::->f@7:5)
 42:14-42:16  spec-target  'ei' -> ei@41:30 in=(tu)
-45:24-45:32  expr  'f_single' -> f_single@9:5 in=(tu)
+45:24-45:32  expr  'f_single' -> f_single@9:5 in=(tu) routes=ord(::->f_single@9:5)
 45:14-45:23  spec-target  'ei_single' -> ei_single@44:30 in=(tu)
-48:23-48:24  expr  'f' -> f@7:5 in=(tu)
+48:23-48:24  expr  'f' -> f@7:5 in=(tu) routes=ord(::->f@7:5)
 48:14-48:21  spec-target  'ei_addr' -> ei_addr@47:30 in=(tu)
 50:16-50:17  nns  'C' -> C@11:8 in=em@50:33
 51:18-51:19  nns  'C' -> C@11:8 in=(tu)
 51:21-51:22  expr  'm' -> C::m@12:7 q=51:18 in=(tu)
 51:14-51:16  spec-target  'em' -> em@50:33 in=(tu)
-54:44-54:45  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu)
+54:44-54:45  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu) routes=incomplete
 54:14-54:16  spec-target  'eg' -> eg@53:30 in=(tu)
-57:22-57:23  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu)
+57:22-57:23  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu) routes=ord(::->g@16:24)
 57:14-57:21  spec-target  'eg_bare' -> eg_bare@56:30 in=(tu)
-60:21-60:22  expr  'h' -> h<int>@17:24 found=h@17:24 in=(tu)
+60:21-60:22  expr  'h' -> h<int>@17:24 found=h@17:24 in=(tu) routes=ord(::->h@17:24)
 60:14-60:20  spec-target  'eg_ovl' -> eg_ovl@59:30 in=(tu)
-63:17-63:18  expr  'f' -> f@7:5 in=(tu)
+63:17-63:18  expr  'f' -> f@7:5 in=(tu) routes=ord(::->f@7:5)
 63:14-63:16  spec-target  'er' -> er@62:30 in=(tu)
 65:11-65:14  type  'Box' -> Box@20:8 in=eb@65:22
 66:17-66:20  type  'Box' -> Box@20:8 in=(tu)
@@ -63,7 +63,7 @@
 93:33-93:35  nns  'NC' -> ns::NC@30:8 q=93:29 in=(tu)
 93:37-93:39  expr  'nm' -> ns::NC::nm@31:7 q=93:33 in=(tu)
 93:21-93:27  spec-target  'eext_m' -> eext_m@92:38 in=(tu)
-96:23-96:24  expr  'f' -> f@7:5 in=espec<&f>@96:17
+96:23-96:24  expr  'f' -> f@7:5 in=espec<&f>@96:17 routes=ord(::->f@7:5)
 96:17-96:22  spec-target  'espec' -> espec@95:30 in=espec<&f>@96:17
 97:23-97:25  nns  'ns' -> ns@27:11 in=espec<&ns::nf>@97:17
 97:27-97:29  expr  'nf' -> ns::nf@28:5 q=97:23 in=espec<&ns::nf>@97:17
@@ -74,32 +74,32 @@
 100:30-100:32  nns  'NC' -> ns::NC@30:8 q=100:26 in=espec_m<&ns::NC::nm>@100:17
 100:34-100:36  expr  'nm' -> ns::NC::nm@31:7 q=100:30 in=espec_m<&ns::NC::nm>@100:17
 100:17-100:24  spec-target  'espec_m' -> espec_m@99:38 in=espec_m<&ns::NC::nm>@100:17
-104:20-104:21  expr  'f' -> f@7:5 in=Si@104:17
+104:20-104:21  expr  'f' -> f@7:5 in=Si@104:17 routes=ord(::->f@7:5)
 104:17-104:19  spec-target  'Si' -> Si@103:33 in=Si@104:17
 105:16-105:17  nns  'C' -> C@11:8 in=Sm@105:36
 106:21-106:22  nns  'C' -> C@11:8 in=Sm@106:17
 106:24-106:25  expr  'm' -> C::m@12:7 q=106:21 in=Sm@106:17
 106:17-106:19  spec-target  'Sm' -> Sm@105:36 in=Sm@106:17
-108:47-108:48  expr  'g' -> g<int>@16:24 found=g@16:24 in=Sg@108:17
+108:47-108:48  expr  'g' -> g<int>@16:24 found=g@16:24 in=Sg@108:17 routes=incomplete
 108:17-108:19  spec-target  'Sg' -> Sg@107:33 in=Sg@108:17
 109:11-109:14  type  'Box' -> Box@20:8 in=Sb@109:25
 110:20-110:23  type  'Box' -> Box@20:8 in=Sb@110:17
 110:25-110:26  nns  'C' -> C@11:8 in=Sb@110:17
 110:28-110:29  expr  'm' -> C::m@12:7 q=110:25 in=Sb@110:17
 110:17-110:19  spec-target  'Sb' -> Sb@109:25 in=Sb@110:17
-113:17-113:18  expr  'f' -> f@7:5 in=(tu)
+113:17-113:18  expr  'f' -> f@7:5 in=(tu) routes=ord(::->f@7:5)
 113:14-113:16  spec-target  'vi' -> vi@112:30 in=(tu)
 114:16-114:17  nns  'C' -> C@11:8 in=vm@114:33
 115:18-115:19  nns  'C' -> C@11:8 in=(tu)
 115:21-115:22  expr  'm' -> C::m@12:7 q=115:18 in=(tu)
 115:14-115:16  spec-target  'vm' -> vm@114:33 in=(tu)
-118:28-118:29  expr  'f' -> f@7:5 in=ord_call@118:5
-118:25-118:27  expr  'ei' -> ei<&f>@41:30 found=ei@41:30 in=ord_call@118:5 adl-ns=
+118:28-118:29  expr  'f' -> f@7:5 in=ord_call@118:5 routes=ord(::->f@7:5)
+118:25-118:27  expr  'ei' -> ei<&f>@41:30 found=ei@41:30 in=ord_call@118:5 adl-ns= routes=ord(::->ei@41:30)
 118:39-118:40  nns  'C' -> C@11:8 in=ord_call@118:5
 118:42-118:43  expr  'm' -> C::m@12:7 q=118:39 in=ord_call@118:5
-118:35-118:37  expr  'em' -> em<&C::m>@50:33 found=em@50:33 in=ord_call@118:5 adl-ns=
+118:35-118:37  expr  'em' -> em<&C::m>@50:33 found=em@50:33 in=ord_call@118:5 adl-ns= routes=ord(::->em@50:33)
 122:30-122:31  type  'T' -> T@122:17 in=Pf@122:27
-122:33-122:34  expr  'f' -> f@7:5 in=Pf@122:27
+122:33-122:34  expr  'f' -> f@7:5 in=Pf@122:27 routes=ord(::->f@7:5)
 122:27-122:29  spec-target  'Pf' -> Pf@121:42 in=Pf@122:27
 123:25-123:26  nns  'C' -> C@11:8 in=Pm@123:45
 124:30-124:31  type  'T' -> T@124:17 in=Pm@124:27
@@ -107,7 +107,7 @@
 124:37-124:38  expr  'm' -> C::m@12:7 q=124:34 in=Pm@124:27
 124:27-124:29  spec-target  'Pm' -> Pm@123:45 in=Pm@124:27
 126:30-126:31  type  'T' -> T@126:17 in=Pg@126:27
-126:60-126:61  expr  'g' -> g<int>@16:24 found=g@16:24 in=Pg@126:27
+126:60-126:61  expr  'g' -> g<int>@16:24 found=g@16:24 in=Pg@126:27 routes=incomplete
 126:27-126:29  spec-target  'Pg' -> Pg@125:42 in=Pg@126:27
 127:20-127:23  type  'Box' -> Box@20:8 in=Pb@127:34
 128:30-128:31  type  'T' -> T@128:17 in=Pb@128:27
@@ -115,11 +115,11 @@
 128:38-128:39  nns  'C' -> C@11:8 in=Pb@128:27
 128:41-128:42  expr  'm' -> C::m@12:7 q=128:38 in=Pb@128:27
 128:27-128:29  spec-target  'Pb' -> Pb@127:34 in=Pb@128:27
-131:27-131:28  expr  'f' -> f@7:5 in=Df@131:37
+131:27-131:28  expr  'f' -> f@7:5 in=Df@131:37 routes=ord(::->f@7:5)
 132:16-132:17  nns  'C' -> C@11:8 in=Dm@132:44
 132:31-132:32  nns  'C' -> C@11:8 in=Dm@132:44
 132:34-132:35  expr  'm' -> C::m@12:7 q=132:31 in=Dm@132:44
-133:54-133:55  expr  'g' -> g<int>@16:24 found=g@16:24 in=Dg@133:70
+133:54-133:55  expr  'g' -> g<int>@16:24 found=g@16:24 in=Dg@133:70 routes=incomplete
 134:11-134:14  type  'Box' -> Box@20:8 in=Db@134:38
 134:19-134:22  type  'Box' -> Box@20:8 in=Db@134:38
 134:24-134:25  nns  'C' -> C@11:8 in=Db@134:38
@@ -128,5 +128,5 @@
 136:1-136:3  template  'Dm' -> Dm@132:44 in=use_dm@136:6
 137:1-137:3  template  'Dg' -> Dg@133:70 in=use_dg@137:6
 138:1-138:3  template  'Db' -> Db@134:38 in=use_db@138:6
-140:27-140:28  expr  'f' -> f@7:5 in=df_fn@140:34
+140:27-140:28  expr  'f' -> f@7:5 in=df_fn@140:34 routes=ord(::->f@7:5)
 141:14-141:19  spec-target  'df_fn' -> df_fn@140:34 in=(tu)

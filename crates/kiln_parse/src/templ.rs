@@ -275,7 +275,8 @@ impl Parser<'_, '_> {
             {
                 return;
             }
-            self.s.act_explicit_spec_start(loc);
+            let spec_loc = empty_heads.last().copied().unwrap_or(loc);
+            self.s.act_explicit_spec_start(spec_loc);
             self.s.act_explicit_spec_headers(&empty_heads);
             self.template_decl_kind = Some(TemplateDeclKind::ExplicitSpecialization);
             self.parse_spec_declaration(ctx);
@@ -771,6 +772,7 @@ impl Parser<'_, '_> {
             return;
         }
         self.s.act_on_concept_head();
+        let c = self.s.act_concept_start(head, name, name_loc);
         let wmark = self.s.written_ref_mark();
         // The constraint-expression is an unevaluated operand (clang's
         // `ParseConceptDefinition`; [expr.prim.id.general]/4 lets it name
@@ -785,11 +787,11 @@ impl Parser<'_, '_> {
         self.s.exit_constant_evaluated(None);
         self.s.exit_unevaluated();
         let Some(e) = e else {
-            self.s.act_on_concept_error();
+            self.s.act_concept_failed(c, name_loc);
             self.skip_to_semi();
             return;
         };
-        let c = self.s.act_concept(head, name, name_loc, e);
+        let c = self.s.act_concept(c, head, name, name_loc, e);
         self.s.claim_written_refs(wmark, Some(c));
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
@@ -917,33 +919,39 @@ impl Parser<'_, '_> {
         let kw = self.bump();
         let typename_kw = self.kw_of(kw) == Some(Kw::Typename);
         let (pack, name, at) = self.parse_param_pack_and_name();
-        let p = self.s.act_on_type_template_param(typename_kw, kw.span.lo, pack, name, at);
-        self.parse_type_param_default(p)
+        self.parse_type_param_default(|s| {
+            s.s.act_on_type_template_param(typename_kw, kw.span.lo, pack, name, at)
+        })
     }
 
-    /// `= type-id` of a type parameter `p` ([temp.param]/10), then the
-    /// end of `p` (its name is not in scope in its own default,
-    /// [basic.scope.pdecl]/9).
-    fn parse_type_param_default(&mut self, p: DeclId) -> bool {
-        let ok = self.parse_type_param_default_arg(p);
+    /// `= type-id` of a type parameter ([temp.param]/10), then the
+    /// parameter, made by `make`, and its end (its name is not in scope
+    /// in its own default). The parameter is made after its default: its
+    /// locus is after its complete template-parameter ([basic.scope.pdecl]/9),
+    /// so the declarations in the default precede it (spec/ast.md §4.6).
+    fn parse_type_param_default(&mut self, make: impl FnOnce(&mut Self) -> DeclId) -> bool {
+        let default = self.parse_type_param_default_arg();
+        let p = make(self);
+        if let Ok(Some((t, eq, at))) = default {
+            self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
+        }
         self.s.act_on_template_param_end(p);
         self.ext_tparam = Some(p);
-        ok
+        default.is_ok()
     }
 
-    fn parse_type_param_default_arg(&mut self, p: DeclId) -> bool {
+    /// `= type-id`: `Ok(None)` when there is none, `Err` when it failed
+    /// (diagnosed); else the type, the `=` and the type's location.
+    fn parse_type_param_default_arg(&mut self) -> Result<Option<(QualType, Loc, Loc)>, ()> {
         let Some(eq) = self.eat(Punct::Equal) else {
-            return true;
+            return Ok(None);
         };
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
-        let Some(t) =
-            self.with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
-        else {
-            return false;
-        };
-        self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
-        true
+        let t = self
+            .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
+            .ok_or(())?;
+        Ok(Some((t, eq, at)))
     }
 
     /// `C ...? T? (= type-id)?`: a constrained type parameter
@@ -954,12 +962,13 @@ impl Parser<'_, '_> {
         let (pack, name, at) = self.parse_param_pack_and_name();
         // An invalid type-constraint (diagnosed) leaves the parameter
         // unconstrained, so its uses are not reported again.
-        let p = if valid {
-            self.s.act_on_constrained_template_param(concept, &args, loc, pack, (name, at))
-        } else {
-            self.s.act_on_type_template_param(false, loc, pack, name, at)
-        };
-        self.parse_type_param_default(p)
+        self.parse_type_param_default(|s| {
+            if valid {
+                s.s.act_on_constrained_template_param(concept, &args, loc, pack, (name, at))
+            } else {
+                s.s.act_on_type_template_param(false, loc, pack, name, at)
+            }
+        })
     }
 
     /// A (qualified) concept name with optional template arguments: a
@@ -1284,8 +1293,11 @@ impl Parser<'_, '_> {
         if info.name.is_none() {
             info.loc = end;
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
         let mut ok = true;
+        // The default, then the parameter: its locus is after its complete
+        // template-parameter ([basic.scope.pdecl]/9), so the declarations
+        // in the default precede it (spec/ast.md §4.6).
+        let mut default = None;
         if let Some(eq) = self.eat(Punct::Equal) {
             let at = self.loc();
             // P2308R1: a braced-init-list default ([temp.param]/12).
@@ -1295,12 +1307,14 @@ impl Parser<'_, '_> {
                 self.with_greater_op(false, Self::parse_constant_expr)
             };
             match e {
-                Some(e) => {
-                    let a = self.s.builder().template_arg_expr(e);
-                    self.s.act_on_template_param_default(p, a, eq, at);
-                }
+                Some(e) => default = Some((e, eq, at)),
                 None => ok = false,
             }
+        }
+        let p = self.s.act_on_non_type_template_param(&info, pack);
+        if let Some((e, eq, at)) = default {
+            let a = self.s.builder().template_arg_expr(e);
+            self.s.act_on_template_param_default(p, a, eq, at);
         }
         // Its name is not in scope in its own default
         // ([basic.scope.pdecl]/9).
@@ -1854,7 +1868,7 @@ impl Parser<'_, '_> {
                     .and_then(|(args, _, r)| self.s.act_on_splice_template_type(e, &args, loc, r))
             });
             if self.at(Punct::ColonColon) {
-                let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc));
+                let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, true));
                 self.set_decltype_scope(qual, loc);
             }
         } else if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
@@ -1926,7 +1940,7 @@ impl Parser<'_, '_> {
             }
             return None;
         };
-        self.parse_qualified_type_rest(q, TagKeyword::Typename)
+        self.parse_qualified_type_rest(q, TagKeyword::Typename, None)
     }
 
     /// The `template? name (< args >)?` after qualifier `q` naming a type:
@@ -1936,9 +1950,10 @@ impl Parser<'_, '_> {
         &mut self,
         q: Qualifier,
         kw: TagKeyword,
+        friend_via: Option<&mut Option<DeclId>>,
     ) -> Option<QualType> {
         if !self.s.records_written_refs() {
-            return self.parse_qualified_type_rest_inner(q, kw);
+            return self.parse_qualified_type_rest_inner(q, kw, friend_via);
         }
         // The name after the qualifier, and its qualifier link (the
         // qualifier was parsed just before; spec/ast.md §18.4).
@@ -1949,7 +1964,7 @@ impl Parser<'_, '_> {
         let name = self.ident_of(self.tok_at(at));
         let span = self.tok_at(at).span;
         let less = self.next_is_less(at + 1);
-        let ty = self.parse_qualified_type_rest_inner(q, kw);
+        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via);
         if self.pos() > at
             && let Some(name) = name
         {
@@ -1969,6 +1984,7 @@ impl Parser<'_, '_> {
         &mut self,
         q: Qualifier,
         kw: TagKeyword,
+        friend_via: Option<&mut Option<DeclId>>,
     ) -> Option<QualType> {
         let nns_end = self.prev_end();
         let template_kw = self.eat_kw(Kw::Template).is_some();
@@ -2032,10 +2048,17 @@ impl Parser<'_, '_> {
                 // Class templates of two namespaces (`W::S<int>` with an
                 // `S` in `W` and in an inline namespace of `W`):
                 // ambiguous, recovering with the first (WP-3856).
-                if matches!(
+                let namespace = matches!(
                     self.s.ast.decls.get(q.ctx).kind(),
                     DeclKind::Namespace | DeclKind::TranslationUnit
-                ) {
+                );
+                if let Some(via) = friend_via {
+                    *via = if namespace {
+                        self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc)
+                    } else {
+                        self.s.friend_type_name_via(name, Some(q.ctx), d)
+                    };
+                } else if namespace {
                     self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
                 }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
@@ -2138,7 +2161,11 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
+        if let Some(via) = friend_via {
+            *via = self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc);
+        } else {
+            self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
+        }
         // [class.qual]/2: `C::C` names C's constructors, not the class,
         // where the name is not a class-name (clang's `getTypeName`
         // `err_out_of_line_qualified_id_type_names_constructor`; the type
@@ -2312,7 +2339,11 @@ impl Parser<'_, '_> {
     /// a parameter of a function declared with an unqualified
     /// declarator-id at namespace or block scope) it is diagnosed and
     /// parsed as if `typename` were written.
-    pub(crate) fn parse_template_type_name(&mut self, ctx: DeclaratorContext) -> Option<QualType> {
+    pub(crate) fn parse_template_type_name(
+        &mut self,
+        ctx: DeclaratorContext,
+        friend_via: Option<&mut Option<DeclId>>,
+    ) -> Option<QualType> {
         let start = self.name_begin();
         let q = self.parse_nested_name_nns().ok()?;
         match q {
@@ -2321,6 +2352,9 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = self.s.classify_name(name, None);
+                if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
+                    *via = self.s.friend_type_name_via(name, None, d);
+                }
                 let ty = match self.parse_template_id_rest(class, name, name_loc) {
                     Ok(TemplateIdRef::Type(t)) => Some(t),
                     _ => None,
@@ -2348,7 +2382,7 @@ impl Parser<'_, '_> {
                 {
                     self.diagnose_missing_typename(q, ctx, start);
                 }
-                self.parse_qualified_type_rest(q, TagKeyword::None)
+                self.parse_qualified_type_rest(q, TagKeyword::None, friend_via)
             }
         }
     }
@@ -2362,7 +2396,7 @@ impl Parser<'_, '_> {
     /// ([temp.res.general]/4 before P0634 too).
     pub(crate) fn parse_base_type_name(&mut self) -> Option<QualType> {
         let saved = std::mem::replace(&mut self.base_type_name, true);
-        let ty = self.parse_template_type_name(DeclaratorContext::TypeName);
+        let ty = self.parse_template_type_name(DeclaratorContext::TypeName, None);
         self.base_type_name = saved;
         ty
     }
@@ -2448,7 +2482,7 @@ impl Parser<'_, '_> {
             let rhs = self.parse_constraint_and()?;
             lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
         }
-        Some(self.s.act_on_requires_clause(lhs))
+        self.s.act_on_requires_clause(lhs)
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {

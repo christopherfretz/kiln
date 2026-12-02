@@ -3,15 +3,15 @@
 9:33-9:35  type  'Ts' -> Ts@9:20 in=ts@9:39
 9:52-9:53  expr  'g' -> (dependent) in=both@9:28 def=1+adl
 9:52-9:53  expr  'g' def=g@7:5
-9:52-9:53  expr  'g' -> g@7:5 spec=both<int, int>@9:28 adl-ns=
+9:52-9:53  expr  'g' -> g@7:5 spec=both<int, int>@9:28 adl-ns= routes=ord(::->g@7:5)
 9:54-9:56  expr  'ts' -> ts@9:39 in=both@9:28
 9:63-9:65  expr  'ts' -> ts@9:39 in=both@9:28
 9:61-9:62  operator  '+' -> (dependent) in=both@9:28 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-9:61-9:62  operator  '+' -> (builtin) spec=both<int, int>@9:28 how=builtin
+9:61-9:62  operator  '+' -> (builtin) spec=both<int, int>@9:28 how=builtin routes=none
 10:34-10:36  type  'Ts' -> Ts@10:20 in=ts@10:40
 11:3-11:5  type  'Ts' -> Ts@10:20 in=x@11:12
 11:16-11:18  expr  'ts' -> ts@10:40 in=x@11:12
 12:10-12:11  expr  'x' -> x@11:12 in=typed@10:28
-14:20-14:25  expr  'first' -> first<int, int>@8:28 found=first@8:28 in=use@14:5 adl-ns=
-14:34-14:38  expr  'both' -> both<int, int>@9:28 found=both@9:28 in=use@14:5 adl-ns=
-14:47-14:52  expr  'typed' -> typed<int>@10:28 found=typed@10:28 in=use@14:5 adl-ns=
+14:20-14:25  expr  'first' -> first<int, int>@8:28 found=first@8:28 in=use@14:5 adl-ns= routes=ord(::->first@8:28)
+14:34-14:38  expr  'both' -> both<int, int>@9:28 found=both@9:28 in=use@14:5 adl-ns= routes=ord(::->both@9:28)
+14:47-14:52  expr  'typed' -> typed<int>@10:28 found=typed@10:28 in=use@14:5 adl-ns= routes=ord(::->typed@10:28)

@@ -929,22 +929,32 @@ impl Sema<'_, '_> {
         &mut self,
         full: ExprId,
         constant: &crate::expr::ConstantCandidates,
+        deferred_l2r: Option<&crate::expr::ConstantCandidates>,
         by_call: &mut crate::expr::CallOperands,
     ) {
         let dependent = self.ast.exprs.get(full).deps().intersects(ExprDeps::TYPE_VALUE_INST);
         let caps = std::mem::take(&mut self.potential_caps);
-        self.resolve_potential_capture_list(caps, dependent, constant, Some((full, by_call)));
+        self.resolve_potential_capture_list(
+            caps,
+            dependent,
+            constant,
+            deferred_l2r,
+            Some((full, by_call)),
+        );
     }
 
     /// [`Sema::resolve_potential_captures`] of the potential captures
     /// `caps`, as those of a full-expression that is `dependent` and
-    /// whose lvalue-to-rvalue operands are `constant`; `full` the
+    /// whose lvalue-to-rvalue operands are `constant`; `deferred_l2r`
+    /// names potential results whose lvalue-to-rvalue conversion awaits a
+    /// dependent non-reference return type (WP-4011); `full` is the
     /// full-expression, when known.
     pub(crate) fn resolve_potential_capture_list(
         &mut self,
         caps: Vec<ExprId>,
         dependent: bool,
         constant: &crate::expr::ConstantCandidates,
+        deferred_l2r: Option<&crate::expr::ConstantCandidates>,
         mut full: Option<(ExprId, &mut crate::expr::CallOperands)>,
     ) {
         for r in caps {
@@ -952,9 +962,10 @@ impl Sema<'_, '_> {
             if !dependent && constant.contains(r) && self.usable_in_constant_expressions(d) {
                 continue;
             }
+            let dep = dependent || deferred_l2r.is_some_and(|c| c.contains(r));
             // An odr-use in a template definition, as at the end of a
             // full-expression outside one (`act_on_full_expr_at`).
-            if !dependent
+            if !dep
                 && !self.capture_reads_variable
                 && self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr
                 && self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
@@ -968,7 +979,7 @@ impl Sema<'_, '_> {
             let loc = self.eloc(r);
             let probe =
                 self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, false);
-            if matches!(probe, Captured::Yes(_)) || !dependent || self.never_constant(d) {
+            if matches!(probe, Captured::Yes(_)) || !dep || self.never_constant(d) {
                 let _ =
                     self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, true);
             }
@@ -1056,6 +1067,26 @@ impl Sema<'_, '_> {
     /// `BuildAndDiagnose` false).
     pub(crate) fn this_capturable(&self) -> bool {
         let mut c = self.ctx;
+        // Open lambdas whose introducer finished (`act_on_lambda_start`)
+        // but whose `call_op` is not yet in `self.ctx` (template-head or
+        // trailing requires-clauses, trailing return type, noexcept;
+        // WP-3953): an uncapturing enclosing lambda blocks `this` capture.
+        let mut dc = c;
+        while self.kind_of(dc) == DeclKind::RequiresExprBody {
+            let Some(p) = self.ast.decls.get(dc).ctx() else { break };
+            dc = p;
+        }
+        for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
+            if !l.body_open && l.saved_ctx == dc {
+                let data = self.ast.exprs.lambdas.get(l.id);
+                if data.this_capture().is_some() {
+                    return self.current_this().is_some();
+                }
+                if data.default == CaptureDefault::None {
+                    return false;
+                }
+            }
+        }
         for _ in 0..4096 {
             let Some(l) = self.lambda_of_call_op(c) else {
                 if self.kind_of(c) == DeclKind::RequiresExprBody

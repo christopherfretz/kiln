@@ -217,6 +217,16 @@ pub struct FnState {
     /// call operator of a lambda that is not declared so explicitly
     /// (`constexpr_body.rs`).
     pub(crate) constexpr_rules: bool,
+    /// Enclosing local-declaration mappings captured on the outermost open
+    /// function when a constrained local entity (a lambda call operator or
+    /// local-class member) is substituted (`record_member_constraints`),
+    /// composed across nested substitutions. Allows deferred constraints to
+    /// resolve enclosing locals (including per-iteration `template for`
+    /// variables and locals in non-template functions whose body is still
+    /// being parsed; WP-3975, WP-3981). Dropped when the function finishes
+    /// (afterward `map_enclosing_locals` walks the attached AST body).
+    pub(crate) member_constraint_locals:
+        kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, crate::templ::subst::DeclOrPack)>>,
 }
 
 impl FnState {
@@ -255,6 +265,7 @@ impl FnState {
             expr_start: 0,
             uninit_vars: false,
             constexpr_rules: true,
+            member_constraint_locals: kiln_source::fx::FxHashMap::default(),
         }
     }
 }
@@ -1967,7 +1978,8 @@ impl Sema<'_, '_> {
         if let Some(e) = value {
             self.warn_main_returns_bool(fdecl, e, loc);
         }
-        if self.func.as_ref().is_some_and(|f| f.auto_ret.is_some()) {
+        let auto_ret = self.func.as_ref().and_then(|f| f.auto_ret);
+        if auto_ret.is_some() {
             // A return in a discarded statement of a non-templated
             // function takes no part in return type deduction
             // ([dcl.spec.auto.general]/9, [stmt.if]/2) and, as in clang,
@@ -2028,7 +2040,16 @@ impl Sema<'_, '_> {
                     if !self.is_err_expr(c) {
                         self.check_return_lifetime(c, ret);
                     }
-                    Some(self.act_on_full_expr_at(c, loc))
+                    // When the return type is dependent (e.g. a generic
+                    // lambda's deduced `auto`), `convert_for_init` skips
+                    // inserting `LValueToRValue` until instantiation; if
+                    // the declared return type is not already a reference,
+                    // potential results of `c` may undergo lvalue-to-rvalue
+                    // conversion at instantiation and must not be diagnosed
+                    // as odr-uses yet ([basic.def.odr]/5, WP-4011).
+                    let declared_ret = auto_ret.unwrap_or(ret);
+                    let deferred_ret_l2r = ret_dep && !self.ast.types.is_reference(declared_ret);
+                    Some(self.act_on_full_expr_in(c, loc, deferred_ret_l2r))
                 }
             }
         };

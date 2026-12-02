@@ -248,6 +248,10 @@ pub struct InstFrame {
     /// The key scope the frame owns, as its index + 1 (0: none;
     /// spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
+    /// Local declarations instantiated so far while this frame's function
+    /// body is being substituted (read by `Substituter::map_enclosing_locals`
+    /// before the body is attached to the declaration; WP-3953).
+    pub(crate) subst_locals: Vec<DeclId>,
 }
 
 impl InstFrame {
@@ -273,6 +277,7 @@ impl InstFrame {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            subst_locals: Vec::new(),
         }
     }
 }
@@ -358,6 +363,17 @@ impl InstantiationStack {
                 .frames
                 .iter()
                 .any(|f| matches!(f.kind, FrameKind::ConstraintsCheck | FrameKind::ConceptCheck))
+    }
+
+    /// Whether an active template instantiation frame other than
+    /// [`FrameKind::AliasTemplate`] is on the stack (clang's
+    /// `inTemplateInstantiation()` for lambda mangling: clang's
+    /// `CheckTemplateIdType` pushes a `Memoization` record for an alias
+    /// template rather than an instantiation record, so an alias template
+    /// used directly in a non-inline function or non-templated scope is not
+    /// numbered unless an enclosing instantiation is active).
+    pub fn in_non_alias_instantiation(&self) -> bool {
+        self.frames.iter().any(|f| f.kind.is_instantiation() && f.kind != FrameKind::AliasTemplate)
     }
 
     /// Whether every frame above the first `depth` is a checking frame
@@ -595,6 +611,7 @@ impl Sema<'_, '_> {
             start_nodes,
             child_ns: 0,
             key_scope: 0,
+            subst_locals: Vec::new(),
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -727,9 +744,12 @@ impl Sema<'_, '_> {
             return false;
         }
         f.kind == FrameKind::VarTemplateInstantiation
-            || self.ast.decls.get(f.entity).ty().is_some_and(|t| {
-                self.contains_undeduced_auto(t) || self.undeduced_ctad(t).is_some()
-            })
+            || self
+                .ast
+                .decls
+                .get(f.entity)
+                .ty()
+                .is_some_and(|t| self.contains_undeduced_auto(t) || self.is_ctad_placeholder(t))
     }
 
     /// Ends a frame's `-ftime-trace` span: the detail is the frame's note
@@ -990,6 +1010,7 @@ mod tests {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            subst_locals: Vec::new(),
         }
     }
 

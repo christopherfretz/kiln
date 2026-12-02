@@ -19,10 +19,11 @@ use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
-    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, MadeKind,
+    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, MadeKind,
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
-    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, StackEvent, StackKind,
+    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
+    StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -2456,4 +2457,3069 @@ fn inc_reads_structure_scope_bytes_and_snapshot() {
         },
     );
     assert!(struct_bytes < full_bytes, "struct={struct_bytes} full={full_bytes}");
+}
+
+/// Helper: runs `src` with command-line `-D` / `-U` macros and full recording.
+fn with_record_cmds<R>(
+    src: &str,
+    r: MemoryResolver,
+    cmds: &[kiln_pp::CmdMacro],
+    f: impl FnOnce(&SourceManager, &Interner, &PpRecord, &[(Loc, String)]) -> R,
+) -> R {
+    use kiln_pp::{PredefConfig, build_predefines};
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = build_predefines(PREDEFINES, &PredefConfig::new(true), cmds);
+    opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(r));
+    pp.enter_main_file(main);
+    let mut toks = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        toks.push((t.span.lo, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+    }
+    let rec = pp.record().expect("recording is on");
+    f(&sm, &interner, rec, &toks)
+}
+
+/// WP-3894: client repro `XCAT(PUSH_IF_, A)` with `-DA=1` vs `-DA=0`:
+/// `-DA=1` produces `int no;` and records `Expanded` reads for `XCAT`, `A`,
+/// `CAT`, `PUSH_IF_1`, and `_Pragma` on the triggered `Push` event;
+/// `-DA=0` produces `int yes;` and has only the two plain `#pragma` events.
+#[test]
+fn stack_reads_xcat_push_if_repro() {
+    use kiln_pp::CmdMacro;
+    let src = "\
+#define M 1
+#pragma push_macro(\"M\")
+#define M 0
+#define PUSH_IF_1 _Pragma(\"push_macro(\\\"M\\\")\")
+#define PUSH_IF_0
+#define XCAT(a,b) CAT(a,b)
+#define CAT(a,b) a##b
+XCAT(PUSH_IF_, A)
+#pragma pop_macro(\"M\")
+#if M
+int yes;
+#else
+int no;
+#endif
+";
+    // -DA=1 -> extra push of M=0, so pop restores M=0 -> `int no;`
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[CmdMacro::Define("A=1".into())],
+        |sm, interner, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let spellings: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+            assert_eq!(spellings, ["int", "no", ";"]);
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 3);
+            let (i0, ev0) = user_ev[0];
+            let (i1, ev1) = user_ev[1];
+            let (i2, ev2) = user_ev[2];
+            assert_eq!(ev0.kind(), StackKind::Push);
+            assert_eq!(ev1.kind(), StackKind::Push);
+            assert_eq!(ev2.kind(), StackKind::Pop);
+            assert_eq!(rec.push_of(i2), Some(i1));
+            // Plain `#pragma push_macro("M")` and `#pragma pop_macro("M")` have empty reads.
+            assert!(rec.reads(ReadOwner::Stack(i0 as u32)).is_empty());
+            assert!(rec.reads(ReadOwner::Stack(i2 as u32)).is_empty());
+            // The XCAT-triggered Push carries XCAT, A, CAT, PUSH_IF_1, _Pragma.
+            assert!(!ev1.reads_incomplete());
+            let rds = rec.reads(ReadOwner::Stack(i1 as u32));
+            let expanded_names: Vec<&str> = rds
+                .iter()
+                .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                .map(|rd| interner.as_str(rd.name))
+                .collect();
+            assert_eq!(expanded_names, ["XCAT", "A", "CAT", "PUSH_IF_1", "_Pragma"]);
+            // Verify `A`'s read points to the command-line definition of `A`.
+            let a_rd = rds.iter().find(|rd| interner.as_str(rd.name) == "A").unwrap();
+            assert_eq!(rec.def(a_rd.def().unwrap()).source, DefSource::CommandLine);
+        },
+    );
+
+    // -DA=0 -> no extra push, so pop restores M=1 -> `int yes;`
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[CmdMacro::Define("A=0".into())],
+        |sm, _, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let spellings: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+            assert_eq!(spellings, ["int", "yes", ";"]);
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 2);
+            assert_eq!(rec.push_of(user_ev[1].0), Some(user_ev[0].0));
+            assert!(rec.reads(ReadOwner::Stack(user_ev[0].0 as u32)).is_empty());
+            assert!(rec.reads(ReadOwner::Stack(user_ev[1].0 as u32)).is_empty());
+        },
+    );
+}
+
+/// WP-3894: `-DPROLOGUE=_Pragma("push_macro(\"M\")")`, `DOPUSH` under `#ifdef A` /
+/// `#else`, `#pragma push_macro(S)`, `_Pragma(S)`, `_Pragma("push_macro(S)")`,
+/// plain `#pragma push_macro("M")`, and `PopUnmatched` via macro / `_Pragma`.
+#[test]
+fn stack_reads_prologue_dopush_operands_and_unmatched() {
+    use kiln_pp::CmdMacro;
+    let src = "\
+#define M 1
+PROLOGUE
+#ifdef A
+#define DOPUSH _Pragma(\"push_macro(\\\"M\\\")\")
+#else
+#define DOPUSH
+#endif
+DOPUSH
+#define S \"M\"
+#pragma push_macro(S)
+#define PS \"push_macro(\\\"M\\\")\"
+_Pragma(PS)
+_Pragma(\"push_macro(S)\")
+#pragma push_macro(\"M\")
+#define BAD_NAME \"NEVER_PUSHED\"
+#define UNMATCHED_POP _Pragma(\"pop_macro(\\\"NEVER_PUSHED\\\")\")
+UNMATCHED_POP
+#pragma pop_macro(BAD_NAME)
+";
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[
+            CmdMacro::Define("PROLOGUE=_Pragma(\"push_macro(\\\"M\\\")\")".into()),
+            CmdMacro::Define("A=1".into()),
+        ],
+        |sm, interner, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 8);
+            let exp_names = |k: usize| -> Vec<&str> {
+                let idx = user_ev[k].0 as u32;
+                rec.reads(ReadOwner::Stack(idx))
+                    .iter()
+                    .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                    .map(|rd| interner.as_str(rd.name))
+                    .collect()
+            };
+            // 0: PROLOGUE
+            assert_eq!(user_ev[0].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(0), ["PROLOGUE", "_Pragma"]);
+            // 1: DOPUSH under #ifdef A
+            assert_eq!(user_ev[1].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(1), ["DOPUSH", "_Pragma"]);
+            // 2: #pragma push_macro(S)
+            assert_eq!(user_ev[2].1.kind(), StackKind::Push);
+            assert_eq!(user_ev[2].1.exp(), None);
+            assert_eq!(exp_names(2), ["S"]);
+            // 3: _Pragma(PS)
+            assert_eq!(user_ev[3].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(3), ["PS", "_Pragma"]);
+            // 4: _Pragma("push_macro(S)")
+            assert_eq!(user_ev[4].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(4), ["_Pragma", "S"]);
+            // 5: plain #pragma push_macro("M") -> empty read set!
+            assert_eq!(user_ev[5].1.kind(), StackKind::Push);
+            assert!(rec.reads(ReadOwner::Stack(user_ev[5].0 as u32)).is_empty());
+            // 6: UNMATCHED_POP (PopUnmatched via macro / _Pragma)
+            assert_eq!(user_ev[6].1.kind(), StackKind::PopUnmatched);
+            assert_eq!(rec.push_of(user_ev[6].0), None);
+            assert_eq!(exp_names(6), ["UNMATCHED_POP", "_Pragma"]);
+            // 7: #pragma pop_macro(BAD_NAME) (PopUnmatched via directive macro operand)
+            assert_eq!(user_ev[7].1.kind(), StackKind::PopUnmatched);
+            assert_eq!(rec.push_of(user_ev[7].0), None);
+            assert_eq!(exp_names(7), ["BAD_NAME"]);
+        },
+    );
+}
+
+/// WP-3894: `Left` reads on stack events — unbound identifier `A` after `#undef A`
+/// in `XCAT(PUSH_IF_, A)`, and a function-like macro name not followed by `(`
+/// carrying its `DefIx`.
+#[test]
+fn stack_reads_left_unbound_and_fn_like_macro() {
+    let src = "\
+#define M 1
+#define A 1
+#undef A
+#define FN(x) x
+#define PUSH_IF_A _Pragma(\"push_macro(\\\"M\\\")\")
+#define PUSH_IF_FN _Pragma(\"push_macro(\\\"M\\\")\")
+#define XCAT(a,b) CAT(a,b)
+#define CAT(a,b) a##b
+XCAT(PUSH_IF_, A)
+XCAT(PUSH_IF_, FN)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        assert_eq!(rec.stack_events().len(), 2);
+
+        // Event 0: `A` was `#undef`ed -> `Left` read of `A` with `def() == None`.
+        let rds0 = rec.reads(ReadOwner::Stack(0));
+        let a_rd = rds0
+            .iter()
+            .find(|rd| interner.as_str(rd.name) == "A")
+            .expect("expected Left read of A");
+        assert_eq!(a_rd.kind(), ReadKind::Left);
+        assert_eq!(a_rd.def(), None);
+
+        // Event 1: `FN` is function-like not followed by `(` -> `Left` read of `FN` with its `def`.
+        let rds1 = rec.reads(ReadOwner::Stack(1));
+        let fn_rd = rds1
+            .iter()
+            .find(|rd| interner.as_str(rd.name) == "FN")
+            .expect("expected Left read of FN");
+        assert_eq!(fn_rd.kind(), ReadKind::Left);
+        let fn_def = fn_rd.def().expect("function-like Left read carries DefIx");
+        assert_eq!(interner.as_str(rec.def(fn_def).def.name()), "FN");
+    });
+}
+
+/// WP-3894: scratch buffer overflow fails closed — marks `reads_incomplete()` on
+/// the affected `StackEvent` (and in dump), never silently drops reads, and resets
+/// cleanly for subsequent outermost expansions.
+#[test]
+fn stack_reads_overflow_marks_incomplete_fail_closed() {
+    let src = "\
+#define M 1
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define BIG A4096 A4096 A16 _Pragma(\"push_macro(\\\"M\\\")\")
+BIG
+#define S \"M\"
+#pragma pop_macro(S)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0].kind(), StackKind::Push);
+        assert!(ev[0].reads_incomplete(), "overflowing outermost expansion must fail closed");
+        assert!(rec.stack_reads_incomplete(0));
+        assert!(
+            rec.reads(ReadOwner::Stack(0)).is_empty(),
+            "incomplete stack event skips copying reads"
+        );
+        // Next stack event in a fresh outermost scope is NOT marked incomplete.
+        assert_eq!(ev[1].kind(), StackKind::Pop);
+        assert!(!ev[1].reads_incomplete());
+        assert!(!rec.stack_reads_incomplete(1));
+        assert_eq!(rec.push_of(1), Some(0));
+        let d = rec.dump(sm, interner, &[]);
+        assert!(d.contains(" incomplete\n"), "dump must report incomplete reads:\n{d}");
+    });
+}
+
+/// WP-3894: many stack events in one outermost expansion share a single growing
+/// prefix in O(reads + events) memory, and events past the 8,192-read cap skip
+/// copying reads altogether (O(events) memory).
+#[test]
+fn stack_reads_shared_prefix_many_events_and_overflow() {
+    use std::fmt::Write as _;
+
+    // 1. 2,000 push/pop pairs in one object macro (4,000 events, 4,001 reads — under cap).
+    let mut src = String::from("#define Q 1\n#define MANY");
+    for _ in 0..2000 {
+        src.push_str(" _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    src.push_str("\nMANY\n");
+    with_record(&src, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        let first_ptr = rec.reads(ReadOwner::Stack(0)).as_ptr();
+        for (i, e) in ev.iter().enumerate() {
+            assert!(!e.reads_incomplete(), "event {i} should fit under cap");
+            let rds = rec.reads(ReadOwner::Stack(i as u32));
+            assert_eq!(rds.len(), i + 2, "event {i} should have MANY + (i+1) _Pragma reads");
+            assert_eq!(rds.as_ptr(), first_ptr, "events in one expansion must share one prefix");
+        }
+        let last = rec.reads(ReadOwner::Stack(3999));
+        assert_eq!(interner.as_str(last[0].name), "MANY");
+        assert_eq!(interner.as_str(last[1].name), "_Pragma");
+        assert_eq!(interner.as_str(last[4000].name), "_Pragma");
+        // O(reads + events): 4001 reads (~64 KiB) + 4000 events + 4001 exps — well under 4 MiB.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "record bytes too large: {}", rec.bytes());
+    });
+
+    // 2. Same 2,000 pairs with A4096 A4096 filler in front (past the 8,192-read cap).
+    let mut big = String::from(
+        "#define Q 1\n\
+         #define E\n\
+         #define A4 E E E E\n\
+         #define A16 A4 A4 A4 A4\n\
+         #define A64 A16 A16 A16 A16\n\
+         #define A256 A64 A64 A64 A64\n\
+         #define A1024 A256 A256 A256 A256\n\
+         #define A4096 A1024 A1024 A1024 A1024\n\
+         #define BIG A4096 A4096",
+    );
+    for _ in 0..2000 {
+        let _ =
+            write!(big, " _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    big.push_str("\nBIG\n");
+    with_record(&big, MemoryResolver::new(), |_, _, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        for (i, e) in ev.iter().enumerate() {
+            assert!(e.reads_incomplete(), "event {i} past cap must be incomplete");
+            assert!(
+                rec.reads(ReadOwner::Stack(i as u32)).is_empty(),
+                "incomplete event {i} must not copy reads"
+            );
+        }
+        // Zero reads stored for the 4,000 incomplete events; record stays tiny.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "overflow record bytes too large: {}", rec.bytes());
+    });
+
+    // 3. Interleaved Left + Expanded reads across multiple events in one expansion,
+    //    then crossing the cap mid-expansion leaves earlier events intact and marks
+    //    only the post-overflow event incomplete.
+    let mixed = "\
+#define Q 1
+#define H
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define MIX u0 _Pragma(\"push_macro(\\\"Q\\\")\") u1 H u2 _Pragma(\"pop_macro(\\\"Q\\\")\") A4096 A4096 _Pragma(\"push_macro(\\\"Q\\\")\")
+MIX
+";
+    with_record(mixed, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 3);
+        assert!(!ev[0].reads_incomplete());
+        assert!(!ev[1].reads_incomplete());
+        assert!(ev[2].reads_incomplete());
+        assert!(rec.reads(ReadOwner::Stack(2)).is_empty());
+
+        let r0 = rec.reads(ReadOwner::Stack(0));
+        let r1 = rec.reads(ReadOwner::Stack(1));
+        assert_eq!(r0.as_ptr(), r1.as_ptr());
+        let fmt = |list: &[kiln_pp::Read]| -> Vec<(&str, bool)> {
+            list.iter()
+                .map(|r| (interner.as_str(r.name), matches!(r.kind(), ReadKind::Expanded(_))))
+                .collect()
+        };
+        assert_eq!(fmt(r0), [("MIX", true), ("u0", false), ("_Pragma", true)]);
+        assert_eq!(
+            fmt(r1),
+            [
+                ("MIX", true),
+                ("u0", false),
+                ("_Pragma", true),
+                ("u1", false),
+                ("H", true),
+                ("u2", false),
+                ("_Pragma", true),
+            ]
+        );
+    });
+}
+
+/// WP-3893(b): `#line` with macro operands, GNU linemarkers `# <n> "file"`,
+/// `inclusion_of` context, `ReadOwner::Line(ix)`, and NO rows in skipped groups.
+#[test]
+fn line_directives_macro_gnu_and_skipped() {
+    let hdr = "\
+#define HL 100
+#line HL \"virt_h.cpp\"
+# 200 \"gnu_h.cpp\"
+#if 0
+#line 999 \"dead_h.cpp\"
+#endif
+int h_ok = 1;
+";
+    let main = "\
+#define L 42
+#define F \"virt.cpp\"
+#line L F
+# 77 \"gnu.cpp\" 1
+#include \"h.h\"
+#if 0
+#line 99 \"dead.cpp\"
+# 88 \"dead_gnu.cpp\"
+#endif
+#line 55
+int m_ok = 1;
+";
+    let r = MemoryResolver::new().with_header("h.h", hdr);
+    with_record(main, r, |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        // Filter out `<built-in>` linemarkers from predefines; check user rows.
+        let user_lines: Vec<(u32, LineDirective)> = rec
+            .line_directives()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| rec.inclusion_of(sm, l.hash) != IncContext::Builtin)
+            .map(|(i, &l)| (i as u32, l))
+            .collect();
+        // 5 live rows: `#line L F`, `# 77 "gnu.cpp" 1`, `#line HL "virt_h.cpp"`, `# 200 "gnu_h.cpp"`, `#line 55`.
+        // ZERO rows from `#if 0` skipped groups!
+        assert_eq!(user_lines.len(), 5, "expected 5 live line directives, got {user_lines:?}");
+        // Contexts: 0, 1, 4 in Main; 2, 3 in h.h's Inclusion instance.
+        let h_inc = IncContext::Inclusion(IncIx::from_index(0));
+        assert_eq!(rec.inclusion_of(sm, user_lines[0].1.hash), IncContext::Main);
+        assert_eq!(rec.inclusion_of(sm, user_lines[1].1.hash), IncContext::Main);
+        assert_eq!(rec.inclusion_of(sm, user_lines[2].1.hash), h_inc);
+        assert_eq!(rec.inclusion_of(sm, user_lines[3].1.hash), h_inc);
+        assert_eq!(rec.inclusion_of(sm, user_lines[4].1.hash), IncContext::Main);
+        // Span text matches directive logical line.
+        assert_eq!(sm.span_text(user_lines[0].1.directive()), Some("#line L F"));
+        assert_eq!(sm.span_text(user_lines[1].1.directive()), Some("# 77 \"gnu.cpp\" 1"));
+        assert_eq!(sm.span_text(user_lines[4].1.directive()), Some("#line 55"));
+        // Macro reads on `ReadOwner::Line(ix)`:
+        let line_read_names = |ix: u32| -> Vec<&str> {
+            rec.reads(ReadOwner::Line(ix))
+                .iter()
+                .map(|rd| {
+                    assert!(matches!(rd.kind(), ReadKind::Expanded(_)));
+                    interner.as_str(rd.name)
+                })
+                .collect()
+        };
+        assert_eq!(line_read_names(user_lines[0].0), ["L", "F"]);
+        assert!(line_read_names(user_lines[1].0).is_empty());
+        assert_eq!(line_read_names(user_lines[2].0), ["HL"]);
+        assert!(line_read_names(user_lines[3].0).is_empty());
+        assert!(line_read_names(user_lines[4].0).is_empty());
+        // Dump prints `line <key> dir ...` and `read <key> expanded ...`.
+        let d = rec.dump(sm, interner, &[]);
+        assert!(d.contains("line t.cpp:"), "{d}");
+        assert!(d.contains("line h.h:"), "{d}");
+        assert!(d.contains(" expanded L "), "{d}");
+        assert!(d.contains(" expanded F "), "{d}");
+        assert!(d.contains(" expanded HL "), "{d}");
+        assert!(!d.contains("dead.cpp"), "{d}");
+    });
+}
+
+/// WP-3893 + WP-3894: snapshot round-trip preserves `push_of` when `Push` is in
+/// the PCH prefix and `Pop` is in the consumer TU, as well as `line_directives()`,
+/// `ReadOwner::Line`, `ReadOwner::Stack`, and `reads_incomplete`.
+#[test]
+fn push_of_line_and_stack_reads_survive_snapshot() {
+    let prefix = "\
+#define M 1
+#define S \"M\"
+#pragma push_macro(\"M\")
+#pragma push_macro(S)
+#define M 2
+#define PL 30
+#line PL \"pre_virt.h\"
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define BIG A4096 A4096 A16 _Pragma(\"push_macro(\\\"N\\\")\")
+BIG
+";
+    let main = "\
+#pragma pop_macro(\"M\")
+#pragma pop_macro(S)
+#pragma pop_macro(\"N\")
+#pragma pop_macro(\"NEVER\")
+#define ML 40
+#line ML \"main_virt.cpp\"
+int v = M;
+";
+    let s = Setup::memory(MemoryResolver::new());
+    let _run = carry(&s, prefix, main);
+
+    // Inspect the restored record directly to verify O(1) `push_of`,
+    // `line_directives()`, `ReadOwner::Line`, `ReadOwner::Stack`, and `reads_incomplete`.
+    let snap = {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp = s.preprocessor(&sm, &engine, &interner, true);
+        let pf = sm.add_virtual("prefix.h", prefix.to_owned()).unwrap();
+        pp.enter_main_file(pf);
+        let _ = all_locs(&mut pp);
+        pp.end_main_file().unwrap();
+        snapshot_with_record(&interner, &sm, &engine, &pp)
+    };
+    let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+    let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+    let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    engine.snap_restore(&mut Reader::new(&snap.bytes[2])).unwrap();
+    let mut pp = s.preprocessor(&sm, &engine, &interner, true);
+    let mut r = Reader::new(&snap.bytes[3]);
+    pp.snap_restore(&mut r).unwrap();
+    assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let m = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+    pp.enter_next_main_file(m).unwrap();
+    let _ = all_locs(&mut pp);
+    let rec = pp.record().unwrap();
+
+    // Stack events:
+    // 0: Push M (prefix)
+    // 1: Push M via S (prefix, read S)
+    // 2: Push N via BIG (prefix, reads_incomplete = true)
+    // 3: Pop M (consumer -> matches prefix push 1!)
+    // 4: Pop M via S (consumer -> matches prefix push 0!, read S)
+    // 5: Pop N (consumer -> matches prefix push 2!)
+    // 6: PopUnmatched NEVER (consumer -> None)
+    let ev = rec.stack_events();
+    assert_eq!(ev.len(), 7);
+    assert_eq!(rec.push_of(3), Some(1));
+    assert_eq!(rec.push_of(4), Some(0));
+    assert_eq!(rec.push_of(5), Some(2));
+    assert_eq!(rec.push_of(6), None);
+    assert!(ev[2].reads_incomplete());
+    assert!(!ev[3].reads_incomplete());
+    assert_eq!(
+        rec.reads(ReadOwner::Stack(1))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["S"]
+    );
+    assert_eq!(
+        rec.reads(ReadOwner::Stack(4))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["S"]
+    );
+    // Line directives: prefix `#line PL` and consumer `#line ML`.
+    let user_lines: Vec<u32> = rec
+        .line_directives()
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| rec.inclusion_of(&sm, l.hash) != IncContext::Builtin)
+        .map(|(i, _)| i as u32)
+        .collect();
+    assert_eq!(user_lines.len(), 2);
+    assert_eq!(
+        rec.reads(ReadOwner::Line(user_lines[0]))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["PL"]
+    );
+    assert_eq!(
+        rec.reads(ReadOwner::Line(user_lines[1]))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["ML"]
+    );
+}
+
+/// WP-3894: edge cases — tail-chained function-like macro (`GET_FOO(A)`),
+/// deferred `_Pragma(S)` during argument pre-expansion (`ID(_Pragma(S))`),
+/// `_Pragma("push_macro(...)")` inside `#if`, and `Structure` scope safety for
+/// `line_directives()` / `ReadOwner::Line` / `ReadOwner::Stack` / `stack_reads_incomplete`.
+#[test]
+fn stack_reads_tricky_nesting_and_structure_scope() {
+    let src = "\
+#define M 1
+#define FOO(x) x _Pragma(\"push_macro(\\\"M\\\")\")
+#define GET_FOO FOO
+#define ARG 7
+int t1 = GET_FOO(ARG);
+#define ID(x) x
+#define PS \"push_macro(\\\"M\\\")\"
+ID(_Pragma(PS))
+#define IN_IF _Pragma(\"push_macro(\\\"M\\\")\") 1
+#if IN_IF
+int t2 = 1;
+#endif
+#define L 12
+#line L \"edge.cpp\"
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 3);
+        let exp_names = |i: u32| -> Vec<&str> {
+            rec.reads(ReadOwner::Stack(i))
+                .iter()
+                .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                .map(|rd| interner.as_str(rd.name))
+                .collect()
+        };
+        // 0: GET_FOO(ARG) -> GET_FOO, FOO, ARG, _Pragma
+        assert_eq!(exp_names(0), ["GET_FOO", "FOO", "ARG", "_Pragma"]);
+        // 1: ID(_Pragma(PS)) -> ID, PS, _Pragma
+        assert_eq!(exp_names(1), ["ID", "PS", "_Pragma"]);
+        // 2: #if IN_IF -> IN_IF, _Pragma (and the #if cond itself STILL has its own reads!)
+        assert_eq!(exp_names(2), ["IN_IF", "_Pragma"]);
+        let if_cond = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(sm, c.hash) == IncContext::Main && c.kind() == CondKind::If
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        let if_reads: Vec<&str> =
+            rec.reads(if_cond).iter().map(|rd| interner.as_str(rd.name)).collect();
+        assert_eq!(if_reads, ["IN_IF", "_Pragma"]);
+    });
+
+    // Structure scope keeps `line_directives()` rows, returns empty reads and false incomplete.
+    with_record_scope(src, MemoryResolver::new(), PpRecordScope::Structure, |sm, _, rec, _| {
+        let user_lines: Vec<u32> = rec
+            .line_directives()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| rec.inclusion_of(sm, l.hash) != IncContext::Builtin)
+            .map(|(i, _)| i as u32)
+            .collect();
+        assert_eq!(user_lines.len(), 1);
+        assert!(rec.reads(ReadOwner::Line(user_lines[0])).is_empty());
+        assert!(rec.stack_events().is_empty());
+        assert!(rec.reads(ReadOwner::Stack(0)).is_empty());
+        assert!(!rec.stack_reads_incomplete(0));
+    });
+}
+
+/// WP-3862: `Embedded` inclusion rows carry the resource's `FileId` (matching
+/// the source-manager identity of `Entered` rows); a file only probed by
+/// `__has_include` has a `queries()` row with `file` set and no inclusion row.
+#[test]
+fn wp3862_embed_carries_file_id_and_has_include_query_only() {
+    use kiln_pp::MemoryFs;
+
+    fn run_hs(
+        src: &str,
+        record: bool,
+        f: impl FnOnce(&SourceManager, &Interner, Option<&PpRecord>),
+    ) {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = record;
+        let mut fs = MemoryFs::new().with_file("b.h", "int y;\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let hs = HeaderSearch::new(fs, list);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        f(&sm, &interner, pp.record());
+    }
+
+    // 1. `__has_include("b.h")` alone: 1 query row with `file` set, NO inclusion row.
+    run_hs("#if __has_include(\"b.h\")\nint y;\n#endif\n", true, |sm, _, rec| {
+        let rec = rec.unwrap();
+        assert!(rec.incs().is_empty(), "expected no inclusion rows, got {:?}", rec.incs());
+        let qs: Vec<_> = rec.queries().collect();
+        assert_eq!(qs.len(), 1);
+        let f = qs[0].file.expect("query row must carry FileId");
+        assert!(sm.file_name(f).ends_with("b.h"), "{}", sm.file_name(f));
+    });
+
+    // 2. `#embed "b.h"` alone: `Embedded` row carries `file` naming `b.h`.
+    run_hs("const char d[] = {\n#embed \"b.h\"\n};\n", true, |sm, interner, rec| {
+        let rec = rec.unwrap();
+        assert_eq!(rec.incs().len(), 1);
+        assert_eq!(rec.incs()[0].outcome, IncOutcome::Embedded);
+        let f = rec.incs()[0].file.expect("WP-3862: Embedded row must carry FileId");
+        assert!(sm.file_name(f).ends_with("b.h"), "{}", sm.file_name(f));
+        let dump = rec.dump(sm, interner, &[]);
+        assert!(dump.contains("embedded file b.h"), "{dump}");
+    });
+
+    // 3. `#include "b.h"` + `#embed "b.h"` (both orders): same `FileId`!
+    for src in [
+        "#include \"b.h\"\nconst char d[] = {\n#embed \"b.h\"\n};\n",
+        "const char d[] = {\n#embed \"b.h\"\n};\n#include \"b.h\"\n",
+    ] {
+        run_hs(src, true, |_, _, rec| {
+            let rec = rec.unwrap();
+            assert_eq!(rec.incs().len(), 2);
+            let entered = rec
+                .incs()
+                .iter()
+                .find(|x| matches!(x.outcome, IncOutcome::Entered { .. }))
+                .unwrap();
+            let embedded = rec.incs().iter().find(|x| x.outcome == IncOutcome::Embedded).unwrap();
+            assert!(entered.file.is_some());
+            assert_eq!(
+                embedded.file, entered.file,
+                "WP-3862: Embedded and Entered FileIds must match"
+            );
+        });
+    }
+
+    // 4. Zero cost when `pp_record` is off: `#embed` does not allocate a `FileId` in `sm`.
+    run_hs("const char d[] = {\n#embed \"b.h\"\n};\n", false, |sm, _, rec| {
+        assert!(rec.is_none());
+        let has_b = sm.file_ids().any(|f| sm.file_name(f).ends_with("b.h"));
+        assert!(!has_b, "pp_record=false must not load embedded file into SourceManager");
+    });
+}
+
+/// WP-3863: `#import` after `#include` of an unguarded file records `SkippedOnce`.
+#[test]
+fn wp3863_import_after_include_records_skipped_once() {
+    let r = MemoryResolver::new().with_header("b.h", "inline int m() { return 1; }\n");
+    with_record("#include \"b.h\"\n#import \"b.h\"\n#include \"b.h\"\n", r, |_, _, rec, _| {
+        assert_eq!(rec.incs().len(), 3);
+        assert!(matches!(rec.incs()[0].outcome, IncOutcome::Entered { .. }));
+        assert_eq!(rec.incs()[1].kind, IncKind::Import);
+        assert_eq!(rec.incs()[1].outcome, IncOutcome::SkippedOnce);
+        assert_eq!(rec.incs()[1].file, rec.incs()[0].file);
+        assert_eq!(rec.incs()[2].kind, IncKind::Include);
+        assert_eq!(rec.incs()[2].outcome, IncOutcome::SkippedOnce);
+        assert_eq!(rec.incs()[2].file, rec.incs()[0].file);
+    });
+}
+
+/// WP-3862: `Embedded` `FileId` survives a `kiln_pp` snapshot round-trip and
+/// works in both `Full` and `Structure` scopes.
+#[test]
+fn wp3862_embed_file_id_snapshot_and_structure_scope() {
+    use kiln_pp::MemoryFs;
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let pre = sm
+            .add_virtual("pre.h", "const char d[] = {\n#embed \"res.bin\"\n};\n".to_owned())
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        let mut fs = MemoryFs::new();
+        fs.add_file("res.bin", b"\x01\x02\xFF");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(pre);
+        while pp.next().kind != TokKind::Eof {}
+        pp.end_main_file().unwrap();
+
+        let orig_fid = pp.record().unwrap().incs()[0].file.expect("Embedded FileId");
+        assert!(sm.file_name(orig_fid).ends_with("res.bin"));
+
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts2.predefines);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        let restored_fid = pp2.record().unwrap().incs()[0].file.expect("restored Embedded FileId");
+        assert_eq!(restored_fid, orig_fid);
+        assert!(sm2.file_name(restored_fid).ends_with("res.bin"));
+    }
+}
+
+/// WP-3865: opt-in skipped-inclusion resolution across quote, angled,
+/// `#include_next`, `#import`, `#embed`, `NotFound`, `Unresolved` (macro,
+/// malformed, custom resolver, opt-in off), `Structure` scope, and snapshot
+/// round-trip.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3865_skipped_inclusion_resolution_forms_and_opt_in() {
+    use kiln_pp::MemoryFs;
+
+    assert!(!PpOptions::new(Std::Cxx26).pp_record_resolve_skipped);
+    assert!(!PpOptions::default().pp_record_resolve_skipped);
+
+    let build_fs = || {
+        let mut fs = MemoryFs::new()
+            .with_file("qdir/q.h", "int q;\n")
+            .with_file("d1/chain.h", "#if 0\n#include_next \"chain.h\"\n#include_next <missing_next.h>\n#endif\nint c1;\n")
+            .with_file("d2/chain.h", "#if 0\n#include_next \"chain.h\"\n#endif\nint c2;\n")
+            .with_file("d1/ang.h", "int ang;\n")
+            .with_file("local.h", "int loc;\n")
+            .with_file("imp.h", "int imp;\n")
+            .with_file("embdir/r.bin", "ABC");
+        fs.add_file("local.bin", b"XYZ");
+        fs
+    };
+
+    let main_src = "\
+#define HDR \"local.h\"
+#include \"chain.h\"
+#if 0
+#include \"local.h\"
+#include \"q.h\"
+#include <q.h>
+#include <ang.h>
+#import \"imp.h\"
+#embed \"local.bin\"
+#embed <r.bin>
+#embed <missing.bin>
+#include \"missing.h\"
+#include HDR
+#include
+#endif
+";
+
+    let run = |resolve_skipped: bool, scope: PpRecordScope| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", main_src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let mut fs = build_fs();
+        let specs = [
+            SearchDirSpec::new("qdir", DirGroup::Quoted),
+            SearchDirSpec::new("d1", DirGroup::Angled),
+            SearchDirSpec::new("d2", DirGroup::Angled),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        let q_before = fs.queries();
+        let hs = HeaderSearch::new(fs, list).with_embed_dirs(vec!["embdir".to_owned()]);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        assert_eq!(engine.warning_count(), 0);
+        let rec = pp.record().unwrap();
+        let rows: Vec<(String, SkippedIncResolution, Option<String>)> = rec
+            .skipped_inclusions()
+            .iter()
+            .map(|s| {
+                (
+                    s.written.to_string(),
+                    s.resolution,
+                    s.resolved_file().map(|f| sm.file_name(f).to_owned()),
+                )
+            })
+            .collect();
+        let dump = rec.dump(&sm, &interner, &[]);
+        // Snapshot round-trip check
+        pp.end_main_file().unwrap();
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts2.predefines);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = scope;
+        opts2.pp_record_resolve_skipped = resolve_skipped;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        let restored_rows: Vec<(String, SkippedIncResolution)> = pp2
+            .record()
+            .unwrap()
+            .skipped_inclusions()
+            .iter()
+            .map(|s| (s.written.to_string(), s.resolution))
+            .collect();
+        assert_eq!(
+            rows.iter().map(|(w, res, _)| (w.clone(), *res)).collect::<Vec<_>>(),
+            restored_rows
+        );
+        (rows, dump, q_before)
+    };
+
+    // Opt-in OFF: every row is Unresolved and dump has no resolved annotations.
+    let (off_rows, off_dump, _) = run(false, PpRecordScope::Full);
+    assert_eq!(off_rows.len(), 13);
+    for (w, res, _) in &off_rows {
+        assert_eq!(*res, SkippedIncResolution::Unresolved, "off should be Unresolved for {w}");
+    }
+    assert!(!off_dump.contains(" not-found"), "{off_dump}");
+
+    // Opt-in ON (both Full and Structure scopes):
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let (rows, dump, _) = run(true, scope);
+        assert_eq!(rows.len(), 13);
+        // 0: `#include_next "chain.h"` inside `d1/chain.h` -> resolves to `d2/chain.h`!
+        assert_eq!(rows[0].0, "\"chain.h\"");
+        assert!(matches!(rows[0].1, SkippedIncResolution::Found(_)));
+        assert_eq!(rows[0].2.as_deref(), Some("d2/chain.h"));
+        // 1: `#include_next <missing_next.h>` inside `d1/chain.h` -> NotFound.
+        assert_eq!(rows[1].0, "<missing_next.h>");
+        assert_eq!(rows[1].1, SkippedIncResolution::NotFound);
+        // 2: `#include "local.h"` -> Found (`./local.h`).
+        assert_eq!(rows[2].0, "\"local.h\"");
+        assert!(matches!(rows[2].1, SkippedIncResolution::Found(_)));
+        assert_eq!(rows[2].2.as_deref(), Some("./local.h"));
+        // 3: `#include "q.h"` (-iquote) -> Found (`qdir/q.h`).
+        assert_eq!(rows[3].0, "\"q.h\"");
+        assert_eq!(rows[3].2.as_deref(), Some("qdir/q.h"));
+        // 4: `#include <q.h>` (angled skips -iquote!) -> NotFound.
+        assert_eq!(rows[4].0, "<q.h>");
+        assert_eq!(rows[4].1, SkippedIncResolution::NotFound);
+        // 5: `#include <ang.h>` -> Found (`d1/ang.h`).
+        assert_eq!(rows[5].0, "<ang.h>");
+        assert_eq!(rows[5].2.as_deref(), Some("d1/ang.h"));
+        // 6: `#import "imp.h"` -> Found (`./imp.h`).
+        assert_eq!(rows[6].0, "\"imp.h\"");
+        assert_eq!(rows[6].2.as_deref(), Some("./imp.h"));
+        // 7: `#embed "local.bin"` -> Found (`./local.bin`).
+        assert_eq!(rows[7].0, "\"local.bin\"");
+        assert_eq!(rows[7].2.as_deref(), Some("./local.bin"));
+        // 8: `#embed <r.bin>` (--embed-dir) -> Found (`embdir/r.bin`).
+        assert_eq!(rows[8].0, "<r.bin>");
+        assert_eq!(rows[8].2.as_deref(), Some("embdir/r.bin"));
+        // 9: `#embed <missing.bin>` -> NotFound.
+        assert_eq!(rows[9].0, "<missing.bin>");
+        assert_eq!(rows[9].1, SkippedIncResolution::NotFound);
+        // 10: `#include "missing.h"` -> NotFound.
+        assert_eq!(rows[10].0, "\"missing.h\"");
+        assert_eq!(rows[10].1, SkippedIncResolution::NotFound);
+        // 11: `#include HDR` (macro operand) -> Unresolved.
+        assert_eq!(rows[11].0, "HDR");
+        assert_eq!(rows[11].1, SkippedIncResolution::Unresolved);
+        // 12: `#include` (malformed) -> Unresolved.
+        assert_eq!(rows[12].0, "");
+        assert_eq!(rows[12].1, SkippedIncResolution::Unresolved);
+
+        assert!(dump.contains("file chain.h"), "{dump}");
+        assert!(dump.contains("file q.h"), "{dump}");
+        assert!(dump.contains("not-found"), "{dump}");
+    }
+
+    // Opt-in OFF performs ZERO filesystem lookups for skipped inclusions.
+    {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct CountingResolver {
+            probes: Rc<Cell<u32>>,
+        }
+        impl IncludeResolver for CountingResolver {
+            fn resolve(
+                &mut self,
+                _: &SourceManager,
+                _: &kiln_pp::IncludeRequest,
+            ) -> Option<kiln_pp::ResolvedInclude> {
+                None
+            }
+            fn probe_skipped(
+                &mut self,
+                _: &SourceManager,
+                _: IncKind,
+                _: &str,
+                _: bool,
+                _: Option<kiln_source::FileId>,
+                _: Option<u32>,
+            ) -> SkippedIncResolution {
+                self.probes.set(self.probes.get() + 1);
+                SkippedIncResolution::NotFound
+            }
+        }
+        struct DefaultProbeResolver;
+        impl IncludeResolver for DefaultProbeResolver {
+            fn resolve(
+                &mut self,
+                _: &SourceManager,
+                _: &kiln_pp::IncludeRequest,
+            ) -> Option<kiln_pp::ResolvedInclude> {
+                None
+            }
+        }
+        let probes = Rc::new(Cell::new(0));
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", "#if 0\n#include \"a.h\"\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = false;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(CountingResolver { probes: Rc::clone(&probes) }));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(probes.get(), 0, "opt-in OFF must make zero probe_skipped calls");
+
+        // Custom resolver using default `probe_skipped` impl -> `Unresolved`.
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", "#if 0\n#include \"a.h\"\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(DefaultProbeResolver));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(
+            pp.record().unwrap().skipped_inclusions()[0].resolution,
+            SkippedIncResolution::Unresolved
+        );
+    }
+}
+
+/// WP-3865: non-perturbation invariants — resolving skipped inclusions MUST NOT:
+/// (1) emit callbacks / observer events (which feed `-M`/`-MD` and `consulted`),
+/// (2) mark `#pragma once` / `#import` / `entered`,
+/// (3) emit any diagnostic (missing file, bad path, `#include_next` in main),
+/// (4) perturb `LookupLog`, `HeaderSearch::characteristic`, macros, include
+///     guards, or parse/lex the skipped file's contents.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3865_skipped_inclusion_resolution_non_perturbation() {
+    use kiln_pp::{Characteristic, FileChange, MemoryFs, PpCallbacks, SearchEvent};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    enum CbEv {
+        Enter(kiln_source::FileId, bool, bool),
+        Exit(kiln_source::FileId, kiln_source::FileId, bool, bool),
+        Line(kiln_source::FileId),
+        Inc(String, bool),
+        Skip(Option<String>),
+    }
+    struct RecCallbacks {
+        events: Rc<RefCell<Vec<CbEv>>>,
+    }
+    impl PpCallbacks for RecCallbacks {
+        fn file_changed(&mut self, c: FileChange) {
+            let ev = match c {
+                FileChange::Enter { file, system, extern_c, .. } => {
+                    CbEv::Enter(file, system, extern_c)
+                }
+                FileChange::Exit { file, exited, system, extern_c, .. } => {
+                    CbEv::Exit(exited, file, system, extern_c)
+                }
+                FileChange::Rename { file, .. } | FileChange::SystemHeader { file, .. } => {
+                    CbEv::Line(file)
+                }
+            };
+            self.events.borrow_mut().push(ev);
+        }
+        fn inclusion_directive(
+            &mut self,
+            req: &kiln_pp::IncludeRequest,
+            res: Option<&kiln_pp::ResolvedInclude>,
+        ) {
+            self.events.borrow_mut().push(CbEv::Inc(req.name.clone(), res.is_some()));
+        }
+        fn file_skipped(&mut self, r: &kiln_pp::ResolvedInclude, _sys: bool) {
+            self.events.borrow_mut().push(CbEv::Skip(r.path.clone()));
+        }
+    }
+
+    let src = "\
+#if 0
+#include \"boom.h\"
+#import \"unguarded.h\"
+#include \"once_hdr.h\"
+#include <sys_only.h>
+#include \"definitely_missing.h\"
+#include_next \"unguarded.h\"
+#embed \"res.bin\"
+#include \"\"
+#include <unterminated
+#endif
+#ifdef LEAKED_MACRO
+#error LEAKED
+#endif
+#include \"unguarded.h\"
+#include \"unguarded.h\"
+#include \"once_hdr.h\"
+#include \"once_hdr.h\"
+";
+
+    let run_case = |resolve_skipped: bool| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "boom.h",
+                "#ifndef BOOM_G\n#define BOOM_G\n#define LEAKED_MACRO 1\n#error MUST_NOT_PARSE\n#endif\n",
+            )
+            .with_file("unguarded.h", "int u;\n")
+            .with_file("once_hdr.h", "#pragma once\nint o;\n")
+            .with_file("sys/sys_only.h", "int s;\n")
+            .with_file("res.bin", "DATA");
+        let specs = [
+            SearchDirSpec::new(".", DirGroup::Angled),
+            SearchDirSpec::new("sys", DirGroup::System),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        let mut hs = HeaderSearch::new(fs, list);
+        hs.record_lookups();
+        let search_events: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let se2 = Rc::clone(&search_events);
+        hs.set_observer(Box::new(move |_, ev| match ev {
+            SearchEvent::HasInclude { path, .. } => se2.borrow_mut().push(format!("has:{path}")),
+            SearchEvent::Embed { path, .. } => se2.borrow_mut().push(format!("emb:{path}")),
+        }));
+
+        let cb_events: Rc<RefCell<Vec<CbEv>>> = Rc::new(RefCell::new(Vec::new()));
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.set_callbacks(Box::new(RecCallbacks { events: Rc::clone(&cb_events) }));
+        pp.enter_main_file(main);
+        let mut toks = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            toks.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
+        }
+        assert_eq!(engine.error_count(), 0);
+        assert_eq!(engine.warning_count(), 0);
+        let lookups = pp.take_lookup_log().unwrap();
+        let rec = pp.record().unwrap();
+
+        if resolve_skipped {
+            let s = rec.skipped_inclusions();
+            let boom_fid = s[0].resolved_file().expect("boom.h found");
+            let unguarded_fid = s[1].resolved_file().expect("unguarded.h found");
+            let once_fid = s[2].resolved_file().expect("once_hdr.h found");
+            let sys_fid = s[3].resolved_file().expect("sys_only.h found");
+            assert_eq!(s[4].resolution, SkippedIncResolution::NotFound);
+            assert_eq!(s[5].resolved_file(), Some(unguarded_fid));
+            assert!(s[6].resolved_file().is_some()); // res.bin
+            assert_eq!(s[7].resolution, SkippedIncResolution::Unresolved);
+            assert_eq!(s[8].resolution, SkippedIncResolution::Unresolved);
+
+            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered!
+            assert!(!pp.was_entered(boom_fid));
+            assert!(!pp.was_entered(sys_fid));
+            // Live `#include "unguarded.h"` ran TWICE (not blocked by skipped `#import`)!
+            let live_unguarded: Vec<_> =
+                rec.incs().iter().filter(|x| x.file == Some(unguarded_fid)).collect();
+            assert_eq!(live_unguarded.len(), 2);
+            assert!(matches!(live_unguarded[0].outcome, IncOutcome::Entered { .. }));
+            assert!(matches!(live_unguarded[1].outcome, IncOutcome::Entered { .. }));
+            // Live `#include "once_hdr.h"` entered on 1st, skipped-once on 2nd (not blocked by skipped `#include`)!
+            let live_once: Vec<_> =
+                rec.incs().iter().filter(|x| x.file == Some(once_fid)).collect();
+            assert_eq!(live_once.len(), 2);
+            assert!(matches!(live_once[0].outcome, IncOutcome::Entered { .. }));
+            assert_eq!(live_once[1].outcome, IncOutcome::SkippedOnce);
+        }
+
+        let cb: Vec<String> = cb_events
+            .borrow()
+            .iter()
+            .map(|e| match e {
+                CbEv::Enter(f, s, c) => format!("enter:{}:{s}:{c}", sm.file_name(*f)),
+                CbEv::Exit(ex, f, s, c) => {
+                    format!("exit:{}->{}:{s}:{c}", sm.file_name(*ex), sm.file_name(*f))
+                }
+                CbEv::Line(f) => format!("line:{}", sm.file_name(*f)),
+                CbEv::Inc(n, ok) => format!("inc:{n}:{ok}"),
+                CbEv::Skip(p) => format!("skip:{p:?}"),
+            })
+            .collect();
+        let se = search_events.borrow().clone();
+        (toks, cb, se, lookups)
+    };
+
+    let (toks_off, cb_off, se_off, log_off) = run_case(false);
+    let (toks_on, cb_on, se_on, log_on) = run_case(true);
+
+    // Identical token stream, identical callbacks, identical search observer events, identical LookupLog!
+    assert_eq!(toks_off, toks_on, "token stream perturbed!");
+    assert_eq!(cb_off, cb_on, "PpCallbacks perturbed!");
+    assert_eq!(se_off, se_on, "SearchObserver events perturbed!");
+    assert!(se_on.is_empty(), "expected no SearchEvents, got {se_on:?}");
+    assert_eq!(log_off, log_on, "LookupLog perturbed!");
+
+    // Also verify `HeaderSearch::characteristic` (`dir_info`) is untouched by `probe_skipped`!
+    {
+        let sm = SourceManager::new();
+        let mut fs = MemoryFs::new().with_file("sys/s.h", "int s;\n");
+        let list = SearchList::build(&[SearchDirSpec::new("sys", DirGroup::System)], true, &mut fs);
+        let mut hs = HeaderSearch::new(fs, list);
+        let res = hs.probe_skipped(&sm, IncKind::Include, "s.h", true, None, None);
+        let SkippedIncResolution::Found(fid) = res else { panic!("expected Found, got {res:?}") };
+        assert_eq!(
+            hs.characteristic(fid),
+            Characteristic::User,
+            "probe_skipped must not write dir_info"
+        );
+    }
+}
+
+/// WP-3862 (HIGH 1): `#embed "big.bin" limit(4)` with `PpRecord` on identifies
+/// the resource by `(dev, ino)` without loading/UTF-8-decoding it into
+/// `SourceManager` or consuming `FILE_SPACE_END` loc space, and shares the
+/// exact same `FileId` with `#include` in both orders!
+#[test]
+fn wp3862_large_binary_embed_identify_only_and_shared_file_id() {
+    use kiln_pp::{DirGroup, HeaderSearch, RealFs, SearchDirSpec, SearchList};
+    use kiln_source::{FileOrigin, WorkDir};
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp3862-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 16 MiB of invalid UTF-8 bytes (0x80..=0xFF) so decoding would have blown up RSS + loc space.
+    let big_bytes: Vec<u8> = (0..(16 * 1024 * 1024)).map(|i| 0x80u8 + (i % 128) as u8).collect();
+    std::fs::write(dir.join("big.bin"), &big_bytes).unwrap();
+    std::fs::write(dir.join("first_embed.h"), "inline int fe = 1;\n").unwrap();
+    std::fs::write(dir.join("first_inc.h"), "inline int fi = 2;\n").unwrap();
+    let main_src = "\
+const unsigned char b[] = {
+#embed \"big.bin\" limit(4)
+};
+const unsigned char e1[] = {
+#embed \"first_embed.h\" limit(4)
+};
+#include \"first_embed.h\"
+#include \"first_inc.h\"
+const unsigned char e2[] = {
+#embed \"first_inc.h\" limit(4)
+};
+";
+    std::fs::write(dir.join("main.cpp"), main_src).unwrap();
+
+    let wd = WorkDir::at(&dir).unwrap();
+    let sm = SourceManager::new();
+    sm.set_work_dir(wd.clone());
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let main = sm.load_file(std::path::Path::new("main.cpp")).unwrap();
+
+    let mut fs = RealFs::in_dir(wd);
+    let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+    let hs = HeaderSearch::new(fs, list);
+
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(hs));
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    let incs = rec.incs();
+    assert_eq!(incs.len(), 5, "expected 5 inclusion rows, got {incs:?}");
+
+    // 1. big.bin: Embedded with Some(file_id), identify-only, zero loc space consumed!
+    assert_eq!(incs[0].outcome, IncOutcome::Embedded);
+    let big_fid = incs[0].file.expect("big.bin must have Some(FileId)");
+    assert_eq!(sm.file_origin(big_fid), FileOrigin::Identified);
+    assert!(!sm.is_loaded(big_fid));
+    assert!(sm.original_bytes(big_fid).is_none());
+    assert!(
+        sm.file_loc_space_used() < 64 * 1024,
+        "16 MiB embed leaked into loc space: {}",
+        sm.file_loc_space_used()
+    );
+
+    // 2. `#embed "first_embed.h"` THEN `#include "first_embed.h"`: exact same FileId, promoted!
+    assert_eq!(incs[1].outcome, IncOutcome::Embedded);
+    assert!(matches!(incs[2].outcome, IncOutcome::Entered { .. }));
+    let embed_first_emb = incs[1].file.expect("first_embed.h embed FileId");
+    let embed_first_ent = incs[2].file.expect("first_embed.h enter FileId");
+    assert_eq!(embed_first_emb, embed_first_ent);
+    assert_eq!(sm.file_origin(embed_first_emb), FileOrigin::Disk);
+    assert!(sm.is_loaded(embed_first_emb));
+
+    // 3. `#include "first_inc.h"` THEN `#embed "first_inc.h"`: exact same FileId!
+    assert!(matches!(incs[3].outcome, IncOutcome::Entered { .. }));
+    assert_eq!(incs[4].outcome, IncOutcome::Embedded);
+    let inc_first_ent = incs[3].file.expect("first_inc.h enter FileId");
+    let inc_first_emb = incs[4].file.expect("first_inc.h embed FileId");
+    assert_eq!(inc_first_ent, inc_first_emb);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-3865 (HIGH 2): `#if 0 / #embed "big.bin" / #endif` with
+/// `pp_record_resolve_skipped` identifies without reading or consuming loc
+/// space, and a skipped include via an alternate path does not perturb
+/// `__FILE__` when live-included later.
+#[test]
+fn wp3865_skipped_embed_identify_only_and_alt_path_no_perturbation() {
+    use kiln_pp::{DirGroup, HeaderSearch, RealFs, SearchDirSpec, SearchList};
+    use kiln_source::{FileOrigin, WorkDir};
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp3865-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+
+    let big_bytes: Vec<u8> = (0..(16 * 1024 * 1024)).map(|i| 0x80u8 + (i % 128) as u8).collect();
+    std::fs::write(dir.join("big.bin"), &big_bytes).unwrap();
+    std::fs::write(dir.join("sub/a.h"), "const char* p = __FILE__;\n").unwrap();
+    let main_src = "\
+#if 0
+#embed \"big.bin\"
+#include \"sub/../sub/a.h\"
+#endif
+#include \"sub/a.h\"
+";
+    std::fs::write(dir.join("main.cpp"), main_src).unwrap();
+
+    let run_real = |resolve_skipped: bool| {
+        let wd = WorkDir::at(&dir).unwrap();
+        let sm = SourceManager::new();
+        sm.set_work_dir(wd.clone());
+        let interner = Interner::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let main = sm.load_file(std::path::Path::new("main.cpp")).unwrap();
+        let mut fs = RealFs::in_dir(wd);
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let hs = HeaderSearch::new(fs, list);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        let mut toks = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            toks.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
+        }
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        if resolve_skipped {
+            let skipped = rec.skipped_inclusions();
+            let big_fid = skipped[0].resolved_file().expect("big.bin Found");
+            assert_eq!(sm.file_origin(big_fid), FileOrigin::Identified);
+            assert!(!sm.is_loaded(big_fid));
+            assert!(
+                sm.file_loc_space_used() < 64 * 1024,
+                "16 MiB skipped embed leaked into loc space: {}",
+                sm.file_loc_space_used()
+            );
+            let a_skipped = skipped[1].resolved_file().expect("a.h Found");
+            let a_entered = rec.incs()[0].file.expect("a.h Entered");
+            assert_eq!(a_skipped, a_entered);
+            assert_eq!(sm.file_origin(a_entered), FileOrigin::Disk);
+            assert!(!sm.file_name(a_entered).contains(".."), "{}", sm.file_name(a_entered));
+        }
+        (toks, sm.file_loc_space_used())
+    };
+
+    let (toks_off, loc_off) = run_real(false);
+    let (toks_on, loc_on) = run_real(true);
+    assert_eq!(toks_off, toks_on, "skipped alternate path must not perturb __FILE__");
+    assert_eq!(loc_off, loc_on, "identify-only skipped probe must consume 0 loc space");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-3865 (LOW 5): a failed `HeaderFs::identify` (simulating `EACCES` /
+/// unreadable file) returns `NotFound` consistently in `probe_skipped`,
+/// matching live include (never `Unresolved`).
+#[test]
+fn wp3865_probe_skipped_eacces_parity() {
+    use kiln_pp::{
+        DirGroup, HeaderFs, HeaderSearch, IncludeResolver, MemoryFs, SearchDirSpec, SearchList,
+    };
+    use std::sync::Arc;
+
+    struct FailingIdentifyFs {
+        inner: MemoryFs,
+        fail_identify: bool,
+    }
+    impl HeaderFs for FailingIdentifyFs {
+        fn dir_identity(&mut self, path: &str) -> Option<String> {
+            self.inner.dir_identity(path)
+        }
+        fn is_dir(&mut self, path: &str) -> bool {
+            self.inner.is_dir(path)
+        }
+        fn open(&mut self, sm: &SourceManager, path: &str) -> Option<kiln_source::FileId> {
+            if self.fail_identify { None } else { self.inner.open(sm, path) }
+        }
+        fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<kiln_source::FileId> {
+            if self.fail_identify { None } else { self.inner.identify(sm, path) }
+        }
+        fn read(&mut self, path: &str) -> Option<Arc<[u8]>> {
+            self.inner.read(path)
+        }
+    }
+
+    let sm = SourceManager::new();
+    let mut fs = FailingIdentifyFs {
+        inner: MemoryFs::new().with_file("inc/secret.h", "int s;\n"),
+        fail_identify: true,
+    };
+    let list = SearchList::build(&[SearchDirSpec::new("inc", DirGroup::Angled)], true, &mut fs);
+    let mut hs = HeaderSearch::new(fs, list);
+    assert_eq!(
+        hs.probe_skipped(&sm, IncKind::Include, "secret.h", true, None, None),
+        SkippedIncResolution::NotFound
+    );
+    assert_eq!(
+        hs.probe_skipped(&sm, IncKind::Embed, "secret.h", false, None, None),
+        SkippedIncResolution::NotFound
+    );
+}
+
+/// WP-3963: identical `-D` redefinition of an active predefined macro keeps
+/// `DefSource::Predefined`, and `Provenance` (`CMDLINE` / `PREDEFINE`) flows
+/// transitively through conditionals, definitions, and `#undef`s.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_identical_cmdline_redef_and_transitive_predefine() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n#define __STDC_HOSTED__ 1\n";
+    let repro = "\
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#if __STDC_HOSTED__
+#define DEP_H 1
+#endif
+#ifndef DEP_H
+#include \"own2.h\"
+#endif
+int ok = DEP_G + DEP_H;
+";
+
+    let run_repro = |cmds: &[CmdMacro]| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", repro.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), cmds);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let dump = rec.dump(&sm, &interner, &[]);
+        let gnu_dep_sym = interner.intern("DEP_G");
+        let hosted_dep_sym = interner.intern("DEP_H");
+        let gnu_dep = rec.defs().iter().find(|d| d.def.name() == gnu_dep_sym).unwrap();
+        let hosted_dep = rec.defs().iter().find(|d| d.def.name() == hosted_dep_sym).unwrap();
+        let conds_prov: Vec<(CondKind, CondOutcome, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| rec.inclusion_of(&sm, c.hash) == IncContext::Main)
+            .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        (
+            gnu_dep.source,
+            gnu_dep.provenance,
+            hosted_dep.source,
+            hosted_dep.provenance,
+            conds_prov,
+            dump,
+        )
+    };
+
+    let base_res = run_repro(&[]);
+    let gnu_flag = run_repro(&[CmdMacro::Define("_GNU_SOURCE".into())]);
+    let hosted_flag = run_repro(&[CmdMacro::Define("__STDC_HOSTED__=1".into())]);
+    let both_flags = run_repro(&[
+        CmdMacro::Define("_GNU_SOURCE=1".into()),
+        CmdMacro::Define("__STDC_HOSTED__=1".into()),
+    ]);
+
+    assert_eq!(base_res.0, DefSource::File);
+    assert_eq!(base_res.1, Provenance::PREDEFINE);
+    assert_eq!(base_res.2, DefSource::File);
+    assert_eq!(base_res.3, Provenance::PREDEFINE);
+    // All four conditional openers (#ifdef _GNU_SOURCE, #ifndef DEP_G,
+    // #if __STDC_HOSTED__, #ifndef DEP_H) carry PREDEFINE and NOT CMDLINE.
+    let openers: Vec<_> = base_res.4.iter().filter(|(k, _, _)| k.is_opener()).collect();
+    assert_eq!(openers.len(), 4);
+    for &(_, _, p) in &openers {
+        assert_eq!(*p, Provenance::PREDEFINE);
+    }
+    // Identical `-D_GNU_SOURCE` and `-D__STDC_HOSTED__=1` give IDENTICAL provenance and dump!
+    assert_eq!(gnu_flag, base_res);
+    assert_eq!(hosted_flag, base_res);
+    assert_eq!(both_flags, base_res);
+
+    // Negative control 1: non-identical `-D_GNU_SOURCE=2` gets CMDLINE (not PREDEFINE).
+    let diff_val = run_repro(&[CmdMacro::Define("_GNU_SOURCE=2".into())]);
+    assert_eq!(diff_val.1, Provenance::CMDLINE);
+    assert_eq!(diff_val.4[0].2, Provenance::CMDLINE); // #ifdef _GNU_SOURCE
+    assert_eq!(diff_val.4[2].2, Provenance::CMDLINE); // #ifndef DEP_G
+
+    // Negative control 2: `-U_GNU_SOURCE -D_GNU_SOURCE=1` gets CMDLINE (not PREDEFINE).
+    let undef_redef = run_repro(&[
+        CmdMacro::Undef("_GNU_SOURCE".into()),
+        CmdMacro::Define("_GNU_SOURCE=1".into()),
+    ]);
+    assert_eq!(undef_redef.1, Provenance::CMDLINE);
+    assert_eq!(undef_redef.4[0].2, Provenance::CMDLINE);
+
+    // Negative control 3: `-U_GNU_SOURCE` alone gives CMDLINE to `#undef` and `#ifdef _GNU_SOURCE`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("u.cpp", "#ifdef _GNU_SOURCE\nint x;\n#endif\n".into()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(
+            base,
+            &PredefConfig::new(true),
+            &[CmdMacro::Undef("_GNU_SOURCE".into())],
+        );
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let u = rec.undefs().iter().find(|u| u.name == gnu_sym).unwrap();
+        assert_eq!(u.source, DefSource::CommandLine);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+        let c_ix = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind().is_opener()
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(c_ix), Provenance::CMDLINE);
+    }
+
+    // Negative control 4: `#ifdef USER_FLAG` (CMDLINE only), combined `#ifdef _GNU_SOURCE`
+    // + `#ifdef USER_FLAG` (BOTH PREDEFINE and CMDLINE), and `#else`/`#elif` propagation.
+    {
+        let src = "\
+#ifdef USER_FLAG
+#define ONLY_CMD 1
+#endif
+#if defined(_GNU_SOURCE) && defined(USER_FLAG)
+#define BOTH_EXPR 1
+#endif
+#ifdef _GNU_SOURCE
+#ifdef USER_FLAG
+#define BOTH_NESTED 1
+#endif
+#else
+#define ELSE_BRANCH 1
+#endif
+#ifdef NO_SUCH_MACRO
+#define PURE_SKIP 1
+#else
+#define PURE_FILE 1
+#endif
+";
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("neg.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(
+            base,
+            &PredefConfig::new(true),
+            &[CmdMacro::Define("USER_FLAG".into())],
+        );
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let prov_of = |name: &str| {
+            let sym = interner.intern(name);
+            rec.defs().iter().find(|d| d.def.name() == sym).unwrap().provenance
+        };
+        assert_eq!(prov_of("ONLY_CMD"), Provenance::CMDLINE);
+        assert_eq!(prov_of("BOTH_EXPR"), Provenance::PREDEFINE | Provenance::CMDLINE);
+        assert_eq!(prov_of("BOTH_NESTED"), Provenance::PREDEFINE | Provenance::CMDLINE);
+        assert_eq!(prov_of("PURE_FILE"), Provenance::EMPTY);
+        // `#else` after `#ifdef _GNU_SOURCE` carries PREDEFINE even though it has no reads.
+        let else_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main
+                    && c.kind() == CondKind::Else
+                    && c.outcome() == CondOutcome::NotTaken
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(else_c), Provenance::PREDEFINE);
+    }
+}
+
+/// WP-3970: `#define` and `#undef` inside skipped conditional groups are
+/// recorded in `PpRecord::skipped_macros()` without polluting `defs()`,
+/// `undefs()`, `MacroTable`, or emitting diagnostics on malformed lines.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3970_skipped_defines_and_undefs() {
+    use kiln_pp::{SkippedMacroIx, SkippedMacroKind};
+
+    let src = "\
+#define LIVE 1
+#if 0
+#define SKIP_OBJ 1
+#define SKIP_FN(x, y) ((x) + (y))
+#define SKIP_SPACE_OBJ (x)
+#undef LIVE
+#ifdef NESTED_DEAD
+#define INNER_DEF 42
+#undef INNER_DEF
+#endif
+#define
+#define 123 bad
+#define BAD_STR \"unterminated
+#undef
+#undef 99
+#endif
+#ifdef LIVE
+int keep = LIVE;
+#else
+#define ELSE_SKIP 2
+#undef ELSE_SKIP
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("skip_mac.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0, "skipped #define/#undef must emit zero errors");
+    assert_eq!(engine.warning_count(), 0, "skipped #define/#undef must emit zero warnings");
+
+    // Live macro table must NOT see any skipped #define or #undef!
+    assert!(pp.macros().is_defined(interner.intern("LIVE")));
+    assert!(!pp.macros().is_defined(interner.intern("SKIP_OBJ")));
+    assert!(!pp.macros().is_defined(interner.intern("SKIP_FN")));
+    assert!(!pp.macros().is_defined(interner.intern("INNER_DEF")));
+    assert!(!pp.macros().is_defined(interner.intern("ELSE_SKIP")));
+
+    let rec = pp.record().unwrap();
+    // Live defs/undefs must NOT contain any skipped #define/#undef!
+    let live_file_defs: Vec<_> =
+        rec.defs().iter().filter(|d| d.source == DefSource::File).map(|d| d.def.name()).collect();
+    assert_eq!(live_file_defs, vec![interner.intern("LIVE")]);
+    assert!(rec.undefs().iter().all(|u| u.source != DefSource::File));
+
+    // Check all 13 skipped macro directives in order.
+    let smacs = rec.skipped_macros();
+    assert_eq!(smacs.len(), 13, "got: {smacs:?}");
+    let summary: Vec<(SkippedMacroKind, Option<&str>, bool)> =
+        smacs.iter().map(|m| (m.kind, m.name(), m.is_function_like())).collect();
+    assert_eq!(
+        summary,
+        vec![
+            (SkippedMacroKind::Define, Some("SKIP_OBJ"), false),
+            (SkippedMacroKind::Define, Some("SKIP_FN"), true),
+            (SkippedMacroKind::Define, Some("SKIP_SPACE_OBJ"), false),
+            (SkippedMacroKind::Undef, Some("LIVE"), false),
+            (SkippedMacroKind::Define, Some("INNER_DEF"), false),
+            (SkippedMacroKind::Undef, Some("INNER_DEF"), false),
+            (SkippedMacroKind::Define, None, false),
+            (SkippedMacroKind::Define, None, false),
+            (SkippedMacroKind::Define, Some("BAD_STR"), false),
+            (SkippedMacroKind::Undef, None, false),
+            (SkippedMacroKind::Undef, None, false),
+            (SkippedMacroKind::Define, Some("ELSE_SKIP"), false),
+            (SkippedMacroKind::Undef, Some("ELSE_SKIP"), false),
+        ]
+    );
+    // Enclosing conditionals: INNER_DEF sits inside the nested Dead `#ifdef NESTED_DEAD`.
+    let outer_if = smacs[0].cond().unwrap();
+    let nested_ifdef = smacs[4].cond().unwrap();
+    assert_ne!(outer_if, nested_ifdef);
+    assert_eq!(rec.cond(nested_ifdef).outcome(), CondOutcome::Dead);
+    assert_eq!(smacs[5].cond(), Some(nested_ifdef));
+    let else_cond = smacs[11].cond().unwrap();
+    assert_eq!(rec.cond(else_cond).kind(), CondKind::Else);
+    assert_eq!(rec.cond(else_cond).outcome(), CondOutcome::NotTaken);
+    // Indexed and span lookup helpers.
+    assert_eq!(rec.skipped_macro(SkippedMacroIx::from_index(1)).name(), Some("SKIP_FN"));
+    let all_in: Vec<_> = rec
+        .skipped_macros_in(kiln_source::Span::new(sm.loc(main, 0), sm.loc(main, src.len() as u32)))
+        .collect();
+    assert_eq!(all_in.len(), 13);
+
+    // Dump contains `skipped-def` and `skipped-undef` lines.
+    let dump = rec.dump(&sm, &interner, &[]);
+    assert!(dump.contains("skipped-def skip_mac.cpp:"), "{dump}");
+    assert!(dump.contains(" SKIP_FN fn dir "), "{dump}");
+    assert!(dump.contains("skipped-undef skip_mac.cpp:"), "{dump}");
+
+    // Structure scope does not record skipped macros.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("skip_mac.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Structure;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert!(pp.record().unwrap().skipped_macros().is_empty());
+    }
+}
+
+/// WP-3971: `#define` and `#undef` in `-include` and `-imacros` files — and
+/// transitively in files `#include`d from them — get `DefSource::ForcedInclude`
+/// and `Provenance::CMDLINE` (flowing transitively into conditionals).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3971_forced_include_and_imacros_provenance() {
+    use kiln_pp::{MemoryFs, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Case 1: `-include dep/pre.h` defining `_GNU_SOURCE 1` and `#include`ing `sub.h`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main.cpp",
+                "#include \"dep/dep.h\"\n#include \"normal.h\"\nint v = SUB_MAC + NORM_MAC;\n"
+                    .into(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes.push("dep/pre.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("dep/pre.h", "#define _GNU_SOURCE 1\n#include \"sub.h\"\n")
+            .with_file("dep/sub.h", "#define SUB_MAC 7\n")
+            .with_file("dep/dep.h", "#ifndef _GNU_SOURCE\n#include \"own.h\"\n#endif\n#ifdef SUB_MAC\n#define FROM_SUB 1\n#endif\n")
+            .with_file("normal.h", "#define NORM_MAC 3\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let sub_sym = interner.intern("SUB_MAC");
+        let from_sub_sym = interner.intern("FROM_SUB");
+        let norm_sym = interner.intern("NORM_MAC");
+
+        let gnu_forced = rec.defs().iter().rfind(|d| d.def.name() == gnu_sym).unwrap();
+        assert_eq!(gnu_forced.source, DefSource::ForcedInclude);
+        assert_eq!(gnu_forced.provenance, Provenance::CMDLINE);
+
+        let sub_def = rec.defs().iter().find(|d| d.def.name() == sub_sym).unwrap();
+        assert_eq!(sub_def.source, DefSource::ForcedInclude);
+        assert_eq!(sub_def.provenance, Provenance::CMDLINE);
+
+        let from_sub_def = rec.defs().iter().find(|d| d.def.name() == from_sub_sym).unwrap();
+        assert_eq!(from_sub_def.source, DefSource::File);
+        assert_eq!(from_sub_def.provenance, Provenance::CMDLINE);
+
+        let norm_def = rec.defs().iter().find(|d| d.def.name() == norm_sym).unwrap();
+        assert_eq!(norm_def.source, DefSource::File);
+        assert_eq!(norm_def.provenance, Provenance::EMPTY);
+
+        // `#ifndef _GNU_SOURCE` in `dep/dep.h` gets CMDLINE!
+        let ifndef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifndef && rec.inclusion_of(&sm, c.hash) != IncContext::Builtin
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifndef_c), Provenance::CMDLINE);
+    }
+
+    // Case 2 (mirror): `-include dep/pre.h` with `#undef _GNU_SOURCE`, then `#ifdef _GNU_SOURCE`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", "#include \"dep/dep.h\"\nint x;\n".into()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes.push("dep/pre.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("dep/pre.h", "#undef _GNU_SOURCE\n")
+            .with_file("dep/dep.h", "#ifdef _GNU_SOURCE\n#include \"own.h\"\n#endif\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let u = rec.undefs().iter().find(|u| u.name == gnu_sym).unwrap();
+        assert_eq!(u.source, DefSource::ForcedInclude);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+
+        let ifdef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifdef && rec.inclusion_of(&sm, c.hash) != IncContext::Builtin
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifdef_c), Provenance::CMDLINE);
+    }
+
+    // Case 3: `-imacros dep/macs.h` (including transitive `#include "sub.h"`).
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual("main.cpp", "#ifdef IMAC_SUB\nint x = IMAC_SUB;\n#endif\n".into())
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_macro_includes.push("dep/macs.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "dep/macs.h",
+                "int discarded_token;\n#include \"sub.h\"\n#undef _GNU_SOURCE\n",
+            )
+            .with_file("dep/sub.h", "#define IMAC_SUB 99\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let sym = interner.intern("IMAC_SUB");
+        let d = rec.defs().iter().find(|d| d.def.name() == sym).unwrap();
+        assert_eq!(d.source, DefSource::ForcedInclude);
+        assert_eq!(d.provenance, Provenance::CMDLINE);
+        let u = rec.undefs().iter().find(|u| u.name == interner.intern("_GNU_SOURCE")).unwrap();
+        assert_eq!(u.source, DefSource::ForcedInclude);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+        let ifdef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifdef && rec.inclusion_of(&sm, c.hash) == IncContext::Main
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifdef_c), Provenance::CMDLINE);
+    }
+}
+
+/// WP-3977: `MacroDef::builtin()` exposes the `Builtin` enum variant for every
+/// builtin macro (`__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+/// `__INCLUDE_LEVEL__`, etc.) and returns `None` for non-builtin macros.
+#[test]
+fn wp3977_macro_def_builtin_accessor() {
+    use kiln_pp::Builtin;
+
+    let src = "\
+#define USER_MAC 42
+int a = __COUNTER__;
+int b = __LINE__;
+const char* c = __FILE__;
+const char* d = __FILE_NAME__;
+int e = __INCLUDE_LEVEL__;
+int f = USER_MAC;
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("b.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let expected = [
+        ("__COUNTER__", Some(Builtin::Counter)),
+        ("__LINE__", Some(Builtin::Line)),
+        ("__FILE__", Some(Builtin::File)),
+        ("__FILE_NAME__", Some(Builtin::FileName)),
+        ("__INCLUDE_LEVEL__", Some(Builtin::IncludeLevel)),
+        ("USER_MAC", None),
+    ];
+    let rec = pp.record().unwrap();
+    for (name, want) in expected {
+        let sym = interner.intern(name);
+        assert_eq!(pp.macros().get(sym).unwrap().builtin(), want, "MacroTable: {name}");
+        let exp = rec
+            .exps()
+            .iter()
+            .find(|e| rec.def(e.def).def.name() == sym)
+            .unwrap_or_else(|| panic!("expected expansion of {name}"));
+        assert_eq!(rec.def(exp.def).def.builtin(), want, "PpRecord: {name}");
+    }
+}
+
+/// HIGH-1 (WP-3963/WP-3970): skipped `#define` (and skipped `#undef` of a
+/// currently-defined macro) inside a provenanced conditional propagates that
+/// provenance to later conditionals testing or expanding the macro, without
+/// mutating `Interner`, OR-accumulating across multiple provenanced skipped
+/// groups, and clearing on a live `#define` / `#undef`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_high1_skipped_macro_provenance_propagation() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, SkippedMacroIx, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Case 1: Exact HIGH-1 repro with `-U_GNU_SOURCE` vs default.
+    let repro = "\
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#ifndef DEP_G
+int a;
+#endif
+";
+    for (undef_gnu, want_ifdef, want_ifndef, want_prov) in [
+        (false, CondOutcome::Taken, CondOutcome::NotTaken, Provenance::PREDEFINE),
+        (true, CondOutcome::NotTaken, CondOutcome::Taken, Provenance::CMDLINE),
+    ] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("h1.cpp", repro.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds: Vec<CmdMacro> =
+            if undef_gnu { vec![CmdMacro::Undef("_GNU_SOURCE".into())] } else { Vec::new() };
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        let main_conds: Vec<(CondIx, CondKind, CondOutcome, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| rec.inclusion_of(&sm, c.hash) == IncContext::Main)
+            .map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (ix, c.kind(), c.outcome(), rec.cond_provenance(ix))
+            })
+            .collect();
+        assert_eq!(main_conds[0].1, CondKind::Ifdef);
+        assert_eq!(main_conds[0].2, want_ifdef);
+        assert_eq!(main_conds[0].3, want_prov);
+        assert_eq!(main_conds[2].1, CondKind::Ifndef);
+        assert_eq!(main_conds[2].2, want_ifndef);
+        assert_eq!(main_conds[2].3, want_prov);
+        if undef_gnu {
+            assert_eq!(rec.skipped_macros().len(), 1);
+            assert_eq!(rec.skipped_macros()[0].name(), Some("DEP_G"));
+            assert_eq!(
+                rec.skipped_macro_provenance(SkippedMacroIx::from_index(0)),
+                Provenance::CMDLINE
+            );
+            let dump = rec.dump(&sm, &interner, &[]);
+            assert!(dump.contains("skipped-def h1.cpp:19 DEP_G prov cmdline dir"), "{dump}");
+        }
+    }
+
+    // Case 2: Skipped `#undef` of a defined macro vs an already-undefined macro,
+    // skipped `#define` of a defined macro, OR-accumulation across `PREDEFINE`
+    // and `CMDLINE`, live `#define`/`#undef` clearing, and Interner non-perturbation.
+    let src = "\
+#define KEEP_DEF 1
+#define REDEF_VAL 1
+#ifdef CMD_OFF
+#undef KEEP_DEF
+#undef ALREADY_UNDEF
+#define REDEF_VAL 2
+#define CLEARED_DEF 1
+#define CLEARED_UNDEF 1
+#define ONLY_SKIPPED_NAME 1
+#endif
+#ifdef KEEP_DEF
+#endif
+#ifndef ALREADY_UNDEF
+#endif
+#if REDEF_VAL == 1
+#endif
+#define CLEARED_DEF 2
+#ifdef CLEARED_DEF
+#endif
+#undef CLEARED_UNDEF
+#ifndef CLEARED_UNDEF
+#endif
+#ifndef _GNU_SOURCE
+#define BOTH_SKIP 1
+#endif
+#ifdef CMD_OFF
+#define BOTH_SKIP 2
+#endif
+#ifndef BOTH_SKIP
+#endif
+";
+    let run = |record: bool| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("h1b.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds = [CmdMacro::Undef("CMD_OFF".into())];
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = record;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let syms = interner.len();
+        let only_skipped_interned = interner.get("ONLY_SKIPPED_NAME").is_some();
+        let provs: Vec<(CondKind, CondOutcome, Provenance)> =
+            pp.record().map_or_else(Vec::new, |r| {
+                r.conds()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| {
+                        r.inclusion_of(&sm, c.hash) == IncContext::Main
+                            && c.kind() != CondKind::Endif
+                    })
+                    .map(|(i, c)| (c.kind(), c.outcome(), r.cond_provenance(CondIx::from_index(i))))
+                    .collect()
+            });
+        (syms, only_skipped_interned, provs)
+    };
+
+    let (syms_off, sk_off, _) = run(false);
+    let (syms_on, sk_on, provs) = run(true);
+    assert_eq!(syms_on, syms_off, "skipped macro recording must not perturb Interner");
+    assert!(!sk_off && !sk_on, "skipped-only name must never be interned");
+
+    // Expected non-Endif conditionals in order:
+    // 0: #ifdef CMD_OFF -> NotTaken, CMDLINE
+    // 1: #ifdef KEEP_DEF -> Taken, CMDLINE (from skipped #undef KEEP_DEF)
+    // 2: #ifndef ALREADY_UNDEF -> Taken, EMPTY (skipped #undef of already-undefined is no-op)
+    // 3: #if REDEF_VAL == 1 -> Taken, CMDLINE (from skipped #define REDEF_VAL 2)
+    // 4: #ifdef CLEARED_DEF -> Taken, EMPTY (cleared by live #define CLEARED_DEF 2)
+    // 5: #ifndef CLEARED_UNDEF -> Taken, EMPTY (cleared by live #undef CLEARED_UNDEF)
+    // 6: #ifndef _GNU_SOURCE -> NotTaken, PREDEFINE
+    // 7: #ifdef CMD_OFF -> NotTaken, CMDLINE
+    // 8: #ifndef BOTH_SKIP -> Taken, ALL (OR-accumulated PREDEFINE | CMDLINE)
+    assert_eq!(
+        provs,
+        vec![
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE),
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY),
+            (CondKind::If, CondOutcome::Taken, Provenance::CMDLINE),
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::EMPTY),
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY),
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::PREDEFINE),
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE),
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::ALL),
+        ]
+    );
+}
+
+/// MED-2 (WP-3963): `push_macro` / `pop_macro` preserves `-U` and skipped-directive
+/// provenance across define/undef/nested push-pop, and combines enclosing
+/// conditional provenance on `pop_macro`.
+#[test]
+fn wp3963_med2_push_pop_preserves_undef_and_skipped_provenance() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+    let src = "\
+#pragma push_macro(\"_GNU_SOURCE\")
+#define _GNU_SOURCE 2
+#pragma push_macro(\"_GNU_SOURCE\")
+#undef _GNU_SOURCE
+#pragma pop_macro(\"_GNU_SOURCE\")
+#ifdef _GNU_SOURCE
+#endif
+#pragma pop_macro(\"_GNU_SOURCE\")
+#ifdef _GNU_SOURCE
+#endif
+#ifdef _GNU_SOURCE
+#define DEP_S 1
+#endif
+#pragma push_macro(\"DEP_S\")
+#define DEP_S 2
+#pragma pop_macro(\"DEP_S\")
+#ifndef DEP_S
+#endif
+#define LOCAL 1
+#pragma push_macro(\"LOCAL\")
+#undef LOCAL
+#pragma pop_macro(\"LOCAL\")
+#ifdef LOCAL
+#endif
+#pragma push_macro(\"LOCAL\")
+#undef LOCAL
+#ifdef CMD_ON
+#pragma pop_macro(\"LOCAL\")
+#endif
+#ifdef LOCAL
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("m2.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let cmds = [CmdMacro::Undef("_GNU_SOURCE".into()), CmdMacro::Define("CMD_ON=1".into())];
+    let mut opts = PpOptions::new(Std::Cxx20);
+    opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+    let rec = pp.record().unwrap();
+    let provs: Vec<(CondKind, CondOutcome, Provenance)> = rec
+        .conds()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+        })
+        .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+        .collect();
+    assert_eq!(
+        provs,
+        vec![
+            // After inner pop: restored `#define _GNU_SOURCE 2` (file, EMPTY)
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::EMPTY),
+            // After outer pop: restored `-U_GNU_SOURCE` (CMDLINE)
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE),
+            // Guard for skipped `#define DEP_S 1`
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE),
+            // After push/define/pop of DEP_S: restored skipped_macro_prov (CMDLINE)
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::CMDLINE),
+            // Unconditional push/undef/pop of LOCAL: restored LOCAL (EMPTY)
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::EMPTY),
+            // `#ifdef CMD_ON` around conditional pop_macro("LOCAL")
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+            // `#ifdef LOCAL` after conditional pop_macro inside `#ifdef CMD_ON`: CMDLINE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+        ]
+    );
+}
+
+/// MED-A / LOW-2 (WP-3970): `Lexer::peek_macro_name_readonly` matches
+/// `kiln_lex`'s exact identifier-extent rules (UTF-8, XID, math profile,
+/// continuation recovery on non-XID UTF-8/UCN like `foo—bar`/`x€`/`ab—`,
+/// UCNs `\uXXXX`/`\UXXXXXXXX`/`\u{...}`/`\N{...}` including loose-matched
+/// `\N{...}`, `$` with/without `dollar_in_identifiers`, C89/C99/C11 tables,
+/// literal prefixes, `defined`, splices, comments, digraphs, raw strings,
+/// unterminated quotes, CRLF, `#elifdef`) with zero diagnostics and zero
+/// `Interner` perturbation, and matches live `Preprocessor` on the exact same
+/// lines.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
+    use kiln_lex::CStd;
+    use kiln_pp::SkippedMacroKind;
+    type ModeCase = (&'static str, fn() -> PpOptions, Option<&'static str>);
+
+    let src = concat!(
+        "#if 0\n",
+        "#define ab\u{00e9} 2\n",
+        "#define \u{00c1}x 1\n",
+        "#define ab\\u00e9 2\n",
+        "#define \\u00c1x 1\n",
+        "#define ab\\U000000e9 2\n",
+        "#define ab\\u{e9}(a) (a)\n",
+        "#define ab\\N{LATIN SMALL LETTER E WITH ACUTE} 2\n",
+        "#define ab\\N{latin small letter e with acute} 2\n",
+        "#define ab\\u00\\\ne9 2\n",
+        "#define ab\\u12 1\n",
+        "#define \\u12 1\n",
+        "#define ab\\N{NO_SUCH} 1\n",
+        "#define ab\\u2014 1\n",
+        "#define ab\\x 1\n",
+        "#define \\u0301 1\n",
+        "#define a\\u0301 1\n",
+        "#define foo\u{2014}bar 1\n",
+        "#define x\u{20ac} 1\n",
+        "#define ab\u{2014} 1\n",
+        "#define \u{2014}bad 1\n",
+        "#define \u{2202}x 1\n",
+        "#define x\u{00b2} 1\n",
+        "#define $foo 1\n",
+        "#define foo$bar 1\n",
+        "#define ab\\u00a0cd 1\n",
+        "#define ab\u{00a0}cd 1\n",
+        "#define L\"foo\"\n",
+        "#define defined 1\n",
+        "#define ab\\\r\ncd(x) x\r\n",
+        "#define /* c */ COMM_FN(x) x\n",
+        "%:define DIG_MAC 1\n",
+        "const char* raw = R\"(\n#define INSIDE_RAW_STRING 1\n)\";\n",
+        "#define UNTERM_STR \"unterminated\n",
+        "#elifdef SOME_MACRO\n",
+        "#undef ab\\u00e9\n",
+        "#endif\n",
+    );
+
+    let run = |record: bool| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m3.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = record;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rows: Vec<(SkippedMacroKind, Option<String>, bool)> =
+            pp.record().map_or_else(Vec::new, |r| {
+                r.skipped_macros()
+                    .iter()
+                    .map(|m| (m.kind, m.name().map(str::to_owned), m.is_function_like()))
+                    .collect()
+            });
+        (interner.len(), rows)
+    };
+
+    let (syms_off, _) = run(false);
+    let (syms_on, rows) = run(true);
+    assert_eq!(syms_on, syms_off, "skipped UTF-8/UCN scan must not perturb Interner");
+
+    let expected: Vec<(SkippedMacroKind, Option<&str>, bool)> = vec![
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("\u{00c1}x"), false),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("\u{00c1}x"), false),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), true),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false), // loose \N{...} recovers like kiln_lex
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("ab"), false), // \u12 malformed stops ident like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),       // leading \u12 -> None
+        (SkippedMacroKind::Define, Some("ab\\N{NO_SUCH}"), false), // invalid UCN kept like kiln_lex
+        (SkippedMacroKind::Define, Some("ab\u{2014}"), false), // non-XID UCN kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("ab"), false), // \x non-UCN stops ident like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),       // \u0301 not XID_Start -> None
+        (SkippedMacroKind::Define, Some("a\u{0301}"), false),
+        (SkippedMacroKind::Define, Some("foo\u{2014}bar"), false), // non-XID UTF-8 kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("x\u{20ac}"), false),      // € kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("ab\u{2014}"), false), // trailing — kept like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),               // leading — not allowed_initially
+        (SkippedMacroKind::Define, Some("\u{2202}x"), false),  // math profile start
+        (SkippedMacroKind::Define, Some("x\u{00b2}"), false),  // math profile continue
+        (SkippedMacroKind::Define, Some("$foo"), false),
+        (SkippedMacroKind::Define, Some("foo$bar"), false),
+        (SkippedMacroKind::Define, Some("ab"), false), // \u00a0 Unicode whitespace ends ident
+        (SkippedMacroKind::Define, Some("ab"), false), // raw U+00A0 whitespace ends ident
+        (SkippedMacroKind::Define, None, false),       // L"foo" is a string literal, not an ident
+        (SkippedMacroKind::Define, None, false),       // `defined` is rejected as a macro name
+        (SkippedMacroKind::Define, Some("abcd"), true), // CRLF line splice
+        (SkippedMacroKind::Define, Some("COMM_FN"), true),
+        (SkippedMacroKind::Define, Some("DIG_MAC"), false), // digraph %:define
+        // INSIDE_RAW_STRING inside R"(...)" is NOT a directive!
+        (SkippedMacroKind::Define, Some("UNTERM_STR"), false),
+        (SkippedMacroKind::Undef, Some("ab\u{00e9}"), false),
+    ];
+    let got: Vec<(SkippedMacroKind, Option<&str>, bool)> =
+        rows.iter().map(|(k, n, f)| (*k, n.as_deref(), *f)).collect();
+    assert_eq!(got, expected);
+
+    // Direct live-vs-skipped parity check: every single `#define` line made
+    // live in `kiln_pp` must yield the EXACT same `(Option<name>, fn_like)` as
+    // the skipped scanner!
+    let live_cases: &[&str] = &[
+        "#define ab\u{00e9} 2\n",
+        "#define \u{00c1}x 1\n",
+        "#define ab\\u00e9 2\n",
+        "#define \\u00c1x 1\n",
+        "#define ab\\U000000e9 2\n",
+        "#define ab\\u{e9}(a) (a)\n",
+        "#define ab\\N{LATIN SMALL LETTER E WITH ACUTE} 2\n",
+        "#define ab\\N{latin small letter e with acute} 2\n",
+        "#define ab\\u00\\\ne9 2\n",
+        "#define ab\\u12 1\n",
+        "#define \\u12 1\n",
+        "#define ab\\N{NO_SUCH} 1\n",
+        "#define ab\\u2014 1\n",
+        "#define ab\\x 1\n",
+        "#define \\u0301 1\n",
+        "#define a\\u0301 1\n",
+        "#define foo\u{2014}bar 1\n",
+        "#define x\u{20ac} 1\n",
+        "#define ab\u{2014} 1\n",
+        "#define \u{2014}bad 1\n",
+        "#define \u{2202}x 1\n",
+        "#define x\u{00b2} 1\n",
+        "#define $foo 1\n",
+        "#define foo$bar 1\n",
+        "#define ab\\u00a0cd 1\n",
+        "#define ab\u{00a0}cd 1\n",
+        "#define L\"foo\"\n",
+        "#define defined 1\n",
+        "#define ab\\\r\ncd(x) x\r\n",
+        "#define /* c */ COMM_FN(x) x\n",
+        "%:define DIG_MAC 1\n",
+        "#define UNTERM_STR \"unterminated\n",
+    ];
+    for &line in live_cases {
+        let eval_one = |skipped: bool, opts: PpOptions| -> (Option<String>, bool) {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let text = if skipped { format!("#if 0\n{line}#endif\n") } else { line.to_owned() };
+            let main = sm.add_virtual("parity.cpp", text).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(main);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().unwrap();
+            if skipped {
+                let row = rec.skipped_macros().first().expect("expected skipped row");
+                (row.name().map(str::to_owned), row.is_function_like())
+            } else {
+                rec.defs().iter().find(|d| d.source == DefSource::File).map_or((None, false), |d| {
+                    (Some(interner.as_str(d.def.name()).to_owned()), d.def.is_function_like())
+                })
+            }
+        };
+        let mut opts_live = PpOptions::new(Std::Cxx26);
+        opts_live.pp_record = true;
+        let mut opts_skip = PpOptions::new(Std::Cxx26);
+        opts_skip.pp_record = true;
+        assert_eq!(
+            eval_one(true, opts_skip),
+            eval_one(false, opts_live),
+            "skipped vs live mismatch for {line:?}"
+        );
+    }
+
+    // LOW-2: `-fno-dollars-in-identifiers` and C89/C99/C11 modes match live `kiln_lex`.
+    let mode_cases: &[ModeCase] = &[
+        (
+            "#define $foo 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.dollar_in_identifiers = false;
+                o.pp_record = true;
+                o
+            },
+            None,
+        ),
+        (
+            "#define foo$bar 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.dollar_in_identifiers = false;
+                o.pp_record = true;
+                o
+            },
+            Some("foo"),
+        ),
+        (
+            "#define ab\\u00e9 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C89);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            Some("ab"),
+        ),
+        (
+            "#define \u{2202}x 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C99);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            None, // C99 Annex D does not allow U+2202 initially (unlike XID + math profile)
+        ),
+        (
+            "#define \u{00e9}x 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C11);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            Some("\u{00e9}x"),
+        ),
+    ];
+    for &(line, make_opts, want) in mode_cases {
+        let eval = |skipped: bool| -> Option<String> {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let text = if skipped { format!("#if 0\n{line}#endif\n") } else { line.to_owned() };
+            let main = sm.add_virtual("mode.c", text).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, make_opts());
+            pp.enter_main_file(main);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().unwrap();
+            if skipped {
+                rec.skipped_macros().first().and_then(|r| r.name().map(str::to_owned))
+            } else {
+                rec.defs()
+                    .iter()
+                    .find(|d| d.source == DefSource::File)
+                    .map(|d| interner.as_str(d.def.name()).to_owned())
+            }
+        };
+        let sk = eval(true);
+        let lv = eval(false);
+        assert_eq!(sk.as_deref(), want, "skipped mismatch for {line:?}");
+        assert_eq!(sk, lv, "skipped vs live mismatch for {line:?}");
+    }
+}
+
+/// MED-4: `SkippedGuard` and `SkippedOnce` inclusions (`#pragma once` and
+/// `#ifndef` include guards) carry provenance from `-include` / provenanced
+/// conditionals, while normal un-provenanced includes stay `EMPTY`.
+/// LOW-1: `PpRecord::dump` prints `prov ...` on `inc`, `skipped-inc`,
+/// `skipped-def`, and `skipped-undef` lines.
+/// LOW-2: conditionals inside `-include` / `-imacros` files and their transitive
+/// `#include`s carry `Provenance::CMDLINE` (OR'd with condition provenance).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_med4_low1_low2_skipped_inc_once_guard_and_forced_conds() {
+    use kiln_pp::{MemoryFs, PredefConfig, Provenance, SkippedMacroIx, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Case 1: `-include a.h` -> `a.h` includes `once.h` (`#pragma once`) and
+    // `guard.h` (`#ifndef G_H / #define G_H`), plus conditionals inside
+    // `-include` / `-imacros` and transitive `#include` (LOW-2).
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main.cpp",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#include \"norm_once.h\"
+#include \"norm_once.h\"
+#include \"norm_guard.h\"
+#include \"norm_guard.h\"
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes.push("a.h".into());
+        cfg.implicit_macro_includes.push("imac.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "a.h",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#include \"sub.h\"
+#if 1
+#define IN_FORCED_IF 1
+#elif 0
+#define IN_FORCED_ELIF 1
+#else
+#define IN_FORCED_ELSE 1
+#endif
+#ifdef _GNU_SOURCE
+#define IN_FORCED_GNU 1
+#endif
+",
+            )
+            .with_file(
+                "sub.h",
+                "\
+#ifndef SUB_COND
+#define SUB_COND 1
+#endif
+",
+            )
+            .with_file(
+                "imac.h",
+                "\
+#ifdef IMAC_UNSET
+#define IMAC_DEAD 1
+#else
+#define IMAC_LIVE 1
+#endif
+",
+            )
+            .with_file("once.h", "#pragma once\nint from_once;\n")
+            .with_file("guard.h", "#ifndef G_H\n#define G_H 1\nint from_guard;\n#endif\n")
+            .with_file("norm_once.h", "#pragma once\nint norm_o;\n")
+            .with_file("norm_guard.h", "#ifndef NG_H\n#define NG_H 1\nint norm_g;\n#endif\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        let main_incs: Vec<(&str, IncKind, IncOutcome, Provenance)> = rec
+            .incs()
+            .iter()
+            .filter(|x| x.source.is_file() && rec.inclusion_of(&sm, x.hash) == IncContext::Main)
+            .map(|x| (&*x.written, x.kind, x.outcome, x.provenance))
+            .collect();
+        assert_eq!(main_incs.len(), 6);
+        // Forced-include induced skips get `Provenance::CMDLINE`:
+        assert_eq!(main_incs[0].0, "\"once.h\"");
+        assert_eq!(main_incs[0].2, IncOutcome::SkippedOnce);
+        assert_eq!(main_incs[0].3, Provenance::CMDLINE);
+
+        assert_eq!(main_incs[1].0, "\"guard.h\"");
+        assert!(matches!(main_incs[1].2, IncOutcome::SkippedGuard { def: Some(_) }));
+        assert_eq!(main_incs[1].3, Provenance::CMDLINE);
+
+        // Normal (non-forced) skips stay `Provenance::EMPTY`:
+        assert_eq!(main_incs[3].0, "\"norm_once.h\"");
+        assert_eq!(main_incs[3].2, IncOutcome::SkippedOnce);
+        assert_eq!(main_incs[3].3, Provenance::EMPTY);
+
+        assert_eq!(main_incs[5].0, "\"norm_guard.h\"");
+        assert!(matches!(main_incs[5].2, IncOutcome::SkippedGuard { def: Some(_) }));
+        assert_eq!(main_incs[5].3, Provenance::EMPTY);
+
+        // LOW-2: every non-Endif conditional inside `a.h`, `sub.h`, `imac.h` carries `CMDLINE`
+        // (and `#ifdef _GNU_SOURCE` inside `a.h` carries `ALL` = `CMDLINE | PREDEFINE`),
+        // while `#endif` stays `EMPTY`.
+        let mut saw_a_if = false;
+        let mut saw_a_elif = false;
+        let mut saw_a_else = false;
+        let mut saw_a_gnu = false;
+        let mut saw_sub_ifndef = false;
+        let mut saw_imac_ifdef = false;
+        let mut saw_imac_else = false;
+        for (i, c) in rec.conds().iter().enumerate() {
+            let Some((f, _)) = sm.offset_of(c.hash) else { continue };
+            let full_name = sm.file_name(f);
+            let fname = full_name.rsplit('/').next().unwrap_or(full_name);
+            let prov = rec.cond_provenance(CondIx::from_index(i));
+            if c.kind() == CondKind::Endif {
+                assert_eq!(prov, Provenance::EMPTY, "Endif in {fname} must have EMPTY prov");
+                continue;
+            }
+            if matches!(fname, "a.h" | "sub.h" | "imac.h" | "guard.h") {
+                assert!(
+                    prov.contains(Provenance::CMDLINE),
+                    "{fname} {:?} missing CMDLINE",
+                    c.kind()
+                );
+            }
+            match (fname, c.kind()) {
+                ("a.h", CondKind::If) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_a_if = true;
+                }
+                ("a.h", CondKind::Elif) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_a_elif = true;
+                }
+                ("a.h", CondKind::Else) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_a_else = true;
+                }
+                ("a.h", CondKind::Ifdef) => {
+                    assert_eq!(prov, Provenance::ALL);
+                    saw_a_gnu = true;
+                }
+                ("sub.h", CondKind::Ifndef) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_sub_ifndef = true;
+                }
+                ("imac.h", CondKind::Ifdef) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_imac_ifdef = true;
+                }
+                ("imac.h", CondKind::Else) => {
+                    assert_eq!(prov, Provenance::CMDLINE);
+                    saw_imac_else = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            saw_a_if
+                && saw_a_elif
+                && saw_a_else
+                && saw_a_gnu
+                && saw_sub_ifndef
+                && saw_imac_ifdef
+                && saw_imac_else
+        );
+
+        // LOW-1: dump prints `prov cmdline` on `inc` and `skipped-def` lines.
+        let dump = rec.dump(&sm, &interner, &[]);
+        assert!(dump.contains("include \"once.h\""), "{dump}");
+        assert!(dump.contains("skipped-once file once.h prov cmdline"), "{dump}");
+        assert!(
+            dump.contains("skipped-guard file guard.h guard guard.h:20 prov cmdline"),
+            "{dump}"
+        );
+        assert!(dump.contains("IN_FORCED_ELIF prov cmdline dir"), "{dump}");
+        assert!(dump.contains("IMAC_DEAD prov cmdline dir"), "{dump}");
+        // Verify API matches dump for `skipped_macro_provenance`.
+        for (i, sm_row) in rec.skipped_macros().iter().enumerate() {
+            if matches!(sm_row.name(), Some("IN_FORCED_ELIF" | "IN_FORCED_ELSE" | "IMAC_DEAD")) {
+                assert_eq!(
+                    rec.skipped_macro_provenance(SkippedMacroIx::from_index(i)),
+                    Provenance::CMDLINE
+                );
+            }
+        }
+    }
+
+    // Case 2: `#pragma once` inside a header first entered under `#ifdef _GNU_SOURCE`
+    // propagates `Provenance::PREDEFINE` onto a later `SkippedOnce` inclusion.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main2.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#include \"p_once.h\"
+#endif
+#include \"p_once.h\"
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new().with_file("p_once.h", "#pragma once\nint pv;\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        let incs: Vec<(&str, IncOutcome, Provenance)> =
+            rec.incs().iter().map(|x| (&*x.written, x.outcome, x.provenance)).collect();
+        assert_eq!(incs[0].2, Provenance::PREDEFINE);
+        assert_eq!(incs[1].1, IncOutcome::SkippedOnce);
+        assert_eq!(incs[1].2, Provenance::PREDEFINE);
+    }
+}
+
+/// HIGH-A (WP-3970): non-ASCII skipped macro names decode in O(1) per char
+/// (O(N) total), never quadratically scanning the remainder of the file.
+#[test]
+fn wp3970_high_a_non_ascii_skipped_macro_linear_scaling() {
+    let bench = |lines: usize| -> (std::time::Duration, usize) {
+        let mut src = String::with_capacity(lines * 24 + 16);
+        src.push_str("#if 0\n");
+        for i in 0..lines {
+            use std::fmt::Write as _;
+            let _ = writeln!(src, "#define \u{00e9}x{i} 1");
+        }
+        src.push_str("#endif\n");
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("scale.cpp", src).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        let t0 = Instant::now();
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let dt = t0.elapsed();
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        assert_eq!(rec.skipped_macros().len(), lines);
+        assert_eq!(rec.skipped_macros()[0].name(), Some("\u{00e9}x0"));
+        assert_eq!(
+            rec.skipped_macros()[lines - 1].name(),
+            Some(format!("\u{00e9}x{}", lines - 1).as_str())
+        );
+        (dt, rec.skipped_macros().len())
+    };
+
+    let (t_small, _) = bench(5_000);
+    let (t_large, _) = bench(20_000);
+    // 4x input must remain linear (nowhere near 16x quadratic blowup, and fast
+    // even under debug builds + busy CI).
+    let ratio = t_large.as_secs_f64() / t_small.as_secs_f64().max(0.001);
+    assert!(
+        ratio < 10.0 && t_large.as_secs_f64() < 5.0,
+        "non-ASCII skipped macro scan scaled non-linearly: 5k={t_small:?}, 20k={t_large:?} (ratio={ratio:.2})"
+    );
+}
+
+/// HIGH-B (WP-3963, WP-3971): Provenance crosses `#include` boundaries via
+/// `FileFrame::base_prov` while preserving `DefSource::File` (not
+/// `ForcedInclude`) for normal `#include`s:
+/// - Repro 1: `#ifdef CMD / #include "g.h" / #endif / #include "g.h"` with
+///   include guard `G_H` gives `skipped-guard ... prov cmdline`, matching
+///   `#pragma once`'s `skipped-once ... prov cmdline`.
+/// - Repro 2: `#ifdef CMD / #include "g.h" / #endif / #ifdef FROM_G` gives
+///   `prov cmdline` on `def FROM_G`, `undef`, `cond`, and the outer
+///   `#ifdef FROM_G`.
+/// - Transitive across nested includes (`#ifdef _GNU_SOURCE` -> `a.h` -> `b.h`)
+///   and macro-expanded `#include HDR` (`-DHDR="g.h"`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_high_b_provenance_crosses_include_boundaries() {
+    use kiln_pp::{CmdMacro, MemoryFs, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Repro 1 & 2: `-DCMD` with guarded `g.h` and `#pragma once` `p.h`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main.cpp",
+                "\
+#ifdef CMD
+#include \"g.h\"
+#include \"p.h\"
+#endif
+#include \"g.h\"
+#include \"p.h\"
+#ifdef FROM_G
+int x = 1;
+#endif
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds = [CmdMacro::Define("CMD=1".into())];
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "g.h",
+                "\
+#ifndef G_H
+#define G_H 1
+#define FROM_G 1
+#define TMP_G 1
+#undef TMP_G
+#endif
+",
+            )
+            .with_file("p.h", "#pragma once\nint from_p;\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        // `G_H` and `FROM_G` keep `DefSource::File` (normal `#include`) while
+        // inheriting `Provenance::CMDLINE` across the `#include` boundary.
+        let g_h = interner.intern("G_H");
+        let from_g = interner.intern("FROM_G");
+        let tmp_g = interner.intern("TMP_G");
+        let g_h_def = rec.defs().iter().find(|d| d.def.name() == g_h).unwrap();
+        assert_eq!(g_h_def.source, DefSource::File);
+        assert_eq!(g_h_def.provenance, Provenance::CMDLINE);
+        let from_g_def = rec.defs().iter().find(|d| d.def.name() == from_g).unwrap();
+        assert_eq!(from_g_def.source, DefSource::File);
+        assert_eq!(from_g_def.provenance, Provenance::CMDLINE);
+        let tmp_undef = rec.undefs().iter().find(|u| u.name == tmp_g).unwrap();
+        assert_eq!(tmp_undef.source, DefSource::File);
+        assert_eq!(tmp_undef.provenance, Provenance::CMDLINE);
+
+        // Both second `#include "g.h"` (`SkippedGuard`) and `#include "p.h"`
+        // (`SkippedOnce`) agree: both carry `Provenance::CMDLINE`!
+        let dump = rec.dump(&sm, &interner, &[]);
+        assert!(
+            dump.contains("skipped-guard file g.h guard g.h:20 prov cmdline"),
+            "Repro 1 failed:\n{dump}"
+        );
+        assert!(
+            dump.contains("skipped-once file p.h prov cmdline"),
+            "Repro 1 pragma once failed:\n{dump}"
+        );
+
+        // Inside `g.h`, `#ifndef G_H` has `CMDLINE`; after `#endif`, `#ifdef FROM_G`
+        // in `main.cpp` also has `CMDLINE`!
+        let main_conds: Vec<(CondKind, CondOutcome, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+            })
+            .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        assert_eq!(
+            main_conds,
+            vec![
+                (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+                (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+            ]
+        );
+        let g_cond = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                sm.offset_of(c.hash).is_some_and(|(f, _)| sm.file_name(f).ends_with("g.h"))
+                    && c.kind() == CondKind::Ifndef
+            })
+            .unwrap();
+        assert_eq!(rec.cond_provenance(CondIx::from_index(g_cond.0)), Provenance::CMDLINE);
+    }
+
+    // Nested `#ifdef _GNU_SOURCE` -> `a.h` -> `b.h` (`PREDEFINE` transitive)
+    // AND macro-expanded `#include HDR` (`-DHDR="h.h"` -> `CMDLINE` transitive).
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "nested.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#include \"a.h\"
+#endif
+#include \"b.h\"
+#ifdef FROM_B
+int y = 1;
+#endif
+#include HDR
+#include \"h.h\"
+#ifdef FROM_H
+int z = 1;
+#endif
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds = [CmdMacro::Define("HDR=\"h.h\"".into())];
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("a.h", "#include \"b.h\"\n")
+            .with_file("b.h", "#ifndef B_H\n#define B_H 1\n#define FROM_B 1\n#endif\n")
+            .with_file("h.h", "#ifndef H_H\n#define H_H 1\n#define FROM_H 1\n#endif\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        let dump = rec.dump(&sm, &interner, &[]);
+        assert!(
+            dump.contains("skipped-guard file b.h guard b.h:20 prov predefine"),
+            "nested PREDEFINE guard failed:\n{dump}"
+        );
+        assert!(
+            dump.contains("skipped-guard file h.h guard h.h:20 prov cmdline"),
+            "macro-expanded #include HDR guard failed:\n{dump}"
+        );
+        let main_conds: Vec<(CondKind, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+            })
+            .map(|(i, c)| (c.kind(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        assert_eq!(
+            main_conds,
+            vec![
+                (CondKind::Ifdef, Provenance::PREDEFINE), // #ifdef _GNU_SOURCE
+                (CondKind::Ifdef, Provenance::PREDEFINE), // #ifdef FROM_B
+                (CondKind::Ifdef, Provenance::CMDLINE),   // #ifdef FROM_H
+            ]
+        );
+    }
+}
+
+/// LOW-3 (WP-3963): Live `#undef` and skipped `#undef` of an already-undefined
+/// macro inside a provenanced conditional behave consistently (both are no-ops
+/// on `undef_prov`), while `-U` on the command line and live/skipped `#undef`
+/// of a defined macro still propagate provenance.
+#[test]
+fn wp3963_low3_live_and_skipped_undef_of_undefined_consistent() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+    let src = "\
+#define KEEP_LIVE 1
+#define KEEP_SKIP 1
+#ifdef CMD_ON
+#undef ALREADY_UNDEF_LIVE
+#undef KEEP_LIVE
+#endif
+#ifdef CMD_OFF
+#undef ALREADY_UNDEF_SKIP
+#undef KEEP_SKIP
+#endif
+#ifndef ALREADY_UNDEF_LIVE
+#endif
+#ifndef ALREADY_UNDEF_SKIP
+#endif
+#ifndef KEEP_LIVE
+#endif
+#ifdef KEEP_SKIP
+#endif
+#ifdef NEVER_DEF_CMDLINE
+#endif
+#ifndef _GNU_SOURCE
+#define PRIOR_SKIP 1
+#endif
+#ifdef CMD_ON
+#undef PRIOR_SKIP
+#endif
+#ifndef PRIOR_SKIP
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("low3.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let cmds = [
+        CmdMacro::Define("CMD_ON=1".into()),
+        CmdMacro::Undef("CMD_OFF".into()),
+        CmdMacro::Undef("NEVER_DEF_CMDLINE".into()),
+    ];
+    let mut opts = PpOptions::new(Std::Cxx20);
+    opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    // The live `#undef ALREADY_UNDEF_LIVE` row itself still carries `CMDLINE`
+    // because the directive sits inside `#ifdef CMD_ON`.
+    let already_live = interner.intern("ALREADY_UNDEF_LIVE");
+    let u_row = rec.undefs().iter().find(|u| u.name == already_live).unwrap();
+    assert_eq!(u_row.provenance, Provenance::CMDLINE);
+
+    let main_conds: Vec<(CondKind, CondOutcome, Provenance)> = rec
+        .conds()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+        })
+        .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+        .collect();
+    assert_eq!(
+        main_conds,
+        vec![
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // #ifdef CMD_ON
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE), // #ifdef CMD_OFF
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY), // ALREADY_UNDEF_LIVE (consistent!)
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY), // ALREADY_UNDEF_SKIP (consistent!)
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::CMDLINE), // KEEP_LIVE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // KEEP_SKIP
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE), // -UNEVER_DEF_CMDLINE
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::PREDEFINE), // #ifndef _GNU_SOURCE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // #ifdef CMD_ON
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::ALL), // PRIOR_SKIP: PREDEFINE | CMDLINE
+        ]
+    );
 }

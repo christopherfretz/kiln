@@ -444,6 +444,16 @@ impl<'a> AstBuilder<'a> {
         }
     }
 
+    /// Enters `d`'s name in the lookup tables again after
+    /// [`Self::unregister_name`] (a concept made before its
+    /// constraint-expression, spec/ast.md §4.6).
+    pub fn reregister_name(&mut self, d: DeclId) {
+        let n = *self.ast.decls.get(d);
+        if let Some(ctx) = n.ctx() {
+            self.register_name(ctx, n.name(), d, None, false, false);
+        }
+    }
+
     /// Takes `d` out of every lookup table [`AstBuilder::add`] entered
     /// its name in (the context and the enclosing ones an unscoped
     /// enumeration or inline namespace reaches): a redefined class or
@@ -476,7 +486,7 @@ impl<'a> AstBuilder<'a> {
     }
 
     fn is_inline_namespace(&self, ns: DeclId) -> bool {
-        self.ast.decls.namespace(self.ast.first(ns)).is_some_and(NamespaceData::is_inline)
+        self.ast.is_inline_namespace(ns)
     }
 
     /// The redeclaration link of a new declaration: joins `prev`'s group
@@ -1086,6 +1096,22 @@ impl<'a> AstBuilder<'a> {
         self.ast.decls.set_has_attrs(d);
     }
 
+    /// Prepends written attributes to the ones inherited while
+    /// matching an explicit function template specialization.
+    pub fn prepend_attrs(&mut self, d: DeclId, attrs: &[AttrId]) {
+        if attrs.is_empty() {
+            return;
+        }
+        let old = self.ast.attrs.of_decl(d);
+        let mut all = attrs.to_vec();
+        all.extend(self.ast.lists.iter::<AttrId>(old));
+        let list = self.ast.lists.push(&all);
+        if !self.ast.attrs.decl_attrs.refine(d, list) {
+            let _ = self.ast.attrs.decl_attrs.insert(d, list);
+        }
+        self.ast.decls.set_has_attrs(d);
+    }
+
     // ---------------------------------------------------------------------
     // Classes (spec/sema-class.md §8.1)
     // ---------------------------------------------------------------------
@@ -1104,6 +1130,7 @@ impl<'a> AstBuilder<'a> {
     /// `misc.friend()` set); a hidden friend enters its namespace's table
     /// with `LookupFlags::ADL_ONLY` (`FriendKind::Undeclared`). The class's
     /// `friends` list is written once at `}` ([`AstBuilder::set_friends`]).
+    /// Record how the friend bound with [`AstBuilder::set_friend_binding`].
     pub fn friend(&mut self, record: DeclId, loc: Loc, target: FriendTarget) -> DeclId {
         let h = DeclHead::new(record, DeclName::EMPTY, loc).access(Access::Public);
         match target {
@@ -1117,6 +1144,20 @@ impl<'a> AstBuilder<'a> {
                 Payload::None(owned_tag.map_or(0, RawId::raw)),
                 None,
             ),
+        }
+    }
+
+    /// Records the semantic decision for a written friend or its substitution.
+    pub fn set_friend_binding(
+        &mut self,
+        d: DeclId,
+        mut binding: crate::friend_form::FriendBinding,
+    ) {
+        debug_assert_eq!(self.ast.decls.get(d).kind(), DeclKind::Friend);
+        binding.bound = binding.bound.map(|t| self.ast.first(t));
+        let map = &mut self.ast.decls.cold.friend_bindings;
+        if !map.refine(d, binding) {
+            let _ = map.insert(d, binding);
         }
     }
 

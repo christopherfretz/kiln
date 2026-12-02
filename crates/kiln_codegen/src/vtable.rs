@@ -11,7 +11,6 @@ use kiln_abi::call::ArgKind;
 use kiln_abi::mangle::{self, Structor};
 use kiln_ast::class::{SubobjectId, Thunk, VTableComponent, VTableLayout};
 use kiln_ast::decl::{Access, ConstexprKind, DeclFlags, DeclKind, DefinitionBits, TagKind};
-use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -137,143 +136,49 @@ impl Cg<'_> {
 
     // ---- linkage -------------------------------------------------------
 
-    /// The key function of `rd` and its definition in this translation
-    /// unit, if any. Template patterns and instantiations have none
-    /// (Itanium C++ ABI 5.2.6; clang `computeKeyFunction`).
+    /// [`kiln_abi::emission::Emit::key_function`] (spec/abi.md "Emission query").
     fn key_function(&self, rd: DeclId) -> Option<(DeclId, Option<DeclId>)> {
-        let ast = self.ast;
-        let def = self.class_def(rd)?;
-        if self.class_is_templated_or_instantiated(def) {
-            return None;
-        }
-        let &k = ast.decls.cold.key_function.get(def)?;
-        let body =
-            ast.redecls_of(k).find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()));
-        Some((k, body))
+        self.em().key_function(rd)
     }
 
-    /// Whether class `def` is a template pattern, is dependent, or is a
-    /// (member) class instantiated from a template (any specialization
-    /// kind but an explicit specialization).
+    /// [`kiln_abi::emission::Emit::class_is_templated_or_instantiated`] (spec/abi.md "Emission query").
     fn class_is_templated_or_instantiated(&self, def: DeclId) -> bool {
-        let ast = self.ast;
-        let n = ast.decls.get(def);
-        if n.has(DeclFlags::DEPENDENT_CTX) || ast.described_template(def).is_some() {
-            return true;
-        }
-        let first = ast.first(def);
-        ast.spec_info(first).is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
-            || ast
-                .member_spec_info(first)
-                .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+        self.em().class_is_templated_or_instantiated(def)
     }
 
-    /// [`Self::class_explicit_inst_kind`] for the vtable and RTTI: a member
-    /// class already defined when its enclosing class was explicitly
-    /// instantiated by a definition keeps its implicit kind (Sema marks
-    /// the member classes that instantiation defined; clang
-    /// `InstantiateClassMembers`), so its vtable is emitted only if used.
+    /// [`kiln_abi::emission::Emit::vtable_explicit_inst_kind`] (spec/abi.md "Emission query").
     pub(crate) fn vtable_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
-        let ast = self.ast;
-        match self.class_explicit_inst_kind(first) {
-            Some(SpecKind::ExplicitInstantiationDefinition) => {
-                let own = ast
-                    .spec_info(first)
-                    .map(|(_, s)| s.kind)
-                    .or_else(|| ast.member_spec_info(first).map(|(_, m)| m.kind));
-                (own == Some(SpecKind::ExplicitInstantiationDefinition))
-                    .then_some(SpecKind::ExplicitInstantiationDefinition)
-            }
-            k => k,
-        }
+        self.em().vtable_explicit_inst_kind(first)
     }
 
-    /// The explicit instantiation kind of class `first`, itself or as a
-    /// member class of an explicitly instantiated class (the innermost
-    /// non-implicit kind decides; `None` when implicit or explicitly
-    /// specialized).
+    /// [`kiln_abi::emission::Emit::class_explicit_inst_kind`] (spec/abi.md "Emission query").
     pub(crate) fn class_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
-        let ast = self.ast;
-        let mut c = Some(first);
-        while let Some(d) = c {
-            if !matches!(
-                ast.decls.get(d).kind(),
-                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
-            ) {
-                return None;
-            }
-            let kind = ast
-                .spec_info(d)
-                .map(|(_, s)| s.kind)
-                .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
-            match kind {
-                Some(
-                    k @ (SpecKind::ExplicitInstantiationDeclaration
-                    | SpecKind::ExplicitInstantiationDefinition),
-                ) => return Some(k),
-                Some(SpecKind::ImplicitInstantiation | SpecKind::Undeclared) => {}
-                _ => return None,
-            }
-            c = ast.decls.get(d).ctx();
-        }
-        None
+        self.em().class_explicit_inst_kind(first)
     }
 
-    /// clang `getVTableLinkage` / `isVTableExternal` (at `-O0`).
+    /// clang `getVTableLinkage` / `isVTableExternal` (at `-O0`): a match over
+    /// [`kiln_abi::emission::Emit::vtable`] (spec/abi.md "Emission query").
     pub(crate) fn vtable_linkage(&self, rd: DeclId) -> VtLinkage {
-        let first = self.ast.first(rd);
-        if mangle::class_is_internal(self.ast, first) {
-            return VtLinkage::Internal;
-        }
-        if self.is_implicit_instantiation(first) {
-            return VtLinkage::LinkOnce;
-        }
-        // [temp.explicit]/14: `extern template` — the vtable is defined
-        // by the explicit instantiation definition elsewhere.
-        match self.vtable_explicit_inst_kind(first) {
-            Some(SpecKind::ExplicitInstantiationDeclaration) => return VtLinkage::External,
-            // Template instantiations have no key function (Itanium
-            // 5.2.6); an explicit instantiation definition is `weak_odr`.
-            Some(_) => return VtLinkage::Weak,
-            None => {}
-        }
-        // clang `isVTableExternal`: the tables of a class attached to a
-        // named module are emitted, strongly, only by the unit that
-        // defines it (spec/modules.md §7).
-        if let Some(def) = self.module_attached_class(first) {
-            return if self.ast.modules.owner(def).unit == 0 {
-                VtLinkage::Strong
-            } else {
+        use kiln_abi::emission::{Always, Emission, OnUse};
+        match self.em().vtable(rd) {
+            Emission::OnUse(OnUse::Internal) => VtLinkage::Internal,
+            Emission::OnUse(OnUse::ModuleImplementation) => VtLinkage::Strong,
+            Emission::OnUse(_) => VtLinkage::LinkOnce,
+            Emission::Always(Always::WeakOdr) => VtLinkage::Weak,
+            // An out-of-class `inline` key function's vtable is always
+            // emitted with `linkonce_odr` linkage (WP-3951).
+            Emission::Always(Always::Retained) => VtLinkage::LinkOnce,
+            // `Emit::vtable` does not answer `Weak`.
+            Emission::Always(Always::Strong | Always::Weak) => VtLinkage::Strong,
+            Emission::Elsewhere(_) | Emission::NoSymbol(_) | Emission::Unknown(_) => {
                 VtLinkage::External
-            };
-        }
-        match self.key_function(rd) {
-            None => VtLinkage::LinkOnce,
-            Some((_, None)) => VtLinkage::External,
-            // A key function defined in an imported unit's global module
-            // fragment: that unit's object defines the tables (a
-            // deviation from clang 22, which emits them in every importer
-            // and not in the module unit; spec/modules.md §7).
-            Some((_, Some(def))) if self.ast.modules.is_imported_named_unit_decl(def) => {
-                VtLinkage::External
-            }
-            Some((_, Some(def))) => {
-                if self.fn_is_inline(def) {
-                    VtLinkage::LinkOnce
-                } else {
-                    VtLinkage::Strong
-                }
             }
         }
     }
 
-    /// The definition of `rd` when it is a non-template class attached
-    /// to a named module (its tables belong to the module's unit).
+    /// [`kiln_abi::emission::Emit::module_attached_class`] (spec/abi.md "Emission query").
     fn module_attached_class(&self, rd: DeclId) -> Option<DeclId> {
-        self.class_def(rd).filter(|&def| {
-            self.ast.module_attachment(def).is_some()
-                && !self.class_is_templated_or_instantiated(def)
-        })
+        self.em().module_attached_class(rd)
     }
 
     /// clang `Decl::shouldEmitInExternalSource` in
@@ -497,9 +402,15 @@ impl Cg<'_> {
             .key_function
             .iter()
             .filter_map(|(c, _)| {
+                // A class attached to a named module: an interface or
+                // partition unit lists it in `module_dynamic_classes`, an
+                // importer never defines it; a module implementation unit
+                // defines it with its key function (`Emit::vtable`).
                 if self.class_def(c).is_some_and(|d| {
                     ast.module_attachment(d).is_some()
                         && !self.class_is_templated_or_instantiated(d)
+                        && (ast.modules.owner(d).unit != 0
+                            || self.em().unit_defines_module_vtables())
                 }) {
                     return None;
                 }
@@ -549,7 +460,7 @@ impl Cg<'_> {
             if ast.decls.get(c).has(DeclFlags::INVALID) {
                 continue;
             }
-            if self.vtable_linkage(c) == VtLinkage::Strong {
+            if matches!(self.vtable_linkage(c), VtLinkage::Strong | VtLinkage::LinkOnce) {
                 self.emit_vtable_def(c)?;
             }
         }
@@ -579,15 +490,7 @@ impl Cg<'_> {
     fn module_dynamic_classes(&self, mut locals: &[DeclId]) -> Vec<DeclId> {
         let ast = self.ast;
         let mut out = Vec::new();
-        let interface = ast.modules.units.first().is_some_and(|u| {
-            matches!(
-                u.kind,
-                UnitKind::Interface
-                    | UnitKind::PartitionInterface
-                    | UnitKind::PartitionImplementation
-            )
-        });
-        if !ast.modules.active || !interface {
+        if !self.em().unit_defines_module_vtables() {
             return out;
         }
         // A class definition: its own vtable, then its members.
@@ -2614,6 +2517,48 @@ impl Cg<'_> {
         }
     }
 
+    /// Whether class `rd` or any of its transitive base classes carries
+    /// `__attribute__((weak))` (clang `IsRecordTypeWeak`, WP-3955).
+    fn record_is_weak_for_rtti(&self, rd: DeclId) -> bool {
+        let Some(cache) = &self.weak_rtti else {
+            return false;
+        };
+        let ast = self.ast;
+        let first = ast.first(rd);
+        if let Some(&cached) = cache.borrow().get(&first) {
+            return cached;
+        }
+        let mut visited = Vec::new();
+        let mut stack = vec![first];
+        let mut weak = false;
+        while let Some(c) = stack.pop() {
+            if visited.contains(&c) {
+                continue;
+            }
+            visited.push(c);
+            if let Some(&cached) = cache.borrow().get(&c) {
+                if cached {
+                    weak = true;
+                    break;
+                }
+                continue;
+            }
+            if ast.is_weak_decl(c) {
+                weak = true;
+                break;
+            }
+            if let Some(def) = self.class_def(c) {
+                for b in ast.decls.bases(def, &ast.lists) {
+                    if let Some(br) = ast.types.as_record(b.ty) {
+                        stack.push(ast.first(br));
+                    }
+                }
+            }
+        }
+        cache.borrow_mut().insert(first, weak);
+        weak
+    }
+
     /// clang `getTypeInfoLinkage` for class `rd`.
     fn rtti_linkage(&self, rd: DeclId) -> VtLinkage {
         if mangle::class_is_internal(self.ast, rd) || self.class_def(rd).is_none() {
@@ -2621,7 +2566,13 @@ impl Cg<'_> {
         }
         // Without RTTI a `type_info` exists only for exception handling:
         // `linkonce_odr` in every TU that needs one.
-        if self.opts.rtti && self.is_dynamic(rd) {
+        if !self.opts.rtti {
+            return VtLinkage::LinkOnce;
+        }
+        if self.record_is_weak_for_rtti(rd) {
+            return VtLinkage::Weak;
+        }
+        if self.is_dynamic(rd) {
             return match self.vtable_linkage(rd) {
                 VtLinkage::Strong => VtLinkage::Strong,
                 VtLinkage::Weak => VtLinkage::Weak,

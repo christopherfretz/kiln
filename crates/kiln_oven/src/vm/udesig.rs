@@ -25,9 +25,10 @@
 //! store through the pointer (checked only on the side path of an
 //! allocation holding unions, `Oven::slow_access`), a placement new (which
 //! constructs that member, not another of the same type), an explicit
-//! destruction (which ends that member) and a pointer subtraction (two
-//! members are not one array, [expr.add]/5). Untagged pointers pay
-//! nothing.
+//! destruction (which ends that member), a pointer subtraction (two
+//! members are not one array, [expr.add]/5) and pointer arithmetic, whose
+//! extent is the designated member's, not a sibling array's
+//! (`Oven::ptr_add_desig`, WP-3869). Untagged pointers pay nothing.
 
 use kiln_source::fx::FxHashMap;
 
@@ -276,7 +277,7 @@ impl Oven {
 
     /// The member of union type `u` that a pointer's tag designates, if
     /// any.
-    pub(super) fn desig_member(&self, desig: u32, u: OTy) -> Option<u32> {
+    pub(crate) fn desig_member(&self, desig: u32, u: OTy) -> Option<u32> {
         if desig == 0 { None } else { self.udesig.member(desig, u) }
     }
 

@@ -25,6 +25,7 @@ pub(crate) mod udc;
 
 use std::ops::Range;
 
+use kiln_ast::decl::DeclFlags;
 use kiln_ast::types::RefQual;
 use kiln_ast::{AttrId, DeclId, QualType};
 use kiln_source::Loc;
@@ -432,6 +433,8 @@ pub(crate) struct SingleWrittenSpec {
     pub found: DeclId,
     /// The lookup-context (naming) class of a class member lookup.
     pub naming: Option<DeclId>,
+    /// The looked-up name (WP-3885).
+    pub name: kiln_ast::names::DeclName,
     /// What argument-dependent lookup saw.
     pub facts: Option<adl::AdlFacts>,
 }
@@ -633,7 +636,11 @@ impl Sema<'_, '_> {
     /// own rows, `instantiation.retained` among them, are
     /// [`kiln_ast::Ast::memory`]'s.
     pub fn memory(&self) -> kiln_ast::mem::MemReport {
-        self.overload_memory()
+        let mut r = self.overload_memory();
+        if let Some(row) = self.ref_mark_notes_row() {
+            r.push(row);
+        }
+        r
     }
 
     /// The memory overload resolution holds (spec/sema-overload.md §1.4):
@@ -769,6 +776,14 @@ impl Sema<'_, '_> {
         self.is_deleted_fn(f) || self.fn_spec(f).is_deleted()
     }
 
+    /// A rejected redefinition by `= delete` can still be the declaration
+    /// lookup finds for a deleted overload.
+    pub(crate) fn is_recovered_deleted_redeclaration(&self, f: DeclId) -> bool {
+        self.ast.decls.get(f).has(DeclFlags::INVALID)
+            && f != self.ast.first(f)
+            && self.is_deleted_fn(f)
+    }
+
     /// The declaration a note on the deleted function `f` points at, and
     /// whether the candidate note calls it "implicitly" deleted. For an
     /// explicit specialization of a function template, or of a member of
@@ -788,7 +803,11 @@ impl Sema<'_, '_> {
                     .ast
                     .member_spec_info(f)
                     .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization));
-        if spec { (self.ast.latest(f), true) } else { (f, false) }
+        if spec {
+            (self.ast.latest(f), true)
+        } else {
+            (f, self.is_recovered_deleted_redeclaration(f))
+        }
     }
 }
 

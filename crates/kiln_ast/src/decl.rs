@@ -1122,10 +1122,21 @@ impl VarSpec {
     /// instantiated static data member becomes inline with its deferred
     /// initializer and takes its form, [temp.inst]/4),
     /// and `cxx_for_range` (a for-range-declaration is known as one after
-    /// it is declared, clang `ActOnCXXForRangeDecl`), and the placeholder
-    /// kind (set when the initializer deduces the type).
-    pub const LATE: VarSpec =
-        VarSpec((3 << 14) | (1 << 13) | (1 << 12) | (1 << 10) | (1 << 9) | (1 << 6) | (1 << 5));
+    /// it is declared, clang `ActOnCXXForRangeDecl`), the placeholder
+    /// kind (set when the initializer deduces the type), and `constexpr` /
+    /// `constinit` (merged when a defining explicit specialization follows a
+    /// non-defining declaration, [temp.expl.spec]/14; WP-3892).
+    pub const LATE: VarSpec = VarSpec(
+        (3 << 14)
+            | (1 << 13)
+            | (1 << 12)
+            | (1 << 10)
+            | (1 << 9)
+            | (1 << 8)
+            | (1 << 7)
+            | (1 << 6)
+            | (1 << 5),
+    );
 
     /// The static-initialization fact recorded in bits 16 to 23
     /// (spec/ast.md §25; [`DeclArena::set_static_init_fact`]), if any.
@@ -1937,6 +1948,11 @@ pub struct ColdDeclData {
     /// (`DeclArena::friend_spec_locs`, spec/ast.md §23.2; WP-3732), inserted
     /// only when `specs` is non-empty.
     pub friend_spec_locs: ColdMap<DeclId, crate::friend_form::FriendDeclSpecLocs>,
+    /// The binding decision of a friend declaration (§23.7).
+    pub friend_bindings: ColdMap<DeclId, crate::friend_form::FriendBinding>,
+    /// Using-declaration IDs (zero for none), parallel to `FriendForm::found`
+    /// on a dependent template-id with several candidates and a using path.
+    pub friend_spec_using_candidates: ColdMap<DeclId, ListId>,
     /// An invalid declaration whose errors were all trapped → what failed
     /// to form (`DeclArena::subst_failed`, spec/ast.md §4.1 "Silent
     /// failures"; WP-3281). Every key is `INVALID`.
@@ -1998,6 +2014,8 @@ impl Default for ColdDeclData {
             written_ns: ColdMap::new("written_ns"),
             friend_form: ColdMap::new("friend_form"),
             friend_spec_locs: ColdMap::new("friend_spec_locs"),
+            friend_bindings: ColdMap::new("friend_bindings"),
+            friend_spec_using_candidates: ColdMap::new("friend_spec_using_candidates"),
             subst_failed: ColdMap::new("subst_failed"),
             written_decl_type: ColdMap::new("written_decl_type"),
             decl_qualifier: ColdMap::new("decl_qualifier"),
@@ -2006,7 +2024,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 42] {
+    fn rows(&self) -> [MemRow; 44] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2047,6 +2065,8 @@ impl ColdDeclData {
             self.closure_owner.mem_row(),
             self.friend_form.mem_row(),
             self.friend_spec_locs.mem_row(),
+            self.friend_bindings.mem_row(),
+            self.friend_spec_using_candidates.mem_row(),
             self.subst_failed.mem_row(),
             self.written_decl_type.mem_row(),
             self.decl_qualifier.mem_row(),
@@ -3095,6 +3115,15 @@ impl DeclArena {
     /// declaration's, not the template's ([temp.expl.spec]/13; WP-106).
     pub fn respecify_function(&mut self, f: DeclId, spec: FnSpec) {
         self.function_mut(f).spec = spec;
+    }
+
+    /// A deduction-only specialization has become a written declaration.
+    /// Its parameters are rebuilt from that declaration.
+    pub(crate) fn reset_spec_params(&mut self, f: DeclId) {
+        let n = &mut self.nodes[f.index() as usize];
+        n.flags = n.flags.without(DeclFlags::IMPLICIT);
+        self.min_args[n.data as usize] = MIN_ARGS_UNKNOWN;
+        self.function_mut(f).params = ListId::EMPTY;
     }
 
     /// Sets the parameter list of function `f` (once a non-empty list is

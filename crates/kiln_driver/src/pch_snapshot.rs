@@ -222,8 +222,53 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// namespace heads.
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
-/// version 216 (WP-3861) `TemplState::dependent_member_specs`.
-pub(crate) const FORMAT_VERSION: u32 = 216;
+/// version 216 (WP-3862, WP-3863, WP-3865) `FileEntry` identify-only tag (`IDENTIFIED`),
+/// `Preprocessor::import_entered`, and `SkippedInclusion::resolution` (`SkippedIncResolution`)
+/// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
+/// skipped-group inclusion resolution in `PpRecord`.
+/// version 217 (WP-3885) `AdlSet` bringer slices and written-reference lookup
+/// route sets (`route_sets`, `route_names`, `route_items`, `spec_ord_routes`).
+/// version 218 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
+/// `PpRecord::line_directives` (`LineDirective`), `Stage3::has_non_cond_reads`
+/// (`ReadOwner::{Cond, Inc, Line}`), and `Stage3::stack_reads_pool` /
+/// `Stage3::stack_read_ranges` (shared-prefix `ReadOwner::Stack` reads plus
+/// `reads_incomplete`).
+/// version 219 (WP-3875) `NamespaceHead::rbrace` in `DeclExtents::ns_heads`,
+/// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
+/// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
+/// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
+/// version 221 (WP-3903) diagnostic ID `cg_member_pointer_no_layout`.
+/// version 222 (WP-3943) diagnostic ID `sema_template_c_linkage`.
+/// version 223 (WP-3866) diagnostic ID `drv_verify_written_refs`;
+/// `RefLead::expr`, a mapped range's expression location; `Sema::lex_opts`
+/// (configuration) and `Sema::recent_toks` (scratch).
+/// version 224 (WP-3906) `PpRecord::shadow`, the shadow-preprocessing
+/// tables (not carried).
+/// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
+/// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
+/// version 226 (WP-3938) the diagnostic ID `sema_concept_self_reference`.
+/// version 227 (WP-3918) `WrittenRefsSection::marks_on`, `marks`, `spec_marks` and
+/// `inst_decls` (lookup-time marks), and the `Sema::lmarks` scratch field.
+/// version 228 (WP-3957) `TokenLessSelection::holder`, the defaulted
+/// comparisons' definition-context ordinary routes (`CompareState::ord_routes`)
+/// and `Sema::written_tl_patterns`, the pattern declarations of instantiated
+/// locals and closures (token-less holders).
+/// version 229 (WP-3919) `WrittenRefsSection::spec_misses`, the
+/// per-specialization rows no recording site could place, and
+/// `TemplState::conv_written_ret`.
+/// version 230 (batch 7) the combined schema of versions 227–229.
+/// version 231 (batch 8, WP-3958, WP-3986a, WP-3963, WP-3970, WP-3971)
+/// diagnostic ID `sema_extern_c_compat` (`Group::ExternCCompat`) and removal
+/// of `HeadBuild::c_linkage`; `DefSource::ForcedInclude`, `Provenance` on
+/// `Definition`/`Undef`/`Inclusion` and `Stage3::{cond_prov, undef_prov,
+/// skipped_macro_prov, push_prov, once_prov}`, and `PpRecord::skipped_macros`
+/// (`SkippedMacro`).
+/// version 232 (WP-4003) friend bindings and deferred using-declaration candidates.
+/// version 233 (WP-3860) `TemplState::dependent_subst_frame`.
+/// version 234 (WP-4004) first using-directive paths of written entries and
+/// definition-time candidates in `WrittenRefsSection`.
+/// version 235 (WP-3861) `TemplState::dependent_member_specs`.
+pub(crate) const FORMAT_VERSION: u32 = 235;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -265,6 +310,7 @@ fn excluded(args: &Args) -> Args {
         // §18.10.1): either side may differ.
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
+        written_ref_marks: d.written_ref_marks,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,
@@ -277,13 +323,20 @@ fn excluded(args: &Args) -> Args {
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
         dump_friend_forms: d.dump_friend_forms,
+        dump_friend_bindings: d.dump_friend_bindings,
         // The preprocessing record likewise: carried when the producer
         // recorded it, read when the consumer records (spec/pp.md
         // "Preprocessing record", stage 4).
         pp_record: d.pp_record,
         pp_record_scope: d.pp_record_scope,
+        pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
+        // Shadow preprocessing is the consumer's own: a restored prefix
+        // is `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing").
+        pp_shadow_volatile: d.pp_shadow_volatile,
+        pp_shadow_havoc: d.pp_shadow_havoc,
+        pp_shadow_params: d.pp_shadow_params,
         // The builtin-macro literal table is the consumer's own: a
         // snapshot carries none (spec/ast.md §22.4).
         builtin_literals: d.builtin_literals,
@@ -1346,6 +1399,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),
+        (args.dump_friend_bindings, "-fkiln-dump-friend-bindings"),
         (args.dump_pp_record, "-fkiln-dump-pp-record"),
         (args.cfg_stats, "-fkiln-cfg-stats"),
         (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),
@@ -1576,6 +1630,10 @@ pub(crate) fn produce(
     // header pass's output, not the snapshot pass's.
     a.pp_record = a.pp_record || a.dump_pp_record;
     a.dump_pp_record = false;
+    // The consumer does not carry the header pass's divergence.
+    a.pp_shadow_volatile.clear();
+    a.pp_shadow_havoc = None;
+    a.pp_shadow_params = false;
     let written = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let gate = Single { header, written: Arc::clone(&written) };
     let stderr = if single {

@@ -29,7 +29,7 @@ use crate::constfold::int_info;
 use crate::conv::{self, ArithConvKind, ConvCtx, ConvError};
 use crate::init::InitList;
 use crate::literal;
-use crate::lookup::LookupKind;
+use crate::lookup::{Found, LookupKind, WalkProvenance};
 use crate::overload::oper::{OperForm, OperResult};
 use crate::type_diff::DiffArgs as _;
 use crate::vector_ops::VecParts;
@@ -842,6 +842,22 @@ impl Sema<'_, '_> {
     /// implicit-conversion warnings (clang's `CheckCompletedExpr`
     /// location: the declared variable, `return`).
     pub(crate) fn act_on_full_expr_at(&mut self, e: ExprId, cc: Loc) -> ExprId {
+        self.act_on_full_expr_in(e, cc, false)
+    }
+
+    /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
+    /// is the operand of a `return` whose dependent non-reference return
+    /// type deferred return-value conversion, so potential results of `e`
+    /// that can undergo lvalue-to-rvalue conversion at instantiation are
+    /// deferred rather than diagnosed as odr-uses in the template pattern
+    /// (WP-4011).
+    pub(crate) fn act_on_full_expr_in(
+        &mut self,
+        e: ExprId,
+        cc: Loc,
+        deferred_ret_l2r: bool,
+    ) -> ExprId {
+        let orig_e = e;
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
         let mut by_call = CallOperands::new(self.pending_var_init());
@@ -896,7 +912,21 @@ impl Sema<'_, '_> {
         }
         let constant = ConstantCandidates::new(constant);
         if !self.potential_caps.is_empty() && self.in_template() {
-            self.resolve_potential_captures(e, &constant, &mut by_call);
+            let deferred_l2r = if deferred_ret_l2r {
+                let mut v = Vec::new();
+                let n = *self.ast.exprs.get(orig_e);
+                let ct = n.ty();
+                if n.value_category().is_glvalue()
+                    && !self.ast.types.is_array(ct)
+                    && !self.ast.types.is_function(ct)
+                {
+                    self.l2r_potential_results(orig_e, &mut v);
+                }
+                Some(ConstantCandidates::new(v))
+            } else {
+                None
+            };
+            self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
         }
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
@@ -2121,8 +2151,15 @@ impl Sema<'_, '_> {
     /// (spec/sema-overload.md §2.1–§2.2), and a function it names
     /// directly is marked referenced only by [`Sema::act_on_call`] once
     /// the call is known not to be dependent ([temp.dep.candidate]).
-    pub fn act_on_call_name(&mut self, name: Symbol, loc: Loc) -> ExprId {
-        self.act_on_call_name_dn(DeclName::ident(name), loc)
+    /// `classified`: the parser classified the name where a declaration
+    /// or type-id could begin (clang's `ClassifyName`, which forms the
+    /// overload set even of a lone invalid function; else clang's
+    /// `CheckDeclInExpr` makes the reference an undiagnosed error).
+    pub fn act_on_call_name(&mut self, name: Symbol, loc: Loc, classified: bool) -> ExprId {
+        let saved = std::mem::replace(&mut self.classified_call_ref, classified);
+        let e = self.act_on_call_name_dn(DeclName::ident(name), loc);
+        self.classified_call_ref = saved;
+        e
     }
 
     /// True if `d` is declared directly in a function body (a block-scope
@@ -2157,17 +2194,22 @@ impl Sema<'_, '_> {
     /// operand of unary `&` (clang's `isAddressOfOperand`). A qualified
     /// name there that names a non-static member forms no implicit member
     /// access in a lambda, so `&C::m` does not capture `this`
-    /// ([expr.prim.id.general]/3, [expr.prim.lambda.capture]/8).
+    /// ([expr.prim.id.general]/3, [expr.prim.lambda.capture]/8). The parser
+    /// also identifies a qualified callee classified while scanning for
+    /// a declaration.
     pub fn act_on_id_expression_in(
         &mut self,
         name: Symbol,
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
         address_operand: bool,
+        classified_call: bool,
     ) -> ExprId {
         let addr = address_operand && qualifier.is_some();
         let saved = std::mem::replace(&mut self.address_operand, addr);
+        let saved_classified = std::mem::replace(&mut self.classified_call_ref, classified_call);
         let e = self.act_on_id_expression(name, loc, qualifier);
+        self.classified_call_ref = saved_classified;
         self.address_operand = saved;
         e
     }
@@ -2220,6 +2262,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Looks up a qualified expression name and carries the namespace
+    /// walk to its written-reference row. The namespace lookup records
+    /// its lookup-time mark through `lookup_in_dn` in either mode.
+    pub(crate) fn lookup_qualified_expr_name(
+        &self,
+        qualifier: DeclId,
+        name: DeclName,
+    ) -> (Found, Option<WalkProvenance>) {
+        if self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && !self.ast.lookup.has_no_using_directives()
+            && matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            let (found, walk) =
+                self.lookup_qualified_walk(qualifier, name, LookupKind::Ordinary, true);
+            (found, Some(walk))
+        } else {
+            (self.lookup_qualified_dn(qualifier, name, LookupKind::Ordinary), None)
+        }
+    }
+
     /// [`Sema::act_on_id_expression`] for any unqualified-id: an
     /// identifier, an operator-function-id or a conversion-function-id
     /// ([expr.prim.id.unqual]/1; WP-121).
@@ -2230,6 +2293,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
     ) -> ExprId {
+        let classified = std::mem::take(&mut self.classified_call_ref);
         let written = qualifier;
         let nns = qualifier.map(|q| q.nns);
         let begin = qualifier.map(|q| q.loc);
@@ -2249,9 +2313,13 @@ impl Sema<'_, '_> {
             Some(q) => self.declare_implicit_named(q, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
-            None => self.lookup_name_dn(name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => self.lookup_qualified_expr_name(q, name),
+            None if self.records_written_refs() && self.inst.stack.is_empty() => {
+                let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
+                (f, Some(p))
+            }
+            None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
         let found = self.conversion_template_fallback(found, qualifier, name, loc);
         if self.diagnose_member_ambiguity(&found, name, loc) {
@@ -2267,16 +2335,45 @@ impl Sema<'_, '_> {
                     && self.ast.decls.get(d).flags().contains(DeclFlags::INVALID)
             })
             && let Some(sym) = name.as_ident()
-            && let Some(b) = self.lazily_create_builtin(sym, loc)
+            && let Some(b) = self.lookup_builtin(sym, loc)
         {
             return self.build_decl_ref(b, loc);
+        }
+        // ClassifyName diagnoses a qualified singleton's deleted use
+        // even when its latest declaration failed the redefinition check.
+        if classified
+            && qualifier.is_some()
+            && let [d] = found.decls[..]
+        {
+            let d = self.ast.strip_shadow(d);
+            if self.kind_of(d) == DeclKind::Function && self.is_recovered_deleted_redeclaration(d) {
+                self.diagnose_deleted_use(d, loc);
+                return self.recover_err(&[], loc);
+            }
+        }
+        // clang's `CheckDeclInExpr` (`BuildDeclarationNameExpr`): a name
+        // whose lookup found only invalid functions (its `resolveKind`
+        // keeps one) is an erroneous expression, undiagnosed; a call of
+        // it reports nothing. Not an unqualified callee the parser
+        // classified (`classified`), which clang's `ClassifyName` makes
+        // an overload set without the check: the call is resolved
+        // against the invalid function (WP-288).
+        let checked = !(self.deferring_call_ref && classified);
+        if checked
+            && !found.decls.is_empty()
+            && found.decls.iter().all(|&d| {
+                let d = self.ast.strip_shadow(d);
+                self.kind_of(d) == DeclKind::Function && self.is_invalid_candidate(d)
+            })
+        {
+            return self.recover_err(&[], loc);
         }
         let Some(&d) = found.decls.first() else {
             // A builtin is declared in the global namespace on first use,
             // so `::__builtin_memmove` names it too (clang).
             if qualifier.is_none_or(|q| q == self.ast.tu)
                 && let Some(sym) = name.as_ident()
-                && let Some(b) = self.lazily_create_builtin(sym, loc)
+                && let Some(b) = self.lookup_builtin(sym, loc)
             {
                 let e = self.build_decl_ref(b, loc);
                 self.set_qualified_begin(e, begin, loc);
@@ -2390,7 +2487,7 @@ impl Sema<'_, '_> {
                         == Some(self.ast.tu)
             })
             && let Some(sym) = name.as_ident()
-            && let Some(b) = self.lazily_create_builtin(sym, loc)
+            && let Some(b) = self.lookup_builtin(sym, loc)
         {
             found.decls.push(b);
             if !found.found.is_empty() {
@@ -2441,6 +2538,7 @@ impl Sema<'_, '_> {
                 self.module_note_overload_set(&found.decls, loc);
             }
             self.set_overload_begin(e, begin, loc);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         let fns = found.decls.iter().all(|&x| self.ast.decls.get(x).kind().is_function());
@@ -2448,12 +2546,8 @@ impl Sema<'_, '_> {
         // `resolveKind` ignores an invalid declaration unless it is the
         // only one left (redeclarations of an invalid function are
         // invalid and off its chain, WP-288).
-        let mut valid: Vec<DeclId> = found
-            .decls
-            .iter()
-            .copied()
-            .filter(|&x| !self.ast.decls.get(x).has(DeclFlags::INVALID))
-            .collect();
+        let mut valid: Vec<DeclId> =
+            found.decls.iter().copied().filter(|&x| !self.is_invalid_candidate(x)).collect();
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());
         }
@@ -2479,6 +2573,7 @@ impl Sema<'_, '_> {
         if fns && (valid.len() > 1 || self.call_uses_adl(&valid, qualifier.is_none())) {
             let e = self.overload_name_ref(name, &found, &valid, qualifier.is_none(), nns, loc);
             self.set_overload_begin(e, begin, loc);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         if fns && valid.len() == 1 {
@@ -2557,6 +2652,9 @@ impl Sema<'_, '_> {
         if let Some(naming) = found.naming {
             self.note_last_naming(e, naming);
         }
+        if self.kind_of(d).is_function() {
+            self.note_expr_walk_prov(e, walk_prov);
+        }
         e
     }
 
@@ -2616,7 +2714,7 @@ impl Sema<'_, '_> {
     pub(crate) fn overload_name_ref(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         unqualified: bool,
         nns: Option<kiln_ast::NnsId>,
@@ -2650,7 +2748,7 @@ impl Sema<'_, '_> {
     fn implicit_member_overload(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,
@@ -6006,6 +6104,13 @@ impl Sema<'_, '_> {
         if self.ovl.single_specs.len() > parked {
             self.finish_single_written_specs(parked);
         }
+        if self.records_written_refs() {
+            if !self.is_err_expr(r) {
+                self.note_written_direct_call(callee);
+            }
+            let c = self.ignore_parens(callee);
+            self.written_walk_prov.exprs.remove(&c);
+        }
         r
     }
 
@@ -7377,7 +7482,7 @@ impl Sema<'_, '_> {
         if text.get(i) != Some(&b'(') {
             return None;
         }
-        let open = sm.loc(file, u32::try_from(i).ok()?);
+        let open = sm.loc_in_range_of(kw, u32::try_from(i).ok()?)?;
         Some(kiln_source::Span::new(open, self.token_end(rparen).unwrap_or(rparen)))
     }
 

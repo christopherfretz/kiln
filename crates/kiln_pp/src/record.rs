@@ -26,8 +26,11 @@ use crate::macros::MacroDef;
 use crate::options::PpRecordScope;
 
 mod carry;
+mod shadow;
 mod stage3;
 pub use carry::RecordCarry;
+pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
+pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 
 /// A definition's index in [`PpRecord::defs`].
@@ -72,14 +75,96 @@ pub enum DefSource {
     File,
     /// A builtin macro (`__LINE__`, `__has_include`, `_Pragma`, ...).
     Builtin,
-    /// The predefines text of `<built-in>`.
+    /// The predefines text of `<built-in>` (including an identical `-D`
+    /// redefinition of an active predefined macro, WP-3963).
     Predefined,
     /// The `<command line>` part of the predefines buffer (`-D`, `-U`) or
     /// [`crate::PpOptions::defines`] / `undefines`.
     CommandLine,
+    /// A `#define`, `#undef`, or inclusion inside a file entered via
+    /// `-include` or `-imacros`, or transitively `#include`d from one
+    /// (WP-3971).
+    ForcedInclude,
     /// Not seen being defined: restored from a PCH snapshot or a
     /// preprocessor-state record, or imported; registered when first met.
     Restored,
+}
+
+impl DefSource {
+    /// Written in a physical source file (`File` or `ForcedInclude`).
+    pub const fn is_file(self) -> bool {
+        matches!(self, DefSource::File | DefSource::ForcedInclude)
+    }
+
+    /// Injected by the command line (`CommandLine` or `ForcedInclude`).
+    pub const fn is_command_line(self) -> bool {
+        matches!(self, DefSource::CommandLine | DefSource::ForcedInclude)
+    }
+
+    /// The direct [`Provenance`] implied by this source alone.
+    pub const fn direct_provenance(self) -> Provenance {
+        match self {
+            DefSource::Predefined => Provenance::PREDEFINE,
+            DefSource::CommandLine | DefSource::ForcedInclude => Provenance::CMDLINE,
+            DefSource::File | DefSource::Builtin | DefSource::Restored => Provenance::EMPTY,
+        }
+    }
+}
+
+/// Transitive macro/directive provenance flags (spec/pp.md "Preprocessing
+/// record", WP-3963, WP-3971): whether a conditional, definition, `#undef`, or
+/// inclusion depends on command-line inputs (`-D`, `-U`, `-include`,
+/// `-imacros`) and/or predefined macros (`<built-in>`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Snap)]
+pub struct Provenance(u8);
+
+impl Provenance {
+    /// Purely source-driven (no command-line or predefined provenance).
+    pub const EMPTY: Provenance = Provenance(0);
+    /// Depends on a command-line input: a `-D` (other than an identical
+    /// redefinition of an active predefined macro), a `-U`, or a `#define` /
+    /// `#undef` inside a `-include` / `-imacros` file (or transitively its
+    /// `#include`s).
+    pub const CMDLINE: Provenance = Provenance(1);
+    /// Depends on a predefined macro (including an identical `-D`
+    /// redefinition of an active predefined macro).
+    pub const PREDEFINE: Provenance = Provenance(2);
+    /// All defined provenance bits.
+    pub const ALL: Provenance = Provenance(Self::CMDLINE.0 | Self::PREDEFINE.0);
+
+    /// No provenance flag is set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// All bits in `other` are set.
+    pub const fn contains(self, other: Provenance) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// The raw flag bits.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// True if no reserved bits are set.
+    pub(crate) const fn is_valid(self) -> bool {
+        self.0 & !Self::ALL.0 == 0
+    }
+}
+
+impl std::ops::BitOr for Provenance {
+    type Output = Provenance;
+
+    fn bitor(self, rhs: Provenance) -> Provenance {
+        Provenance(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for Provenance {
+    fn bitor_assign(&mut self, rhs: Provenance) {
+        self.0 |= rhs.0;
+    }
 }
 
 /// How a definition stopped being in effect (the latest event).
@@ -103,6 +188,9 @@ pub struct Definition {
     pub def: Rc<MacroDef>,
     /// Where it came from.
     pub source: DefSource,
+    /// Transitive provenance: direct provenance of `source` unioned with the
+    /// enclosing conditional's provenance (WP-3963, WP-3971).
+    pub provenance: Provenance,
     /// The `#` of the `#define` (invalid for builtin and restored ones).
     pub hash: Loc,
     /// The end of the directive: the newline of its last line (invalid
@@ -194,10 +282,118 @@ pub struct Undef {
     pub name_loc: Loc,
     /// The name.
     pub name: Symbol,
-    /// `File`, `Predefined` or `CommandLine`.
+    /// `File`, `Predefined`, `CommandLine` or `ForcedInclude`.
     pub source: DefSource,
+    /// Transitive provenance: direct provenance of `source` unioned with the
+    /// enclosing conditional's provenance (WP-3963, WP-3971).
+    pub provenance: Provenance,
     /// The definition it ended, if the name was defined.
     pub ended: Option<DefIx>,
+}
+
+/// A skipped `#define` or `#undef` directive's index in
+/// [`PpRecord::skipped_macros`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
+pub struct SkippedMacroIx(u32);
+
+impl SkippedMacroIx {
+    /// The index.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The row at position `i` of [`PpRecord::skipped_macros`].
+    ///
+    /// # Panics
+    /// If `i` does not fit in a `u32`.
+    pub fn from_index(i: usize) -> SkippedMacroIx {
+        SkippedMacroIx(u32::try_from(i).expect("a row index"))
+    }
+}
+
+/// Which macro directive was met inside a skipped conditional group
+/// (spec/pp.md "Preprocessing record", WP-3970).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Snap)]
+pub enum SkippedMacroKind {
+    /// `#define`.
+    Define,
+    /// `#undef`.
+    Undef,
+}
+
+/// One `#define` or `#undef` directive met inside a skipped conditional group
+/// (48 bytes plus any macro name text; spec/pp.md "Preprocessing record",
+/// WP-3970).
+///
+/// Kept separate from [`PpRecord::defs`] and [`PpRecord::undefs`] so no
+/// consumer can confuse a skipped directive with an active macro definition.
+/// Stores the spelled macro name without interning into [`Interner`] so
+/// skipped groups never alter symbol numbering when recording is enabled.
+#[derive(Clone, Debug, PartialEq, Eq, Snap)]
+pub struct SkippedMacro {
+    /// The directive's `#`: its key.
+    pub hash: Loc,
+    /// The end of the directive's logical line (same definition as
+    /// [`Conditional::end`]: past line splices and multi-line block comments).
+    pub end: Loc,
+    /// The macro name token's file span (an empty span right after the
+    /// directive name when missing, or the first non-identifier token's span
+    /// when malformed).
+    pub name_span: Span,
+    /// The written macro name identifier (with line splices removed), or
+    /// `None` when missing or malformed.
+    pub name: Option<Box<str>>,
+    /// Whether this was a `#define` or `#undef`.
+    pub kind: SkippedMacroKind,
+    /// For `#define` with a valid name: true iff `(` immediately followed the
+    /// name with no intervening whitespace ([cpp.replace]). Always false for
+    /// `#undef` and malformed `#define`.
+    pub function_like: bool,
+    /// `CondIx` of the innermost enclosing skipped conditional row (`NONE` if
+    /// unavailable).
+    cond: u32,
+    /// The entered inclusion holding the directive (`NONE`: main file or
+    /// predefines; matches [`PpRecord::inclusion_of`]).
+    parent: u32,
+}
+
+impl SkippedMacro {
+    /// The written macro name, if well-formed.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// The innermost enclosing skipped conditional row whose group holds this
+    /// directive.
+    pub fn cond(&self) -> Option<CondIx> {
+        (self.cond != NONE).then_some(CondIx(self.cond))
+    }
+
+    /// The entered inclusion whose range holds this directive (`None`: main
+    /// file or predefines).
+    pub fn parent(&self) -> Option<IncIx> {
+        (self.parent != NONE).then_some(IncIx(self.parent))
+    }
+
+    /// From the `#` to the end of the directive's logical line.
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
+    }
+
+    /// True if this row is a skipped `#define`.
+    pub fn is_define(&self) -> bool {
+        self.kind == SkippedMacroKind::Define
+    }
+
+    /// True if this row is a skipped `#undef`.
+    pub fn is_undef(&self) -> bool {
+        self.kind == SkippedMacroKind::Undef
+    }
+
+    /// True if this row is a function-like skipped `#define`.
+    pub fn is_function_like(&self) -> bool {
+        self.function_like
+    }
 }
 
 /// A conditional directive's index in [`PpRecord::conds`].
@@ -533,8 +729,14 @@ pub struct Inclusion {
     pub lookup: Option<u32>,
     /// The directive's kind.
     pub kind: IncKind,
-    /// Where the directive is: `File`, `Predefined` or `CommandLine`.
+    /// Where the directive is: `File`, `Predefined`, `CommandLine` or
+    /// `ForcedInclude`.
     pub source: DefSource,
+    /// Transitive provenance in [`PpRecordScope::Full`] scope (direct
+    /// provenance of `source`, enclosing conditional, and any macros expanded
+    /// in the operand/`#embed` parameters); [`Provenance::EMPTY`] in
+    /// [`PpRecordScope::Structure`] scope.
+    pub provenance: Provenance,
     /// What became of it.
     pub outcome: IncOutcome,
     /// The first expansion entered while reading the name (`NONE`).
@@ -599,9 +801,29 @@ impl SkippedIncOperandKind {
     }
 }
 
+/// What a [`SkippedInclusion`] directive with a header-name operand would
+/// resolve to under the TU's header-search state at that point, when
+/// [`crate::PpOptions::pp_record_resolve_skipped`] is enabled (spec/pp.md
+/// "Preprocessing record", WP-3865).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Snap)]
+pub enum SkippedIncResolution {
+    /// Not resolved: skipped-inclusion resolution was disabled (opt-in off),
+    /// the operand was not a literal header-name (`Macro` or `Malformed`),
+    /// the directive was inside a module-file replay, or lookup failed with an
+    /// error / unsupported resolver.
+    #[default]
+    Unresolved,
+    /// Header or `#embed` search found this file (same [`FileId`] identity as
+    /// live inclusions, without entering it or perturbing preprocessor/driver
+    /// state).
+    Found(FileId),
+    /// Search completed and no matching file was found.
+    NotFound,
+}
+
 /// One inclusion directive (`#include`, `#include_next`, `#import`, `#embed`)
-/// met inside a skipped conditional group (48 bytes plus its written operand;
-/// spec/pp.md "Preprocessing record", WP-3728).
+/// met inside a skipped conditional group (56 bytes plus its written operand;
+/// spec/pp.md "Preprocessing record", WP-3728, WP-3865).
 #[derive(Clone, Debug, Snap)]
 pub struct SkippedInclusion {
     /// The directive's `#`: its key.
@@ -621,6 +843,10 @@ pub struct SkippedInclusion {
     pub kind: IncKind,
     /// Whether `written` is a header-name, a macro operand, or malformed.
     pub operand_kind: SkippedIncOperandKind,
+    /// Would-be header/resource resolution under the TU's search state when
+    /// [`crate::PpOptions::pp_record_resolve_skipped`] is on;
+    /// [`SkippedIncResolution::Unresolved`] otherwise (WP-3865).
+    pub resolution: SkippedIncResolution,
     /// `CondIx` of the innermost enclosing skipped conditional row (`NONE` if
     /// unavailable, e.g. truncated).
     cond: u32,
@@ -645,6 +871,15 @@ impl SkippedInclusion {
     /// From the `#` to the end of the directive's logical line.
     pub fn directive(&self) -> Span {
         Span::new(self.hash, self.end)
+    }
+
+    /// The resolved [`FileId`] when [`Self::resolution`] is
+    /// [`SkippedIncResolution::Found`].
+    pub fn resolved_file(&self) -> Option<FileId> {
+        match self.resolution {
+            SkippedIncResolution::Found(f) => Some(f),
+            SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => None,
+        }
     }
 
     /// `<...>` (`Some(true)`) or `"..."` (`Some(false)`) when `operand_kind`
@@ -674,6 +909,26 @@ impl SkippedInclusion {
     /// Whether the operand was malformed.
     pub fn is_malformed(&self) -> bool {
         self.operand_kind == SkippedIncOperandKind::Malformed
+    }
+}
+
+/// One live `#line` directive or GNU line marker (`# <n> ["file" [flags...]]`)
+/// (8 bytes; spec/pp.md "Preprocessing record", WP-3893).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snap)]
+pub struct LineDirective {
+    /// The directive's `#`: its key. Use [`PpRecord::inclusion_of`] on `hash`
+    /// to obtain the inclusion instance.
+    pub hash: Loc,
+    /// The end of the directive's logical line (same definition as
+    /// [`Conditional::end`]: its newline past line splices and multi-line
+    /// block comments, or the end of the file).
+    pub end: Loc,
+}
+
+impl LineDirective {
+    /// From the `#` to the end of the directive's logical line.
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
     }
 }
 
@@ -869,6 +1124,13 @@ impl RecordFlags {
     pub const LOC_SPACE_EXHAUSTED: RecordFlags = RecordFlags(4);
     /// More expansions than the record can index (2^28).
     pub const TRUNCATED: RecordFlags = RecordFlags(8);
+    /// Shadow preprocessing could not follow part of the run (a restored
+    /// prefix, a header unit, assembler-with-cpp, the include depth
+    /// limit, a record overflow, a stable-entered file turned volatile):
+    /// every read is `Indirect` (the reads made before it first turned on
+    /// are rewritten at that moment, later ones stored so) and every row
+    /// is influenced (spec/pp.md "Shadow preprocessing").
+    pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);
 
     /// No gap.
     pub const fn empty() -> RecordFlags {
@@ -929,6 +1191,8 @@ pub struct PpRecord {
     conds: Vec<Conditional>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
+    skipped_macros: Vec<SkippedMacro>,
+    line_directives: Vec<LineDirective>,
     /// Base of each entered inclusion's range with its `IncIx`; sorted by
     /// base.
     inc_bases: Vec<(Loc, u32)>,
@@ -941,6 +1205,10 @@ pub struct PpRecord {
     /// Stage 3: made-token operands, condition reads, queries, push/pop
     /// events, conditional nesting.
     s3: stage3::Stage3,
+    /// Shadow preprocessing's tables ([`crate::PpOptions::shadow`]);
+    /// not carried by a snapshot.
+    #[snap(skip)]
+    shadow: Option<Box<RecShadow>>,
 }
 
 /// A conditional's kind and outcome bits.
@@ -974,19 +1242,28 @@ impl PpRecord {
             conds: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
+            skipped_macros: Vec::new(),
+            line_directives: Vec::new(),
             inc_bases: Vec::new(),
             onces: Vec::new(),
             resources: Vec::new(),
             main_file: None,
             s3: stage3::Stage3::default(),
+            shadow: None,
         }
+    }
+
+    /// Turns on the shadow tables (`PpOptions::shadow`).
+    pub(crate) fn enable_shadow(&mut self, havoc: crate::options::Havoc, params: bool) {
+        self.shadow = Some(Box::new(RecShadow::new(havoc, params)));
     }
 
     /// A conditional directive; `prev` is the latest row of its
     /// conditional (`NONE` for an opener, or a stray directive), `outer`
     /// (for an opener) the row whose group holds it (`NONE`: none). An
     /// evaluated row takes the reads of the condition just evaluated.
-    /// Returns its index (`NONE` once full).
+    /// `base_prov` is the current file frame's inherited provenance (HIGH-B,
+    /// WP-3963/WP-3971). Returns its index (`NONE` once full).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_cond(
         &mut self,
@@ -997,9 +1274,11 @@ impl PpRecord {
         end: Loc,
         prev: u32,
         outer: u32,
+        base_prov: Provenance,
+        interner: &Interner,
     ) -> u32 {
         let c = self.push_cond_row(kind, outcome, hash, cond, end, prev);
-        self.attach_cond(c, kind, outcome, outer);
+        self.attach_cond(c, kind, outcome, prev, outer, base_prov, interner);
         c
     }
 
@@ -1062,6 +1341,8 @@ impl PpRecord {
         written: &str,
         name_exp: u32,
         parent: u32,
+        base_prov: Provenance,
+        enclosing_cond: u32,
     ) -> u32 {
         let Ok(i) = u32::try_from(self.incs.len()) else { return NONE };
         if i >= IX_MASK {
@@ -1069,6 +1350,11 @@ impl PpRecord {
             return NONE;
         }
         let name_exp = if (name_exp as usize) < self.exps.len() { name_exp } else { NONE };
+        let provenance = if self.is_full() {
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond)
+        } else {
+            Provenance::EMPTY
+        };
         self.incs.push(Inclusion {
             hash,
             end: Loc::INVALID,
@@ -1078,6 +1364,7 @@ impl PpRecord {
             lookup: None,
             kind,
             source,
+            provenance,
             outcome: IncOutcome::Malformed,
             name_exp,
             parent,
@@ -1094,20 +1381,69 @@ impl PpRecord {
 
     /// What became of inclusion `i`, with the file found and its
     /// search-path index. An `Entered` one becomes an instance.
+    /// In `Full` scope, `SkippedGuard` inherits its guard definition's
+    /// provenance (and any skipped-directive provenance for that macro), and
+    /// `SkippedOnce` inherits the provenance recorded when `#pragma once` or
+    /// `#import` marked the file once (MED-4, WP-3963/WP-3971).
     pub(crate) fn set_inc_outcome(
         &mut self,
         i: u32,
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        interner: &Interner,
     ) {
+        let extra_prov = if self.is_full() {
+            match outcome {
+                IncOutcome::SkippedGuard { def: Some(def) } => {
+                    let d = &self.defs[def.index()];
+                    d.provenance | self.skipped_macro_prov_of(interner.as_str(d.def.name))
+                }
+                IncOutcome::SkippedOnce => file.map_or(Provenance::EMPTY, |f| self.once_prov_of(f)),
+                _ => Provenance::EMPTY,
+            }
+        } else {
+            Provenance::EMPTY
+        };
         let Some(x) = self.incs.get_mut(i as usize) else { return };
         x.outcome = outcome;
         x.file = file;
         x.lookup = lookup;
+        x.provenance |= extra_prov;
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
         }
+    }
+
+    pub(crate) fn inc_prov_of_raw(&self, i: u32) -> Provenance {
+        if i == NONE {
+            Provenance::EMPTY
+        } else {
+            self.incs.get(i as usize).map_or(Provenance::EMPTY, |x| x.provenance)
+        }
+    }
+
+    /// Records provenance for `#import` marking `file` once (either when
+    /// `#import` enters `file`, or when `#import` skips a file previously
+    /// entered by `#include`, MED-4).
+    pub(crate) fn record_import_once_prov(
+        &mut self,
+        file: FileId,
+        inc: u32,
+        from_prior_enter: bool,
+    ) {
+        if !self.is_full() {
+            return;
+        }
+        let mut prov = self.inc_prov_of_raw(inc);
+        if from_prior_enter {
+            for x in &self.incs {
+                if x.file == Some(file) && matches!(x.outcome, IncOutcome::Entered { .. }) {
+                    prov |= x.provenance;
+                }
+            }
+        }
+        self.record_once_prov(file, prov);
     }
 
     /// Inclusion `i`'s instance starts at `base` (an `Entered` row, or an
@@ -1128,9 +1464,21 @@ impl PpRecord {
         }
     }
 
-    /// The `#pragma once` (or `_Pragma("once")`) at `at` took effect.
-    pub(crate) fn once(&mut self, at: Loc) {
+    /// The `#pragma once` (or `_Pragma("once")`) at `at` in `file` took effect.
+    pub(crate) fn once(
+        &mut self,
+        at: Loc,
+        file: FileId,
+        base_prov: Provenance,
+        enclosing_cond: u32,
+        rec_inc: u32,
+    ) {
         self.onces.push(at);
+        if self.is_full() {
+            let prov =
+                base_prov | self.cond_prov_of_raw(enclosing_cond) | self.inc_prov_of_raw(rec_inc);
+            self.record_once_prov(file, prov);
+        }
     }
 
     /// The number of expansions so far (where a directive's name
@@ -1141,8 +1489,36 @@ impl PpRecord {
 
     // ---- building (the preprocessor's hooks) ----
 
-    pub(crate) fn set_flag(&self, f: RecordFlags) {
+    /// Sets `f`, a flag that never makes the record `SHADOW_INCOMPLETE`
+    /// (`RESTORED`, `IMPORTED`), from a shared borrow.
+    pub(crate) fn set_plain_flag(&self, f: RecordFlags) {
+        debug_assert!(
+            f.0 & (RecordFlags::TRUNCATED.0
+                | RecordFlags::LOC_SPACE_EXHAUSTED.0
+                | RecordFlags::SHADOW_INCOMPLETE.0)
+                == 0
+        );
         self.flags.set(RecordFlags(self.flags.get().0 | f.0));
+    }
+
+    /// Sets `f`; dropped reads or locations make a shadow record
+    /// `SHADOW_INCOMPLETE`, and the first time that flag turns on every
+    /// read made so far fails closed.
+    pub(crate) fn set_flag(&mut self, f: RecordFlags) {
+        let mut f = f.0;
+        // Dropped reads or locations: shadow's promises do not hold.
+        if self.shadow.is_some()
+            && f & (RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0) != 0
+        {
+            f |= RecordFlags::SHADOW_INCOMPLETE.0;
+        }
+        let was = self.flags.get();
+        self.flags.set(RecordFlags(was.0 | f));
+        if f & RecordFlags::SHADOW_INCOMPLETE.0 != 0
+            && !was.contains(RecordFlags::SHADOW_INCOMPLETE)
+        {
+            self.shadow_failed_now();
+        }
     }
 
     /// The preprocessing record's scope ([`crate::PpOptions::pp_record_scope`],
@@ -1158,6 +1534,7 @@ impl PpRecord {
     }
 
     /// A definition made by a directive (or the predefines).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define(
         &mut self,
         def: &Rc<MacroDef>,
@@ -1165,19 +1542,33 @@ impl PpRecord {
         source: DefSource,
         hash: Loc,
         end: Loc,
+        base_prov: Provenance,
+        enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "define called on a Structure record");
         if !self.is_full() {
             return;
         }
-        let d = self.push_def(def, source, hash, end);
+        let provenance =
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
+        self.clear_undef_prov(def.name);
+        self.clear_skipped_macro_prov(interner.as_str(def.name));
+        let d = self.push_def(def, source, provenance, hash, end);
         if let Some(o) = old {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Replaced(d);
         }
     }
 
-    fn push_def(&mut self, def: &Rc<MacroDef>, source: DefSource, hash: Loc, end: Loc) -> DefIx {
+    fn push_def(
+        &mut self,
+        def: &Rc<MacroDef>,
+        source: DefSource,
+        provenance: Provenance,
+        hash: Loc,
+        end: Loc,
+    ) -> DefIx {
         let d = DefIx(u32::try_from(self.defs.len()).unwrap_or(u32::MAX));
         let params = u32::try_from(self.params.len()).unwrap_or(u32::MAX);
         let n = def.params.len();
@@ -1190,6 +1581,7 @@ impl PpRecord {
         self.defs.push(Definition {
             def: Rc::clone(def),
             source,
+            provenance,
             hash,
             end,
             ended: DefEnd::Live,
@@ -1213,7 +1605,7 @@ impl PpRecord {
             DefSource::Restored
         };
         self.pending_params.clear();
-        self.push_def(def, source, Loc::INVALID, Loc::INVALID)
+        self.push_def(def, source, Provenance::EMPTY, Loc::INVALID, Loc::INVALID)
     }
 
     /// Is `def` recorded?
@@ -1222,6 +1614,7 @@ impl PpRecord {
     }
 
     /// An `#undef` (or `-U`) of `name`; `old` the definition it removes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn undef(
         &mut self,
         name: Symbol,
@@ -1229,31 +1622,68 @@ impl PpRecord {
         name_loc: Loc,
         source: DefSource,
         old: Option<&Rc<MacroDef>>,
+        base_prov: Provenance,
+        enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "undef called on a Structure record");
         if !self.is_full() {
             return;
+        }
+        let provenance =
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let name_str = interner.as_str(name);
+        if !source.is_file() || provenance.is_empty() {
+            // Command-line `-U`, forced-include `#undef`, or unconditional
+            // file `#undef`: sets/clears `undef_prov` and clears any prior
+            // skipped-directive provenance.
+            self.set_undef_prov(name, provenance);
+            self.clear_skipped_macro_prov(name_str);
+        } else if old.is_some() {
+            // Conditional (or conditionally-included) file `#undef` of a
+            // currently defined macro: undefining it depended on `provenance`.
+            let prev_skipped = self.skipped_macro_prov_of(name_str);
+            self.set_undef_prov(name, provenance | prev_skipped);
+            self.clear_skipped_macro_prov(name_str);
+        } else if !self.skipped_macro_prov_of(name_str).is_empty() {
+            // LOW-3: Conditional file `#undef` of an already-undefined macro is
+            // a no-op on macro state (consistent with skipped `#undef` of an
+            // already-undefined macro). Leave any prior `undef_prov` intact,
+            // and if prior skipped-directive provenance exists, OR `provenance`
+            // into it since whether this `#undef` ran depends on `provenance`.
+            self.or_skipped_macro_prov(name_str, provenance);
         }
         let ended = old.map(|o| {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Undef(hash);
             o
         });
-        self.undefs.push(Undef { hash, name_loc, name, source, ended });
+        self.undefs.push(Undef { hash, name_loc, name, source, provenance, ended });
     }
 
     /// `pop_macro` at `at` (its event's `at`) made `restored` current,
-    /// replacing `current`.
+    /// replacing `current`. Restores the undefined and skipped-directive
+    /// provenance captured at the matching `push_macro`, OR'd with any
+    /// enclosing conditional / base-file provenance at the `pop_macro` site
+    /// (MED-2, HIGH-B, WP-3963).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pop(
         &mut self,
         at: Loc,
+        name: Symbol,
         restored: Option<&Rc<MacroDef>>,
         current: Option<&Rc<MacroDef>>,
+        base_prov: Provenance,
+        enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "pop called on a Structure record");
         if !self.is_full() {
             return;
         }
+        let (saved_undef, saved_skipped) = self.pop_macro_prov(name);
+        let pop_ctx = base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let name_str = interner.as_str(name);
         if let Some(c) = current {
             let c = self.lookup(c);
             self.defs[c.index()].ended = DefEnd::Popped(at);
@@ -1261,6 +1691,11 @@ impl PpRecord {
         if let Some(r) = restored {
             let r = self.lookup(r);
             self.defs[r.index()].ended = DefEnd::Live;
+            self.clear_undef_prov(name);
+            self.set_skipped_macro_prov(name_str, saved_skipped | pop_ctx);
+        } else {
+            self.set_undef_prov(name, saved_undef | pop_ctx);
+            self.set_skipped_macro_prov(name_str, saved_skipped);
         }
     }
 
@@ -1462,7 +1897,7 @@ impl PpRecord {
     }
 
     /// Records an inclusion directive met inside a skipped conditional group
-    /// (WP-3728).
+    /// (WP-3728, WP-3865).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_skipped_inc(
         &mut self,
@@ -1472,6 +1907,7 @@ impl PpRecord {
         operand: Span,
         written: String,
         operand_kind: SkippedIncOperandKind,
+        resolution: SkippedIncResolution,
         cond: u32,
         parent: u32,
     ) {
@@ -1487,6 +1923,7 @@ impl PpRecord {
             written: written.into_boxed_str(),
             kind,
             operand_kind,
+            resolution,
             cond,
             parent,
         });
@@ -1514,6 +1951,96 @@ impl PpRecord {
             .map(|(i, _)| SkippedIncIx(i as u32))
     }
 
+    /// Transitive provenance of skipped inclusion `i` (its enclosing skipped
+    /// conditional's provenance; [`Provenance::EMPTY`] in
+    /// [`PpRecordScope::Structure`] scope).
+    pub fn skipped_inclusion_provenance(&self, i: SkippedIncIx) -> Provenance {
+        self.skipped_inclusions
+            .get(i.index())
+            .and_then(SkippedInclusion::cond)
+            .map_or(Provenance::EMPTY, |c| self.cond_provenance(c))
+    }
+
+    /// Records a `#define` or `#undef` directive met inside a skipped
+    /// conditional group (WP-3970), and records skipped-directive provenance
+    /// when the enclosing skipped conditional carries non-empty provenance
+    /// (HIGH-1, WP-3963: always for skipped `#define`, and for skipped `#undef`
+    /// when the macro is currently defined).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_skipped_macro(
+        &mut self,
+        kind: SkippedMacroKind,
+        hash: Loc,
+        end: Loc,
+        name_span: Span,
+        name: Option<String>,
+        function_like: bool,
+        cond: u32,
+        parent: u32,
+        base_prov: Provenance,
+        is_defined: bool,
+    ) {
+        debug_assert!(self.is_full(), "push_skipped_macro called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
+        if let Some(name_str) = name.as_deref()
+            && (kind == SkippedMacroKind::Define || is_defined)
+        {
+            let prov = base_prov | self.cond_prov_of_raw(cond);
+            if !prov.is_empty() {
+                self.or_skipped_macro_prov(name_str, prov);
+            }
+        }
+        let Ok(i) = u32::try_from(self.skipped_macros.len()) else { return };
+        if i >= IX_MASK {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return;
+        }
+        self.skipped_macros.push(SkippedMacro {
+            hash,
+            end,
+            name_span,
+            name: name.map(String::into_boxed_str),
+            kind,
+            function_like,
+            cond,
+            parent,
+        });
+    }
+
+    /// Every `#define` and `#undef` directive met inside a skipped conditional
+    /// group, in the order met (spec/pp.md "Preprocessing record", WP-3970).
+    /// Always empty in [`PpRecordScope::Structure`] scope.
+    pub fn skipped_macros(&self) -> &[SkippedMacro] {
+        &self.skipped_macros
+    }
+
+    /// Skipped `#define` or `#undef` directive `i`.
+    pub fn skipped_macro(&self, i: SkippedMacroIx) -> &SkippedMacro {
+        &self.skipped_macros[i.index()]
+    }
+
+    /// The skipped `#define` and `#undef` directives whose `#` lies in the
+    /// file range `span` (a scan).
+    pub fn skipped_macros_in(&self, span: Span) -> impl Iterator<Item = SkippedMacroIx> + '_ {
+        self.skipped_macros
+            .iter()
+            .enumerate()
+            .filter(move |(_, x)| span.lo <= x.hash && x.hash < span.hi)
+            .map(|(i, _)| SkippedMacroIx(i as u32))
+    }
+
+    /// Transitive provenance of skipped macro directive `i` (its enclosing
+    /// skipped conditional's provenance; [`Provenance::EMPTY`] in
+    /// [`PpRecordScope::Structure`] scope).
+    pub fn skipped_macro_provenance(&self, i: SkippedMacroIx) -> Provenance {
+        self.skipped_macros
+            .get(i.index())
+            .and_then(SkippedMacro::cond)
+            .map_or(Provenance::EMPTY, |c| self.cond_provenance(c))
+    }
+
     /// An `Embedded` row's resource: the path it was read from as the
     /// resolver spelled it (`None` for every other row, and for an
     /// `#embed` replayed from a module file, which logs the bytes alone).
@@ -1533,6 +2060,28 @@ impl PpRecord {
     /// location of a `_Pragma("once")`), in order.
     pub fn onces(&self) -> &[Loc] {
         &self.onces
+    }
+
+    /// Records a live `#line` directive or GNU line marker (WP-3893); returns
+    /// its index (`NONE` once full).
+    pub(crate) fn push_line_directive(&mut self, hash: Loc, end: Loc) -> u32 {
+        let Ok(ix) = u32::try_from(self.line_directives.len()) else { return NONE };
+        if ix >= IX_MASK {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return NONE;
+        }
+        self.line_directives.push(LineDirective { hash, end });
+        ix
+    }
+
+    /// Every live `#line` directive and GNU line marker, in source order
+    /// (never rows inside skipped conditional groups; spec/pp.md
+    /// "Preprocessing record", WP-3893). Use [`Self::inclusion_of`] on
+    /// [`LineDirective::hash`] for the inclusion instance, and
+    /// [`Self::reads`] with [`ReadOwner::Line`] for macro expansions entered
+    /// while its operands were lexed.
+    pub fn line_directives(&self) -> &[LineDirective] {
+        &self.line_directives
     }
 
     /// The include context of `loc`: the entered inclusion whose range
@@ -1613,6 +2162,13 @@ impl PpRecord {
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
             + self.skipped_inclusions.iter().map(|x| x.written.len()).sum::<usize>()
+            + self.skipped_macros.capacity() * size_of::<SkippedMacro>()
+            + self
+                .skipped_macros
+                .iter()
+                .map(|x| x.name.as_deref().map_or(0, str::len))
+                .sum::<usize>()
+            + self.line_directives.capacity() * size_of::<LineDirective>()
             + self
                 .resources
                 .iter()
@@ -1628,7 +2184,10 @@ impl PpRecord {
                 .sum::<usize>()
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
-            + self.s3.bytes();
+            + self.s3.bytes()
+            + self.shadow.as_deref().map_or(0, |s| {
+                size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
+            });
         for d in &self.defs {
             if Rc::strong_count(&d.def) == 1 {
                 let m = &d.def;
@@ -1898,11 +2457,25 @@ impl<'r, 's> Dumper<'r, 's> {
         let x = &self.r.defs[d.index()];
         let name = self.interner.as_str(x.def.name);
         match x.source {
-            DefSource::File => self.file_loc(x.def.name_span.lo),
+            DefSource::File | DefSource::ForcedInclude => self.file_loc(x.def.name_span.lo),
             DefSource::Builtin => format!("builtin:{name}"),
             DefSource::Predefined => format!("predefined:{name}"),
             DefSource::CommandLine => format!("command-line:{name}"),
             DefSource::Restored => format!("restored:{name}"),
+        }
+    }
+
+    fn write_prov(out: &mut String, prov: Provenance) {
+        if prov.is_empty() {
+            return;
+        }
+        out.push_str(" prov ");
+        if prov.contains(Provenance::CMDLINE) && prov.contains(Provenance::PREDEFINE) {
+            out.push_str("cmdline,predefine");
+        } else if prov.contains(Provenance::CMDLINE) {
+            out.push_str("cmdline");
+        } else if prov.contains(Provenance::PREDEFINE) {
+            out.push_str("predefine");
         }
     }
 
@@ -1986,6 +2559,7 @@ impl<'r, 's> Dumper<'r, 's> {
         if self.r.scope.is_full() {
             self.write_defs(out);
             self.write_undefs(out);
+            self.write_skipped_macros(out);
             self.write_stack(out);
             self.write_exps(out);
             self.write_mades(out);
@@ -1994,8 +2568,10 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
+        self.write_lines(out);
         self.write_onces(out);
         self.write_images(out);
+        self.r.write_shadow(out);
         self.write_gaps(out);
     }
 
@@ -2022,7 +2598,7 @@ impl<'r, 's> Dumper<'r, 's> {
 
     fn inc_key(&self, i: usize) -> String {
         let x = &self.r.incs[i];
-        if x.source == DefSource::File {
+        if x.source.is_file() {
             return self.file_loc(x.hash);
         }
         let n = self.r.incs[..=i].iter().filter(|y| y.source == x.source).count();
@@ -2035,7 +2611,7 @@ impl<'r, 's> Dumper<'r, 's> {
     fn write_incs(&self, out: &mut String) {
         let r = self.r;
         for (i, x) in r.incs.iter().enumerate() {
-            let in_file = x.source == DefSource::File;
+            let in_file = x.source.is_file();
             let w = if in_file { x.written.to_string() } else { Self::short_name(&x.written) };
             let w = if w.is_empty() { "-" } else { &w };
             let _ = write!(out, "inc {} {} {w}", self.inc_key(i), x.kind.name());
@@ -2056,6 +2632,9 @@ impl<'r, 's> Dumper<'r, 's> {
             if let IncOutcome::SkippedGuard { def: Some(def) } = x.outcome {
                 let _ = write!(out, " guard {}", self.def_key(def));
             }
+            if r.scope.is_full() {
+                Self::write_prov(out, x.provenance);
+            }
             if let Some(&n) = self.inst.get(i)
                 && n > 0
             {
@@ -2073,7 +2652,7 @@ impl<'r, 's> Dumper<'r, 's> {
 
     fn write_skipped_incs(&self, out: &mut String) {
         let r = self.r;
-        for x in &r.skipped_inclusions {
+        for (i, x) in r.skipped_inclusions.iter().enumerate() {
             if self.rec_builtin(x.hash) {
                 continue;
             }
@@ -2087,6 +2666,19 @@ impl<'r, 's> Dumper<'r, 's> {
                 self.file_loc(x.operand.lo),
                 self.file_loc(x.operand.hi),
             );
+            match x.resolution {
+                SkippedIncResolution::Found(f) => {
+                    let n = self.sm.file_name(f);
+                    let _ = write!(out, " file {}", n.rsplit(['/', '\\']).next().unwrap_or(n));
+                }
+                SkippedIncResolution::NotFound => {
+                    out.push_str(" not-found");
+                }
+                SkippedIncResolution::Unresolved => {}
+            }
+            if r.scope.is_full() {
+                Self::write_prov(out, r.skipped_inclusion_provenance(SkippedIncIx(i as u32)));
+            }
             if let Some(c) = x.cond() {
                 let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
             }
@@ -2116,6 +2708,9 @@ impl<'r, 's> Dumper<'r, 's> {
             if x.is_unterminated() {
                 out.push_str(" unterminated");
             }
+            if r.scope.is_full() {
+                Self::write_prov(out, r.cond_provenance(c));
+            }
             if !x.kind().is_opener() {
                 match x.opener() {
                     Some(o) => {
@@ -2128,10 +2723,34 @@ impl<'r, 's> Dumper<'r, 's> {
             if let Some(g) = r.group(self.sm, c) {
                 let _ = write!(out, " group {}..{}", self.file_loc(g.lo), self.file_loc(g.hi));
             }
+            if r.shadow.is_some() && r.influenced(c) {
+                out.push_str(" influenced");
+            }
             self.ctx(out, x.hash);
             out.push('\n');
             if r.scope.is_full() {
                 self.write_reads(out, c);
+            }
+        }
+    }
+
+    fn write_lines(&self, out: &mut String) {
+        let r = self.r;
+        for (i, x) in r.line_directives.iter().enumerate() {
+            if self.rec_builtin(x.hash) {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "line {} dir {}..{}",
+                self.file_loc(x.hash),
+                self.file_loc(x.hash),
+                self.file_loc(x.end),
+            );
+            self.ctx(out, x.hash);
+            out.push('\n');
+            if r.scope.is_full() {
+                self.write_line_reads(out, i as u32, x.hash);
             }
         }
     }
@@ -2182,7 +2801,7 @@ impl<'r, 's> Dumper<'r, 's> {
         }
         for (i, x) in r.defs.iter().enumerate() {
             let d = DefIx(i as u32);
-            let shown = x.source == DefSource::File || named[i];
+            let shown = x.source.is_file() || named[i];
             if !shown {
                 continue;
             }
@@ -2211,10 +2830,12 @@ impl<'r, 's> Dumper<'r, 's> {
                 DefSource::Builtin => "builtin",
                 DefSource::Predefined => "predefined",
                 DefSource::CommandLine => "command-line",
+                DefSource::ForcedInclude => "forced-include",
                 DefSource::Restored => "restored",
             };
             let _ = write!(out, " {src}");
-            if x.source == DefSource::File && x.hash.is_valid() {
+            Self::write_prov(out, x.provenance);
+            if x.source.is_file() && x.hash.is_valid() {
                 let _ = write!(out, " dir {}..{}", self.file_loc(x.hash), self.file_loc(x.end));
             }
             if m.builtin.is_none() {
@@ -2236,7 +2857,7 @@ impl<'r, 's> Dumper<'r, 's> {
                     let _ = write!(out, " ended popped {k}");
                 }
             }
-            if x.source == DefSource::File {
+            if x.source.is_file() {
                 self.ctx(out, m.name_span.lo);
             }
             out.push('\n');
@@ -2277,14 +2898,44 @@ impl<'r, 's> Dumper<'r, 's> {
                 continue;
             }
             let name = self.interner.as_str(u.name);
-            let _ = write!(out, "undef {} {name} ends ", self.undef_key(u.hash, u.name));
+            let _ = write!(out, "undef {} {name}", self.undef_key(u.hash, u.name));
+            if u.source == DefSource::ForcedInclude {
+                out.push_str(" forced-include");
+            }
+            Self::write_prov(out, u.provenance);
+            out.push_str(" ends ");
             match u.ended {
                 Some(d) => out.push_str(&self.def_key(d)),
                 None => out.push_str("none"),
             }
-            if u.source == DefSource::File {
+            if u.source.is_file() {
                 self.ctx(out, u.hash);
             }
+            out.push('\n');
+        }
+    }
+
+    fn write_skipped_macros(&self, out: &mut String) {
+        let r = self.r;
+        for (i, x) in r.skipped_macros.iter().enumerate() {
+            if self.rec_builtin(x.hash) {
+                continue;
+            }
+            let tag = match x.kind {
+                SkippedMacroKind::Define => "skipped-def",
+                SkippedMacroKind::Undef => "skipped-undef",
+            };
+            let name = x.name.as_deref().unwrap_or("-");
+            let _ = write!(out, "{tag} {} {name}", self.file_loc(x.hash));
+            if x.function_like {
+                out.push_str(" fn");
+            }
+            Self::write_prov(out, r.skipped_macro_provenance(SkippedMacroIx(i as u32)));
+            let _ = write!(out, " dir {}..{}", self.file_loc(x.hash), self.file_loc(x.end));
+            if let Some(c) = x.cond() {
+                let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
+            }
+            self.ctx(out, x.hash);
             out.push('\n');
         }
     }
@@ -2345,6 +2996,7 @@ impl<'r, 's> Dumper<'r, 's> {
                 (RecordFlags::IMPORTED, " imported"),
                 (RecordFlags::LOC_SPACE_EXHAUSTED, " loc-space-exhausted"),
                 (RecordFlags::TRUNCATED, " truncated"),
+                (RecordFlags::SHADOW_INCOMPLETE, " shadow-incomplete"),
             ] {
                 if g.contains(flag) {
                     out.push_str(s);
@@ -2366,8 +3018,8 @@ impl<'r, 's> Dumper<'r, 's> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArgRow, Conditional, Definition, Expansion, Inclusion, Read, SkippedInclusion, StackEvent,
-        Undef, stage3,
+        ArgRow, Conditional, Definition, Expansion, Inclusion, LineDirective, Provenance, Read,
+        ReadOwner, SkippedInclusion, SkippedMacro, StackEvent, Undef, stage3,
     };
     use kiln_source::Loc;
     use std::mem::size_of;
@@ -2410,10 +3062,16 @@ mod tests {
         assert_eq!(size_of::<(Loc, u32)>(), 8);
         assert_eq!(size_of::<Conditional>(), 20);
         assert_eq!(size_of::<Inclusion>(), 72);
-        assert_eq!(size_of::<SkippedInclusion>(), 48);
+        assert_eq!(size_of::<SkippedInclusion>(), 56);
+        assert_eq!(size_of::<SkippedMacro>(), 48);
+        assert_eq!(size_of::<Provenance>(), 1);
+        assert_eq!(size_of::<LineDirective>(), 8);
         assert_eq!(size_of::<Read>(), 16);
-        assert_eq!(size_of::<StackEvent>(), 20);
+        assert_eq!(size_of::<ReadOwner>(), 8);
+        assert_eq!(size_of::<StackEvent>(), 24);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);
         assert_eq!(size_of::<(u32, u32)>(), 8);
+        assert_eq!(size_of::<(u32, u32, u32)>(), 12);
+        assert_eq!(size_of::<(u32, Read)>(), 20);
     }
 }

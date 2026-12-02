@@ -1,0 +1,2 @@
+Namespace 'unclosed'  full=5:1-6:11 ; name=5:11-5:19 'unclosed' body=5:20-6:11 ns=5:1 rbrace=none
+Var 'unclosed::x'  full=6:1-6:11 ; own=6:5-6:10 name=6:5-6:6 'x' specs-end=6:4

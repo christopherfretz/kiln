@@ -12,8 +12,8 @@
 20:32-20:33  type  'T' -> T@19:17 in=Table::entries@20:15
 20:37-20:40  nns  'lib' -> lib@6:11 in=Table::entries@20:15
 20:42-20:46  expr  'base' -> lib::base@8:15 q=20:37 in=Table::entries@20:15
-token-less  11:20  builtin-conversion -> (builtin) how=builtin
-token-less  11:53  builtin-conversion -> (builtin) how=builtin
-token-less  12:25  builtin-conversion -> (builtin) how=builtin
-token-less  16:23  builtin-conversion -> (builtin) how=builtin
-token-less  20:42  builtin-conversion -> (builtin) how=builtin
+token-less  11:20  builtin-conversion -> (builtin) in=(tu) how=builtin
+token-less  11:53  builtin-conversion -> (builtin) in=(tu) how=builtin
+token-less  12:25  builtin-conversion -> (builtin) in=(tu) how=builtin
+token-less  16:23  builtin-conversion -> (builtin) in=Holder@15:8 how=builtin
+token-less  20:42  builtin-conversion -> (builtin) in=Table::entries@20:15 how=builtin

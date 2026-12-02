@@ -22,6 +22,14 @@ impl Sema<'_, '_> {
     /// Queues `decl`'s definition for instantiation at end of TU.
     pub(crate) fn queue_instantiation(&mut self, decl: DeclId, poi: Loc) {
         if self.inst.queued.insert(decl) {
+            let first = self.ast.first(decl);
+            if let Some((i, _)) = self.ast.member_spec_info(first) {
+                self.ast.templates.update_member_spec(i, |m| {
+                    if m.point_of_instantiation == Loc::INVALID {
+                        m.point_of_instantiation = poi;
+                    }
+                });
+            }
             self.inst.pending.push_back(PendingInst { decl, poi });
         }
     }

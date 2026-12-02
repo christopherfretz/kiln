@@ -215,6 +215,7 @@ impl MiOpt {
 }
 
 /// A buffer being lexed.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct FileFrame<'a> {
     pub(crate) lx: Lexer<'a>,
     pub(crate) file: FileId,
@@ -252,6 +253,19 @@ pub(crate) struct FileFrame<'a> {
     /// While recording: this inclusion's row in the preprocessing record
     /// (`u32::MAX`: the main file, the predefines, not recording).
     pub(crate) rec_inc: u32,
+    /// Entered via `-include` or `-imacros`, or transitively `#include`d
+    /// from one (WP-3971). Controls [`crate::DefSource::ForcedInclude`].
+    pub(crate) forced_include: bool,
+    /// Base provenance inherited by every directive, conditional, inclusion,
+    /// `#pragma once`, `push_macro`/`pop_macro`, and skipped macro inside this
+    /// file (HIGH-B, WP-3963/WP-3971): `CMDLINE` inside `-include`/`-imacros`
+    /// files, and the entering `#include`'s transitive provenance for any
+    /// included file (e.g. `#include "g.h"` inside `#ifdef CMD` propagates
+    /// `CMDLINE` into `g.h` and transitively into files `g.h` includes).
+    pub(crate) base_prov: crate::record::Provenance,
+    /// Shadow preprocessing's instance bits (`crate::shadow::F_*`; 0
+    /// when off).
+    pub(crate) sh: u8,
 }
 
 /// A macro expansion or a token stream being read.
@@ -274,6 +288,9 @@ pub(crate) struct MacroFrame {
     pub(crate) name_span: Span,
     /// Identifiers from this stream are never macro-expanded.
     pub(crate) no_expand: bool,
+    /// While recording in `Full` scope: this macro frame holds a reference on
+    /// `Preprocessor::rec_scratch_depth` (WP-3894).
+    pub(crate) rec_scratch: bool,
     /// The preprocessing record's expansion this frame holds the result
     /// (or a pre-expanded argument) of (`u32::MAX`: none or not recording).
     pub(crate) rec: u32,
@@ -345,6 +362,10 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) poisoned: SymMap<Span>,
     pub(crate) pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
     pub(crate) entered: FxHashSet<FileId>,
+    /// Files entered in the current translation unit (and any imported header
+    /// units, but isolated from named modules): consulted by `#import` so that
+    /// named-module isolation does not alter [`Self::was_entered`] (WP-3863).
+    pub(crate) import_entered: FxHashSet<FileId>,
     /// `-fkiln-source-path-style=gcc`: whether each directory a header was
     /// looked up relative to its includer in is a system one, by its GCC
     /// spelling (libcpp `make_cpp_dir`'s `dir_hash`: the first lookup in a
@@ -429,6 +450,11 @@ pub struct Preprocessor<'a, 'd> {
     /// While recording: the `_Pragma` expansion whose pragma runs
     /// (`u32::MAX`: a `#pragma`, or none).
     pub(crate) rec_pragma: u32,
+    /// While recording in `Full` scope: active nesting depth of outermost
+    /// macro expansions / `#pragma push_macro`/`pop_macro` scopes sharing
+    /// `Stage3::scratch_left` / `Stage3::scratch_active` (0 when recording is
+    /// off or outside any such scope; WP-3894).
+    pub(crate) rec_scratch_depth: u32,
     /// The `Eod` location of the directive finished last (its logical
     /// line's newline, or the end of the file).
     pub(crate) dir_end: Loc,
@@ -446,6 +472,9 @@ pub struct Preprocessor<'a, 'd> {
     /// WP-2821): the macro location of each token a builtin macro made
     /// (or `##` or `#` made from one), with the builtin. `None` when off.
     pub(crate) builtin_lits: Option<Box<FxHashMap<Loc, crate::Builtin>>>,
+    /// Shadow preprocessing's state ([`PpOptions::shadow`]; `None` when
+    /// off).
+    pub(crate) shadow: Option<Box<crate::shadow::ShadowState>>,
 }
 
 impl std::fmt::Debug for Preprocessor<'_, '_> {
@@ -505,6 +534,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             poisoned: SymMap::default(),
             pushed: SymMap::default(),
             entered: FxHashSet::default(),
+            import_entered: FxHashSet::default(),
             gcc_dirs: FxHashMap::default(),
             include_depth: 0,
             include_limit_reached: false,
@@ -539,13 +569,16 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_cur: u32::MAX,
             rec_builtin: None,
             rec_pragma: u32::MAX,
+            rec_scratch_depth: 0,
             dir_end: Loc::INVALID,
             rec_inc: u32::MAX,
             rec_inc_exp0: u32::MAX,
             rec_import_at: Loc::INVALID,
             rec_hu: u32::MAX,
             builtin_lits: None,
+            shadow: None,
         };
+        crate::shadow::force_record(&mut pp.opts);
         if pp.opts.builtin_literals {
             pp.builtin_lits = Some(Box::default());
         }
@@ -560,6 +593,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pp.name_gate = Some(Box::new(crate::name_gate::NameGate::new(pp.interner)));
         }
         pp.define_builtins();
+        pp.shadow_start();
         pp
     }
 
@@ -818,20 +852,20 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // the end of its expansion. If location space is exhausted the
         // inclusion lexes in the buffer's own range (no include stack in
         // its diagnostics) rather than failing.
-        let base = inc
-            .and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok())
-            .unwrap_or_else(|| {
-                if inc.is_some()
-                    && let Some(r) = &self.record
-                {
-                    r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
-                }
-                self.sm.loc(file, 0)
-            });
+        let base = inc.and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok());
+        let base = base.unwrap_or_else(|| {
+            if inc.is_some()
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
+            }
+            self.sm.loc(file, 0)
+        });
         if system {
             self.sm.set_file_kind(base, file_kind(system, extern_c));
         }
         self.entered.insert(file);
+        self.import_entered.insert(file);
         // Invalid UTF-8 is accepted in a comment (clang: `-Winvalid-utf8`,
         // off by default, WP-803), warned about in an ordinary literal when
         // it is evaluated, and an error elsewhere: the lexer and the
@@ -847,6 +881,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if self.comment_handler.is_some() {
             lx.set_record_comments(true);
         }
+        let sh = self.shadow_enter(file, system);
         self.frames.push(Frame::File(Box::new(FileFrame {
             lx,
             file,
@@ -864,6 +899,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             image_stop: None,
             image_done: None,
             rec_inc: u32::MAX,
+            forced_include: false,
+            base_prov: crate::record::Provenance::EMPTY,
+            sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
     }
@@ -1050,6 +1088,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = true;
         self.dir_eod = None;
+        self.shadow_directive();
     }
 
     /// Discards the rest of the directive line and ends the directive;
@@ -1171,11 +1210,18 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             Some(Frame::Macro(m)) => m.no_expand,
                             _ => false,
                         };
-                        if !self.disable_expand && !no_expand && self.macros.is_defined(s) {
-                            match self.handle_identifier(t) {
-                                Some(t) => return t,
-                                None => continue,
+                        if !self.disable_expand && !no_expand {
+                            if self.macros.is_defined(s) {
+                                match self.handle_identifier(t) {
+                                    Some(t) => return t,
+                                    None => continue,
+                                }
+                            } else if self.rec_scratch_depth > 0
+                                && !t.pf.contains(crate::tok::PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
                             }
+                            self.shadow_mention(s, t.tok.span.lo);
                         }
                     }
                     return t;
@@ -1209,11 +1255,16 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             {
                                 continue;
                             }
-                            if !self.disable_expand && self.macros.is_defined(s) {
-                                match self.handle_identifier(PpTok::new(t)) {
-                                    Some(t) => return t,
-                                    None => continue,
+                            if !self.disable_expand {
+                                if self.macros.is_defined(s) {
+                                    match self.handle_identifier(PpTok::new(t)) {
+                                        Some(t) => return t,
+                                        None => continue,
+                                    }
+                                } else if self.rec_scratch_depth > 0 {
+                                    self.rec_scratch_left(t.span.lo, s, None);
                                 }
+                                self.shadow_mention(s, t.span.lo);
                             }
                             return PpTok::new(t);
                         }
@@ -1274,8 +1325,49 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         let sol = m.at_sol;
         let ls = m.has_ls || m.next_gets_space;
+        let rec_scratch = m.rec_scratch;
         self.give_buf(m.toks);
         self.propagate(sol, ls);
+        if rec_scratch {
+            self.rec_scratch_leave();
+        }
+    }
+
+    /// Enters a scope sharing the `Full` record's per-outermost-expansion read
+    /// scratch buffer (WP-3894). No-op when recording is off or `Structure`.
+    #[inline]
+    pub(crate) fn rec_scratch_enter(&mut self) {
+        if self.rec_full() {
+            if self.rec_scratch_depth == 0
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.scratch_begin();
+            }
+            self.rec_scratch_depth += 1;
+        }
+    }
+
+    /// Leaves a scope entered by [`Self::rec_scratch_enter`]; clears the
+    /// scratch buffer (retaining capacity) when depth returns to 0.
+    #[inline]
+    pub(crate) fn rec_scratch_leave(&mut self) {
+        if self.rec_scratch_depth > 0 {
+            self.rec_scratch_depth -= 1;
+            if self.rec_scratch_depth == 0
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.scratch_clear();
+            }
+        }
+    }
+
+    /// Logs an unbound identifier (or uninvoked function-like macro with `def`)
+    /// into the scratch read buffer while `rec_scratch_depth > 0`.
+    #[inline]
+    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+        if let Some(r) = self.record.as_deref_mut() {
+            r.scratch_left(at, name, def);
+        }
     }
 
     /// Gives the next token lexed from the top frame these flags.
@@ -1376,10 +1468,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if let Some(save) = f.unit.take() {
             self.end_unit(exited, save, image);
         }
-        if conds.is_empty()
-            && !imaged
-            && let Some(m) = f.mi.controlling_macro()
-        {
+        let guard = if conds.is_empty() && !imaged { f.mi.controlling_macro() } else { None };
+        self.shadow_guard(exited, f.sh, guard.is_some());
+        if let Some(m) = guard {
             let main_dir = self.main_file.map(|m| crate::search::parent_dir(self.sm.file_name(m)));
             if let Some(h) = self.resolver.suggest_include(self.sm, exited, main_dir) {
                 self.sm.mark_include_guarded(exited, h.into());
@@ -1444,6 +1535,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             exp: Span::INVALID,
             name_span: Span::INVALID,
             no_expand,
+            rec_scratch: false,
             // Pushed-back and re-read tokens belong to what they came from.
             rec: match self.frames.last() {
                 Some(Frame::Macro(m)) => m.rec,

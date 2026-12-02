@@ -1,0 +1,21 @@
+def x.h:8 OWN_X file dir x.h:0..x.h:15 = 1 in i1
+def direct.cpp:644 M file dir direct.cpp:636..direct.cpp:647 = 0
+def direct.cpp:680 M file dir direct.cpp:672..direct.cpp:683 = 1 ended popped direct.cpp:684
+push direct.cpp:648 M saves direct.cpp:644
+pop direct.cpp:684 M restores direct.cpp:644 replaces direct.cpp:680 push direct.cpp:648
+exp direct.cpp:798 M def direct.cpp:644 end direct.cpp:798 in-directive
+inc direct.cpp:610 include "Inputs/own/x.h" name direct.cpp:619..direct.cpp:635 entered file x.h ctx i1
+cond direct.cpp:707 if taken cond direct.cpp:710..direct.cpp:725 group direct.cpp:725..direct.cpp:750
+read direct.cpp:707 tested OWN_X x.h:8 at direct.cpp:719 div=direct
+cond direct.cpp:726 ifdef not-taken cond direct.cpp:732..direct.cpp:742 group direct.cpp:742..direct.cpp:743 influenced
+read direct.cpp:726 tested UNTOUCHED undefined at direct.cpp:733
+cond direct.cpp:743 endif closes open direct.cpp:726 cond direct.cpp:749..direct.cpp:749 influenced
+cond direct.cpp:750 endif closes open direct.cpp:707 cond direct.cpp:756..direct.cpp:756 influenced
+cond direct.cpp:757 ifdef not-taken cond direct.cpp:763..direct.cpp:773 group direct.cpp:773..direct.cpp:787
+read direct.cpp:757 tested UNTOUCHED undefined at direct.cpp:764
+cond direct.cpp:787 endif closes open direct.cpp:757 cond direct.cpp:793..direct.cpp:793
+cond direct.cpp:794 if not-taken cond direct.cpp:797..direct.cpp:799 group direct.cpp:799..direct.cpp:813
+read direct.cpp:794 expanded M direct.cpp:644 at direct.cpp:798 exp direct.cpp:798
+cond direct.cpp:813 endif closes open direct.cpp:794 cond direct.cpp:819..direct.cpp:819
+shadow havoc=all
+record complete

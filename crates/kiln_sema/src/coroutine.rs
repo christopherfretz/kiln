@@ -16,7 +16,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FnSpec, FnStorage, Init
 use kiln_ast::expr::{CastKind, CoawaitParts, ExprKind, SuspendKind, UnaryOp, ValueCategory};
 use kiln_ast::names::DeclName;
 use kiln_ast::names::OverloadedOperator as OO;
-use kiln_ast::oper_lookup::OperSetId;
+use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
 use kiln_ast::stmt::CoroutineBodyData;
 use kiln_ast::types::{Nns, RefQual, TagKeyword, TemplateArg, TypeFlags};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
@@ -50,6 +50,10 @@ pub(crate) struct CoroState {
     pub(crate) suspends: Option<Option<(ExprId, ExprId)>>,
     /// `std::coroutine_handle<P>`, once looked up.
     pub(crate) handle_ty: Option<QualType>,
+    /// Definition-context ordinary `operator co_await` candidates of a
+    /// coroutine template's implicit `initial_suspend`/`final_suspend` awaits
+    /// ([dcl.fct.def.coroutine]/5, [temp.dep.candidate]; WP-3888).
+    pub(crate) suspend_oper_set: Option<OperSetId>,
 }
 
 /// The parts of an awaiter's three calls.
@@ -855,11 +859,24 @@ impl Sema<'_, '_> {
 
     /// The initial and final suspend points, and the final one's
     /// non-throwing check ([dcl.fct.def.coroutine]/5, /15).
+    /// Their token-less rows are held by the coroutine, not by the
+    /// construct whose `co_await` built them (spec/ast.md §18.15.1).
     fn build_suspends(&mut self, promise: DeclId) -> Option<(ExprId, ExprId)> {
         let f = self.func.as_ref()?.decl;
         let floc = self.ast.decls.get(f).loc();
-        let init = self.build_suspend(promise, "initial_suspend", 0, floc)?;
-        let fin = self.build_suspend(promise, "final_suspend", 1, floc)?;
+        // The implicit suspends are held by the coroutine (spec/ast.md
+        // §18.15.1): no variable whose initializer holds the first
+        // `co_await` claims them, neither by a later claim (the pin) nor,
+        // in a specialization, as the claimant of its initializer.
+        let tl = self.ast.written_refs.token_less_mark();
+        let claimant = self.written_tl_claimant.take();
+        let init = self.build_suspend(promise, "initial_suspend", 0, floc);
+        let fin = init.and_then(|_| self.build_suspend(promise, "final_suspend", 1, floc));
+        self.written_tl_claimant = claimant;
+        if self.records_written_refs() {
+            self.ast.written_refs.pin_token_less_since(tl, f);
+        }
+        let (init, fin) = (init?, fin?);
         if !self.check_final_suspend_nothrow(fin, floc) {
             return None;
         }
@@ -873,17 +890,18 @@ impl Sema<'_, '_> {
         which: u8,
         floc: Loc,
     ) -> Option<ExprId> {
+        let ord = self.coro_state().and_then(|c| c.suspend_oper_set);
         let tl = self.token_less_rollback_mark();
         let (r, stash) = self.capturing(|s| {
             let call = s.promise_call(promise, floc, name, &[]);
             if s.is_err_expr(call) {
                 return None;
             }
-            let aw = s.operator_coawait(call, floc);
+            let aw = s.operator_coawait_with_ord(call, floc, ord);
             if s.is_err_expr(aw) {
                 return None;
             }
-            let e = s.build_resolved_coawait(promise, floc, call, call, aw, true, false, None)?;
+            let e = s.build_resolved_coawait(promise, floc, call, call, aw, true, false, ord)?;
             Some(s.act_on_full_expr(e))
         });
         if let Some(e) = r {
@@ -891,11 +909,20 @@ impl Sema<'_, '_> {
             return Some(e);
         }
         self.rollback_token_less(tl);
-        let mut notes = vec![
-            self.diag(DiagId::note_coroutine_promise_suspend_implicitly_required, floc).arg(which),
-        ];
-        if let Some(n) = self.note_coroutine_here() {
-            notes.push(n);
+        // A two-phase lookup failure on `operator co_await` already carries
+        // its own note (matching clang 19/22, which emits no extra implicit
+        // suspend notes on top of it).
+        let two_phase =
+            stash.iter().any(|d| d.id() == Some(DiagId::sema_not_found_by_two_phase_lookup));
+        let mut notes = Vec::new();
+        if !two_phase {
+            notes.push(
+                self.diag(DiagId::note_coroutine_promise_suspend_implicitly_required, floc)
+                    .arg(which),
+            );
+            if let Some(n) = self.note_coroutine_here() {
+                notes.push(n);
+            }
         }
         self.release(stash, notes);
         None
@@ -1271,6 +1298,36 @@ impl Sema<'_, '_> {
             self.check_coroutine_dynamic_allocas(first_vla, first_dyn_alloca);
         }
         if self.in_template() {
+            // [dcl.fct.def.coroutine]/5, [temp.dep.candidate]: record the
+            // definition-context `operator co_await` set on the body statement
+            // so instantiations do not find late non-ADL operators for the
+            // implicit `initial_suspend`/`final_suspend` awaits (WP-3888).
+            // Pop the function scope first so block-local `using` declarations
+            // inside the body are excluded (matching clang).
+            let inherited = self.coro_state().and_then(|c| c.suspend_oper_set);
+            let set = if let Some(id) = inherited {
+                id
+            } else {
+                let popped = self
+                    .scopes
+                    .last()
+                    .is_some_and(|s| s.kind == ScopeKind::Function)
+                    .then(|| self.scopes.pop())
+                    .flatten();
+                let found = self.lookup_operator_name(DeclName::operator(OO::Coawait));
+                if let Some(s) = popped {
+                    self.scopes.push(s);
+                }
+                let mut fns: Vec<OperCandidate> = Vec::new();
+                for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
+                    let first = self.ast.first(d);
+                    if !fns.iter().any(|o| self.ast.first(o.decl) == first) {
+                        fns.push(OperCandidate { decl: d, found: f });
+                    }
+                }
+                self.ast.templates.oper_lookups.intern(&fns)
+            };
+            let _ = self.ast.templates.oper_lookups.set_stmt(body, set);
             return body;
         }
         self.check_coroutine_post_params(f);

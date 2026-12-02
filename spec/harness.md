@@ -1072,7 +1072,10 @@ whose consumer replayed FAILs unless a line of
 `tests/pch-snapshot-replay-allow.txt` allows it: `<pattern> ::
 <justification>`, both non-empty, `#` comments; the pattern is a
 substring of the reason after `replay: `. A malformed or missing file is
-an infrastructure error.
+an infrastructure error. The entries are the replays by design: a module
+unit under the synthetic prefix, a producer under `-fkiln-bmi-image`
+(`Preprocessor.name_gate: not at rest`, spec/pch.md "Refusals") and a
+consumer with `-imacros` (spec/driver.md `-imacros`; WP-3870).
 
 **A consumer with another search path** (`--pch-diff-extra-dir`,
 WP-1403). Every other test's consumer (the hash of its name is even) gets
@@ -1114,9 +1117,13 @@ addresses and `BuildId` reduced (they differ between any two runs). An
 `ir` test needs no oracle here. Its reason is the mode (`replay` or `snapshot`, with the producer's
 shape and, for a refused snapshot, why). A
 plain build that fails is a SKIP ("kiln fails without a PCH"), and so is a
-PCH that does not build when the plain build fails too; a PCH that does
-not build when the test compiles, a crash, or any difference is a
-**FAIL** showing it.
+PCH that does not build when the plain build fails too, or when the
+producer's only error is a driver refusal to write any PCH for a flag of
+the test's own (`pch_diff::PRODUCER_REFUSALS`: `-fkiln-host-call-test-handler
+cannot be used when writing a precompiled header`, spec/host-calls.md §6;
+"the leading #includes do not build a PCH with the test's flags", as the
+synthetic prefix's skip; WP-3870); a PCH that does not build when the
+test compiles, a crash, or any difference is a **FAIL** showing it.
 
 `ci` runs `replay` and `snapshot --pch-diff-require-restore
 --pch-diff-extra-dir`
@@ -1844,6 +1851,26 @@ stands for the `kiln++` beside it, and any other name is refused; the
 same holds for `control --previous`. The command never
 pushes, tags, publishes or deletes a branch, and deletes only inside its
 state directory (an OSS row's build tree once its report is copied).
+
+**OSS build trees** (WP-3949). `run` deletes an OSS row's build tree
+(`<state>/oss/build/<row>/kiln`) right after the row has run, once its
+`report.json` is copied (a tree without one is kept), except while a
+**pending** row is a bootstrap stage of it (`stage_of` in
+`scripts/oss/projects.toml`, WP-815: `llvm_selfhost` builds with
+`llvm_clang`'s clang). Pending are this run's rows that have not started
+(a row refused for lack of `kiln++` or disk stays pending) and every OSS
+row without a done record for this commit and `kiln++`, selected or not:
+`--step oss-llvm_clang` alone keeps the tree for a later `llvm_selfhost`
+run. The tree is deleted after its last pending dependent has run,
+passed or failed, never while its own row is still pending; a resume or
+`--step <dependent> --redo` uses it when it is still there and deletes it
+afterwards. A run that ends with such a tree kept prints one `kept` line
+per tree with its size and the rows it waits for, so an operator can
+delete it by hand. A staged row fails at once, before `oss-build.sh`,
+when its parent's tree is gone or the parent has no done record for this
+commit and `kiln++` (its compilers would come from another `kiln++`),
+and names the command to run: `cargo xtask release-gate run --step
+oss-<parent>,oss-<row> --redo`.
 
 **State records.** `<state>/<id>.rec`, `key: value` lines: `step`,
 `commit` (full), `version`, `mode` (`release` or `smoke`), `kiln` (the

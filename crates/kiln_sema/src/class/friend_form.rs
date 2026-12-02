@@ -145,6 +145,8 @@ impl Sema<'_, '_> {
         fd: DeclId,
         nns: Option<NnsId>,
     ) {
+        let binding = self.ast.friend_binding(pattern);
+        self.write_friend_binding(fd, kiln_ast::FriendBinding { introduces: false, ..binding });
         let Some(mut row) = self.ast.decls.friend_form_row(pattern).copied() else { return };
         if nns.is_some() {
             row.qualifier = nns;
@@ -294,12 +296,12 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Shifts a qualified friend function template's `NewFn` from its lexical
+    /// Shifts a friend function template's `NewFn` from its lexical
     /// depth inside a templated class down to `target_depth` so
     /// [`Self::fn_corresponds`] compares signature, template head, and
     /// constraints at matching depth. Returns `None` if the friend depends on
     /// enclosing template parameters outside `target_depth`.
-    fn friend_fn_new_at_depth(
+    pub(crate) fn friend_fn_new_at_depth(
         &mut self,
         f: DeclId,
         new: NewFn,

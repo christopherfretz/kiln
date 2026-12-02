@@ -115,7 +115,7 @@ impl SyntaxJob<'_> {
             let mut err = job.stderr.clone();
             let _ = writeln!(err, "{s}");
         }
-        result.errors = engine.error_count();
+        result.errors += engine.error_count();
         result
     }
 
@@ -171,7 +171,7 @@ impl SyntaxJob<'_> {
             let mut err = job.stderr.clone();
             let _ = writeln!(err, "{s}");
         }
-        result.errors = engine.error_count();
+        result.errors += engine.error_count();
         Ok(result)
     }
 
@@ -394,11 +394,13 @@ impl SyntaxJob<'_> {
             x86_features: if x86 { feats.extra.clone() } else { Vec::new() },
             target_attr_features: crate::features::target_attr_feature_list,
             cfg_dump: a.dump_cfg,
-            written_refs: a.written_refs,
+            written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
+            written_ref_marks: a.written_ref_marks,
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
+            decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
             clause_extents: a.clause_extents,
             cfg_stats: a.cfg_stats,
@@ -412,6 +414,7 @@ impl SyntaxJob<'_> {
             record_image: a.bmi_image && writes_kind2,
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
+            verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             prefix: a.pch.producing || a.pch.record_lookups,
             // [module.import]/6 applies to a header unit's build only, as
@@ -615,6 +618,8 @@ impl SyntaxJob<'_> {
             record_lookups: false,
             pp_record: false,
             pp_record_scope: kiln_pp::PpRecordScope::Full,
+            pp_shadow: None,
+            pp_record_resolve_skipped: false,
             consulted_bytes: false,
             events: crate::front_end::SearchEvents::default(),
             overlay: None,
@@ -652,6 +657,7 @@ impl SyntaxJob<'_> {
     /// file, no `-fconstexpr-report=` or `-fconstexpr-profile` /
     /// `-fconstexpr-stats`, no dumps.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines, reason = "keep parse finalization in output order")]
     fn after_parse<'sm>(
         &self,
         sm: &'sm SourceManager,
@@ -731,6 +737,9 @@ impl SyntaxJob<'_> {
         if a.dump_written_refs {
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.decl_extents {
+            self.verify_decl_extents(&tu.ast, result);
+        }
         if a.dump_decl_extents {
             result.output.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
         }
@@ -747,6 +756,9 @@ impl SyntaxJob<'_> {
         }
         if a.dump_friend_forms {
             result.output.push_str(&tu.ast.dump_friend_forms(sm, main_id));
+        }
+        if a.dump_friend_bindings {
+            result.output.push_str(&tu.ast.dump_friend_bindings(sm, main_id));
         }
         if let Some(d) = pp_record {
             result.output.push_str(&d);
@@ -769,6 +781,15 @@ impl SyntaxJob<'_> {
             if dump(&ast, &d, &mut out).is_ok() {
                 result.output.push_str(&String::from_utf8_lossy(&out));
             }
+        }
+    }
+
+    fn verify_decl_extents(&self, ast: &kiln_ast::Ast, result: &mut JobResult) {
+        if let Err(why) = ast.decl_extents.verify_namespace_defs(ast) {
+            let mut err = self.0.stderr.clone();
+            let _ =
+                writeln!(err, "error: internal decl_extents namespace-def invariant failed: {why}");
+            result.errors += 1;
         }
     }
 }

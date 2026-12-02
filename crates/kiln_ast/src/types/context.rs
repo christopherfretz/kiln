@@ -638,6 +638,64 @@ impl TypeContext {
         }
     }
 
+    /// Whether `a` and `b` are similar types ([conv.qual]/2): identical up to
+    /// cv-qualifiers at any pointer, pointer-to-member, or array level, and
+    /// allowing an array of known bound to match one of unknown bound
+    /// (P0388R4; WP-3914).
+    pub fn similar(&self, mut a: QualType, mut b: QualType) -> bool {
+        for _ in 0..4096 {
+            let (ca, cb) = (self.canonical(a), self.canonical(b));
+            if ca.without_quals() == cb.without_quals() {
+                return true;
+            }
+            match (self.canonical_view(ca), self.canonical_view(cb)) {
+                (TypeView::Pointer(pa), TypeView::Pointer(pb)) => {
+                    a = pa;
+                    b = pb;
+                }
+                (
+                    TypeView::MemberPointer { pointee: pa, class: xa },
+                    TypeView::MemberPointer { pointee: pb, class: xb },
+                ) if self.canonical(QualType::unqual(xa)).ty()
+                    == self.canonical(QualType::unqual(xb)).ty() =>
+                {
+                    a = pa;
+                    b = pb;
+                }
+                (TypeView::ConstantArray(xa), TypeView::ConstantArray(xb))
+                    if xa.size == xb.size =>
+                {
+                    a = xa.elem;
+                    b = xb.elem;
+                }
+                (TypeView::ConstantArray(xa), TypeView::IncompleteArray(eb)) => {
+                    a = xa.elem;
+                    b = eb;
+                }
+                (TypeView::IncompleteArray(ea), TypeView::ConstantArray(xb)) => {
+                    a = ea;
+                    b = xb.elem;
+                }
+                (TypeView::IncompleteArray(ea), TypeView::IncompleteArray(eb)) => {
+                    a = ea;
+                    b = eb;
+                }
+                (
+                    TypeView::DependentSizedArray { elem: ea, size: sa },
+                    TypeView::DependentSizedArray { elem: eb, size: sb },
+                ) if sa == sb => {
+                    a = ea;
+                    b = eb;
+                }
+                _ => {
+                    let (ua, ub) = (self.without_addr_space(ca), self.without_addr_space(cb));
+                    return self.same_type(ua.without_quals(), ub.without_quals());
+                }
+            }
+        }
+        false
+    }
+
     /// The kind of the canonical node of `q`. An address space is a
     /// qualifier: the kind is that of the type it qualifies (§2).
     #[inline]

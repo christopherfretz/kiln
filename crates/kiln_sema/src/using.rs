@@ -9,7 +9,7 @@
 //! found declaration). A namespace alias is entered in lookup and resolved
 //! transparently wherever a namespace is expected.
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::types::Nns;
 use kiln_ast::{DeclHead, DeclId, NnsId, QualType};
@@ -19,7 +19,7 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::{NameClass, sym_str};
-use crate::lookup::{LookupKind, is_tag_kind, is_type_kind};
+use crate::lookup::{Found, LookupKind, is_tag_kind, is_type_kind};
 use crate::scope::ScopeKind;
 
 /// A nested-name-specifier as the parser resolved it.
@@ -457,7 +457,7 @@ impl Sema<'_, '_> {
             // clang: a qualifier naming an invalid class (one whose
             // instantiation failed, so it may have been dropped as a
             // base) is not diagnosed again.
-            if self.ast.decls.get(q.ctx).has(kiln_ast::decl::DeclFlags::INVALID) {
+            if self.ast.decls.get(q.ctx).has(DeclFlags::INVALID) {
                 return None;
             }
             let msg = if inheriting && crate::conv::bases::is_derived_from(self, class, q.ctx) {
@@ -1086,13 +1086,6 @@ impl Sema<'_, '_> {
             return !self.ast.types.same_type(ta, tb);
         }
         if ka.is_function() && kb.is_function() {
-            // A `pass_object_size` function overloads one without
-            // (spec/sema-overload.md §4.3a; WP-803).
-            // Functions conflict when their parameter-type-lists (and
-            // trailing requires-clauses) correspond; the return type
-            // does not take part ([namespace.udecl]/11 per CWG101,
-            // [basic.scope.scope]/4; clang `IsOverload`): `int f();`
-            // conflicts with a using-declared `void f();`.
             // kiln: not at the instantiation of a block scope, where
             // clang's lookup of the earlier declaration misses a local
             // function declaration (and gcc accepts too; clang's
@@ -1100,10 +1093,7 @@ impl Sema<'_, '_> {
             if self.in_local_scope() && !self.inst.stack.is_empty() {
                 return false;
             }
-            let ps = |me: &Self, d| me.ast.pass_object_size_params(d).is_empty();
-            return ps(self, a) == ps(self, b)
-                && (self.same_ignoring_exc_spec(ta, tb)
-                    || self.signatures_correspond(a, b, false));
+            return self.fn_using_conflicts(a, b);
         }
         // A function template overloads with functions and with other
         // function templates unless the signatures, including the
@@ -1114,6 +1104,19 @@ impl Sema<'_, '_> {
             return ka == kb && self.equivalent_signatures(a, b);
         }
         true
+    }
+
+    /// Whether two non-template functions `a` and `b` conflict when one is
+    /// introduced by a using-declarator ([namespace.udecl]/11 per CWG101,
+    /// [basic.scope.scope]/4; clang `IsOverload`): their parameter-type-lists
+    /// (and trailing requires-clauses) correspond regardless of return type,
+    /// and a `pass_object_size` function overloads one without (WP-803).
+    fn fn_using_conflicts(&mut self, a: DeclId, b: DeclId) -> bool {
+        let ta = self.ast.decls.get(a).ty().unwrap_or(QualType::ERROR);
+        let tb = self.ast.decls.get(b).ty().unwrap_or(QualType::ERROR);
+        let ps = |me: &Self, d| me.ast.pass_object_size_params(d).is_empty();
+        ps(self, a) == ps(self, b)
+            && (self.same_ignoring_exc_spec(ta, tb) || self.signatures_correspond(a, b, false))
     }
 
     /// Whether typedef-name `td` denotes the class or enumeration `tag`
@@ -1334,6 +1337,34 @@ impl Sema<'_, '_> {
             }
             return self.report_using_shadow_conflict(d, s, t, at);
         }
+        // [dcl.meaning.general]/3.5, [namespace.udecl]/11, [basic.scope.scope]/4:
+        // a block-scope function declaration's target scope is the innermost
+        // enclosing namespace; once non-dependent, a function using-shadow in
+        // that namespace (or its inline namespaces) with a corresponding
+        // parameter-type-list conflicts (WP-3927).
+        if self.in_local_scope()
+            && self.kind_of(d) == DeclKind::Function
+            && self.ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
+            && !self.ast.decls.get(d).has(DeclFlags::INVALID)
+            && !self.in_template()
+            && let Some(ns) = self.enclosing_namespace()
+        {
+            let ns_shadows: Vec<DeclId> = self
+                .ast
+                .lookup_local(ns, name)
+                .iter_ordinary()
+                .filter(|&s| self.kind_of(s) == DeclKind::UsingShadow)
+                .collect();
+            for s in ns_shadows.into_iter().rev() {
+                let t = self.ast.strip_shadow(s);
+                if self.ast.first(t) == self.ast.first(d) {
+                    continue;
+                }
+                if self.kind_of(t) == DeclKind::Function && self.fn_using_conflicts(t, d) {
+                    return self.report_using_shadow_conflict(d, s, t, at);
+                }
+            }
+        }
         false
     }
 
@@ -1530,33 +1561,28 @@ impl Sema<'_, '_> {
     /// `using namespace clang;` with `::index` from <strings.h> nominates
     /// `clang::index`.
     pub fn lookup_namespace_name(&self, qual: Option<DeclId>, name: Symbol) -> Option<DeclId> {
-        let found = match qual {
-            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
-            None => self.lookup_name(name, LookupKind::Namespace),
-        };
-        found
-            .decls
-            .iter()
-            .copied()
-            .find(|&d| matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias))
+        self.lookup_namespace_candidates(qual, name).decls.first().copied()
     }
 
-    /// A namespace-name `name` (in `qual`, or unqualified) at `loc` whose
-    /// lookup finds two namespaces ([basic.lookup.general]/1: `::N` and
-    /// `::I::N` with `I` inline, [namespace.def.general]/7): clang's
-    /// "reference to 'N' is ambiguous" with a note per candidate. True
-    /// when diagnosed (WP-3856).
+    /// Namespace-only lookup for a directive or namespace alias. The
+    /// caller can use the same lookup for ambiguity and the written name.
+    pub fn lookup_namespace_candidates(&self, qual: Option<DeclId>, name: Symbol) -> Found {
+        match qual {
+            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
+            None => self.lookup_name(name, LookupKind::Namespace),
+        }
+    }
+
+    /// Diagnoses an ambiguous namespace-only lookup ([basic.lookup.general]/1,
+    /// WP-3856), and returns whether it diagnosed an ambiguity.
     pub fn diagnose_ambiguous_namespace_name(
         &mut self,
         qual: Option<DeclId>,
         name: Symbol,
         loc: Loc,
+        found: &Found,
     ) -> bool {
-        let found = match qual {
-            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
-            None => self.lookup_name(name, LookupKind::Namespace),
-        };
-        if !self.is_ambiguous_namespace_scope_lookup(&found) {
+        if !self.is_ambiguous_namespace_scope_lookup(found) {
             return false;
         }
         self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, qual.is_none(), loc);
@@ -1572,10 +1598,12 @@ impl Sema<'_, '_> {
         target: Symbol,
         target_loc: Loc,
     ) -> Option<DeclId> {
-        if self.diagnose_ambiguous_namespace_name(qual.map(|q| q.ctx), target, target_loc) {
+        let qual = qual.map(|q| q.ctx);
+        let found = self.lookup_namespace_candidates(qual, target);
+        if self.diagnose_ambiguous_namespace_name(qual, target, target_loc, &found) {
             return None;
         }
-        let Some(t) = self.lookup_namespace_name(qual.map(|q| q.ctx), target) else {
+        let Some(t) = found.decls.first().copied() else {
             self.error(DiagId::parse_expected_namespace_name, target_loc);
             return None;
         };

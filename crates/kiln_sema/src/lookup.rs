@@ -12,6 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -42,6 +43,15 @@ pub enum LookupKind {
     /// aliases only, so a type or function of the same name in an inner
     /// scope does not stop the lookup.
     Namespace,
+}
+
+/// Named namespace declarations and aliases by spelling. A name with
+/// distinct declarations has no unique candidate, even if only one is
+/// visible. This is derived from the append-only declaration arena.
+#[derive(Debug, Default)]
+pub(crate) struct NamespaceNameIndex {
+    scanned: usize,
+    candidates: FxHashMap<Symbol, Option<DeclId>>,
 }
 
 /// The result of a lookup.
@@ -79,19 +89,121 @@ pub(crate) enum UdirVia {
     Namespace(DeclId),
 }
 
+/// One declaration contributed by a nominated namespace during a scope walk
+/// (spec/ast.md §18.7.3, §18.16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UdirHit {
+    /// The declaration as in the nominated namespace's lookup table.
+    pub decl: DeclId,
+    /// The nominated namespace (primary).
+    pub nominated: DeclId,
+    /// Where the directive nominating `nominated` lives (the first path
+    /// the walk found; every path is in [`WalkProvenance::udir_graph`]).
+    pub via: UdirVia,
+}
+
+/// How a using-directive walk reached a nominated namespace (spec/ast.md
+/// §18.16.4, WP-3961).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UdirFrom {
+    /// A directive active in a scope of the lookup: `via` names it (a
+    /// block-scope directive) or its namespace, and `eff` is the namespace
+    /// the directive's scope counts as ([namespace.udir]/2: the scope's
+    /// namespace, or the innermost enclosing one of a block).
+    Root {
+        /// Where the directive lives.
+        via: UdirVia,
+        /// The namespace standing for the directive's scope.
+        eff: DeclId,
+    },
+    /// A directive of namespace `.0` (a primary context, its inline
+    /// namespace set included), itself reached by the walk
+    /// ([namespace.udir]/4).
+    Ns(DeclId),
+}
+
+/// One edge of the using-directive graph a scope walk explored: namespace
+/// `to` (primary) is nominated from `from` (spec/ast.md §18.16.4, WP-3961).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UdirArrival {
+    /// The nominated namespace (primary).
+    pub to: DeclId,
+    /// Where the nominating directive lives.
+    pub from: UdirFrom,
+}
+
 /// The provenance of a scope walk or a qualified namespace search
 /// (spec/ast.md §18.7.1), returned beside its [`Found`] when asked for.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct WalkProvenance {
     /// Each declaration a nominated namespace contributed in the scope
-    /// where the lookup stopped: the declaration as in the namespace's
-    /// table, the nominated namespace, and where the directive is.
-    pub udirs: Vec<(DeclId, DeclId, UdirVia)>,
-    /// The namespace or class whose scope the lookup stopped in (its own
-    /// declarations come first).
+    /// where the lookup stopped.
+    pub udirs: Vec<UdirHit>,
+    /// Every edge of the using-directive graph the walk explored, in
+    /// discovery order, when `udirs` is not empty (spec/ast.md §18.16.4).
+    /// The unqualified walk includes duplicate arrivals for route sets
+    /// (WP-3961). Both walks keep first arrivals for the row path (WP-4004).
+    pub udir_graph: Vec<UdirArrival>,
+    /// For a block-scope lookup that found a function or function template:
+    /// the raw visible declarations directly in that block scope (before
+    /// `filter` strips shadows, spec/ast.md §18.16, WP-3885). Empty for
+    /// namespace/TU scopes (read directly via `ast.lookup_local(scope, name)`)
+    /// and for non-function block lookups.
+    pub block_raws: Vec<DeclId>,
+    /// The namespace, function or class whose scope the lookup stopped in
+    /// (its own declarations come first).
     pub scope: Option<DeclId>,
     /// True when that is a class scope.
     pub in_class: bool,
+    /// True when that is a block or function scope (so own declarations come
+    /// from `block_raws`, not `ast.lookup_local`).
+    pub in_block: bool,
+}
+
+/// Cached ordinary-lookup candidates and walk provenance for one operator name.
+pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance);
+
+/// The recorded lookup for a candidate of a pending overload set.
+#[derive(Debug)]
+pub(crate) struct WrittenNameCandidate {
+    pub decl: DeclId,
+    pub routes: Option<RouteSetId>,
+    pub udir: WrittenUdir,
+}
+
+/// The recorded terminal directive and independently verified path.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WrittenUdir {
+    pub terminal: Option<DeclId>,
+    pub path: RefUdirPath,
+}
+
+/// Transient ordinary-lookup provenance carried from the original lookup to
+/// written-reference route recording (WP-3885), populated only when
+/// `Sema::records_written_refs()` is on and never serialized.
+#[derive(Debug, Default)]
+pub(crate) struct WrittenWalkScratch {
+    /// Unqualified function/overload expressions (`DeclRefExpr` /
+    /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
+    pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Candidate provenance captured before a pending non-dependent name's
+    /// scope can change and consumed when overload resolution binds it.
+    pub name_candidates: FxHashMap<kiln_ast::ExprId, Vec<WrittenNameCandidate>>,
+    /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
+    /// `udl_template_call`), keyed by the built UDL expression and consumed
+    /// by `note_written_udl`.
+    pub last_udl: Option<(kiln_ast::ExprId, WalkProvenance)>,
+    /// Most recent dependent operator lookup (`note_dependent_oper`), read
+    /// by `note_written_oper_found`.
+    pub last_dep_oper: Option<(kiln_ast::ExprId, Vec<(DeclName, WalkProvenance)>)>,
+    /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
+    /// consumed by `note_written_oper_call`.
+    pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
+    /// The namespace-scope using-directives of each scanned holder
+    /// namespace (primary), keyed by nominated namespace (spec/ast.md
+    /// §18.16.4, WP-3961): filled by one scan of the holder's members,
+    /// then extended by `note_udir_decl` as directives are declared.
+    pub udir_decls: FxHashMap<DeclId, FxHashMap<DeclId, Vec<DeclId>>>,
 }
 
 /// Why a class member lookup is ambiguous ([class.member.lookup]/6).
@@ -331,6 +443,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in`] for any declaration name (operator-function-ids,
     /// WP-068b).
     pub(crate) fn lookup_in_dn(&self, ctx: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         let r = self.ast.lookup_local(ctx, name);
         self.filter(r.iter_ordinary(), kind)
     }
@@ -366,6 +479,9 @@ impl Sema<'_, '_> {
             // [temp.dep.type]/6: nothing is known about a dependent scope.
             return (Found::default(), p);
         }
+        if !prov {
+            self.note_lookup_mark();
+        }
         if self.kind_of(ctx) == DeclKind::CXXRecord {
             if prov {
                 p.scope = Some(ctx);
@@ -383,27 +499,40 @@ impl Sema<'_, '_> {
         // [namespace.qual]/2: when `ctx` (with its inline namespace set)
         // declares nothing acceptable, the namespaces nominated by its
         // using-directives are searched, each in the same way, and the
-        // results are united. Every namespace is searched once.
+        // results are united. Every namespace is searched once. The walk
+        // is shared with the finished-unit query (spec/ast.md §4.3.1).
         let mut v = Vec::new();
-        let mut seen = vec![self.ast.first(ctx)];
         let holder = self.ast.primary_context(ctx);
-        let mut work: Vec<(DeclId, DeclId)> =
-            self.ast.lookup.using_directives(holder).iter().rev().map(|&n| (n, holder)).collect();
-        while let Some((n, via)) = work.pop() {
-            if seen.contains(&n) {
-                continue;
-            }
-            seen.push(n);
-            let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
-            if self.filter(here.clone(), kind).is_empty() {
-                let dirs = self.ast.lookup.using_directives(n);
-                work.extend(dirs.iter().rev().map(|&m| (m, n)));
-            } else {
+        kiln_ast::ns_lookup::walk_using_directive_closure(
+            &self.ast,
+            ctx,
+            kiln_ast::ns_lookup::ClosureOrder::DepthFirst,
+            |n, via| {
                 if prov {
-                    p.udirs.extend(here.iter().map(|&d| (d, n, UdirVia::Namespace(via))));
+                    let from = if via == holder {
+                        UdirFrom::Root { via: UdirVia::Namespace(holder), eff: holder }
+                    } else {
+                        UdirFrom::Ns(self.ast.first(via))
+                    };
+                    p.udir_graph.push(UdirArrival { to: self.ast.first(n), from });
+                }
+                let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
+                if self.filter(here.clone(), kind).is_empty() {
+                    return false;
+                }
+                if prov {
+                    p.udirs.extend(here.iter().map(|&decl| UdirHit {
+                        decl,
+                        nominated: n,
+                        via: UdirVia::Namespace(via),
+                    }));
                 }
                 v.extend(here);
-            }
+                true
+            },
+        );
+        if p.udirs.is_empty() {
+            p.udir_graph.clear();
         }
         (self.filter(v, kind), p)
     }
@@ -422,18 +551,23 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_name_dn`] with the provenance of its scope walk
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Like it, the lookup of a name notes its
+    /// lookup-time mark (§18.17.1); the table's re-walk
+    /// ([`Sema::written_walk`]) does not.
     pub(crate) fn lookup_name_provenance(
         &self,
         dname: DeclName,
         kind: LookupKind,
     ) -> (Found, WalkProvenance) {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, false, true)
     }
 
     /// The unqualified lookup of an operator function name for an operator
     /// expression ([over.match.oper]/3.2): class scopes are skipped.
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
+        // An operator's lookup notes its own mark, under its token
+        // (spec/ast.md §18.17.1), not the parser's window.
         self.lookup_operator_name_walk(dname, false).0
     }
 
@@ -627,7 +761,50 @@ impl Sema<'_, '_> {
     }
 
     fn lookup_name_scoped(&self, dname: DeclName, kind: LookupKind, skip_records: bool) -> Found {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, skip_records, false).0
+    }
+
+    /// Finds a namespace name declared directly in an open namespace
+    /// scope, when its spelling has only one candidate in the TU.
+    fn direct_namespace_name(&self, name: Symbol) -> Option<(DeclId, Found)> {
+        let candidate = {
+            let mut memo = self.classify_memo.borrow_mut();
+            let index = &mut memo.namespaces;
+            let end = self.ast.decls.len();
+            // Start at the first new ID. Advancing the mapped DeclArena
+            // iterator with skip would still construct the earlier IDs.
+            for raw in index.scanned + 1..=end {
+                kiln_ast::expr::note_search_steps(1);
+                let d = DeclId::new(raw as u32);
+                let decl = self.ast.decls.get(d);
+                if matches!(decl.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+                    && let Some(name) = decl.name().as_ident()
+                {
+                    let first = self.ast.first(d);
+                    let entry = index.candidates.entry(name).or_insert(Some(first));
+                    if *entry != Some(first) {
+                        *entry = None;
+                    }
+                }
+            }
+            index.scanned = end;
+            index.candidates.get(&name).copied().flatten()?
+        };
+        let owner = self.ast.decls.get(candidate).ctx()?;
+        let owner = self.ast.primary_context(self.ast.redecl_context(owner));
+        let scope = self
+            .scopes
+            .walk()
+            .map(|(_, s)| s)
+            .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
+            .filter_map(|s| s.entity)
+            .find(|&e| self.ast.primary_context(e) == owner)?;
+        let found = self.lookup_in(scope, name, LookupKind::Namespace);
+        match found.decls.as_slice() {
+            [d] if self.ast.first(*d) == candidate => Some((scope, found)),
+            _ => None,
+        }
     }
 
     /// The scope walk of [`Sema::lookup_name_scoped`], with its provenance
@@ -647,7 +824,10 @@ impl Sema<'_, '_> {
         // The namespaces nominated by the using-directives in scope here
         // and the namespace each one's members appear in (computed when
         // the walk first reaches a namespace scope; [namespace.udir]/2).
-        let mut udirs: Option<Vec<(DeclId, DeclId, UdirVia)>> = None;
+        let mut udirs: Option<Vec<(DeclId, DeclId, UdirVia, bool)>> = None;
+        // With provenance: every edge of the directive graph explored
+        // (spec/ast.md §18.16.4, WP-3961).
+        let mut graph: Vec<UdirArrival> = Vec::new();
         // The template parameter scopes, found when a class scope is
         // first reached.
         let mut tparams: Option<Vec<usize>> = None;
@@ -705,6 +885,18 @@ impl Sema<'_, '_> {
                 if ident.is_some()
                     && let Some(found) = self.lookup_in_block_scope(s, name, kind)
                 {
+                    if prov {
+                        p.scope = self.enclosing_scope_decl(i);
+                        p.in_block = true;
+                        if found.decls.iter().any(|&d| {
+                            matches!(
+                                self.kind_of(d),
+                                DeclKind::Function | DeclKind::FunctionTemplate
+                            )
+                        }) {
+                            p.block_raws = self.block_scope_raws(s, name, kind);
+                        }
+                    }
                     return (found, p);
                 }
                 // An operator or literal-operator name a block-scope
@@ -713,8 +905,28 @@ impl Sema<'_, '_> {
                 if ident.is_none() && !s.local_names.is_empty() {
                     let v: Vec<DeclId> =
                         s.local_names.iter().filter(|e| e.0 == dname).map(|e| e.1).collect();
-                    let found = self.filter(v, kind);
+                    let found = self.filter(v.iter().copied(), kind);
                     if !found.is_empty() {
+                        if prov {
+                            p.scope = self.enclosing_scope_decl(i);
+                            p.in_block = true;
+                            if found.decls.iter().any(|&d| {
+                                matches!(
+                                    self.kind_of(d),
+                                    DeclKind::Function | DeclKind::FunctionTemplate
+                                )
+                            }) {
+                                p.block_raws = v
+                                    .into_iter()
+                                    .filter_map(|raw| {
+                                        if self.ast.decls.hidden_shadow(raw).is_some() {
+                                            return None;
+                                        }
+                                        self.module_visible_redecl(raw)
+                                    })
+                                    .collect();
+                            }
+                        }
                         return (found, p);
                     }
                 }
@@ -771,6 +983,20 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
+            // A directive can make the unique candidate appear in its
+            // declaring namespace or an enclosing namespace. The open
+            // declaring scope already finds it directly. At that scope,
+            // written references record the direct declaration's provenance.
+            if kind == LookupKind::Namespace
+                && udirs.is_none()
+                && self.any_using_directive()
+                && let Some((scope, found)) = self.direct_namespace_name(name)
+            {
+                if prov {
+                    p.scope = Some(scope);
+                }
+                return (found, p);
+            }
             // The nominated namespaces' results, after the namespace's own.
             let mut nominated: Vec<DeclId> = Vec::new();
             // [namespace.udir]/2: the members of a nominated namespace
@@ -778,32 +1004,90 @@ impl Sema<'_, '_> {
             // both the directive's scope and the nominated namespace; the
             // first namespace scope out from there that encloses it when
             // that namespace has no open scope.
-            let dirs = udirs.get_or_insert_with(|| self.visible_using_directives());
-            let mut j = 0;
-            while j < dirs.len() {
+            let dirs = udirs.get_or_insert_with(|| {
+                self.visible_using_directives(if prov { Some(&mut graph) } else { None })
+            });
+            // A stable partition: the entries whose members appear here
+            // are taken in order, the rest keep theirs (one pass, not a
+            // `remove` per entry; WP-3961).
+            let mut kept = 0;
+            for j in 0..dirs.len() {
                 if self.encloses(entity, dirs[j].1) {
-                    let (n, _, via) = dirs.remove(j);
+                    let (n, _, via, _) = dirs[j];
                     let before = nominated.len();
                     nominated.extend(self.ast.lookup_local(n, dname).iter_ordinary());
                     if prov {
-                        p.udirs.extend(nominated[before..].iter().map(|&d| (d, n, via)));
+                        p.udirs.extend(nominated[before..].iter().map(|&decl| UdirHit {
+                            decl,
+                            nominated: n,
+                            via,
+                        }));
                     }
                 } else {
-                    j += 1;
+                    dirs.swap(kept, j);
+                    kept += 1;
                 }
             }
+            dirs.truncate(kept);
             // United with the namespace's own declarations (clang's
             // `CppNamespaceLookup`); nothing found filters to nothing.
             let found = self.filter(local.iter_ordinary().chain(nominated), kind);
             if !found.is_empty() {
                 if prov {
                     p.scope = Some(entity);
+                    if !p.udirs.is_empty() {
+                        p.udir_graph = graph;
+                    }
                 }
                 return (found, p);
             }
             p.udirs.clear();
         }
         (Found::default(), p)
+    }
+
+    /// The nearest enclosing declaration owning scope index `idx` (used only
+    /// when provenance is requested for a block-scope lookup, WP-3885).
+    fn enclosing_scope_decl(&self, idx: usize) -> Option<DeclId> {
+        self.scopes[..=idx].iter().rev().find_map(|s| s.entity).or(Some(self.ctx))
+    }
+
+    /// All visible raw declarations of `name` in block scope `s` (before
+    /// `filter` deduplicates shadows, keeping the latest non-shadow redecl
+    /// of each entity; WP-3885).
+    fn block_scope_raws(
+        &self,
+        s: &crate::scope::Scope,
+        name: Symbol,
+        kind: LookupKind,
+    ) -> Vec<DeclId> {
+        let hidden = |d: DeclId| self.is_elab_only_local(d) || self.is_hidden_local_friend(d);
+        let mut out: Vec<DeclId> = Vec::new();
+        for e in &s.locals {
+            if e.0 != name || hidden(e.1) || (kind == LookupKind::Ordinary && e.2 != Ns::Ordinary) {
+                continue;
+            }
+            let raw = e.1;
+            if self.ast.decls.hidden_shadow(raw).is_some() {
+                continue;
+            }
+            let Some(raw) = self.module_visible_redecl(raw) else { continue };
+            let target = self.ast.strip_shadow(raw);
+            if !self.accept(target, kind) {
+                continue;
+            }
+            if raw == target {
+                let key = self.ast.first(target);
+                if let Some(slot) = out.iter_mut().find(|&&mut prev| {
+                    prev == self.ast.strip_shadow(prev) && self.ast.first(prev) == key
+                }) {
+                    *slot = raw;
+                    continue;
+                }
+            }
+            out.push(raw);
+        }
+        out
     }
 
     /// The namespaces nominated by the using-directives visible from the
@@ -813,9 +1097,16 @@ impl Sema<'_, '_> {
     /// innermost namespace containing the directive's scope (clang's
     /// `UnqualUsingDirectiveSet`). A block-scope directive counts as in
     /// the innermost enclosing namespace of the lookup. Each namespace
-    /// appears once.
-    fn visible_using_directives(&self) -> Vec<(DeclId, DeclId, UdirVia)> {
-        let mut out: Vec<(DeclId, DeclId, UdirVia)> = Vec::new();
+    /// appears once; the trailing `bool` is true when the namespace was
+    /// reached transitively (chain length >= 2) or via more than one
+    /// directive path (deduplicated). With `graph`, every edge explored
+    /// is appended to it, the deduplicated ones included (spec/ast.md
+    /// §18.16.4, WP-3961).
+    fn visible_using_directives(
+        &self,
+        mut graph: Option<&mut Vec<UdirArrival>>,
+    ) -> Vec<(DeclId, DeclId, UdirVia, bool)> {
+        let mut out: Vec<(DeclId, DeclId, UdirVia, bool)> = Vec::new();
         let tables = &self.ast.lookup;
         // The scopes that hold nothing do not matter here (the scope
         // stack's walk).
@@ -830,36 +1121,95 @@ impl Sema<'_, '_> {
             .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
             .find_map(|s| s.entity)
             .unwrap_or(self.ast.tu);
-        let mut work: Vec<(DeclId, DeclId, UdirVia)> = Vec::new();
+        let mut work: Vec<(DeclId, DeclId, UdirVia, bool)> = Vec::new();
+        // `out`'s index by namespace once it is long (a linear search made a
+        // file of N directives O(N^2) per lookup; WP-3961).
+        let mut index: FxHashMap<DeclId, usize> = FxHashMap::default();
         for (_, s) in self.scopes.walk() {
             if s.is_local() {
                 work.extend(s.using_dirs.iter().rev().filter_map(|&d| {
                     let n = self.ast.using_target(d)?;
-                    Some((n, innermost_ns, UdirVia::Directive(d)))
+                    Some((n, innermost_ns, UdirVia::Directive(d), false))
                 }));
             } else if matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit)
                 && let Some(e) = s.entity
             {
                 let holder = self.ast.primary_context(e);
                 let dirs = tables.using_directives(holder);
-                work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder))));
+                work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
             }
-            while let Some((n, eff, via)) = work.pop() {
+            while let Some((n, eff, via, transitive)) = work.pop() {
+                // The parse_scaling regression counts these steps to catch
+                // namespace-name lookups that walk using-directives again.
+                kiln_ast::expr::note_search_steps(1);
                 let n = self.ast.first(n);
-                if out.iter().any(|&(m, _, _)| m == n) {
+                if let Some(g) = graph.as_deref_mut() {
+                    let from = match via {
+                        UdirVia::Namespace(m) if transitive => UdirFrom::Ns(m),
+                        _ => UdirFrom::Root { via, eff },
+                    };
+                    g.push(UdirArrival { to: n, from });
+                }
+                let at = if out.len() > 16 {
+                    if index.is_empty() {
+                        index.extend(out.iter().enumerate().map(|(i, e)| (e.0, i)));
+                    }
+                    index.get(&n).copied()
+                } else {
+                    out.iter().position(|e| e.0 == n)
+                };
+                if let Some(at) = at {
+                    let existing = &mut out[at];
+                    if !transitive
+                        && !existing.3
+                        && let (UdirVia::Namespace(prev_h), UdirVia::Namespace(cur_h)) =
+                            (existing.2, via)
+                        && self.is_inline_descendant(prev_h, cur_h)
+                    {
+                        // Same directive in inline namespace `prev_h` propagated
+                        // into enclosing `cur_h`; widen `via` so duplicate checks
+                        // scan both `cur_h` and `prev_h`.
+                        existing.2 = UdirVia::Namespace(cur_h);
+                    } else {
+                        existing.3 = true;
+                    }
                     continue;
                 }
-                out.push((n, self.common_namespace(n, eff), via));
+                if !index.is_empty() {
+                    index.insert(n, out.len());
+                }
+                out.push((n, self.common_namespace(n, eff), via, transitive));
                 let next = tables.using_directives(n);
-                work.extend(next.iter().rev().map(|&m| (m, eff, UdirVia::Namespace(n))));
+                work.extend(next.iter().rev().map(|&m| (m, eff, UdirVia::Namespace(n), true)));
             }
         }
         out
     }
 
+    /// True when namespace `child` (primary) is nested inside `ancestor`
+    /// (primary) solely through inline namespaces (matching
+    /// [`Ast::add_using_directive`]).
+    fn is_inline_descendant(&self, child: DeclId, ancestor: DeclId) -> bool {
+        let mut cur = self.ast.first(child);
+        let target = self.ast.first(ancestor);
+        for _ in 0..64 {
+            if !self.ast.decls.namespace(cur).is_some_and(kiln_ast::decl::NamespaceData::is_inline)
+            {
+                return false;
+            }
+            let Some(parent) = self.ast.decls.get(cur).ctx() else { return false };
+            let p = self.ast.first(self.ast.redecl_context(parent));
+            if p == target {
+                return true;
+            }
+            cur = p;
+        }
+        false
+    }
+
     /// The nearest namespace (or the translation unit) that encloses
     /// both namespace `a` and namespace `b` (each encloses itself).
-    fn common_namespace(&self, a: DeclId, b: DeclId) -> DeclId {
+    pub(crate) fn common_namespace(&self, a: DeclId, b: DeclId) -> DeclId {
         let mut cur = Some(b);
         for _ in 0..10_000 {
             let Some(c) = cur else { break };
@@ -977,6 +1327,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         self.lookup_in_class_with(c, name, kind, false)
     }
 
@@ -989,7 +1340,12 @@ impl Sema<'_, '_> {
     /// `lookupInBases` skips such a base). The names it declares are
     /// found by a qualified name (`this->m`, `A::m`) only
     /// (spec/sema-templates.md §3.1.1, WP-1084).
-    fn lookup_in_class_unqual(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+    pub(crate) fn lookup_in_class_unqual(
+        &self,
+        c: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Found {
         self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty())
     }
 

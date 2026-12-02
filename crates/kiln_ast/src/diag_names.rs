@@ -14,6 +14,7 @@ use kiln_source::symbol::Symbol;
 
 /// Prints names from an AST.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "independent diagnostic printing switches")]
 pub struct DiagNames<'s> {
     ast: &'s Ast,
     /// Where unnamed tags' locations resolve (`(lambda at F:L:C)`).
@@ -36,6 +37,14 @@ pub struct DiagNames<'s> {
     /// through the function (`f()::error`), not unqualified as clang's
     /// `TypePrinter::AppendScope` prints it ([`Self::thrown_types`]).
     local_types: bool,
+    /// Print floating-point template arguments losslessly with shortest
+    /// round-trip digits and type suffix ([`Self::exact_floats`], WP-3883).
+    /// Default `false` keeps clang's 6-digit `%e` spelling for diagnostics;
+    /// enabled for kiln's tool-facing dumps.
+    exact_floats: bool,
+    /// Print only the base name of the file in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
+    basename_locations: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -55,6 +64,8 @@ impl<'s> DiagNames<'s> {
             c_lang: None,
             canonical_args: false,
             local_types: false,
+            exact_floats: false,
+            basename_locations: false,
         }
     }
 
@@ -95,7 +106,17 @@ impl<'s> DiagNames<'s> {
             c_lang: None,
             canonical_args: false,
             local_types: false,
+            exact_floats: false,
+            basename_locations: false,
         }
+    }
+
+    /// These names, printing floating-point template arguments losslessly
+    /// with shortest round-trip digits and type suffix (WP-3883), for
+    /// kiln's own dumps rather than clang-matching diagnostics.
+    #[must_use]
+    pub fn exact_floats(self) -> Self {
+        DiagNames { exact_floats: true, ..self }
     }
 
     /// These names, printing the template arguments of function template
@@ -188,6 +209,14 @@ impl<'s> DiagNames<'s> {
         DiagNames { closure_as_lambda: true, ..self }
     }
 
+    /// These names, printing only the file base name in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
+    /// spec/ast.md §18.6, WP-3895).
+    #[must_use]
+    pub fn basename_locations(self) -> Self {
+        DiagNames { basename_locations: true, ..self }
+    }
+
     /// An explicit class template specialization named as a lookup
     /// context ("no type named 'x' in '`std::hash<monostate>`'"): clang's
     /// `TypePrinter::printTag` prints its arguments as written in the
@@ -211,7 +240,11 @@ impl<'s> DiagNames<'s> {
             // (`X`, `~X`, `operator int`, a conversion function template
             // specialization by its substituted target type).
             let mut s = String::new();
-            crate::dump::AstNames::new(self.ast).write_name(d, &mut s);
+            crate::dump::AstNames {
+                exact_floats: self.exact_floats,
+                ..crate::dump::AstNames::new(self.ast)
+            }
+            .write_name(d, &mut s);
             s
         });
         (!s.is_empty()).then_some(s)
@@ -222,11 +255,15 @@ impl<'s> DiagNames<'s> {
             out.push_str(&s);
         } else {
             // `(unnamed struct at F:L:C)`, `(lambda at F:L:C)`, ...
-            let names = match self.sources {
+            let base = match self.sources {
                 Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
                 None => crate::dump::AstNames::new(self.ast),
             };
-            names.write_decl_name(d, false, out);
+            let mut names = crate::dump::AstNames { exact_floats: self.exact_floats, ..base };
+            if self.basename_locations {
+                names = names.with_basename_locations();
+            }
+            names.write_unscoped_decl_name(d, out);
         }
     }
 
@@ -513,6 +550,12 @@ impl TypeNames for DiagNames<'_> {
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
         let k = self.ast.decls.get(decl).kind();
+        let anon_record = !scoped
+            && self
+                .ast
+                .decls
+                .record(decl)
+                .is_some_and(|r| r.defn.contains(crate::decl::DefinitionBits::ANONYMOUS));
         if scoped
             && (k.is_function() || k == DeclKind::FunctionTemplate)
             && self.in_local_scope(decl)
@@ -526,7 +569,7 @@ impl TypeNames for DiagNames<'_> {
         {
             // [`Self::thrown_types`]: through the function (`f()::error`).
             self.write_decl_scope(decl, out);
-        } else if scoped {
+        } else if scoped || anon_record {
             self.write_scope(decl, out);
         }
         self.write_unscoped(decl, out);
@@ -575,11 +618,19 @@ impl TypeNames for DiagNames<'_> {
         // `TemplateArgument::print` / `printIntegral`): enumerators by
         // qualified name (`S<E::a>`), characters as literals (`C<'x'>`),
         // class, pointer and floating values (§6.10).
-        crate::dump::AstNames::new(self.ast).write_value(ty, value, out);
+        crate::dump::AstNames {
+            exact_floats: self.exact_floats,
+            ..crate::dump::AstNames::new(self.ast)
+        }
+        .write_value(ty, value, out);
     }
 
     fn write_value_typed(&self, ty: QualType, value: ConstValueId, out: &mut String) {
-        crate::dump::AstNames::new(self.ast).write_value_typed(ty, value, out);
+        crate::dump::AstNames {
+            exact_floats: self.exact_floats,
+            ..crate::dump::AstNames::new(self.ast)
+        }
+        .write_value_typed(ty, value, out);
     }
 
     fn arg_includes_type(&self, template: DeclId, index: usize) -> bool {

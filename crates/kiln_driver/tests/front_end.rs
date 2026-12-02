@@ -4,6 +4,8 @@
 //! files to its own temporary directory and names them by absolute path.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -35,18 +37,11 @@ const _: () = {
 };
 
 /// A fresh temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+struct Scratch(scratch::ScratchDir);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("kiln-front-end-{name}-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch::scratch(name);
         Scratch(dir)
     }
 
@@ -58,12 +53,6 @@ impl Scratch {
 
     fn path(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -88,6 +77,95 @@ fn captured() -> (FrontEndOptions, SharedBuffer) {
     let mut o = FrontEndOptions::default();
     o.stderr = Some(SharedWriter::new(buf.clone()));
     (o, buf)
+}
+
+#[test]
+fn argv_visibility_options_match_emitted_visibility() {
+    use kiln_ast::visibility::{Visibility, VisibilityOptions, VisibilityQuery};
+    use kiln_driver::args::Args;
+    use kiln_driver::{Io, run, visibility_options};
+
+    let s = Scratch::new("visibility-options");
+    let main = s.write(
+        "visibility.cpp",
+        b"inline int inlined() { return 1; }
+          int normal() { return inlined(); }
+          struct Widget { virtual int value(); };
+          int Widget::value() { return normal(); }",
+    );
+    let visibility = |line: &str| {
+        line.split_whitespace()
+            .find_map(|word| match word {
+                "hidden" => Some(Visibility::Hidden),
+                "protected" => Some(Visibility::Protected),
+                _ => None,
+            })
+            .unwrap_or(Visibility::Default)
+    };
+    for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
+        for (flag, compat, expected) in [
+            (
+                "-fvisibility=hidden",
+                "-fclang-compat=19",
+                (Visibility::Hidden, Visibility::Hidden, false, 19),
+            ),
+            (
+                "-fvisibility-inlines-hidden",
+                "-fclang-compat=22",
+                (Visibility::Default, Visibility::Default, true, 22),
+            ),
+            (
+                "-fvisibility-ms-compat",
+                "-fclang-compat=19",
+                (Visibility::Hidden, Visibility::Default, false, 19),
+            ),
+            (
+                "-fvisibility=protected",
+                "-fclang-compat=22",
+                (Visibility::Protected, Visibility::Protected, false, 22),
+            ),
+        ] {
+            let common = [target, flag, compat, &main];
+            let parse_argv = argv(&[&["-fsyntax-only"], common.as_slice()].concat());
+            let args = Args::parse(&parse_argv);
+            assert!(args.errors.is_empty(), "{:?}", args.errors);
+            let opts = visibility_options(&args);
+            let (value, ty, inlines_hidden, clang_compat) = expected;
+            assert_eq!(opts, VisibilityOptions { value, ty, inlines_hidden, clang_compat });
+            let parsed = run_front_end("kiln++", &parse_argv, quiet(), |fe| {
+                let query = VisibilityQuery::new(fe.ast, opts);
+                let decl = |name| fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).unwrap();
+                [
+                    query.value_lv(decl("normal")).vis,
+                    query.value_lv(decl("inlined")).vis,
+                    query.class_lv(decl("Widget")).vis,
+                ]
+            })
+            .unwrap();
+            assert_eq!(parsed.errors, 0, "{target} {flag}");
+
+            let emit_argv = argv(&[&["-S", "-emit-llvm", "-o", "-"], common.as_slice()].concat());
+            let out = SharedBuffer::new();
+            let err = SharedBuffer::new();
+            let io = Io {
+                stdout: Box::new(out.clone()),
+                stderr: SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
+            };
+            assert_eq!(run(&emit_argv, io), 0, "{target} {flag}: {}", err.contents());
+            let ir = out.contents();
+            let definition = |name: &str| {
+                ir.lines().find(|line| line.starts_with("define ") && line.contains(name)).unwrap()
+            };
+            let vtable = ir.lines().find(|line| line.starts_with("@_ZTV6Widget =")).unwrap();
+            let emitted = [
+                visibility(definition("@_Z6normalv(")),
+                visibility(definition("@_Z7inlinedv(")),
+                visibility(vtable),
+            ];
+            assert_eq!(parsed.value, Some(emitted), "{target} {flag}");
+        }
+    }
 }
 
 /// What a test compares across runs: the declarations' names, the
@@ -2621,4 +2699,69 @@ fn string_token_locs_module_image_round_trip() {
     )
     .unwrap();
     assert_eq!((res.errors, res.value), (0, Some(true)));
+}
+
+/// WP-3863 (LOW 4): a named module whose GMF enters `"b.h"` keeps `#import`
+/// isolated from the main TU (so main `#import "b.h"` still enters `"b.h"`),
+/// while `Preprocessor::was_entered` and `FrontEnd::consulted` STILL count
+/// `"b.h"` as entered (not a consulted `Probe` when main runs `__has_include`).
+#[test]
+fn named_module_gmf_keeps_was_entered_while_isolating_hash_import() {
+    let s = Scratch::new("wp3863-low4");
+    let b_h = s.write("b.h", b"inline int from_b() { return 42; }\n");
+    let m_cppm = s.write(
+        "m.cppm",
+        b"module;\n#include \"b.h\"\nexport module M;\nexport int from_m() { return from_b(); }\n",
+    );
+    let probe_cpp = s.write(
+        "probe.cpp",
+        b"import M;\n#if __has_include(\"b.h\")\nint has_b = from_m();\n#endif\n",
+    );
+    let import_cpp =
+        s.write("import_b.cpp", b"import M;\n#import \"b.h\"\nint both = from_b() + from_m();\n");
+    let mod_flag = format!("-fmodule-file=M={m_cppm}");
+    let inc_flag = format!("-I{}", s.0.display());
+
+    // 1. Named module GMF entered `b.h` -> main TU `__has_include("b.h")` sees
+    //    `was_entered(b_fid) == true` and does NOT report `b.h` as a consulted Probe!
+    let r_probe = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++26", &inc_flag, &mod_flag, "-fsyntax-only", &probe_cpp]),
+        quiet(),
+        |fe| {
+            let b_fid = fe.sm.loaded_file(std::path::Path::new(&b_h)).expect("b.h loaded");
+            assert!(
+                fe.pp.was_entered(b_fid),
+                "named module GMF entry must keep Preprocessor::was_entered true"
+            );
+            assert!(
+                !fe.consulted
+                    .iter()
+                    .any(|c| c.kind == ConsultedKind::Probe && c.path.ends_with("b.h")),
+                "b.h was entered in named module GMF and must not be reported as a Probe: {:?}",
+                fe.consulted
+            );
+            has_decl(fe.ast, "has_b")
+        },
+    )
+    .unwrap();
+    assert_eq!((r_probe.errors, r_probe.value), (0, Some(true)));
+
+    // 2. Named module GMF entered `b.h` -> main TU `#import "b.h"` STILL enters
+    //    `b.h` (`#import` isolation preserved, so `from_b()` is declared in main TU).
+    let r_imp = run_front_end(
+        "kiln++",
+        &argv(&[
+            "-std=c++26",
+            "-Wno-import-preprocessor-directive-pedantic",
+            &inc_flag,
+            &mod_flag,
+            "-fsyntax-only",
+            &import_cpp,
+        ]),
+        quiet(),
+        |fe| has_decl(fe.ast, "both"),
+    )
+    .unwrap();
+    assert_eq!((r_imp.errors, r_imp.value), (0, Some(true)));
 }

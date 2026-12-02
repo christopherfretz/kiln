@@ -52,6 +52,11 @@ map CallExpr UserDefinedLiteral,CXXOperatorCallExpr
 map CXXTemporaryObjectExpr CXXFunctionalCastExpr,CompoundLiteralExpr
 map CXXFunctionalCastExpr CXXTemporaryObjectExpr
 map CXXScalarValueInitExpr CXXUnresolvedConstructExpr
+# A coroutine template pattern keeps its `co_await` dependent in kiln
+# until instantiation (spec/sema.md coroutines); clang builds the full
+# operator when the promise type is not dependent (a non-member function
+# template whose signature names no template parameter).
+map DependentCoawaitExpr CoawaitExpr
 
 # Clang has no ExprStmt wrapper: an expression-statement is the expression
 # node itself, without its terminating `;` (spec/ast.md §26.2).

@@ -368,6 +368,32 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        if self
+            .ast
+            .spec_info(holder)
+            .is_some_and(|(_, s)| s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization)
+        {
+            // A condition copied during matching can name the matched
+            // parameters of a now-written specialization. These still
+            // have the same owner and position as the written ones.
+            let ast = &self.ast;
+            let mut pending = vec![cond];
+            while let Some(e) = pending.pop() {
+                if ast.exprs.get(e).kind() == kiln_ast::expr::ExprKind::DeclRefExpr {
+                    let p = ast.exprs.decl(e);
+                    if let Some(param) = ast.decls.param(p)
+                        && ast.decls.get(p).ctx() == Some(holder)
+                        && let Some(i) = usize::from(param.index).checked_sub(skip)
+                        && let Some(Some(a)) = args.get(i)
+                        && !self.expr_is_value_dependent(*a)
+                        && !binds.iter().any(|&(d, _)| d == p)
+                    {
+                        binds.push((p, *a));
+                    }
+                }
+                ast.exprs.children_into(e, &ast.lists, &mut pending);
+            }
+        }
         let truth = |s: &mut Self, binds: &[(DeclId, ExprId)]| {
             s.eval_with_params(Some(cond), binds, cond, loc).and_then(|v| s.const_truth(v))
         };
@@ -502,6 +528,7 @@ impl Substituter<'_, '_, '_> {
                     child_ns: 0,
                     trace: None,
                     key_scope: 0,
+                    subst_locals: Vec::new(),
                 });
                 Some(saved)
             }

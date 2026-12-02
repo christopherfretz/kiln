@@ -1385,19 +1385,60 @@ impl Ast {
         out
     }
 
+    /// Maximum alias hops followed by [`Ast::alias_chain`] and
+    /// [`Ast::resolve_alias`].
+    const MAX_ALIAS_HOPS: usize = 10_000;
+
+    /// The targets a `NamespaceAlias` denotes, in hop order: each
+    /// intermediate `NamespaceAlias` followed by the final `Namespace`
+    /// as its first declaration (matching [`Ast::resolve_alias`]).
+    ///
+    /// For a dependent namespace alias (`namespace X = [:r:];` in a
+    /// template), whose target is stored as a `TypeAlias` carrying the
+    /// splice (`kiln_sema/src/splice.rs`), `alias_chain` yields that
+    /// `TypeAlias` as its last element rather than a `Namespace`.
+    ///
+    /// For `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
+    /// `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
+    /// `NamespaceAlias` (or has no target). Bounded to at most
+    /// [`Self::MAX_ALIAS_HOPS`] hops so a malformed cyclic chain always
+    /// terminates.
+    pub fn alias_chain(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let mut cur = (self.decls.get(d).kind() == DeclKind::NamespaceAlias).then_some(d);
+        let mut remaining = Self::MAX_ALIAS_HOPS;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                cur = None;
+                return None;
+            }
+            let c = cur?;
+            remaining -= 1;
+            let Some(t) = self.using_target(c) else {
+                cur = None;
+                return None;
+            };
+            match self.decls.get(t).kind() {
+                DeclKind::NamespaceAlias => {
+                    cur = Some(t);
+                    Some(t)
+                }
+                DeclKind::Namespace => {
+                    cur = None;
+                    Some(self.first(t))
+                }
+                _ => {
+                    cur = None;
+                    Some(t)
+                }
+            }
+        })
+    }
+
     /// The namespace a `NamespaceAlias` denotes (aliases of aliases
-    /// followed), as its first declaration; `d` itself otherwise.
+    /// followed), as its first declaration; `d` itself (or its first
+    /// declaration when `d` is a `Namespace`) otherwise.
     pub fn resolve_alias(&self, d: DeclId) -> DeclId {
-        let mut cur = d;
-        for _ in 0..10_000 {
-            if self.decls.get(cur).kind() != DeclKind::NamespaceAlias {
-                break;
-            }
-            match self.using_target(cur) {
-                Some(t) => cur = t,
-                None => return d,
-            }
-        }
+        let cur = self.alias_chain(d).last().unwrap_or(d);
         if self.decls.get(cur).kind() == DeclKind::Namespace { self.first(cur) } else { cur }
     }
 
@@ -1598,20 +1639,16 @@ impl Ast {
 
     /// The first declaration of function `f`'s entity in the sense of
     /// [dcl.contract.func]/3-4: [`Ast::first`], except that an explicit
-    /// specialization's own first declaration is its first written one,
-    /// not the declaration that deduction or class instantiation made of
-    /// the specialization before it was explicitly specialized (the
-    /// template's function contract specifiers have no effect on it,
-    /// [temp.expl.spec]/12; spec/contracts.md §4).
+    /// specialization of a non-template member starts with its first
+    /// written declaration after class instantiation. An explicit
+    /// function template specialization already starts at its first
+    /// written declaration ([temp.expl.spec]/12; spec/contracts.md §4).
     pub fn contract_first(&self, f: DeclId) -> DeclId {
         use crate::templates::SpecKind;
         let first = self.first(f);
-        let explicit = |first: DeclId| {
-            self.spec_info(first).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                || self
-                    .member_spec_info(first)
-                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-        };
+        let explicit_member = self
+            .member_spec_info(first)
+            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
         let first_written = || {
             let mut found = None;
             for r in self.redecls_of(first) {
@@ -1627,12 +1664,12 @@ impl Ast {
             // one made before it was explicitly specialized: its
             // assertions are those of the first written declaration
             // (WP-1520; a caller-side check needs them).
-            if self.latest(f) != f && explicit(first) {
+            if self.latest(f) != f && explicit_member {
                 return first_written().unwrap_or(f);
             }
             return f;
         }
-        if !explicit(first) {
+        if !explicit_member {
             return first;
         }
         first_written().unwrap_or(first)
@@ -1795,6 +1832,40 @@ impl Ast {
             | DeclKind::Enum => self.definition(ctx).unwrap_or(ctx),
             _ => ctx,
         }
+    }
+
+    /// The innermost enclosing namespace of `d` (itself included when `d`
+    /// is a `Namespace` or `TranslationUnit`), climbing semantic contexts
+    /// (`DeclNode::ctx`) through classes, functions, enumerations,
+    /// `LinkageSpec`, `Export`, and any other non-namespace declaration,
+    /// with [`Self::primary_context`] applied so reopened namespaces
+    /// return their first declaration. The translation unit (`self.tu`)
+    /// counts as the global namespace.
+    ///
+    /// Inline namespaces are not skipped: an inline namespace is itself a
+    /// namespace, so `enclosing_namespace` of an inline namespace (or of a
+    /// member declared inside it) returns that inline namespace's primary
+    /// declaration.
+    ///
+    /// Because the walk follows semantic contexts (`DeclNode::ctx`), a
+    /// `DeclKind::Friend` node (whose semantic context is the befriending
+    /// class) yields the befriending class's enclosing namespace, whereas
+    /// the befriended declaration (`Function`, `FunctionTemplate`,
+    /// `CXXRecord`, ...) yields its own semantic enclosing namespace (the
+    /// befriending class's enclosing namespace for an unqualified hidden
+    /// friend; the nominated namespace for a qualified cross-namespace
+    /// friend such as `friend void M::g();`).
+    pub fn enclosing_namespace(&self, mut d: DeclId) -> DeclId {
+        for _ in 0..10_000 {
+            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return self.primary_context(d);
+            }
+            match self.decls.get(d).ctx() {
+                Some(c) => d = c,
+                None => return self.tu,
+            }
+        }
+        self.tu
     }
 
     /// Records a using-directive in namespace or translation unit `ctx`
@@ -2256,8 +2327,10 @@ impl Ast {
     /// initialization ([dcl.init.general]/7, [class.default.ctor]/3).
     /// Codegen and the Oven leave the object uninitialized.
     pub fn is_trivial_default_construction(&self, e: ExprId) -> bool {
-        self.exprs.get(e).kind() == ExprKind::CXXConstructExpr
-            && self.lists.is_empty(self.exprs.construct_args(e))
+        matches!(
+            self.exprs.get(e).kind(),
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+        ) && self.lists.is_empty(self.exprs.construct_args(e))
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
     }
 
@@ -2386,6 +2459,7 @@ impl Ast {
     pub fn begin_instantiation(&mut self) {
         if self.inst.depth == 0 {
             self.inst.start = self.node_live_bytes();
+            self.written_refs.begin_inst_decls(self.decls.len());
         }
         self.inst.depth += 1;
     }
@@ -2400,6 +2474,7 @@ impl Ast {
         self.inst.depth -= 1;
         if self.inst.depth == 0 {
             self.inst.retained += self.node_live_bytes().saturating_sub(self.inst.start);
+            self.written_refs.end_inst_decls(self.decls.len());
         }
         self.inst.count += 1;
     }
@@ -2458,6 +2533,30 @@ impl Ast {
         self.decl_extents.written_inline(d)
     }
 
+    /// The namespace-definition record of opening `d` (§19.4, WP-3875),
+    /// or `None` when `d` is not a recorded namespace opening or the
+    /// declaration-extent table is off.
+    pub fn namespace_def(&self, d: DeclId) -> Option<crate::decl_extents::NamespaceDef> {
+        self.decl_extents.namespace_def(self, d)
+    }
+
+    /// Every recorded namespace-definition opening in declaration order
+    /// (§19.4, WP-3875); empty when the declaration-extent table is off.
+    pub fn namespace_defs(&self) -> crate::decl_extents::NamespaceDefs<'_> {
+        self.decl_extents.namespace_defs(self)
+    }
+
+    /// The smallest contiguous byte range in one source file covering
+    /// declaration `d`'s text, including whole outermost macro invocations
+    /// (§19.10, WP-3875).
+    pub fn decl_file_range(
+        &self,
+        d: DeclId,
+        sm: &kiln_source::SourceManager,
+    ) -> Result<crate::decl_extents::FileRange, crate::decl_extents::FileRangeError> {
+        self.decl_extents.decl_file_range(d, sm)
+    }
+
     /// The memory report of every arena (spec/ast.md §2.3), the
     /// redeclaration index's change journals (`journal.*`), plus the
     /// derived `instantiation.retained` row (count = instantiations, bytes
@@ -2492,6 +2591,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.written_refs.subst_mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.written_refs.marks_mem_row() {
             r.push(row);
         }
         for row in self.written_refs.roots_mem_rows().into_iter().flatten() {

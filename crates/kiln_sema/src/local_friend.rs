@@ -472,13 +472,19 @@ impl Sema<'_, '_> {
     /// [`Sema::is_hidden_local_friend`]). `None`: not a friend of a local
     /// class. GCC follows the rule; clang looks outside the block (an
     /// outer block's or a namespace's class is befriended).
+    /// Replaying a tag owned by the block preserves that scope even if
+    /// the instantiated class now has additional bases to search.
     pub(crate) fn act_on_local_friend_tag(
         &mut self,
         keyword: kiln_ast::types::TagKeyword,
         n: Symbol,
         loc: Loc,
         nloc: Loc,
+        reintroducing_block_tag: bool,
     ) -> Option<DeclId> {
+        use crate::lookup::LookupKind;
+        use kiln_ast::friend_form::FriendBindingRule::{EnclosingClass, InnermostNamespace};
+
         let c = self.current_class()?.record;
         if !self.is_local_class(c) {
             return None;
@@ -495,22 +501,40 @@ impl Sema<'_, '_> {
                 prev = s.find(n, Ns::Tag);
                 break;
             }
-            if s.kind == ScopeKind::Record
-                && let Some(e) = s.entity
+            if !reintroducing_block_tag
+                && s.kind == ScopeKind::Record
+                && let Some(record) = s.entity
             {
-                let found: Vec<DeclId> =
-                    self.ast.lookup_local(e, DeclName::ident(n)).iter().collect();
-                prev =
-                    found.into_iter().rev().find(|&d| crate::lookup::is_tag_kind(self.kind_of(d)));
-                if prev.is_some() {
-                    break;
+                let name = DeclName::ident(n);
+                let found = self.lookup_in_class_unqual(record, name, LookupKind::Tag);
+                if let Some(&tag) = found.decls.first() {
+                    let ambiguous = self.diagnose_member_ambiguity(&found, name, nloc);
+                    if !ambiguous {
+                        if self.tag_matches(tag, keyword) {
+                            self.check_found_access(&found, nloc);
+                        } else {
+                            self.diag_wrong_tag(sym_str(self, n), loc, tag);
+                        }
+                    }
+                    let via = found.shadow(0).and_then(|shadow| self.ast.shadow_using(shadow));
+                    self.mark_type_referenced(tag);
+                    self.prepare_friend_tag_binding(
+                        EnclosingClass,
+                        (!ambiguous).then_some(tag),
+                        via.filter(|_| !ambiguous),
+                        false,
+                    );
+                    return Some(tag);
                 }
             }
         }
         let block = block?;
-        if let Some(p) = prev {
+        if let Some(raw) = prev {
+            let p = self.ast.strip_shadow(raw);
             if self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                let via = self.ast.shadow_using(raw);
+                self.prepare_friend_tag_binding(InnermostNamespace, Some(p), via, false);
                 return Some(p);
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
@@ -521,6 +545,7 @@ impl Sema<'_, '_> {
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.scopes[block].locals.push((n, d, Ns::Tag));
         self.friend_tag = Some(d);
+        self.prepare_friend_tag_binding(InnermostNamespace, Some(d), None, prev.is_none());
         Some(d)
     }
 
@@ -539,14 +564,25 @@ impl Sema<'_, '_> {
     /// redeclares (as [`Sema::hidden_friend_tag`] in a namespace).
     pub(crate) fn hidden_local_friend_tag(
         &self,
+        ctx: DeclId,
         n: Symbol,
         keyword: kiln_ast::types::TagKeyword,
     ) -> Option<DeclId> {
-        let s =
-            self.scopes.iter().rev().find(|s| !s.is_transparent() && s.kind != ScopeKind::Enum)?;
-        if !s.is_local() {
-            return None;
-        }
+        let s = if self.kind_of(ctx).is_function() {
+            self.scopes.iter().rev().find(|s| {
+                matches!(s.kind, ScopeKind::Block | ScopeKind::Control | ScopeKind::Function)
+            })?
+        } else {
+            let s = self
+                .scopes
+                .iter()
+                .rev()
+                .find(|s| !s.is_transparent() && s.kind != ScopeKind::Enum)?;
+            if !s.is_local() {
+                return None;
+            }
+            s
+        };
         s.locals.iter().rev().find_map(|&(m, d, k)| {
             (m == n
                 && k == Ns::Tag

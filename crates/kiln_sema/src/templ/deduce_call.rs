@@ -201,7 +201,12 @@ impl Sema<'_, '_> {
         held: &mut Vec<Diag>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
-        self.in_sfinae_frame(kind, ft, args, loc, held, false, f)
+        // `std::meta::substitute` forms a template-id whose alias,
+        // default template arguments and constraints record rows keyed by
+        // the template itself: a substitution that succeeds keeps them
+        // (spec/ast.md §18.9.2).
+        let keep_own = kind == FrameKind::MetaSubstitution;
+        self.in_sfinae_frame(kind, ft, args, loc, held, keep_own, f)
     }
 
     /// [`Self::in_sfinae_held`]; `keep_own`: the written-reference rows
@@ -524,8 +529,12 @@ impl Sema<'_, '_> {
             s.access_ctx = Some(at);
             let mut sub = Substituter::new(s, levels);
             sub.final_subst = true;
+            // Each type at its own written occurrence, as in the final
+            // substitution (spec/sema-templates.md §5.8): not the one
+            // nearest the call.
             if let Some(ExplicitRet::Leading(r)) = ret {
-                sub.ty(r, loc)?;
+                let scope = sub.signature_scope(at, None, loc);
+                sub.with_written_scope(scope, |sub| sub.ty(r, loc))?;
             }
             // A function parameter pack keeps its pattern: the
             // explicitly given prefix may be extended by deduction.
@@ -536,6 +545,7 @@ impl Sema<'_, '_> {
             let mut v = Vec::with_capacity(tys.len());
             let mut kept = 0usize;
             for (j, &t) in tys.iter().enumerate() {
+                let scope = sub.signature_scope(at, Some(j), loc);
                 let Some(pat) = crate::templ::pack::type_pattern(sub.sema, t) else {
                     if names_partial(sub.sema, t) {
                         // Kept for deduction, but checked with the
@@ -544,13 +554,13 @@ impl Sema<'_, '_> {
                         // with `T = int` even when `Us` deduces empty
                         // (WP-3380).
                         sub.partial_pack = partial;
-                        let r = sub.ty(t, loc);
+                        let r = sub.with_written_scope(scope, |sub| sub.ty(t, loc));
                         sub.partial_pack = None;
                         r?;
                         v.push(t);
                         continue;
                     }
-                    let t = sub.ty(t, loc)?;
+                    let t = sub.with_written_scope(scope, |sub| sub.ty(t, loc))?;
                     v.push(sub.param_type(t, loc)?);
                     continue;
                 };
@@ -565,13 +575,17 @@ impl Sema<'_, '_> {
                     // is a lower bound ([temp.arg.explicit]/9), so the
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
-                    let r = sub.expand_pattern_at(None, |sub| sub.ty(pat, loc));
+                    let r = sub.with_written_scope(scope, |sub| {
+                        sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                    });
                     sub.partial_pack = None;
                     r?;
                     v.push(t);
                     continue;
                 }
-                match sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))? {
+                match sub.with_written_scope(scope, |sub| {
+                    sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                })? {
                     crate::templ::pack::Expansion::Elements(e) => {
                         for t in e {
                             v.push(sub.param_type(t, loc)?);
@@ -587,8 +601,10 @@ impl Sema<'_, '_> {
                 Some(pfn) => {
                     sub.type_begin = Some(name_loc);
                     sub.own_fn_type = true;
+                    sub.own_fn_decl = Some(at);
                     let f = sub.ty(pfn, loc);
                     sub.own_fn_type = false;
+                    sub.own_fn_decl = None;
                     sub.type_begin = None;
                     Some(f?)
                 }
@@ -615,7 +631,8 @@ impl Sema<'_, '_> {
             if let Some(ExplicitRet::Trailing(r, levels)) = ret {
                 let mut sub = Substituter::new(s, levels);
                 sub.final_subst = true;
-                sub.ty(r, loc)?;
+                let scope = sub.signature_scope(at, None, loc);
+                sub.with_written_scope(scope, |sub| sub.ty(r, loc))?;
             }
             Ok((v, f, kept))
         })
@@ -2828,8 +2845,8 @@ impl Sema<'_, '_> {
 
     /// The candidate note of a function template whose deduction failed
     /// (spec/sema-overload.md §10.4, clang `DiagnoseBadDeduction`).
-    pub(crate) fn deduction_note(&self, ft: DeclId, f: &DeductionFailure, loc: Loc) -> Diag {
-        let ft = self.ast.first(ft);
+    pub(crate) fn deduction_note(&self, candidate: DeclId, f: &DeductionFailure, loc: Loc) -> Diag {
+        let ft = self.ast.first(candidate);
         if let Some(n) = self.deduction_failure_note(ft, f.tdk, &f.deduced, loc) {
             return n;
         }
@@ -2850,7 +2867,18 @@ impl Sema<'_, '_> {
                 }
             }
             Tdk::SubstitutionFailure => {
-                let with = f.args.map(|l| format!(" {}", self.deduced_args_desc(ft, l)));
+                let bindings = if candidate != ft
+                    && self
+                        .templated_function(candidate)
+                        .is_some_and(|d| self.is_recovered_deleted_redeclaration(d))
+                {
+                    // The note points at the rejected definition, whose
+                    // template parameters can have different names.
+                    candidate
+                } else {
+                    ft
+                };
+                let with = f.args.map(|l| format!(" {}", self.deduced_args_desc(bindings, l)));
                 // clang names a failed `enable_if` instead of quoting the
                 // error (spec/sema-templates.md §5.7.1): at the condition
                 // when only the `enable_if` is known, at the template when

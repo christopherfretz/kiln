@@ -1321,6 +1321,7 @@ fn definition_sets(name: &str, src: &str) -> Option<SetReport> {
             entity: r.entity,
             found: r.found,
             adl: r.adl,
+            routes: r.routes,
             udir: r.udir,
             naming_class: r.naming_class,
             flags: r.flags,
@@ -2099,4 +2100,610 @@ fn pattern_nodes_join_definition_sets() {
         "expected failed-call exceptions in unresolved.cpp, got {}",
         uc.exc_ule_failed_call
     );
+}
+
+/// What [`verify_routes_and_bringers_in`] checked in one TU: the ADL sets,
+/// the complete route sets, the rows of unqualified function names and operators
+/// selecting a non-member function (P), and the violations.
+struct RouteCheck {
+    adl: usize,
+    routes: usize,
+    presence: usize,
+    bad: Vec<String>,
+}
+
+/// [`verify_routes_and_bringers_in`] without a host (the x86-64
+/// predefines, no system headers): `(adl, routes, violations)`.
+fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, Vec<String>)> {
+    verify_routes_and_bringers_in(path, src, None).map(|c| (c.adl, c.routes, c.bad))
+}
+
+/// Verifies WP-3885 invariants A1, A2, C1, C3, and C4 on every `WrittenRef`,
+/// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
+/// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
+/// unqualified function name, operator, or literal operator that selects
+/// a non-member function has a route set (WP-3962). Allocation and
+/// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside
+/// P. `host`: parse with the host's libstdc++ (`-std=c++26`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks all six route invariants across all four row tables"
+)]
+fn verify_routes_and_bringers_in(
+    path: &Path,
+    src: &str,
+    host: Option<&Host>,
+) -> Option<RouteCheck> {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{
+        AdlSet, QualLink, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, SUBST_DEPENDENT,
+    };
+
+    let sm = SourceManager::new();
+    let name = path.to_string_lossy().into_owned();
+    let main = sm.add_virtual(&name, src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_ref_keys: true, ..parse_options(host) };
+    let pp = preprocessor(&sm, &engine, &interner, main, host);
+    let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
+    let limits = ConstexprLimits::default();
+    let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+    if engine.error_count() > 0 {
+        return None;
+    }
+
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let mut bad = Vec::new();
+    let mut adl_checked = 0usize;
+    let mut route_checked = 0usize;
+
+    let enclosing_ns = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+        let mut cur = ast.decls.get(d).ctx();
+        for _ in 0..64 {
+            let c = cur?;
+            let k = ast.decls.get(c).kind();
+            if ast.is_transparent(c) {
+                cur = ast.decls.get(c).ctx();
+                continue;
+            }
+            return matches!(k, DeclKind::Namespace | DeclKind::TranslationUnit)
+                .then(|| ast.first(c));
+        }
+        None
+    };
+
+    let lexical_owner = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+        let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+        for _ in 0..64 {
+            let c = cur?;
+            if ast.is_transparent(c) {
+                cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+                continue;
+            }
+            return Some(ast.first(c));
+        }
+        None
+    };
+
+    let in_ns_inline_closure = |found_ns: kiln_ast::DeclId, target_ns: kiln_ast::DeclId| -> bool {
+        let mut cur = ast.first(found_ns);
+        let target = ast.first(target_ns);
+        for _ in 0..64 {
+            if cur == target {
+                return true;
+            }
+            let Some(ns_data) = ast.decls.namespace(cur) else { break };
+            if !ns_data.is_inline() {
+                break;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx() else { break };
+            cur = ast.first(parent);
+        }
+        false
+    };
+
+    // A2: the inline-namespace closure of `b`'s innermost enclosing namespace.
+    let bringer_ns_closure = |b: kiln_ast::DeclId| -> Vec<kiln_ast::DeclId> {
+        let mut cur = ast.decls.get(b).ctx();
+        let mut root = None;
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                root = Some(ast.first(c));
+                break;
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+        let Some(e) = root else { return Vec::new() };
+        let mut set = vec![e];
+        // Climb enclosing namespaces of inline namespaces.
+        let mut up = e;
+        for _ in 0..64 {
+            let Some(ns_data) = ast.decls.namespace(up) else { break };
+            if !ns_data.is_inline() {
+                break;
+            }
+            let Some(parent) = ast.decls.get(up).ctx() else { break };
+            let p = ast.first(parent);
+            if !set.contains(&p) {
+                set.push(p);
+            }
+            up = p;
+        }
+        // Descend direct inline children transitively.
+        let mut i = 0;
+        while i < set.len() {
+            let cur_ns = set[i];
+            for &child in ast.lookup.inline_children(cur_ns) {
+                let c = ast.first(child);
+                if !set.contains(&c) {
+                    set.push(c);
+                }
+            }
+            i += 1;
+        }
+        set
+    };
+
+    let is_nonmember_fn = |entity: Option<kiln_ast::DeclId>| -> bool {
+        let Some(e) = entity else { return false };
+        if ast.decls.builtin_id(e).is_some() {
+            return false;
+        }
+        let k = ast.decls.get(e).kind();
+        if !(k.is_function() || k == DeclKind::FunctionTemplate)
+            || matches!(
+                k,
+                DeclKind::CXXMethod
+                    | DeclKind::CXXConstructor
+                    | DeclKind::CXXDestructor
+                    | DeclKind::CXXConversion
+            )
+        {
+            return false;
+        }
+        !ast.decls.get(e).ctx().is_some_and(|c| {
+            matches!(
+                ast.decls.get(c).kind(),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            )
+        })
+    };
+
+    let mut presence_checked = 0usize;
+    let mut check_presence = |label: &str,
+                              w: kiln_ast::written_refs::WrittenRefId,
+                              entity: Option<kiln_ast::DeclId>,
+                              present: bool| {
+        let r = refs.get(w);
+        let Some(e) = entity else { return };
+        // An operator or a literal operator selecting a non-member
+        // function ([over.match.oper], [over.literal]).
+        // Allocation and deallocation functions ([expr.new], [expr.delete])
+        // are not looked up as operators.
+        let alloc = ast.decls.get(e).name().as_operator().is_some_and(|o| {
+            use kiln_ast::names::OverloadedOperator as OO;
+            matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
+        });
+        let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
+            && !alloc
+            && is_nonmember_fn(entity);
+        let name = r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && is_nonmember_fn(entity);
+        if !oper && !name {
+            return;
+        }
+        presence_checked += 1;
+        if !present {
+            let what = if name { "unqualified reference" } else { "operator" };
+            let at = sm
+                .line_col(r.range.lo)
+                .map(|x| format!("{}:{}", x.line, x.col))
+                .unwrap_or_default();
+            let mut nm = String::new();
+            kiln_ast::types::TypeNames::write_decl_name(ast, e, true, &mut nm);
+            bad.push(format!(
+                "{label}: P violated: {what} of non-member {nm} ({:?} {:?}) at {at} has no route set",
+                r.role, r.how
+            ));
+        }
+    };
+    for (id, r) in refs.iter() {
+        check_presence(&format!("entry#{id:?}"), id, r.entity, refs.route_set_id(id).is_some());
+    }
+    for (id, r) in refs.specs() {
+        check_presence(&format!("spec#{id:?}"), r.entry, r.entity, r.routes.is_some());
+    }
+    for (kid, _) in refs.subst_keys() {
+        for (i, r) in refs.subst_rows(kid).iter().enumerate() {
+            if r.flags & SUBST_DEPENDENT == 0 {
+                check_presence(
+                    &format!("subst#{kid:?}[{i}]"),
+                    r.entry,
+                    r.entity,
+                    r.routes.is_some(),
+                );
+            }
+        }
+    }
+
+    let mut check_row = |label: &str,
+                         entity: Option<kiln_ast::DeclId>,
+                         how: RefLookup,
+                         adl: Option<&AdlSet>,
+                         routes: &[Route],
+                         complete: bool| {
+        if let Some(set) = adl {
+            adl_checked += 1;
+            let n_ns = set.namespaces().len();
+            if n_ns > 0 {
+                // A1: every namespace in `adl_set.namespaces()` has >= 1 bringer.
+                for (idx, &ns) in set.namespaces().iter().enumerate() {
+                    let bringers = set.namespace_bringers(idx);
+                    if bringers.is_empty() {
+                        bad.push(format!("{label}: A1 violated: ns {ns:?} has no bringers"));
+                    }
+                    // A2: every bringer's inline-namespace closure contains `ns`.
+                    for &b in bringers {
+                        let closure = bringer_ns_closure(b);
+                        if !closure.contains(&ns) {
+                            bad.push(format!(
+                                "{label}: A2 violated: bringer {b:?} closure {closure:?} lacks ns {ns:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if complete {
+            route_checked += 1;
+            let nonmember = is_nonmember_fn(entity);
+            // C1: routes are non-empty iff a non-member function was selected.
+            if nonmember && routes.is_empty() {
+                bad.push(format!(
+                    "{label}: C1 violated: non-member {entity:?} has empty complete routes"
+                ));
+            }
+            if !nonmember && !routes.is_empty() {
+                bad.push(format!(
+                    "{label}: C1 violated: non-nonmember {entity:?} ({how:?}) has routes {routes:?}"
+                ));
+            }
+            // C3: `how` agrees with presence of Ordinary vs ADL routes.
+            if nonmember {
+                let has_ord = routes.iter().any(|r| matches!(r.kind, RouteKind::Ordinary { .. }));
+                let has_adl = routes.iter().any(|r| {
+                    matches!(r.kind, RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. })
+                });
+                match how {
+                    RefLookup::Adl => {
+                        if has_ord || !has_adl {
+                            bad.push(format!(
+                                "{label}: C3 violated: how=Adl with ord={has_ord} adl={has_adl}"
+                            ));
+                        }
+                    }
+                    RefLookup::Both => {
+                        if !has_ord || !has_adl {
+                            bad.push(format!(
+                                "{label}: C3 violated: how=Both with ord={has_ord} adl={has_adl}"
+                            ));
+                        }
+                    }
+                    RefLookup::Unqualified => {
+                        if !has_ord || has_adl {
+                            bad.push(format!("{label}: C3 violated: how=Unqualified with ord={has_ord} adl={has_adl}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // C4: every AdlNamespace/AdlFriend route is in `adl_set` and exact declaring ns.
+        for rt in routes {
+            match rt.kind {
+                RouteKind::AdlNamespace { ns } => {
+                    if !adl.is_some_and(|s| s.namespaces().contains(&ns)) {
+                        bad.push(format!(
+                            "{label}: C4 violated: AdlNamespace {ns:?} not in adl_set"
+                        ));
+                    }
+                    if enclosing_ns(rt.found) != Some(ns) {
+                        bad.push(format!(
+                            "{label}: C4 violated: found {:?} enclosing_ns={:?} != {ns:?}",
+                            rt.found,
+                            enclosing_ns(rt.found)
+                        ));
+                    }
+                }
+                RouteKind::AdlFriend { class } => {
+                    if !adl.is_some_and(|s| s.classes().contains(&class)) {
+                        bad.push(format!(
+                            "{label}: C4 violated: AdlFriend {class:?} not in adl_set"
+                        ));
+                    }
+                }
+                RouteKind::Ordinary { scope, udir } => {
+                    let scope_kind = ast.decls.get(scope).kind();
+                    if udir.is_some() {
+                        // WP-3961: every directive of the path is one, each
+                        // earlier one nominates the namespace holding the
+                        // next (up to inline namespaces), and the last
+                        // nominates the namespace holding `found`.
+                        let dirs = refs.route_udirs(rt);
+                        for &u in dirs {
+                            if ast.decls.get(u).kind() != DeclKind::UsingDirective {
+                                bad.push(format!(
+                                    "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
+                                ));
+                            }
+                        }
+                        for w in dirs.windows(2) {
+                            match (ast.using_target(w[0]), enclosing_ns(w[1])) {
+                                (Some(nom), Some(holder)) if in_ns_inline_closure(holder, nom) => {}
+                                (nom, holder) => bad.push(format!(
+                                    "{label}: C4 violated: udir chain step {:?} nominates {nom:?} but the next directive {:?} is in {holder:?}",
+                                    w[0], w[1]
+                                )),
+                            }
+                        }
+                        let Some(&u) = dirs.last() else {
+                            bad.push(format!("{label}: C4 violated: empty udir path"));
+                            continue;
+                        };
+                        if !matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary udir route has non-namespace scope {scope:?} ({scope_kind:?})"
+                            ));
+                        }
+                        match (ast.using_target(u), enclosing_ns(rt.found)) {
+                            (Some(nom), Some(fns)) if in_ns_inline_closure(fns, nom) => {}
+                            (nom, fns) => bad.push(format!(
+                                "{label}: C4 violated: Ordinary udir {u:?} nominates {nom:?} but found {:?} enclosing_ns={fns:?}",
+                                rt.found
+                            )),
+                        }
+                    } else if matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    {
+                        if let Some(lex) = ast.decls.lexical_ctx(rt.found)
+                            && ast.decls.get(lex).kind().is_function()
+                        {
+                            bad.push(format!(
+                                "{label}: C4 violated: block-local found {:?} reported with namespace scope {scope:?}",
+                                rt.found
+                            ));
+                        }
+                        match enclosing_ns(rt.found) {
+                            Some(fns) if in_ns_inline_closure(fns, scope) => {}
+                            fns => bad.push(format!(
+                                "{label}: C4 violated: Ordinary ns scope {scope:?} does not enclose found {:?} (enclosing_ns={fns:?})",
+                                rt.found
+                            )),
+                        }
+                    } else if scope_kind.is_function() {
+                        let lex = lexical_owner(rt.found);
+                        if lex != Some(ast.first(scope)) {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary block scope {scope:?} != lexical_owner({:?})={lex:?}",
+                                rt.found
+                            ));
+                        }
+                    } else {
+                        bad.push(format!(
+                            "{label}: C4 violated: Ordinary route has unexpected scope {scope:?} ({scope_kind:?})"
+                        ));
+                    }
+                }
+            }
+        }
+    };
+
+    for (id, r) in refs.iter() {
+        check_row(
+            &format!("entry#{id:?}"),
+            r.entity,
+            r.how,
+            refs.adl_set(id),
+            refs.routes(id),
+            refs.routes_complete(id),
+        );
+    }
+    for (id, r) in refs.specs() {
+        check_row(
+            &format!("spec#{id:?}"),
+            r.entity,
+            r.how,
+            refs.spec_adl_set(r),
+            refs.spec_routes(r),
+            refs.spec_routes_complete(r),
+        );
+    }
+    for (kid, _) in refs.subst_keys() {
+        for (i, r) in refs.subst_rows(kid).iter().enumerate() {
+            if r.flags & SUBST_DEPENDENT != 0 {
+                continue;
+            }
+            check_row(
+                &format!("subst#{kid:?}[{i}]"),
+                r.entity,
+                r.how,
+                refs.subst_adl_set(r),
+                refs.subst_routes(r),
+                refs.subst_routes_complete(r),
+            );
+        }
+    }
+    for (i, r) in refs.token_less_selections().enumerate() {
+        check_row(
+            &format!("token_less[{i}]({:?})", r.role),
+            r.entity,
+            r.how,
+            refs.token_less_adl_set(r),
+            refs.token_less_routes(r),
+            refs.token_less_routes_complete(r),
+        );
+    }
+
+    Some(RouteCheck { adl: adl_checked, routes: route_checked, presence: presence_checked, bad })
+}
+
+/// WP-3885 invariant check (A1, A2, C1, C3, C4) over the written-reference
+/// corpus and the pinned conformance directories.
+#[test]
+fn routes_and_bringers_satisfy_invariants() {
+    let mut dirs = vec!["written_refs"];
+    dirs.extend_from_slice(PINNED);
+    let mut total_tus = 0usize;
+    let mut total_adl = 0usize;
+    let mut total_routes = 0usize;
+    let mut total_presence = 0usize;
+    let mut bad = Vec::new();
+    for d in dirs {
+        let dir = conformance().join(d);
+        let files = cpp_files(&dir);
+        let base = dir.clone();
+        let (tus, adl, rts, presence, b) = std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn(move || {
+                let (mut tus, mut adl, mut rts, mut presence) = (0, 0, 0, 0);
+                let mut b = Vec::new();
+                for f in &files {
+                    let Ok(src) = std::fs::read_to_string(f) else { continue };
+                    let shown = f.strip_prefix(&base).unwrap_or(f).display().to_string();
+                    let Ok(r) =
+                        std::panic::catch_unwind(|| verify_routes_and_bringers_in(f, &src, None))
+                    else {
+                        b.push(format!("{shown}: panic"));
+                        continue;
+                    };
+                    let Some(c) = r else { continue };
+                    tus += 1;
+                    adl += c.adl;
+                    rts += c.routes;
+                    presence += c.presence;
+                    for e in c.bad {
+                        b.push(format!("{shown}: {e}"));
+                    }
+                }
+                (tus, adl, rts, presence, b)
+            })
+            .expect("spawn")
+            .join()
+            .expect("join");
+        total_tus += tus;
+        total_adl += adl;
+        total_routes += rts;
+        total_presence += presence;
+        for e in b {
+            bad.push(format!("{d}/{e}"));
+        }
+    }
+    eprintln!(
+        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {} violations",
+        bad.len()
+    );
+    assert!(
+        total_adl > 500 && total_routes > 1000 && total_presence > 1000,
+        "too few rows checked ({total_adl}, {total_routes}, {total_presence})"
+    );
+    assert!(bad.is_empty(), "{} WP-3885 invariant violations:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
+/// spec/ast.md §18.16.1, WP-3959) over a TU parsed with the host's
+/// libstdc++: `<bits/stdc++.h>`, or the source in `KILN_REFS_TU`.
+#[test]
+#[ignore = "parses <bits/stdc++.h> in-process (about a minute in a debug build)"]
+fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
+    let Some(host) = Host::new() else { return };
+    let src = std::env::var("KILN_REFS_TU").unwrap_or_else(|_| "#include <bits/stdc++.h>\n".into());
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
+    let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
+    eprintln!(
+        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} violations",
+        c.adl,
+        c.routes,
+        c.presence,
+        c.bad.len()
+    );
+    assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
+}
+
+/// The presence invariant P (spec/ast.md §18.16.1, WP-3959) on
+/// `tests/conformance/written_refs/Inputs/wp3959-kd1.h` and its uses: an
+/// instantiated unqualified call whose constexpr winner's definition is
+/// instantiated while the call is built keeps its route set (and the other
+/// route invariants hold).
+#[test]
+fn routes_survive_a_nested_constexpr_instantiation() {
+    let hdr = conformance().join("written_refs/Inputs/wp3959-kd1.h");
+    let mut src = std::fs::read_to_string(hdr).expect("the corpus header");
+    src.push_str(
+        "int run() {
+  ext::A<int> v{{0, 1}};
+  ext::B<int> w{{0, 1}};
+  int s = *legacy::adl_detail::begin_impl(v) + *legacy::adl_detail::begin_impl(w);
+  s += legacy::adl_detail::Holder<ext::A<int>>::first(v);
+  s += legacy::adl_detail::via_lambda(v);
+  s += legacy::adl_detail::last(v);
+  s += plain::adl_only(v);
+  return s + in_prefix();
+}
+",
+    );
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || verify_routes_and_bringers_in(Path::new("kd1.cpp"), &src, None));
+    let c = worker.expect("a thread").join().expect("no panic").expect("compiles without errors");
+    // begin_impl (trailing and body, three specializations), Holder,
+    // the generic lambda, last and adl_only.
+    assert!(c.presence >= 10, "too few function rows checked ({})", c.presence);
+    assert!(c.bad.is_empty(), "invariant violations:\n{}", c.bad.join("\n"));
+}
+
+/// WP-3885 invariants (including C4 for block-scope `Ordinary` routes and
+/// cross-namespace `extern "C"` redeclarations) on a self-contained TU.
+#[test]
+fn routes_and_bringers_block_scope_and_extern_c_invariants() {
+    let src = "\
+namespace W { int w(int x) { return x; } }
+int ext_w(int);
+void g1() { using W::w; w(1); }
+struct S {
+  S() { using W::w; w(1); }
+  ~S() { using W::w; w(1); }
+  void m() { using W::w; w(1); }
+};
+namespace N { void g5() { using W::w; w(1); } }
+void blk_ext() { int ext_w(int); ext_w(1); }
+void blk_nested() {
+  using W::w;
+  auto lam_own = []() { using W::w; w(1); };
+  auto lam_out = []() { w(1); };
+  auto glam = [](auto x) { using W::w; w(x); };
+  struct Local {
+    void m() { using W::w; w(1); }
+    void m_out() { w(1); }
+  };
+  lam_own(); lam_out(); glam(1); Local{}.m(); Local{}.m_out();
+}
+template <class T> void ft(T x) { using W::w; w(1); w(x); }
+void use_ft() { ft(1); }
+namespace A { struct T {}; }
+namespace B { extern \"C\" int cf(A::T); }
+namespace A { extern \"C\" int cf(T); }
+int extc_x = cf(A::T{});
+";
+    let (adl, rts, bad) = verify_routes_and_bringers(Path::new("block_and_extc.cpp"), src)
+        .expect("source must compile without errors");
+    assert!(adl >= 1 && rts >= 15, "too few rows checked ({adl}, {rts})");
+    assert!(bad.is_empty(), "invariant violations:\n{}", bad.join("\n"));
 }

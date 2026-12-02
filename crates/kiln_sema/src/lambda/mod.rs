@@ -219,6 +219,7 @@ pub(crate) struct LambdaScope {
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
     saved_unevaluated: u32,
+    saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
     saved_extend: Option<Vec<ExprId>>,
@@ -295,6 +296,11 @@ pub(crate) struct LambdaScope {
     /// with a higher index (a variable length array bound written in the
     /// body) was built inside it ([`Sema::note_vla_type_use`]).
     pub(crate) first_expr: usize,
+    /// True once the *parameter-declaration-clause* of this lambda has been
+    /// parsed (before `noexcept`, trailing return type, and trailing
+    /// `requires`-clause, where clang already enters the call operator's
+    /// `DeclContext`; WP-3953).
+    pub(crate) post_params: bool,
 }
 
 impl Sema<'_, '_> {
@@ -303,7 +309,19 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false)
+        self.act_on_lambda_start_in(intro, false, false)
+    }
+
+    /// Marks the innermost open lambda as past its parameter-declaration-clause
+    /// (entering its `noexcept`, trailing return type, and trailing
+    /// `requires`-clause, which clang parses inside the call operator's
+    /// `DeclContext`; WP-3953).
+    pub fn act_on_lambda_post_params(&mut self) {
+        if let Some(l) = self.lambdas.last_mut()
+            && !l.body_open
+        {
+            l.post_params = true;
+        }
     }
 
     /// [expr.prim.lambda.capture]/3: a *capture-default* only in a
@@ -315,28 +333,61 @@ impl Sema<'_, '_> {
     /// there fails as a capture of a non-automatic variable). A statement
     /// expression's block in a local class's default argument is a block
     /// scope ([`Sema::block_decl_ctx`]; WP-2474).
+    ///
+    /// In a lambda's post-parameter declarator clauses (`noexcept`, `->`,
+    /// trailing `requires`), clang has already entered the call operator's
+    /// `DeclContext`. Inside a `requires`-expression (`RequiresExprBody`),
+    /// clang 19 unwraps `RequiresExprBody` to its enclosing function, whereas
+    /// clang 22 treats `RequiresExprBody` itself as non-function scope so a
+    /// capture-default is allowed only when `this` is capturable (WP-3953).
     fn check_non_local_capture_default(&mut self, intro: &LambdaIntroducer) {
-        if intro.default != CaptureDefault::None
-            && !is_function(self.kind_of(self.block_decl_ctx()))
-            && !self.this_capturable()
-        {
+        if intro.default == CaptureDefault::None {
+            return;
+        }
+        let mut dc = self.block_decl_ctx();
+        let in_req_body = self.kind_of(dc) == DeclKind::RequiresExprBody;
+        if in_req_body && self.clang_compat < 22 {
+            while self.kind_of(dc) == DeclKind::RequiresExprBody {
+                let Some(p) = self.ast.decls.get(dc).ctx() else { break };
+                dc = p;
+            }
+        }
+        let in_post_params = (!in_req_body || self.clang_compat < 22)
+            && self
+                .lambdas
+                .get(self.lambda_base..)
+                .unwrap_or_default()
+                .last()
+                .is_some_and(|l| !l.body_open && l.post_params && l.saved_ctx == dc);
+        if !is_function(self.kind_of(dc)) && !in_post_params && !self.this_capturable() {
             self.error(DiagId::sema_lambda_capture_default_non_local, intro.default_loc);
         }
     }
 
     /// [`Sema::act_on_lambda_start`]; `never_dependent` for a lambda
     /// substituted where its closure type is not dependent
-    /// ([`Sema::substituted_lambda_never_dependent`]).
+    /// ([`Sema::substituted_lambda_never_dependent`]), `always_dependent`
+    /// for one substituted where it is
+    /// ([`Sema::substituted_lambda_always_dependent`]).
     pub(crate) fn act_on_lambda_start_in(
         &mut self,
         intro: &LambdaIntroducer,
         never_dependent: bool,
+        always_dependent: bool,
     ) -> LambdaId {
         // A never-dependent closure type is not a declaration in a
         // dependent context, nor are its members (clang: its
-        // `DeclContext` is not dependent).
-        let saved_dependent_depth =
-            never_dependent.then(|| std::mem::take(&mut self.ast.templates.dependent_depth));
+        // `DeclContext` is not dependent). An always-dependent one is,
+        // with its members, as in a template definition (WP-3860).
+        let saved_dependent_depth = if never_dependent {
+            Some(std::mem::take(&mut self.ast.templates.dependent_depth))
+        } else if always_dependent {
+            let d = self.ast.templates.dependent_depth;
+            self.ast.templates.dependent_depth = d + 1;
+            Some(d)
+        } else {
+            None
+        };
         let h = DeclHead::new(self.ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
         let closure = self.builder().closure_record(h, never_dependent);
         let _ = self.builder().begin_record_definition(closure);
@@ -361,6 +412,7 @@ impl Sema<'_, '_> {
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
             saved_unevaluated: 0,
+            saved_decltype_calls: Vec::new(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
             saved_extend: None,
@@ -385,10 +437,33 @@ impl Sema<'_, '_> {
             capture_failed: false,
             vla_bounds: Vec::new(),
             first_expr: self.ast.exprs.len(),
+            post_params: false,
         });
         self.act_on_explicit_captures(id, intro);
         self.create_init_capture_vars(id);
         id
+    }
+
+    /// Whether a lambda-expression substituted here gets a dependent
+    /// closure type whatever its context: directly under an alias
+    /// template frame that substitutes dependent arguments or names its
+    /// template through a dependent name (`TemplState::dependent_subst_frame`;
+    /// clang `TemplateInstantiator::ComputeLambdaDependency`'s
+    /// `LDK_AlwaysDependent`; WP-3860). `AT<T>` in a template definition
+    /// is still a pattern ([temp.dep.type]/9, [expr.prim.lambda.closure]/2):
+    /// the lambda's call is value-dependent there ([temp.dep.constexpr]/2)
+    /// and is evaluated once the arguments are known.
+    pub(crate) fn substituted_lambda_always_dependent(&self) -> bool {
+        self.templ.dependent_subst_frame == Some(self.inst.stack.len())
+    }
+
+    /// Marks the innermost instantiation frame (an alias template's) as
+    /// substituting dependent arguments when `dependent` ([`Sema::substituted_lambda_always_dependent`]);
+    /// returns the previous mark, which the caller restores before it
+    /// pops the frame.
+    pub(crate) fn enter_dependent_subst_frame(&mut self, dependent: bool) -> Option<usize> {
+        let mark = dependent.then_some(self.inst.stack.len());
+        std::mem::replace(&mut self.templ.dependent_subst_frame, mark)
     }
 
     /// Whether a lambda-expression substituted here gets a closure type
@@ -401,11 +476,15 @@ impl Sema<'_, '_> {
     /// that closure type is not dependent although `U` is open, and
     /// `decltype` of it is the closure type ([temp.dep.expr]/3,
     /// [expr.prim.lambda.closure]/2). Clang 22 also excludes a context
-    /// in a generic lambda's closure.
+    /// in a generic lambda's closure. A lambda that is always dependent
+    /// ([`Sema::substituted_lambda_always_dependent`]) is not one.
     pub(crate) fn substituted_lambda_never_dependent(&self) -> bool {
         if self.unevaluated == 0
             && (self.templ.member_head_default || !self.in_constant_evaluated())
         {
+            return false;
+        }
+        if self.substituted_lambda_always_dependent() {
             return false;
         }
         // A requires-expression's body does not count.
@@ -897,12 +976,15 @@ impl Sema<'_, '_> {
             // default argument numbers it (`inline auto f = [](int x = []
             // { return 1; }()) {...};` is `$_0`): only an inline or templated
             // enclosing function does (clang 19 and 22).
-            let templated =
-                self.inst.stack.depth() > 0 || self.lambdas.last().is_some_and(|t| t.heads > 0);
+            let templated = self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)
+                || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then_some((ctx, None));
         }
-        if is_function(kind)
+        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
+        if !no_context_decl
+            && is_function(kind)
             && let Some(p) = self.lambda_mangle.default_arg
             && self.ast.decls.get(p).ctx() == Some(ctx)
         {
@@ -914,24 +996,35 @@ impl Sema<'_, '_> {
                 .ast
                 .decls
                 .lexical_ctx(ctx)
-                .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord);
+                .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
+                && !self.spec_formed_out_of_line(ctx);
             return in_class.then_some((p, Some(p)));
         }
         if is_function(kind) {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()
             // || CurContext->isDependentContext()` numbers it too; a
             // template parameter list open at the introducer is the latter.
-            let templated =
-                self.inst.stack.depth() > 0 || self.lambdas.last().is_some_and(|t| t.heads > 0);
+            let templated = self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)
+                || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (templated || self.in_inline_function(ctx)).then_some((ctx, None));
         }
-        if kind == DeclKind::CXXRecord {
+        if !no_context_decl && kind == DeclKind::CXXRecord {
             if let Some(p) = self.lambda_mangle.default_arg {
                 return Some((p, Some(p)));
             }
             if let Some(&(field, _)) = self.nsdmi_this.last()
                 && self.ast.decls.get(field).ctx() == Some(ctx)
             {
+                // An instantiated default member initializer is numbered
+                // in its class with no context declaration (clang
+                // `InstantiateInClassInitializer` sets no mangling context
+                // declaration, so `Normal` with `inTemplateInstantiation()`
+                // applies; clang 19 and 22: `_ZNK2TCIiEUlvE_clEv`, not
+                // `…TCIiE1mMUlvE_…`; WP-3942).
+                if self.inst.stack.in_non_alias_instantiation() {
+                    return Some((ctx, None));
+                }
                 return Some((field, Some(field)));
             }
         }
@@ -947,19 +1040,32 @@ impl Sema<'_, '_> {
         // the template's pattern, its context declaration.
         if let Some((p, c)) = self.lambda_mangle.signature
             && c == ctx
-            && self.lambda_mangle.var.is_none()
+            && (no_context_decl || self.lambda_mangle.var.is_none())
         {
             return Some((p, Some(p)));
         }
-        // A member's signature substituted while its class template is
-        // instantiated (clang `getCurrentMangleNumberContext`, `Normal`
-        // with `inTemplateInstantiation()`: numbered in the class; WP-1077).
-        // A variable whose initializer triggered the instantiation is not
-        // the closure's context (`void *g = S<int>::f()();`); a static
-        // data member of the class is.
-        if kind == DeclKind::CXXRecord
+        // Inside `decltype(...)` or `noexcept(...)`, clang clears
+        // `LambdaContextDecl` (no enclosing variable, field or default-arg
+        // mangling context; WP-3956): the lambda falls back to `ctx`, which
+        // is numbered only in a template instantiation or dependent context.
+        if no_context_decl {
+            return (matches!(
+                kind,
+                DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
+            ) && (self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)))
+            .then_some((ctx, None));
+        }
+        // A member's signature or variable-template declared type substituted
+        // while a non-alias instantiation is active (clang
+        // `getCurrentMangleNumberContext`, `Normal` with
+        // `inTemplateInstantiation()`: numbered in the class, namespace, or
+        // translation unit; WP-1077, WP-3956). A variable whose initializer
+        // triggered the instantiation is not the closure's context
+        // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
+        if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
             && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && self.inst.stack.depth() > 0
+            && self.inst.stack.in_non_alias_instantiation()
         {
             return Some((ctx, None));
         }
@@ -969,12 +1075,63 @@ impl Sema<'_, '_> {
             .redecls_of(v)
             .any(|r| self.ast.decls.var(r).is_some_and(|x| x.spec.is_inline()));
         // clang `TemplatedVariable`: a variable template's pattern or an
-        // implicit specialization of one.
+        // implicit specialization of one, or a static data member defined
+        // in a templated class (`template<class T> int TC<T>::c = …;`, its
+        // class's pattern or a partial specialization being parsed, or one
+        // being instantiated: `Var->getDeclContext()->isRecord() &&
+        // IsInNonspecializedTemplate`; `_ZNK2TCIiE1cMUlvE_clEv`, WP-3942).
         let templated = self.ast.described_template(v).is_some()
             || self.ast.spec_info(v).is_some_and(|(_, i)| {
                 i.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+            })
+            || self.ast.decls.get(v).ctx().is_some_and(|c| {
+                self.kind_of(c) == DeclKind::CXXRecord
+                    && (self.inst.stack.depth() > 0 || self.in_templated_class(Some(c)))
             });
         (inline || templated).then_some((v, Some(v)))
+    }
+
+    /// True if the default arguments of function `f` (a specialization or
+    /// a member of a class template specialization) are not ones in a
+    /// class definition, though its template's are, because clang takes
+    /// the function from a declaration outside the class:
+    /// - an explicit specialization (of a function template, or of a
+    ///   member of a class template specialization) is its own latest
+    ///   declaration (`template<> int G::f<int>(int);` gives
+    ///   `_ZZN1G1fIiEEiiENK3$_0clEv`, as does `template<> int
+    ///   C<int>::f(int);`, `_ZZN1CIiE1fEiENK3$_0clEv`);
+    /// - an implicit specialization is formed from the template's latest
+    ///   declaration, whose lexical context it keeps
+    ///   (`TemplateDeclInstantiator::VisitCXXMethodDecl`): `DM::f<int>()`
+    ///   after `template<class T> int DM::f(int) {…}` gives
+    ///   `_ZZN2DM1fIiEEiiENK3$_0clEv`, one before it `…Ed_NKUlvE_…`.
+    ///
+    /// Declarations are numbered in creation order, so the latest one
+    /// before `f` is the one it was formed from. clang 19 and 22; WP-3942.
+    fn spec_formed_out_of_line(&self, f: DeclId) -> bool {
+        use kiln_ast::decl::TemplLinkKind;
+        use kiln_ast::templates::SpecKind;
+        let out_of_class = |r: DeclId| {
+            self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord)
+        };
+        let first = self.ast.first(f);
+        let explicit = match self.ast.templ_link(first).get() {
+            Some((TemplLinkKind::MemberOfSpecialization, i)) => self
+                .ast
+                .templates
+                .member_spec(i)
+                .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization),
+            Some((TemplLinkKind::Specialization, _)) => self
+                .ast
+                .spec_info(first)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization),
+            _ => false,
+        };
+        if explicit {
+            return self.ast.redecls_of(first).max().is_some_and(out_of_class);
+        }
+        let Some((_, info)) = self.ast.spec_info(first) else { return false };
+        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(out_of_class)
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in
@@ -1029,6 +1186,7 @@ impl Sema<'_, '_> {
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
         let unevaluated = std::mem::take(&mut self.unevaluated);
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
         let extend = self.extend_collector.take();
@@ -1045,6 +1203,7 @@ impl Sema<'_, '_> {
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
             top.saved_unevaluated = unevaluated;
+            top.saved_decltype_calls = decltype_calls;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
             top.saved_extend = extend;
@@ -1059,7 +1218,7 @@ impl Sema<'_, '_> {
             this_watch: crate::class::ThisWatch::Off,
             contract_ctx: Vec::new(),
         });
-        let mut fs = Scope::new(ScopeKind::Function, None);
+        let mut fs = Scope::new(ScopeKind::Function, Some(f));
         fs.errors = self.diags.unrecoverable_error_count();
         self.scopes.push(fs);
         self.ctx = f;
@@ -1182,6 +1341,7 @@ impl Sema<'_, '_> {
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
         self.unevaluated = top.saved_unevaluated;
+        self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
         self.extend_collector = top.saved_extend.take();
@@ -1496,14 +1656,20 @@ impl Sema<'_, '_> {
             let _ = self.ast.templates.trailing_requires.insert(thunk, r);
         }
         if let Some(tt) = thunk_tmpl {
-            if let Some(ct) = self.ast.described_template(call_op)
-                && let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned()
-            {
-                self.inst.concepts.member_constraints.insert(tt, m);
+            if let Some(ct) = self.ast.described_template(call_op) {
+                if let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned() {
+                    self.inst.concepts.member_constraints.insert(tt, m);
+                }
+                if let Some(ls) = self.open_fn_constraint_locals(ct) {
+                    self.insert_open_fn_constraint_locals(tt, ls);
+                }
             }
         } else {
             if let Some(m) = self.inst.concepts.member_constraints.get(&call_op).cloned() {
                 self.inst.concepts.member_constraints.insert(thunk, m);
+            }
+            if let Some(ls) = self.open_fn_constraint_locals(call_op) {
+                self.insert_open_fn_constraint_locals(thunk, ls);
             }
             if self.inst.concepts.untemplated_requires.contains(&call_op) {
                 let _ = self.inst.concepts.untemplated_requires.insert(thunk);

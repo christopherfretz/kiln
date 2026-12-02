@@ -1,0 +1,3 @@
+Namespace 'legacy'  full=ns_split_b.h:1:1-ns_split_b.h:5:50 } name=ns_split_b.h:5:1-ns_split_b.h:5:7 'legacy' body=ns_split_b.h:5:8-ns_split_b.h:5:50 ns=ns_split_b.h:1:1 rbrace=ns_split_b.h:5:49 header-unspelled
+Function 'legacy::g'  full=ns_split_b.h:5:10-ns_split_b.h:5:48 } own=ns_split_b.h:5:31-ns_split_b.h:5:48 name=ns_split_b.h:5:31-ns_split_b.h:5:32 'g' body=ns_split_b.h:5:35-ns_split_b.h:5:48 specs-end=ns_split_b.h:5:30
+StaticAssert '(anonymous)'  full=7:1-7:33 ;

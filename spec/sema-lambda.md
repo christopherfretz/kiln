@@ -311,6 +311,35 @@ generic) and, for the last three, a context declaration that prefixes its
 name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
+A static data member of a templated class (clang `TemplatedVariable`:
+`Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
+numbering context too: its out-of-class definition `template<class T>
+int TC<T>::c = g([]{…});` in the class template, a partial
+specialization or a member class of one, and that definition's
+instantiation (`_ZNK2TCIiE1cMUlvE_clEv`, `_ZNK3OutIiE2In1cMUlvE_clEv`);
+a non-templated class's (`int S::c = …;`, an explicit specialization's
+member) is not, and stays `$_N`. The instantiated definition of a member
+of a member class belongs to that class, as clang's does
+(`instantiate_static_member_def`). An instantiated default member
+initializer is numbered in its class with no context declaration
+(clang `InstantiateInClassInitializer` sets none, so `Normal` with
+`inTemplateInstantiation()` applies: `_ZNK2TCIiEUlvE_clEv`, where the
+non-template class's is `_ZNK2NC1mMUlvE_clEv`; clang 19 and 22). An
+instantiated default argument of a member function template's
+specialization is numbered per parameter only if the specialization was
+formed from the in-class declaration: clang forms it from the template's
+latest declaration, whose lexical context an out-of-line one keeps, so a
+`DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
+`$_0` (`spec_formed_out_of_line`, declarations being numbered in
+creation order). An explicit specialization (of a member function
+template, or of a member of a class template specialization) declared or
+defined outside its class is its own latest declaration, so its default
+argument's closure is `$_0` and internal (`_ZZN1G1fIiEEiiENK3$_0clEv`,
+`_ZZN1CIiE1fEiENK3$_0clEv`), never a `linkonce_odr` `d_` closure.
+WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+`tests/codegen/lambda_default_arg_member_template_out_of_line.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_decl.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_def.cpp`.
 `tests/codegen/lambda_in_template_mangling.cpp` checks the templated
 cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with
@@ -336,6 +365,49 @@ or class default argument numbers it, so `inline auto f = [](int x = []
 inline member's and a default member initializer's lambda
 (`Sema::in_lambda_declarator`; WP-2627,
 `tests/mangle/lambda_in_lambda_default_argument.cpp`).
+Inside `decltype(...)` and `noexcept(...)`, clang clears `LambdaContextDecl`
+(tracked via `Sema::decltype_calls` with a marker bit for `noexcept(...)`,
+saved and cleared across lambda bodies; WP-3956): a lambda in a variable initializer, default member initializer or
+default argument does not inherit that declaration as its mangling context
+and falls back to its enclosing `DeclContext`, numbered with no context
+declaration only in a non-alias template instantiation or dependent context
+(or in an inline/templated function). Thus `template<class T> auto dv =
+decltype([]{ return 7; }){};` mangles its closure as `_ZNKUlvE_clEv`
+(`internal`), `inline auto di = decltype([]{}){};` as `"_ZNK3$_0clEv"`
+(`internal`), `S<int>::ds` as `_ZNK1SIiEUlvE_clEv` (`linkonce_odr`), and
+`ns::ndv<int>` as `_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`,
+`typeid(...)`, direct lambdas, function-template signatures and default
+template arguments keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
+`tests/mangle/lambda_decltype_var_init.cpp`). A file-scope or namespace-scope
+alias template (`ns::A<int>`) and a variable template's declared type
+(`ns::vt<int>`) substitute in the use site's `DeclContext` (matching clang's
+`CheckTemplateIdType` and `BuildVariableInstantiation`), and an alias template
+substitution does not count as an active template instantiation for lambda
+numbering and is not cached when it creates a closure, so `ns::A<int>` in a
+non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
+function `linkonce_odr _ZZ3usevENKUlvE_clEv`, and the initial use of
+`ns::vt<int>` gets `linkonce_odr _ZZ3usevENKUlvE_clEv` without cross-TU ODR
+collisions (`tests/conformance/expr.prim.lambda/alias-decltype-two-tu-run.cpp`).
+When the definition of a non-member variable template specialization (primary
+or partial) is subsequently instantiated (`instantiate_var_spec_init`,
+immediately for `constexpr`/reference/`const`-integral/placeholder variables
+and at end of TU otherwise), clang's `InstantiateVariableDefinition`
+re-substitutes the pattern's declared type in the variable's own context
+(`Namespace` or `TranslationUnit`), claiming the next lambda number there and
+updating the specialization's type before instantiating the initializer — so
+subsequent namespace-scope lambdas stay aligned across TUs, later references to
+a `constexpr` specialization see the namespace/TU-scoped closure, and
+file-scope specializations whose declared type contains a closure (such as
+`gvt<int>`, `pv<int*>`, or `Box<decltype([]{})> counter<int>`) receive
+`internal` linkage. An
+`auto` variable template whose pattern already deduced a non-dependent type
+(e.g. `template<class T> auto ne = noexcept([]{ return 23; }());`) still
+instantiates its initializer immediately in `get_var_spec`, matching clang's
+`CheckVarTemplateId` so any file- or namespace-scope lambda inside it claims
+its mangling number before later variable templates. Deviation
+(`kiln_ast/src/linkage.rs`): a numbered lambda in an anonymous namespace gets
+`internal` linkage in kiln while clang emits `linkonce_odr
+_ZNK12_GLOBAL__N_1UlvE_clEv`; keeping `internal` is intentional and safe.
 A default template argument ([temp.param]/10) is substituted at each use
 with `ManglingState.template_default` set (`templ/args.rs`
 `default_template_arg_in`; `templ/member.rs` when a class template
@@ -529,9 +601,49 @@ capture-default" at the `=` or `&`. So it is rejected at namespace scope,
 in a default argument, a template argument, a requires-clause, a static
 data member's initializer and a member's declared type, and accepted in a
 lambda nested in another lambda's body and in a (local or template)
-class's default member initializer. A simple-capture there fails as a
-capture of a variable without automatic storage duration; an init-capture
-alone is allowed (tests `expr.prim.lambda.capture/capture-default-*.cpp`).
+class's default member initializer. Post-parameter lambda declarator
+clauses (`noexcept`, trailing return type, trailing requires-clause) are
+parsed in the call operator's function context (`act_on_lambda_post_params`,
+WP-3953), so a capture-default directly inside them is accepted even on a
+namespace-scope lambda. Inside a `requires`-expression
+(`RequiresExprBody`), compat 19 unwraps `RequiresExprBody` to its
+enclosing function (as clang 19 does), while compat 22 treats
+`RequiresExprBody` as non-function scope so a capture-default is accepted
+only when `this` is capturable (`this_capturable` also checks open
+post-introducer lambdas whose `call_op` is not yet in `Sema.ctx`). A
+simple-capture there fails as a capture of a variable without automatic
+storage duration; an init-capture alone is allowed (tests
+`expr.prim.lambda.capture/capture-default-*.cpp`).
+
+**Enclosing locals in deferred requires-clauses** (WP-3953, WP-3975,
+WP-3981, WP-4010). When `Substituter::record_member_constraints` records
+deferred constraints for a local entity inside an enclosing function
+(`constraint_has_enclosing_fn`, which unwraps transparent `RequiresExprBody`
+contexts so lambdas written directly inside `requires { ... }` expressions
+also match their enclosing function), it also captures and composes the
+active `Substituter::locals` mappings into the transient
+`FnState::member_constraint_locals` table on the outermost open function
+(propagated to lambda
+conversion thunks in `share_call_constraints` and implicit `operator==` in
+`declare_implicit_eq`). `constraint_subst` seeds `sub.locals` from this
+table before substituting an atom, so `template for` expansion variables
+(`I`) and iteration locals (`K`) resolve directly in both template and
+non-template functions (even while the enclosing non-template function's
+body is still being parsed and across nested `template for` / generic
+lambdas / inline lambdas inside `requires { ... }`). When
+`member_constraint_locals` is absent (for example after
+loading a completed inline function from a PCH),
+`Substituter::seed_enclosing_params` (also unwrapping `RequiresExprBody`)
+records enclosing `(pattern_fn, inst_fn, target_child)` triples lazily and
+`map_enclosing_locals` expands them on demand by `(kind, name, loc)` with
+ambiguity rejection, reading `InstFrame::subst_locals` while instantiating
+and walking the attached body along the lexical scope path to
+`target_child` (`collect_locals_for_target`, including `RequiresExpr`
+requirements) once complete (tests
+`expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-expansion-var-{run,fail}.cpp`,
+`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),
@@ -653,11 +765,21 @@ result of a variable usable in constant expressions. So
 `rr`. When no lambda can capture it, the use is diagnosed at once if the
 full-expression is not dependent or the variable can never be a
 constant expression (`never_constant`); otherwise the instantiation
-decides. When a lambda nested in a generic lambda is formed again for a
+decides. In `act_on_return`, when a dependent non-reference return type
+(such as a generic lambda's deduced `auto` or `decltype(auto)`) defers
+return-value conversion, `act_on_full_expr_in` collects the non-array,
+non-function glvalue `l2r_potential_results` of the return operand as
+`deferred_l2r` so `resolve_potential_capture_list` defers them to
+instantiation rather than diagnosing bogus implicit-capture errors for
+non-odr-used `constexpr` variables (such as `template for (constexpr int I :
+{5}) [](auto) { return I; }(0)`, WP-4011; actual odr-uses such as `&I`,
+reference bindings, reference returns, and non-`constexpr` locals are
+still diagnosed). When a lambda nested in a generic lambda is formed again for a
 specialization of the outer call operator, the names in the shared
 (non-dependent) expressions of its body capture as fresh names would
 (`Substituter::note_shared_captures`, with `this`). Tests:
-`tests/conformance/expr.prim.lambda/*generic-captured-reference*`.
+`tests/conformance/expr.prim.lambda/*generic-captured-reference*`,
+`tests/conformance/stmt.expand/generic-lambda-constexpr-expansion-var-{run,neg}.cpp`.
 
 `this` is captured implicitly by a use of `this` (explicit or through a
 member access) under either capture-default; under `=` clang 19 warns
@@ -1038,6 +1160,37 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.param/lambda-default-arg-member-nttp-mangling-run.cpp)
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
+
+**Always-dependent closures (WP-3860).** A lambda substituted directly
+under an alias template frame (`Sema::alias_template_type`) whose
+innermost arguments are dependent or instantiation-dependent, or whose
+template name is dependent, gets a dependent closure type, whatever its
+evaluation context (`Sema::substituted_lambda_always_dependent`, which
+also makes it not never-dependent): `act_on_lambda_start_in` raises
+`templates.dependent_depth` by one for the lambda (restored at its end,
+as the never-dependent case's), so `closure_record` makes the type
+dependent and its call is type- and value-dependent
+([temp.dep.type]/9, [temp.dep.constexpr]/2, [expr.prim.lambda.closure]/2).
+`AT<T>` in a template definition is still a pattern; the template
+argument is kept as an expression and the lambda is substituted again,
+and evaluated, at the instantiation. The frame is
+`TemplState::dependent_subst_frame` (the stack depth of that frame, so
+a frame pushed inside it, such as a nested class instantiation, does not
+see it). This is clang 19 and 22's
+`TemplateInstantiator::ComputeLambdaDependency` (`LDK_AlwaysDependent`
+in a `TypeAliasTemplateInstantiation` with a dependent innermost
+argument; GCC's g++.dg/cpp2a/lambda-targ10.C). As in clang, each such
+use is a new closure type, so an out-of-line redeclaration spelling a
+lambda-bearing alias with dependent arguments does not match its
+declaration. A lambda in a default template argument keeps the
+never-dependent rule above (clang 19 and 22; GCC defers it, PR
+c++/101181, g++.dg/cpp2a/lambda-uneval16.C, which kiln rejects as clang
+does): `D<T>` written in a template definition must keep naming one type
+for redeclarations to match
+(tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp,
+lambda-in-alias-template-dependent-args-neg.cpp,
+lambda-default-template-arg-redeclaration.cpp,
+never-dependent-lambda-default-arg.cpp).
 
 ## 10. Tests
 

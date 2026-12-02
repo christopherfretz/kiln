@@ -62,19 +62,27 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
-            return Ok(s);
+            return Ok(self.ast.latest(s));
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
-        if let Ok(v) = s
-            && let Some(ty) = self.ast.decls.get(v).ty()
-            && (self.contains_undeduced_auto(ty) || self.undeduced_ctad(ty).is_some())
-        {
-            // [dcl.spec.auto.general]/11: the type comes from the
-            // initializer, needed now (`auto&` and `auto*` too); so does
-            // a deduced class type's ([dcl.type.class.deduct]/1,
-            // [temp.inst]/7: `template<class T> H v = T{};`, WP-3861).
-            self.instantiate_var_spec_init(v, loc);
+        if let Ok(v) = s {
+            let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+            let had_placeholder = self
+                .ast
+                .decls
+                .var(v)
+                .is_some_and(|x| x.spec.placeholder() != kiln_ast::decl::VarPlaceholder::None);
+            if self.contains_undeduced_auto(ty) || self.is_ctad_placeholder(ty) || had_placeholder {
+                // [dcl.spec.auto.general]/11, [dcl.type.class.deduct]/1: the
+                // type comes from the initializer, needed now (`auto&`, `auto*`
+                // and class-template placeholders alike; WP-3912). clang's
+                // `CheckVarTemplateId` also instantiates an `auto` variable
+                // template whose pattern already deduced a non-dependent type
+                // (e.g. `template<class T> auto ne = noexcept([]{}());`), so
+                // any lambda inside it takes its mangling number here.
+                self.instantiate_var_spec_init(v, loc);
+            }
         }
         if s.is_err() {
             self.discard_resolved_nttp_exprs(written);
@@ -213,9 +221,6 @@ impl Sema<'_, '_> {
             self.invalidate(spec);
             return Err(());
         }
-        let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
-        let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
-        let pairs = self.inst_context_pairs(ctx);
         // A member template of an instantiated class whose declared type
         // no longer depends on anything keeps it, as clang substitutes the
         // member template's own type: `decltype([]{})` there names the
@@ -226,28 +231,12 @@ impl Sema<'_, '_> {
             .flatten()
             .filter(|_| self.inst_template(tmpl) != tmpl)
             .and_then(|p| self.ast.decls.get(p).ty())
-            .filter(|&t| !self.is_instantiation_dependent_type(t) && !self.contains_placeholder(t));
-        let ty = self.in_inst_context(ctx, |s| {
-            let mut sub = Substituter::new(s, &args);
-            sub.map_contexts(&pairs);
-            // clang reports at the declared type's begin (`SubstType` of
-            // its `TypeSourceInfo`; WP-1839).
-            sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
-            let ty = member_ty.map_or_else(|| sub.ty(pty, ploc), Ok);
-            // [dcl.align]/1: the pattern's alignment-specifiers, with a
-            // dependent operand substituted (clang `InstantiateAttrs`).
-            if ty.is_ok() {
-                sub.var_align_attrs(spec, pattern);
-                if !sub.sema.contains_placeholder(pty)
-                    && let Some(pw) = sub.sema.ast.decls.written_decl_type(pattern)
-                    && let Ok(sw) = sub.ty(pw, ploc)
-                    && sub.sema.ast.types.has_written_exprs(sw)
-                {
-                    sub.sema.builder().set_written_decl_type(spec, sw);
-                }
-            }
-            ty
-        });
+            .filter(|&t| {
+                !self.is_instantiation_dependent_type(t)
+                    && !self.contains_placeholder(t)
+                    && !self.is_ctad_placeholder(t)
+            });
+        let ty = self.subst_var_spec_type(spec, pattern, &args, member_ty, ploc);
         self.pop_inst_frame();
         let Ok(ty) = ty else {
             self.invalidate(spec);
@@ -269,9 +258,70 @@ impl Sema<'_, '_> {
         Ok(spec)
     }
 
-    /// Instantiates the initializer of implicit variable template
-    /// specialization `v` from its pattern's ([temp.inst]/7). `poi` is
-    /// the point of instantiation.
+    /// Substitutes the declared type, alignment attributes, and written type of
+    /// variable template specialization `spec` from `pattern`.
+    ///
+    /// clang's `BuildVariableInstantiation` substitutes the declared type in
+    /// the current context at the use site (not the variable's namespace or
+    /// class), so a lambda inside a `decltype(...)` declared type is parented
+    /// and numbered at the use site rather than colliding across TUs at
+    /// namespace scope (WP-3956). When the definition is later instantiated
+    /// (`instantiate_var_spec_init`), a non-member specialization re-substitutes
+    /// the pattern's declared type in its own context (matching clang's
+    /// `InstantiateVariableDefinition`). Member variable templates still check
+    /// access from their class.
+    fn subst_var_spec_type(
+        &mut self,
+        spec: DeclId,
+        pattern: DeclId,
+        args: &crate::templ::args::MultiLevelArgs,
+        member_ty: Option<QualType>,
+        ploc: Loc,
+    ) -> crate::templ::subst::SubstResult<QualType> {
+        let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
+        let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
+        let pairs = self.inst_context_pairs(ctx);
+        let use_ctx = self.ctx;
+        let access_ctx = matches!(
+            self.kind_of(ctx),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        )
+        .then_some(ctx);
+        self.in_inst_context(use_ctx, |s| {
+            if access_ctx.is_some() {
+                s.access_ctx = access_ctx;
+            }
+            let mut sub = Substituter::new(s, args);
+            sub.map_contexts(&pairs);
+            // clang reports at the declared type's begin (`SubstType` of
+            // its `TypeSourceInfo`; WP-1839).
+            sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
+            // At its own written occurrence (spec/sema-templates.md §5.8).
+            let scope = sub.decl_written_scope(pattern, ploc);
+            let ty = member_ty
+                .map_or_else(|| sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)), Ok);
+            // [dcl.align]/1: the pattern's alignment-specifiers, with a
+            // dependent operand substituted (clang `InstantiateAttrs`).
+            if ty.is_ok() {
+                sub.var_align_attrs(spec, pattern);
+                sub.var_written_types(spec, pattern, (pty, ploc), member_ty.is_some());
+            }
+            ty
+        })
+    }
+
+    /// Instantiates the definition and initializer of implicit variable
+    /// template specialization `v` from its pattern's ([temp.inst]/7). `poi`
+    /// is the point of instantiation.
+    ///
+    /// Matching clang's `InstantiateVariableDefinition`, for a non-member
+    /// variable template specialization this re-substitutes the pattern's
+    /// declared type in `v`'s own context (taking a fresh namespace/TU lambda
+    /// number and updating `v`'s type so later references, linkage, and
+    /// codegen see the variable's own context rather than the use site's)
+    /// before instantiating the initializer.
     pub(crate) fn instantiate_var_spec_init(&mut self, v: DeclId, poi: Loc) {
         if self.inst.fatal || !self.inst.member_defs.remove(&v) {
             return;
@@ -287,13 +337,42 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
+        let resubst_type = !self.is_in_record_ctx(v);
+        let ploc = self.ast.decls.get(pattern).loc();
+        let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
+        let saved_mangle = (
+            self.lambda_mangle.var.take(),
+            self.lambda_mangle.default_arg.take(),
+            std::mem::take(&mut self.lambda_mangle.template_default),
+            self.lambda_mangle.signature.take(),
+        );
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.map_contexts(&pairs);
+            if resubst_type {
+                sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
+                // At its own written occurrence (spec/sema-templates.md §5.8):
+                // keeping the written scope avoids distance-guess `SpecMiss`
+                // entries on the second substitution, while `push_spec` /
+                // `push_token_less` deduplicate identical live rows.
+                let scope = sub.decl_written_scope(pattern, ploc);
+                let Ok(ty) = sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)) else {
+                    sub.sema.invalidate(v);
+                    return;
+                };
+                sub.sema.ast.decls.set_ty(v, ty);
+                sub.type_begin = None;
+            }
             sub.sema.initializing = Some(v);
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pattern, v);
         });
+        (
+            self.lambda_mangle.var,
+            self.lambda_mangle.default_arg,
+            self.lambda_mangle.template_default,
+            self.lambda_mangle.signature,
+        ) = saved_mangle;
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
     }
@@ -590,6 +669,11 @@ impl Sema<'_, '_> {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
             self.templ.explicit_spec = None;
+            if self.templ.explicit_spec_c_linkage {
+                self.templ.cur = None;
+                self.discard_resolved_nttp_exprs(&sid.args);
+                return None;
+            }
             // [temp.expl.spec]/2 (C++20 wording removed in C++23):
             // clang accepts a storage class as an extension.
             if let Some((s, l)) = ds.storage {
@@ -609,11 +693,14 @@ impl Sema<'_, '_> {
         // The arguments as written, beside the converted ones the
         // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
         let w = self.resolved_written_arg_list(&sid.args);
-        if head.is_none()
-            && (self.ast.templates.args_as_written(v).is_some()
-                || self.ast.templates.has_spec_written_args_extra(v))
-        {
-            self.record_extra_spec_written_args(v, sid.loc, w);
+        if head.is_none() {
+            let first = self.ast.first(v);
+            if self.ast.templates.args_as_written(first).is_some()
+                || self.ast.templates.has_spec_written_args_extra(first)
+            {
+                self.record_extra_spec_written_args(first, sid.loc, w);
+            }
+            self.ast.templates.set_args_as_written(v, w, false);
         } else {
             self.ast.templates.set_args_as_written(v, w, false);
         }
@@ -748,18 +835,30 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
-                if Self::declares_definition(d, vspec)
-                    && self.ast.is_var_definition(spec)
-                    && !self.module_merge_hidden_definition(spec)
+                // [temp.expl.spec]/14: an explicit specialization of a static
+                // data member template without an initializer is a declaration,
+                // not a definition (WP-3892).
+                let defines = Self::declares_definition(d, vspec)
+                    && !(d.init_style.is_none() && self.is_in_record_ctx(spec));
+                let prev_def = defines
+                    .then(|| self.ast.redecls_of(spec).find(|&r| self.ast.is_var_definition(r)))
+                    .flatten();
+                if let Some(prev_def) = prev_def
+                    && !self.module_merge_hidden_definition(prev_def)
                 {
                     let msg = self
                         .diag(DiagId::sema_redefinition, loc)
                         .arg(self.spec_decl_name(tmpl, info.print_args));
-                    let msg = self.note_prev(msg, spec, true);
+                    let msg = self.note_prev(msg, prev_def, true);
                     self.emit(msg);
                     return Err(());
                 }
-                return Ok(spec);
+                let lexical = self.ctx;
+                let v = self.builder().var_spec_redecl(spec, lexical, loc, ty, vspec);
+                if self.kind_of(lexical) == DeclKind::CXXRecord {
+                    self.set_member_access(v);
+                }
+                return Ok(v);
             }
         }
         self.ast.templates.update_spec(i, |s| {

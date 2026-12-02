@@ -1,0 +1,18 @@
+tok 1 forced-skip-provenance.cpp:435:b0
+def forced_guard.h:31 FORCED_GUARD_H forced-include prov cmdline dir forced_guard.h:23..forced_guard.h:47 = 1 in i3
+def forced_driver.h:65 FORCED_COND_LIVE forced-include prov cmdline dir forced_driver.h:57..forced_driver.h:83 = 1 in i1
+skipped-def forced_driver.h:90 FORCED_COND_DEAD prov cmdline dir forced_driver.h:90..forced_driver.h:116 cond forced_driver.h:84 in i1
+exp forced-skip-provenance.cpp:435 FORCED_COND_LIVE def forced_driver.h:65 end forced-skip-provenance.cpp:435
+inc command-line:1 -include "forced_driver.h" entered file forced_driver.h prov cmdline ctx i1
+inc forced_driver.h:0 include "forced_once.h" name forced_driver.h:9..forced_driver.h:24 entered file forced_once.h prov cmdline ctx i2 in i1
+inc forced_driver.h:25 include "forced_guard.h" name forced_driver.h:34..forced_driver.h:50 entered file forced_guard.h prov cmdline ctx i3 in i1
+inc forced-skip-provenance.cpp:361 include "Inputs/forced_once.h" name forced-skip-provenance.cpp:370..forced-skip-provenance.cpp:392 skipped-once file forced_once.h prov cmdline
+inc forced-skip-provenance.cpp:393 include "Inputs/forced_guard.h" name forced-skip-provenance.cpp:402..forced-skip-provenance.cpp:425 skipped-guard file forced_guard.h guard forced_guard.h:31 prov cmdline
+cond forced_guard.h:0 ifndef taken guard prov cmdline cond forced_guard.h:7..forced_guard.h:22 group forced_guard.h:22..forced_guard.h:68 in i3
+read forced_guard.h:0 tested FORCED_GUARD_H undefined at forced_guard.h:8 in i3
+cond forced_guard.h:68 endif closes open forced_guard.h:0 cond forced_guard.h:74..forced_guard.h:74 in i3
+cond forced_driver.h:51 if taken prov cmdline cond forced_driver.h:54..forced_driver.h:56 group forced_driver.h:56..forced_driver.h:84 in i1
+cond forced_driver.h:84 else not-taken prov cmdline open forced_driver.h:51 cond forced_driver.h:89..forced_driver.h:89 group forced_driver.h:89..forced_driver.h:117 in i1
+cond forced_driver.h:117 endif closes open forced_driver.h:51 cond forced_driver.h:123..forced_driver.h:123 in i1
+once forced_once.h:0 in i2
+record complete

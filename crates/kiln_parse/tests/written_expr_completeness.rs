@@ -13,7 +13,7 @@ use std::sync::Arc;
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::dump::{DumpOptions, for_each_written_expr, written_stmts};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{ExprKind, UnaryOp};
 use kiln_ast::expr_extent::WrittenExtents;
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::templates::SpecKind;
@@ -885,6 +885,7 @@ fn is_standalone_written_refs_tu(src: &str) -> bool {
             || t.starts_with("#include \"")
             || (t.starts_with("//@ flags:")
                 && (t.contains("-include-pch") || t.contains("-fmodule-file")))
+            || (t.starts_with("//@ args:") && t.contains("-include "))
         {
             return false;
         }
@@ -901,8 +902,13 @@ fn is_standalone_written_refs_tu(src: &str) -> bool {
 fn regression_gate_written_refs_corpus_orphans() {
     // Baseline excludes Category-1 synthetic `template_param_arg` nodes
     // (synthesized at a NonTypeTemplateParm's own declaration location for
-    // partial-spec/injected-class-name checks; never written as expressions).
-    const MAX_EXTENT_ORPHANS: usize = 49;
+    // partial-spec/injected-class-name checks; never written as expressions)
+    // and the synthesized range-for `begin`/`end` lookups at the `:` and
+    // structured-binding lookups and references at the `[` (token-less
+    // rows, §18.15), and a member coroutine's promise-constructor argument
+    // `*this` at the function's name ([dcl.fct.def.coroutine]/5;
+    // `is_synth_protocol_node`).
+    const MAX_EXTENT_ORPHANS: usize = 41;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
@@ -930,6 +936,8 @@ fn regression_gate_written_refs_corpus_orphans() {
         let reached = walk_reachable(&p.ast);
         let unreachable_set: HashSet<ExprId> = p.ast.unreachable_exprs().into_iter().collect();
         let extents = WrittenExtents::new(&p.ast);
+        let protocol = protocol_locs(&p.ast);
+        let methods = method_name_locs(&p.ast);
         let mut reached_extents: HashSet<(Loc, Loc)> = HashSet::new();
         for &e in &reached {
             if let Some(ext) = extents.get(e) {
@@ -939,7 +947,9 @@ fn regression_gate_written_refs_corpus_orphans() {
         for raw in 1..=p.ast.exprs.len() as u32 {
             let e = ExprId::new(raw);
             let Some(ext) = extents.get(e) else { continue };
-            if is_nttp_param_arg(&p.ast, e) {
+            if is_nttp_param_arg(&p.ast, e)
+                || is_synth_protocol_node(&p.ast, e, &protocol, &methods)
+            {
                 continue;
             }
             if !reached.contains(&e) && !reached_extents.contains(&ext) {
@@ -1118,6 +1128,62 @@ fn is_nttp_param_arg(ast: &Ast, e: ExprId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Where the compiler puts the token-less protocol lookups (spec/ast.md
+/// §18.15): the `:` of every range-based `for` (its `begin`/`end`
+/// lookups) and the `[` of every decomposition (`std::tuple_size<E>::value`,
+/// and the `e` of `get<i>(e)` / `e.member`).
+fn protocol_locs(ast: &Ast) -> HashSet<Loc> {
+    let colons = (1..=ast.stmts.len() as u32)
+        .map(StmtId::new)
+        .filter(|&s| ast.stmts.get(s).kind() == kiln_ast::stmt::StmtKind::CXXForRangeStmt)
+        .map(|s| ast.stmts.range_for_data(s).colon);
+    let brackets = (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .filter(|&d| ast.decls.is_decomposition(d))
+        .map(|d| ast.decls.get(d).loc());
+    colons.chain(brackets).collect()
+}
+
+/// A node the compiler synthesizes for a token-less protocol lookup,
+/// never written: a name lookup or reference at a range-based `for`'s `:`
+/// or a decomposition's `[` (`locs`, [`protocol_locs`]), where nothing
+/// written is one.
+///
+/// Also a member coroutine's promise-constructor argument `*this` (its
+/// `CXXThisExpr` and the dereference), built at the member function's
+/// name, where nothing written is a `this` (`methods`,
+/// [`method_name_locs`]; [dcl.fct.def.coroutine]/5).
+fn is_synth_protocol_node(
+    ast: &Ast,
+    e: ExprId,
+    locs: &HashSet<Loc>,
+    methods: &HashSet<Loc>,
+) -> bool {
+    let x = ast.exprs.get(e);
+    match x.kind() {
+        ExprKind::UnresolvedLookupExpr | ExprKind::DeclRefExpr => locs.contains(&x.loc()),
+        ExprKind::CXXThisExpr => methods.contains(&x.loc()),
+        ExprKind::UnaryOperator => {
+            ast.exprs.unary_op(e) == UnaryOp::Deref
+                && ast.exprs.get(ast.exprs.operand(e)).kind() == ExprKind::CXXThisExpr
+                && methods.contains(&x.loc())
+        }
+        _ => false,
+    }
+}
+
+/// The name locations of the member functions that can be coroutines
+/// (non-static members other than constructors and destructors).
+fn method_name_locs(ast: &Ast) -> HashSet<Loc> {
+    (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .filter(|&d| {
+            matches!(ast.decls.get(d).kind(), DeclKind::CXXMethod | DeclKind::CXXConversion)
+        })
+        .map(|d| ast.decls.get(d).loc())
+        .collect()
 }
 
 #[allow(clippy::too_many_lines, reason = "exhaustive 10-category orphan audit classifier")]

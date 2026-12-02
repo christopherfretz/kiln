@@ -186,6 +186,11 @@ impl Sema<'_, '_> {
         let mut attr_prev = None;
         let mut invalid = false;
         if d.qualifier.is_none() {
+            // Clang rejects consteval on a variable, then checks the written
+            // initializer as constexpr using the declaration's original type.
+            if ds.consteval.is_some() && d.init_style.is_some() {
+                spec = spec.with_constexpr(true);
+            }
             if self.templ.local_template {
                 invalid = true;
             } else if self.is_local_class(ctx) {
@@ -483,10 +488,11 @@ impl Sema<'_, '_> {
             let Some(q) = n.ty() else { continue };
             let volatile = self.ast.types.effective_quals(q).is_volatile();
             if !self.is_literal_type(q) || volatile {
+                let fname = if n.name().is_empty() { self.ty_arg(q) } else { self.decl_arg(f) };
                 return msg.with_note(
                     self.diag(DiagId::note_non_literal_field, n.loc())
                         .arg(&rd)
-                        .arg(self.decl_arg(f))
+                        .arg(fname)
                         .arg(self.ty_arg(q))
                         .arg(u8::from(volatile)),
                 );

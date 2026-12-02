@@ -14,6 +14,9 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/udir_paths.rs"]
+mod udir_paths;
+
 const SRC: &str = "namespace n { int f(int); int f(long); int v; }\n\
                    struct S { int m; };\n\
                    int g(S s) { return n::f(n::v) + s.m; }\n";
@@ -5010,4 +5013,1782 @@ template void f2<int>();
             );
         }
     });
+}
+
+/// WP-3885: end-to-end API verification of R1–R7, R9, member operator control,
+/// `UdSuffix`, and existing token-less lookups (range-for & structured binding
+/// `get`), checking bringers (A1–A2), looked-up names (B), and routes (C1–C6).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers R1–R9, member control, UDL, and token-less")]
+fn wp3885_lookup_routes_and_bringers_through_the_api() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::names::{DeclName, OverloadedOperator as OO};
+    use kiln_ast::written_refs::{REF_REWRITTEN, RefLookup, RefRole, RouteKind, TokenLessRole};
+
+    let src = "\
+namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+    template <class T> constexpr bool operator==(T a, T b) { return a.v == b.v; }
+  }
+  using detail::operator|;
+  using detail::operator==;
+  enum F : unsigned { fx = 1, fy = 2 };
+  struct K { int v; };
+}
+int pick(legacy::F) { return 0; }
+int pick(unsigned) { return 1; }
+int test_r1() { return pick(legacy::fx | legacy::fy); }
+
+namespace r2_legacy {
+  inline namespace v1 {
+    struct A {};
+    int fv1(A) { return 2; }
+  }
+  int rf(A) { return 1; }
+}
+int test_r2() { return rf(r2_legacy::A{}) + fv1(r2_legacy::A{}); }
+
+namespace r3_m { template <template <class> class X> struct W {}; }
+namespace r3_n {
+  template <class> struct TT {};
+  template <template <class> class X> int g(r3_m::W<X>) { return 3; }
+}
+int test_r3() { return g(r3_m::W<r3_n::TT>{}); }
+
+namespace r4_d { struct T {}; int f(T) { return 1; } }
+namespace r4_e { using r4_d::f; struct U {}; }
+using namespace r4_d;
+struct R4V : r4_e::U, r4_d::T {};
+int test_r4() { int r = f(r4_d::T{}); int s = f(R4V{}); return r + s; }
+
+namespace r5_n { struct Q { friend int operator|(Q, Q) { return 0; } }; }
+int test_r5() { return r5_n::Q{} | r5_n::Q{}; }
+
+bool test_r6() { return legacy::K{1} != legacy::K{2}; }
+
+template <class T> T merge(T a, T b) { return a | b; }
+legacy::F test_r7() { return merge(legacy::fx, legacy::fy); }
+
+namespace r9_n { enum E { a }; }
+int test_r9() { return r9_n::a | r9_n::a; }
+
+namespace mem_ctrl { struct M { int operator+(M) const { return 0; } }; }
+int test_mem() { return mem_ctrl::M{} + mem_ctrl::M{}; }
+
+namespace udl_ns1 { constexpr int operator\"\"_k(unsigned long long v) { return int(v); } }
+namespace udl_ns2 { constexpr int operator\"\"_w(unsigned long long v) { return int(v); } }
+using udl_ns1::operator\"\"_k;
+using namespace udl_ns2;
+int test_udl() { return 1_k + 2_w; }
+
+namespace rng {
+  namespace detail {
+    struct Iter { int *p; int operator*() const { return *p; } Iter &operator++() { ++p; return *this; } };
+    bool operator==(Iter a, Iter b) { return a.p == b.p; }
+    struct Seq { int a[2]; };
+    Iter begin(Seq &s) { return {s.a}; }
+    Iter end(Seq &s) { return {s.a + 2}; }
+  }
+  using detail::begin;
+  using detail::end;
+  struct Wrap : detail::Seq {};
+}
+int test_rng() { int sum = 0; for (int x : rng::Wrap{{1, 2}}) sum += x; return sum; }
+";
+
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        let qname = |d: kiln_ast::DeclId| {
+            let mut s = String::new();
+            kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+            s
+        };
+        let find_op_on_line = |line: u32| {
+            t.iter()
+                .find(|(_, r)| r.role == RefRole::Operator && line_col(sm, r.range.lo).0 == line)
+                .map_or_else(|| panic!("no operator entry on line {line}"), |(id, _)| id)
+        };
+        let find_expr_on_line = |line: u32, want: &str| {
+            t.iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && r.entity.is_some_and(|e| qname(e).ends_with(want))
+                })
+                .map_or_else(|| panic!("no expr entry {want} on line {line}"), |(id, _)| id)
+        };
+
+        // R1: line 13 `legacy::fx | legacy::fy`
+        let r1 = find_op_on_line(13);
+        assert_eq!(t.get(r1).how, RefLookup::Adl);
+        assert!(t.routes_complete(r1));
+        assert_eq!(t.lookup_names(r1), &[DeclName::operator(OO::Pipe)]);
+        let r1_adl = t.adl_set(r1).expect("R1 adl");
+        assert_eq!(r1_adl.namespaces().len(), 1);
+        assert_eq!(qname(r1_adl.namespaces()[0]), "legacy");
+        assert_eq!(
+            r1_adl.namespace_bringers(0).iter().map(|&d| qname(d)).collect::<Vec<_>>(),
+            vec!["legacy::F"]
+        );
+        let r1_rts = t.routes(r1);
+        assert_eq!(r1_rts.len(), 1);
+        assert_eq!(ast.decls.get(r1_rts[0].found).kind(), DeclKind::UsingShadow);
+        assert_eq!(r1_rts[0].kind, RouteKind::AdlNamespace { ns: r1_adl.namespaces()[0] });
+
+        // R2: line 22 `rf(r2_legacy::A{}) + fv1(r2_legacy::A{})`
+        let r2_rf = find_expr_on_line(22, "rf");
+        let r2_adl = t.adl_set(r2_rf).expect("R2 adl");
+        assert_eq!(r2_adl.namespaces().len(), 2);
+        for (ns, bringers) in r2_adl.namespaces_with_bringers() {
+            assert!(matches!(qname(ns).as_str(), "r2_legacy" | "r2_legacy::v1"));
+            assert_eq!(
+                bringers.iter().map(|&d| qname(d)).collect::<Vec<_>>(),
+                vec!["r2_legacy::A"]
+            );
+        }
+        assert!(t.routes_complete(r2_rf));
+        assert_eq!(t.routes(r2_rf).len(), 1);
+        match t.routes(r2_rf)[0].kind {
+            RouteKind::AdlNamespace { ns } => assert_eq!(qname(ns), "r2_legacy"),
+            other => panic!("expected AdlNamespace{{r2_legacy}}, got {other:?}"),
+        }
+        let r2_fv1 = find_expr_on_line(22, "fv1");
+        assert!(t.routes_complete(r2_fv1));
+        assert_eq!(t.routes(r2_fv1).len(), 1, "C4: no second route through enclosing namespace");
+        match t.routes(r2_fv1)[0].kind {
+            RouteKind::AdlNamespace { ns } => assert_eq!(qname(ns), "r2_legacy::v1"),
+            other => panic!("expected AdlNamespace{{r2_legacy::v1}}, got {other:?}"),
+        }
+
+        // R3: line 29 `g(r3_m::W<r3_n::TT>{})`
+        let r3 = find_expr_on_line(29, "g");
+        let r3_adl = t.adl_set(r3).expect("R3 adl");
+        let r3_n_bringers = r3_adl
+            .namespaces_with_bringers()
+            .find(|&(ns, _)| qname(ns) == "r3_n")
+            .expect("r3_n in adl_set")
+            .1;
+        assert_eq!(r3_n_bringers.iter().map(|&d| qname(d)).collect::<Vec<_>>(), vec!["r3_n::TT"]);
+        assert!(t.routes_complete(r3));
+        assert_eq!(t.routes(r3).len(), 1);
+        assert!(
+            matches!(t.routes(r3)[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r3_n")
+        );
+
+        // R4: line 35 `f(r4_d::T{})` and `f(R4V{})`
+        let r4_calls: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(sm, r.range.lo).0 == 35
+                    && r.entity.is_some_and(|e| qname(e) == "r4_d::f")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(r4_calls.len(), 2);
+        // Call 1: Ordinary{udir} + AdlNamespace{r4_d}, how == Both
+        assert_eq!(t.get(r4_calls[0]).how, RefLookup::Both);
+        assert!(t.routes_complete(r4_calls[0]));
+        let r4_1 = t.routes(r4_calls[0]);
+        assert_eq!(r4_1.len(), 2);
+        assert!(matches!(r4_1[0].kind, RouteKind::Ordinary { udir: Some(_), .. }));
+        assert!(matches!(r4_1[1].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r4_d"));
+        // Call 2: Ordinary{udir} + AdlNamespace{r4_e} (shadow!) + AdlNamespace{r4_d}
+        assert_eq!(t.get(r4_calls[1]).how, RefLookup::Both);
+        assert!(t.routes_complete(r4_calls[1]));
+        let r4_2 = t.routes(r4_calls[1]);
+        assert_eq!(r4_2.len(), 3);
+        let e_route = r4_2
+            .iter()
+            .find(|rt| matches!(rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r4_e"))
+            .expect("AdlNamespace{r4_e}");
+        assert_eq!(ast.decls.get(e_route.found).kind(), DeclKind::UsingShadow);
+
+        // R5: line 38 `r5_n::Q{} | r5_n::Q{}`
+        let r5 = find_op_on_line(38);
+        assert!(t.routes_complete(r5));
+        assert_eq!(t.routes(r5).len(), 1);
+        match t.routes(r5)[0].kind {
+            RouteKind::AdlFriend { class } => assert_eq!(qname(class), "r5_n::Q"),
+            other => panic!("expected AdlFriend{{r5_n::Q}}, got {other:?}"),
+        }
+
+        // R6: line 40 `legacy::K{1} != legacy::K{2}`
+        let r6 = find_op_on_line(40);
+        assert_ne!(t.get(r6).flags & REF_REWRITTEN, 0);
+        assert!(t.routes_complete(r6));
+        assert_eq!(
+            t.lookup_names(r6),
+            &[DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)]
+        );
+        assert_eq!(t.routes(r6).len(), 1);
+        assert_eq!(ast.decls.get(t.routes(r6)[0].found).kind(), DeclKind::UsingShadow);
+        assert!(
+            matches!(t.routes(r6)[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy")
+        );
+
+        // R7: line 42 `a | b` in `merge<T>` -> SpecRef carries R1's route
+        let r7_pat = find_op_on_line(42);
+        let r7_specs: Vec<_> = t.specs_of(r7_pat).map(|(_, r)| *r).collect();
+        assert_eq!(r7_specs.len(), 1);
+        assert!(t.spec_routes_complete(&r7_specs[0]));
+        let r7_rts = t.spec_routes(&r7_specs[0]);
+        assert_eq!(r7_rts.len(), 1);
+        assert_eq!(ast.decls.get(r7_rts[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(r7_rts[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy"));
+
+        // R9: line 46 `r9_n::a | r9_n::a` -> built-in selected: empty routes + ROUTES_COMPLETE
+        let r9 = find_op_on_line(46);
+        assert_eq!(t.get(r9).how, RefLookup::Builtin);
+        assert!(t.routes_complete(r9));
+        assert!(t.routes(r9).is_empty());
+
+        // Member operator control: line 49 `mem_ctrl::M{} + mem_ctrl::M{}` -> empty routes + ROUTES_COMPLETE
+        let mem = find_op_on_line(49);
+        assert_eq!(t.get(mem).how, RefLookup::Member);
+        assert!(t.routes_complete(mem));
+        assert!(t.routes(mem).is_empty());
+
+        // UdSuffix: line 55 `1_k + 2_w`
+        let udls: Vec<_> =
+            t.iter().filter(|(_, r)| r.role == RefRole::UdSuffix).map(|(id, _)| id).collect();
+        assert_eq!(udls.len(), 2);
+        assert!(t.routes_complete(udls[0]));
+        assert_eq!(t.routes(udls[0]).len(), 1);
+        assert_eq!(ast.decls.get(t.routes(udls[0])[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(t.routes(udls[0])[0].kind, RouteKind::Ordinary { udir: None, .. }));
+        assert!(t.routes_complete(udls[1]));
+        assert_eq!(t.routes(udls[1]).len(), 1);
+        assert!(matches!(t.routes(udls[1])[0].kind, RouteKind::Ordinary { udir: Some(_), .. }));
+
+        // Token-less range-for: `begin` has 2 ADL routes (shadow in `rng` + direct in `rng::detail`),
+        // `range-ne` has rewritten `lookup_names = [!=, ==]`.
+        let r_begin = ast
+            .token_less_selections()
+            .find(|r| r.role == TokenLessRole::RangeBegin)
+            .expect("range-begin");
+        assert!(t.token_less_routes_complete(r_begin));
+        assert_eq!(t.token_less_routes(r_begin).len(), 2);
+        assert_eq!(
+            ast.decls.get(t.token_less_routes(r_begin)[0].found).kind(),
+            DeclKind::UsingShadow
+        );
+        let r_ne = ast
+            .token_less_selections()
+            .find(|r| r.role == TokenLessRole::RangeNe)
+            .expect("range-ne");
+        assert!(t.token_less_routes_complete(r_ne));
+        assert_eq!(
+            t.token_less_lookup_names(r_ne),
+            &[DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)]
+        );
+    });
+}
+
+/// WP-3962: every unqualified non-member function reference has a route
+/// set. A non-call's route follows its target-type-selected overload.
+#[test]
+fn noncall_function_references_share_ordinary_lookup_routes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{QualLink, REF_MEMBER, RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let expr_on = |line: u32, name: &str| {
+            refs.iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && sm.span_text(r.range) == Some(name)
+                })
+                .map_or_else(|| panic!("missing expression {name:?} on line {line}"), |(id, _)| id)
+        };
+
+        let int_call = expr_on(19, "pickf");
+        let double_call = expr_on(20, "pickf");
+        assert_ne!(refs.get(int_call).entity, refs.get(double_call).entity);
+        assert_ne!(refs.route_set_id(int_call), refs.route_set_id(double_call));
+        for (line, call) in [
+            (21, double_call), // address
+            (22, int_call),    // function-to-pointer conversion
+            (24, double_call), // default member initializer
+            (25, double_call), // member function return
+            (29, double_call), // argument
+            (30, double_call), // static_cast
+            (32, double_call), // function template definition
+            (36, double_call), // lambda init-capture
+        ] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.get(id).entity, refs.get(call).entity, "line {line}");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            assert_eq!(refs.route_set_id(id), refs.route_set_id(call), "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert_eq!(ast.decls.get(route.found).kind(), DeclKind::UsingShadow);
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+            assert!(refs.adl_set(id).is_none(), "line {line}");
+        }
+
+        for line in [53, 74] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: Some(_), .. }));
+        }
+        let chain = expr_on(58, "pickf");
+        assert_eq!(refs.route_state(chain), RouteState::Complete);
+        let [route] = refs.routes(chain) else { panic!("expected one transitive route") };
+        assert_eq!(refs.route_udirs(route).len(), 2);
+
+        let block_extern = expr_on(79, "local");
+        let [route] = refs.routes(block_extern) else { panic!("expected one block extern route") };
+        assert_eq!(refs.route_state(block_extern), RouteState::Complete);
+        assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, 78);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let no_adl = expr_on(88, "convert");
+        let entity = refs.get(no_adl).entity.expect("ordinary overload selected");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, 86);
+        assert_eq!(refs.route_state(no_adl), RouteState::Complete);
+        assert!(refs.adl_set(no_adl).is_none());
+
+        for line in [41, 42] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
+        }
+
+        let mut checked = 0;
+        for (id, r) in refs.iter() {
+            if r.role != RefRole::Expr
+                || r.qualifier.link() != QualLink::None
+                || r.flags & REF_MEMBER != 0
+            {
+                continue;
+            }
+            if r.entity.is_some_and(|e| {
+                matches!(ast.decls.get(e).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            }) {
+                assert_ne!(
+                    refs.route_state(id),
+                    RouteState::NotInScope,
+                    "missing route set for {:?} at {:?}",
+                    sm.span_text(r.range),
+                    line_col(sm, r.range.lo),
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 19, "too few function reference rows checked ({checked})");
+    });
+}
+
+/// A template-id's selected specialization gets ordinary routes only
+/// when the original lookup supplies them (WP-3962).
+#[test]
+fn noncall_template_ids_keep_only_proven_routes() {
+    use kiln_ast::written_refs::{RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let explicit = refs
+            .iter()
+            .find(|(_, r)| line_col(sm, r.range.lo).0 == 91 && r.role == RefRole::Expr)
+            .map(|(id, _)| id)
+            .expect("the non-dependent template-id");
+        assert_eq!(refs.route_state(explicit), RouteState::Incomplete);
+        assert!(refs.routes(explicit).is_empty());
+        let (entry, _) = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
+            .expect("the dependent template-id");
+        let (_, selected) =
+            refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
+        assert_eq!(selected.entity, refs.get(explicit).entity);
+        assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
+        let [route] = refs.spec_routes(selected) else { panic!("expected one template route") };
+        assert_eq!(Some(route.found), selected.found);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let (_, chained) = refs
+            .specs()
+            .find(|(_, r)| {
+                r.entity.is_some() && sm.span_text(refs.get(r.entry).range) == Some("chained")
+            })
+            .expect("the instantiated name reached by transitive using-directives");
+        assert_eq!(refs.spec_route_state(chained), RouteState::Complete);
+        let [route] = refs.spec_routes(chained) else { panic!("expected one transitive route") };
+        assert_eq!(refs.route_udirs(route).len(), 2);
+    });
+}
+
+/// WP-3885: direct (non-overloaded) unqualified calls (block-scope using,
+/// parenthesized `(f)(x)`, implicit-`this` member), `SubstRef` rows with
+/// `-fkiln-written-ref-keys`, and fail-closed `ROUTES_COMPLETE` on template
+/// token-less operators with definition-context `ord_override`.
+#[test]
+fn wp3885_subst_keys_direct_calls_and_fail_closed() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefLookup, RefRole, RouteKind, TokenLessRole};
+
+    let src = "\
+namespace ns {
+  void f(int) {}
+  struct S {
+    void m(int) {}
+    void call_m() { m(1); }
+  };
+}
+void test_direct() {
+  using ns::f;
+  f(1);
+  (f)(2);
+}
+namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+  }
+  using detail::operator|;
+  enum F : unsigned { fx = 1, fy = 2 };
+}
+template <class...> using void_t = void;
+template <class T, class = void> struct has_or { static constexpr int v = 0; };
+template <class T> struct has_or<T, void_t<decltype(T{} | T{})>> { static constexpr int v = 1; };
+int use_has_or = has_or<legacy::F>::v;
+namespace before {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+using namespace before;
+template <class T> void dep_rf(T &r) { for (auto x : r) (void)x; }
+void use_dep_rf(before::R &r) { dep_rf(r); }
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+
+    // Implicit-this member call `m(1)` on line 5 -> empty routes + ROUTES_COMPLETE (C1).
+    let m_call = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Expr && line_col(&sm, r.range.lo).0 == 5)
+        .map(|(id, _)| id)
+        .expect("m(1)");
+    assert!(t.routes_complete(m_call));
+    assert!(t.routes(m_call).is_empty());
+
+    // Direct block-scope `f(1)` (line 10) and parenthesized `(f)(2)` (line 11):
+    // Ordinary route with UsingShadow preserved!
+    for line in [10u32, 11u32] {
+        let f_call = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(&sm, r.range.lo).0 == line)
+            .map_or_else(|| panic!("f call on line {line}"), |(id, _)| id);
+        assert!(t.routes_complete(f_call));
+        let rts = t.routes(f_call);
+        assert_eq!(rts.len(), 1);
+        assert_eq!(ast.decls.get(rts[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(rts[0].kind, RouteKind::Ordinary { udir: None, .. }));
+    }
+
+    // SubstRef row from `OrType<legacy::F>`: carries R1's shadow route!
+    let mut found_subst_route = false;
+    for (kid, _) in t.subst_keys() {
+        for r in t.subst_rows(kid) {
+            if t.get(r.entry).role == RefRole::Operator && t.subst_routes_complete(r) {
+                let rts = t.subst_routes(r);
+                if rts.len() == 1
+                    && ast.decls.get(rts[0].found).kind() == DeclKind::UsingShadow
+                    && matches!(rts[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy")
+                {
+                    found_subst_route = true;
+                }
+            }
+        }
+    }
+    assert!(found_subst_route, "expected SubstRef row for OrType<legacy::F> to carry R1 route");
+
+    // Fail-closed check: `dep_rf(before::R&)` uses `ord_override` with `how=both`;
+    // definition-time ordinary walk provenance is not stored on `OperSetId`, so
+    // `ROUTES_COMPLETE` must NOT be set and routes must be empty (fail closed!).
+    let dep_ne = ast
+        .token_less_selections()
+        .find(|r| r.role == TokenLessRole::RangeNe && r.spec.is_some())
+        .expect("dep RangeNe");
+    assert_eq!(dep_ne.how, RefLookup::Both);
+    assert!(
+        !t.token_less_routes_complete(dep_ne),
+        "must fail closed when ord provenance is absent"
+    );
+    assert!(t.token_less_routes(dep_ne).is_empty());
+}
+
+/// WP-3885: block-scope ordinary routes report the owning function (free
+/// function, member function, ctor/dtor, namespaced function, block-local
+/// extern decl, lambda, generic lambda, local class method, function template
+/// and instantiation), and an `extern "C"` function redeclared in a second
+/// namespace keeps the visible redeclaration in the associated namespace (C4).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers every block-scope ordinary route form and extern C redeclaration"
+)]
+fn wp3885_block_scope_ordinary_routes_and_extern_c_redecl() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+
+    let src = "\
+namespace W { int w(int x) { return x; } }
+int ext_w(int);
+void g1() {
+  using W::w;
+  w(1);
+}
+struct S {
+  S() { using W::w; w(1); }
+  ~S() { using W::w; w(1); }
+  void m() { using W::w; w(1); }
+};
+namespace N {
+  void g5() { using W::w; w(1); }
+}
+void blk_ext() {
+  int ext_w(int);
+  ext_w(1);
+}
+void blk_nested() {
+  using W::w;
+  auto lam_own = []() { using W::w; w(1); };
+  auto lam_out = []() { w(1); };
+  auto glam = [](auto x) { using W::w; w(x); };
+  struct Local {
+    void m() { using W::w; w(1); }
+    void m_out() { w(1); }
+  };
+  lam_own();
+  lam_out();
+  glam(1);
+  Local{}.m();
+  Local{}.m_out();
+}
+template <class T> void ft(T x) {
+  using W::w;
+  w(1);
+  w(x);
+}
+void use_ft() { ft(1); }
+namespace A { struct T {}; }
+namespace B { extern \"C\" int cf(A::T); }
+namespace A { extern \"C\" int cf(T); }
+int extc_x = cf(A::T{});
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+    let expr_on = |line: u32, name: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(&sm, r.range.lo).0 == line
+                    && sm.span_text(r.range) == Some(name)
+            })
+            .map_or_else(|| panic!("missing expr {name:?} on line {line}"), |(id, _)| id)
+    };
+
+    // Free function g1 (line 5), S::S (8), S::~S (9), S::m (10), N::g5 (13).
+    for (line, expected_scope, expected_kind) in [
+        (5u32, "g1", DeclKind::Function),
+        (8, "S::S", DeclKind::CXXConstructor),
+        (9, "S::~S", DeclKind::CXXDestructor),
+        (10, "S::m", DeclKind::CXXMethod),
+        (13, "N::g5", DeclKind::Function),
+        (22, "blk_nested", DeclKind::Function),
+        (26, "blk_nested", DeclKind::Function),
+        (36, "ft", DeclKind::Function),
+    ] {
+        let id = expr_on(line, "w");
+        assert!(t.routes_complete(id), "line {line}");
+        let [rt] = t.routes(id) else { panic!("expected 1 route on line {line}") };
+        assert_eq!(ast.decls.get(rt.found).kind(), DeclKind::UsingShadow, "line {line}");
+        match rt.kind {
+            RouteKind::Ordinary { scope, udir: None } => {
+                assert_eq!(ast.decls.get(scope).kind(), expected_kind, "line {line}");
+                assert_eq!(qname(scope), expected_scope, "line {line}");
+            }
+            other => panic!("line {line}: unexpected route {other:?}"),
+        }
+    }
+
+    // Block-local extern decl `int ext_w(int);` redeclaring outer `::ext_w` (line 17):
+    // scope is `blk_ext` and `found` is the block-local redeclaration (NOT `::ext_w`).
+    let ext_id = expr_on(17, "ext_w");
+    assert!(t.routes_complete(ext_id));
+    let [ext_rt] = t.routes(ext_id) else { panic!("expected 1 route on line 17") };
+    assert_eq!(line_col(&sm, ast.decls.get(ext_rt.found).loc()).0, 16);
+    assert!(matches!(
+        ext_rt.kind,
+        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "blk_ext"
+    ));
+
+    // Lambda own block (line 21): scope is the lambda's `operator()`.
+    let lam_id = expr_on(21, "w");
+    assert!(t.routes_complete(lam_id));
+    let [lam_rt] = t.routes(lam_id) else { panic!("expected 1 route on line 21") };
+    assert!(matches!(
+        lam_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("operator()")
+    ));
+
+    // Local class method own block (line 25): scope is `Local::m`.
+    let loc_id = expr_on(25, "w");
+    assert!(t.routes_complete(loc_id));
+    let [loc_rt] = t.routes(loc_id) else { panic!("expected 1 route on line 25") };
+    assert!(matches!(
+        loc_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("Local::m")
+    ));
+
+    // Generic lambda (line 23) and function template (line 37) instantiations:
+    // SpecRef rows carry the pattern's owning function scope.
+    let glam_entry = expr_on(23, "w");
+    let glam_spec = t.specs().find(|(_, r)| r.entry == glam_entry).expect("glam spec").1;
+    assert!(t.spec_routes_complete(glam_spec));
+    let [glam_rt] = t.spec_routes(glam_spec) else { panic!("expected 1 route for glam") };
+    assert!(matches!(
+        glam_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("operator()")
+    ));
+
+    let ft_entry = expr_on(37, "w");
+    let ft_spec = t.specs().find(|(_, r)| r.entry == ft_entry).expect("ft spec").1;
+    assert!(t.spec_routes_complete(ft_spec));
+    let [ft_rt] = t.spec_routes(ft_spec) else { panic!("expected 1 route for ft") };
+    assert!(matches!(
+        ft_rt.kind,
+        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "ft"
+    ));
+
+    // LOW 3: extern "C" function declared in B then redeclared in A:
+    // `cf(A::T{})` (line 43) reports `AdlNamespace { ns: A }` with `found = A::cf` (line 42),
+    // NOT `B::cf` (line 41).
+    let cf_id = expr_on(43, "cf");
+    assert!(t.routes_complete(cf_id));
+    let [cf_rt] = t.routes(cf_id) else { panic!("expected 1 route for cf") };
+    assert_eq!(qname(cf_rt.found), "A::cf");
+    assert_eq!(line_col(&sm, ast.decls.get(cf_rt.found).loc()).0, 42);
+    assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
+}
+
+/// WP-3961 (was WP-3885 MED 1, which failed these closed): transitive
+/// `using namespace` chains and several directives reaching the same
+/// namespace give one complete `Ordinary` route per directive path
+/// (spec/ast.md §18.16.4), in declaration order of the path's directives,
+/// each with the whole path; single-hop direct directives (including via an
+/// inline namespace or alongside an unrelated transitive chain) keep one
+/// one-directive route.
+#[test]
+fn transitive_and_multi_path_using_directive_routes_are_complete() {
+    use kiln_ast::written_refs::{RouteKind, UdirPath};
+    let src = "\
+namespace C { int f(int); }
+namespace A { using namespace C; }
+namespace B { using namespace C; }
+namespace UnrelInner { int g(int); }
+namespace UnrelOuter { using namespace UnrelInner; }
+int t3() { using namespace A; return f(3); }
+namespace D {
+  using namespace A;
+  int d_call() { return f(3); }
+}
+int two_roots() { using namespace A; using namespace B; return f(3); }
+int direct_plus_trans_ca() { using namespace C; using namespace A; return f(3); }
+int direct_plus_trans_ac() { using namespace A; using namespace C; return f(3); }
+int dup_block() { using namespace C; using namespace C; return f(3); }
+namespace E {
+  using namespace C;
+  int block_and_ns() { using namespace C; return f(3); }
+}
+namespace DupNs {
+  using namespace C;
+  using namespace C;
+  int dup_ns_call() { return f(3); }
+}
+int direct_block() { using namespace C; return f(3); }
+namespace DirectNs {
+  using namespace C;
+  int direct_ns_call() { return f(3); }
+}
+namespace InlineHost {
+  inline namespace V {
+    using namespace C;
+    int inline_ns_call() { return f(3); }
+  }
+}
+int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; return f(3); }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("udir_chains.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let call_on = |line: u32| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(&sm, r.range.lo).0 == line
+                    && sm.span_text(r.range) == Some("f")
+            })
+            .map_or_else(|| panic!("missing call `f` on line {line}"), |(id, _)| id)
+    };
+
+    // Per line: each route's directive path, as `line:col` of each
+    // directive.
+    let pos = |d: kiln_ast::DeclId| {
+        let (l, c) = line_col(&sm, ast.decls.get(d).loc());
+        format!("{l}:{c}")
+    };
+    for (line, want) in [
+        (6u32, &["6:12>2:15"][..]),
+        (9, &["8:3>2:15"]),
+        (11, &["11:19>2:15", "11:38>3:15"]),
+        (12, &["12:30", "12:49>2:15"]),
+        (13, &["13:30>2:15", "13:49"]),
+        (14, &["14:19", "14:38"]),
+        (17, &["16:3", "17:24"]),
+        (22, &["20:3", "21:3"]),
+        (24, &["24:22"]),
+        (27, &["26:3"]),
+        (32, &["31:5"]),
+        (35, &["35:61"]),
+    ] {
+        let id = call_on(line);
+        assert!(t.routes_complete(id), "line {line}: expected routes_complete");
+        let got: Vec<String> = t
+            .routes(id)
+            .iter()
+            .map(|rt| {
+                let RouteKind::Ordinary { scope, udir: Some(p) } = rt.kind else {
+                    panic!("line {line}: expected Ordinary with udir, got {:?}", rt.kind);
+                };
+                assert_eq!(scope, ast.tu, "line {line}: [namespace.udir]/2 scope");
+                let dirs = t.udir_path(&p);
+                assert_eq!(matches!(p, UdirPath::Chain(_)), dirs.len() > 1, "line {line}");
+                assert_eq!(t.route_udirs(rt), dirs, "line {line}");
+                dirs.iter().map(|&d| pos(d)).collect::<Vec<_>>().join(">")
+            })
+            .collect();
+        assert_eq!(got, want, "line {line}");
+    }
+}
+
+/// WP-3961 cost (spec/ast.md §18.16.4): route collection stays linear in
+/// the directives on the paths it reports. A star of 1000 namespaces each
+/// nominating `hub`, all nominated at file scope, gives 1000 two-directive
+/// routes; 1000 directives to `hub` in one scope give 1000 one-directive
+/// routes; a chain of 1000 directives gives one 1000-directive route. Each
+/// whole compile stays under one second in a debug build. The file-scope
+/// directives name their namespaces with `::`: an unqualified
+/// namespace-name lookup searches every directive already in scope, so N
+/// of them in one scope cost O(N^2) in lookup alone, routes or not.
+#[test]
+fn udir_path_routes_scale_linearly() {
+    use kiln_ast::written_refs::RouteKind;
+    use std::fmt::Write as _;
+    const N: usize = 1000;
+    let mut star = String::from("namespace hub { int f(int); }\n");
+    for i in 0..N {
+        writeln!(star, "namespace s{i} {{ using namespace hub; }}").unwrap();
+    }
+    for i in 0..N {
+        writeln!(star, "using namespace ::s{i};").unwrap();
+    }
+    star.push_str("int g() { return f(1); }\n");
+    let mut dups = String::from("namespace hub { int f(int); }\n");
+    for _ in 0..N {
+        dups.push_str("using namespace ::hub;\n");
+    }
+    dups.push_str("int g() { return f(1); }\n");
+    let mut chain = String::from("namespace c0 { int f(int); }\n");
+    for i in 1..N {
+        writeln!(chain, "namespace c{i} {{ using namespace c{}; }}", i - 1).unwrap();
+    }
+    writeln!(chain, "using namespace c{};", N - 1).unwrap();
+    chain.push_str("int g() { return f(1); }\n");
+    for (name, src, routes, len) in
+        [("star", star, N, 2), ("dups", dups, N, 1), ("chain", chain, 1, N)]
+    {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(&format!("{name}.cpp"), src).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let t0 = std::time::Instant::now();
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let took = t0.elapsed();
+        assert_eq!(engine.error_count(), 0, "{name}: the source compiles");
+        let t = &tu.ast.written_refs;
+        let (id, _) = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && sm.span_text(r.range) == Some("f"))
+            .expect("the call");
+        assert!(t.routes_complete(id), "{name}: complete");
+        let rts = t.routes(id);
+        assert_eq!(rts.len(), routes, "{name}: one route per path");
+        for rt in rts {
+            assert!(matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }), "{name}");
+            assert_eq!(t.route_udirs(rt).len(), len, "{name}: the whole path");
+        }
+        assert!(took < std::time::Duration::from_secs(1), "{name}: {took:?}");
+    }
+}
+
+/// WP-3885 LOW 2 & LOW 3 & LOW 4: `consteval` non-member operators peel
+/// `ConstantExpr` so they hit `written_walk_prov.opers` without re-walking,
+/// and UDLs (including `consteval` and class-returning temporaries) match
+/// `last_udl` by `ExprId`.
+#[test]
+fn consteval_operator_and_udl_routes_use_cached_provenance() {
+    use kiln_ast::written_refs::RouteKind;
+    let src = "\
+struct S { int v; };
+consteval int operator+(S a, S b) { return a.v + b.v; }
+struct Boxed { int v; ~Boxed() {} };
+namespace U {
+  consteval int operator\"\"_ce(unsigned long long n) { return int(n); }
+  Boxed operator\"\"_bx(unsigned long long n) { return Boxed{int(n)}; }
+}
+using namespace U;
+int test_ce() {
+  int a = S{1} + S{2};
+  int b = 3_ce;
+  int c = (4_bx).v;
+  return a + b + c;
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("consteval_op_udl.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+
+    let op_id = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Operator && line_col(&sm, r.range.lo).0 == 10)
+        .map(|(id, _)| id)
+        .expect("consteval operator+ on line 10");
+    assert!(t.routes_complete(op_id), "consteval operator+ routes should be complete");
+    assert!(
+        t.routes(op_id).iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { udir: None, .. })),
+        "consteval operator+ should carry Ordinary route from cached walk",
+    );
+
+    for (line, label) in [(11u32, "consteval UDL"), (12, "temporary-returning UDL")] {
+        let udl_id = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::UdSuffix && line_col(&sm, r.range.lo).0 == line)
+            .map_or_else(|| panic!("missing UDL on line {line}"), |(id, _)| id);
+        assert!(t.routes_complete(udl_id), "{label}: expected routes_complete");
+        assert!(
+            matches!(t.routes(udl_id), [rt] if matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. })),
+            "{label}: expected Ordinary udir route, got {:?}",
+            t.routes(udl_id),
+        );
+    }
+}
+
+/// WP-3842: a binary `->*` fold whose written operands are non-overloadable
+/// (`T*`, `X T::*`) records `dependent_oper_candidates` and two `DEPENDENT`
+/// written-ref entries (one per `->*` token, slots 0 and 1) with the
+/// definition-context found set and using-directive provenance, plus
+/// per-specialization rows (`(builtin)`, `Unqualified` with `udir`, and `Adl`
+/// without `udir`).
+#[test]
+fn binary_arrow_star_fold_written_refs_and_join() {
+    let src = "\
+struct D { int v; };
+struct C { D d; int i; };
+namespace adl_ns {
+struct D { int v; };
+struct C { D d; int i; };
+}
+namespace u_before {
+int operator->*(const D&, int C::*);
+}
+using namespace u_before;
+template <class T, class... X> auto pm_fold(T* p, X T::*... m) { return (p ->* ... ->* m); }
+namespace u_after {
+int operator->*(D&, int C::*);
+}
+using namespace u_after;
+namespace adl_ns {
+int operator->*(D&, int C::*);
+}
+int use() {
+  C c{};
+  adl_ns::C ac{};
+  return pm_fold(&c, &C::d, &C::i) + pm_fold(&ac, &adl_ns::C::d, &adl_ns::C::i);
+}
+";
+    with_ast(src, |ast, sm| {
+        use kiln_ast::expr::ExprKind;
+        use kiln_ast::written_refs::{
+            PatternNode, REF_DEPENDENT, RefLookup, RefRole, SPEC_BUILTIN,
+        };
+        let t = &ast.written_refs;
+        let folds: Vec<kiln_ast::ExprId> = (1..=ast.exprs.len() as u32)
+            .map(kiln_ast::ExprId::new)
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr)
+            .collect();
+        assert_eq!(folds.len(), 1, "one binary ->* fold");
+        let fold = folds[0];
+        let cands = ast
+            .dependent_oper_candidates(fold)
+            .expect("binary ->* fold must record dependent_oper_candidates");
+        assert_eq!(cands.len(), 1, "only u_before::operator->* is in definition set");
+
+        for slot in [0u8, 1u8] {
+            let id = t
+                .pattern_entry(PatternNode::Oper(fold, slot))
+                .unwrap_or_else(|| panic!("missing pattern entry for slot {slot}"));
+            let r = t.get(id);
+            assert_eq!(r.role, RefRole::Operator);
+            assert_ne!(r.flags & REF_DEPENDENT, 0);
+            let set = t.found_at_definition(id).expect("found_at_definition");
+            assert!(set.adl(), "found set carries ADL");
+            assert_eq!(set.decls.len(), 1);
+
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            let builtins = rows.iter().filter(|s| s.flags & SPEC_BUILTIN != 0).count();
+            assert_eq!(builtins, 2, "two specializations each have a built-in step (slot {slot})");
+            let unqual = rows
+                .iter()
+                .find(|s| s.how == RefLookup::Unqualified)
+                .expect("Unqualified row via u_before");
+            assert!(unqual.udir.is_some(), "Unqualified row via u_before must record udir");
+            let adl = rows.iter().find(|s| s.how == RefLookup::Adl).expect("Adl row via adl_ns");
+            assert!(adl.udir.is_none(), "Adl row must not record udir");
+            assert_eq!(line_col(sm, ast.decls.get(unqual.entity.expect("entity")).loc()).0, 8);
+            assert_eq!(line_col(sm, ast.decls.get(adl.entity.expect("entity")).loc()).0, 17);
+        }
+    });
+}
+
+const MEMBER_HEAD_SRC: &str = "struct B { struct X { int m; }; template <class> struct Z { int m; }; };\n\
+namespace n { struct S : B { struct X { int m; }; template <class> struct Z { int m; }; }; }\n\
+template <class T, class U> concept C = sizeof(U) > 0;\n\
+template <class P> struct F { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct K { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class P> struct A { template <class T, typename T::X *Q = nullptr, class U = typename T::X> using I = U; };\n\
+template <class P> struct V { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> static constexpr int v = sizeof(U); };\n\
+template <class T> int pf() { C<typename T::X> auto v = 0; return v; }\n\
+template <class T> C<typename T::X> auto pr() { return 0; }\n\
+template <class T> C<typename T::X> auto pv = 0;\n\
+int use = F<int>::g(n::S{}) + K<int>::I<n::S>{}.u.m + sizeof(A<int>::I<n::S>) + V<int>::v<n::S> + pf<n::S>() + pr<n::S>() + pv<n::S>;\n\
+template <class P> struct UF { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct UK { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class T> int upf() { C<typename T::X> auto v = 0; return v; }\n\
+UF<int> uf; UK<int> uk;\n";
+
+/// spec/ast.md §18.9.1 "Completeness", §18.9.4 (WP-3919, WP-3920): every
+/// dependent name in a used member template's head (a non-type
+/// parameter's type, a `T::template Z<int>` type, a default type
+/// argument; member function, class, alias and variable templates) and in
+/// a used deduced placeholder's type-constraint has a row naming `n::S`'s
+/// member; the same names in templates never used (their classes
+/// instantiated) have none; and no recording site missed its pattern
+/// entry, so "no rows" means "never substituted".
+#[test]
+fn member_template_head_and_placeholder_rows_are_complete() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+    with_ast(MEMBER_HEAD_SRC, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "no misses: {:?}", t.spec_misses());
+        let (mut used, mut unused) = (0, 0);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            match line {
+                4..=10 => {
+                    used += 1;
+                    assert!(!rows.is_empty(), "line {line}: a used entry with no rows");
+                    for s in &rows {
+                        let e = s.entity.expect("resolved");
+                        assert_eq!(line_col(sm, ast.decls.get(e).loc()).0, 2, "n::S's member");
+                    }
+                }
+                12..=14 => {
+                    unused += 1;
+                    assert!(rows.is_empty(), "line {line}: an unused entry with rows {rows:?}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((used, unused), (11, 5));
+    });
+}
+
+/// spec/ast.md §18.15.1 "Holders" (WP-3957): every recorded token-less row
+/// has a holder by the rule of an entry's `enclosing`: a defaulted
+/// comparison's rows its function, a structured binding's its
+/// decomposition declaration, a conversion in a variable's initializer
+/// the variable (claimed like the initializer's names), a conversion in a
+/// `static_assert` the assertion, a range-for in a lambda the call
+/// operator, and a per-specialization row the pattern's holder (as its
+/// expression rows are held by their pattern entry), `spec` naming the
+/// specialization.
+#[test]
+fn token_less_holders_and_claims() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
+    let src = r"
+struct I { int p; bool operator!=(const I&) const; I& operator++(); int operator*() const; };
+struct R { I b, e; I begin(); I end(); };
+struct V { int x; };
+bool operator==(const V&, const V&);
+struct Eq { V v; bool operator==(const Eq&) const = default; };
+long held = 1;
+static_assert(2);
+struct Agg { int a, b; };
+auto [ga, gb] = Agg{1, 2};
+int f(R& r) { auto l = [&] { int s = 0; for (int x : r) s += x; return s; }; return l(); }
+template <class T> long g(T t) { long v = t; return v; }
+long h() { return g(1) + g(2u); }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let all: Vec<_> = ast.token_less_selections().copied().collect();
+    assert!(all.iter().all(|r| r.holder.is_some()), "every row has a holder:\n{dump}");
+    for r in &all {
+        let h = r.holder.expect("holder");
+        match r.role {
+            TokenLessRole::DefaultedCmpMember => {
+                assert_eq!(r.cause, TokenLessCause::Decl(ast.first(h)), "{dump}");
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "{dump}");
+            }
+            TokenLessRole::Get => {
+                assert_eq!(r.cause, TokenLessCause::Decl(h), "{dump}");
+            }
+            TokenLessRole::RangeBegin | TokenLessRole::RangeNe => {
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "lambda: {dump}");
+            }
+            _ => {}
+        }
+        if let Some(s) = r.spec {
+            let pattern = ast.instantiated_from(s).expect("an instantiated specialization");
+            let mut cur = Some(h);
+            let mut inside = false;
+            for _ in 0..16 {
+                let Some(c) = cur else { break };
+                assert_ne!(ast.first(c), ast.first(s), "held outside the specialization: {dump}");
+                if ast.first(c) == ast.first(pattern) {
+                    inside = true;
+                    break;
+                }
+                cur = ast.decls.get(c).ctx();
+            }
+            assert!(inside, "a per-specialization row is held in the pattern: {r:?}\n{dump}");
+        }
+    }
+    // Claims: the variable and the `static_assert` hold their conversions.
+    assert!(dump.contains("builtin-conversion -> (builtin) in=held@"), "{dump}");
+    assert!(dump.contains("builtin-conversion -> (builtin) in=static_assert@"), "{dump}");
+    assert!(dump.contains("in=g@") && !dump.contains("in=g<"), "{dump}");
+    assert!(dump.contains("spec=g<int>@") && dump.contains("spec=g<unsigned int>@"), "{dump}");
+}
+
+/// WP-3895: written-refs dump must use basename (not command-line relative
+/// path) in `(anonymous struct/union at ...)` and must not duplicate enclosing
+/// scopes (`U::U::`), for both main-file and included-header declarations.
+#[test]
+fn written_refs_dump_anonymous_member_basename_and_no_dup_scope() {
+    let src = "\
+namespace ns {
+struct U {
+  union {
+    struct {
+      int x;
+    };
+    float y;
+  };
+};
+struct S {
+  struct {
+    int a;
+  };
+};
+U u = { .x = 1 };
+U v = { .y = 2.0f };
+S s = { .a = 3 };
+}
+";
+    let run_with_path = |path: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(path, src.to_owned()).expect("file");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let errors: Vec<String> = sink
+            .take()
+            .iter()
+            .filter(|d| d.level >= kiln_diag::Level::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        tu.ast.written_refs.dump(&tu.ast, &sm, Some(file))
+    };
+
+    let dump_nested = run_with_path("sub/dir/Inputs/anon_member.cpp");
+    let dump_flat = run_with_path("anon_member.cpp");
+    assert_eq!(dump_nested, dump_flat, "dump must be independent of cwd-relative path");
+    assert!(
+        !dump_nested.contains("sub/dir/Inputs/"),
+        "dump must not embed command-line path:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains(
+            "ns::U::(anonymous union at anon_member.cpp:3:3)::(anonymous struct at anon_member.cpp:4:5)::x@5:11"
+        ),
+        "expected single-scoped nested anonymous struct/union with basename:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains("ns::U::(anonymous union at anon_member.cpp:3:3)::y@7:11"),
+        "expected single-scoped anonymous union with basename:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains("ns::S::(anonymous struct at anon_member.cpp:11:3)::a@12:9"),
+        "expected single-scoped anonymous struct with basename:\n{dump_nested}"
+    );
+}
+
+/// WP-3927: a dependent operator whose specialization selects a namespace
+/// operator template must resolve ordinary routes against the template
+/// (`winner_key`), never against the template's pattern `FunctionDecl`
+/// (which would dump `routes=incomplete`), while an instantiated block-scope
+/// operator declaration still projects to its block-scope pattern declaration.
+#[test]
+fn dependent_namespace_operator_template_routes_complete() {
+    let src = "\
+namespace N {
+  template <class T> struct X {};
+  template <class T> bool operator<(X<T>, X<T>) { return false; }
+  template <class T> bool c(T a) { return a < a; }
+  bool u() { return c(X<int>{}); }
+}
+struct C { int v; };
+bool operator==(C a, C b) { return a.v == b.v; }
+template <class T> bool op_before(T a, T b) {
+  bool operator==(T, T);
+  return a == b;
+}
+template bool op_before<C>(C, C);
+";
+    let (count, dump, _) = run_src(src, true, |t| {
+        for (id, _) in t.iter() {
+            for (_, r) in t.specs_of(id) {
+                assert!(t.spec_routes_complete(r), "expected complete routes on spec row {r:?}");
+            }
+        }
+    });
+    assert!(count > 0);
+    assert!(!dump.contains("routes=incomplete"), "must not have incomplete routes:\n{dump}");
+    assert!(
+        dump.contains("routes=ord(N@1:11->N::operator<@3:27),adl-ns(N@1:11->N::operator<@3:27)"),
+        "expected complete ord+adl-ns routes on N::operator<:\n{dump}"
+    );
+    assert!(
+        dump.contains(
+            "routes=ord(op_before@9:25->op_before(type-parameter-0-0, type-parameter-0-0)::operator==@10:8),adl-ns(::->operator==@8:6)"
+        ),
+        "expected complete ord+adl-ns routes on block-scope op_before<C>:\n{dump}"
+    );
+}
+
+/// Walks `ast.decls.lexical_ctx` from `d`, returning the first enclosing
+/// class declaration (`CXXRecord` / `ClassTemplateSpecialization` /
+/// `ClassTemplatePartialSpecialization`), if any.
+fn lexical_enclosing_class(
+    ast: &kiln_ast::Ast,
+    mut d: kiln_ast::DeclId,
+) -> Option<kiln_ast::DeclId> {
+    for _ in 0..64 {
+        let parent = ast.decls.lexical_ctx(d)?;
+        if kiln_ast::assoc::is_class_kind(ast.decls.get(parent).kind()) {
+            return Some(parent);
+        }
+        d = parent;
+    }
+    None
+}
+
+/// WP-4018: qualified non-enclosing vs unqualified friend function template
+/// specialization parity on the exact repro.
+#[test]
+fn qualified_friend_param_owner_repro_parity() {
+    use kiln_ast::decl::DeclKind;
+
+    let qual_src = "\
+namespace acme { template <class U> constexpr int g(U u) { return u.p; } }
+namespace legacy {
+  struct C {
+    friend constexpr int ::acme::g<>(C);
+  private:
+    int p = 1;
+  };
+}
+static_assert(::acme::g(legacy::C{}) == 1);
+";
+    let unqual_src = "\
+namespace legacy {
+  template <class U> constexpr int g(U u) { return u.p; }
+  struct C {
+    friend constexpr int g<>(C);
+  private:
+    int p = 1;
+  };
+}
+static_assert(legacy::g(legacy::C{}) == 1);
+";
+    let check_repro = |src: &str, label: &str| {
+        with_ast(src, |ast, sm| {
+            let legacy = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "legacy")
+                })
+                .expect("namespace legacy");
+            let class_c = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "C")
+                })
+                .expect("struct legacy::C");
+            let friend_decl = ast
+                .decls
+                .members(class_c)
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+                .expect("Friend decl in legacy::C");
+            let c_ref = ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Type
+                        && r.entity == Some(class_c)
+                        && r.enclosing.is_some_and(|e| ast.decls.get(e).kind() == DeclKind::ParmVar)
+                })
+                .map_or_else(
+                    || panic!("{label}: missing Type written_ref for C in param"),
+                    |(_, r)| *r,
+                );
+            let pv = c_ref.enclosing.expect("enclosing ParmVar");
+            assert_eq!(
+                ast.decls.get(pv).ctx(),
+                Some(friend_decl),
+                "{label}: ParmVar ctx must be the Friend decl"
+            );
+            assert_eq!(
+                ast.decls.lexical_ctx(pv),
+                Some(friend_decl),
+                "{label}: ParmVar lexical_ctx must be the Friend decl"
+            );
+            assert_eq!(
+                lexical_enclosing_class(ast, pv),
+                Some(class_c),
+                "{label}: ParmVar must resolve lexically to legacy::C"
+            );
+            assert_eq!(
+                ast.enclosing_namespace(pv),
+                legacy,
+                "{label}: ParmVar enclosing_namespace must be legacy"
+            );
+            let dump = ast.written_refs.dump(ast, sm, None);
+            assert!(
+                dump.contains("type  'C' -> legacy::C@") && dump.contains("in=(anonymous)@"),
+                "{label}: unexpected dump:\n{dump}"
+            );
+        });
+    };
+    check_repro(qual_src, "qualified non-enclosing");
+    check_repro(unqual_src, "unqualified");
+}
+
+const ALL_FRIEND_SHAPES: &str = "\
+template <class U> constexpr int top_g(U u) { return u.p; }
+namespace legacy { struct C; }
+void top_f(legacy::C);
+
+namespace acme {
+  template <class U> constexpr int g(U u) { return u.p; }
+  template <class U> constexpr int g_fp(void (*)(U)) { return 1; }
+  template <class U> constexpr auto g_ret(U) -> void (*)(U) { return nullptr; }
+  template <class U, class V> constexpr int g_dep(U x, V) { return x.p; }
+  int f(legacy::C);
+  int f_fp(void (*)(legacy::C));
+  template <class T, class... Ts> void ft(T, legacy::C, Ts...);
+  struct Other {
+    Other(legacy::C);
+    int m(legacy::C);
+    template <class U> int mt(U u) { return u.p; }
+    template <class U> int mt2(U u) { return u.p; }
+  };
+  template <class T> struct TmplOther {
+    void tm(legacy::C);
+  };
+}
+
+namespace legacy {
+  struct C {
+    friend constexpr int ::acme::g<>(C);
+    friend constexpr int ::acme::g<C>(C named_c);
+    friend constexpr int ::acme::g_fp<>(void (*)(C));
+    friend constexpr auto ::acme::g_ret<>(C) -> void (*)(C);
+    friend int ::acme::f(C);
+    friend int ::acme::f_fp(void (*)(C));
+    template <class T, class... Ts> friend void ::acme::ft(T, C, Ts...);
+    friend ::acme::Other::Other(C);
+    friend int ::acme::Other::m(C);
+    friend int ::acme::Other::mt<>(C);
+    friend int ::acme::Other::mt2(C);
+    template <class T> friend void ::acme::TmplOther<T>::tm(C);
+    friend constexpr int ::top_g<>(C);
+    friend void ::top_f(C);
+  private:
+    int p = 1;
+  };
+
+  template <class T> struct Box {
+    friend constexpr int ::acme::g<>(Box);
+    friend constexpr int ::acme::g_dep<>(Box x, decltype(x));
+    friend int ::acme::Other::mt<>(Box);
+    friend int ::acme::Other::mt2(Box);
+  private:
+    int p = 2;
+  };
+}
+
+namespace outer {
+  template <class U> constexpr int og(U u) { return u.p; }
+  namespace inner { struct E; }
+  void of(inner::E);
+  namespace inner {
+    struct E {
+      friend constexpr int ::outer::og<>(E);
+      friend void ::outer::of(E);
+    private:
+      int p = 3;
+    };
+  }
+}
+
+namespace {
+  struct TuLocal {
+    friend constexpr int ::acme::g<>(TuLocal);
+  private:
+    int p = 4;
+  };
+}
+
+static_assert(::acme::g(legacy::C{}) == 1);
+static_assert(::acme::g(legacy::Box<int>{}) == 2);
+static_assert(::acme::g_dep(legacy::Box<int>{}, legacy::Box<int>{}) == 2);
+static_assert(::outer::og(outer::inner::E{}) == 3);
+static_assert(::acme::g(TuLocal{}) == 4);
+";
+
+/// WP-4018: all five required friend shapes plus nested function-pointer
+/// parameters, trailing return types, special-member friends, `[temp.friend]/5`
+/// member friends, friend function templates with packs, class template
+/// patterns and instantiations (including dependent `decltype(x)`), and
+/// TU-local befriending classes.
+#[test]
+fn qualified_friend_param_owner_all_shapes() {
+    use kiln_ast::decl::DeclKind;
+
+    with_ast(ALL_FRIEND_SHAPES, |ast, sm| {
+        let find_ns = |name: &str| {
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == name)
+                })
+                .unwrap_or_else(|| panic!("namespace {name}"))
+        };
+        let find_rec = |name: &str| {
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == name)
+                        && ast.definition(d) == Some(d)
+                })
+                .unwrap_or_else(|| panic!("record {name}"))
+        };
+        let (acme, legacy) = (find_ns("acme"), find_ns("legacy"));
+        let (class_c, class_box) = (find_rec("C"), find_rec("Box"));
+        let (class_e, class_tu_local) = (find_rec("E"), find_rec("TuLocal"));
+
+        let mut checked = 0usize;
+        for (_, r) in ast.written_refs.iter() {
+            if r.role != RefRole::Type {
+                continue;
+            }
+            let Some(pv) = r.enclosing else { continue };
+            if ast.decls.get(pv).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let want_class = match r.entity {
+                Some(e) if ast.first(e) == ast.first(class_c) && (25..=41).contains(&line) => {
+                    class_c
+                }
+                Some(e) if ast.first(e) == ast.first(class_box) && (44..=51).contains(&line) => {
+                    class_box
+                }
+                Some(e) if ast.first(e) == ast.first(class_e) && (58..=65).contains(&line) => {
+                    class_e
+                }
+                Some(e)
+                    if ast.first(e) == ast.first(class_tu_local) && (68..=74).contains(&line) =>
+                {
+                    class_tu_local
+                }
+                _ => continue,
+            };
+            checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert_ne!(owner, acme, "line {line}: friend ParmVar {pv:?} owned by namespace acme");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "line {line}: friend ParmVar {pv:?} owned by namespace/TU {owner:?}"
+            );
+            assert_eq!(lexical_enclosing_class(ast, pv), Some(want_class));
+            if want_class == class_c && ast.decls.get(owner).kind() == DeclKind::Friend {
+                assert_eq!(ast.enclosing_namespace(pv), legacy);
+            }
+            if want_class == class_tu_local {
+                assert_eq!(ast.is_tu_local(pv), Some(true));
+            }
+        }
+        assert!(checked >= 20, "expected >= 20 friend param refs across all shapes, got {checked}");
+    });
+}
+
+/// WP-4018: error-recovery / ill-formed qualified friends must not panic or
+/// leave any prototype `ParmVar` owned by a namespace.
+#[test]
+fn qualified_friend_param_owner_error_recovery() {
+    use kiln_ast::decl::DeclKind;
+
+    let ill_formed = "\
+namespace acme {
+  template <class U> void g(U) noexcept(true);
+  int not_a_template;
+}
+namespace legacy {
+  struct C {
+    friend void ::acme::no_such<>(C);
+    friend void ::acme::not_a_template<>(C);
+    template <> friend void ::acme::g<>(C);
+    friend void ::acme::g<>(C) noexcept(false);
+    friend int ::acme::g<>(C);
+  };
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("err.cpp", ill_formed.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(engine.error_count() > 0, "expected diagnostics on ill-formed friends");
+    let ast = &tu.ast;
+    let class_c = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::CXXRecord
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == "C")
+        })
+        .expect("struct C");
+    let mut err_checked = 0usize;
+    for (_, r) in ast.written_refs.iter() {
+        if r.role == RefRole::Type
+            && r.entity == Some(class_c)
+            && let Some(pv) = r.enclosing
+            && ast.decls.get(pv).kind() == DeclKind::ParmVar
+        {
+            err_checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "ill-formed friend ParmVar {pv:?} left owned by namespace/TU {owner:?}"
+            );
+            assert_eq!(lexical_enclosing_class(ast, pv), Some(class_c));
+        }
+    }
+    assert!(err_checked >= 3, "expected ill-formed friend param refs, checked {err_checked}");
+}
+
+/// WP-4018 invariant sweep: across all friend-declaration corpus tests in
+/// `tests/conformance/written_refs/`, `tests/conformance/class.friend/`, and
+/// `tests/conformance/temp.friend/`, no prototype `ParmVar` created by a
+/// friend declaration may be left owned by a namespace, translation unit, or
+/// unrelated context.
+#[test]
+fn friend_param_owner_corpus_sweep() {
+    use kiln_ast::decl::DeclKind;
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dirs = [
+        root.join("tests/conformance/written_refs"),
+        root.join("tests/conformance/class.friend"),
+        root.join("tests/conformance/temp.friend"),
+    ];
+    let mut files = Vec::new();
+    for dir in &dirs {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir:?}: {e}")) {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|s| s.to_str()) == Some("cpp") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty());
+
+    let mut friend_files = 0usize;
+    let mut friend_params_checked = 0usize;
+    for path in &files {
+        let src = std::fs::read_to_string(path).unwrap();
+        if !src.contains("friend") || src.contains("#include") || src.contains("import ") {
+            continue;
+        }
+        friend_files += 1;
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(&path.to_string_lossy(), src).expect("file");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let ast = &tu.ast;
+
+        // Every ParmVar owned by a Friend must belong to a Friend whose ctx
+        // is a class (never a namespace or TU).
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let Some(owner) = ast.decls.get(d).ctx() else { continue };
+            if ast.decls.get(owner).kind() == DeclKind::Friend {
+                friend_params_checked += 1;
+                let rec = ast.decls.get(owner).ctx().expect("Friend has ctx");
+                assert!(
+                    kiln_ast::assoc::is_class_kind(ast.decls.get(rec).kind()),
+                    "{}: Friend {owner:?} owning ParmVar {d:?} is not in a class ({:?})",
+                    path.display(),
+                    ast.decls.get(rec).kind(),
+                );
+            }
+        }
+        // Every written_ref on a line containing `friend ` whose enclosing is
+        // a ParmVar must never have that ParmVar owned by a Namespace or TU.
+        let text = sm.text(file);
+        for (_, r) in ast.written_refs.iter() {
+            let Some(pv) = r.enclosing else { continue };
+            if ast.decls.get(pv).kind() != DeclKind::ParmVar {
+                continue;
+            }
+            let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else { continue };
+            let line = text.lines().nth((lc.line as usize).saturating_sub(1)).unwrap_or("");
+            if !line.contains("friend ") {
+                continue;
+            }
+            // Skip lines that also contain a function body or top-level
+            // non-friend declaration on the same line (e.g. one-line tests
+            // with `void g(T); struct C { friend ... };`).
+            if let Some(friend_col) = line.find("friend ")
+                && (lc.col as usize) <= friend_col
+            {
+                continue;
+            }
+            friend_params_checked += 1;
+            let owner = ast.decls.get(pv).ctx().expect("ParmVar has ctx");
+            assert!(
+                !matches!(
+                    ast.decls.get(owner).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ),
+                "{}:{}:{}: friend prototype ParmVar {pv:?} owned by namespace/TU {owner:?} ({:?}): {line}",
+                path.display(),
+                lc.line,
+                lc.col,
+                ast.decls.get(owner).kind(),
+            );
+        }
+    }
+    assert!(friend_files >= 50, "expected >= 50 friend corpus files swept, got {friend_files}");
+    assert!(
+        friend_params_checked >= 100,
+        "expected >= 100 friend prototype params checked, got {friend_params_checked}"
+    );
+}
+
+/// WP-4018 scaling guard: instantiating many class-template specializations
+/// with a qualified friend when `Sema::unowned_params` already holds thousands
+/// of unadopted nested prototype parameters must stay linear rather than
+/// scanning all of `unowned_params` per friend instantiation.
+#[test]
+fn qualified_friend_param_owner_linear_with_unowned_params() {
+    use std::fmt::Write as _;
+
+    use kiln_ast::decl::DeclKind;
+
+    let build_src = |n_unowned: usize, n_insts: usize| {
+        let mut src = String::from(
+            "namespace ops { template<class T> bool eq(const T&, const T&) { return true; } }\n",
+        );
+        for i in 0..n_unowned {
+            let _ = writeln!(src, "void fp{i}(void (*cb)(int a{i}, int b{i}));");
+        }
+        src.push_str(
+            "namespace box_ns {\n\
+             template<class T> struct Box {\n\
+               friend bool ::ops::eq<>(const Box&, const Box&);\n\
+               T v;\n\
+             };\n",
+        );
+        for i in 0..n_insts {
+            let _ = writeln!(src, "struct Tag{i} {{}}; template struct Box<Tag{i}>;");
+        }
+        src.push_str("}\n");
+        src
+    };
+
+    let src = build_src(2000, 500);
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4018_scaling.cpp", src).expect("file");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let t0 = std::time::Instant::now();
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let elapsed = t0.elapsed();
+    let ast = &tu.ast;
+    // Sanity-check that friend prototype params are owned by Friend decls, not
+    // `ops` or TU, and that the O(decls_created) scan stays well below any
+    // quadratic blowup even in unoptimized debug builds.
+    let mut friend_params = 0usize;
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::ParmVar {
+            continue;
+        }
+        let owner = ast.decls.get(d).ctx().expect("ParmVar has ctx");
+        if ast.decls.get(owner).kind() == DeclKind::Friend {
+            friend_params += 1;
+        }
+    }
+    assert!(
+        friend_params >= 2,
+        "expected friend prototype params to be owned, got {friend_params}"
+    );
+    assert!(
+        elapsed.as_secs_f64() < 15.0,
+        "qualified friend instantiation with 4000 unowned prototype params took {:.2}s (quadratic scan?)",
+        elapsed.as_secs_f64()
+    );
 }

@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKi
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::SpecKind;
+use kiln_ast::templates::{SpecInfo, SpecKind};
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -24,6 +24,7 @@ use crate::scope::{Scope, ScopeKind};
 use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
+use crate::templ::written;
 
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
@@ -34,6 +35,7 @@ struct SavedState {
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
     unevaluated: u32,
+    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -57,6 +59,7 @@ struct SavedState {
     req_ctx: Vec<DeclId>,
     dependent_depth: u32,
     friend_tag: Option<DeclId>,
+    friend_tag_binding: Option<kiln_ast::friend_form::FriendBinding>,
     member_refs: kiln_source::fx::FxHashMap<kiln_ast::ExprId, crate::class::MemberRef>,
     /// The operand of a unary `&` being analysed ([`Sema::address_operand`]):
     /// a name in the instantiated declaration is not that operand (WP-1727).
@@ -97,11 +100,24 @@ impl Sema<'_, '_> {
         let imm = self.take_immediate_state(true);
         let classes = std::mem::take(&mut self.classes);
         self.suspended_classes.push(classes);
+        let saved_fn_pushed = if let Some(func) = self.func.take() {
+            self.fn_saved.push(crate::class::SavedFn {
+                func: Some(func),
+                pushed: 0,
+                nsdmi_this: Vec::new(),
+                this_watch: crate::class::ThisWatch::default(),
+                contract_ctx: Vec::new(),
+            });
+            true
+        } else {
+            false
+        };
         let saved = SavedState {
             scopes: std::mem::take(&mut self.scopes),
             ctx: Some(self.ctx),
-            func: self.func.take(),
+            func: None,
             unevaluated: std::mem::take(&mut self.unevaluated),
+            decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
@@ -124,6 +140,7 @@ impl Sema<'_, '_> {
             req_ctx: std::mem::take(&mut self.templ.req_ctx),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
             friend_tag: self.friend_tag.take(),
+            friend_tag_binding: self.pending_friend_tag_binding.take(),
             member_refs: std::mem::take(&mut self.member_refs),
             address_operand: std::mem::take(&mut self.address_operand),
         };
@@ -165,8 +182,10 @@ impl Sema<'_, '_> {
         self.access_ctx = access_ctx;
         self.scopes = saved.scopes;
         self.ctx = saved.ctx.unwrap_or(self.ast.tu);
-        self.func = saved.func;
+        self.func =
+            if saved_fn_pushed { self.fn_saved.pop().and_then(|s| s.func) } else { saved.func };
         self.unevaluated = saved.unevaluated;
+        self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
@@ -192,6 +211,7 @@ impl Sema<'_, '_> {
         self.templ.req_ctx = saved.req_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
         self.friend_tag = saved.friend_tag;
+        self.pending_friend_tag_binding = saved.friend_tag_binding;
         self.address_operand = saved.address_operand;
         self.inst_outer_anchor = outer_anchor;
         // The outer full-expression's pending names ([`Sema::flush_member_refs`])
@@ -559,10 +579,18 @@ impl Sema<'_, '_> {
         // outside the class.
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        // Access in a namespace-scope alias is checked from the use, in a
-        // member alias from its class (clang's `CheckTemplateIdType`
-        // enters the alias's context only when that is not a file
-        // context).
+        // Access and lambda numbering in a namespace-scope alias use the
+        // current context at the use site, whereas a member alias enters
+        // its class (clang's `CheckTemplateIdType` enters the alias's
+        // context only when that is not a file context; WP-3956).
+        let is_file_ctx = matches!(
+            self.kind_of(ctx),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        );
+        let subst_ctx = if is_file_ctx { self.ctx } else { ctx };
         let use_ctx = self.access_start();
         let access_ctx = (!matches!(
             self.kind_of(ctx),
@@ -575,15 +603,46 @@ impl Sema<'_, '_> {
         // locations: diagnostics on types point at the alias
         // declaration's `using` (spec/sema-templates.md §4.10).
         let at = self.templ.alias_using_loc.get(&pattern).copied().unwrap_or(loc);
+        // A member alias template of a class specialization: its aliased
+        // type is written after the `using` of the pattern it was
+        // instantiated from (the occurrence scope only; diagnostics keep
+        // the use).
+        let written_at = {
+            let mut t = tmpl;
+            let mut found = None;
+            // Bounded: one step per enclosing class specialization.
+            for _ in 0..64 {
+                let p = self.ast.template_info(t).and_then(|i| i.pattern);
+                found = p.and_then(|p| self.templ.alias_using_loc.get(&p).copied());
+                match self.ast.instantiated_from(t) {
+                    Some(f) if found.is_none() && f != t => t = f,
+                    _ => break,
+                }
+            }
+            found.unwrap_or(loc)
+        };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
-        let r = self.in_inst_context(ctx, |s| {
+        let lambdas = self.ast.exprs.lambdas.len();
+        // Dependent arguments (`AT<T>` in a template definition): the
+        // aliased type is still a pattern, so a lambda in it gets a
+        // dependent closure type (clang `ComputeLambdaDependency`'s
+        // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
+        // WP-3860).
+        let saved_dep = self.enter_dependent_subst_frame(dependent);
+        let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
             sub.written_locs = false;
             sub.map_contexts(&pairs);
-            sub.ty(u, at)
+            // The aliased type is written after the `using`: each of its
+            // dependent names is its own occurrence there (spec/ast.md
+            // §18.9.4), though diagnostics point at the `using`.
+            let scope =
+                written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
+            sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
+        self.templ.dependent_subst_frame = saved_dep;
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());
@@ -593,8 +652,12 @@ impl Sema<'_, '_> {
         // was used from: redone at every use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
         // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8).
-        if self.access_checks == checks && self.sfinae_errors() == trapped {
+        // ([temp.deduct.general]/8). One that created a lambda produces a
+        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        if self.access_checks == checks
+            && self.sfinae_errors() == trapped
+            && self.ast.exprs.lambdas.len() == lambdas
+        {
             let _ = self.inst.alias_cache.insert(key, u);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
@@ -1079,7 +1142,12 @@ impl Sema<'_, '_> {
             self.partial_levels(tmpl, p.partial, a)
         } else {
             let mut args = self.base_levels(tmpl);
-            args.push(info.args, tmpl, LevelMode::Substitute);
+            // The template-id of a class-scope explicit specialization
+            // selects the class. Its definition introduces no template
+            // parameters, so its own members follow the enclosing levels.
+            if !self.is_instantiated_explicit_class(spec, info) {
+                args.push(info.args, tmpl, LevelMode::Substitute);
+            }
             args
         };
         Some((tmpl, args))
@@ -1111,17 +1179,44 @@ impl Sema<'_, '_> {
         args
     }
 
+    /// If `tmpl` is a namespace-scope template whose definition comes from
+    /// an instantiated friend template in a class template specialization
+    /// ([temp.friend]/1, [temp.inst]/4; WP-3897), returns
+    /// `(friend_redecl, pattern_template)`. A bodyless friend redeclaring a
+    /// namespace-scope template returns `None`, leaving instantiation to
+    /// the namespace-scope definition.
+    fn friend_def_inst_redecl(&self, tmpl: DeclId) -> Option<(DeclId, DeclId)> {
+        self.ast.redecls_of(tmpl).find_map(|y| {
+            let t = self.ast.templates.instantiated_from_map(y)?;
+            if !kiln_ast::templates::is_template_kind(self.kind_of(t)) {
+                return None;
+            }
+            let pat = self.pattern_of(t)?;
+            let has_body = self.ast.decls.function(pat).is_some_and(|f| f.body.is_some())
+                || self.delayed_bodies.contains(&pat);
+            has_body.then_some((y, t))
+        })
+    }
+
     /// The template whose pattern instantiates the specializations of
     /// `tmpl`: the member template of a class template `tmpl` was
     /// instantiated from ([temp.mem]; its pattern is never substituted
-    /// on its own, as clang's `getTemplateInstantiationPattern`), else
-    /// `tmpl`.
+    /// on its own, as clang's `getTemplateInstantiationPattern`), or for a
+    /// friend function template defined in a class template specialization
+    /// the pattern template of that defining friend redeclaration
+    /// ([temp.friend]/1), else `tmpl`.
     pub(crate) fn inst_template(&self, tmpl: DeclId) -> DeclId {
-        self.ast
-            .templates
-            .instantiated_from_map(tmpl)
-            .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
-            .unwrap_or(tmpl)
+        let is_member =
+            self.ast.decls.get(tmpl).ctx().is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord);
+        if is_member {
+            return self
+                .ast
+                .templates
+                .instantiated_from_map(tmpl)
+                .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
+                .unwrap_or(tmpl);
+        }
+        self.friend_def_inst_redecl(tmpl).map_or(tmpl, |(_, t)| t)
     }
 
     /// The argument levels enclosing `tmpl`'s own parameters: those of
@@ -1145,23 +1240,29 @@ impl Sema<'_, '_> {
     /// friend template defined in a class template, the class that
     /// declared it (its lexical context; [temp.friend]/1).
     pub(crate) fn inst_lexical_class(&self, tmpl: DeclId) -> DeclId {
-        // A friend template declared first elsewhere and defined in a
-        // later class template specialization: the defining
-        // redeclaration carries the same pattern link.
-        let link = self.ast.templates.instantiated_from_map(tmpl);
-        let tmpl = match link {
-            Some(_) if self.ast.first(tmpl) == tmpl => self
-                .ast
-                .redecls_of(tmpl)
-                .find(|&y| y != tmpl && self.ast.templates.instantiated_from_map(y) == link)
-                .unwrap_or(tmpl),
-            _ => tmpl,
-        };
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
-        if self.kind_of(ctx) != DeclKind::CXXRecord
-            && let Some(l) = self.ast.decls.lexical_ctx(tmpl)
+        if self.kind_of(ctx) == DeclKind::CXXRecord {
+            return ctx;
+        }
+        // A friend template declared first elsewhere and defined in a
+        // later class template specialization: prefer the defining friend
+        // redeclaration's lexical class.
+        if let Some((y, _)) = self.friend_def_inst_redecl(tmpl)
+            && let Some(l) = self.ast.decls.lexical_ctx(y)
             && self.kind_of(l) == DeclKind::CXXRecord
         {
+            return l;
+        }
+        if let Some(l) = self.ast.decls.lexical_ctx(tmpl)
+            && self.kind_of(l) == DeclKind::CXXRecord
+        {
+            return l;
+        }
+        if let Some(l) = self.ast.redecls_of(tmpl).find_map(|y| {
+            self.ast.templates.instantiated_from_map(y)?;
+            let l = self.ast.decls.lexical_ctx(y)?;
+            (self.kind_of(l) == DeclKind::CXXRecord).then_some(l)
+        }) {
             return l;
         }
         ctx
@@ -1867,10 +1968,12 @@ impl Sema<'_, '_> {
         !inline && !deduced
     }
 
-    /// A special member whose pattern is defaulted out of line
-    /// (`template<class T> C<T>::C() = default;`): the instantiation is
-    /// defaulted and defined there (clang `InstantiateFunctionDefinition`
-    /// → `DefineDefaultedFunction`, without `SetDeclDefaulted`'s checks).
+    /// A special member or comparison operator whose pattern is defaulted out
+    /// of line (`template<class T> C<T>::C() = default;`, `operator==`): the
+    /// instantiation is defaulted and defined there (clang
+    /// `InstantiateFunctionDefinition` → `DefineDefaultedFunction` /
+    /// `DefineDefaultedComparison`, without `SetDeclDefaulted`'s checks;
+    /// WP-3972).
     fn instantiate_out_of_line_defaulted(&mut self, f: DeclId, pattern: DeclId, poi: Loc) {
         let Some(def) = self.ast.redecls_of(pattern).find(|&d| {
             self.ast.prev(d).is_some()
@@ -1882,18 +1985,43 @@ impl Sema<'_, '_> {
         }) else {
             return;
         };
-        let Some(kind) = self.special_kind_of(f) else { return };
-        if !self.push_inst_frame(FrameKind::MemberFunction, f, pattern, poi) {
-            return;
+        if let Some(kind) = self.special_kind_of(f) {
+            if !self.push_inst_frame(FrameKind::MemberFunction, f, pattern, poi) {
+                return;
+            }
+            // The function, the diagnostics of its definition and the
+            // definition's context note are at the pattern's out-of-line
+            // `= default` definition (clang `InstantiateFunctionDefinition`
+            // relocates it there first).
+            self.builder().relocate_to_pattern_definition(f, def);
+            let at = self.ast.decls.get(def).loc();
+            self.define_implicit_special(f, kind, at);
+            self.pop_inst_frame();
+        } else if let Some(ck) = self.cmp_kind(f) {
+            if !self.push_inst_frame(FrameKind::MemberFunction, f, pattern, poi) {
+                return;
+            }
+            self.builder().relocate_to_pattern_definition(f, def);
+            let pfirst = self.ast.first(pattern);
+            let first = self.ast.first(f);
+            let dl = self
+                .special
+                .cmp
+                .default_loc
+                .get(&pfirst)
+                .map_or_else(|| self.ast.decls.get(def).loc(), |&(_, l)| l);
+            let _ = self.special.cmp.default_loc.insert(first, (f, dl));
+            if let Some(lookups) = self.special.cmp.lookups.get(&pfirst).cloned() {
+                let _ = self.special.cmp.lookups.insert(first, lookups);
+            }
+            let from = self.ast.decls.get(def).ctx().unwrap_or(self.ctx);
+            if self.check_defaulted_comparison(f, ck, from) {
+                let _ = self.special.cmp.invalid.insert(first);
+            } else {
+                self.define_defaulted_comparison(f, dl);
+            }
+            self.pop_inst_frame();
         }
-        // The function, the diagnostics of its definition and the
-        // definition's context note are at the pattern's out-of-line
-        // `= default` definition (clang `InstantiateFunctionDefinition`
-        // relocates it there first).
-        self.builder().relocate_to_pattern_definition(f, def);
-        let at = self.ast.decls.get(def).loc();
-        self.define_implicit_special(f, kind, at);
-        self.pop_inst_frame();
     }
 
     /// A reference to variable `v` at `loc`: a static data member of a
@@ -2138,6 +2266,46 @@ impl Sema<'_, '_> {
         q.is_const() && !q.is_volatile() && self.is_integral_or_enum(ty)
     }
 
+    /// The type of the instantiated definition of static data member `v`
+    /// (see `instantiate_static_member_def`): the member's own, or for a
+    /// member declared as an array of unknown bound, the out-of-line
+    /// definition `pdef`'s instantiated type.
+    fn static_member_def_type(
+        &mut self,
+        v: DeclId,
+        pdef: DeclId,
+        spec: DeclId,
+        args: &MultiLevelArgs,
+        pairs: &[(DeclId, DeclId)],
+    ) -> QualType {
+        let pn = *self.ast.decls.get(pdef);
+        let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+        // A member declared as an array of unknown bound gets its bound
+        // from the out-of-line definition ([dcl.array]/3), whose type is
+        // the one instantiated (clang `InstantiateVariableDefinition`):
+        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
+        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
+        let incomplete = |s: &Self, t: QualType| {
+            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
+        };
+        if incomplete(self, ty)
+            && let Some(pty) = pn.ty()
+            && !incomplete(self, pty)
+        {
+            let sty = self.in_inst_context(spec, |s| {
+                let mut sub = Substituter::new(s, args);
+                sub.entity = Some(spec);
+                sub.map_contexts(pairs);
+                let scope = sub.decl_written_scope(pdef, pn.loc());
+                sub.with_written_scope(scope, |sub| sub.ty(pty, pn.loc())).ok()
+            });
+            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
+                return t;
+            }
+        }
+        ty
+    }
+
     /// Instantiates the definition of non-inline static data member `v`
     /// of a specialization from its pattern's out-of-line definition
     /// ([temp.inst]/4, [class.static.data]/3): a redeclaration of `v`
@@ -2182,36 +2350,31 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pdef, poi) {
             return;
         }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
+        }
         // In an evaluation session's run or on-demand read: a unit of its
         // own, as the in-class initializer's is (spec/eval-session.md
         // §5.1; WP-2451), so a later run that reaches it replays its
         // diagnostics.
         let unit = self.sess_unit_begin();
-        let pn = *self.ast.decls.get(pdef);
-        let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
-        let mut ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
-        // A member declared as an array of unknown bound gets its bound
-        // from the out-of-line definition ([dcl.array]/3), whose type is
-        // the one instantiated (clang `InstantiateVariableDefinition`):
-        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
-        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
-        let incomplete = |s: &Self, t: QualType| {
-            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
-        };
-        if incomplete(self, ty)
-            && let Some(pty) = pn.ty()
-            && !incomplete(self, pty)
-        {
-            let sty = self.in_inst_context(spec, |s| {
+        // The out-of-line definition's own written type.
+        if self.ast.written_refs.has_pattern_nodes() {
+            self.in_inst_context(spec, |s| {
                 let mut sub = Substituter::new(s, &args);
                 sub.entity = Some(spec);
                 sub.map_contexts(&pairs);
-                sub.ty(pty, pn.loc()).ok()
+                sub.redecl_written_types(v, pdef);
             });
-            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
-                ty = t;
-            }
         }
+        let pn = *self.ast.decls.get(pdef);
+        let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
+        let ty = self.static_member_def_type(v, pdef, spec, &args, &pairs);
         let vspec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let pspec = self.ast.decls.var(pdef).map(|x| x.spec).unwrap_or_default();
         let spec_bits = pspec
@@ -2221,7 +2384,12 @@ impl Sema<'_, '_> {
                 vspec.is_inline() && (!pspec.is_inline() || pspec.is_inline_implied()),
             )
             .with_constexpr(vspec.is_constexpr());
-        let mut h = kiln_ast::DeclHead::new(spec, pn.name(), pn.loc());
+        // A member of a member class of the specialization
+        // (`template<class T> int Out<T>::In::c = …;`) belongs to that
+        // class, as its in-class declaration does: a closure in its
+        // initializer mangles as `N3OutIiE2In1cMUlvE_E` (WP-3942).
+        let owner = self.ast.decls.get(v).ctx().unwrap_or(spec);
+        let mut h = kiln_ast::DeclHead::new(owner, pn.name(), pn.loc());
         h.lexical = Some(lexical);
         // The definition belongs to the specialization, which is not a
         // dependent context ([temp.dep.type]/1; clang's
@@ -2241,6 +2409,23 @@ impl Sema<'_, '_> {
         // clang `InstantiateAttrs`: a `#pragma clang section` of the
         // pattern's definition (WP-1744).
         self.clone_clang_sections(d, pdef);
+        // A `weak` attribute written on the pattern's out-of-line
+        // definition (`template<class T> __attribute__((weak)) int
+        // C<T>::s = 9;`) makes the instantiated definition weak too, as
+        // clang's `InstantiateVariableDefinition` gives it `weak` linkage
+        // (WP-3952).
+        if !self.ast.is_weak_decl(d) {
+            let ast = &self.ast;
+            let weak = ast
+                .lists
+                .iter::<kiln_ast::ids::AttrId>(ast.attrs.of_decl(pdef))
+                .map(|a| *ast.attrs.get(a))
+                .find(|n| n.kind == kiln_ast::attr::AttrKind::WEAK);
+            if let Some(n) = weak {
+                let a = self.ast.attrs.push(n);
+                self.builder().append_attrs(d, &[a]);
+            }
+        }
         // A redeclaration of a member keeps its access ([class.access]/1,
         // as an out-of-line definition does, `set_member_access`): as the
         // member's latest declaration it is what a later qualified lookup
@@ -2253,12 +2438,12 @@ impl Sema<'_, '_> {
         if let Some(&at) = self.constinit_locs.get(&pdef) {
             self.constinit_locs.insert(d, at);
         }
-        self.in_inst_context(spec, |s| {
+        self.in_inst_context(owner, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
             // [class.static.data]/3: the initializer is in the scope of
-            // the class.
+            // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pdef, d);
@@ -2301,6 +2486,14 @@ impl Sema<'_, '_> {
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
             return;
+        }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
         }
         // In an evaluation session's run: a unit of its own, as more than
         // one run may need it (spec/eval-session.md §5.1).
@@ -2371,26 +2564,36 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| {
-            s.act_on_start_delayed_class(spec);
+            let prev = s.act_on_start_delayed_class(spec);
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.pairs = pairs;
             sub.nsdmi(f, init);
-            s.act_on_finish_delayed_class(spec);
+            s.act_on_finish_delayed_class(spec, prev);
         });
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
     }
 
-    /// The class definition specialization `spec` of `tmpl` was
-    /// instantiated from: the matched partial specialization's
-    /// ([temp.spec.partial.match]) or the primary template's.
+    /// The definition supplying the members of `spec`: the written
+    /// class-scope explicit specialization (CWG 727), the matched partial
+    /// specialization ([temp.spec.partial.match]), or the primary template.
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
-        let from = self.ast.spec_info(spec).map(|(_, s)| s.from);
-        if let Some(from) = from.filter(|&f| self.ast.partial_spec_info(f).is_some()) {
-            return self.ast.definition(from);
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && (self.ast.partial_spec_info(info.from).is_some()
+                || self.is_instantiated_explicit_class(spec, info))
+        {
+            return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
+    }
+
+    /// Whether this class is an explicit specialization instantiated
+    /// with its enclosing class.
+    fn is_instantiated_explicit_class(&self, spec: DeclId, info: &SpecInfo) -> bool {
+        info.kind == SpecKind::ExplicitSpecialization
+            && self.kind_of(spec) == DeclKind::CXXRecord
+            && info.from != self.ast.first(spec)
     }
 
     /// The declaration of `f` instantiated from a pattern:
@@ -2496,7 +2699,7 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::queue_instantiation`], unless a default argument is being
-    /// converted outside any other function body: then `f` is recorded
+    /// parsed or converted outside any other function body: then `f` is recorded
     /// for the default argument and queued where a call uses it.
     fn queue_or_defer_instantiation(&mut self, f: DeclId, loc: Loc) {
         let cur = self.func.as_ref().map(|s| s.decl);
@@ -2507,6 +2710,28 @@ impl Sema<'_, '_> {
             return;
         }
         self.queue_instantiation(f, loc);
+    }
+
+    /// Begins a potentially evaluated default argument. References in
+    /// the argument itself are replayed only when a call uses it.
+    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+        let cur = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.replace((cur, Vec::new()))
+    }
+
+    /// Ends a default argument, storing the uses with its converted
+    /// expression if parsing and conversion succeeded.
+    pub fn end_default_arg_uses(
+        &mut self,
+        saved: Option<super::DefaultArgUses>,
+        arg: Option<kiln_ast::ExprId>,
+    ) {
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        if let (Some(e), Some((_, uses))) = (arg, uses)
+            && !uses.is_empty()
+        {
+            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+        }
     }
 
     /// Runs `conv`, the conversion of a default argument to its
@@ -2522,24 +2747,29 @@ impl Sema<'_, '_> {
         conv: impl FnOnce(&mut Self) -> kiln_ast::ExprId,
     ) -> kiln_ast::ExprId {
         let cur = self.func.as_ref().map(|s| s.decl);
-        let saved = self.inst.default_arg_uses.replace((cur, Vec::new()));
-        let e = conv(self);
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
-        if let Some((_, uses)) = uses.filter(|(_, u)| !u.is_empty()) {
-            self.inst.deferred_default_uses.insert(e, uses);
+        if self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur) {
+            return conv(self);
         }
+        let saved = self.begin_default_arg_uses();
+        let e = conv(self);
+        self.end_default_arg_uses(saved, Some(e));
         e
     }
 
     /// A call uses parameter `p`'s default argument at `loc`: the
-    /// instantiations its conversion deferred are queued now.
+    /// instantiations deferred while building it are queued now.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
         let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
         let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
+        // Clang marks these references at the call even when the call
+        // is written in another default argument. Replay them without
+        // transferring the inner argument's uses to the outer one.
+        let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses.clone() {
             self.note_used_for_instantiation(f, loc);
             self.note_undefined_use(f, at);
         }
+        self.inst.default_arg_uses = saved;
     }
 }
 
@@ -2573,6 +2803,8 @@ impl Substituter<'_, '_, '_> {
                 lbrace
             };
         sub.map_params(&pp, &fp);
+        // An out-of-line definition's own written types.
+        sub.redecl_written_types(f, pdef);
         // The member was declared from the in-class declaration, whose
         // parameters may be named differently from the out-of-class
         // definition's: the body sees the definition's names (clang
@@ -2667,7 +2899,8 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let elems = self.expand_pattern(|s| {
-                    let ty = s.element_ty(b.ty, b.loc)?;
+                    let scope = written::WrittenScope::after(b.loc);
+                    let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))
                 });
@@ -2726,7 +2959,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 continue;
             }
-            if let Ok(ty) = self.ty(b.ty, b.loc) {
+            // The base's type is written after its start (§5.8).
+            let scope = written::WrittenScope::after(b.loc);
+            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {
@@ -2986,13 +3221,13 @@ impl Substituter<'_, '_, '_> {
                 let _ = self.sema.inst.deferred_nsdmis.insert(field, (spec, init));
             }
         } else {
-            self.sema.act_on_start_delayed_class(spec);
+            let prev = self.sema.act_on_start_delayed_class(spec);
             for (field, init) in fields {
                 if let Some(init) = init {
                     self.nsdmi(field, init);
                 }
             }
-            self.sema.act_on_finish_delayed_class(spec);
+            self.sema.act_on_finish_delayed_class(spec, prev);
         }
     }
 
@@ -3336,6 +3571,15 @@ impl Substituter<'_, '_, '_> {
             DeclKind::CXXRecord if self.sema.ast.partial_spec_info(m).is_some() => {
                 self.member_partial_spec(m)?;
                 return Ok(None);
+            }
+            DeclKind::CXXRecord
+                if self
+                    .sema
+                    .ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) =>
+            {
+                self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
             DeclKind::ClassTemplate

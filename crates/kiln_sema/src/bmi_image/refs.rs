@@ -31,20 +31,20 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
-use kiln_ast::names::OverloadedOperator;
-use kiln_ast::types::TemplateArg;
+use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
+use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, FoundDecl, FoundSetId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP,
-    RefLookup, RefQualifier, RefRole, RootSlot, RootTag, SEARCH_ADL, SpecRef, SpecRefId, SubstKind,
-    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded,
-    WrittenRef, WrittenRefId,
+    AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, REF_DEPENDENT,
+    REF_GROUP, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RootSlot, RootTag,
+    Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
+    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome,
+    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
+    WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{
-    OperSearch, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, search_names, search_reversible,
-};
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
 /// A qualifier word: a leading `::`.
@@ -53,11 +53,15 @@ const Q_GLOBAL: u32 = NONE - 1;
 const Q_SPEC: u32 = NONE - 2;
 
 /// The fixed size of an entry, a row and a node (for `count`).
-const ENTRY_BYTES: usize = 8 * 4 + 3;
-const SPEC_BYTES: usize = 7 * 4 + 2;
+const ADL_SET_BYTES: usize = 5 * 4;
+const ROUTE_SET_BYTES: usize = 1 + 2 * 4;
+const ROUTE_NAME_BYTES: usize = 1 + 4;
+const ROUTE_ITEM_BYTES: usize = 1 + 3 * 4;
+const ENTRY_BYTES: usize = 9 * 4 + 3;
+const SPEC_BYTES: usize = 8 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
-const LEAD_BYTES: usize = 7 * 4;
+const LEAD_BYTES: usize = 8 * 4;
 const FOUND_SET_BYTES: usize = 2 + 4;
 const FOUND_ROW_BYTES: usize = 2 * 4;
 /// The smallest group: its count and two declarations.
@@ -65,30 +69,103 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 /// The smallest key (no arguments, no deduced list, no root slot) and a
 /// keyed row.
 const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
-const KEY_ROW_BYTES: usize = 6 * 4 + 2;
-const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
+const KEY_ROW_BYTES: usize = 7 * 4 + 2;
+const TOKEN_LESS_BYTES: usize = 1 + 10 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 const SEARCH_BYTES: usize = 5 * 4;
 const SEARCH_ROW_BYTES: usize = 2 * 4;
+/// Entry or candidate key, then the smallest path (the fail-closed tag).
+const REF_PATH_BYTES: usize = 4 + 1;
+const PATTERN_PATH_BYTES: usize = 8 + 1;
 
-/// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
-/// (declaration words, the qualifier an earlier entry's index,
-/// [`Q_GLOBAL`] or [`Q_SPEC`], the set an index into `sets`; [`NONE`] for
-/// none), then
-/// role, flags and `how`.
+/// One argument-dependent set: namespace count, class count, the
+/// concatenated declaration words (`namespaces || classes || enums`),
+/// and per-namespace bringer end offsets and bringer declaration words
+/// (WP-3885).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct AdlSetRec {
+    ns: u32,
+    cls: u32,
+    list: Vec<u32>,
+    bringer_ends: Vec<u32>,
+    bringers: Vec<u32>,
+}
+
+/// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
+/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain), `found`
+/// declaration word, `a` (`scope`/`ns`/`class`), `b` (`udir` or `NONE`;
+/// for tag 3 an index into `route_chains`, WP-3961).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct RouteImgRec {
+    tag: u8,
+    found: u32,
+    a: u32,
+    b: u32,
+}
+
+/// One interned route set (spec/ast.md §18.16, WP-3885): `flags`
+/// (`ROUTES_COMPLETE`), looked-up names `(kind, val)` where `kind` 0 is an
+/// identifier index in `route_strings`, 1 is an `OverloadedOperator as u8`,
+/// 2 is a literal-operator ud-suffix index in `route_strings`, and `routes`.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct RouteSetImgRec {
+    flags: u8,
+    names: Vec<(u8, u32)>,
+    routes: Vec<RouteImgRec>,
+}
+
+/// A present independent using-directive path (WP-4004). Complete paths
+/// carry a declaration word or an index into the shared route-chain pool.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UdirPathRec {
+    FailClosed,
+    One(u32),
+    Chain(u32),
+}
+
+impl UdirPathRec {
+    fn encode(self, w: &mut Wr) {
+        match self {
+            Self::FailClosed => w.u8(0),
+            Self::One(d) => {
+                w.u8(1);
+                w.u32(d);
+            }
+            Self::Chain(c) => {
+                w.u8(2);
+                w.u32(c);
+            }
+        }
+    }
+
+    fn decode(r: &mut Rd<'_>) -> Res<Self> {
+        Ok(match r.u8()? {
+            0 => Self::FailClosed,
+            1 => Self::One(r.u32()?),
+            2 => Self::Chain(r.u32()?),
+            _ => return bad("bad written-reference directive path"),
+        })
+    }
+}
+
+/// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl,
+/// routes` (declaration words, the qualifier an earlier entry's index,
+/// [`Q_GLOBAL`] or [`Q_SPEC`], the set an index into `sets`, the route
+/// set an index into `route_sets`; [`NONE`] for none), then role, flags
+/// and `how`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct EntryRec {
-    words: [u32; 8],
+    words: [u32; 9],
     role: u8,
     flags: u8,
     how: u8,
 }
 
 /// One per-specialization row: `entry, spec, entity, found, adl, udir,
-/// naming_class`, flags, `how`.
+/// naming_class, routes`, flags, `how`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct SpecRec {
-    words: [u32; 7],
+    words: [u32; 8],
     flags: u8,
     how: u8,
 }
@@ -110,6 +187,14 @@ pub(super) enum NodeRec {
     Decl {
         entry: u32,
         decl: u32,
+    },
+    /// A dependent template name written as a template template
+    /// argument (`PatternNode::Template`, WP-3919): its carrier type
+    /// `nns::template name<>` (WP-1342) and its name's location.
+    Template {
+        entry: u32,
+        ty: u32,
+        loc: u32,
     },
     /// A dependent operator's token in a body expression
     /// (`PatternNode::Oper`, spec/ast.md §18.13.6).
@@ -133,12 +218,18 @@ pub(super) enum NodeRec {
 /// `enclosing`; WP-3144).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct RefsRec {
-    sets: Vec<(u32, u32, Vec<u32>)>,
+    sets: Vec<AdlSetRec>,
+    route_strings: Vec<String>,
+    /// Shared directive chains for tag-3 routes and independent paths:
+    /// declaration words, two or more each (spec/ast.md §18.16.4).
+    route_chains: Vec<Vec<u32>>,
+    route_sets: Vec<RouteSetImgRec>,
     entries: Vec<EntryRec>,
     specs: Vec<SpecRec>,
     nodes: Vec<NodeRec>,
     udirs: Vec<[u32; 3]>,
-    leads: Vec<[u32; 7]>,
+    spec_ord_routes: Vec<[u32; 3]>,
+    leads: Vec<[u32; 8]>,
     found_sets: Vec<FoundRec>,
     found_rows: Vec<[u32; 2]>,
     groups: Vec<Vec<u32>>,
@@ -163,15 +254,23 @@ pub(super) struct RefsRec {
     search_pool: Vec<[u32; 5]>,
     search_rows: Vec<[u32; 2]>,
     spec_search_rows: Vec<[u32; 2]>,
+    /// The per-specialization rows the unit could not place (`spec,
+    /// loc`: a declaration word and a location; spec/ast.md §18.9.4
+    /// "Misses", WP-3919), in recording order.
+    spec_misses: Vec<[u32; 2]>,
+    /// The independent paths of written entries and dependent candidates
+    /// (WP-4004), by entry index or (entry, declaration word).
+    ref_paths: Vec<(u32, UdirPathRec)>,
+    pattern_paths: Vec<(u32, u32, UdirPathRec)>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
-/// 3 = Decl), `words = [cause, loc, spec, entity, found, udir, adl, index]`,
-/// `role`, `how`, `flags`.
+/// 3 = Decl), `words = [cause, loc, spec, entity, found, udir, adl, index, routes,
+/// holder]`, `role`, `how`, `flags`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct TokenLessRec {
     cause_kind: u8,
-    words: [u32; 8],
+    words: [u32; 10],
     role: u8,
     how: u8,
     flags: u8,
@@ -206,11 +305,11 @@ pub(super) enum SlotRec {
     Args(Vec<ArgRec>),
 }
 
-/// One keyed row: `entry, entity, found, adl, udir, naming_class`, flags,
-/// `how`.
+/// One keyed row: `entry, entity, found, adl, udir, naming_class, routes`,
+/// flags, `how`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct KeyRowRec {
-    words: [u32; 6],
+    words: [u32; 7],
     flags: u8,
     how: u8,
 }
@@ -234,6 +333,14 @@ pub(super) enum Refs {
     Table(Box<RefsRec>),
 }
 
+#[derive(Default)]
+struct RefMemos {
+    adl: FxHashMap<AdlSetId, u32>,
+    routes: FxHashMap<RouteSetId, u32>,
+    strs: FxHashMap<Symbol, u32>,
+    chains: FxHashMap<UdirChainId, u32>,
+}
+
 impl Writer<'_, '_, '_> {
     /// The word of `d`: its record, the translation unit, or a parameter
     /// of a function record.
@@ -252,21 +359,120 @@ impl Writer<'_, '_, '_> {
     }
 
     /// The word of set `s`, interned in `out`.
-    fn ref_set(
-        &self,
-        s: AdlSetId,
-        memo: &mut FxHashMap<AdlSetId, u32>,
-        out: &mut RefsRec,
-    ) -> Option<u32> {
-        if let Some(&i) = memo.get(&s) {
+    fn ref_set(&self, s: AdlSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
+        if let Some(&i) = memos.adl.get(&s) {
             return Some(i);
         }
         let set = self.s.ast.written_refs.adl_set_of(s);
         let all = set.namespaces().iter().chain(set.classes()).chain(set.enums());
         let list = all.map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
+        let bringer_ends = set.bringer_ends_raw().to_vec();
+        let bringers =
+            set.bringers_raw().iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
         let i = out.sets.len() as u32;
-        out.sets.push((set.namespaces().len() as u32, set.classes().len() as u32, list));
-        memo.insert(s, i);
+        out.sets.push(AdlSetRec {
+            ns: set.namespaces().len() as u32,
+            cls: set.classes().len() as u32,
+            list,
+            bringer_ends,
+            bringers,
+        });
+        memos.adl.insert(s, i);
+        Some(i)
+    }
+
+    fn ref_route_str(&self, sym: Symbol, memos: &mut RefMemos, out: &mut RefsRec) -> u32 {
+        if let Some(&i) = memos.strs.get(&sym) {
+            return i;
+        }
+        let i = out.route_strings.len() as u32;
+        out.route_strings.push(self.s.ast.symbols().as_str(sym).to_owned());
+        memos.strs.insert(sym, i);
+        i
+    }
+
+    fn ref_udir_chain(
+        &self,
+        c: UdirChainId,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<u32> {
+        if let Some(&i) = memos.chains.get(&c) {
+            return Some(i);
+        }
+        let words = self
+            .s
+            .ast
+            .written_refs
+            .udir_chain(c)
+            .iter()
+            .map(|&d| self.ref_word(d))
+            .collect::<Option<Vec<_>>>()?;
+        let i = out.route_chains.len() as u32;
+        out.route_chains.push(words);
+        memos.chains.insert(c, i);
+        Some(i)
+    }
+
+    fn ref_udir_path(
+        &self,
+        path: RefUdirPath,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<UdirPathRec> {
+        Some(match path {
+            RefUdirPath::Absent => return None,
+            RefUdirPath::FailClosed => UdirPathRec::FailClosed,
+            RefUdirPath::Complete(UdirPath::One(d)) => UdirPathRec::One(self.ref_word(d)?),
+            RefUdirPath::Complete(UdirPath::Chain(c)) => {
+                UdirPathRec::Chain(self.ref_udir_chain(c, memos, out)?)
+            }
+        })
+    }
+
+    /// The word of route set `s`, interned in `out`.
+    fn ref_route_set(&self, s: RouteSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
+        if let Some(&i) = memos.routes.get(&s) {
+            return Some(i);
+        }
+        let t = &self.s.ast.written_refs;
+        let flags = t.route_flags_of(s);
+        let mut names = Vec::with_capacity(t.lookup_names_of(s).len());
+        for &dn in t.lookup_names_of(s) {
+            let pair = match self.s.ast.names.view(dn) {
+                DeclNameView::Identifier(sym) => (0u8, self.ref_route_str(sym, memos, out)),
+                DeclNameView::Operator(op) => (1u8, u32::from(op as u8)),
+                DeclNameView::LiteralOperator(sym) => (2u8, self.ref_route_str(sym, memos, out)),
+                _ => return None,
+            };
+            names.push(pair);
+        }
+        let mut routes = Vec::with_capacity(t.routes_of(s).len());
+        for r in t.routes_of(s) {
+            let found = self.ref_word(r.found)?;
+            let item = match r.kind {
+                RouteKind::Ordinary { scope, udir: None } => {
+                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: NONE }
+                }
+                RouteKind::Ordinary { scope, udir: Some(UdirPath::One(d)) } => {
+                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: self.ref_word(d)? }
+                }
+                RouteKind::Ordinary { scope, udir: Some(UdirPath::Chain(c)) } => {
+                    let b = self.ref_udir_chain(c, memos, out)?;
+                    RouteImgRec { tag: 3, found, a: self.ref_word(scope)?, b }
+                }
+                RouteKind::AdlNamespace { ns } => {
+                    RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE }
+                }
+                RouteKind::AdlFriend { class } => {
+                    RouteImgRec { tag: 2, found, a: self.ref_word(class)?, b: NONE }
+                }
+            };
+            routes.push(item);
+        }
+        let i = out.route_sets.len() as u32;
+        out.route_sets.push(RouteSetImgRec { flags, names, routes });
+        memos.routes.insert(s, i);
         Some(i)
     }
 
@@ -294,7 +500,7 @@ impl Writer<'_, '_, '_> {
             return Err("a written-reference table with unrecorded sources");
         }
         let mut out = RefsRec::default();
-        let mut memo = FxHashMap::default();
+        let mut memos = RefMemos::default();
         // Per entry of the unit's table, its index in the section, or
         // `NONE` for one the importer records replaying the preamble.
         let mut map = vec![NONE; t.len()];
@@ -312,7 +518,11 @@ impl Writer<'_, '_, '_> {
                 },
             };
             let adl = match t.adl_set_id(id) {
-                Some(s) => self.ref_set(s, &mut memo, &mut out).ok_or(UNCARRIED)?,
+                Some(s) => self.ref_set(s, &mut memos, &mut out).ok_or(UNCARRIED)?,
+                None => NONE,
+            };
+            let routes = match t.route_set_id(id) {
+                Some(s) => self.ref_route_set(s, &mut memos, &mut out).ok_or(UNCARRIED)?,
                 None => NONE,
             };
             let words = [
@@ -324,6 +534,7 @@ impl Writer<'_, '_, '_> {
                 qual,
                 self.ref_opt(t.using_directive(id)).ok_or(UNCARRIED)?,
                 adl,
+                routes,
             ];
             map[id.index()] = out.entries.len() as u32;
             out.entries.push(EntryRec {
@@ -340,7 +551,11 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             let adl = match s.adl {
-                Some(a) => self.ref_set(a, &mut memo, &mut out),
+                Some(a) => self.ref_set(a, &mut memos, &mut out),
+                None => Some(NONE),
+            };
+            let routes = match s.routes {
+                Some(rs) => self.ref_route_set(rs, &mut memos, &mut out),
                 None => Some(NONE),
             };
             let words = (|| {
@@ -352,6 +567,7 @@ impl Writer<'_, '_, '_> {
                     adl?,
                     self.ref_opt(s.udir)?,
                     self.ref_opt(s.naming_class)?,
+                    routes?,
                 ])
             })();
             // A specialization the image does not carry: the importer
@@ -361,24 +577,64 @@ impl Writer<'_, '_, '_> {
                 out.specs.push(SpecRec { words, flags: s.flags, how: s.how as u8 });
             }
         }
-        self.ref_nodes(&map, &mut out)?;
+        // A miss of a specialization the image does not carry is left
+        // out: the importer makes its rows again when it instantiates it.
+        for m in t.spec_misses() {
+            if let Some(spec) = self.ref_word(m.spec) {
+                out.spec_misses.push([spec, self.ref_loc(m.at)?]);
+            }
+        }
+        self.ref_nodes(&map, &mut memos, &mut out)?;
+        self.ref_paths(&map, &mut memos, &mut out)?;
         let mut found_memo = FxHashMap::default();
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
-        for l in t.leads() {
+        self.ref_leads(&map, &mut out)?;
+        self.ref_keys(&map, &mut memos, &mut out);
+        self.ref_token_less(&mut memos, &mut out)?;
+        self.ref_friend_heads(&map, &mut out)?;
+        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
+        self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    fn ref_paths(&self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
+        const UNCARRIED: &str = "a written-reference directive path the image does not carry";
+        let refs = &self.s.ast.written_refs;
+        for (id, _) in refs.iter() {
+            let entry = map[id.index()];
+            let path = refs.ref_udir_path_status(id);
+            if entry != NONE && path != RefUdirPath::Absent {
+                let path = self.ref_udir_path(path, memos, out).ok_or(UNCARRIED)?;
+                out.ref_paths.push((entry, path));
+            }
+        }
+        let mut candidates = Vec::new();
+        for ((id, d), path) in refs.pattern_udir_paths() {
+            let entry = map[id.index()];
+            if entry != NONE {
+                candidates.push((entry, self.ref_word(d).ok_or(UNCARRIED)?, path));
+            }
+        }
+        candidates.sort_unstable_by_key(|&(entry, d, _)| (entry, d));
+        for (entry, d, path) in candidates {
+            let path = self.ref_udir_path(path, memos, out).ok_or(UNCARRIED)?;
+            out.pattern_paths.push((entry, d, path));
+        }
+        Ok(())
+    }
+
+    fn ref_leads(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        for l in self.s.ast.written_refs.leads() {
             let entry = map[l.entry.index()];
             if entry != NONE {
                 let (colon, tilde) = (self.ref_loc(l.colon)?, self.ref_loc(l.tilde)?);
                 let (spec, close) = (self.ref_loc(l.spec)?, self.ref_loc(l.close)?);
                 let (langle, rangle) = (self.ref_loc(l.langle)?, self.ref_loc(l.rangle)?);
-                out.leads.push([entry, colon, tilde, spec, close, langle, rangle]);
+                let expr = self.ref_loc(l.expr)?;
+                out.leads.push([entry, colon, tilde, spec, close, langle, rangle, expr]);
             }
         }
-        self.ref_keys(&map, &mut memo, &mut out);
-        self.ref_token_less(&mut memo, &mut out)?;
-        self.ref_friend_heads(&map, &mut out)?;
-        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memo), &mut out)?;
-        self.img.refs = Refs::Table(Box::new(out));
         Ok(())
     }
 
@@ -419,7 +675,7 @@ impl Writer<'_, '_, '_> {
     /// The token-less selections (spec/ast.md §18.15): entries in the
     /// preamble are skipped (replayed by the importer); a non-inline body's
     /// uncarried cause maps to `cause_kind = 0` (`None`) while keeping `loc`.
-    fn ref_token_less(&self, memo: &mut FxHashMap<AdlSetId, u32>, out: &mut RefsRec) -> W<()> {
+    fn ref_token_less(&self, memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
         const UNCARRIED: &str = "a token-less selection of a declaration the image does not carry";
         let t = &self.s.ast.written_refs;
         for r in t.token_less_selections() {
@@ -449,7 +705,15 @@ impl Writer<'_, '_, '_> {
                 None => return Err(UNCARRIED),
             };
             let adl = match r.adl {
-                Some(s) => match self.ref_set(s, memo, out) {
+                Some(s) => match self.ref_set(s, memos, out) {
+                    Some(w) => w,
+                    None if r.spec.is_some() => continue,
+                    None => return Err(UNCARRIED),
+                },
+                None => NONE,
+            };
+            let routes = match r.routes {
+                Some(rs) => match self.ref_route_set(rs, memos, out) {
                     Some(w) => w,
                     None if r.spec.is_some() => continue,
                     None => return Err(UNCARRIED),
@@ -471,10 +735,13 @@ impl Writer<'_, '_, '_> {
                     None => (0u8, NONE),
                 },
             };
+            // A holder the image does not carry (a declaration of a body it
+            // leaves out) is dropped, as such a cause is (§18.15.5).
+            let holder = self.ref_opt(r.holder).unwrap_or(NONE);
             let loc = self.ref_loc(r.loc)?;
             out.token_less.push(TokenLessRec {
                 cause_kind,
-                words: [cause_word, loc, spec, entity, found, udir, adl, r.index],
+                words: [cause_word, loc, spec, entity, found, udir, adl, r.index, routes, holder],
                 role: r.role as u8,
                 how: r.how as u8,
                 flags: r.flags,
@@ -486,7 +753,7 @@ impl Writer<'_, '_, '_> {
     /// The substitution keys (spec/ast.md §18.14): carried when the unit
     /// recorded them without a gap; a key whose template, arguments or
     /// rows the image cannot carry is left out whole and counted.
-    fn ref_keys(&mut self, map: &[u32], memo: &mut FxHashMap<AdlSetId, u32>, out: &mut RefsRec) {
+    fn ref_keys(&mut self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) {
         let s = self.s;
         let t = &s.ast.written_refs;
         out.keys_on = t.subst_keys_on() && t.unrecorded().is_empty();
@@ -499,7 +766,11 @@ impl Writer<'_, '_, '_> {
                 let mut recs = Vec::with_capacity(rows.len());
                 for r in rows {
                     let adl = match r.adl {
-                        Some(a) => self.ref_set(a, memo, out)?,
+                        Some(a) => self.ref_set(a, memos, out)?,
+                        None => NONE,
+                    };
+                    let routes = match r.routes {
+                        Some(rs) => self.ref_route_set(rs, memos, out)?,
                         None => NONE,
                     };
                     let entry = map[r.entry.index()];
@@ -513,6 +784,7 @@ impl Writer<'_, '_, '_> {
                         adl,
                         self.ref_opt(r.udir)?,
                         self.ref_opt(r.naming_class)?,
+                        routes,
                     ];
                     recs.push(KeyRowRec { words, flags: r.flags, how: r.how as u8 });
                 }
@@ -642,7 +914,7 @@ impl Writer<'_, '_, '_> {
         &self,
         map: &[u32],
         spec_map: &FxHashMap<SpecRefId, u32>,
-        (found, scopes): (&mut FxHashMap<FoundSetId, u32>, &mut FxHashMap<AdlSetId, u32>),
+        (found, scopes): (&mut FxHashMap<FoundSetId, u32>, &mut RefMemos),
         out: &mut RefsRec,
     ) -> W<()> {
         let t = &self.s.ast.written_refs;
@@ -695,7 +967,7 @@ impl Writer<'_, '_, '_> {
     /// The pattern nodes of the section's dependent entries and the
     /// using-directives their candidates were found through (§18.9.1),
     /// by `map` (the unit's entry to its index in the section).
-    fn ref_nodes(&mut self, map: &[u32], out: &mut RefsRec) -> W<()> {
+    fn ref_nodes(&mut self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
         let t = &self.s.ast.written_refs;
         let mut nodes: Vec<(PatternNode, WrittenRefId)> = t.pattern_nodes().collect();
@@ -726,6 +998,15 @@ impl Writer<'_, '_, '_> {
                         .map_err(|_| "a dependent written operator outside the image's bodies")?,
                     slot,
                 },
+                PatternNode::Template(n, l) => {
+                    let TemplateName::DependentIdentifier { nns, name } =
+                        self.s.ast.types.template_name_view(n)
+                    else {
+                        continue;
+                    };
+                    let loc = self.ref_loc(l)?;
+                    NodeRec::Template { entry, ty: self.dep_tname_carrier(nns, name)?, loc }
+                }
             });
         }
         let mut udirs: Vec<((WrittenRefId, DeclId), DeclId)> = t.pattern_udirs().collect();
@@ -739,7 +1020,103 @@ impl Writer<'_, '_, '_> {
                 [entry, self.ref_word(d).ok_or(UNCARRIED)?, self.ref_word(u).ok_or(UNCARRIED)?];
             out.udirs.push(words);
         }
+        let mut ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)> =
+            t.pattern_ord_routes_iter().collect();
+        ord_routes.sort_unstable();
+        for ((id, d), rs) in ord_routes {
+            let entry = map[id.index()];
+            if entry == NONE {
+                continue;
+            }
+            let words = [
+                entry,
+                self.ref_word(d).ok_or(UNCARRIED)?,
+                self.ref_route_set(rs, memos, out).ok_or(UNCARRIED)?,
+            ];
+            out.spec_ord_routes.push(words);
+        }
         Ok(())
+    }
+}
+
+/// One pattern node record: its tag, then its words.
+fn encode_node(b: &mut Wr, n: &NodeRec) {
+    match *n {
+        NodeRec::Expr { entry, expr } => {
+            b.u8(0);
+            b.u32(entry);
+            b.u32(expr);
+        }
+        NodeRec::Type { entry, ty, loc } => {
+            b.u8(1);
+            b.u32(entry);
+            b.q(ty);
+            b.u32(loc);
+        }
+        NodeRec::Decl { entry, decl } => {
+            b.u8(2);
+            b.u32(entry);
+            b.u32(decl);
+        }
+        NodeRec::Oper { entry, expr, slot } => {
+            b.u8(3);
+            b.u32(entry);
+            b.u32(expr);
+            b.u8(slot);
+        }
+        NodeRec::Template { entry, ty, loc } => {
+            b.u8(4);
+            b.u32(entry);
+            b.u32(ty);
+            b.u32(loc);
+        }
+    }
+}
+
+fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
+    b.len(t.sets.len());
+    for set in &t.sets {
+        b.u32(set.ns);
+        b.u32(set.cls);
+        b.len(set.list.len());
+        for &d in &set.list {
+            b.u32(d);
+        }
+        b.len(set.bringer_ends.len());
+        for &e in &set.bringer_ends {
+            b.u32(e);
+        }
+        b.len(set.bringers.len());
+        for &d in &set.bringers {
+            b.u32(d);
+        }
+    }
+    b.len(t.route_strings.len());
+    for s in &t.route_strings {
+        b.str(s);
+    }
+    b.len(t.route_chains.len());
+    for c in &t.route_chains {
+        b.len(c.len());
+        for &w in c {
+            b.u32(w);
+        }
+    }
+    b.len(t.route_sets.len());
+    for rs in &t.route_sets {
+        b.u8(rs.flags);
+        b.len(rs.names.len());
+        for &(kind, val) in &rs.names {
+            b.u8(kind);
+            b.u32(val);
+        }
+        b.len(rs.routes.len());
+        for rt in &rs.routes {
+            b.u8(rt.tag);
+            b.u32(rt.found);
+            b.u32(rt.a);
+            b.u32(rt.b);
+        }
     }
 }
 
@@ -749,15 +1126,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         return;
     };
     let mut b = Wr(Vec::new());
-    b.len(t.sets.len());
-    for (ns, cls, list) in &t.sets {
-        b.u32(*ns);
-        b.u32(*cls);
-        b.len(list.len());
-        for &d in list {
-            b.u32(d);
-        }
-    }
+    encode_sets_and_routes(&mut b, t);
     b.len(t.entries.len());
     for e in &t.entries {
         for &x in &e.words {
@@ -777,33 +1146,16 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     }
     b.len(t.nodes.len());
     for n in &t.nodes {
-        match *n {
-            NodeRec::Expr { entry, expr } => {
-                b.u8(0);
-                b.u32(entry);
-                b.u32(expr);
-            }
-            NodeRec::Type { entry, ty, loc } => {
-                b.u8(1);
-                b.u32(entry);
-                b.q(ty);
-                b.u32(loc);
-            }
-            NodeRec::Decl { entry, decl } => {
-                b.u8(2);
-                b.u32(entry);
-                b.u32(decl);
-            }
-            NodeRec::Oper { entry, expr, slot } => {
-                b.u8(3);
-                b.u32(entry);
-                b.u32(expr);
-                b.u8(slot);
-            }
-        }
+        encode_node(&mut b, n);
     }
     b.len(t.udirs.len());
     for u in &t.udirs {
+        for &x in u {
+            b.u32(x);
+        }
+    }
+    b.len(t.spec_ord_routes.len());
+    for u in &t.spec_ord_routes {
         for &x in u {
             b.u32(x);
         }
@@ -840,6 +1192,17 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     encode_token_less(&mut b, &t.token_less);
     encode_friend_head_refs(&mut b, &t.friend_head_refs);
     encode_search(&mut b, t);
+    b.len(t.ref_paths.len());
+    for &(entry, path) in &t.ref_paths {
+        b.u32(entry);
+        path.encode(&mut b);
+    }
+    b.len(t.pattern_paths.len());
+    for &(entry, decl, path) in &t.pattern_paths {
+        b.u32(entry);
+        b.u32(decl);
+        path.encode(&mut b);
+    }
     // A recorded table is never empty (its six counts): the length
     // tells it from the table off.
     w.len(b.0.len());
@@ -859,7 +1222,8 @@ fn encode_friend_head_refs(b: &mut Wr, rows: &[[u32; 4]]) {
 }
 
 /// The section's operator search records and rows (spec/ast.md
-/// §18.13.10; WP-3849).
+/// §18.13.10; WP-3849), then the per-specialization misses (two words
+/// each like a row; §18.9.4, WP-3919).
 fn encode_search(b: &mut Wr, t: &RefsRec) {
     b.len(t.search_pool.len());
     for w in &t.search_pool {
@@ -867,7 +1231,7 @@ fn encode_search(b: &mut Wr, t: &RefsRec) {
             b.u32(x);
         }
     }
-    for rows in [&t.search_rows, &t.spec_search_rows] {
+    for rows in [&t.search_rows, &t.spec_search_rows, &t.spec_misses] {
         b.len(rows.len());
         for &[row, rec] in rows {
             b.u32(row);
@@ -940,6 +1304,63 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     b.u32(t.keys_left_out[1]);
 }
 
+/// The `N` words of a fixed-size record, in order.
+fn u32_words<const N: usize>(r: &mut Rd) -> Res<[u32; N]> {
+    let mut words = [0; N];
+    for x in &mut words {
+        *x = r.u32()?;
+    }
+    Ok(words)
+}
+
+fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(ADL_SET_BYTES)? {
+        let (ns, cls) = (r.u32()?, r.u32()?);
+        let m = r.count(4)?;
+        let mut list = Vec::with_capacity(m);
+        for _ in 0..m {
+            list.push(r.u32()?);
+        }
+        let me = r.count(4)?;
+        let mut bringer_ends = Vec::with_capacity(me);
+        for _ in 0..me {
+            bringer_ends.push(r.u32()?);
+        }
+        let mb = r.count(4)?;
+        let mut bringers = Vec::with_capacity(mb);
+        for _ in 0..mb {
+            bringers.push(r.u32()?);
+        }
+        t.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers });
+    }
+    for _ in 0..r.count(4)? {
+        t.route_strings.push(r.str()?);
+    }
+    for _ in 0..r.count(4)? {
+        let n = r.count(4)?;
+        let mut words = Vec::with_capacity(n);
+        for _ in 0..n {
+            words.push(r.u32()?);
+        }
+        t.route_chains.push(words);
+    }
+    for _ in 0..r.count(ROUTE_SET_BYTES)? {
+        let flags = r.u8()?;
+        let mn = r.count(ROUTE_NAME_BYTES)?;
+        let mut names = Vec::with_capacity(mn);
+        for _ in 0..mn {
+            names.push((r.u8()?, r.u32()?));
+        }
+        let mr = r.count(ROUTE_ITEM_BYTES)?;
+        let mut routes = Vec::with_capacity(mr);
+        for _ in 0..mr {
+            routes.push(RouteImgRec { tag: r.u8()?, found: r.u32()?, a: r.u32()?, b: r.u32()? });
+        }
+        t.route_sets.push(RouteSetImgRec { flags, names, routes });
+    }
+    Ok(())
+}
+
 /// Reads the section; `want`: the importer records (otherwise the
 /// section is skipped undecoded).
 pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
@@ -953,27 +1374,13 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     }
     let mut r = Rd(bytes);
     let mut t = RefsRec::default();
-    for _ in 0..r.count(12)? {
-        let (ns, cls) = (r.u32()?, r.u32()?);
-        let m = r.count(4)?;
-        let mut list = Vec::with_capacity(m);
-        for _ in 0..m {
-            list.push(r.u32()?);
-        }
-        t.sets.push((ns, cls, list));
-    }
+    decode_sets_and_routes(&mut r, &mut t)?;
     for _ in 0..r.count(ENTRY_BYTES)? {
-        let mut words = [0; 8];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.entries.push(EntryRec { words, role: r.u8()?, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(SPEC_BYTES)? {
-        let mut words = [0; 7];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(NODE_BYTES)? {
@@ -982,14 +1389,18 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             1 => NodeRec::Type { entry: r.u32()?, ty: r.q()?, loc: r.u32()? },
             2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
             3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
+            4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
             _ => return bad("bad written-reference pattern node"),
         });
     }
     for _ in 0..r.count(UDIR_BYTES)? {
         t.udirs.push([r.u32()?, r.u32()?, r.u32()?]);
     }
+    for _ in 0..r.count(UDIR_BYTES)? {
+        t.spec_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
     for _ in 0..r.count(LEAD_BYTES)? {
-        t.leads.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
+        t.leads.push(u32_words(&mut r)?);
     }
     for _ in 0..r.count(FOUND_SET_BYTES)? {
         let (how, flags) = (r.u8()?, r.u8()?);
@@ -1014,10 +1425,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     decode_keys(&mut r, &mut t)?;
     for _ in 0..r.count(TOKEN_LESS_BYTES)? {
         let cause_kind = r.u8()?;
-        let mut words = [0; 8];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.token_less.push(TokenLessRec {
             cause_kind,
             words,
@@ -1032,11 +1440,17 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     for _ in 0..r.count(SEARCH_BYTES)? {
         t.search_pool.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
-    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
-        t.search_rows.push([r.u32()?, r.u32()?]);
+    // The search rows, then the misses (two words each).
+    for rows in [&mut t.search_rows, &mut t.spec_search_rows, &mut t.spec_misses] {
+        for _ in 0..r.count(SEARCH_ROW_BYTES)? {
+            rows.push([r.u32()?, r.u32()?]);
+        }
     }
-    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
-        t.spec_search_rows.push([r.u32()?, r.u32()?]);
+    for _ in 0..r.count(REF_PATH_BYTES)? {
+        t.ref_paths.push((r.u32()?, UdirPathRec::decode(&mut r)?));
+    }
+    for _ in 0..r.count(PATTERN_PATH_BYTES)? {
+        t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(&mut r)?));
     }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
@@ -1077,7 +1491,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.keys.push(KeyRec { kind, outcome, template, args, extra, deduced, rows, root });
     }
     for _ in 0..r.count(KEY_ROW_BYTES)? {
-        let mut words = [0; 6];
+        let mut words = [0; 7];
         for x in &mut words {
             *x = r.u32()?;
         }
@@ -1085,6 +1499,74 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     t.keys_left_out = [r.u32()?, r.u32()?];
     Ok(())
+}
+
+fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
+    let d_ok = |w: u32| w == NONE || word_ok(w);
+    let nstr = t.route_strings.len() as u32;
+    let ok_sets = t.sets.iter().all(|s| {
+        let base_ok = u64::from(s.ns) + u64::from(s.cls) <= s.list.len() as u64
+            && s.list.iter().all(|&w| word_ok(w));
+        let bringers_ok = if s.bringer_ends.is_empty() {
+            s.bringers.is_empty()
+        } else {
+            s.bringer_ends.len() == s.ns as usize && {
+                let mut prev = 0u32;
+                let mut mono = true;
+                for &end in &s.bringer_ends {
+                    if end <= prev {
+                        mono = false;
+                        break;
+                    }
+                    prev = end;
+                }
+                mono && prev as usize == s.bringers.len() && s.bringers.iter().all(|&w| word_ok(w))
+            }
+        };
+        base_ok && bringers_ok
+    });
+    let ok_route_sets = t.route_sets.iter().all(|rs| {
+        rs.flags & !ROUTES_COMPLETE == 0
+            && rs.names.iter().all(|&(kind, val)| match kind {
+                0 | 2 => val < nstr,
+                1 => u8::try_from(val).ok().and_then(OverloadedOperator::from_u8).is_some(),
+                _ => false,
+            })
+            && rs.routes.iter().all(|rt| match rt.tag {
+                0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b),
+                1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE,
+                3 => word_ok(rt.found) && word_ok(rt.a) && (rt.b as usize) < t.route_chains.len(),
+                _ => false,
+            })
+    });
+    let ok_chains = t.route_chains.iter().all(|c| c.len() >= 2 && c.iter().all(|&w| word_ok(w)));
+    ok_sets && ok_route_sets && ok_chains
+}
+
+/// Check the independent paths against declaration records and the shared
+/// chain pool (WP-4004). Each referenced chain is checked only once.
+fn ref_paths_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool, ne: u32) -> bool {
+    let directive_ok = |w: u32| {
+        img.decls
+            .get(w as usize)
+            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. }))
+    };
+    let mut checked = FxHashSet::default();
+    let mut path_ok = |path| match path {
+        UdirPathRec::FailClosed => true,
+        UdirPathRec::One(d) => directive_ok(d),
+        UdirPathRec::Chain(c) => {
+            !checked.insert(c)
+                || t.route_chains.get(c as usize).is_some_and(|dirs| {
+                    let mut seen = FxHashSet::default();
+                    dirs.len() >= 2 && dirs.iter().all(|&d| directive_ok(d) && seen.insert(d))
+                })
+        }
+    };
+    t.ref_paths.windows(2).all(|w| w[0].0 < w[1].0)
+        && t.ref_paths.iter().all(|&(entry, path)| entry < ne && path_ok(path))
+        && t.pattern_paths.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+        && t.pattern_paths.iter().all(|&(entry, d, path)| entry < ne && word_ok(d) && path_ok(path))
 }
 
 /// Every word of the section is in range: declarations are records, the
@@ -1101,23 +1583,23 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     };
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let ns = t.sets.len() as u32;
-    let ok_sets = t.sets.iter().all(|(n, c, list)| {
-        u64::from(*n) + u64::from(*c) <= list.len() as u64 && list.iter().all(|&w| word_ok(w))
-    });
+    let nrs = t.route_sets.len() as u32;
+    let ok_sets_routes = sets_and_routes_ok(t, &word_ok);
     let ok_entries = t.entries.iter().enumerate().all(|(i, e)| {
-        let [_, _, entity, found, enclosing, qual, udir, adl] = e.words;
+        let [_, _, entity, found, enclosing, qual, udir, adl, routes] = e.words;
         d_ok(entity)
             && d_ok(found)
             && d_ok(enclosing)
             && d_ok(udir)
             && (adl == NONE || adl < ns)
+            && (routes == NONE || routes < nrs)
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
             && RefLookup::from_u8(e.how).is_some()
     });
     let ne = t.entries.len() as u32;
     let ok_specs = t.specs.iter().all(|s| {
-        let [entry, spec, entity, found, adl, udir, naming] = s.words;
+        let [entry, spec, entity, found, adl, udir, naming, routes] = s.words;
         entry < ne
             && word_ok(spec)
             && d_ok(entity)
@@ -1125,6 +1607,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && d_ok(udir)
             && d_ok(naming)
             && (adl == NONE || adl < ns)
+            && (routes == NONE || routes < nrs)
             && RefLookup::from_u8(s.how).is_some()
     });
     let nx = img.bodies.exprs.len() as u32;
@@ -1133,13 +1616,18 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         NodeRec::Type { entry, ty, .. } => entry < ne && qref_ok(ty),
         NodeRec::Decl { entry, decl } => entry < ne && word_ok(decl),
         NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
+        NodeRec::Template { entry, ty, .. } => {
+            entry < ne && qref_ok(QRef { ty, quals: 0 }) && super::tttp::dep_tname_ty(img, ty)
+        }
     });
     let ok_udirs = t.udirs.iter().all(|&[entry, d, u]| entry < ne && word_ok(d) && word_ok(u));
+    let ok_spec_ord_routes =
+        t.spec_ord_routes.iter().all(|&[entry, d, rs]| entry < ne && word_ok(d) && rs < nrs);
     // By entry, once each; a `::` only on an entry after a leading `::`,
     // a specifier's token only on an entry after a specifier, a closing
     // token only on an `operator` entry.
     let ok_leads = t.leads.windows(2).all(|w| w[0][0] < w[1][0])
-        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle]| {
+        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle, _]| {
             entry < ne && {
                 let e = &t.entries[entry as usize];
                 let qual = e.words[5];
@@ -1166,7 +1654,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_keys = keys_ok(img, t, qref_ok, &word_ok);
     let nstmts = img.bodies.stmts.len() as u32;
     let ok_token_less = t.token_less.iter().all(|r| {
-        let [cause, _, spec, entity, found, udir, adl, _] = r.words;
+        let [cause, _, spec, entity, found, udir, adl, _, routes, holder] = r.words;
         let cause_ok = match r.cause_kind {
             0 => cause == NONE,
             1 => cause < nx,
@@ -1179,15 +1667,18 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && d_ok(entity)
             && d_ok(found)
             && d_ok(udir)
+            && d_ok(holder)
             && (adl == NONE || adl < ns)
+            && (routes == NONE || routes < nrs)
             && TokenLessRole::from_u8(r.role).is_some()
             && RefLookup::from_u8(r.how).is_some()
     });
-    if ok_sets
+    if ok_sets_routes
         && ok_entries
         && ok_specs
         && ok_nodes
         && ok_udirs
+        && ok_spec_ord_routes
         && ok_leads
         && ok_found
         && ok_groups
@@ -1195,6 +1686,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_token_less
         && friend_head_refs_ok(img, t, ne)
         && search_ok(t, nf, ns)
+        && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
+        && ref_paths_ok(img, t, &word_ok, ne)
     {
         Ok(())
     } else {
@@ -1316,7 +1809,7 @@ fn keys_ok(
     word_ok: &dyn Fn(u32) -> bool,
 ) -> bool {
     let d_ok = |w: u32| w == NONE || word_ok(w);
-    let (ns, ne) = (t.sets.len() as u32, t.entries.len() as u32);
+    let (ns, nrs, ne) = (t.sets.len() as u32, t.route_sets.len() as u32, t.entries.len() as u32);
     let one_ok = |a: &ArgRec| match *a {
         ArgRec::Type(q) => qref_ok(q),
         ArgRec::Value(q, _) => super::spec::value_ty_ok(img, q),
@@ -1374,7 +1867,7 @@ fn keys_ok(
             }
     }) && t.keys.iter().map(|k| u64::from(k.rows)).sum::<u64>() == t.key_rows.len() as u64
         && t.key_rows.iter().all(|r| {
-            let [entry, entity, found, adl, udir, naming] = r.words;
+            let [entry, entity, found, adl, udir, naming, routes] = r.words;
             entry < ne
                 && t.entries[entry as usize].flags & REF_DEPENDENT != 0
                 && d_ok(entity)
@@ -1382,6 +1875,7 @@ fn keys_ok(
                 && d_ok(udir)
                 && d_ok(naming)
                 && (adl == NONE || adl < ns)
+                && (routes == NONE || routes < nrs)
                 && RefLookup::from_u8(r.how).is_some()
         })
         && (t.keys_on || (t.keys.is_empty() && t.keys_left_out == [0, 0]))
@@ -1394,7 +1888,7 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
         offs.extend([e.words[0], e.words[1]].into_iter().filter(|&o| o != NONE));
     }
     for n in &t.nodes {
-        if let NodeRec::Type { loc, .. } = *n
+        if let NodeRec::Type { loc, .. } | NodeRec::Template { loc, .. } = *n
             && loc != NONE
         {
             offs.push(loc);
@@ -1408,11 +1902,19 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
             offs.push(r.words[1]);
         }
     }
+    offs.extend(t.spec_misses.iter().map(|m| m[1]).filter(|&o| o != NONE));
 }
 
-/// The section's declaration words and argument-dependent sets, mapped
-/// to the importer's.
-type RefMaps<'a> = (&'a dyn Fn(u32) -> Option<DeclId>, &'a dyn Fn(u32) -> Option<AdlSet>);
+/// The section's declaration words, argument-dependent sets and route sets,
+/// mapped to the importer's.
+type RefMaps<'a> = (
+    &'a dyn Fn(u32) -> Option<DeclId>,
+    &'a dyn Fn(u32) -> Option<AdlSet>,
+    &'a [Option<RouteSetId>],
+);
+
+/// A record word's declaration and a location word's location.
+type NodeMaps<'a> = (&'a dyn Fn(u32) -> Option<DeclId>, &'a dyn Fn(u32) -> Loc);
 
 /// What [`Sema::image_refs`] maps the section's words with.
 pub(super) struct RefsCtx<'x> {
@@ -1428,6 +1930,10 @@ impl Sema<'_, '_> {
     /// every record, body and type is built): the names a replay of the
     /// unit would record parsing it. A unit compiled without the table
     /// is listed as unrecorded (spec/ast.md §18.10.3).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "imports every subtable of the written-references section"
+    )]
     pub(super) fn image_refs(&mut self, img: &Image, tys: &mut Vec<QualType>, cx: &RefsCtx<'_>) {
         if !self.ast.written_refs.is_on() {
             return;
@@ -1451,15 +1957,24 @@ impl Sema<'_, '_> {
             }
         };
         let set = |w: u32| -> Option<AdlSet> {
-            let (ns, cls, list) = t.sets.get(w as usize)?;
-            let list = list.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>()?;
-            let (ns, cls) = (*ns as usize, *cls as usize);
-            Some(AdlSet::new(&list[..ns], &list[ns..ns + cls], &list[ns + cls..]))
+            let s = t.sets.get(w as usize)?;
+            let list = s.list.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>()?;
+            let bringers = s.bringers.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>()?;
+            let (ns, cls) = (s.ns as usize, s.cls as usize);
+            Some(AdlSet::from_raw_parts(
+                &list[..ns],
+                &list[ns..ns + cls],
+                &list[ns + cls..],
+                s.bringer_ends.clone(),
+                bringers,
+            ))
         };
+        let chains = self.image_udir_chains(t, &dec);
+        let route_ids = self.image_route_sets(t, &dec, &chains);
         let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
         for e in &t.entries {
-            let [lo, hi, entity, found, enclosing, qual, udir, adl] = e.words;
+            let [lo, hi, entity, found, enclosing, qual, udir, adl, routes] = e.words;
             let qualifier = match qual {
                 NONE => RefQualifier::NONE,
                 Q_GLOBAL => RefQualifier::GLOBAL,
@@ -1476,7 +1991,8 @@ impl Sema<'_, '_> {
                 flags: e.flags,
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
-            let Some(id) = self.ast.written_refs.push(r) else { return };
+            // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
+            let Some(id) = self.ast.written_refs.push_marked(r, MARK_IMPORTED) else { return };
             pushed.push(id);
             if let Some(u) = dec(udir) {
                 self.ast.written_refs.set_using_directive(id, Some(u));
@@ -1486,24 +2002,19 @@ impl Sema<'_, '_> {
             {
                 self.ast.written_refs.set_adl(id, s);
             }
+            if routes != NONE
+                && let Some(Some(rs)) = route_ids.get(routes as usize)
+            {
+                self.ast.written_refs.set_routes(id, *rs);
+            }
         }
-        let spec_ids = self.image_specs(t, &pushed, (&dec, &set));
+        let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
+        self.image_spec_misses(t, &dec, &loc);
+        self.mark_imported_specs(&spec_ids);
         for n in &t.nodes {
-            let (entry, node) = match *n {
-                NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
-                NodeRec::Type { entry, ty, loc: l } => {
-                    let q = self.image_ty(img, tys, cx.ids, ty);
-                    (entry, PatternNode::Type(q, loc(l)))
-                }
-                NodeRec::Decl { entry, decl } => match dec(decl) {
-                    Some(d) => (entry, PatternNode::Decl(d)),
-                    None => continue,
-                },
-                NodeRec::Oper { entry, expr, slot } => {
-                    (entry, PatternNode::Oper(cx.built.expr(expr), slot))
-                }
-            };
-            self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+            if let Some((entry, node)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
+                self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+            }
         }
         for &[entry, d, u] in &t.udirs {
             if let (Some(d), Some(u)) = (dec(d), dec(u)) {
@@ -1511,13 +2022,20 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.note_pattern_udir(pushed[entry as usize], d, u);
             }
         }
+        self.image_ref_paths(t, &pushed, &dec, &chains);
+        for &[entry, d, rs] in &t.spec_ord_routes {
+            if let (Some(d), Some(Some(rs))) = (dec(d), route_ids.get(rs as usize)) {
+                let d = self.ast.first(d);
+                self.ast.written_refs.note_pattern_ord_routes(pushed[entry as usize], d, *rs);
+            }
+        }
         self.image_leads(t, &pushed, &loc);
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
-        self.image_search(t, &pushed, &spec_ids, (&dec, &set), &mut found_ids);
+        self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
         self.image_groups(t, &dec);
-        self.image_keys(img, tys, cx, t, &pushed, (&dec, &set));
-        self.image_token_less(cx, t, &loc, (&dec, &set));
+        self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
+        self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
             if let Some(&fd) = cx.ids.get(friend_rec as usize)
                 && let Some(&head) = self.ast.friend_own_heads(fd).get(head_idx as usize)
@@ -1528,16 +2046,140 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The pattern node `n` names and the index of its entry (`None`:
+    /// its declaration or template name is not the importer's).
+    fn image_node(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        cx: &RefsCtx<'_>,
+        n: NodeRec,
+        (dec, loc): NodeMaps<'_>,
+    ) -> Option<(u32, PatternNode)> {
+        Some(match n {
+            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
+            NodeRec::Type { entry, ty, loc: l } => {
+                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)))
+            }
+            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?)),
+            NodeRec::Oper { entry, expr, slot } => {
+                (entry, PatternNode::Oper(cx.built.expr(expr), slot))
+            }
+            NodeRec::Template { entry, ty, loc: l } => {
+                let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
+                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)))
+            }
+        })
+    }
+
+    fn image_udir_chains(
+        &mut self,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) -> Vec<Option<UdirPath>> {
+        t.route_chains
+            .iter()
+            .map(|words| {
+                let dirs = words.iter().map(|&w| dec(w)).collect::<Option<Vec<_>>>()?;
+                self.ast.written_refs.intern_udir_path(&dirs)
+            })
+            .collect()
+    }
+
+    fn image_ref_paths(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        chains: &[Option<UdirPath>],
+    ) {
+        let map_path = |path| {
+            let result = match path {
+                UdirPathRec::FailClosed => None,
+                UdirPathRec::One(d) => dec(d).map(UdirPath::One),
+                UdirPathRec::Chain(c) => chains.get(c as usize).copied().flatten(),
+            };
+            result.map_or(RefUdirPath::FailClosed, RefUdirPath::Complete)
+        };
+        for &(entry, path) in &t.ref_paths {
+            self.ast.written_refs.set_ref_udir_path(pushed[entry as usize], map_path(path));
+        }
+        for &(entry, d, path) in &t.pattern_paths {
+            if let Some(d) = dec(d) {
+                let entry = pushed[entry as usize];
+                let d = self.ast.first(d);
+                let refs = &mut self.ast.written_refs;
+                let path = map_path(path);
+                let prior = refs.pattern_udir_path_status(entry, d);
+                // Two image words can identify the same entity after import.
+                let status = if prior == RefUdirPath::Absent || prior == path {
+                    path
+                } else {
+                    RefUdirPath::FailClosed
+                };
+                refs.note_pattern_udir_path(entry, d, status);
+            }
+        }
+    }
+
+    fn image_route_sets(
+        &mut self,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        chains: &[Option<UdirPath>],
+    ) -> Vec<Option<RouteSetId>> {
+        t.route_sets
+            .iter()
+            .map(|rs| {
+                let mut names = Vec::with_capacity(rs.names.len());
+                for &(kind, val) in &rs.names {
+                    let dn = match kind {
+                        0 => {
+                            let s = t.route_strings.get(val as usize)?;
+                            DeclName::ident(self.ast.symbols().intern(s))
+                        }
+                        1 => DeclName::operator(OverloadedOperator::from_u8(val as u8)?),
+                        2 => {
+                            let s = t.route_strings.get(val as usize)?;
+                            DeclName::literal_operator(self.ast.symbols().intern(s))
+                        }
+                        _ => return None,
+                    };
+                    names.push(dn);
+                }
+                let mut routes = Vec::with_capacity(rs.routes.len());
+                for rt in &rs.routes {
+                    let found = dec(rt.found)?;
+                    let kind = match rt.tag {
+                        0 => RouteKind::Ordinary {
+                            scope: self.ast.first(dec(rt.a)?),
+                            udir: dec(rt.b).map(UdirPath::One),
+                        },
+                        3 => RouteKind::Ordinary {
+                            scope: self.ast.first(dec(rt.a)?),
+                            udir: Some(chains.get(rt.b as usize).copied().flatten()?),
+                        },
+                        1 => RouteKind::AdlNamespace { ns: self.ast.first(dec(rt.a)?) },
+                        2 => RouteKind::AdlFriend { class: self.ast.first(dec(rt.a)?) },
+                        _ => return None,
+                    };
+                    routes.push(Route { found, kind });
+                }
+                Some(self.ast.written_refs.intern_routes(&names, &routes, rs.flags))
+            })
+            .collect()
+    }
+
     /// The unit's token-less selections (spec/ast.md §18.15).
     fn image_token_less(
         &mut self,
         cx: &RefsCtx<'_>,
         t: &RefsRec,
         loc: &dyn Fn(u32) -> Loc,
-        (dec, set): RefMaps<'_>,
+        (dec, set, route_ids): RefMaps<'_>,
     ) {
         for r in &t.token_less {
-            let [cause_word, l, spec, entity, found, udir, adl, index] = r.words;
+            let [cause_word, l, spec, entity, found, udir, adl, index, routes, holder] = r.words;
             let cause = match r.cause_kind {
                 1 => TokenLessCause::Expr(cx.built.expr(cause_word)),
                 2 => TokenLessCause::Stmt(cx.built.stmt(cause_word)),
@@ -1549,15 +2191,22 @@ impl Sema<'_, '_> {
             };
             let adl = if adl == NONE { None } else { set(adl) };
             let adl = adl.map(|a| self.ast.written_refs.intern_adl(a));
+            let routes = if routes == NONE {
+                None
+            } else {
+                route_ids.get(routes as usize).copied().flatten()
+            };
             let Some(role) = TokenLessRole::from_u8(r.role) else { continue };
             let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
                 cause,
                 loc: loc(l),
+                holder: dec(holder),
                 spec: dec(spec).map(|d| self.ast.first(d)),
                 entity: dec(entity).map(|d| self.ast.first(d)),
                 found: dec(found).map(|d| self.ast.first(d)),
                 udir: dec(udir),
                 adl,
+                routes,
                 index,
                 role,
                 how: RefLookup::from_u8(r.how).unwrap_or_default(),
@@ -1566,30 +2215,66 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The section's per-specialization misses (spec/ast.md §18.9.4
+    /// "Misses", WP-3919), noted again.
+    fn image_spec_misses(
+        &mut self,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        loc: &dyn Fn(u32) -> Loc,
+    ) {
+        for &[spec, at] in &t.spec_misses {
+            if let Some(spec) = dec(spec) {
+                let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at) };
+                self.ast.written_refs.note_spec_miss(m);
+            }
+        }
+    }
+
     /// The unit's per-specialization rows (spec/ast.md §18.9).
     /// Returns each row's id in the importer's table (`None` for one of a
     /// specialization it cannot map).
+    /// The exporter's marks count its own declarations: imported
+    /// per-specialization rows without an ADL mark read `Imported`
+    /// (spec/ast.md §18.17.5).
+    fn mark_imported_specs(&mut self, ids: &[Option<SpecRefId>]) {
+        if !self.records_ref_marks() {
+            return;
+        }
+        for &id in ids.iter().flatten() {
+            if self.ast.written_refs.spec_mark_of(id) == LookupMark::NoContext {
+                self.ast.written_refs.set_spec_mark(id, MARK_IMPORTED);
+            }
+        }
+    }
+
     fn image_specs(
         &mut self,
         t: &RefsRec,
         pushed: &[WrittenRefId],
-        (dec, set): RefMaps<'_>,
+        (dec, set, route_ids): RefMaps<'_>,
     ) -> Vec<Option<SpecRefId>> {
         let mut ids = Vec::with_capacity(t.specs.len());
         for s in &t.specs {
-            let [entry, spec, entity, found, adl, udir, naming] = s.words;
+            let [entry, spec, entity, found, adl, udir, naming, routes] = s.words;
             let Some(spec) = dec(spec) else {
                 ids.push(None);
                 continue;
             };
             let adl = if adl == NONE { None } else { set(adl) };
             let adl = adl.map(|a| self.ast.written_refs.intern_adl(a));
+            let routes = if routes == NONE {
+                None
+            } else {
+                route_ids.get(routes as usize).copied().flatten()
+            };
             let id = self.ast.written_refs.push_spec(SpecRef {
                 entry: pushed[entry as usize],
                 spec,
                 entity: dec(entity),
                 found: dec(found),
                 adl,
+                routes,
                 udir: dec(udir),
                 naming_class: dec(naming),
                 flags: s.flags,
@@ -1612,7 +2297,7 @@ impl Sema<'_, '_> {
         cx: &RefsCtx<'_>,
         t: &RefsRec,
         pushed: &[WrittenRefId],
-        (dec, set): RefMaps<'_>,
+        (dec, set, route_ids): RefMaps<'_>,
     ) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -1646,13 +2331,19 @@ impl Sema<'_, '_> {
                     root.push(self.image_root_slot(img, tys, cx.ids, x)?);
                 }
                 for r in recs {
-                    let [entry, entity, found, adl, udir, naming] = r.words;
+                    let [entry, entity, found, adl, udir, naming, routes] = r.words;
                     let adl = if adl == NONE { None } else { Some(set(adl)?) };
+                    let routes = if routes == NONE {
+                        None
+                    } else {
+                        Some((*route_ids.get(routes as usize)?)?)
+                    };
                     rows.push(SubstRef {
                         entry: pushed[entry as usize],
                         entity: dec(entity),
                         found: dec(found),
                         adl: adl.map(|a| self.ast.written_refs.intern_adl(a)),
+                        routes,
                         udir: dec(udir),
                         naming_class: dec(naming),
                         flags: r.flags,
@@ -1769,9 +2460,11 @@ impl Sema<'_, '_> {
 
     /// The tokens of the unit's entries outside their ranges (spec/ast.md
     /// §18.11.2): a leading `::`, a destructor's `~`, a specifier's first
-    /// token, the `]` or `)` closing an `operator` entry (§18.13).
+    /// token, the `]` or `)` closing an `operator` entry (§18.13), and
+    /// the expression's location of an entry whose range was mapped into
+    /// one location space (§18.2.1).
     fn image_leads(&mut self, t: &RefsRec, pushed: &[WrittenRefId], loc: &dyn Fn(u32) -> Loc) {
-        for &[entry, colon, tilde, spec, close, langle, rangle] in &t.leads {
+        for &[entry, colon, tilde, spec, close, langle, rangle, expr] in &t.leads {
             let some = |o: u32| (o != NONE).then(|| loc(o));
             let id = pushed[entry as usize];
             self.ast.written_refs.set_lead(id, some(colon), some(tilde), some(close));
@@ -1780,6 +2473,9 @@ impl Sema<'_, '_> {
             }
             if let (Some(l), Some(r)) = (some(langle), some(rangle)) {
                 self.ast.written_refs.set_args(id, l, r);
+            }
+            if let Some(e) = some(expr) {
+                self.ast.written_refs.set_expr_lo(id, e);
             }
         }
     }
@@ -1832,7 +2528,7 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         pushed: &[WrittenRefId],
         spec_ids: &[Option<SpecRefId>],
-        (dec, scope_set): RefMaps<'_>,
+        (dec, scope_set, _): RefMaps<'_>,
         sets: &mut [Option<FoundSetId>],
     ) {
         let mut recs: Vec<Option<Option<OperSearch>>> = vec![None; t.search_pool.len()];
@@ -1889,6 +2585,7 @@ mod tests {
     use super::super::tests::sample;
     use super::super::{decode, decode_with, encode};
     use super::*;
+    use kiln_ast::types::BuiltinType;
 
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a
@@ -1902,30 +2599,47 @@ mod tests {
     /// key's one argument list (spec/ast.md §18.14.10).
     fn with_table() -> Image {
         let mut img = sample();
-        let int = QRef { ty: kiln_ast::types::BuiltinType::Int as u32, quals: 0 };
+        let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
         let entry = |words, role: RefRole| EntryRec { words, role: role as u8, flags: 0, how: 1 };
         img.refs = Refs::Table(Box::new(RefsRec {
-            sets: vec![(1, 0, vec![0])],
+            sets: vec![AdlSetRec {
+                ns: 1,
+                cls: 0,
+                list: vec![0],
+                bringer_ends: vec![1],
+                bringers: vec![1],
+            }],
+            route_strings: vec!["f".into()],
+            route_chains: vec![vec![1, 7]],
+            route_sets: vec![RouteSetImgRec {
+                flags: ROUTES_COMPLETE,
+                names: vec![(0, 0), (1, u32::from(OverloadedOperator::EqualEqual as u8))],
+                routes: vec![
+                    RouteImgRec { tag: 0, found: 1, a: LEX_TU, b: NONE },
+                    RouteImgRec { tag: 1, found: 1, a: 0, b: NONE },
+                    RouteImgRec { tag: 3, found: 1, a: LEX_TU, b: 0 },
+                ],
+            }],
             entries: vec![
-                entry([0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE], RefRole::Nns),
+                entry([0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE, NONE], RefRole::Nns),
                 EntryRec {
-                    words: [2, 3, PARAM, NONE, 7, 0, NONE, 0],
+                    words: [2, 3, PARAM, NONE, 7, 0, NONE, 0, 0],
                     role: RefRole::Expr as u8,
                     flags: REF_DEPENDENT,
                     how: 1,
                 },
                 // `decltype(e)::m` (WP-2828): its specifier's first token.
-                entry([2, 3, 1, NONE, LEX_TU, Q_SPEC, NONE, NONE], RefRole::Expr),
+                entry([2, 3, 1, NONE, LEX_TU, Q_SPEC, NONE, NONE, NONE], RefRole::Expr),
                 // A name the declarator group of records 7 and 1 shares
                 // (WP-3144).
                 EntryRec {
-                    words: [0, 1, 1, NONE, 7, NONE, NONE, NONE],
+                    words: [0, 1, 1, NONE, 7, NONE, NONE, NONE, NONE],
                     role: RefRole::Type as u8,
                     flags: REF_GROUP,
                     how: 1,
                 },
             ],
-            specs: vec![SpecRec { words: [1, 7, 1, NONE, NONE, NONE, 7], flags: 0, how: 1 }],
+            specs: vec![SpecRec { words: [1, 7, 1, NONE, NONE, NONE, 7, 0], flags: 0, how: 1 }],
             nodes: vec![
                 NodeRec::Expr { entry: 1, expr: 0 },
                 NodeRec::Type { entry: 0, ty: int, loc: 5 },
@@ -1934,7 +2648,11 @@ mod tests {
                 NodeRec::Oper { entry: 1, expr: 0, slot: 1 },
             ],
             udirs: vec![[1, 1, 0]],
-            leads: vec![[1, NONE, 4, NONE, NONE, NONE, NONE], [2, NONE, NONE, 0, NONE, NONE, NONE]],
+            spec_ord_routes: vec![[1, 1, 0]],
+            leads: vec![
+                [1, NONE, 4, NONE, NONE, NONE, NONE, NONE],
+                [2, NONE, NONE, 0, NONE, NONE, NONE, NONE],
+            ],
             found_sets: vec![FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] }],
             found_rows: vec![[1, 0]],
             groups: vec![vec![7, 1]],
@@ -1972,15 +2690,11 @@ mod tests {
                 },
             ],
             key_rows: vec![
-                KeyRowRec { words: [1, 1, NONE, 0, NONE, 7], flags: 0, how: 1 },
-                KeyRowRec { words: [1, NONE, NONE, NONE, NONE, NONE], flags: 1, how: 0 },
+                KeyRowRec { words: [1, 1, NONE, 0, NONE, 7, 0], flags: 0, how: 1 },
+                KeyRowRec { words: [1, NONE, NONE, NONE, NONE, NONE, NONE], flags: 1, how: 0 },
             ],
             keys_left_out: [1, 3],
-            token_less: Vec::new(),
-            friend_head_refs: Vec::new(),
-            search_pool: Vec::new(),
-            search_rows: Vec::new(),
-            spec_search_rows: Vec::new(),
+            ..RefsRec::default()
         }));
         img
     }
@@ -2011,17 +2725,82 @@ mod tests {
         assert_eq!(Image { refs: Refs::Off, ..skipped }, decode(&off).expect("off"));
     }
 
+    fn with_ref_paths() -> Image {
+        use super::super::{DeclRec, Payload};
+
+        let mut img = with_table();
+        let first = img.decls.len() as u32;
+        img.decls.extend([350, 360].map(|loc| DeclRec {
+            flags: 0,
+            owner: 1,
+            access: 0,
+            name: NONE,
+            ctx: NONE,
+            lexical: NONE,
+            loc,
+            prev: NONE,
+            payload: Payload::UsingDir { ns: 0 },
+        }));
+        let t = table(&mut img);
+        let chain = t.route_chains.len() as u32;
+        t.route_chains.push(vec![first, first + 1]);
+        t.ref_paths = vec![(0, UdirPathRec::Chain(chain)), (1, UdirPathRec::FailClosed)];
+        t.pattern_paths =
+            vec![(1, 7, UdirPathRec::Chain(chain)), (1, PARAM, UdirPathRec::One(first))];
+        img
+    }
+
     #[test]
+    fn independent_directive_paths_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let img = with_ref_paths();
+        assert_eq!(decode(&encode(&img)), Ok(img));
+        let corrupt: [Corrupt; 8] = [
+            ("entry out of bounds", |t| t.ref_paths[0].0 = 999_999),
+            ("duplicate entry", |t| t.ref_paths.push(t.ref_paths[1])),
+            ("duplicate candidate", |t| t.pattern_paths.push(t.pattern_paths[1])),
+            ("non-directive single hop", |t| t.ref_paths[0].1 = UdirPathRec::One(LEX_TU)),
+            ("missing chain", |t| t.ref_paths[0].1 = UdirPathRec::Chain(999_999)),
+            ("non-directive chain item", |t| t.route_chains.last_mut().unwrap()[1] = 0),
+            ("repeated chain item", |t| {
+                let chain = t.route_chains.last_mut().unwrap();
+                chain[1] = chain[0];
+            }),
+            ("shortened chain", |t| {
+                t.route_chains.last_mut().unwrap().pop();
+            }),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = with_ref_paths();
+            mutate(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "{what}");
+            assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "table of 57 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 50] = [
+        let corrupt: [Corrupt; 60] = [
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
             ("entity past the records", |t| t.entries[0].words[2] = 1000),
             ("parameter past the parameters", |t| t.entries[1].words[2] = PARAM | 0x3e8),
             ("set past the sets", |t| t.entries[1].words[7] = 1),
-            ("set counts past its list", |t| t.sets[0].0 = 2),
+            ("route set past route sets", |t| t.entries[1].words[8] = 1),
+            ("set counts past its list", |t| t.sets[0].ns = 2),
+            ("set bringer ends empty span", |t| t.sets[0].bringer_ends = vec![0]),
+            ("set bringer past records", |t| t.sets[0].bringers[0] = 1000),
+            ("route set unknown flag", |t| t.route_sets[0].flags = 0x80),
+            ("route set bad name string", |t| t.route_sets[0].names[0] = (0, 9)),
+            ("route set bad route tag", |t| t.route_sets[0].routes[0].tag = 9),
+            ("route chain past the chains", |t| t.route_sets[0].routes[2].b = 1),
+            ("route chain of one directive", |t| t.route_chains[0] = vec![1]),
+            ("route chain past the records", |t| t.route_chains[0][1] = 1000),
+            ("spec ord route past route sets", |t| t.spec_ord_routes[0][2] = 9),
             ("row of no entry", |t| t.specs[0].words[0] = 4),
             ("row of no specialization", |t| t.specs[0].words[1] = NONE),
             ("node past the expressions", |t| t.nodes[0] = NodeRec::Expr { entry: 1, expr: 9999 }),
@@ -2040,7 +2819,9 @@ mod tests {
             ("lead of no entry", |t| t.leads[1][0] = 4),
             ("a `::` on an entry without one", |t| t.leads[0][1] = 4),
             ("a specifier on an entry without one", |t| t.leads[0][3] = 4),
-            ("leads out of order", |t| t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE])),
+            ("leads out of order", |t| {
+                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE]);
+            }),
             ("a closing token on an entry that is no operator", |t| t.leads[0][4] = 4),
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),
             ("found set of an unknown lookup", |t| t.found_sets[0].how = 99),
@@ -2118,23 +2899,41 @@ mod tests {
         assert!(decode_with(&bytes, false).is_err());
     }
 
+    /// A dependent template name's node (WP-3919) names its carrier type
+    /// `nns::template name<>`: another type, or none, is an error.
+    #[test]
+    fn template_name_nodes_are_validated() {
+        for ty in [BuiltinType::Int as u32, 999_999] {
+            let mut img = with_table();
+            table(&mut img).nodes[1] = NodeRec::Template { entry: 0, ty, loc: 5 };
+            assert!(decode(&encode(&img)).is_err(), "{ty}");
+            assert!(decode_with(&encode(&img), false).is_ok(), "{ty}");
+        }
+    }
+
     #[test]
     fn token_less_round_trip_and_validation() {
         type Mutator = fn(&mut TokenLessRec);
         let mut img = sample();
         img.refs = Refs::Table(Box::new(RefsRec {
-            sets: vec![(1, 0, vec![LEX_TU])],
+            sets: vec![AdlSetRec {
+                ns: 1,
+                cls: 0,
+                list: vec![LEX_TU],
+                bringer_ends: Vec::new(),
+                bringers: Vec::new(),
+            }],
             token_less: vec![
                 TokenLessRec {
                     cause_kind: 3,
-                    words: [0, 0, NONE, 1, NONE, NONE, 0, 2],
+                    words: [0, 0, NONE, 1, NONE, NONE, 0, 2, NONE, 0],
                     role: TokenLessRole::Get as u8,
                     how: RefLookup::Adl as u8,
                     flags: 0,
                 },
                 TokenLessRec {
                     cause_kind: 0,
-                    words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0],
+                    words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0, NONE, LEX_TU],
                     role: TokenLessRole::BuiltinConversion as u8,
                     how: RefLookup::Builtin as u8,
                     flags: 0,
@@ -2147,7 +2946,7 @@ mod tests {
         assert!(decode_with(&bytes, false).is_ok());
 
         // Validation catches bad cause_kind, bad expr/stmt/decl cause, bad role, bad adl.
-        let bad_cases: [(&str, Mutator); 6] = [
+        let bad_cases: [(&str, Mutator); 7] = [
             ("unknown cause kind", |r| r.cause_kind = 9),
             ("none cause with non-NONE word", |r| {
                 r.cause_kind = 0;
@@ -2163,6 +2962,7 @@ mod tests {
             }),
             ("unknown role", |r| r.role = 250),
             ("adl set past sets", |r| r.words[6] = 5),
+            ("holder past records", |r| r.words[9] = 9999),
         ];
         for (what, mutate) in bad_cases {
             let mut bad = img.clone();
@@ -2183,12 +2983,12 @@ mod tests {
         let mut img = with_table();
         let t = table(&mut img);
         t.entries.push(EntryRec {
-            words: [0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE],
+            words: [0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE, NONE],
             role: RefRole::Operator as u8,
             flags: 0,
             how: 1,
         });
-        t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
+        t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
         let ne = OverloadedOperator::ExclaimEqual as u32;
         let call = OverloadedOperator::Call as u32;
         t.search_pool = vec![
@@ -2248,6 +3048,23 @@ mod tests {
             mutate(table(&mut bad));
             assert!(decode(&encode(&bad)).is_err(), "{what}");
             assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
+        }
+    }
+
+    /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip; a
+    /// miss without a specialization, or of a declaration past the
+    /// records, is rejected.
+    #[test]
+    fn spec_misses_round_trip_and_validation() {
+        let mut img = with_table();
+        table(&mut img).spec_misses = vec![[7, 1], [LEX_TU, NONE]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        // A miss without a specialization, then one of no record.
+        for spec in [NONE, 9999] {
+            let mut bad = img.clone();
+            table(&mut bad).spec_misses[0][0] = spec;
+            assert!(decode(&encode(&bad)).is_err(), "{spec}");
+            assert!(decode_with(&encode(&bad), false).is_ok(), "{spec}");
         }
     }
 

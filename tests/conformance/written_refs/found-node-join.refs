@@ -5,11 +5,11 @@
 27:3-27:4  expr  'a' -> a@25:36 in=ns::swap_ft@25:25
 27:7-27:8  expr  'b' -> b@25:42 in=ns::swap_ft@25:25
 27:5-27:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25 search=operator=:per-instantiation(member)
-27:5-27:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin
+27:5-27:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin routes=none
 28:3-28:4  expr  'b' -> b@25:42 in=ns::swap_ft@25:25
 28:7-28:10  expr  'tmp' -> ns::tmp@26:5 in=ns::swap_ft@25:25
 28:5-28:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25 search=operator=:per-instantiation(member)
-28:5-28:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin
+28:5-28:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin routes=none
 30:50-30:51  type  'T' -> T@30:17 in=a@30:54
 30:57-30:58  expr  'N' -> N@30:34 in=a@30:54
 30:61-30:62  type  'T' -> T@30:17 in=b@30:65
@@ -32,7 +32,7 @@
 44:5-44:12  expr  'swap_ft' -> (dependent) in=Pair::swap_with@42:8 def=2+adl
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@25:25 found=Pair::swap_ft@43:15
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@30:42 found=Pair::swap_ft@43:15
-44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns=
+44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair::swap_with@42:8->Pair::swap_ft@43:15)
 44:13-44:18  expr  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
 44:20-44:25  expr  'other' -> other@42:24 in=Pair::swap_with@42:8
 44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
@@ -40,7 +40,7 @@
 49:42-49:43  type  'T' -> T@49:28 in=x@49:44
 50:42-50:43  expr  'f' -> (dependent) in=MemberTmpl::ok@50:28 def=1
 50:42-50:43  expr  'f' def=MemberTmpl::f@49:40
-50:42-50:43  expr  'f' -> MemberTmpl::f<int, int>@49:40 found=MemberTmpl::f@49:40 spec=MemberTmpl::ok@50:28
+50:42-50:43  expr  'f' -> MemberTmpl::f<int, int>@49:40 found=MemberTmpl::f@49:40 spec=MemberTmpl::ok@50:28 routes=none
 50:49-50:50  type  'T' -> T@50:19 in=MemberTmpl::ok@50:28
 49:56-49:57  expr  'x' -> x@49:44 in=MemberTmpl::f@49:40
 53:3-53:13  nns  'MemberTmpl' -> MemberTmpl@48:8 in=UseMemberAlias::m@53:21
@@ -51,16 +51,16 @@
 58:44-58:45  type  'U' -> U@56:17 in=DepMemberTmpl::ok@58:28
 58:42-58:43  expr  'g' -> (dependent) in=DepMemberTmpl::ok@58:28 def=1
 58:42-58:43  expr  'g' def=DepMemberTmpl::g@57:40
-58:42-58:43  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::ok@58:28
+58:42-58:43  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::ok@58:28 routes=none
 58:47-58:48  type  'T' -> T@58:19 in=DepMemberTmpl::ok@58:28
 59:40-59:41  type  'T' -> T@59:19 in=t@59:42
 59:63-59:64  type  'U' -> U@56:17 in=DepMemberTmpl::call_g@59:33
 59:61-59:62  expr  'g' -> (dependent) in=DepMemberTmpl::call_g@59:33 def=1
 59:61-59:62  expr  'g' def=DepMemberTmpl::g@57:40
-59:61-59:62  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::call_g<char>@59:33
+59:61-59:62  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::call_g<char>@59:33 routes=none
 59:66-59:67  expr  't' -> t@59:42 in=DepMemberTmpl::call_g@59:33
 63:37-63:38  type  'T' -> T@63:17 in=t@63:39
-65:3-65:11  expr  'local_fn' -> block_scope(type-parameter-0-0)::local_fn@64:8 in=block_scope@63:25
+65:3-65:11  expr  'local_fn' -> block_scope(type-parameter-0-0)::local_fn@64:8 in=block_scope@63:25 routes=ord(block_scope@63:25->block_scope(type-parameter-0-0)::local_fn@64:8)
 65:12-65:13  expr  't' -> t@63:39 in=block_scope@63:25
 72:22-72:24  expr  'Ts' -> Ts@71:20 in=constrained_fn@73:5
 72:40-72:42  type  'Ts' -> Ts@71:20 in=constrained_fn@73:5
@@ -68,7 +68,7 @@
 72:45-72:50  expr  'value' -> (dependent) q=72:35 in=constrained_fn@73:5
 72:45-72:50  expr  'value' -> Pred<int>::value@69:25 spec=constrained_fn@73:5
 72:51-72:53  operator  '&&' -> (dependent) in=constrained_fn@73:5 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
-72:51-72:53  operator  '&&' -> (builtin) spec=constrained_fn@73:5 how=builtin
+72:51-72:53  operator  '&&' -> (builtin) spec=constrained_fn@73:5 how=builtin routes=none
 73:20-73:22  type  'Ts' -> Ts@71:20 in=(anonymous)@73:25
 77:32-77:33  type  'T' -> T@77:17 in=a@77:35
 77:38-77:39  type  'T' -> T@77:17 in=b@77:41
@@ -113,33 +113,33 @@
 106:30-106:36  expr  'helper' -> (dependent) in=GuardedBox::a@106:19 def=2+adl
 106:30-106:36  expr  'helper' def=helper@89:5
 106:30-106:36  expr  'helper' def=helper@90:5
-106:30-106:36  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8
+106:30-106:36  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
 106:37-106:38  expr  't' -> t@97:12 in=GuardedBox::a@106:19
 107:30-107:31  expr  't' -> t@97:12 in=GuardedBox::b@107:19
 107:34-107:35  expr  't' -> t@97:12 in=GuardedBox::b@107:19
 107:32-107:33  operator  '+' -> (dependent) in=GuardedBox::b@107:19 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 107:32-107:33  operator  '+' def=operator+@91:5
-107:32-107:33  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
+107:32-107:33  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->operator+@91:5),adl-ns(::->operator+@91:5) search=operator+:member+unqualified+adl(operator+@91:5)
 108:24-108:30  expr  'helper' -> (dependent) in=GuardedBox::C@108:11 def=2+adl
 108:24-108:30  expr  'helper' def=helper@89:5
 108:24-108:30  expr  'helper' def=helper@90:5
-108:24-108:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8
+108:24-108:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
 108:31-108:32  expr  't' -> t@97:12 in=GuardedBox::C@108:11
 109:24-109:25  expr  't' -> t@97:12 in=GuardedBox::D@109:11
 109:28-109:29  expr  't' -> t@97:12 in=GuardedBox::D@109:11
 109:26-109:27  operator  '+' -> (dependent) in=GuardedBox::D@109:11 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 109:26-109:27  operator  '+' def=operator+@91:5
-109:26-109:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
+109:26-109:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->operator+@91:5),adl-ns(::->operator+@91:5) search=operator+:member+unqualified+adl(operator+@91:5)
 110:24-110:30  expr  'helper' -> (dependent) in=GuardedBox::n1@110:10 def=2+adl
 110:24-110:30  expr  'helper' def=helper@89:5
 110:24-110:30  expr  'helper' def=helper@90:5
-110:24-110:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8
+110:24-110:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
 110:31-110:32  expr  't' -> t@97:12 in=GuardedBox::n1@110:10
 111:24-111:25  expr  't' -> t@97:12 in=GuardedBox::n2@111:10
 111:28-111:29  expr  't' -> t@97:12 in=GuardedBox::n2@111:10
 111:26-111:27  operator  '+' -> (dependent) in=GuardedBox::n2@111:10 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 111:26-111:27  operator  '+' def=operator+@91:5
-111:26-111:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
+111:26-111:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->operator+@91:5),adl-ns(::->operator+@91:5) search=operator+:member+unqualified+adl(operator+@91:5)
 112:19-112:20  type  'C' -> GuardedBox::C@108:11 in=GuardedBox::go@97:7
 112:31-112:32  type  'D' -> GuardedBox::D@109:11 in=GuardedBox::go@97:7
 113:18-113:19  expr  'a' -> GuardedBox::a@106:19 in=GuardedBox::go@97:7
@@ -155,11 +155,11 @@
 121:24-121:26  template  'ok' -> DepMemberTmpl<long>::ok@58:28 q=121:3 in=d@121:33
 122:12-122:25  nns  'DepMemberTmpl' -> DepMemberTmpl@56:27 in=cg@122:7
 122:33-122:39  expr  'call_g' -> DepMemberTmpl<long>::call_g<char>@59:33 found=DepMemberTmpl<long>::call_g@59:33 q=122:12 in=cg@122:7
-123:3-123:14  expr  'block_scope' -> block_scope<int>@63:25 found=block_scope@63:25 in=run@117:5 adl-ns=
-124:12-124:26  expr  'constrained_fn' -> constrained_fn<int, int>@73:5 found=constrained_fn@73:5 in=cf@124:7 adl-ns=
-126:14-126:20  expr  'ptr_ne' -> ptr_ne<int>@77:25 found=ptr_ne@77:25 in=pne@126:8 adl-ns=
+123:3-123:14  expr  'block_scope' -> block_scope<int>@63:25 found=block_scope@63:25 in=run@117:5 adl-ns= routes=ord(::->block_scope@63:25)
+124:12-124:26  expr  'constrained_fn' -> constrained_fn<int, int>@73:5 found=constrained_fn@73:5 in=cf@124:7 adl-ns= routes=ord(::->constrained_fn@73:5)
+126:14-126:20  expr  'ptr_ne' -> ptr_ne<int>@77:25 found=ptr_ne@77:25 in=pne@126:8 adl-ns= routes=ord(::->ptr_ne@77:25)
 126:21-126:24  expr  'arr' -> arr@125:7 in=pne@126:8
-126:26-126:36  expr  'ptr_add_eq' -> ptr_add_eq<int>@78:23 found=ptr_add_eq@78:23 in=pne@126:8 adl-ns=
+126:26-126:36  expr  'ptr_add_eq' -> ptr_add_eq<int>@78:23 found=ptr_add_eq@78:23 in=pne@126:8 adl-ns= routes=ord(::->ptr_add_eq@78:23)
 126:37-126:40  expr  'arr' -> arr@125:7 in=pne@126:8
 127:14-127:17  type  'Val' -> Val@86:8 in=gb@127:19
 127:3-127:13  template  'GuardedBox' -> GuardedBox@93:27 in=gb@127:19
@@ -174,13 +174,13 @@
 128:52-128:54  expr  'gb' -> gb@127:19 in=run@117:5
 128:55-128:57  member  'go' -> GuardedBox<Val>::go@97:7 in=run@117:5
 128:58-128:61  type  'Val' -> Val@86:8 in=run@117:5
-token-less  31:26  builtin-conversion -> (builtin) how=builtin
-token-less  59:54  builtin-conversion -> (builtin) how=builtin
-token-less  72:28  builtin-conversion -> (builtin) how=builtin
-token-less  102:31  builtin-conversion -> (builtin) how=builtin
-token-less  113:17  builtin-conversion -> (builtin) how=builtin
-token-less  113:26  builtin-conversion -> (builtin) how=builtin
-token-less  113:31  builtin-conversion -> (builtin) how=builtin
-token-less  121:37  builtin-conversion -> (builtin) how=builtin
-token-less  128:32  builtin-conversion -> (builtin) how=builtin
-token-less  128:46  builtin-conversion -> (builtin) how=builtin
+token-less  31:26  builtin-conversion -> (builtin) in=ns::i@31:22 how=builtin
+token-less  59:54  builtin-conversion -> (builtin) in=DepMemberTmpl::call_g@59:33 how=builtin
+token-less  72:28  builtin-conversion -> (builtin) in=constrained_fn@73:5 how=builtin
+token-less  102:31  builtin-conversion -> (builtin) in=GuardedBox::go@97:7 how=builtin
+token-less  113:17  builtin-conversion -> (builtin) in=GuardedBox::go@97:7 how=builtin
+token-less  113:26  builtin-conversion -> (builtin) in=GuardedBox::go@97:7 how=builtin
+token-less  113:31  builtin-conversion -> (builtin) in=GuardedBox::go@97:7 how=builtin
+token-less  121:37  builtin-conversion -> (builtin) in=d@121:33 how=builtin
+token-less  128:32  builtin-conversion -> (builtin) in=run@117:5 how=builtin
+token-less  128:46  builtin-conversion -> (builtin) in=run@117:5 how=builtin

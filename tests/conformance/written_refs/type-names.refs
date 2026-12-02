@@ -28,7 +28,7 @@
 37:35-37:36  expr  'p' -> app::p@35:8 in=app::x@37:8
 37:57-37:60  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::x@37:8
 37:64-37:65  expr  'q' -> app::q@36:14 in=app::x@37:8
-37:63-37:64  operator  '&' -> (builtin) in=app::x@37:8 how=builtin adl-ns=lib@12:11 adl-cls=lib::Rec@13:8 search=operator&:member+unqualified+adl()
+37:63-37:64  operator  '&' -> (builtin) in=app::x@37:8 how=builtin adl-ns=lib@12:11 adl-cls=lib::Rec@13:8 adl-bring=lib@12:11<-lib::Rec@13:8 routes=none search=operator&:member+unqualified+adl()
 37:68-37:69  member  'n' -> lib::Rec::n@14:7 in=app::x@37:8
 38:3-38:4  expr  'x' -> app::x@37:8 in=app::sum@33:7
 38:15-38:18  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::sum@33:7
@@ -89,13 +89,13 @@
 71:22-71:25  nns  'lib' -> lib@12:11 in=app::convert@69:10
 71:27-71:30  type  'Err' -> lib::Err@17:8 q=71:22 in=app::convert@69:10
 71:13-71:30  member  'operator lib::Err' -> app::Poly::operator Err@66:3 in=app::convert@69:10
-token-less  35:12  operator-new -> operator new@? how=qualified
-token-less  35:12  operator-delete -> operator delete@? how=qualified
-token-less  37:68  builtin-conversion -> (builtin) how=builtin
-token-less  38:42  builtin-conversion -> (builtin) how=builtin
-token-less  38:60  builtin-conversion -> (builtin) how=builtin
-token-less  41:3  operator-delete -> operator delete@? how=qualified
-token-less  41:3  destructor -> lib::Rec::~Rec@13:8 how=member
-token-less  47:33  builtin-conversion -> (builtin) how=builtin
-token-less  47:35  builtin-conversion -> (builtin) how=builtin
-token-less  47:41  builtin-conversion -> (builtin) how=builtin
+token-less  35:12  operator-new -> operator new@? in=app::p@35:8 how=qualified
+token-less  35:12  operator-delete -> operator delete@? in=app::p@35:8 how=qualified
+token-less  37:68  builtin-conversion -> (builtin) in=app::x@37:8 how=builtin
+token-less  38:42  builtin-conversion -> (builtin) in=app::sum@33:7 how=builtin
+token-less  38:60  builtin-conversion -> (builtin) in=app::sum@33:7 how=builtin
+token-less  41:3  operator-delete -> operator delete@? in=app::sum@33:7 how=qualified
+token-less  41:3  destructor -> lib::Rec::~Rec@13:8 in=app::sum@33:7 how=member
+token-less  47:33  builtin-conversion -> (builtin) in=app::sum@33:7 how=builtin
+token-less  47:35  builtin-conversion -> (builtin) in=app::sum@33:7 how=builtin
+token-less  47:41  builtin-conversion -> (builtin) in=app::sum@33:7 how=builtin

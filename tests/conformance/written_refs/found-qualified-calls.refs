@@ -205,29 +205,29 @@
 96:17-96:19  member  'mf' -> B<Arg>::mf@56:8 spec=D<Arg>::m@93:8
 96:20-96:21  expr  't' -> t@93:12 in=D::m@93:8
 103:17-103:20  type  'Arg' -> Arg@100:8 in=(anonymous)@103:20 how=injected
-107:3-107:8  expr  'calls' -> calls<Arg>@59:25 found=calls@59:25 in=use@106:6 how=both adl-ns=:: adl-cls=Arg@100:8
+107:3-107:8  expr  'calls' -> calls<Arg>@59:25 found=calls@59:25 in=use@106:6 how=both adl-ns=:: adl-cls=Arg@100:8 adl-bring=::<-Arg@100:8 routes=ord(::->calls@59:25),adl-ns(::->calls@59:25)
 107:9-107:12  type  'Arg' -> Arg@100:8 in=use@106:6
 108:5-108:8  type  'Arg' -> Arg@100:8 in=use@106:6
 108:3-108:4  template  'D' -> D@92:27 in=use@106:6
 108:12-108:13  member  'm' -> D<Arg>::m@93:8 in=use@106:6
 108:14-108:17  type  'Arg' -> Arg@100:8 in=use@106:6
-token-less  60:8  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  61:8  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  64:11  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  65:12  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  66:13  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  67:14  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  68:20  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  69:21  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  70:22  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  71:8  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  72:8  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  75:11  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  76:13  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  78:14  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  81:10  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  82:10  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  86:14  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  87:16  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
-token-less  88:14  converting-ctor -> Arg::Arg@101:3 spec=calls<Arg>@59:25 how=member
-token-less  89:16  conversion-function -> Arg::operator int@102:3 spec=calls<Arg>@59:25 how=member
+token-less  60:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  61:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  64:11  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  65:12  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  66:13  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  67:14  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  68:20  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  69:21  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  70:22  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  71:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  72:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  75:11  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  76:13  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  78:14  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  81:10  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  82:10  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  86:14  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  87:16  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  88:14  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
+token-less  89:16  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member

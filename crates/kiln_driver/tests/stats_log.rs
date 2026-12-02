@@ -5,6 +5,8 @@
 //! `opt-19` and `clang++-19`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -62,10 +64,8 @@ struct task {
 task run() { co_return; }
 ";
 
-fn setup(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-stats-log-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn setup(name: &str) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();
     std::fs::write(d.join("coro.cpp"), CORO).unwrap();

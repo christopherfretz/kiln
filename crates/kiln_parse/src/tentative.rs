@@ -363,6 +363,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         let Some((end, class)) = self.name_here() else {
             return Tpr::False;
         };
+        if matches!(class, NameClass::Value(_)) {
+            self.p.note_classified(self.i, end);
+        }
         if matches!(class, NameClass::Undeclared) && self.undeclared_type_start(end) {
             return Tpr::True;
         }
@@ -714,6 +717,7 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             if !matches!(self.punct_at(i + 1), Some(Punct::Less | Punct::ColonColon)) {
                 return None;
             }
+            self.p.s.set_lookahead_key(self.p.tok_at(i).span.hi);
             let class = ctx.map(|q| {
                 if self.punct_at(i + 1) == Some(Punct::ColonColon) {
                     self.p.s.classify_nested_name(name, q)
@@ -721,6 +725,7 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
                     self.p.s.classify_name(name, q)
                 }
             });
+            self.p.s.set_lookahead_key(kiln_source::Loc::INVALID);
             let mut end = i + 1;
             if self.punct_at(end) == Some(Punct::Less)
                 && (template_kw || class.is_some_and(is_template_class))

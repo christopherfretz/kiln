@@ -19,7 +19,7 @@
 //! | `resolver`, `evaluator`, `nested_eval`, `features`, `callbacks`, `observers`, `comment_handler` | configuration | trait objects the consumer installs (the resolver's lookup caches refill: the restored source manager gives the same `FileId` for the same path) |
 //! | `state_hooks` | configuration | the replay record's hooks (spec/pp.md §13); not carried |
 //! | `macros` | state | every definition (builtins included); `Rc` sharing with `pushed` is kept |
-//! | `pushed`, `poisoned`, `once_files`, `guards`, `entered` | state | as data |
+//! | `pushed`, `poisoned`, `once_files`, `guards`, `entered`, `import_entered` | state | as data |
 //! | `scratch`, `embed_bufs` | state | scratch buffers by text (reused, so ids stay as the producer's) |
 //! | `gcc_dirs` | state | the first lookup in a directory fixes its GCC spelling |
 //! | `counter` | state | `__COUNTER__` |
@@ -37,8 +37,9 @@
 //! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
 //! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` until [`Preprocessor::snap_restore_record`] replaces it |
-//! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
+//! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_scratch_depth`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
 //! | `builtin_lits` | configuration + transient | kept when the consumer's options ask; the producer's entries are not carried (spec/ast.md §22.4) |
+//! | `shadow` | configuration + transient | the consumer's own; a restore makes every shadow binding unknown and marks the record `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing") |
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
@@ -66,6 +67,7 @@ struct Decoded {
     once_files: FxHashSet<FileId>,
     guards: FxHashMap<FileId, Symbol>,
     entered: FxHashSet<FileId>,
+    import_entered: FxHashSet<FileId>,
     scratch: FxHashMap<Box<str>, FileId>,
     embed_bufs: FxHashSet<FileId>,
     gcc_dirs: FxHashMap<Box<str>, bool>,
@@ -232,6 +234,7 @@ impl Preprocessor<'_, '_> {
             ("quiet_lex", self.quiet_lex),
             ("imacros_discard", self.imacros_discard),
             ("name_gate", self.name_gate.is_some()),
+            ("rec_scratch_depth", self.rec_scratch_depth != 0),
         ];
         if let Some((field, _)) = busy.iter().find(|b| b.1) {
             return Err(format!("Preprocessor.{field}: not at rest"));
@@ -284,6 +287,7 @@ impl Preprocessor<'_, '_> {
             poisoned,
             pushed,
             entered,
+            import_entered,
             gcc_dirs,
             include_depth: _,
             include_limit_reached,
@@ -319,12 +323,14 @@ impl Preprocessor<'_, '_> {
             rec_cur: _,
             rec_builtin: _,
             rec_pragma: _,
+            rec_scratch_depth: _,
             dir_end: _,
             rec_inc: _,
             rec_inc_exp0: _,
             rec_import_at: _,
             rec_hu: _,
             builtin_lits: _,
+            shadow: _,
         } = self;
         macros.put(w);
         pushed.put(w);
@@ -332,6 +338,7 @@ impl Preprocessor<'_, '_> {
         once_files.put(w);
         guards.put(w);
         entered.put(w);
+        import_entered.put(w);
         scratch.put(w);
         embed_bufs.put(w);
         gcc_dirs.put(w);
@@ -372,6 +379,7 @@ impl Preprocessor<'_, '_> {
             once_files: at("Preprocessor.once_files", r.get())?,
             guards: at("Preprocessor.guards", r.get())?,
             entered: at("Preprocessor.entered", r.get())?,
+            import_entered: at("Preprocessor.import_entered", r.get())?,
             scratch: at("Preprocessor.scratch", r.get())?,
             embed_bufs: at("Preprocessor.embed_bufs", r.get())?,
             gcc_dirs: at("Preprocessor.gcc_dirs", r.get())?,
@@ -397,6 +405,7 @@ impl Preprocessor<'_, '_> {
             once_files,
             guards,
             entered,
+            import_entered,
             scratch,
             embed_bufs,
             gcc_dirs,
@@ -418,6 +427,7 @@ impl Preprocessor<'_, '_> {
         self.once_files = once_files;
         self.guards = guards;
         self.entered = entered;
+        self.import_entered = import_entered;
         self.scratch = scratch;
         self.embed_bufs = embed_bufs;
         self.gcc_dirs = gcc_dirs;
@@ -435,8 +445,9 @@ impl Preprocessor<'_, '_> {
             m.builtin_file = builtin_file;
         }
         if let Some(r) = &self.record {
-            r.set_flag(crate::record::RecordFlags::RESTORED);
+            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
+        self.shadow_incomplete();
         Ok(())
     }
 
@@ -466,8 +477,13 @@ impl Preprocessor<'_, '_> {
         {
             return Err("a symbol that is not interned");
         }
-        let files =
-            d.once_files.iter().chain(&d.entered).chain(&d.embed_bufs).chain(d.guards.keys());
+        let files = d
+            .once_files
+            .iter()
+            .chain(&d.entered)
+            .chain(&d.import_entered)
+            .chain(&d.embed_bufs)
+            .chain(d.guards.keys());
         let opt_files = [d.main_file, d.predef_file, d.builtin_file];
         if !files.into_iter().chain(d.scratch.values()).chain(opt_files.iter().flatten()).all(file)
         {
@@ -525,6 +541,7 @@ impl Preprocessor<'_, '_> {
         .field::<FxHashSet<FileId>>("once_files")
         .field::<FxHashMap<FileId, Symbol>>("guards")
         .field::<FxHashSet<FileId>>("entered")
+        .field::<FxHashSet<FileId>>("import_entered")
         .field::<FxHashMap<Box<str>, FileId>>("scratch")
         .field::<FxHashSet<FileId>>("embed_bufs")
         .field::<FxHashMap<Box<str>, bool>>("gcc_dirs")
@@ -549,6 +566,7 @@ impl Preprocessor<'_, '_> {
             .field::<HashSet<FileId>>("once_files")
             .field::<HashMap<FileId, Symbol>>("guards")
             .field::<HashSet<FileId>>("entered")
+            .field::<HashSet<FileId>>("import_entered")
             .field::<HashMap<Box<str>, FileId>>("scratch")
             .field::<HashSet<FileId>>("embed_bufs")
             .field::<HashMap<Box<str>, bool>>("gcc_dirs")

@@ -10,18 +10,15 @@
 //! behaviour right, now run as restore against replay.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use scratch::scratch;
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pch-decls-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -690,8 +687,8 @@ int main() {
 
 /// WP-1342: `header` carries a snapshot, and `tu` compiled against it
 /// agrees with replay (`same`, `-fkiln-pch-snapshot=check`) for syntax
-/// and IR, and runs to exit code 0.
-fn snapshot_agrees(name: &str, header: &str, tu: &str) {
+/// and IR, and runs to exit code 0. Returns the fixture directory.
+fn snapshot_agrees(name: &str, header: &str, tu: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("a.h"), header).unwrap();
     let o = ok(&d, &["-std=c++20", "-v", "-x", "c++-header", "a.h", "-o", "a.pch"]);
@@ -709,6 +706,7 @@ fn snapshot_agrees(name: &str, header: &str, tu: &str) {
     ok(&d, &[&load[..], &["a.cpp", "-o", "a.out"]].concat());
     let run = Command::new(d.join("a.out")).status().unwrap();
     assert_eq!(run.code(), Some(0));
+    d
 }
 
 /// WP-1342: template template parameters (defaults, packs, in partial
@@ -1239,7 +1237,8 @@ fn damaged_section_block_is_an_error() {
 
 /// WP-1343: `header` carries a snapshot (in C++26), and `tu` compiles
 /// the same through it as through the replay, and `check` agrees.
-fn carried_1343(name: &str, header: &str, tu: &str) {
+/// Returns the fixture directory.
+fn carried_1343(name: &str, header: &str, tu: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("a.h"), header).unwrap();
     std::fs::write(d.join("a.cpp"), tu).unwrap();
@@ -1260,6 +1259,7 @@ fn carried_1343(name: &str, header: &str, tu: &str) {
         let o = ok(&d, &[&check[..], mode, &["a.cpp", "-o", "-"]].concat());
         assert_eq!(o.stderr, "", "{mode:?}");
     }
+    d
 }
 
 /// WP-1343: rewritten comparisons, delete-expressions, `typeid`,
@@ -1425,8 +1425,7 @@ template <class T, unsigned long N> void b4(ev<T, N>, T *) {}
 using w4 = int __attribute__((__vector_size__(16)));
 int main() { v4 x{}; w4 y{}; b4<int, 4>(x, nullptr);
   return a1<int, 4>(x) && a2<int, 4>(y) && a4<int>(y) ? 0 : 1; }\n";
-    carried_1343("wp1350v", header, tu);
-    let d = scratch_of("wp1350v");
+    let d = carried_1343("wp1350v", header, tu);
     let ir = ["-std=c++26", "-include-pch", "a.pch", "-S", "-emit-llvm"];
     let o = ok(&d, &[&ir[..], &["a.cpp", "-o", "-"]].concat());
     for name in [
@@ -1456,8 +1455,7 @@ template <int N> sp<N> box<N>::v = N;
     let tu = "__attribute__((address_space(1))) int g1 = 7;
 __attribute__((address_space(2))) int g2 = 2;
 int main() { return read(&g1) + which(&g2) + next<1>(&g2) + box<3>::v == 14 ? 0 : 1; }\n";
-    carried_1343("wp1811s", header, tu);
-    let d = scratch_of("wp1811s");
+    let d = carried_1343("wp1811s", header, tu);
     let ir = ["-std=c++26", "-include-pch", "a.pch", "-S", "-emit-llvm"];
     let o = ok(&d, &[&ir[..], &["a.cpp", "-o", "-"]].concat());
     for name in [
@@ -1749,13 +1747,15 @@ template <> inline double conv<double>(const char *s, char **e) { return s[0] - 
 template <class T> T pick(T a) { return a; }
 template <> inline int pick(int a) { return a + 1; }
 template <> constexpr long pick<long>(long a) { return a * 2; }
+template <class T> int default_value(T, int n = sizeof(T));
+template <> inline int default_value<int>(int, int actual) { return actual + 1; }
 inline double use() { return conv<double>(\"3\", nullptr) + pick(1) + pick(2L); }
 }
 ";
     let tu = "\
 template <> float n::conv<float>(const char *s, char **) { return 1.5f; }
 static_assert(n::pick(5L) == 10);
-int main() { return n::use() == 3.5 + 2 + 4 && n::conv<float>(\"\", nullptr) == 1.5f && n::pick('a') == 'a' ? 0 : 1; }
+int main() { return n::use() == 3.5 + 2 + 4 && n::conv<float>(\"\", nullptr) == 1.5f && n::pick('a') == 'a' && n::default_value(1) == sizeof(int) + 1 ? 0 : 1; }
 ";
     snapshot_agrees("wp1352f", header, tu);
     let d = scratch("wp1352f-redef");
@@ -2020,11 +2020,6 @@ int main() { U u; U w('a'); P p; p.l = 2; Opt<long> o(7);
     carried_1343("wp1345n", header, tu);
 }
 
-/// The directory [`carried_1343`] made for `name` (not emptied).
-fn scratch_of(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("kiln-pch-decls-{}-{name}", std::process::id()))
-}
-
 /// WP-1345: a dependent inheriting constructor (`using B<T>::B;`,
 /// [class.inhctor.init]) in a class template, and a dependent
 /// using-declaration of a base's member next to it.
@@ -2070,9 +2065,8 @@ asm(\".globl wp1345_sym\\n.set wp1345_sym, 0\");
     let tu = "mr* def() noexcept { static mr m; return &m; }
 int main() { te t; pa<int> p;
   return t.f() + int(te::c) + te::g() + p.r->k + plain() - 24; }\n";
-    carried_1343("wp1345p", header, tu);
+    let d = carried_1343("wp1345p", header, tu);
     // The private enumerator stays private.
-    let d = scratch_of("wp1345p");
     std::fs::write(d.join("b.cpp"), "int z = int(te::x);\n").unwrap();
     let args =
         ["-std=c++26", "-fkiln-pch-snapshot=check", "-include-pch", "a.pch", "-fsyntax-only"];
@@ -2162,8 +2156,7 @@ template struct __attribute__((__visibility__(\"hidden\"))) sb<int>;
     let tu = "static_assert(has_conv<A, int> && !has_conv<A, long>);
 pr<bool, long> f() { return {1, 2L}; }
 int main() { sb<int> b; return b.get() + int(need(0).b) + int(f().b) - 5; }\n";
-    carried_1343("wp1345r", header, tu);
-    let d = scratch_of("wp1345r");
+    let d = carried_1343("wp1345r", header, tu);
     std::fs::write(d.join("b.cpp"), "pr<bool, long> z = true;\npr<bool, long> w = {'c', 2};\n")
         .unwrap();
     let args =
@@ -2272,8 +2265,7 @@ inline constexpr drop dr;
 static_assert(dr(2) == 3);
 int main() { B b; C c; B::L l = 3; return b.f(0) + b.f(0L) + b.v + c.f(0) + int(l) + dr(1, 2) - 15; }
 ";
-    snapshot_agrees("wp1353u", header, tu);
-    let d = scratch_of("wp1353u");
+    let d = snapshot_agrees("wp1353u", header, tu);
     std::fs::write(d.join("b.cpp"), "int g(C c) { return c.v; }\n").unwrap();
     let args =
         ["-std=c++20", "-fkiln-pch-snapshot=check", "-include-pch", "a.pch", "-fsyntax-only"];

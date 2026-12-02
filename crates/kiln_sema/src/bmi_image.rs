@@ -27,6 +27,7 @@ use kiln_ast::decl::{
     FnSpec, FnStorage, FriendKind, FriendTarget, InitStyle, ParamData, TagKind, TemplLinkKind,
     TlsKind, VarPlaceholder, VarSpec, VarStorage,
 };
+use kiln_ast::ids::ListId;
 use kiln_ast::modules::{Owner, UnitKind};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::stmt::StmtKind;
@@ -104,7 +105,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 119;
+pub(crate) const IMAGE_VERSION: u32 = 129;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -683,6 +684,7 @@ enum Payload {
         specs: u8,
         spec_locs: [u32; 3],
         class_row: Option<Box<FriendClassRec>>,
+        binding: FriendBindingRec,
     },
     /// A dependent using-declarator in a class template (WP-1345,
     /// [`depusing`]): `typename` written, and the qualifier.
@@ -706,6 +708,14 @@ enum Payload {
     Asm {
         string: u32,
     },
+}
+
+/// The lookup rule and introduction flag, plus optional earlier records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FriendBindingRec {
+    flags: u8,
+    bound: u32,
+    via: u32,
 }
 
 /// The written `FriendFormKind::Class` metadata carried on a `Payload::Friend`
@@ -857,6 +867,10 @@ struct Image {
     /// whose type (or return type) was deduced from a placeholder
     /// (`ColdDeclData::written_decl_type`), in ascending record order.
     written_decls: Vec<(u32, QRef)>,
+    /// WP-3919: the target written by an out-of-line conversion function
+    /// definition whose declared type is its earlier declaration's
+    /// (`TemplState::conv_written_ret`), in ascending record order.
+    conv_written: Vec<(u32, QRef)>,
     /// WP-3690: the nested-name-specifier written on a carried declaration
     /// (`ColdDeclData::decl_qualifier`), in ascending record order.
     decl_qualifiers: Vec<(u32, Vec<NnsRec>)>,
@@ -1439,7 +1453,10 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
         | Payload::UsingEnum { e: x } => w.u32(*x),
-        Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
+        Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
+            w.u8(binding.flags);
+            w.u32(binding.bound);
+            w.u32(binding.via);
             w.u32(*target);
             match ty {
                 None => w.u8(0),
@@ -1711,6 +1728,7 @@ fn encode(img: &Image) -> Vec<u8> {
     specbase::encode_member_classes(&mut w, &img.mclasses);
     fpstate::encode_fp_inits(&mut w, &img.fp_inits);
     written::encode_written_decls(&mut w, &img.written_decls);
+    written::encode_written_decls(&mut w, &img.conv_written);
     written::encode_decl_qualifiers(&mut w, &img.decl_qualifiers);
     written::encode_explicit_inst_qualifiers(&mut w, &img.explicit_inst_qualifiers);
     written::encode_spec_written_args(&mut w, &img.spec_written_args);
@@ -2093,6 +2111,7 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
         K_NS_ALIAS => Payload::NsAlias { target: r.u32()? },
         K_USING_ENUM => Payload::UsingEnum { e: r.u32()? },
         K_FRIEND => {
+            let binding = FriendBindingRec { flags: r.u8()?, bound: r.u32()?, via: r.u32()? };
             let target = r.u32()?;
             let ty = match r.u8()? {
                 0 => None,
@@ -2131,7 +2150,7 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
                 }
                 _ => return bad("bad flag byte"),
             };
-            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row }
+            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row, binding }
         }
         _ => return bad("unknown declaration kind"),
     };
@@ -2547,6 +2566,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.mclasses = specbase::decode_member_classes(&mut r)?;
     img.fp_inits = fpstate::decode_fp_inits(&mut r)?;
     img.written_decls = written::decode_written_decls(&mut r)?;
+    img.conv_written = written::decode_written_decls(&mut r)?;
     img.decl_qualifiers = written::decode_decl_qualifiers(&mut r)?;
     img.explicit_inst_qualifiers = written::decode_explicit_inst_qualifiers(&mut r)?;
     img.spec_written_args = written::decode_spec_written_args(&mut r)?;
@@ -3776,6 +3796,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     exprs::validate_late_nx(img)?;
     fpstate::validate_fp_inits(img)?;
     written::validate_written_decls(img, &|q| qref_ok(q, nt))?;
+    written::validate_conv_written(img, &|q| qref_ok(q, nt))?;
     written::validate_decl_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_explicit_inst_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_spec_written_args(img, &|q| qref_ok(q, nt))?;
@@ -3896,6 +3917,11 @@ impl Writer<'_, '_, '_> {
     /// The image location of `l` (S7: [`locs`]).
     fn loc(&self, l: Loc) -> W<u32> {
         self.lt.borrow_mut().loc(self.s.diags.sm(), l)
+    }
+
+    /// The image file-table index of `f` (S7: [`locs`]).
+    fn file_ix(&self, f: FileId) -> W<u32> {
+        self.lt.borrow_mut().file_index(self.s.diags.sm(), f)
     }
 
     fn name_ix(map: &mut FxHashMap<String, u32>, list: &mut Vec<String>, s: &str) -> u32 {
@@ -4526,8 +4552,6 @@ impl Writer<'_, '_, '_> {
             }
             None => NONE,
             Some(p) if self.implicit_prev(d, p) => NONE,
-            // WP-1352: an explicit specialization's written declaration.
-            Some(p) if self.fn_spec_prev(d, p) => NONE,
             Some(p) => self
                 .recs
                 .get(&p)
@@ -4851,10 +4875,14 @@ impl Writer<'_, '_, '_> {
             }
             self.fn_sugar(i, written)?;
         }
+        // The Function record carries no default arguments on a written
+        // explicit specialization. The reader defers them from the
+        // primary template after loading its default expressions.
+        let write_default = self.img.cspecs.get_fn(i).is_none();
         let mut params = Vec::with_capacity(plist.len());
         for (k, p) in plist.into_iter().enumerate() {
             let g = g0 + k as u32;
-            params.push(self.param(p, g)?);
+            params.push(self.param(p, g, write_default)?);
             if ast.decls.get(p).has(DeclFlags::HAS_ATTRS) {
                 self.param_attrs(p, i, params.len() as u32 - 1)?;
             }
@@ -5123,7 +5151,7 @@ impl Writer<'_, '_, '_> {
     }
 
     /// Parameter `p`, the image's parameter `g`.
-    fn param(&mut self, p: DeclId, g: u32) -> W<ParamRec> {
+    fn param(&mut self, p: DeclId, g: u32, write_default: bool) -> W<ParamRec> {
         let ast = &self.s.ast;
         let pd = *ast.decls.param(p).ok_or("a malformed parameter")?;
         let n = ast.decls.get(p);
@@ -5132,7 +5160,7 @@ impl Writer<'_, '_, '_> {
         // A late-parsed default argument ([class.mem]/7) that parsing
         // finished is an ordinary one (WP-1307); instantiation drops the
         // bit too.
-        let pflags = if pd.default_arg.is_some() {
+        let pflags = if pd.default_arg.is_some() || !write_default {
             pd.flags & !ParamData::DEFAULT_ARG_PENDING
         } else {
             pd.flags
@@ -5143,7 +5171,7 @@ impl Writer<'_, '_, '_> {
             return Err("a parameter with an adjusted type or a pack");
         }
         let orig = pd.original_ty.map(|q| self.qref(q)).transpose()?;
-        if let Some(e) = pd.default_arg {
+        if let Some(e) = pd.default_arg.filter(|_| write_default) {
             // Patched by `walk_roots`.
             self.bs.roots.push(Root::Default(g, e));
         }
@@ -5331,6 +5359,7 @@ impl Writer<'_, '_, '_> {
         self.walk_roots()?;
         self.lambda_contexts()?;
         self.written_decl_types()?;
+        self.conv_written_rets()?;
         self.decl_qualifiers()?;
         self.explicit_inst_qualifiers()?;
         self.spec_written_args()?;
@@ -6405,14 +6434,14 @@ impl Sema<'_, '_> {
                     } else if prev.is_none() && r.flags & DEP == 0 {
                         prev = self.image_global_new_delete_prev(&h, kind, fty);
                     }
-                    let f = if kind == DeclKind::CXXDeductionGuide {
-                        self.builder().deduction_guide(h, fty, spec)
-                    } else if let Some(f) =
+                    let (f, matched_params) = if kind == DeclKind::CXXDeductionGuide {
+                        (self.builder().deduction_guide(h, fty, spec), ListId::EMPTY)
+                    } else if let Some(built) =
                         self.image_fn_spec(img, &mut tys, &ids, i as u32, &h, fty, spec)
                     {
-                        f
+                        built
                     } else {
-                        self.builder().function(h, kind, fty, spec, prev)
+                        (self.builder().function(h, kind, fty, spec, prev), ListId::EMPTY)
                     };
                     self.ast.templates.pattern_next = false;
                     if *deferred && kind == DeclKind::CXXDestructor && prev.is_none() {
@@ -6447,6 +6476,7 @@ impl Sema<'_, '_> {
                     if !ps.is_empty() {
                         let _ = self.builder().set_params(f, &ps);
                     }
+                    self.carry_function_spec_params(f, matched_params);
                     params_all.extend_from_slice(&ps);
                     match *body {
                         FnBody::None => {}
@@ -6615,7 +6645,7 @@ impl Sema<'_, '_> {
                     asms.push((d, *string));
                     d
                 }
-                Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
+                Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
                     let t = match ty {
                         None => FriendTarget::Decl(ids[*target as usize]),
                         Some(q) => FriendTarget::Type {
@@ -6624,6 +6654,15 @@ impl Sema<'_, '_> {
                         },
                     };
                     let fd = self.builder().friend(ctx, h.loc, t);
+                    self.write_friend_binding(
+                        fd,
+                        kiln_ast::FriendBinding {
+                            rule: binding.rule().expect("validated friend binding rule"),
+                            bound: at(binding.bound),
+                            via: at(binding.via),
+                            introduces: binding.introduces(),
+                        },
+                    );
                     if let Some(cr) = class_row {
                         let decl_target = ids[*target as usize];
                         let name = self.ast.decls.get(decl_target).name();
@@ -6878,7 +6917,7 @@ impl Sema<'_, '_> {
         }
         self.image_virtuals(img, &ids);
         self.image_decl_locs(img, &ids, |o| main.get(o));
-        self.image_extents(img, &ids, None, |o| main.get(o));
+        self.image_extents(img, &ids, None, files, |o| main.get(o));
         self.image_splits(img, |o| main.get(o));
         self.image_local_externs(img, &ids);
         // The requires-expression parameters, which the types of their
@@ -6888,7 +6927,7 @@ impl Sema<'_, '_> {
         // consecutive.
         let reqs = self.image_requires(img, &mut tys, &ids, main);
         // Their declaration extents, now that they are built (WP-2091).
-        self.image_extents(img, &ids, Some(&reqs.params), |o| main.get(o));
+        self.image_extents(img, &ids, Some(&reqs.params), files, |o| main.get(o));
         self.image_texprs.req_params.clone_from(&reqs.params);
         if let Some(n) = img.types.len().checked_sub(1) {
             let last = QRef { ty: BUILTINS + 1 + n as u32, quals: 0 };
@@ -7010,11 +7049,12 @@ impl Sema<'_, '_> {
         }
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
+        self.image_conv_written(img, &mut tys, &ids);
         self.image_decl_qualifiers(img, &mut tys, &ids);
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
-        self.image_spec_defaults(img, &ids, main);
+        self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);
@@ -7193,6 +7233,7 @@ impl Sema<'_, '_> {
         // parser's: not the function's for later lookups.
         if !self.ast.decls.get(at).kind().is_function() {
             self.ast.add_using_directive(at, ns);
+            self.written_walk_prov.udir_decls.clear();
         }
         d
     }
@@ -7681,6 +7722,7 @@ mod tests {
             mclasses: specbase::MemberClasses::default(),
             fp_inits: Vec::new(),
             written_decls: Vec::new(),
+            conv_written: Vec::new(),
             decl_qualifiers: Vec::new(),
             explicit_inst_qualifiers: Vec::new(),
             spec_written_args: Vec::new(),
@@ -7863,6 +7905,28 @@ mod tests {
         assert!(decode(&encode(&img)).is_err());
     }
 
+    /// spec/ast.md §18.9.1 (WP-3919): the `conv_written` section's rows
+    /// are function records in ascending order, each once; anything else
+    /// is an error.
+    #[test]
+    fn rejects_corrupt_conv_written() {
+        let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
+        let mut img = sample();
+        img.conv_written = vec![(2, int), (7, int)];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [(&str, Vec<(u32, QRef)>); 4] = [
+            ("out of order", vec![(7, int), (2, int)]),
+            ("twice", vec![(2, int), (2, int)]),
+            ("not a function", vec![(2, int), (6, int)]),
+            ("record out of range", vec![(2, int), (NONE, int)]),
+        ];
+        for (what, rows) in corrupt {
+            let mut img = sample();
+            img.conv_written = rows;
+            assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
+    }
+
     /// spec/modules.md §11.11 "Part 2a" (stage S3): a class record that
     /// is malformed or inconsistent with its class is an error.
     #[test]
@@ -8002,6 +8066,73 @@ mod tests {
         fuzz(&encode(&sample()));
         fuzz(&encode(&class_sample()));
         fuzz(&encode(&template_sample()));
+        fuzz(&encode(&extents_sample()));
+    }
+
+    fn extents_sample() -> Image {
+        let mut img = sample();
+        img.files = vec![FileRec {
+            name: "m.cppm".to_owned(),
+            path: "/tmp/m.cppm".to_owned(),
+            len: 200,
+            hash: 1,
+            system: false,
+            text: None,
+            lines: Vec::new(),
+        }];
+        img.slocs = vec![
+            SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
+            SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
+        ];
+        let mut locs = [NONE; 10];
+        locs[0] = 10;
+        locs[1] = 40;
+        img.extents.entries = vec![
+            (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
+            (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),
+            (2, NONE, locs, 1, extents::RangeVerdict::SpansFiles),
+            (3, NONE, locs, 1, extents::RangeVerdict::Imported),
+            (4, NONE, locs, 1, extents::RangeVerdict::StaleFile),
+        ];
+        img
+    }
+
+    #[test]
+    fn extent_verdicts_compact_encoding_and_validation() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let img = extents_sample();
+        let encoded = encode(&img);
+        assert_eq!(decode(&encoded), Ok(img.clone()));
+
+        // `OkSameAsFull` saves 12 bytes compared to explicit `Ok { file, start, end }`.
+        let mut explicit = img.clone();
+        explicit.extents.entries[0].4 = extents::RangeVerdict::Ok { file: 0, start: 10, end: 40 };
+        assert_eq!(encode(&explicit).len(), encoded.len() + 12);
+
+        // Corrupt `OkSameAsFull` cases must all be rejected cleanly.
+        let cases: [Corrupt; 4] = [
+            ("full is NONE", |i| {
+                i.extents.entries[0].2[0] = NONE;
+            }),
+            ("full lo > hi", |i| {
+                i.extents.entries[0].2[0] = 50;
+                i.extents.entries[0].2[1] = 20;
+            }),
+            ("full crosses past file len into macro sloc", |i| {
+                i.extents.entries[0].2[0] = 190;
+                i.extents.entries[0].2[1] = 202;
+            }),
+            ("full lies in a macro sloc", |i| {
+                // Record 0 covers 0..=200, so record 1 (Macro) starts at 201.
+                i.extents.entries[0].2[0] = 201;
+                i.extents.entries[0].2[1] = 204;
+            }),
+        ];
+        for (why, mutate) in cases {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{why}");
+        }
     }
 
     /// Stage S6: `sample` plus, at global scope, `export using ns::f;`

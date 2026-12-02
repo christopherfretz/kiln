@@ -18,6 +18,8 @@ kiln_oven.workspace = true
 [dev-dependencies]
 kiln_parse.workspace = true
 kiln_driver.workspace = true
+kiln_sema.workspace = true
+kiln_pp.workspace = true
 
 [lints]
 workspace = true

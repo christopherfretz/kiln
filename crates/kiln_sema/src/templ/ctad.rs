@@ -2649,6 +2649,11 @@ impl Sema<'_, '_> {
     /// variable `v` declared as `ty`, deduced if a placeholder; `None`
     /// after a diagnostic, with `v` invalid.
     pub(crate) fn ctad_uninit(&mut self, v: DeclId, ty: QualType, loc: Loc) -> Option<QualType> {
+        if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            // `TT x;` for a template template parameter `TT` (WP-3912).
+            self.ast.decls.set_ty(v, t);
+            return Some(t);
+        }
         if self.undeduced_ctad(ty).is_none() {
             return Some(ty);
         }
@@ -2698,6 +2703,36 @@ impl Sema<'_, '_> {
         self.ctad_for_initializer(ty, init, direct, loc).unwrap_or(QualType::ERROR)
     }
 
+    /// A placeholder for a deduced class type (`C` or template template
+    /// parameter `TT`) marked as the dependent placeholder
+    /// (`deduced: Some(DEPENDENT)`) with `ty`'s qualifiers, for a context
+    /// whose initializer is dependent without running CTAD (a range-based
+    /// `for` over a dependent range, WP-3916; or a template template
+    /// parameter placeholder, WP-3880).
+    pub(crate) fn dependent_ctad_placeholder(&mut self, ty: QualType) -> Option<QualType> {
+        let Some(TypeView::DeducedTemplateSpecialization { name, deduced: None }) =
+            self.ast.types.view_if(ty.ty(), TypeKind::DeducedTemplateSpecialization)
+        else {
+            return None;
+        };
+        let d = self.ast.types.deduced_template_specialization(name, Some(QualType::DEPENDENT));
+        Some(QualType::new(d.ty(), d.quals_bits() | ty.quals_bits()))
+    }
+
+    /// A placeholder for a deduced class type naming a template template
+    /// parameter (`TT(i)`, `TT{i}`, `new TT(i)`, `TT x(i)`): it is a
+    /// dependent type ([temp.dep.type]/7, so the expression is
+    /// type-dependent, [temp.dep.expr]/3) and deduces only once the
+    /// argument for the parameter is known: the dependent placeholder
+    /// (`deduced: Some(DEPENDENT)`, as [`Sema::deduce_ctad`] gives for a
+    /// type-dependent initializer) with `ty`'s qualifiers, never the
+    /// undeduced one (WP-3880; clang `DeduceTemplateSpecializationFromInitializer`
+    /// returns the dependent type for a dependent template name).
+    pub(crate) fn dependent_ttp_placeholder(&mut self, ty: QualType) -> Option<QualType> {
+        self.template_param_placeholder(ty)?;
+        self.dependent_ctad_placeholder(ty)
+    }
+
     /// Whether `ty` is a class template placeholder to deduce.
     pub fn is_ctad_placeholder(&self, ty: QualType) -> bool {
         self.undeduced_ctad(ty).is_some()
@@ -2706,6 +2741,9 @@ impl Sema<'_, '_> {
     /// `C(args)` ([expr.type.conv]/1): the deduced type, or the error
     /// type after a diagnostic at `loc`; any other `ty` unchanged.
     pub(crate) fn ctad_cast_type(&mut self, ty: QualType, args: &[ExprId], loc: Loc) -> QualType {
+        if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            return t;
+        }
         if !self.is_ctad_placeholder(ty) {
             return ty;
         }
@@ -2720,6 +2758,9 @@ impl Sema<'_, '_> {
         l: &InitList,
         loc: Loc,
     ) -> QualType {
+        if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            return t;
+        }
         let init = Initializer::List(l.clone());
         self.ctad_for_initializer(ty, &init, true, loc).unwrap_or(QualType::ERROR)
     }

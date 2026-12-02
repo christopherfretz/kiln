@@ -1,0 +1,34 @@
+Dumping pat:
+FunctionTemplateDecl pat
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-TemplateTemplateParmDecl depth 0 index 1 TT
+| `-TemplateTypeParmDecl class depth 1 index 0
+`-FunctionDecl pat 'void (T, int)'
+  |-ParmVarDecl referenced t 'T'
+  |-ParmVarDecl referenced i 'int'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-VarDecl a 'auto *' cinit
+    |   `-CXXNewExpr 'H2 *'
+    |     `-ParenListExpr '<dependent type>'
+    |       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+    |-DeclStmt
+    | `-VarDecl b 'auto' cinit
+    |   `-CXXNewExpr 'H2 *'
+    |     `-InitListExpr 'void'
+    |       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+    |-DeclStmt
+    | `-VarDecl c 'auto' cinit
+    |   `-CXXUnresolvedConstructExpr 'TT'
+    |     `-DeclRefExpr 'int' lvalue ParmVar 'i' 'int'
+    |-DeclStmt
+    | `-VarDecl d 'auto' cinit
+    |   `-CXXUnresolvedConstructExpr 'TT' list
+    |     `-InitListExpr 'void'
+    |       `-DeclRefExpr 'int' lvalue ParmVar 'i' 'int'
+    `-DeclStmt
+      `-VarDecl e 'auto *' cinit
+        `-CXXNewExpr 'TT *'
+          `-ParenListExpr '<dependent type>'
+            `-DeclRefExpr 'int' lvalue ParmVar 'i' 'int'
+
