@@ -916,7 +916,8 @@ pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
-                       Unanswerable(DeclId), UsingNamesNothing(DeclId) }
+                       NotPlainText(DeclId), Unanswerable(DeclId),
+                       UsingNamesNothing(DeclId) }
 ```
 
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
@@ -1044,7 +1045,68 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     using-directive, [namespace.unnamed]/1, stays with the old parent)
     and creating one are refused too. The blame is the declaration met,
     else the namespace (for a new one, its nearest real enclosing
-    namespace).
+    namespace). Rule L1 also refuses creation of a namespace when its
+    parent is inline and an ancestor reached through inline parents has
+    a namespace of the same name in its lookup table. That ancestor's
+    namespace opening could extend the new namespace. The refusal names
+    the colliding declaration.
+  - A cut or paste needs a plain run of file text (L-pp, PP1).
+    Both ends must be in one file instance. A complete outermost macro
+    invocation can be part of the run. A directive (including an
+    executed `_Pragma`), inclusion, or macro invocation crossing an extent
+    boundary causes
+    `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
+    comments or literals are ordinary text. PP1 uses the preprocessor's
+    directive sites and the source manager's outermost macro invocations.
+    A nonempty view without complete source evidence also returns
+    `NotPlainText`. This includes a continued or restored PCH prefix and
+    a unit with an imported declaration image. Empty views still read
+    the finished AST.
+    Macro definitions and position-dependent builtins across paste locations
+    are the separate PP2 and PP3 rules.
+  - Tag-set invariant (L-tag and L-kept). For every name a query reads,
+    the namespaces and declarations of its tags must agree with the
+    written program at every paste. The view checks this once per name,
+    for direct lookup and for a written name it reads in a signature.
+    Unknown placement or visibility causes `-layout:elaborated-tag`.
+    An unqualified elaborated-type-specifier that could declare at
+    namespace scope is recorded where sema finds or declares the tag
+    ([basic.lookup.elab], [dcl.type.elab]). Each occurrence identifies
+    its site (the outermost invocation for macro text), lookup name,
+    namespace and found or declared entity. Block-scope occurrences do
+    not affect namespace tags. The parser records this transient evidence
+    with the written-reference and declaration-extent tables on.
+    - A kept declaration made by a qualified out-of-line use is refused
+      when its possible lookup changes and its lookup namespace differs
+      from the recorded namespace of the tag.
+    - **Moved text.** F requires a surviving ordinary declaration before
+      the existing destination's first opening. It must come directly
+      from the destination, an enclosing namespace or an inline namespace
+      of either. A using-directive, using-declaration, hidden friend
+      or declaration leaving with its carrier cannot witness F. In stage 0,
+      the witness is a declaration of the original entity. D requires every
+      declaration of the tag to move to the destination, no enclosing class
+      with a base, and no competing type in any namespace on the enclosing
+      chain, including inline sets and the
+      transitive using-directive closure. Other functions and variables of
+      the name are irrelevant to this type-only upper bound. Signature
+      rule E1 also needs that bound when it uses F.
+    - **Kept text.** A found type must have a surviving visible
+      declaration and route. A use that declared a tag can lose that
+      declaration if an edit brings a type with the same name onto its
+      search chain before the use. An unaffected use before the edit
+      front keeps its original decision. An unverified change to a base
+      lookup can affect a kept use even when the edit touches a different
+      name. The route check includes enclosing directives whose written
+      names may bind differently after a namespace or namespace alias
+      edit. The view refuses to read a carrier separately from a tag
+      declaration it introduces.
+  - Stage 0 uses position-independent L1 and treats a created
+    destination's earliest opening as unknown. L1 can refuse a separate
+    same-name namespace in a sibling inline namespace, and a created
+    destination can refuse tags declared before its parent opens.
+    These layout refinements and proof of earlier using-directive chains
+    are deferred.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as
@@ -1207,7 +1269,7 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
     | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
     | `Type`, `Nns`, `Elaborated` | `Injected` | Accept arm *injected-own* (tally `+A:injected-own`), with exactly these preconditions: the name is unqualified; it is written inside the definition of the class it names (a class around the declaration); that class is not (in) a specialization; rule K holds for the declaration. It is then found in class scope, before any namespace, wherever the class goes, and names the class (ID). Every other injected-class-name (a base's, a class template's, a qualified one) is refused by rule *injected* (`-A:injected`). |
-    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
+    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) The shared tag-set proof applies. For a moved use, either F supplies the original type before every paste and the type-only upper bound excludes competing types, or D accounts for the tag at the destination. |
     | `Elaborated` | `Qualified` | As a qualified `Type`. |
     | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
     | any | `None`, `Member`, `Adl`, `Both`, `Builtin` | Unstable; a builtin name without an entity is skipped. A qualifier through a `decltype`, a splice or a member access is unstable. |
@@ -1682,7 +1744,14 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   generated sources kiln rejects, under 30%; separately, about 25% of
   the moved programs the harness writes are ill-formed or unspellable
   and skipped); members moved, removed only or left; every name looked
-  up in the source, the destination and the unit. A test-only tally
+  up in the source, the destination and the unit. WP-4032 stage 0
+  compares the start and end of every opening, with independent placement
+  choices for different destinations. The harness writes created namespaces
+  and cuts and pastes a tag with its carrier as one extent. Gadgets cover
+  inline parents, collisions with later openings, nested new parents,
+  moved elaborated uses, moved carriers, competing outer tags, both
+  kept-use decisions, and an unrelated macro in a moved function body. A negative regression for L1 checks that a real later
+  opening extends the namespace created under its inline child. A test-only tally
   (`view_tally`) names the accept arm of each stable answer and the
   rule of each refusal; the harness prints both. The default run (in
   CI: one seed, 1,000 units) must hit every accept arm at least 10
