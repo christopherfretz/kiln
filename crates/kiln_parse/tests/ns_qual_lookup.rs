@@ -26,6 +26,9 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "ns_qual_lookup/tag_layout.rs"]
+mod tag_layout;
+
 /// A parsed unit: the `Ast` (sema dropped), its interner and sources.
 struct Unit {
     ast: Ast,
@@ -54,6 +57,14 @@ fn parse_with(src: &str, written: bool) -> Unit {
 
 /// [`parse_with`], the errors returned instead.
 fn parse_checked(src: &str, written: bool) -> Result<Unit, Vec<String>> {
+    parse_checked_with_headers(src, written, &[])
+}
+
+fn parse_checked_with_headers(
+    src: &str,
+    written: bool,
+    headers: &[(&str, &str)],
+) -> Result<Unit, Vec<String>> {
     let i = Arc::new(Interner::new());
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
@@ -61,7 +72,28 @@ fn parse_checked(src: &str, written: bool) -> Result<Unit, Vec<String>> {
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
     let opts = ParseOptions { written_refs: written, decl_extents: written, ..Default::default() };
-    let ast = parse_file(&sm, &i, file, &engine, target, &opts);
+    let ast = if headers.is_empty() {
+        parse_file(&sm, &i, file, &engine, target, &opts)
+    } else {
+        let mut options = kiln_pp::PpOptions::new(opts.std);
+        options.parser_pragmas = true;
+        let resolver = headers
+            .iter()
+            .fold(kiln_pp::MemoryResolver::new(), |r, &(n, text)| r.with_header(n, text));
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &i, options);
+        pp.set_include_resolver(Box::new(resolver));
+        pp.enter_main_file(file);
+        kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&i),
+            &engine,
+            target,
+            &opts,
+            Default::default(),
+        )
+        .0
+        .ast
+    };
     let errors: Vec<String> =
         sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
     drop(engine);
@@ -535,8 +567,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// `src` parsed, `None` when kiln rejects it; the last few are kept, as
-/// one moved program answers every lookup of a view.
+/// `src` parsed, `None` when kiln rejects it. A view's independently
+/// placed destination openings are reused by each query of that view.
 fn parse_moved(src: &str) -> Option<std::rc::Rc<Unit>> {
     if let Some(u) =
         MOVED.with(|m| m.borrow().iter().find(|(s, _)| s == src).map(|(_, u)| u.clone()))
@@ -546,7 +578,7 @@ fn parse_moved(src: &str) -> Option<std::rc::Rc<Unit>> {
     let u = parse_checked(src, true).ok().map(std::rc::Rc::new);
     MOVED.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() >= 4 {
+        if m.len() >= 64 {
             m.remove(0);
         }
         m.push((src.to_owned(), u.clone()));
@@ -589,52 +621,69 @@ fn nested_paste(
     text
 }
 
-/// The program `cf` stands for, written out twice: each removed
-/// declaration's extent cut, each added one's text pasted at the start of
-/// its namespace's first opening, then at the end of its last opening.
-/// Created namespaces are opened at those positions in their closest
-/// existing namespace, with any new intermediate parents. `None` for
-/// a re-homed namespace, a linkage or `export` block member, or
-/// overlapping extents.
-fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
+/// The written program at both ends of every admissible opening, with
+/// independent choices for different destinations. Created namespaces
+/// are opened inside the nearest existing namespace. A tag whose
+/// extent is inside another edit moves with that carrier's text.
+fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
     let ast = &u.ast;
     if !cf.rehome_ns.is_empty() {
         return None;
     }
-    let off = |l: kiln_source::Loc| u.sm.offset_of(l).map(|(_, o)| o as usize);
-    // Cuts: the removed declarations' extents.
-    let mut cuts: Vec<(usize, usize)> = Vec::new();
-    for &(_, r) in cf.remove {
-        let Some(r) = spelled(u, r).ok()? else { continue };
-        let e = ast.decl_extent(r).filter(|e| e.full.is_valid())?;
-        let cut = (off(e.full.lo)?, off(e.full.hi)?);
-        if !cuts.contains(&cut) {
-            cuts.push(cut);
-        }
-    }
-    cuts.sort_unstable();
-    if cuts.windows(2).any(|w| w[1].0 < w[0].1) {
-        return None;
-    }
-    // Moved declarations keep their declaration order within a destination.
-    let mut adds: Vec<(NsRef, DeclId)> = Vec::new();
-    for &(at, a) in cf.add {
-        let Some(a) = spelled(u, a).ok()? else { continue };
-        adds.push((at, a));
-    }
-    adds.sort_by_key(|&(_, a)| a.index());
-    adds.dedup_by_key(|&mut (_, a)| a);
+    let main = u.sm.file_ids().next()?;
+    let off = |l: kiln_source::Loc| {
+        u.sm.offset_of(l).and_then(|(file, o)| (file == main).then_some(o as usize))
+    };
+    let extent = |d: DeclId| {
+        let full = ast.decl_extent(d)?.full;
+        let lo = off(u.sm.file_loc_at_macro_start(full.lo)?)?;
+        let hi = off(u.sm.file_loc_at_macro_end(full.hi)?)?;
+        (lo < hi).then_some((lo, hi))
+    };
     let normalize = |r| match r {
         NsRef::Real(d) => NsRef::Real(ast.first(ast.resolve_alias(d))),
         NsRef::New(_) => r,
     };
+    let mut cuts = Vec::new();
+    for &(_, r) in cf.remove {
+        let Some(r) = spelled(u, r).ok()? else { continue };
+        cuts.push(extent(r)?);
+    }
+    cuts.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    let mut outer: Vec<(usize, usize)> = Vec::new();
+    for (lo, hi) in cuts {
+        if let Some(&(_, end)) = outer.last()
+            && lo < end
+        {
+            if hi <= end {
+                continue;
+            }
+            return None;
+        }
+        outer.push((lo, hi));
+    }
+    let cuts = outer;
+
+    let mut adds = Vec::new();
+    for &(at, a) in cf.add {
+        let Some(a) = spelled(u, a).ok()? else { continue };
+        let (lo, hi) = extent(a)?;
+        adds.push((lo, hi, normalize(at)));
+    }
+    adds.sort_unstable_by_key(|&(lo, hi, _)| (lo, std::cmp::Reverse(hi)));
     let mut pastes: HashMap<NsRef, String> = HashMap::new();
-    for (at, a) in adds {
-        let text = ast
-            .decl_extent(a)
-            .filter(|e| e.full.is_valid())
-            .and_then(|e| u.sm.span_text(e.full))?;
-        writeln!(pastes.entry(normalize(at)).or_default(), "\n{text}\n;").unwrap();
+    let mut previous = None;
+    for (lo, hi, at) in adds {
+        if let Some((end, parent)) = previous
+            && lo < end
+        {
+            if hi <= end && at == parent {
+                continue;
+            }
+            return None;
+        }
+        writeln!(pastes.entry(at).or_default(), "\n{}\n;", &u.src[lo..hi]).unwrap();
+        previous = Some((hi, at));
     }
     let mut children: HashMap<_, Vec<_>> = HashMap::new();
     for (i, &n) in cf.new_ns.iter().enumerate() {
@@ -657,34 +706,50 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
     if !pastes.is_empty() || !children.is_empty() {
         return None;
     }
-    let mut out = [String::new(), String::new()];
-    for (at_end, moved) in [false, true].into_iter().zip(&mut out) {
-        // (offset, text inserted) and the cuts, applied from the end.
-        let mut edits: Vec<(usize, usize, &str)> =
-            cuts.iter().map(|&(lo, hi)| (lo, hi, "")).collect();
-        for (n, text) in &texts {
-            let pos = if *n == ast.tu {
-                if at_end { u.src.len() } else { 0 }
-            } else {
-                let openings = ast.redecls_of(*n);
-                let pick = if at_end { openings.max() } else { openings.min() };
-                let body = pick.and_then(|o| ast.decl_extent(o)).map(|e| e.body)?;
-                if !body.is_valid() {
-                    return None;
-                }
-                if at_end { off(body.hi)? - 1 } else { off(body.lo)? + 1 }
-            };
+
+    let mut positions = Vec::new();
+    for (n, _) in &texts {
+        let mut openings = Vec::new();
+        if *n == ast.tu {
+            openings.extend([0, u.src.len()]);
+        } else {
+            for o in ast.redecls_of(*n) {
+                let body = ast.decl_extent(o)?.body;
+                openings.extend([off(body.lo)? + 1, off(body.hi)?.checked_sub(1)?]);
+            }
+        }
+        openings.sort_unstable();
+        positions.push(openings);
+    }
+    let write = |indices: &[usize]| {
+        let mut edits: Vec<_> = cuts.iter().map(|&(lo, hi)| (lo, hi, "")).collect();
+        for ((_, text), (choices, &index)) in texts.iter().zip(positions.iter().zip(indices)) {
+            let pos = choices[index];
             if cuts.iter().any(|&(lo, hi)| lo < pos && pos < hi) {
                 return None;
             }
             edits.push((pos, pos, text.as_str()));
         }
-        // Later edits first; cut the original text before inserting at
-        // the same offset.
+        // Later edits first, with cuts before pastes sharing an offset.
         edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        moved.clone_from(&u.src);
+        let mut moved = u.src.clone();
         for (lo, hi, t) in edits {
             moved.replace_range(lo..hi, t);
+        }
+        Some(moved)
+    };
+
+    // Keep the two original extremes first for the placement-sensitive
+    // twins, then enumerate every remaining combination.
+    let first = vec![0; positions.len()];
+    let last: Vec<_> = positions.iter().map(|p| p.len() - 1).collect();
+    let mut out = vec![write(&first)?, write(&last)?];
+    let mut next = first;
+    while let Some(i) = (0..next.len()).rfind(|&i| next[i] < last[i]) {
+        next[i] += 1;
+        next[i + 1..].fill(0);
+        if next != last {
+            out.push(write(&next)?);
         }
     }
     Some(out)
@@ -736,7 +801,7 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
         harness_count(|c| c.unspellable += 1);
         return;
     };
-    for (at_end, moved) in [false, true].into_iter().zip(sources) {
+    for (placement, moved) in sources.into_iter().enumerate() {
         let Some(m) = parse_moved(&moved) else {
             harness_count(|c| c.ill_formed += 1);
             continue;
@@ -750,10 +815,8 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
                 .expect("a plain lookup");
         let expect = m.canonical(&plain, &NsCounterfactual::NONE).expect("a plain answer");
         assert_eq!(
-            viewed,
-            expect,
-            "the view differs from the moved program ({}) for {qpath}::{name_s}:\n{}\n--- moved:\n{moved}",
-            if at_end { "pasted at the end" } else { "pasted at the start" },
+            viewed, expect,
+            "the view differs at placement {placement} for {qpath}::{name_s}:\n{}\n--- moved:\n{moved}",
             u.src
         );
         harness_count(|c| {
@@ -2893,10 +2956,12 @@ fn moved_sources_open_nested_new_namespaces_at_both_extremes() {
         remove: &[(NsRef::Real(a), first), (NsRef::Real(a), second)],
         ..Default::default()
     };
-    let [early, late] = moved_sources(&u, &cf).expect("both extreme placements");
+    let placements = moved_sources(&u, &cf).expect("all openings");
+    assert_eq!(placements.len(), 4);
+    let (early, late) = (&placements[0], &placements[1]);
     assert!(early.find("namespace Outer").unwrap() < early.find("int begin").unwrap());
     assert!(late.find("int end").unwrap() < late.find("namespace Outer").unwrap());
-    for moved in [early, late] {
+    for moved in placements {
         assert!(moved.find("/*first*/").unwrap() < moved.find("/*second*/").unwrap());
         let m = parse(&moved);
         let ns = m.ns("B::Outer::Child");
@@ -3130,8 +3195,9 @@ fn tag_visibility_probe(
                 format!("{parent}::{name}")
             }
         };
-        let [early, _] = moved_sources(&unit, &cf).expect("spellable probe");
-        let pasted = parse(&early);
+        let sources = moved_sources(&unit, &cf).expect("spellable probe");
+        let early = &sources[0];
+        let pasted = parse(early);
         let at = NsRef::Real(pasted.ns(&path));
         let found =
             lookup_in_namespace(&pasted.ast, at, pasted.id("Plain"), &NsCounterfactual::NONE)
@@ -3581,18 +3647,19 @@ fn counterfactual_move_carries_elaborated_names() {
         let both = move_names(src, &[carrier, tag], &[tag]);
         assert_eq!(both, [String::new(), format!("{tag}@1 own")], "{src}");
     }
-    // Declared before: named again from `B`, where nothing is found.
+    // The name is unstable for the whole view because the paste can
+    // introduce B::Impl. Both namespace queries refuse it.
     let before = "namespace A { struct Impl; struct C { struct Impl* p; }; } namespace B {}";
-    assert_eq!(move_names(before, &["C"], &["Impl", "C"]), ["Impl@1 own", "", "!", "C@1 own"]);
+    assert_eq!(move_names(before, &["C"], &["Impl", "C"]), ["!", "", "!", "C@1 own"]);
     // Inside a function body: a local class if anything, not `B`'s.
     let body = "namespace A { struct Impl; void f() { struct Impl* p; } } namespace B {}";
     assert_eq!(move_names(body, &["f"], &["Impl"]), ["Impl@1 own", ""]);
     // A class of an enclosing namespace is found from `B` too.
     let global = "struct G; namespace A { struct C { G* g; }; } namespace B {}";
     assert_eq!(move_names(global, &["C"], &["G"]), ["", ""]);
-    // A declaration of its own stays where it is.
+    // A keyword-free name cannot add a tag to B.
     let own = "namespace A { struct T; void f(T*); } namespace B {}";
-    assert_eq!(move_names(own, &["f"], &["T", "f"]), ["T@1 own", "", "!", "f@1 own"]);
+    assert_eq!(move_names(own, &["f"], &["T", "f"]), ["T@1 own", "", "", "f@1 own"]);
 }
 
 /// [temp.expl.spec]/2, [temp.explicit]/3, [temp.deduct.guide]/3: an
@@ -4447,7 +4514,7 @@ fn generated_new_namespaces(u: &Unit, cf: &NsCounterfactual<'_>, case: u32) {
 
 /// Late directive, hidden-friend-first tag, and a macro-expanded tag
 /// carrier. The generator interleaves them with the ordinary moves.
-const GEN_TAG_HAZARDS: [&str; 3] = [
+const GEN_TAG_HAZARDS: [&str; 8] = [
     "namespace GenTag {
         namespace U { struct Tag {}; }
         namespace T { void k(); }
@@ -4471,19 +4538,80 @@ const GEN_TAG_HAZARDS: [&str; 3] = [
         namespace T {}
     }
 ",
+    "namespace GenTag {
+        void carrier(struct Tag*);
+        namespace T { void k(); }
+        namespace S { void f(struct Tag*); }
+        namespace W {}
+    }",
+    "namespace GenTag {
+        namespace T { void k(); }
+        namespace S { void f(struct Tag*); }
+        struct Tag {};
+        namespace T {}
+    }",
+    "namespace GenTag {
+        namespace S { struct Tag; }
+        namespace T { using namespace S; void f(struct Tag*); }
+        namespace W {}
+    }",
+    "namespace GenTag {
+        namespace T {}
+        namespace S { struct Tag; }
+        namespace T { namespace N { void f(struct Tag*); } }
+    }",
+    "
+#define KILN_NSQ_CHECK(x) static_assert(x)
+    namespace GenTag {
+        struct Tag {};
+        namespace S { void f() { KILN_NSQ_CHECK(true); } }
+        namespace T {}
+    }",
 ];
 
 fn generated_tag_hazard(unit: &Unit, shape: usize) {
-    let source = NsRef::Real(unit.ns("GenTag::S"));
-    let target = NsRef::Real(unit.ns("GenTag::T"));
-    let function = unit.decl("GenTag::S", "f");
-    let cf = NsCounterfactual {
-        add: &[(target, function)],
-        remove: &[(source, function)],
-        ..Default::default()
+    let s = NsRef::Real(unit.ns("GenTag::S"));
+    let t = NsRef::Real(unit.ns("GenTag::T"));
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    let mut move_one = |from, to, d| {
+        add.push((to, d));
+        remove.push((from, d));
     };
-    let answer = unit.view(target, unit.id("Tag"), &cf);
-    assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "tag gadget {shape}: {answer:?}");
+    let at = match shape {
+        5 => {
+            let w = NsRef::Real(unit.ns("GenTag::W"));
+            move_one(s, w, unit.decl("GenTag::S", "Tag"));
+            t
+        }
+        6 => {
+            move_one(s, t, unit.decl("GenTag::S", "Tag"));
+            NsRef::Real(unit.ns("GenTag::T::N"))
+        }
+        _ => {
+            move_one(s, t, unit.decl("GenTag::S", "f"));
+            if shape == 3 {
+                move_one(
+                    NsRef::Real(unit.ns("GenTag")),
+                    NsRef::Real(unit.ns("GenTag::W")),
+                    unit.decl("GenTag", "carrier"),
+                );
+            } else if shape == 4 {
+                move_one(s, t, unit.decl("GenTag::S", "Tag"));
+            }
+            t
+        }
+    };
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let answer = unit.view(at, unit.id("Tag"), &cf);
+    if shape == 7 {
+        assert!(answer.is_ok_and(|r| r.found.is_empty()), "unrelated tag");
+    } else {
+        assert!(
+            matches!(answer, Err(NsViewError::Unanswerable(_))),
+            "tag gadget {shape}: {answer:?}"
+        );
+    }
 }
 
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
@@ -4500,7 +4628,11 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
         if new_layout {
             src.push_str(GEN_NEW_NS);
         }
-        let tag_shape = cases.is_multiple_of(8).then_some((cases as usize / 8) % 3);
+        let tag_shape = match cases % 8 {
+            0 => Some((cases as usize / 8) % 3),
+            1 => Some(3 + (cases as usize / 8) % 5),
+            _ => None,
+        };
         if let Some(shape) = tag_shape {
             src.push('\n');
             src.push_str(GEN_TAG_HAZARDS[shape]);
@@ -4568,10 +4700,12 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     );
     println!("  accept arms (matched): {}", show_tally(&arms));
     println!("  refusal rules: {}", show_tally(&rules));
-    println!("  tag carriers (directive, friend, macro): {tag_hazards:?}");
+    println!(
+        "  tag cases (directive, friend, macro, carrier, outer, kept find, kept declare, unrelated macro): {tag_hazards:?}"
+    );
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
-    assert!(tag_hazards.into_iter().all(|count| count >= cases / 25), "{tag_hazards:?}");
+    assert!(tag_hazards.into_iter().all(|count| count >= cases / 40), "{tag_hazards:?}");
     assert!(
         counts.matched_new_ns_names >= cases / 4,
         "too few answers naming new namespaces compared: {counts:?}"

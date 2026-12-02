@@ -36,7 +36,9 @@ use crate::lookup::LookupFlags;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
 use crate::types::Nns;
-use crate::written_refs::{QualLink, RefRole, WrittenRefId};
+use crate::written_refs::{
+    ElaboratedOutcome, ElaboratedUse, QualLink, RefRole, RefUdirPath, WrittenRefId,
+};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -141,7 +143,9 @@ mod arm {
 mod rule {
     /// A new namespace could merge with one found from an inline ancestor.
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
-    /// An early paste can introduce a namespace tag.
+    /// A declaration's text cannot be cut or pasted as one file run.
+    pub const NOT_PLAIN_TEXT: &str = "-layout:plain-text";
+    /// A moved or kept elaborated specifier can change namespace tags.
     pub const ELABORATED_TAG: &str = "-layout:elaborated-tag";
     /// No written-reference table or extent.
     pub const NO_TABLE: &str = "-no-table";
@@ -205,6 +209,7 @@ pub const STABLE_ARMS: &[&str] = &[
 pub const STABLE_RULES: &[&str] = &[
     rule::INLINE_ANCESTOR,
     rule::ELABORATED_TAG,
+    rule::NOT_PLAIN_TEXT,
     rule::NO_TABLE,
     rule::DEPTH,
     rule::NOT_SIGNATURE,
@@ -501,6 +506,10 @@ pub enum NsViewError {
     },
     /// The view's namespace tree has a cycle through this namespace.
     ParentCycle(NsRef),
+    /// The declaration being cut or pasted is not one plain file-text
+    /// run. A preprocessing directive, inclusion or partial macro
+    /// invocation crosses its extent.
+    NotPlainText(DeclId),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -545,6 +554,9 @@ impl std::fmt::Display for NsViewError {
                 write!(f, "declaration {} is not a member of namespace {ns:?}", decl.index())
             }
             NsViewError::ParentCycle(r) => write!(f, "namespace parent cycle through {r:?}"),
+            NsViewError::NotPlainText(d) => {
+                write!(f, "declaration {} is not one plain file-text run", d.index())
+            }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
             }
@@ -940,6 +952,12 @@ struct View<'a, 'c> {
     local_externs: OnceCell<HashMap<(NsRef, DeclName), Vec<DeclId>>>,
     /// [`View::tags_named`]'s answers, by `(namespace, name)`.
     tag_names: TagNames,
+    /// The elaborated uses and type entries the view cuts or pastes.
+    tag_edits: OnceCell<TagEdits>,
+    /// The first cause, if any, of instability for a queried tag name.
+    tag_stability: RefCell<HashMap<DeclName, Option<DeclId>>>,
+    /// Names whose stability proof is in progress.
+    tag_busy: RefCell<HashSet<DeclName>>,
     /// [`View::unit_has_tag`]'s answers, by name.
     unit_tags: RefCell<HashMap<DeclName, bool>>,
     /// [`View::stable`]'s answers, by `(declaration, namespace)`.
@@ -1132,8 +1150,19 @@ struct HolderAdds {
     dirs: Vec<u32>,
 }
 
+/// The elaborated occurrences and declaration names changed by the view.
+#[derive(Default)]
+struct TagEdits {
+    moved: HashMap<DeclName, Vec<(usize, NsRef, DeclId)>>,
+    removed: HashSet<usize>,
+    changed: HashSet<DeclName>,
+    added_types: HashMap<DeclName, HashSet<NsRef>>,
+    changes_routes: bool,
+    changes_types: bool,
+}
+
 /// [`View::scope_names`]'s type.
-type ScopeNames = RefCell<HashMap<(NsRef, DeclName), Option<std::rc::Rc<Vec<NsRef>>>>>;
+type ScopeNames = RefCell<HashMap<(NsRef, DeclName, bool), Option<std::rc::Rc<Vec<NsRef>>>>>;
 /// [`View::tag_names`]'s type.
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
@@ -1172,11 +1201,6 @@ pub(crate) struct RefIndex {
     udir: HashMap<(u32, u32), WrittenRefId>,
     /// The first `NamespaceAlias` entry by its enclosing alias.
     alias: HashMap<DeclId, WrittenRefId>,
-    /// The unqualified type-name entries (an elaborated-type-specifier
-    /// that names a declared class included; not after `.`/`->`) naming
-    /// a class or enumeration of a namespace, by its name: `(range.lo,
-    /// entry)`, ascending ([`View::names_tag_from`]).
-    tag_refs: HashMap<DeclName, Vec<(u32, WrittenRefId)>>,
     /// The unqualified names that a declaration's type may depend on
     /// (`Type`, `Template`, `Expr`, `Nns`, `Elaborated`, `Concept`,
     /// `Operator`, `UdSuffix` entries without a qualifier, not after
@@ -1197,23 +1221,6 @@ impl RefIndex {
         let refs = &ast.written_refs;
         let mut x = RefIndex { len: refs.len(), ..RefIndex::default() };
         for (id, r) in refs.iter() {
-            if r.role == RefRole::Type
-                && r.qualifier == crate::written_refs::RefQualifier::NONE
-                && r.flags & crate::written_refs::REF_MEMBER == 0
-                && let Some(e) = r.entity
-                && matches!(ast.decls.get(e).kind(), DeclKind::CXXRecord | DeclKind::Enum)
-                && ast.semantic_parent(e).is_some_and(|p| {
-                    matches!(
-                        ast.decls.get(p).kind(),
-                        DeclKind::Namespace | DeclKind::TranslationUnit
-                    ) || ast.is_transparent(p)
-                })
-            {
-                x.tag_refs
-                    .entry(ast.decls.get(e).name())
-                    .or_default()
-                    .push((r.range.lo.to_raw(), id));
-            }
             if matches!(
                 r.role,
                 RefRole::Type
@@ -1245,9 +1252,6 @@ impl RefIndex {
                 }
                 _ => {}
             }
-        }
-        for rows in x.tag_refs.values_mut() {
-            rows.sort_unstable();
         }
         x.unqual.sort_unstable();
         x.named.sort_unstable();
@@ -1310,6 +1314,9 @@ impl<'a, 'c> View<'a, 'c> {
             tag_spans: RefCell::default(),
             local_externs: OnceCell::new(),
             tag_names: RefCell::default(),
+            tag_edits: OnceCell::new(),
+            tag_stability: RefCell::default(),
+            tag_busy: RefCell::default(),
             stable_memo: RefCell::default(),
             stable_busy: RefCell::default(),
             stable_depth: Cell::new(0),
@@ -1368,6 +1375,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             v.check_layout_names()?;
         }
+        v.check_plain_runs()?;
         Ok(v)
     }
 
@@ -2085,7 +2093,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// one sort of them per query.
     fn tag_carriers(&self, r: DeclId) -> Option<Vec<DeclId>> {
         let ast = self.ast;
-        let own = ast.decl_extent(r)?.own;
+        let own = self.extent_file_range(ast.decl_extent(r)?.own)?;
         let mut out = Vec::new();
         let mut ctxs: Vec<DeclId> = ast.decls.lexical_ctx(r).into_iter().collect();
         let (lo, hi) = (own.lo.to_raw(), own.hi.to_raw());
@@ -2115,6 +2123,13 @@ impl<'a, 'c> View<'a, 'c> {
         Some(out)
     }
 
+    fn extent_file_range(&self, span: kiln_source::Span) -> Option<kiln_source::Span> {
+        match self.layout_evidence() {
+            Some(table) => table.file_range(span),
+            None => (span.is_valid() && span.lo < span.hi).then_some(span),
+        }
+    }
+
     /// The [`CtxSpans`] of lexical context `c`, built once per query.
     fn ctx_spans(&self, c: DeclId) -> std::rc::Rc<CtxSpans> {
         if let Some(x) = self.tag_spans.borrow().get(&c) {
@@ -2127,10 +2142,9 @@ impl<'a, 'c> View<'a, 'c> {
                 if ast.decls.get(m).has(DeclFlags::IMPLICIT) {
                     continue;
                 }
-                if let Some(e) = ast.decl_extent(m)
-                    && e.full.is_valid()
+                if let Some(full) = ast.decl_extent(m).and_then(|e| self.extent_file_range(e.full))
                 {
-                    rows.push((e.full.lo.to_raw(), e.full.hi.to_raw(), m));
+                    rows.push((full.lo.to_raw(), full.hi.to_raw(), m));
                 }
             }
         }
@@ -2165,7 +2179,6 @@ impl<'a, 'c> View<'a, 'c> {
         if !rm.entities.contains(&ast.first(x)) && !rm.spaces.contains(&home) {
             return false;
         }
-        let (mut stays, mut leaves) = (false, false);
         for r in ast.redecls_of(x) {
             if !self.is_tag(r) {
                 continue;
@@ -2173,14 +2186,11 @@ impl<'a, 'c> View<'a, 'c> {
             let Some(cs) = self.tag_carriers(r) else { return true };
             let gone = self.in_remove(r);
             let carried = cs.iter().any(|&c| self.in_remove(c));
-            match (cs.is_empty(), gone, carried) {
-                (true, false, _) | (false, false, false) => stays = true,
-                (false, true, false) => return true,
-                (false, false, true) => leaves = true,
-                _ => {}
+            if !cs.is_empty() && gone != carried {
+                return true;
             }
         }
-        leaves && !stays
+        false
     }
 
     /// True when the view adds a declaration of `x`'s entity to namespace
@@ -2246,7 +2256,7 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
-        self.names_tag_from(d, name, t)
+        false
     }
 
     /// The classes and enumerations ([`View::is_tag`]) namespace `home`
@@ -2262,74 +2272,276 @@ impl<'a, 'c> View<'a, 'c> {
         v
     }
 
-    /// True when a declaration pasted into `t` can introduce a namespace
-    /// tag named `name` through an unqualified reference outside a function
-    /// body ([basic.lookup.elab], [dcl.type.elab]/3). In an existing
-    /// namespace, an ordinary declaration must precede the first opening,
-    /// in an enclosing namespace or its own inline set. A new namespace
-    /// has no known opening. Macro expansions can hide references outside
-    /// the extent's raw location interval (`-layout:elaborated-tag`).
-    /// The written-reference table also represents plain type names this
-    /// way, so they count conservatively. Without the table or a valid
-    /// extent, any namespace tag with the name suffices. O(log n) in the
-    /// table's entries for `name`, then linear in the matching range.
-    fn names_tag_from(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
+    fn layout_evidence(&self) -> Option<&crate::written_refs::NsLayout> {
+        self.ast.written_refs.ns_layout.as_deref().filter(|t| t.ready)
+    }
+
+    /// PP1 applies to the text of the edit, before any lookup can
+    /// certify it. Locations from a carried AST use the older fallback.
+    fn check_plain_runs(&self) -> Result<(), NsViewError> {
+        let Some(table) = self.layout_evidence() else { return Ok(()) };
         let ast = self.ast;
-        let full = match ast.decl_extent(d) {
-            Some(e) if ast.written_refs.is_on() && ast.written_refs.is_macro_free(e.full) => e.full,
-            _ => {
-                let may_name_tag = self.unit_has_tag(name);
-                if may_name_tag {
-                    tally(rule::ELABORATED_TAG);
-                }
-                return may_name_tag;
+        for &(_, d) in self.cf.add.iter().chain(self.cf.remove) {
+            let d = self.using_of(d).unwrap_or(d);
+            if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                continue;
             }
-        };
-        let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
-        let refs = &ast.written_refs;
-        self.with_ref_index(|index| {
-            let Some(rows) = index.tag_refs.get(&name) else { return false };
-            let first = rows.partition_point(|&(l, _)| l < lo);
-            rows[first..].iter().take_while(|&&(l, _)| l <= hi).any(|&(l, id)| {
-                if id.index() >= refs.len() {
-                    return true;
+            if let Some(full) = ast.decl_extent(d).map(|e| e.full)
+                && table.plain_run(full).is_none()
+            {
+                tally(rule::NOT_PLAIN_TEXT);
+                return Err(NsViewError::NotPlainText(d));
+            }
+        }
+        Ok(())
+    }
+
+    fn elaborated_in<'e>(
+        &self,
+        d: DeclId,
+        table: &'e crate::written_refs::NsLayout,
+    ) -> Option<(usize, &'e [ElaboratedUse])> {
+        let full = table.plain_run(self.ast.decl_extent(d)?.full)?;
+        let lo = table.uses.partition_point(|u| u.site < full.lo);
+        let hi = table.uses.partition_point(|u| u.site < full.hi);
+        Some((lo, &table.uses[lo..hi]))
+    }
+
+    fn type_entry(&self, entry: NsRef) -> bool {
+        let NsRef::Real(d) = entry else { return false };
+        matches!(
+            self.ast.decls.get(self.ast.strip_shadow(d)).kind(),
+            DeclKind::CXXRecord
+                | DeclKind::Enum
+                | DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::ClassTemplate
+                | DeclKind::TypeAliasTemplate
+        )
+    }
+
+    fn tag_edits(&self, table: &crate::written_refs::NsLayout) -> &TagEdits {
+        self.tag_edits.get_or_init(|| {
+            let ast = self.ast;
+            let mut edits =
+                TagEdits { changes_routes: !self.cf.rehome_ns.is_empty(), ..TagEdits::default() };
+            for (adding, &(at, d)) in self
+                .cf
+                .add
+                .iter()
+                .map(|a| (true, a))
+                .chain(self.cf.remove.iter().map(|r| (false, r)))
+            {
+                let at = self.norm(at);
+                let text = self.using_of(d).unwrap_or(d);
+                if ast.decls.get(d).kind() == DeclKind::UsingDirective {
+                    edits.changes_routes = true;
                 }
-                let r = refs.get(id);
-                let Some(e) = r.entity else { return true };
-                if r.enclosing.is_some_and(|enc| self.in_function_body(enc, l)) {
-                    return false;
-                }
-                let proved = match t {
-                    // A proved plain name cannot declare a tag. Keep its
-                    // existing placement check.
-                    NsRef::Real(ns) if ast.written_refs.is_plain_tag_name(r.range.lo) => {
-                        let first = ast.first(e);
-                        self.added_to(t, e)
-                            || (first < ast.first(ns)
-                                && !self.in_remove(first)
-                                && self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t))
+                for r in std::iter::once(d).chain(ast.using_shadows(text)) {
+                    if self.type_entry(NsRef::Real(r)) {
+                        edits.changes_types = true;
+                        let name = ast.decls.get(r).name();
+                        edits.changed.insert(name);
+                        if adding {
+                            edits.added_types.entry(name).or_default().insert(at);
+                        }
                     }
-                    NsRef::Real(ns) => {
-                        let home = NsRef::Real(semantic_namespace(ast, e));
-                        self.tag_moves_with(d, e, t)
-                            || ((self.encloses_in_view(home, t) || self.holds(home, t).is_some())
-                                && self.visible(e, Some(ast.first(ns))))
-                    }
-                    NsRef::New(_) => false,
-                };
-                if !proved {
-                    tally(rule::ELABORATED_TAG);
                 }
-                !proved
-            })
+                let Some((start, rows)) = self.elaborated_in(text, table) else { continue };
+                for (offset, row) in rows.iter().enumerate() {
+                    let i = start + offset;
+                    edits.changed.insert(row.name);
+                    if adding {
+                        edits.moved.entry(row.name).or_default().push((i, at, d));
+                    } else {
+                        edits.removed.insert(i);
+                    }
+                }
+            }
+            edits
         })
     }
 
-    /// The moved declaration itself declares the tag, with that
-    /// declaration accounted for by the destination's additions.
-    fn tag_moves_with(&self, d: DeclId, tag: DeclId, t: NsRef) -> bool {
-        self.added_to(t, tag)
-            && self.tag_carriers(self.ast.first(tag)).is_some_and(|carriers| carriers.contains(&d))
+    /// The tag-set invariant (L-tag and L-kept). Each name is proved once
+    /// in a view, independently of the namespace the caller is reading.
+    fn tag_name_stable(&self, name: DeclName) -> Result<(), DeclId> {
+        if self.cf.is_empty() {
+            return Ok(());
+        }
+        if let Some(&why) = self.tag_stability.borrow().get(&name) {
+            return why.map_or(Ok(()), Err);
+        }
+        let Some(table) = self.layout_evidence() else {
+            return match self.cf.add.first() {
+                Some(&(_, d)) if self.unit_has_tag(name) => Err(d),
+                _ => Ok(()),
+            };
+        };
+        let Some(rows) = table.by_name.get(&name) else { return Ok(()) };
+        if !self.tag_busy.borrow_mut().insert(name) {
+            return Err(self.ast.tu);
+        }
+        let edits = self.tag_edits(table);
+        let bad = edits
+            .moved
+            .get(&name)
+            .and_then(|moved| {
+                moved.iter().find_map(|&(i, at, d)| {
+                    (!self.moved_elaborated_use(table.uses[i], at, false)).then_some(d)
+                })
+            })
+            .or_else(|| {
+                let name_changed = edits.changes_routes || edits.changed.contains(&name);
+                if !name_changed && !edits.changes_types {
+                    return None;
+                }
+                rows.iter().find_map(|&i| {
+                    let i = i as usize;
+                    if edits.removed.contains(&i) {
+                        return None;
+                    }
+                    let use_ = table.uses[i];
+                    if use_.before < self.edit_front() {
+                        return None;
+                    }
+                    // A changed base name can move a kept tag into or
+                    // out of the lookup even though this name was never
+                    // directly edited.
+                    let base_changed = (edits.changes_types || edits.changes_routes)
+                        && !self.no_enclosing_bases(use_.context);
+                    (base_changed || (name_changed && !self.kept_elaborated_use(use_, edits)))
+                        .then_some(Self::elaborated_decl(use_))
+                })
+            });
+        self.tag_busy.borrow_mut().remove(&name);
+        self.tag_stability.borrow_mut().insert(name, bad);
+        bad.map_or(Ok(()), Err)
+    }
+
+    fn elaborated_decl(use_: ElaboratedUse) -> DeclId {
+        match use_.outcome {
+            ElaboratedOutcome::Found { found, .. } => found,
+            ElaboratedOutcome::Declared(d) => d,
+        }
+    }
+
+    /// A declaration and all text that contains it survive the edit.
+    fn tag_decl_survives(&self, r: DeclId) -> bool {
+        let ast = self.ast;
+        let d = ast.decls.get(r);
+        let anchor = self.anchor(r);
+        d.misc().friend() == FriendKind::None
+            && !d.misc().local_extern()
+            && !self.in_remove(r)
+            && !self.in_remove(anchor)
+            && (self.cf.rehome_ns.is_empty() || self.rehomed_around(r).is_empty())
+            && (!self.is_tag(r)
+                || self.tag_carriers(r).is_some_and(|cs| !cs.iter().any(|&c| self.in_remove(c))))
+    }
+
+    /// The F witness is a surviving declaration visible through the new
+    /// scope's lexical chain or an unre-homed inline namespace on it.
+    fn frozen_tag_from(&self, entity: DeclId, place: NsRef) -> bool {
+        let ast = self.ast;
+        let NsRef::Real(ns) = place else { return false };
+        if !self.cf.rehome_ns.is_empty() && !self.rehomed_around(ns).is_empty() {
+            return false;
+        }
+        ast.redecls_of(entity).any(|r| {
+            r < ast.first(ns)
+                && ast.semantic_parent(r).is_some_and(|p| {
+                    matches!(
+                        ast.decls.get(p).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) || ast.is_transparent(p)
+                })
+                && self.tag_decl_survives(r)
+                && self.tag_directly_on_chain(place, semantic_namespace(ast, r))
+        })
+    }
+
+    fn tag_directly_on_chain(&self, place: NsRef, ns: DeclId) -> bool {
+        let mut chain = Some(place);
+        for _ in 0..CHAIN_BOUND {
+            let Some(s) = chain else { return false };
+            if self.holds(NsRef::Real(ns), s).is_some() {
+                return true;
+            }
+            chain = self.parent(s);
+        }
+        false
+    }
+
+    fn no_enclosing_bases(&self, mut ctx: DeclId) -> bool {
+        let ast = self.ast;
+        for _ in 0..CHAIN_BOUND {
+            let k = ast.decls.get(ctx).kind();
+            if matches!(k, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return true;
+            }
+            if ast.decls.record(ctx).is_some()
+                && ast.decls.bases(ast.definition(ctx).unwrap_or(ctx), &ast.lists).next().is_some()
+            {
+                return false;
+            }
+            let Some(parent) = ast.decls.get(ctx).ctx() else { return false };
+            ctx = parent;
+        }
+        false
+    }
+
+    /// L-tag's two arms. E1 also needs the upper bound if F applies.
+    fn moved_elaborated_use(&self, use_: ElaboratedUse, at: NsRef, same_entity: bool) -> bool {
+        let ast = self.ast;
+        let entity = ast.first(ast.strip_shadow(Self::elaborated_decl(use_)));
+        let co_pasted = self.is_tag(entity)
+            && ast
+                .redecls_of(entity)
+                .all(|r| self.in_remove(r) && self.add_namespaces_of(r) == [at]);
+        let introduces = matches!(use_.outcome, ElaboratedOutcome::Declared(_));
+        if !(introduces && co_pasted) && self.frozen_tag_from(entity, at) {
+            return !same_entity || self.sole_on_chain(entity, at, true);
+        }
+        co_pasted && self.no_enclosing_bases(use_.context) && self.sole_on_chain(entity, at, true)
+    }
+
+    /// L-kept. A surviving declaration and route keep lookup nonempty.
+    /// A declaration can disappear from the tag set if a paste can put a
+    /// type where its elaborated lookup would find it.
+    fn kept_elaborated_use(&self, use_: ElaboratedUse, edits: &TagEdits) -> bool {
+        match use_.outcome {
+            ElaboratedOutcome::Found { found, route } => {
+                let ast = self.ast;
+                let entity = ast.strip_shadow(found);
+                if let Some(using) = ast.shadow_using(found)
+                    && (self.removed(found) || self.is_moved(using) || self.written_unsafe(using))
+                {
+                    return false;
+                }
+                let routed = match route {
+                    RefUdirPath::Absent => true,
+                    RefUdirPath::Complete(path) => {
+                        ast.written_refs.udir_path(&path).iter().all(|&d| {
+                            !self.removed(d) && !self.is_moved(d) && !self.written_unsafe(d)
+                        })
+                    }
+                    RefUdirPath::FailClosed => false,
+                };
+                routed
+                    && self.rehomed_around(use_.context).is_empty()
+                    && ast
+                        .redecls_of(entity)
+                        .any(|r| r.index() <= use_.before && self.tag_decl_survives(r))
+            }
+            ElaboratedOutcome::Declared(d) => {
+                if self.tag_apart(d) || edits.changes_routes {
+                    return false;
+                }
+                let Some(added) = edits.added_types.get(&use_.name) else { return true };
+                self.visible_from(NsRef::Real(use_.namespace))
+                    .is_some_and(|visible| added.is_disjoint(&visible))
+            }
+        }
     }
 
     /// True when unqualified lookup from namespace `t` searches namespace
@@ -2467,8 +2679,8 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// True when a namespace of the unit declares a class or
-    /// enumeration named `name` ([`View::names_tag_from`] without the
-    /// tables), answered once per name.
+    /// enumeration named `name`, for the carried-AST fallback in
+    /// [`View::tag_name_stable`].
     fn unit_has_tag(&self, name: DeclName) -> bool {
         if let Some(&b) = self.unit_tags.borrow().get(&name) {
             return b;
@@ -2768,6 +2980,7 @@ impl<'a, 'c> View<'a, 'c> {
             index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
         });
         let delta = self.delta_names();
+        self.macro_elaborated_signature(d, place, moved, delta)?;
         let me = ast.first(d);
         for (pos, id) in rows {
             step(1);
@@ -2801,6 +3014,36 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(rule::VALUE);
             }
             self.row_rule(moved, place, wref, entity, delta, &scan.elab)?;
+        }
+        Ok(())
+    }
+
+    /// Expanded tokens can live outside the written-reference interval
+    /// of the signature. Check their elaborated decisions by invocation
+    /// site, including a declaration that produced no reference row.
+    fn macro_elaborated_signature(
+        &self,
+        d: DeclId,
+        place: NsRef,
+        moved: bool,
+        delta: Option<&HashSet<DeclName>>,
+    ) -> Result<(), &'static str> {
+        let Some((_, uses)) = self.layout_evidence().and_then(|table| self.elaborated_in(d, table))
+        else {
+            return Ok(());
+        };
+        for &use_ in uses.iter().filter(|u| u.token.is_macro()) {
+            if matches!(use_.outcome, ElaboratedOutcome::Declared(_)) {
+                return Err(rule::E2);
+            }
+            if self.tag_name_stable(use_.name).is_err()
+                || (moved && !self.moved_elaborated_use(use_, place, true))
+            {
+                return Err(rule::E1);
+            }
+            if !moved && delta.is_none_or(|names| names.contains(&use_.name)) {
+                return Err(rule::DELTA);
+            }
         }
         Ok(())
     }
@@ -2891,6 +3134,21 @@ impl<'a, 'c> View<'a, 'c> {
             }
         };
         let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+        let elaborated_use = self.layout_evidence().and_then(|table| {
+            table
+                .by_name
+                .get(&name)?
+                .iter()
+                .map(|&i| table.uses[i as usize])
+                .find(|row| row.token == wref.range.lo || row.site == wref.range.lo)
+        });
+        if self.tag_name_stable(name).is_err() {
+            return Err(if moved && !qualified && elaborated {
+                rule::E1
+            } else {
+                rule::ELABORATED_TAG
+            });
+        }
         if !moved || qualified {
             // Kept, and a moved declaration's qualified names: what the
             // name finds does not change.
@@ -2900,13 +3158,17 @@ impl<'a, 'c> View<'a, 'c> {
         } else {
             // An unqualified name read again at `place`.
             let Some(parent) = ast.semantic_parent(entity) else { return Err(rule::CHAIN) };
+            let elaborated =
+                elaborated_use.is_some() || (self.layout_evidence().is_none() && elaborated);
             if elaborated {
-                // E1: no paste position makes the specifier declare a
-                // class. Check this before replaying lookup, which can
-                // itself refuse the tag query for the same early paste.
-                let first = ast.first(ast.strip_shadow(entity));
-                let frozen = first.index() < self.edit_front() && !self.is_moved(first);
-                if !frozen && self.place_of(first) != Some(place) {
+                // E1 needs the same entity as well as the same tag set.
+                let proved = if let Some(use_) = elaborated_use {
+                    self.moved_elaborated_use(use_, place, true)
+                } else {
+                    self.frozen_tag_from(ast.strip_shadow(entity), place)
+                        && self.sole_on_chain(entity, place, true)
+                };
+                if !proved {
                     return Err(rule::E1);
                 }
             }
@@ -2924,7 +3186,7 @@ impl<'a, 'c> View<'a, 'c> {
                     return Err(rule::CHAIN);
                 }
                 tally(arm::K_MEMBER);
-            } else if !self.sole_on_chain(entity, place, elaborated) {
+            } else if !elaborated && !self.sole_on_chain(entity, place, false) {
                 return Err(rule::CHAIN);
             }
             if elaborated {
@@ -3181,23 +3443,22 @@ impl<'a, 'c> View<'a, 'c> {
         Err(rule::CONTENT)
     }
 
-    /// True when namespace member `entity` is the only entity of its name
-    /// that namespace `place` and each namespace enclosing it in the view
-    /// hold ([`View::scope_entities`]): from anywhere in `place` its name
-    /// finds it, or nothing (an ill-formed program, outside the contract;
-    /// with `must_find`, for an elaborated-type-specifier that finding
-    /// nothing declares a new class ([basic.lookup.elab]), not: some
-    /// namespace on the chain holds it).
-    fn sole_on_chain(&self, entity: DeclId, place: NsRef, must_find: bool) -> bool {
+    /// End-of-unit upper bound: nowhere on the chain may lookup reach a
+    /// competing entity. For an elaborated specifier it must find at
+    /// least one type, and non-types do not take part ([basic.lookup.elab]).
+    fn sole_on_chain(&self, entity: DeclId, place: NsRef, types_only: bool) -> bool {
         let ast = self.ast;
         let target = self.entity_of(NsRef::Real(entity));
         let name = ast.decls.get(entity).name();
         let mut scope = Some(place);
         let mut found_any = false;
+        // A plain spelling of a namespace tag must still name a type
+        // in a signature. The layout rule only concerns tag creation.
+        let must_find = types_only || self.is_tag(entity);
         for _ in 0..CHAIN_BOUND {
             step(1);
             let Some(x) = scope else { return found_any || !must_find };
-            match self.scope_entities(x, name) {
+            match self.scope_entities(x, name, types_only) {
                 Some(found) if found.iter().all(|&f| f == target) => {
                     found_any |= !found.is_empty();
                 }
@@ -3464,8 +3725,14 @@ impl<'a, 'c> View<'a, 'c> {
     /// inline sets included), or `None` when reading them meets a
     /// refusal. Cached per query; the outer query's refusal state is
     /// kept apart.
-    fn scope_entities(&self, n: NsRef, name: DeclName) -> Option<std::rc::Rc<Vec<NsRef>>> {
-        if let Some(x) = self.scope_names.borrow().get(&(n, name)) {
+    fn scope_entities(
+        &self,
+        n: NsRef,
+        name: DeclName,
+        types_only: bool,
+    ) -> Option<std::rc::Rc<Vec<NsRef>>> {
+        let key = (n, name, types_only);
+        if let Some(x) = self.scope_names.borrow().get(&key) {
             return x.clone();
         }
         let saved_fail = self.fail.take();
@@ -3477,7 +3744,7 @@ impl<'a, 'c> View<'a, 'c> {
         let mut queue = vec![n];
         while let Some(x) = queue.pop() {
             step(1);
-            self.own_set(x, name, None, &|_| true, &mut |decl, _| {
+            self.own_set(x, name, None, &|d| !types_only || self.type_entry(d), &mut |decl, _| {
                 let e = self.entity_of(decl);
                 if entities.insert(e) {
                     out.push(e);
@@ -3493,7 +3760,7 @@ impl<'a, 'c> View<'a, 'c> {
         self.seen_max.set(saved_max);
         let failed = self.fail.replace(saved_fail).is_some();
         let v = if failed { None } else { Some(std::rc::Rc::new(out)) };
-        self.scope_names.borrow_mut().insert((n, name), v.clone());
+        self.scope_names.borrow_mut().insert(key, v.clone());
         v
     }
 
@@ -3672,9 +3939,7 @@ impl<'a, 'c> View<'a, 'c> {
                     names.push(ast.decls.get(d).name());
                 }
                 None => {
-                    if !ast.decl_extent(d).is_some_and(|e| ast.written_refs.is_macro_free(e.full))
-                        || !self.carried_names(d, &mut names, Carry::Lookup)
-                    {
+                    if !self.carried_names(d, &mut names, Carry::Lookup) {
                         h.every.push(pos);
                         continue;
                     }
@@ -3700,7 +3965,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// than [`Carry::Lookup`]), the names `d` may declare in the view
     /// instead: of the classes it names unqualified, only those an
     /// elaborated-type-specifier may declare anew in its new namespace
-    /// ([`View::names_tag_from`]'s test; none for a removal).
+    /// (none for a removal).
     fn carried_names(&self, d: DeclId, names: &mut Vec<DeclName>, carry: Carry) -> bool {
         let ast = self.ast;
         let decl = ast.decls.get(d);
@@ -3725,7 +3990,8 @@ impl<'a, 'c> View<'a, 'c> {
         if !ast.written_refs.is_on() || !ext.full.is_valid() {
             return false;
         }
-        let (lo, hi) = (ext.full.lo.to_raw(), ext.full.hi.to_raw());
+        let Some(full) = self.extent_file_range(ext.full) else { return false };
+        let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
         // The classes its elaborated-type-specifiers declare
         // ([`View::tag_carriers`]): members of its lexical context
         // written inside it.
@@ -3740,7 +4006,16 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let home = semantic_namespace(ast, d);
         names.extend(self.extentless_tags().iter().filter(|&&(h, _)| h == home).map(|&(_, n)| n));
-        // The classes it names ([`View::names_tag_from`]).
+        if matches!(carry, Carry::Lookup) {
+            if let Some(table) = self.layout_evidence()
+                && let Some((_, uses)) = self.elaborated_in(d, table)
+            {
+                names.extend(uses.iter().map(|u| u.name));
+            }
+            return true;
+        }
+        // Retain the signature stability test's delta-name envelope.
+        let (lo, hi) = (ext.full.lo.to_raw(), ext.full.hi.to_raw());
         let refs = &ast.written_refs;
         self.with_ref_index(|index| {
             let first = index.unqual.partition_point(|&(l, _)| l < lo);
@@ -5011,6 +5286,7 @@ impl<'a, 'c> View<'a, 'c> {
             Written::Unknown => self.touches_nested_names(),
             Written::Known { names, global, aliases, .. } => {
                 self.touches_names(names, *global, at)
+                    || names.iter().any(|&n| self.tag_name_stable(n).is_err())
                     || (!aliases.is_empty() && depth >= ALIAS_DEPTH_BOUND)
                     || aliases
                         .iter()
@@ -5485,6 +5761,11 @@ impl<'a, 'c> View<'a, 'c> {
     ) -> NsLookup {
         let ast = self.ast;
         let mut out = NsLookup::default();
+        if let Err(d) = self.tag_name_stable(name) {
+            tally(rule::ELABORATED_TAG);
+            self.refuse(NsViewError::Unanswerable(d));
+            return out;
+        }
         let check = routes && !self.cf.is_empty();
         let mut reports: Vec<RouteReport> = Vec::new();
         let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();

@@ -124,6 +124,7 @@ impl<'a> Preprocessor<'a, '_> {
         crate::profile::time!(t_directive_ns);
         crate::profile::count!(directives);
         self.dir_hash = hash.span.lo;
+        self.note_directive_site(hash.span.lo);
         self.start_directive();
         // For include-guard detection: were tokens read before this
         // directive? (Its own tokens count as read from here on.)
@@ -1527,6 +1528,12 @@ impl Preprocessor<'_, '_> {
         Some(enter)
     }
 
+    fn note_directive_site(&mut self, at: Loc) {
+        if let Some(sites) = &mut self.directive_sites {
+            sites.push(at);
+        }
+    }
+
     /// Skips a group that is not included, up to the directive that ends
     /// it (clang `SkipExcludedConditionalBlock`). Tokens are lexed
     /// without diagnostics or macro lookups; nested conditionals are
@@ -1561,12 +1568,12 @@ impl Preprocessor<'_, '_> {
             let top = self.frames.len() - 1;
             let t = self.lex_raw_from(top);
             crate::profile::count!(skip_tokens);
-            match t.kind {
-                TokKind::Eof => {
+            match (t.kind, t.flags.contains(TokFlags::START_OF_LINE)) {
+                (TokKind::Eof, _) => {
                     self.unlex_file_tok(t);
                     break;
                 }
-                TokKind::Punct(Punct::Hash) if t.flags.contains(TokFlags::START_OF_LINE) => {}
+                (TokKind::Punct(Punct::Hash), true) => self.note_directive_site(t.span.lo),
                 _ => {
                     // The rest of a non-directive line cannot matter
                     // unless it could open a comment or a literal.
