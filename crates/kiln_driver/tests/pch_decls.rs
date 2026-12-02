@@ -1749,13 +1749,15 @@ template <> inline double conv<double>(const char *s, char **e) { return s[0] - 
 template <class T> T pick(T a) { return a; }
 template <> inline int pick(int a) { return a + 1; }
 template <> constexpr long pick<long>(long a) { return a * 2; }
+template <class T> int default_value(T, int n = sizeof(T));
+template <> inline int default_value<int>(int, int actual) { return actual + 1; }
 inline double use() { return conv<double>(\"3\", nullptr) + pick(1) + pick(2L); }
 }
 ";
     let tu = "\
 template <> float n::conv<float>(const char *s, char **) { return 1.5f; }
 static_assert(n::pick(5L) == 10);
-int main() { return n::use() == 3.5 + 2 + 4 && n::conv<float>(\"\", nullptr) == 1.5f && n::pick('a') == 'a' ? 0 : 1; }
+int main() { return n::use() == 3.5 + 2 + 4 && n::conv<float>(\"\", nullptr) == 1.5f && n::pick('a') == 'a' && n::default_value(1) == sizeof(int) + 1 ? 0 : 1; }
 ";
     snapshot_agrees("wp1352f", header, tu);
     let d = scratch("wp1352f-redef");
