@@ -1530,7 +1530,15 @@ impl<'a> Cg<'a> {
             && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
             && self.fn_internal(m)
         {
-            let _ = mangle::mangle_decl(ast, &mut self.anon, ast.first(m));
+            let first = ast.first(m);
+            let _ = if matches!(
+                ast.decls.get(m).kind(),
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+            ) {
+                mangle::mangle_structor(ast, &mut self.anon, first, mangle::Structor::Base)
+            } else {
+                mangle::mangle_decl(ast, &mut self.anon, first)
+            };
         }
     }
 
@@ -1541,8 +1549,14 @@ impl<'a> Cg<'a> {
     fn reserve_eager_function_name(&mut self, f: DeclId) {
         let ast = self.ast;
         let n = ast.decls.get(f);
-        if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion)
-            && !n.has(DeclFlags::INVALID)
+        if matches!(
+            n.kind(),
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConversion
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+        ) && !n.has(DeclFlags::INVALID)
             && !n.has(DeclFlags::DEPENDENT_CTX)
             && ast
                 .decls
