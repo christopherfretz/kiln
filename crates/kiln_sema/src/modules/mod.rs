@@ -779,32 +779,7 @@ impl Sema<'_, '_> {
     /// S6, since a later unit's own `#include` of a guarded header does
     /// not redeclare it.
     fn module_scope_decl(&self, raw: DeclId) -> Option<DeclId> {
-        let mut d = raw;
-        let n = self.ast.decls.get(d);
-        let purview_shadow =
-            n.kind() == DeclKind::UsingShadow && self.ast.modules.owner(raw).purview;
-        let implicit = n.has(DeclFlags::IMPLICIT) && !purview_shadow;
-        if n.kind() == DeclKind::Namespace || implicit || !n.loc().is_valid() {
-            return None;
-        }
-        let mut c = n.ctx()?;
-        loop {
-            match self.ast.decls.get(c).kind() {
-                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(c).ctx()?,
-                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(d),
-                // A scoped enumeration's enumerator is found only by a
-                // qualified lookup naming the enumeration, which is then
-                // reachable: the enumerator is a member, visible with it
-                // ([module.reach]/5, clang `isVisible` of a member of a
-                // reachable scope).
-                DeclKind::Enum if d == raw && self.is_scoped_enum(c) => return None,
-                DeclKind::Enum if d == raw => {
-                    d = c;
-                    c = self.ast.decls.get(c).ctx()?;
-                }
-                _ => return None,
-            }
-        }
+        self.ast.module_scope_decl(raw)
     }
 
     /// True if `raw` (a lookup result before looking through using
@@ -826,18 +801,7 @@ impl Sema<'_, '_> {
     /// (the global module is one module: [module.global.frag]/1,
     /// spec/modules.md §6). `None` when no declaration is visible.
     pub(crate) fn module_visible_redecl(&self, raw: DeclId) -> Option<DeclId> {
-        if self.module_visible(raw) {
-            return Some(raw);
-        }
-        // A template's redeclarations are its pattern's ([temp.decls]/1).
-        if let Some(pattern) = self.ast.template_info(raw).and_then(|t| t.pattern) {
-            return self
-                .ast
-                .redecls_of(pattern)
-                .filter_map(|p| self.ast.described_template(p))
-                .find(|&t| t != raw && self.module_visible(t));
-        }
-        self.ast.redecls_of(raw).find(|&x| x != raw && self.module_visible(x))
+        self.ast.module_visible_redecl_with(raw, |d| self.module_visible(d))
     }
 
     /// The declarations a lookup of `name` that found nothing would find
@@ -1001,32 +965,13 @@ impl Sema<'_, '_> {
     }
 
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
-        let mt = &self.ast.modules;
-        let cur = self.modules.cur();
-        if o.unit == cur {
-            return true;
-        }
-        let i = d.index();
-        if let Some(u) = mt.units.get(usize::from(cur)) {
-            let k = u.merged.partition_point(|&(_, hi)| hi <= i);
-            if u.merged.get(k).is_some_and(|&(lo, _)| lo <= i) {
-                return true;
-            }
-        }
-        let u = usize::from(o.unit);
-        if !self.modules.visible.get(u).copied().unwrap_or(false) {
-            return false;
-        }
-        let Some(info) = mt.units.get(u) else { return true };
-        if !info.kind.is_named() {
-            return true;
-        }
-        if !o.purview {
-            return false;
-        }
-        o.exported
-            || self.modules.same.get(u).copied().unwrap_or(false)
-            || mt.owner(self.ast.first(d)).exported
+        self.ast.module_visible_owner(
+            d,
+            o,
+            self.modules.cur(),
+            &self.modules.visible,
+            &self.modules.same,
+        )
     }
 
     /// ADL ([basic.lookup.argdep]/4): `raw` is found when it is visible,

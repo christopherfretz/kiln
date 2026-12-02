@@ -2473,8 +2473,7 @@ impl Sema<'_, '_> {
     }
 
     pub(crate) fn is_scoped_enum(&self, en: DeclId) -> bool {
-        let def = self.ast.definition(en).unwrap_or(en);
-        self.ast.decls.enumeration(def).is_some_and(EnumData::is_scoped)
+        self.ast.is_scoped_enum(en)
     }
 
     /// [dcl.fct]/5: a parameter of array type "array of T" becomes
@@ -10756,7 +10755,7 @@ impl Sema<'_, '_> {
 impl Sema<'_, '_> {
     /// The type of tag `d` (shared by all its redeclarations).
     pub fn tag_type(&self, d: DeclId) -> QualType {
-        self.ast.decls.get(self.ast.first(d)).ty().unwrap_or(QualType::ERROR)
+        self.ast.tag_type(d)
     }
 
     /// The type an elaborated-type-specifier or class-specifier names:
@@ -14835,41 +14834,7 @@ impl Sema<'_, '_> {
     /// distinct entities that are not one overload set. A set with a
     /// dependent using-declarator is resolved at instantiation.
     pub(crate) fn is_ambiguous_lookup(&self, found: &crate::lookup::Found) -> bool {
-        if found.ambiguity.is_some() {
-            return true;
-        }
-        // Declarations of one entity, and type names of one type, are
-        // not ambiguous ([basic.lookup.general]/1, [dcl.typedef]/3;
-        // clang `resolveKind`'s `UniqueTypes`). An invalid declaration (a
-        // redefinition) is ignored, as `resolveKind` does.
-        let mut types: Vec<QualType> = Vec::new();
-        let mut decls: Vec<DeclId> = Vec::new();
-        for &x in &found.decls {
-            let d = self.ast.strip_shadow(x);
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
-                continue;
-            }
-            if let Some(c) = self.designated_type(d) {
-                if !types.contains(&c) {
-                    types.push(c);
-                }
-            } else if !decls.contains(&self.ast.first(d)) {
-                decls.push(self.ast.first(d));
-            }
-        }
-        types.len() + decls.len() > 1
-            && !found.decls.iter().any(|&x| {
-                matches!(
-                    self.kind_of(self.ast.strip_shadow(x)),
-                    DeclKind::UnresolvedUsingValue
-                        | DeclKind::UnresolvedUsingTypename
-                        | DeclKind::UnresolvedUsingIfExists
-                )
-            })
-            && !found.decls.iter().all(|&x| {
-                let k = self.kind_of(self.ast.strip_shadow(x));
-                k.is_function() || k == DeclKind::FunctionTemplate
-            })
+        found.ambiguity.is_some() || self.ast.is_ambiguous_ordinary_lookup(&found.decls)
     }
 
     /// Whether `found`, a lookup for a nested-name-specifier, a
@@ -14879,45 +14844,7 @@ impl Sema<'_, '_> {
     /// types (a typedef-name counting as its type) or two templates.
     /// Class-scope results are [`Sema::diagnose_member_ambiguity`]'s.
     pub(crate) fn is_ambiguous_namespace_scope_lookup(&self, found: &crate::lookup::Found) -> bool {
-        #[derive(PartialEq)]
-        enum Key {
-            Namespace(DeclId),
-            Type(QualType),
-            Other(DeclId),
-        }
-        if found.decls.len() < 2 || found.ambiguity.is_some() {
-            return false;
-        }
-        let mut keys: Vec<Key> = Vec::new();
-        for &x in &found.decls {
-            let d = self.ast.strip_shadow(x);
-            let in_namespace = self.ast.decls.get(d).ctx().is_some_and(|c| {
-                matches!(
-                    self.kind_of(self.ast.redecl_context(c)),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                )
-            });
-            if !in_namespace || self.ast.decls.get(d).has(DeclFlags::INVALID) {
-                return false;
-            }
-            let key = match self.kind_of(d) {
-                DeclKind::Namespace => Key::Namespace(self.ast.first(d)),
-                DeclKind::NamespaceAlias => {
-                    Key::Namespace(self.ast.first(self.ast.resolve_alias(d)))
-                }
-                DeclKind::UnresolvedUsingTypename | DeclKind::UnresolvedUsingIfExists => {
-                    return false;
-                }
-                _ => match self.designated_type(d) {
-                    Some(t) => Key::Type(t),
-                    None => Key::Other(self.ast.first(d)),
-                },
-            };
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
-        keys.len() > 1
+        found.ambiguity.is_none() && self.ast.is_ambiguous_namespace_scope_lookup(&found.decls)
     }
 
     /// The canonical type a type declaration `d` designates (a typedef's
@@ -14925,17 +14852,7 @@ impl Sema<'_, '_> {
     /// lookup ([class.member.lookup]/3, [dcl.typedef]/3); `None` for a
     /// non-type or a dependent using-declaration.
     pub(crate) fn designated_type(&self, d: DeclId) -> Option<QualType> {
-        let k = self.kind_of(d);
-        if !is_type_kind(k) || k == DeclKind::UnresolvedUsingTypename {
-            return None;
-        }
-        let ty =
-            if matches!(k, DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TemplateTypeParm) {
-                self.ast.decls.get(d).ty()?
-            } else {
-                self.tag_type(d)
-            };
-        Some(self.ast.types.canonical(ty))
+        self.ast.designated_type(d)
     }
 
     /// The declaration an ambiguous lookup `found` recovers with when one

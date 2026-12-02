@@ -1972,43 +1972,61 @@ as the parser options take it.
 #### Exact-path edited re-run (WP-3994)
 
 `kiln_driver::exact_path::run_exact_path(p_ast, p_sm, argv0, command_line, options, edit, f)`
-supports tooling clients that fall back from an incremental view query by
-applying the edit for real and running Kiln's plain namespace-qualified
-lookup on the edited program `P'`:
+(and `run_exact_path_with_config(..., p_config, ...)`) supports tooling
+clients that fall back from an incremental view query by applying the edit
+for real and running Kiln's unified namespace-qualified lookup on the edited
+program `P'`:
 
-- **Overlay application and input validation:** `ExactPathEdit` carries
-  per-file byte-range replacements (`FileEdit` / `TextReplacement`) and
-  explicitly moved declarations (`MovedDecl`: `P` `DeclId` plus destination
-  file and pasted §19 byte range in `P'`). Every replacement is validated for
-  bounds and non-overlap (duplicate file edits, out-of-bounds ranges,
-  overlapping ranges, duplicate empty insertions at one offset, and malformed
-  moves return structured `ExactPathError` variants without panicking),
-  applied to each file's decoded bytes (preferring `P`'s loaded
-  `SourceManager` text, then any base `options.overlay`, then disk), and
-  mounted into a fresh `kiln_source::Overlay` passed to `run_front_end`.
-- **Same TU configuration and PCH-equivalence refusal:** `P'` runs through
+- **Overlay application and strict edit/move validation:** `ExactPathEdit`
+  carries per-file byte-range replacements (`FileEdit` / `TextReplacement`)
+  and explicitly moved declarations (`MovedDecl`: `P` `DeclId` plus
+  destination file and pasted §19 byte range in `P'`). Every replacement is
+  validated for bounds and non-overlap (duplicate file edits, out-of-bounds
+  ranges, overlapping ranges, and duplicate empty insertions at one offset
+  return structured `ExactPathError` variants without panicking), applied to
+  each file's decoded bytes (preferring `P`'s loaded `SourceManager` text,
+  then any base `options.overlay`, then disk), and mounted into a fresh
+  `kiln_source::Overlay` passed to `run_front_end`. Every `MovedDecl` is
+  strictly validated (`ExactPathError::InvalidMove` on failure, never silently
+  `NoCounterpart`): the declaration id must be in range and unique, its
+  original §19 range in `P` must be removed/covered by `file_edits`, the
+  target file must exist and be loaded in `P'`, and `[target_start,
+  target_end)` must be non-empty, within the target file's length, contained
+  within an inserted replacement span of that file's edit, and aligned on
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries.
+- **Configuration equivalence and PCH refusal:** `P'` runs through
   `run_front_end` with the exact `argv0`, expanded `command_line`,
   `options.environment`, `options.working_directory`, and `options.pch_probe`
   of the TU, enabling `FrontEndOptions::decl_extents = true` on `P'` without
   altering C++ language semantics. `P` must have been parsed with
   `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled` otherwise).
-  Because snapshot-prefix loading for overlaid runs is a later work package,
-  any PCH flag (`-include-pch`, `-Xclang -include-pch`, `-emit-pch`, or a
-  probed `<h>.pch`/`.gch` when `options.pch_probe` is true) is refused with
-  `ExactPathError::PchRefused` rather than parsing under a different
-  configuration.
-- **Total declaration map and lookup helper:** inside `f(&ExactPathUnit)`,
-  the caller sees `unit.front_end` (`&FrontEnd` for `P'`) and `unit.decl_map`
-  (`&DeclMap`, spec/ast.md §4.3.2), with `unit.lookup_ns_qualified`,
-  `unit.lookup_ns_qualified_name`, `unit.lookup_ns_qualified_from_p`, and
-  `unit.lookup_ns_path` returning `MappedNsLookupResult` (`P'` `DeclId`s
-  annotated with `P` pre-images). `run_exact_path` returns
+  Before building `DeclMap` or invoking `f`, `run_exact_path` compares `P`'s
+  and `P'`'s `<built-in>` predefines buffer, `<command line>` buffer
+  (`-D`/`-U`/`-include`/`-imacros`), and `Ast` language/target options
+  (`lang_c`, `freestanding`, `contract_semantic`, target builtin layout, type
+  options), and `run_exact_path_with_config` additionally checks
+  `ExactPathConfig::from_front_end` (full `LangStd`, `Target`, and semantic
+  `ParseOptions`), refusing any difference with
+  `ExactPathError::ConfigMismatch`. Any PCH flag (`-include-pch`,
+  `-Xclang -include-pch`, `-emit-pch`, or a probed `<h>.pch`/`.gch` detected
+  via structured `DiagId::drv_front_end_unsupported` + arg `"-include-pch"`
+  when `options.pch_probe` is true) is refused with
+  `ExactPathError::PchRefused`.
+- **Total declaration map, module visibility, and lookup helper:** inside
+  `f(&ExactPathUnit)`, the caller sees `unit.front_end` (`&FrontEnd` for `P'`)
+  and `unit.decl_map` (`&DeclMap`, spec/ast.md §4.3.3), with
+  `unit.lookup_ns_qualified`, `unit.lookup_ns_qualified_name`,
+  `unit.lookup_ns_qualified_from_p`, and `unit.lookup_ns_path` calling the
+  unified `kiln_ast` lookup core (spec/ast.md §4.3.2, respecting C++20 module
+  visibility so non-exported imported module declarations are hidden) and
+  returning `MappedNsLookupResult` (`P'` `DeclId`s annotated with `P`
+  pre-images). `run_exact_path` returns
   `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap> }`.
 - **Parallel safety, bounded memory, and determinism:** zero global mutable
   state; many worker threads may call `run_exact_path` concurrently sharing
-  `&p_ast` and `&p_sm` read-only. Every `P'` AST, source manager,
-  preprocessor, and Oven is dropped when `run_exact_path` returns, and
-  `DeclMap` is reclaimed when `ExactPathReport` drops. Identical inputs
+  `&p_ast`, `&p_sm`, and `&ExactPathConfig` read-only. Every `P'` AST, source
+  manager, preprocessor, and Oven is dropped when `run_exact_path` returns,
+  and `DeclMap` is reclaimed when `ExactPathReport` drops. Identical inputs
   produce byte-identical `DeclMap` and lookup answers sequentially and across
   threads. Tests: `crates/kiln_driver/tests/exact_path_lookup.rs`.
 

@@ -25,6 +25,12 @@ pub trait DiagSink {
     /// Receives one diagnostic (with its notes).
     fn emit(&mut self, sm: &SourceManager, d: &Diagnostic);
 
+    /// Receives one diagnostic together with its raw template arguments
+    /// (empty for synthetic diagnostics). Default forwards to [`Self::emit`].
+    fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, _args: &[String]) {
+        self.emit(sm, d);
+    }
+
     /// Flushes buffered output.
     fn flush(&mut self) {}
 }
@@ -32,6 +38,10 @@ pub trait DiagSink {
 impl<S: DiagSink + ?Sized> DiagSink for Box<S> {
     fn emit(&mut self, sm: &SourceManager, d: &Diagnostic) {
         (**self).emit(sm, d);
+    }
+
+    fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, args: &[String]) {
+        (**self).emit_with_args(sm, d, args);
     }
 
     fn flush(&mut self) {
@@ -506,36 +516,44 @@ impl<'sm> DiagEngine<'sm> {
         if !d.allow_duplicate && d.span.is_valid() {
             st.seen.insert((id, d.span, d.context));
         }
-        let record = if level == Level::Error
+        let (record, args) = if level == Level::Error
             && self.error_limit != 0
             && self.errors.load(Ordering::Acquire) >= self.error_limit
         {
-            Diagnostic {
-                id: Some(DiagId::diag_too_many_errors),
-                level: Level::Fatal,
-                message: crate::template::render(DiagId::diag_too_many_errors.template(), &[]),
-                span: Span::INVALID,
-                labels: Vec::new(),
-                fixits: Vec::new(),
-                option: Some("-ferror-limit=".to_string()),
-                notes: Vec::new(),
-            }
+            (
+                Diagnostic {
+                    id: Some(DiagId::diag_too_many_errors),
+                    level: Level::Fatal,
+                    message: crate::template::render(DiagId::diag_too_many_errors.template(), &[]),
+                    span: Span::INVALID,
+                    labels: Vec::new(),
+                    fixits: Vec::new(),
+                    option: Some("-ferror-limit=".to_string()),
+                    notes: Vec::new(),
+                },
+                Vec::new(),
+            )
         } else {
-            Diagnostic {
-                id: Some(id),
-                level,
-                message: d.message(),
-                span: d.span,
-                notes: d.notes.iter().map(Diagnostic::from_note).collect(),
-                labels: d.labels,
-                fixits: d.fixits,
-                option: option_suffix(id, level, &self.undef_prefixes),
-            }
+            let message = d.message();
+            let notes = d.notes.iter().map(Diagnostic::from_note).collect();
+            (
+                Diagnostic {
+                    id: Some(id),
+                    level,
+                    message,
+                    span: d.span,
+                    notes,
+                    labels: d.labels,
+                    fixits: d.fixits,
+                    option: option_suffix(id, level, &self.undef_prefixes),
+                },
+                d.args,
+            )
         };
         self.count_record(id, &record);
         match &mut st.capture {
             Some(c) => c.push(record),
-            None => st.sink.emit(self.sm, &record),
+            None => st.sink.emit_with_args(self.sm, &record, &args),
         }
     }
 

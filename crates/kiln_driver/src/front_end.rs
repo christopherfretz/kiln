@@ -365,6 +365,8 @@ pub struct FrontEndReport<R> {
 pub struct FirstError {
     /// Its id; `None` for a free-text diagnostic.
     pub id: Option<DiagId>,
+    /// The structured template arguments of this diagnostic, if any.
+    pub args: Vec<String>,
     /// The message as the text sink prints it after `error: ` (with the
     /// ` [option]` suffix when the command line shows options).
     pub message: String,
@@ -725,6 +727,10 @@ struct Tee {
 
 impl DiagSink for Tee {
     fn emit(&mut self, sm: &SourceManager, d: &Diagnostic) {
+        self.emit_with_args(sm, d, &[]);
+    }
+
+    fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, args: &[String]) {
         if matches!(d.level, Level::Error | Level::Fatal) {
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             if first.is_none() {
@@ -741,11 +747,11 @@ impl DiagSink for Tee {
                     line,
                     column,
                 });
-                *first = Some(FirstError { id: d.id, message, at });
+                *first = Some(FirstError { id: d.id, args: args.to_vec(), message, at });
             }
         }
         if let Some(s) = &mut self.inner {
-            s.emit(sm, d);
+            s.emit_with_args(sm, d, args);
         }
     }
 

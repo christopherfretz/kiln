@@ -4,16 +4,20 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::ids::DeclId;
-use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::{DeclId, ExprId};
+use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
+use kiln_ast::types::Nns;
 use kiln_driver::exact_path::{
-    DeclMap, ExactPathEdit, ExactPathError, FileEdit, MappedNsLookupResult, MovedDecl,
-    NsLookupKind, TextReplacement, UnmappedReason, run_exact_path,
+    DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit, MappedNsLookupResult,
+    MovedDecl, NsLookupKind, TextReplacement, UnmappedReason, run_exact_path,
+    run_exact_path_with_config,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
@@ -918,16 +922,17 @@ namespace E {
         // - `modified_decl` changed in-place (length grows) -> ExtentChangedByEdit
         // - `deleted_decl` deleted -> DeletedByEdit
         // - `after_edit` shifts accurately -> Mapped
-        // - `orphan_move` points to a bogus target range -> NoCounterpart
-        // - `compete_a` and `compete_b` both claim `after_edit`'s shifted range?
-        //   Wait: `compete_a` and `compete_b` have different names than `after_edit`,
-        //   so instead let's test two `P` decls with the SAME name competing for one
-        //   `P'` decl in a separate mini-case below!
+        // - `orphan_move` removed and replaced with a different DeclKind at the
+        //   pasted range -> valid move edit, NoCounterpart in DeclMap!
+        let orphan_fr = p_ast.decl_extents.decl_file_range(orphan, p_sm).unwrap();
         let new_mod_text = "int modified_decl = 200000;";
+        let orphan_paste = "struct orphan_move {};";
         let delta_mod = new_mod_text.len() as i64 - i64::from(mod_fr.end - mod_fr.start);
         let delta_del = -(i64::from(del_fr.end) - i64::from(del_fr.start));
         let expected_after_start = (i64::from(after_fr.start) + delta_mod + delta_del) as u32;
         let expected_after_end = (i64::from(after_fr.end) + delta_mod + delta_del) as u32;
+        let orphan_target_start = (i64::from(orphan_fr.start) + delta_mod + delta_del) as u32;
+        let orphan_target_end = orphan_target_start + orphan_paste.len() as u32;
 
         let edit = ExactPathEdit {
             file_edits: vec![FileEdit {
@@ -935,13 +940,14 @@ namespace E {
                 replacements: vec![
                     TextReplacement::new(mod_fr.start, mod_fr.end, new_mod_text),
                     TextReplacement::delete(del_fr.start, del_fr.end),
+                    TextReplacement::new(orphan_fr.start, orphan_fr.end, orphan_paste),
                 ],
             }],
             moves: vec![MovedDecl {
                 decl: orphan,
                 target_file: main_path.clone(),
-                target_start: 0,
-                target_end: 5,
+                target_start: orphan_target_start,
+                target_end: orphan_target_end,
             }],
         };
 
@@ -970,32 +976,47 @@ namespace E {
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
 
-    // 5c. Ambiguity test: two `P` decls with the same kind & name both claim
-    //     the SAME target range in `P'` -> BOTH unmapped as `Ambiguous` (1-to-1
-    //     invariant preserved, never guessed!).
-    let ambig_code = "namespace A { void dup(int) {} }\nnamespace B { void dup(double) {} }\n";
+    // 5c. Ambiguity test: two `P` decls with the same kind & name are both
+    //     deleted and both claim the SAME pasted range in `P'` -> BOTH unmapped
+    //     as `Ambiguous` (1-to-1 invariant preserved, never guessed!).
+    let ambig_code =
+        "namespace A { void dup(int) {} }\nnamespace B { void dup(double) {} }\nnamespace C {}\n";
     let ambig_path = scratch.write("ambig.cpp", ambig_code.as_bytes());
     let ambig_cl = argv(&["-fsyntax-only", "-std=c++20", ambig_path.to_str().unwrap()]);
     run_front_end("kiln++", &ambig_cl, opts_with_extents(), |fe_p| {
         let a_dup = find_decl_in_ns(fe_p.ast, "A", "dup", DeclKind::Function);
         let b_dup = find_decl_in_ns(fe_p.ast, "B", "dup", DeclKind::Function);
         let a_fr = fe_p.ast.decl_extents.decl_file_range(a_dup, fe_p.sm).unwrap();
+        let b_fr = fe_p.ast.decl_extents.decl_file_range(b_dup, fe_p.sm).unwrap();
+        let c_openings = find_ns_openings(fe_p.ast, "C");
+        let paste_at = paste_offset_for_dst(fe_p.ast, fe_p.sm, &c_openings, true);
+        let pasted = "void dup(int) {}";
+        let insert_text = format!(" {pasted} ");
+        let del_total = (a_fr.end - a_fr.start) + (b_fr.end - b_fr.start);
+        let target_start = paste_at - del_total + 1;
+        let target_end = target_start + pasted.len() as u32;
 
-        // Claim both a_dup and b_dup move to a_fr in P' (no edit needed!).
         let edit = ExactPathEdit {
-            file_edits: vec![],
+            file_edits: vec![FileEdit {
+                path: ambig_path.clone(),
+                replacements: vec![
+                    TextReplacement::delete(a_fr.start, a_fr.end),
+                    TextReplacement::delete(b_fr.start, b_fr.end),
+                    TextReplacement::insert(paste_at, insert_text),
+                ],
+            }],
             moves: vec![
                 MovedDecl {
                     decl: a_dup,
                     target_file: ambig_path.clone(),
-                    target_start: a_fr.start,
-                    target_end: a_fr.end,
+                    target_start,
+                    target_end,
                 },
                 MovedDecl {
                     decl: b_dup,
                     target_file: ambig_path.clone(),
-                    target_start: a_fr.start,
-                    target_end: a_fr.end,
+                    target_start,
+                    target_end,
                 },
             ],
         };
@@ -1087,22 +1108,48 @@ fn pch_flags_are_refused_with_structured_error() {
         .unwrap_err();
         assert!(matches!(err3, ExactPathError::PchRefused { .. }), "{err3:?}");
 
-        // With pch_probe = false, -include pre.h parses the header directly
-        // without PCH and succeeds!
+        // With pch_probe = false, passing -include pre.h against a P parsed
+        // WITHOUT -include pre.h is caught as ConfigMismatch.
         let mut no_probe = opts_with_extents();
         no_probe.pch_probe = false;
-        let ok = run_exact_path(
+        let mismatch = run_exact_path(
             fe_p.ast,
             fe_p.sm,
             "kiln++",
             &cl3,
-            no_probe,
+            no_probe.clone(),
             &ExactPathEdit::default(),
-            |u| u.front_end.ast.lookup_ns_qualified_name(u.front_end.ast.tu, "pre_val", NsLookupKind::Ordinary).is_found(),
+            |_| (),
         )
+        .unwrap_err();
+        assert!(matches!(mismatch, ExactPathError::ConfigMismatch { .. }), "{mismatch:?}");
+
+        // When P itself was also parsed with -include pre.h and pch_probe = false,
+        // exact-path re-run matches configuration and succeeds!
+        run_front_end("kiln++", &cl3, no_probe.clone(), |fe_with_inc| {
+            let ok = run_exact_path(
+                fe_with_inc.ast,
+                fe_with_inc.sm,
+                "kiln++",
+                &cl3,
+                no_probe,
+                &ExactPathEdit::default(),
+                |u| {
+                    u.front_end
+                        .ast
+                        .lookup_ns_qualified_name(
+                            u.front_end.ast.tu,
+                            "pre_val",
+                            NsLookupKind::Ordinary,
+                        )
+                        .is_found()
+                },
+            )
+            .unwrap();
+            assert_eq!(ok.report.errors, 0, "{:?}", ok.report.first_error);
+            assert_eq!(ok.report.value, Some(true));
+        })
         .unwrap();
-        assert_eq!(ok.report.errors, 0, "{:?}", ok.report.first_error);
-        assert_eq!(ok.report.value, Some(true));
     })
     .unwrap();
 }
@@ -1324,6 +1371,732 @@ int main_var = 0;
             assert!(u.decl_map.get(main_var).is_some());
         })
         .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 9. Sema-vs-helper differential test & the 3 ambiguity repros
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn sema_vs_helper_differential_and_three_ambiguity_repros() {
+    let scratch = Scratch::new("sema-diff");
+    let code = r"
+// Repro 1: equivalent typedefs via two using-directives -> Found (NOT Ambiguous)
+namespace Y1 { typedef int ty; }
+namespace Y2 { typedef int ty; }
+namespace Y { using namespace Y1; using namespace Y2; }
+
+// Repro 2: struct and typedef to same struct via two using-directives -> Found
+namespace Z { struct S {}; }
+namespace Z2 { typedef Z::S S; }
+namespace ZZ { using namespace Z; using namespace Z2; }
+
+// Repro 3: namespace and namespace-alias to same namespace -> P::NZ::x Found!
+namespace P1 { namespace NZ { int x = 7; } }
+namespace P2 { namespace NZ = P1::NZ; }
+namespace P { using namespace P1; using namespace P2; }
+
+// Rich lookup features: overloads, templates, inline ns, aliases, shadows,
+// diamond using-directives, hidden friends, and tag hiding.
+namespace Base {
+    int shared_var = 10;
+    void ovl(int) {}
+    void ovl(double) {}
+    template <class T> T id_fn(T v) { return v; }
+    enum Color { Red = 1 };
+    enum class Mode { Fast = 2 };
+    using AliasInt = int;
+}
+namespace MidA { using namespace Base; }
+namespace MidB { using namespace Base; }
+namespace Diamond { using namespace MidA; using namespace MidB; }
+
+namespace Inl {
+    inline namespace V1 {
+        int inl_val = 42;
+        void inl_fn(int) {}
+    }
+    using Base::shared_var;
+    using Base::ovl;
+}
+namespace InlAlias = Inl;
+namespace InlAlias2 = InlAlias;
+
+namespace Friends {
+    struct Tag {
+        friend void hidden_friend(Tag) {}
+    };
+    int visible_var = 3;
+}
+
+namespace Hiding {
+    struct Thing { int m; };
+    int Thing = 5;
+}
+
+int driver() {
+    Y::ty a = 1;
+    ZZ::S b;
+    (void)b;
+    int c = P::NZ::x;
+    int d = Diamond::shared_var;
+    Diamond::ovl(1);
+    Diamond::ovl(1.5);
+    int e = Diamond::id_fn<int>(9);
+    int f = Base::Red;
+    Inl::ovl(2);
+    Inl::ovl(2.5);
+    int g = Inl::inl_val + Inl::shared_var + InlAlias2::inl_val;
+    InlAlias::inl_fn(g);
+    int h = Friends::visible_var;
+    Friends::Tag ft;
+    hidden_friend(ft);
+    int k = Hiding::Thing;
+    struct Hiding::Thing ht { k };
+    return a + c + d + e + f + g + h + ht.m;
+}
+";
+    let main_path = scratch.write("diff.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let ast = fe.ast;
+
+        // A. Explicitly check ALL THREE repros!
+        let y_ty_ord = ast.lookup_ns_path(&["Y"], "ty", NsLookupKind::Ordinary);
+        assert!(y_ty_ord.is_found(), "Y::ty (Ordinary) must be Found, got {y_ty_ord:?}");
+        let y_ty_type = ast.lookup_ns_path(&["Y"], "ty", NsLookupKind::Type);
+        assert!(y_ty_type.is_found(), "Y::ty (Type) must be Found, got {y_ty_type:?}");
+
+        let zz_s_ord = ast.lookup_ns_path(&["ZZ"], "S", NsLookupKind::Ordinary);
+        assert!(zz_s_ord.is_found(), "ZZ::S (Ordinary) must be Found, got {zz_s_ord:?}");
+        let zz_s_type = ast.lookup_ns_path(&["ZZ"], "S", NsLookupKind::Type);
+        assert!(zz_s_type.is_found(), "ZZ::S (Type) must be Found, got {zz_s_type:?}");
+        let zz_s_nested = ast.lookup_ns_path(&["ZZ"], "S", NsLookupKind::Nested);
+        assert!(zz_s_nested.is_found(), "ZZ::S (Nested) must be Found, got {zz_s_nested:?}");
+        let zz_s_tag = ast.lookup_ns_path(&["ZZ"], "S", NsLookupKind::Tag);
+        assert!(zz_s_tag.is_found(), "ZZ::S (Tag) must be Found, got {zz_s_tag:?}");
+
+        let p_nz = ast.lookup_ns_path(&["P"], "NZ", NsLookupKind::Namespace);
+        assert!(p_nz.is_found(), "P::NZ (Namespace) must be Found, got {p_nz:?}");
+        let p_nz_x = ast.lookup_ns_path(&["P", "NZ"], "x", NsLookupKind::Ordinary);
+        let expected_nz_x = find_decl_in_ns(ast, "NZ", "x", DeclKind::Var);
+        assert_eq!(
+            p_nz_x.single().map(|d| ast.first(d)),
+            Some(ast.first(expected_nz_x)),
+            "P::NZ::x must resolve uniquely to P1::NZ::x, got {p_nz_x:?}"
+        );
+
+        // B. Hidden friend is ADL-only -> NOT found by qualified lookup!
+        let hf = ast.lookup_ns_path(&["Friends"], "hidden_friend", NsLookupKind::Ordinary);
+        assert!(hf.is_not_found(), "ADL-only hidden friend must be NotFound, got {hf:?}");
+
+        // C. [basic.scope.hiding]/2: Hiding::Thing Ordinary -> Var, Tag -> CXXRecord, All -> both!
+        let hiding_var = find_decl_in_ns(ast, "Hiding", "Thing", DeclKind::Var);
+        let hiding_tag = find_decl_in_ns(ast, "Hiding", "Thing", DeclKind::CXXRecord);
+        assert_eq!(
+            ast.lookup_ns_path(&["Hiding"], "Thing", NsLookupKind::Ordinary).single(),
+            Some(hiding_var)
+        );
+        assert_eq!(
+            ast.lookup_ns_path(&["Hiding"], "Thing", NsLookupKind::Tag).single(),
+            Some(hiding_tag)
+        );
+        let hiding_all = ast.lookup_ns_path(&["Hiding"], "Thing", NsLookupKind::All);
+        assert!(hiding_all.is_found(), "Hiding::Thing (All) should be Found, got {hiding_all:?}");
+        assert_eq!(hiding_all.entries().len(), 2);
+
+        // D. Type positions match Sema's resolved types!
+        let driver_fn = find_decl_in_ns(ast, "", "driver", DeclKind::Function);
+        let mut checked_types = 0usize;
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).ctx() != Some(driver_fn) || ast.decls.get(d).kind() != DeclKind::Var
+            {
+                continue;
+            }
+            let vname = decl_ident(ast, d);
+            let vty = ast.types.canonical(ast.decls.get(d).ty().unwrap());
+            match vname {
+                "a" => {
+                    let helper_ty = ast.designated_type(y_ty_ord.entries()[0].decl).unwrap();
+                    assert_eq!(vty, helper_ty, "Y::ty canonical type mismatch");
+                    checked_types += 1;
+                }
+                "b" => {
+                    let helper_ty = ast.designated_type(zz_s_ord.entries()[0].decl).unwrap();
+                    assert_eq!(vty, helper_ty, "ZZ::S canonical type mismatch");
+                    checked_types += 1;
+                }
+                "ht" => {
+                    let helper_ty = ast.designated_type(hiding_tag).unwrap();
+                    assert_eq!(vty, helper_ty, "struct Hiding::Thing canonical type mismatch");
+                    checked_types += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(checked_types, 3);
+
+        // E. Walk EVERY qualified DeclRefExpr in the AST and assert Sema's
+        //    resolved entity is present in the helper's Found answer!
+        let mut checked_refs = 0usize;
+        for idx in 1..=ast.exprs.len() {
+            let e = ExprId::new(idx as u32);
+            if ast.exprs.get(e).kind() != ExprKind::DeclRefExpr {
+                continue;
+            }
+            let Some(extra) = ast.exprs.decl_ref_extra(e) else { continue };
+            let Some(qual) = extra.qualifier else { continue };
+            let ns = match ast.types.nns_view(qual) {
+                Nns::Global => ast.tu,
+                Nns::Namespace { ns, .. } => ns,
+                Nns::NamespaceAlias { alias, .. } => alias,
+                _ => continue,
+            };
+            let target = ast.exprs.decl(e);
+            let target_name = ast.decls.get(target).name();
+            let expected = ast
+                .spec_info(target)
+                .map_or_else(|| ast.first(target), |(_, s)| ast.first(s.template));
+            let res = ast.lookup_ns_qualified(ns, target_name, NsLookupKind::Ordinary);
+            assert!(
+                res.is_found(),
+                "qualified DeclRefExpr {e:?} (target {target:?}) expected Found, got {res:?}"
+            );
+            let found_entities: Vec<DeclId> =
+                res.entries().iter().map(|ent| ast.first(ent.decl)).collect();
+            assert!(
+                found_entities.contains(&expected),
+                "Sema target {expected:?} missing from helper Found {found_entities:?} for {e:?}"
+            );
+            checked_refs += 1;
+        }
+        assert!(
+            checked_refs >= 11,
+            "expected >= 11 qualified DeclRefExprs checked against Sema, got {checked_refs}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 10. MED-1: Module visibility on P' (exported vs non-exported module decls)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_visibility_hides_non_exported_decls_on_p_prime() {
+    let scratch = Scratch::new("mod-vis");
+    let m_cppm = scratch.write(
+        "m.cppm",
+        br"export module M;
+namespace ModNs {
+    export int exported_val = 10;
+    int hidden_val = 20;
+    export int exported_fn(int x) { return x + hidden_val; }
+    int hidden_fn(int x) { return x * 2; }
+}
+",
+    );
+    let m_pcm = scratch.0.join("m.pcm");
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let out = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "--precompile",
+            m_cppm.to_str().unwrap(),
+            "-o",
+            m_pcm.to_str().unwrap(),
+        ])
+        .current_dir(&scratch.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "precompile failed: {}", String::from_utf8_lossy(&out.stderr));
+
+    let main_cpp = scratch.write(
+        "main.cpp",
+        br"import M;
+namespace Local {
+    int kept = 1;
+    int edited = 2;
+}
+int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
+",
+    );
+    let mod_arg = format!("-fmodule-file=M={}", m_pcm.display());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", &mod_arg, main_cpp.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let edited = find_decl_in_ns(fe_p.ast, "Local", "edited", DeclKind::Var);
+        let fr = fe_p.ast.decl_extents.decl_file_range(edited, fe_p.sm).unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_cpp.clone(),
+                replacements: vec![TextReplacement::new(fr.start, fr.end, "int edited = 99;")],
+            }],
+            moves: vec![],
+        };
+        let res =
+            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
+                let exp_v = u.lookup_ns_path(&["ModNs"], "exported_val", NsLookupKind::Ordinary);
+                assert!(exp_v.is_found(), "exported_val must be visible, got {exp_v:?}");
+                let exp_f = u.lookup_ns_path(&["ModNs"], "exported_fn", NsLookupKind::Ordinary);
+                assert!(exp_f.is_found(), "exported_fn must be visible, got {exp_f:?}");
+                let hid_v = u.lookup_ns_path(&["ModNs"], "hidden_val", NsLookupKind::Ordinary);
+                assert!(
+                    hid_v.is_not_found(),
+                    "non-exported hidden_val must be NotFound, got {hid_v:?}"
+                );
+                let hid_f = u.lookup_ns_path(&["ModNs"], "hidden_fn", NsLookupKind::Ordinary);
+                assert!(
+                    hid_f.is_not_found(),
+                    "non-exported hidden_fn must be NotFound, got {hid_f:?}"
+                );
+            })
+            .unwrap();
+        assert_eq!(res.report.errors, 0, "{:?}", res.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 11. MED-2: Configuration equivalence check (ExactPathError::ConfigMismatch)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn config_mismatch_refuses_differing_tu_configurations() {
+    let scratch = Scratch::new("cfg-mismatch");
+    let main_path = scratch.write("main.cpp", b"namespace N { int x = FOO; }\n");
+    let main_str = main_path.to_str().unwrap();
+    let base_cl = argv(&["-fsyntax-only", "-std=c++20", "-DFOO=1", main_str]);
+
+    let r = run_front_end("kiln++", &base_cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+
+        // Identical config passes both run_exact_path and run_exact_path_with_config.
+        let ok1 = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &base_cl,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |u| u.lookup_ns_path(&["N"], "x", NsLookupKind::Ordinary).is_found(),
+        )
+        .unwrap();
+        assert_eq!(ok1.report.value, Some(true));
+
+        let ok2 = run_exact_path_with_config(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &base_cl,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |u| u.lookup_ns_path(&["N"], "x", NsLookupKind::Ordinary).is_found(),
+        )
+        .unwrap();
+        assert_eq!(ok2.report.value, Some(true));
+
+        // Differing -D value -> ConfigMismatch
+        let diff_def = argv(&["-fsyntax-only", "-std=c++20", "-DFOO=2", main_str]);
+        let err_def = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &diff_def,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_def, ExactPathError::ConfigMismatch { .. }), "{err_def:?}");
+
+        // Extra -D macro -> ConfigMismatch
+        let extra_def = argv(&["-fsyntax-only", "-std=c++20", "-DFOO=1", "-DEXTRA=9", main_str]);
+        let err_extra = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &extra_def,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_extra, ExactPathError::ConfigMismatch { .. }), "{err_extra:?}");
+
+        // Differing -std= -> ConfigMismatch
+        let diff_std = argv(&["-fsyntax-only", "-std=c++23", "-DFOO=1", main_str]);
+        let err_std = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &diff_std,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_std, ExactPathError::ConfigMismatch { .. }), "{err_std:?}");
+
+        // Differing -fno-exceptions -> ConfigMismatch
+        let diff_exc =
+            argv(&["-fsyntax-only", "-std=c++20", "-DFOO=1", "-fno-exceptions", main_str]);
+        let err_exc = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &diff_exc,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_exc, ExactPathError::ConfigMismatch { .. }), "{err_exc:?}");
+
+        // Non-macro parse option (-fno-access-control) caught by run_exact_path_with_config
+        let diff_parse =
+            argv(&["-fsyntax-only", "-std=c++20", "-DFOO=1", "-fno-access-control", main_str]);
+        let err_parse = run_exact_path_with_config(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &diff_parse,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_parse, ExactPathError::ConfigMismatch { .. }), "{err_parse:?}");
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 12. MED-3: Strict move validation (all 4 InvalidMove shapes)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn strict_move_validation_rejects_all_invalid_move_shapes() {
+    let scratch = Scratch::new("invalid-moves");
+    let code = r"
+namespace Src {
+    int move_me(int x) { return x + 1; }
+}
+namespace Dst {
+    int stay = 0;
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let moved = find_decl_in_ns(p_ast, "Src", "move_me", DeclKind::Function);
+        let dst_openings = find_ns_openings(p_ast, "Dst");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
+        let valid_edit = build_move_edit(p_ast, p_sm, &main_path, moved, paste_at);
+
+        // Shape 1a: target range shifted off by +3 bytes (extends past inserted span)
+        let mut off_by_3_both = valid_edit.clone();
+        off_by_3_both.moves[0].target_start += 3;
+        off_by_3_both.moves[0].target_end += 3;
+        let err_shift_both =
+            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &off_by_3_both, |_| ())
+                .unwrap_err();
+        assert!(matches!(err_shift_both, ExactPathError::InvalidMove { .. }), "{err_shift_both:?}");
+
+        // Shape 1b: target_start shifted off by +3 bytes only (starts on whitespace/mid-token)
+        let mut off_by_3_start = valid_edit.clone();
+        off_by_3_start.moves[0].target_start += 3;
+        let err_shift_start = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &off_by_3_start,
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_shift_start, ExactPathError::InvalidMove { .. }),
+            "{err_shift_start:?}"
+        );
+
+        // Shape 2: target range past EOF
+        let mut past_eof = valid_edit.clone();
+        past_eof.moves[0].target_start = 10_000;
+        past_eof.moves[0].target_end = 10_020;
+        let err2 =
+            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &past_eof, |_| ())
+                .unwrap_err();
+        assert!(matches!(err2, ExactPathError::InvalidMove { .. }), "{err2:?}");
+
+        // Shape 3: nonexistent target file
+        let mut missing_target = valid_edit.clone();
+        missing_target.moves[0].target_file = scratch.0.join("does_not_exist.cpp");
+        let err3 = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &missing_target,
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err3, ExactPathError::InvalidMove { .. }), "{err3:?}");
+
+        // Shape 4: moved declaration whose original range was NOT removed by any edit
+        let fr = p_ast.decl_extents.decl_file_range(moved, p_sm).unwrap();
+        let pasted_text = fr.text(p_sm).unwrap().to_owned();
+        let ins = format!("\n{pasted_text}\n");
+        let target_start = paste_at + 1;
+        let target_end = target_start + pasted_text.len() as u32;
+        let not_removed = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::insert(paste_at, ins)],
+            }],
+            moves: vec![MovedDecl {
+                decl: moved,
+                target_file: main_path.clone(),
+                target_start,
+                target_end,
+            }],
+        };
+        let err4 =
+            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &not_removed, |_| ())
+                .unwrap_err();
+        assert!(matches!(err4, ExactPathError::InvalidMove { .. }), "{err4:?}");
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 13. LOW-1: Twice-included unedited header disambiguates by inclusion order
+// ---------------------------------------------------------------------------
+
+#[test]
+fn twice_included_unedited_header_maps_one_to_one() {
+    let scratch = Scratch::new("twice-hdr");
+    let _twice_h = scratch.write("twice.h", b"extern int hdr_twice;\nextern void hdr_fn(int);\n");
+    let main_path = scratch.write(
+        "main.cpp",
+        br#"#include "twice.h"
+#include "twice.h"
+namespace App {
+    int editable = 1;
+}
+"#,
+    );
+    let cl = argv(&[
+        "-fsyntax-only",
+        "-std=c++20",
+        "-I",
+        scratch.0.to_str().unwrap(),
+        main_path.to_str().unwrap(),
+    ]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let hdr_vars: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                p_ast.decls.get(d).kind() == DeclKind::Var && decl_ident(p_ast, d) == "hdr_twice"
+            })
+            .collect();
+        let hdr_fns: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                p_ast.decls.get(d).kind() == DeclKind::Function && decl_ident(p_ast, d) == "hdr_fn"
+            })
+            .collect();
+        assert_eq!(hdr_vars.len(), 2, "expected 2 hdr_twice decls from double include");
+        assert_eq!(hdr_fns.len(), 2, "expected 2 hdr_fn decls from double include");
+
+        let editable = find_decl_in_ns(p_ast, "App", "editable", DeclKind::Var);
+        let fr = p_ast.decl_extents.decl_file_range(editable, fe_p.sm).unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::new(fr.start, fr.end, "int editable = 42;")],
+            }],
+            moves: vec![],
+        };
+
+        let out = run_exact_path(p_ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+            let v0 = u.decl_map.get(hdr_vars[0]).expect("first hdr_twice should map");
+            let v1 = u.decl_map.get(hdr_vars[1]).expect("second hdr_twice should map");
+            assert_ne!(v0, v1, "both hdr_twice decls must map 1-to-1 to distinct P' decls");
+            assert!(v0.index() < v1.index(), "inclusion order must be preserved");
+
+            let f0 = u.decl_map.get(hdr_fns[0]).expect("first hdr_fn should map");
+            let f1 = u.decl_map.get(hdr_fns[1]).expect("second hdr_fn should map");
+            assert_ne!(f0, f1, "both hdr_fn decls must map 1-to-1 to distinct P' decls");
+            assert!(f0.index() < f1.index(), "inclusion order must be preserved");
+        })
+        .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 14. LOW-2: Owner-mapped deduction guides, lambda closures, & __builtin_*
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn owner_mapped_deduction_guides_lambdas_and_builtins() {
+    let scratch = Scratch::new("implicits-extra");
+    let code = r"
+namespace Impl {
+    template <class T>
+    struct Box {
+        T value;
+        Box(T v) : value(v) {}
+    };
+
+    int kept_fn(int x) {
+        Box b(x);
+        auto cap_lam = [x](int y) { return x + y; };
+        int (*fp)(int) = [](int z) { return z + 1; };
+        auto gen_lam = [](auto w) { return w; };
+        long ex = __builtin_expect(b.value + cap_lam(1) + fp(2) + gen_lam(3), 1);
+        return __builtin_abs(static_cast<int>(ex));
+    }
+
+    int edit_target = 0;
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let box_tmpl = find_decl_in_ns(p_ast, "Impl", "Box", DeclKind::ClassTemplate);
+        let edit_target = find_decl_in_ns(p_ast, "Impl", "edit_target", DeclKind::Var);
+        let fr = p_ast.decl_extents.decl_file_range(edit_target, fe_p.sm).unwrap();
+
+        let implicit_guides: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                let n = p_ast.decls.get(d);
+                n.kind() == DeclKind::CXXDeductionGuide
+                    && n.has(DeclFlags::IMPLICIT)
+                    && matches!(
+                        p_ast.names.view(n.name()),
+                        DeclNameView::DeductionGuide(t) if p_ast.first(t) == p_ast.first(box_tmpl)
+                    )
+            })
+            .collect();
+        assert!(!implicit_guides.is_empty(), "expected implicit deduction guides for Box");
+
+        let lambdas: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| p_ast.closure_lambda(d).is_some())
+            .collect();
+        assert_eq!(lambdas.len(), 3, "expected 3 lambda closures (capturing, convertible, generic)");
+
+        let builtins: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                let n = p_ast.decls.get(d);
+                n.has(DeclFlags::IMPLICIT)
+                    && matches!(decl_ident(p_ast, d), "__builtin_expect" | "__builtin_abs")
+            })
+            .collect();
+        assert_eq!(builtins.len(), 2, "expected __builtin_expect and __builtin_abs");
+
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::new(fr.start, fr.end, "int edit_target = 7;")],
+            }],
+            moves: vec![],
+        };
+
+        let out =
+            run_exact_path(p_ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+
+                // 1. Implicit deduction guides (and their wrapping FunctionTemplates) map!
+                for &g in &implicit_guides {
+                    assert!(
+                        u.decl_map.get(g).is_some(),
+                        "implicit deduction guide {g:?} should map, unmapped={:?}",
+                        u.decl_map.unmapped_reason(g)
+                    );
+                    if let Some(ft) = p_ast.described_template(g) {
+                        assert!(
+                            u.decl_map.get(ft).is_some(),
+                            "implicit deduction guide FunctionTemplate {ft:?} should map, unmapped={:?}",
+                            u.decl_map.unmapped_reason(ft)
+                        );
+                    }
+                }
+
+                // 2. All 3 lambda closures, their operator(), conversion op, and capture field map!
+                let mut conv_mapped = 0usize;
+                for &lam in &lambdas {
+                    assert!(
+                        u.decl_map.get(lam).is_some(),
+                        "lambda closure {lam:?} should map, unmapped={:?}",
+                        u.decl_map.unmapped_reason(lam)
+                    );
+                    let lid = p_ast.closure_lambda(lam).unwrap();
+                    let call_op = p_ast.exprs.lambdas.get(lid).call_op.unwrap();
+                    assert!(
+                        u.decl_map.get(call_op).is_some(),
+                        "lambda operator() {call_op:?} should map, unmapped={:?}",
+                        u.decl_map.unmapped_reason(call_op)
+                    );
+                    for m in p_ast.members(lam) {
+                        if p_ast.decls.get(m).kind() == DeclKind::CXXConversion {
+                            assert!(
+                                u.decl_map.get(m).is_some(),
+                                "lambda conversion op {m:?} should map, unmapped={:?}",
+                                u.decl_map.unmapped_reason(m)
+                            );
+                            conv_mapped += 1;
+                        }
+                    }
+                }
+                assert!(conv_mapped >= 1, "expected at least one mapped lambda conversion op");
+
+                // 3. __builtin_expect and __builtin_abs map cleanly!
+                for &b in &builtins {
+                    assert!(
+                        u.decl_map.get(b).is_some(),
+                        "builtin '{}' ({b:?}) should map, unmapped={:?}",
+                        decl_ident(p_ast, b),
+                        u.decl_map.unmapped_reason(b)
+                    );
+                }
+            })
+            .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();

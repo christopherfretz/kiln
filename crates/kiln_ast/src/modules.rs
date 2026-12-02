@@ -156,6 +156,65 @@ impl ModuleTable {
     pub fn is_imported_named_unit(&self, unit: u16) -> bool {
         unit != 0 && self.units.get(usize::from(unit)).is_some_and(|u| u.kind.is_named())
     }
+}
+
+/// Precomputed module-unit visibility from one unit (spec/modules.md §5)
+/// for read-only lookups on a finished [`crate::Ast`] without a live `Sema`.
+#[derive(Clone, Debug, Default)]
+pub struct ModuleVisibility {
+    active: bool,
+    cur: u16,
+    visible: Vec<bool>,
+    same: Vec<bool>,
+}
+
+impl ModuleVisibility {
+    /// True when module visibility tracking is active on the AST.
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl ModuleTable {
+    /// Precomputes unit-level module visibility as seen from unit `cur`
+    /// (`0` for the main translation unit), matching `Sema::module_recompute`.
+    /// Allocates nothing when `!self.active`.
+    pub fn visibility_for_unit(&self, cur: u16) -> ModuleVisibility {
+        if !self.active {
+            return ModuleVisibility::default();
+        }
+        let units = &self.units;
+        let n = units.len();
+        let cur_idx = usize::from(cur);
+        let cur_mod =
+            units.get(cur_idx).filter(|u| u.kind.is_named()).and_then(|u| u.module.as_deref());
+        let same: Vec<bool> = units
+            .iter()
+            .map(|u| u.kind.is_named() && cur_mod.is_some() && u.module.as_deref() == cur_mod)
+            .collect();
+        let keys: FxHashMap<&str, usize> =
+            units.iter().enumerate().map(|(i, u)| (u.key.as_str(), i)).collect();
+        let mut vis = vec![false; n];
+        if let Some(v) = vis.get_mut(cur_idx) {
+            *v = true;
+        }
+        let mut stack = vec![cur_idx];
+        while let Some(u) = stack.pop() {
+            let Some(info) = units.get(u) else { continue };
+            for (key, exported) in &info.imports {
+                if u != cur_idx && !exported && !same[u] {
+                    continue;
+                }
+                let Some(&v) = keys.get(key.as_str()) else { continue };
+                if v < n && !vis[v] {
+                    vis[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        ModuleVisibility { active: true, cur, visible: vis, same }
+    }
 
     /// Heap bytes.
     pub fn heap_bytes(&self) -> usize {
@@ -166,6 +225,121 @@ impl ModuleTable {
 }
 
 impl crate::Ast {
+    /// True if enumeration `en` is a scoped enumeration (`enum class` /
+    /// `enum struct`).
+    #[inline]
+    pub fn is_scoped_enum(&self, en: DeclId) -> bool {
+        let def = self.definition(en).unwrap_or(en);
+        self.decls.enumeration(def).is_some_and(crate::decl::EnumData::is_scoped)
+    }
+
+    /// Precomputes module visibility for the finished translation unit (unit 0).
+    /// Allocates nothing when `!self.modules.active`.
+    pub fn module_visibility(&self) -> ModuleVisibility {
+        self.modules.visibility_for_unit(0)
+    }
+
+    /// The namespace-scope declaration whose owner decides whether `raw` is
+    /// module-visible: `raw` itself, or the enumeration of an unscoped
+    /// enumerator; `None` for anything not at namespace scope (a scoped
+    /// enumerator included) and namespaces (spec/modules.md §5).
+    #[inline]
+    pub fn module_scope_decl(&self, raw: DeclId) -> Option<DeclId> {
+        use crate::decl::{DeclFlags, DeclKind};
+        let mut d = raw;
+        let n = self.decls.get(d);
+        let purview_shadow = n.kind() == DeclKind::UsingShadow && self.modules.owner(raw).purview;
+        let implicit = n.has(DeclFlags::IMPLICIT) && !purview_shadow;
+        if n.kind() == DeclKind::Namespace || implicit || !n.loc().is_valid() {
+            return None;
+        }
+        let mut c = n.ctx()?;
+        loop {
+            match self.decls.get(c).kind() {
+                DeclKind::LinkageSpec | DeclKind::Export => c = self.decls.get(c).ctx()?,
+                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(d),
+                DeclKind::Enum if d == raw && self.is_scoped_enum(c) => return None,
+                DeclKind::Enum if d == raw => {
+                    d = c;
+                    c = self.decls.get(c).ctx()?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// True if declaration `d` (with module owner `o`) is visible from unit
+    /// `cur` given precomputed `visible` and `same`-module unit flags
+    /// (spec/modules.md §5–§6).
+    #[inline]
+    pub fn module_visible_owner(
+        &self,
+        d: DeclId,
+        o: Owner,
+        cur: u16,
+        visible: &[bool],
+        same: &[bool],
+    ) -> bool {
+        let mt = &self.modules;
+        if o.unit == cur {
+            return true;
+        }
+        let i = d.index();
+        if let Some(u) = mt.units.get(usize::from(cur)) {
+            let k = u.merged.partition_point(|&(_, hi)| hi <= i);
+            if u.merged.get(k).is_some_and(|&(lo, _)| lo <= i) {
+                return true;
+            }
+        }
+        let u = usize::from(o.unit);
+        if !visible.get(u).copied().unwrap_or(false) {
+            return false;
+        }
+        let Some(info) = mt.units.get(u) else { return true };
+        if !info.kind.is_named() {
+            return true;
+        }
+        if !o.purview {
+            return false;
+        }
+        o.exported || same.get(u).copied().unwrap_or(false) || mt.owner(self.first(d)).exported
+    }
+
+    /// `raw` when `is_visible(raw)` holds, else a visible redeclaration of its
+    /// entity (matching `Sema::module_visible_redecl` and clang
+    /// `LookupResult::getAcceptableDecl`). `None` when no redeclaration is
+    /// visible.
+    #[inline]
+    pub fn module_visible_redecl_with(
+        &self,
+        raw: DeclId,
+        is_visible: impl Fn(DeclId) -> bool,
+    ) -> Option<DeclId> {
+        if is_visible(raw) {
+            return Some(raw);
+        }
+        if let Some(pattern) = self.template_info(raw).and_then(|t| t.pattern) {
+            return self
+                .redecls_of(pattern)
+                .filter_map(|p| self.described_template(p))
+                .find(|&t| t != raw && is_visible(t));
+        }
+        self.redecls_of(raw).find(|&x| x != raw && is_visible(x))
+    }
+
+    /// `raw` when it is visible under `vis`, else a visible redeclaration of
+    /// its entity. Fast-paths to `Some(raw)` when modules are inactive.
+    #[inline]
+    pub fn module_visible_redecl(&self, raw: DeclId, vis: &ModuleVisibility) -> Option<DeclId> {
+        if !vis.active {
+            return Some(raw);
+        }
+        self.module_visible_redecl_with(raw, |cand| {
+            let Some(d) = self.module_scope_decl(cand) else { return true };
+            self.module_visible_owner(d, self.modules.owner(d), vis.cur, &vis.visible, &vis.same)
+        })
+    }
+
     /// The named module `d` is attached to ([module.unit]/7): its owner's
     /// module when declared in a purview, unless inside a linkage
     /// specification (`extern "C++"` attaches to the global module). The

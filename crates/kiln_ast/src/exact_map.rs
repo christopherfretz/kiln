@@ -1,6 +1,6 @@
-//! Plain namespace-qualified lookup on a finished [`Ast`] (spec/ast.md §4.3.1)
+//! Plain namespace-qualified lookup on a finished [`Ast`] (spec/ast.md §4.3.2)
 //! and the total old-to-new declaration map [`DeclMap`] for exact-path
-//! re-parsing of edited translation units (spec/ast.md §4.3.2, WP-3994).
+//! re-parsing of edited translation units (spec/ast.md §4.3.3, WP-3994).
 //!
 //! Zero global mutable state; every output collection uses deterministic
 //! `DeclId` ordering (`BTreeMap` / sorted `Vec`).
@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use kiln_source::fx::FxHashSet;
 use kiln_source::{FileId, SourceManager};
 
 use crate::Ast;
@@ -18,33 +17,20 @@ use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
 use crate::ids::DeclId;
+use crate::lookup::{
+    FilteredLookup, LookupEdgeProvider, LookupKind, is_tag_kind, scope_for_hiding,
+};
 use crate::names::{DeclName, DeclNameView, OverloadedOperator};
 use crate::types::{TypeNames, TypeView};
 
 // ---------------------------------------------------------------------------
-// §4.3.1 Plain namespace-qualified lookup on a finished Ast
+// §4.3.2 Plain namespace-qualified lookup on a finished Ast
 // ---------------------------------------------------------------------------
 
 /// Which declarations plain namespace-qualified lookup may find
-/// (`[namespace.qual]`, spec/ast.md §4.3.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum NsLookupKind {
-    /// Ordinary lookup: anything; non-tags hide tags of the same scope.
-    Ordinary,
-    /// Elaborated-type-specifier (`struct S`): tags (`CXXRecord`, `Enum`) only.
-    Tag,
-    /// Nested-name-specifier component before `::`: namespaces, types,
-    /// enumerations, and type templates.
-    Nested,
-    /// Using-declarator target (`[namespace.udecl]/1`): everything, tags and
-    /// non-tags alike without tag hiding.
-    All,
-    /// Type-only lookup (`[basic.lookup.general]/4`): types and type templates.
-    Type,
-    /// Namespace-name lookup (`[basic.lookup.udir]`): namespaces and namespace
-    /// aliases only.
-    Namespace,
-}
+/// (`[namespace.qual]`, spec/ast.md §4.3.2). Alias for the unified
+/// [`LookupKind`] shared with `Sema`.
+pub type NsLookupKind = LookupKind;
 
 /// One declaration found by plain namespace-qualified lookup on an [`Ast`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,12 +44,13 @@ pub struct NsLookupEntry {
 }
 
 /// The structured answer of plain namespace-qualified lookup
-/// ([`Ast::lookup_ns_qualified`], spec/ast.md §4.3.1).
+/// ([`Ast::lookup_ns_qualified`], spec/ast.md §4.3.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NsLookupResult {
     /// No matching declaration was found.
     NotFound,
-    /// Unambiguous result: a single entity, a valid overload set, or (for
+    /// Unambiguous result: a single entity, a valid overload set, equivalent
+    /// type/namespace aliases designating one entity, or (for
     /// [`NsLookupKind::All`]) a same-scope tag + non-tag pair.
     Found(Vec<NsLookupEntry>),
     /// Ambiguous lookup result: multiple conflicting entities were found.
@@ -104,170 +91,103 @@ impl NsLookupResult {
     }
 }
 
-fn is_tag_kind(k: DeclKind) -> bool {
-    matches!(k, DeclKind::CXXRecord | DeclKind::Enum)
+fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
+    decls.iter().all(|&d| {
+        matches!(
+            ast.decls.get(ast.strip_shadow(d)).kind(),
+            DeclKind::Namespace | DeclKind::NamespaceAlias
+        )
+    })
 }
 
-fn is_type_kind(k: DeclKind) -> bool {
-    matches!(
-        k,
-        DeclKind::CXXRecord
-            | DeclKind::Enum
-            | DeclKind::Typedef
-            | DeclKind::TypeAlias
-            | DeclKind::TemplateTypeParm
-            | DeclKind::UnresolvedUsingTypename
-    )
-}
-
-fn is_overloadable_fn_kind(k: DeclKind) -> bool {
-    matches!(k, DeclKind::Function | DeclKind::FunctionTemplate)
-}
-
-fn accept_ns_lookup(ast: &Ast, d: DeclId, kind: NsLookupKind) -> bool {
-    let k = ast.decls.get(d).kind();
-    if ast.lang_c && is_tag_kind(k) && kind != NsLookupKind::Tag {
-        return false;
-    }
-    match kind {
-        NsLookupKind::Ordinary | NsLookupKind::All => true,
-        NsLookupKind::Tag => is_tag_kind(k),
-        NsLookupKind::Nested => {
-            is_type_kind(k)
-                || matches!(
-                    k,
-                    DeclKind::Namespace
-                        | DeclKind::NamespaceAlias
-                        | DeclKind::ClassTemplate
-                        | DeclKind::TypeAliasTemplate
-                        | DeclKind::TemplateTemplateParm
-                )
-        }
-        NsLookupKind::Type => {
-            is_type_kind(k)
-                || matches!(
-                    k,
-                    DeclKind::ClassTemplate
-                        | DeclKind::TypeAliasTemplate
-                        | DeclKind::TemplateTemplateParm
-                )
-        }
-        NsLookupKind::Namespace => matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias),
-    }
-}
-
-fn scope_for_hiding(ast: &Ast, raw: DeclId) -> Option<DeclId> {
-    let mut c = ast.decls.get(raw).ctx()?;
-    for _ in 0..64 {
-        if !ast.is_transparent(c) {
-            break;
-        }
-        c = ast.decls.get(c).ctx()?;
-    }
-    Some(ast.first(c))
-}
-
-fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
-}
-
-fn filter_ns_entries(
-    ast: &Ast,
-    raw_iter: impl IntoIterator<Item = DeclId>,
-    kind: NsLookupKind,
-) -> Vec<NsLookupEntry> {
-    let mut out: Vec<NsLookupEntry> = Vec::new();
-    let mut firsts: Vec<DeclId> = Vec::new();
-    for raw in raw_iter {
-        if ast.decls.hidden_shadow(raw).is_some() {
-            continue;
-        }
-        let d = ast.strip_shadow(raw);
-        if !accept_ns_lookup(ast, d, kind) {
-            continue;
-        }
-        let f = ast.first(d);
-        if let Some(i) = firsts.iter().position(|&x| x == f) {
-            out[i] = NsLookupEntry { decl: d, found: raw };
-        } else {
-            firsts.push(f);
-            out.push(NsLookupEntry { decl: d, found: raw });
-        }
-    }
-    if out.len() > 1 && out.iter().any(|e| is_tag_kind(ast.decls.get(e.decl).kind())) {
-        out.retain(|e| !is_invalid_typedef_name(ast, e.decl));
-    }
-    if kind == NsLookupKind::Ordinary
-        && out.iter().any(|e| !is_tag_kind(ast.decls.get(e.decl).kind()))
-    {
-        let tags: Vec<usize> =
-            (0..out.len()).filter(|&i| is_tag_kind(ast.decls.get(out[i].decl).kind())).collect();
-        let hide = match tags[..] {
-            [t] => {
-                let other = if t == 0 { out.len() - 1 } else { 0 };
-                scope_for_hiding(ast, out[t].found) == scope_for_hiding(ast, out[other].found)
-            }
-            _ => false,
-        };
-        if hide {
-            out.retain(|e| !is_tag_kind(ast.decls.get(e.decl).kind()));
-        }
-    }
-    if out.iter().any(|e| ast.decls.get(e.decl).kind() != DeclKind::UnresolvedUsingIfExists) {
-        out.retain(|e| ast.decls.get(e.decl).kind() != DeclKind::UnresolvedUsingIfExists);
-    }
-    out
-}
-
-fn classify_ns_entries(
-    ast: &Ast,
-    entries: Vec<NsLookupEntry>,
-    kind: NsLookupKind,
-) -> NsLookupResult {
+fn classify_filtered(ast: &Ast, filtered: &FilteredLookup, kind: NsLookupKind) -> NsLookupResult {
+    let entries: Vec<NsLookupEntry> = filtered
+        .decls
+        .iter()
+        .copied()
+        .zip(filtered.found.iter().copied())
+        .map(|(decl, found)| NsLookupEntry { decl, found })
+        .collect();
     match entries.len() {
         0 => NsLookupResult::NotFound,
         1 => NsLookupResult::Found(entries),
         _ => {
-            if entries.iter().all(|e| is_overloadable_fn_kind(ast.decls.get(e.decl).kind())) {
-                return NsLookupResult::Found(entries);
-            }
-            if kind == NsLookupKind::All {
-                let first_scope = scope_for_hiding(ast, entries[0].found);
-                let same_scope =
-                    entries.iter().all(|e| scope_for_hiding(ast, e.found) == first_scope);
-                let tag_count =
-                    entries.iter().filter(|e| is_tag_kind(ast.decls.get(e.decl).kind())).count();
-                let non_tags_ok = {
-                    let non_tags: Vec<_> = entries
-                        .iter()
-                        .filter(|e| !is_tag_kind(ast.decls.get(e.decl).kind()))
-                        .collect();
-                    non_tags.len() <= 1
-                        || non_tags
-                            .iter()
-                            .all(|e| is_overloadable_fn_kind(ast.decls.get(e.decl).kind()))
-                };
-                if same_scope && tag_count <= 1 && non_tags_ok {
-                    return NsLookupResult::Found(entries);
+            let ambiguous = match kind {
+                LookupKind::Namespace | LookupKind::Nested | LookupKind::Type | LookupKind::Tag => {
+                    ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
                 }
+                LookupKind::Ordinary => {
+                    if all_namespaces(ast, &filtered.decls) {
+                        ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                    } else {
+                        ast.is_ambiguous_ordinary_lookup(&filtered.decls)
+                    }
+                }
+                LookupKind::All => {
+                    if all_namespaces(ast, &filtered.decls) {
+                        ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                    } else if !ast.is_ambiguous_ordinary_lookup(&filtered.decls) {
+                        false
+                    } else {
+                        let first_scope = scope_for_hiding(ast, filtered.found[0]);
+                        let same_scope =
+                            filtered.found.iter().all(|&f| scope_for_hiding(ast, f) == first_scope);
+                        let tags: Vec<DeclId> = filtered
+                            .decls
+                            .iter()
+                            .copied()
+                            .filter(|&d| is_tag_kind(ast.decls.get(d).kind()))
+                            .collect();
+                        let non_tags: Vec<DeclId> = filtered
+                            .decls
+                            .iter()
+                            .copied()
+                            .filter(|&d| !is_tag_kind(ast.decls.get(d).kind()))
+                            .collect();
+                        let tags_ok = !ast.is_ambiguous_ordinary_lookup(&tags);
+                        let non_tags_ok = !ast.is_ambiguous_ordinary_lookup(&non_tags);
+                        !(same_scope && tags_ok && non_tags_ok)
+                    }
+                }
+            };
+            if ambiguous {
+                NsLookupResult::Ambiguous(entries)
+            } else {
+                NsLookupResult::Found(entries)
             }
-            NsLookupResult::Ambiguous(entries)
         }
     }
 }
 
 impl Ast {
     /// Plain namespace-qualified lookup of `name` in namespace (or translation
-    /// unit) `ns` (`[namespace.qual]`, spec/ast.md §4.3.1).
+    /// unit) `ns` (`[namespace.qual]`, spec/ast.md §4.3.2), delegating to the
+    /// unified [`Ast::walk_ns_qualified`] core and module-visibility rules.
     ///
     /// Resolves `NamespaceAlias`es, searches `ns`'s own table (including its
-    /// inline namespaces, skipping `ADL_ONLY` hidden friends), and if nothing
-    /// acceptable is found searches namespaces nominated by `ns`'s
-    /// using-directives transitively (each visited at most once, stopping along
-    /// any branch that yields a match). Deterministic and read-only.
+    /// inline namespaces, skipping `ADL_ONLY` hidden friends and non-visible
+    /// module declarations), and if nothing acceptable is found searches
+    /// namespaces nominated by `ns`'s using-directives transitively (each
+    /// visited at most once, stopping along any branch that yields a match).
+    /// Ambiguity classification delegates to
+    /// [`Ast::is_ambiguous_ordinary_lookup`] and
+    /// [`Ast::is_ambiguous_namespace_scope_lookup`]. Deterministic and
+    /// read-only.
     pub fn lookup_ns_qualified(
         &self,
+        ns: DeclId,
+        name: DeclName,
+        kind: NsLookupKind,
+    ) -> NsLookupResult {
+        self.lookup_ns_qualified_with_edges(self, ns, name, kind)
+    }
+
+    /// Plain namespace-qualified lookup over an arbitrary
+    /// [`LookupEdgeProvider`] (for overlaid or counterfactual lookup views
+    /// sharing the same core walk, module visibility, and ambiguity rules).
+    pub fn lookup_ns_qualified_with_edges<E: LookupEdgeProvider>(
+        &self,
+        edges: &E,
         ns: DeclId,
         name: DeclName,
         kind: NsLookupKind,
@@ -278,30 +198,17 @@ impl Ast {
             return NsLookupResult::NotFound;
         }
         let holder = self.primary_context(self.redecl_context(resolved));
-        let local = filter_ns_entries(self, self.lookup_local(holder, name).iter_ordinary(), kind);
-        if !local.is_empty() || self.lookup.has_no_using_directives() {
-            return classify_ns_entries(self, local, kind);
-        }
-        let mut collected = Vec::new();
-        let mut seen = FxHashSet::default();
-        seen.insert(holder);
-        let mut work: Vec<DeclId> =
-            self.lookup.using_directives(holder).iter().rev().copied().collect();
-        while let Some(n) = work.pop() {
-            let n = self.primary_context(self.redecl_context(n));
-            if !seen.insert(n) {
-                continue;
-            }
-            let here: Vec<DeclId> = self.lookup_local(n, name).iter_ordinary().collect();
-            if filter_ns_entries(self, here.iter().copied(), kind).is_empty() {
-                let dirs = self.lookup.using_directives(n);
-                work.extend(dirs.iter().rev().copied());
-            } else {
-                collected.extend(here);
-            }
-        }
-        let filtered = filter_ns_entries(self, collected, kind);
-        classify_ns_entries(self, filtered, kind)
+        let vis = self.module_visibility();
+        let filtered = self.walk_ns_qualified(
+            edges,
+            holder,
+            name,
+            kind,
+            &mut |d| self.accept_lookup(d, kind, self.lang_c),
+            &mut |raw| self.module_visible_redecl(raw, &vis),
+            &mut |_, _, _| {},
+        );
+        classify_filtered(self, &filtered, kind)
     }
 
     /// Plain namespace-qualified lookup of identifier `name` in namespace (or
@@ -330,7 +237,7 @@ impl Ast {
         let mut cur = self.tu;
         for &seg in ns_path {
             match self.lookup_ns_qualified_name(cur, seg, NsLookupKind::Namespace) {
-                NsLookupResult::Found(v) if v.len() == 1 => {
+                NsLookupResult::Found(v) if !v.is_empty() => {
                     cur = self.resolve_alias(v[0].decl);
                 }
                 NsLookupResult::Ambiguous(v) => return NsLookupResult::Ambiguous(v),
@@ -342,7 +249,7 @@ impl Ast {
 }
 
 // ---------------------------------------------------------------------------
-// §4.3.2 Exact-path edits, closed UnmappedReason, DeclMap, and mapped lookup
+// §4.3.3 Exact-path edits, closed UnmappedReason, DeclMap, and mapped lookup
 // ---------------------------------------------------------------------------
 
 /// One half-open byte-range replacement `[start, end) -> text` in a file.
@@ -878,7 +785,9 @@ impl DeclMap {
 
         let old_files = build_file_id_map(old_sm);
         let new_files = build_file_id_map(new_sm);
-        let new_index = build_new_index(new_ast, new_sm, &new_files);
+        let old_inc_ranks = build_inclusion_ranks(old_ast, old_sm, &old_files);
+        let new_inc_ranks = build_inclusion_ranks(new_ast, new_sm, &new_files);
+        let new_index = build_new_index(new_ast, new_sm, &new_files, &new_inc_ranks);
         let moved_blocks = collect_moved_blocks(old_ast, old_sm, &old_files, moves);
 
         let mut forward: BTreeMap<DeclId, DeclId> = BTreeMap::new();
@@ -894,6 +803,7 @@ impl DeclMap {
             old_ast,
             old_sm,
             old_files: &old_files,
+            old_inc_ranks: &old_inc_ranks,
             new_index: &new_index,
             edit_map: &edit_map,
             move_map: &move_map,
@@ -915,17 +825,21 @@ impl DeclMap {
         }
         commit_proposals(proposals, &mut forward, &mut inverse, &mut unmapped);
 
-        // Pass 2: Owner-mapped implicit/synthesized declarations (fixed-point,
-        // up to 3 iterations: class implicits + using shadows -> implicit params
-        // + chained shadows).
-        run_pass2_implicits(
+        // Pass 2: Owner-mapped implicit/synthesized declarations and unique
+        // TU-scope builtins (fixed-point, up to 5 iterations: class implicits,
+        // using shadows, deduction guides, lambdas, builtins -> call_op /
+        // guide patterns / template params / implicit params).
+        let p2_ctx = Pass2Ctx {
             old_ast,
+            old_sm,
+            old_files: &old_files,
             new_ast,
-            deferred_implicit,
-            &mut forward,
-            &mut inverse,
-            &mut unmapped,
-        );
+            new_sm,
+            new_files: &new_files,
+            edit_map: &edit_map,
+            moved_blocks: &moved_blocks,
+        };
+        run_pass2_implicits(&p2_ctx, deferred_implicit, &mut forward, &mut inverse, &mut unmapped);
 
         DeclMap { forward, inverse, unmapped }
     }
@@ -935,6 +849,7 @@ struct Pass1Ctx<'a> {
     old_ast: &'a Ast,
     old_sm: &'a SourceManager,
     old_files: &'a BTreeMap<FileId, FileIdentity>,
+    old_inc_ranks: &'a BTreeMap<(FileIdentity, u32), u32>,
     new_index: &'a NewIndex,
     edit_map: &'a BTreeMap<&'a FileIdentity, &'a [TextReplacement]>,
     move_map: &'a BTreeMap<DeclId, &'a ResolvedMove>,
@@ -969,7 +884,7 @@ impl Pass1Ctx<'_> {
                 name,
             };
             let subs = shifted_subranges_for_explicit_move(self.old_ast, self.old_sm, d, m);
-            return Self::from_match(self.new_index.resolve(&key, subs, None));
+            return Self::from_match(self.new_index.resolve(&key, subs, None, None));
         }
 
         let Some(ext) = self.old_ast.decl_extents.get(d) else {
@@ -1047,7 +962,7 @@ impl Pass1Ctx<'_> {
             kind: kind as u8,
             name,
         };
-        Self::from_match(self.new_index.resolve(&key, subs, None))
+        Self::from_match(self.new_index.resolve(&key, subs, None, None))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1062,6 +977,7 @@ impl Pass1Ctx<'_> {
         name: PortableName,
     ) -> Pass1Decision {
         let owner = owner_path(self.old_ast, d);
+        let inc_ord = inclusion_ord_of(self.old_sm, ext, start, orig_file, self.old_inc_ranks);
         let (new_s, new_e, subs) = if let Some(&reps) = self.edit_map.get(orig_file) {
             let (ns, ne) = match shift_decl_extent(kind, start, end, ext, self.old_sm, reps) {
                 ShiftOutcome::Shifted(s, e) => (s, e),
@@ -1104,7 +1020,7 @@ impl Pass1Ctx<'_> {
             kind: kind as u8,
             name,
         };
-        Self::from_match(self.new_index.resolve(&key, subs, Some(&owner)))
+        Self::from_match(self.new_index.resolve(&key, subs, Some(&owner), inc_ord))
     }
 }
 
@@ -1142,23 +1058,181 @@ fn collect_moved_blocks(
     moved_blocks
 }
 
+struct Pass2Ctx<'a> {
+    old_ast: &'a Ast,
+    old_sm: &'a SourceManager,
+    old_files: &'a BTreeMap<FileId, FileIdentity>,
+    new_ast: &'a Ast,
+    new_sm: &'a SourceManager,
+    new_files: &'a BTreeMap<FileId, FileIdentity>,
+    edit_map: &'a BTreeMap<&'a FileIdentity, &'a [TextReplacement]>,
+    moved_blocks: &'a [MovedBlock],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct GuideSigKey {
+    kind: u8,
+    param_count: usize,
+    explicit: bool,
+    variadic: bool,
+}
+
+struct Pass2Index {
+    old_guides: BTreeMap<(DeclId, GuideSigKey), Vec<DeclId>>,
+    new_guides: BTreeMap<(DeclId, GuideSigKey), Vec<DeclId>>,
+    old_lambdas: BTreeMap<DeclId, Vec<DeclId>>,
+    new_lambdas: BTreeMap<DeclId, Vec<DeclId>>,
+    old_builtins: BTreeMap<(u8, PortableName), Vec<DeclId>>,
+    new_builtins: BTreeMap<(u8, PortableName), Vec<DeclId>>,
+}
+
+fn implicit_guide_target(ast: &Ast, d: DeclId) -> Option<(DeclId, GuideSigKey)> {
+    let n = ast.decls.get(d);
+    let guide_fn = match n.kind() {
+        DeclKind::CXXDeductionGuide => {
+            if !n.has(DeclFlags::IMPLICIT) || ast.described_template(d).is_some() {
+                return None;
+            }
+            d
+        }
+        DeclKind::FunctionTemplate => {
+            let pat = ast.template_info(d)?.pattern?;
+            let pn = ast.decls.get(pat);
+            if pn.kind() != DeclKind::CXXDeductionGuide || !pn.has(DeclFlags::IMPLICIT) {
+                return None;
+            }
+            pat
+        }
+        _ => return None,
+    };
+    let DeclNameView::DeductionGuide(tmpl) = ast.names.view(ast.decls.get(guide_fn).name()) else {
+        return None;
+    };
+    let fn_data = ast.decls.function(guide_fn)?;
+    let key = GuideSigKey {
+        kind: n.kind() as u8,
+        param_count: ast.lists.get(fn_data.params).len(),
+        explicit: fn_data.spec.is_explicit(),
+        variadic: fn_data.spec.is_variadic(),
+    };
+    Some((ast.first(tmpl), key))
+}
+
+fn is_tu_builtin_decl(ast: &Ast, d: DeclId) -> Option<(u8, PortableName)> {
+    if ast.decl_extents.get(d).is_some() {
+        return None;
+    }
+    let n = ast.decls.get(d);
+    if !n.has(DeclFlags::IMPLICIT) && n.kind() != DeclKind::BuiltinTemplate {
+        return None;
+    }
+    let ctx = n.ctx()?;
+    if ast.redecl_context(ctx) != ast.tu {
+        return None;
+    }
+    let pname = portable_name(ast, d);
+    let matches_builtin = match &pname {
+        PortableName::Ident(s) => {
+            s.starts_with("__builtin_")
+                || n.kind() == DeclKind::BuiltinTemplate
+                || !n.loc().is_valid()
+        }
+        _ => false,
+    };
+    matches_builtin.then_some((n.kind() as u8, pname))
+}
+
+fn build_pass2_index(old_ast: &Ast, new_ast: &Ast) -> Pass2Index {
+    let mut old_guides: BTreeMap<(DeclId, GuideSigKey), Vec<DeclId>> = BTreeMap::new();
+    let mut new_guides: BTreeMap<(DeclId, GuideSigKey), Vec<DeclId>> = BTreeMap::new();
+    let mut old_lambdas: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+    let mut new_lambdas: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+    let mut old_builtins: BTreeMap<(u8, PortableName), Vec<DeclId>> = BTreeMap::new();
+    let mut new_builtins: BTreeMap<(u8, PortableName), Vec<DeclId>> = BTreeMap::new();
+
+    for d in old_ast.decls.ids() {
+        if let Some(k) = implicit_guide_target(old_ast, d) {
+            old_guides.entry(k).or_default().push(d);
+        }
+        if old_ast.closure_lambda(d).is_some()
+            && let Some(owner) = old_ast.closure_owner(d)
+        {
+            old_lambdas.entry(owner).or_default().push(d);
+        }
+        if let Some(bk) = is_tu_builtin_decl(old_ast, d) {
+            old_builtins.entry(bk).or_default().push(d);
+        }
+    }
+    for d in new_ast.decls.ids() {
+        if let Some(k) = implicit_guide_target(new_ast, d) {
+            new_guides.entry(k).or_default().push(d);
+        }
+        if new_ast.closure_lambda(d).is_some()
+            && let Some(owner) = new_ast.closure_owner(d)
+        {
+            new_lambdas.entry(owner).or_default().push(d);
+        }
+        if let Some(bk) = is_tu_builtin_decl(new_ast, d) {
+            new_builtins.entry(bk).or_default().push(d);
+        }
+    }
+
+    Pass2Index { old_guides, new_guides, old_lambdas, new_lambdas, old_builtins, new_builtins }
+}
+
+fn shifted_loc_in_p_prime(
+    ctx: &Pass2Ctx<'_>,
+    loc: kiln_source::Loc,
+) -> Option<(FileIdentity, u32)> {
+    if !loc.is_valid() || loc.is_macro() {
+        return None;
+    }
+    let (fid, off) = ctx.old_sm.offset_of(loc)?;
+    let orig_file = ctx.old_files.get(&fid)?;
+    if let Some(blk) = ctx
+        .moved_blocks
+        .iter()
+        .find(|b| &b.orig_file == orig_file && b.orig_start <= off && off <= b.orig_end)
+    {
+        let delta = blk.rigid_delta?;
+        return Some((blk.target_file.clone(), shift_u32(off, delta)?));
+    }
+    let new_off = if let Some(&reps) = ctx.edit_map.get(orig_file) {
+        match shift_range(off, off, reps) {
+            ShiftOutcome::Shifted(ns, _) => ns,
+            _ => return None,
+        }
+    } else {
+        off
+    };
+    Some((orig_file.clone(), new_off))
+}
+
+fn loc_in_new_sm(ctx: &Pass2Ctx<'_>, loc: kiln_source::Loc) -> Option<(FileIdentity, u32)> {
+    if !loc.is_valid() || loc.is_macro() {
+        return None;
+    }
+    let (fid, off) = ctx.new_sm.offset_of(loc)?;
+    Some((ctx.new_files.get(&fid)?.clone(), off))
+}
+
 fn run_pass2_implicits(
-    old_ast: &Ast,
-    new_ast: &Ast,
+    ctx: &Pass2Ctx<'_>,
     mut remaining: Vec<DeclId>,
     forward: &mut BTreeMap<DeclId, DeclId>,
     inverse: &mut BTreeMap<DeclId, DeclId>,
     unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
 ) {
+    let idx = build_pass2_index(ctx.old_ast, ctx.new_ast);
     let mut ambiguous_deferred: BTreeSet<DeclId> = BTreeSet::new();
-    for _ in 0..3 {
+    for _ in 0..5 {
         let mut pass_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
         let mut next_remaining = Vec::new();
         for &d in &remaining {
             if forward.contains_key(&d) || unmapped.contains_key(&d) {
                 continue;
             }
-            match match_owner_mapped_implicit(old_ast, new_ast, d, forward, inverse) {
+            match match_owner_mapped_implicit(ctx, &idx, d, forward, inverse) {
                 ImplicitMatch::Unique(d_prime) => {
                     pass_proposals.entry(d_prime).or_default().push(d);
                 }
@@ -1184,7 +1258,7 @@ fn run_pass2_implicits(
     }
     for d in remaining {
         if !forward.contains_key(&d) && !unmapped.contains_key(&d) {
-            let reason = if is_synthesized_decl(old_ast, d) {
+            let reason = if is_synthesized_decl(ctx.old_ast, d) {
                 UnmappedReason::Synthesized
             } else {
                 UnmappedReason::NoExtent
@@ -1380,6 +1454,7 @@ struct NewEntry {
     own: Option<ByteRange>,
     name_range: Option<ByteRange>,
     owner: OwnerPath,
+    inclusion_ord: Option<u32>,
 }
 
 struct NewIndex {
@@ -1399,12 +1474,22 @@ impl NewIndex {
         key: &PrimaryKey,
         want: SubRanges,
         want_owner: Option<&OwnerPath>,
+        want_inclusion: Option<u32>,
     ) -> MatchOutcome {
         let Some(entries) = self.by_key.get(key) else {
             return MatchOutcome::None;
         };
         let mut cands: Vec<&NewEntry> =
             entries.iter().filter(|e| want_owner.is_none_or(|o| &e.owner == o)).collect();
+        if cands.len() > 1
+            && let Some(inc) = want_inclusion
+        {
+            let narrowed: Vec<&NewEntry> =
+                cands.iter().copied().filter(|e| e.inclusion_ord == Some(inc)).collect();
+            if !narrowed.is_empty() {
+                cands = narrowed;
+            }
+        }
         if cands.len() > 1
             && let Some(own) = want.own
         {
@@ -1431,10 +1516,60 @@ impl NewIndex {
     }
 }
 
+fn inclusion_range_base(sm: &SourceManager, ext: &DeclExtent, start: u32) -> u32 {
+    sm.expansion_loc(ext.full.lo).to_raw().saturating_sub(start)
+}
+
+fn build_inclusion_ranks(
+    ast: &Ast,
+    sm: &SourceManager,
+    files: &BTreeMap<FileId, FileIdentity>,
+) -> BTreeMap<(FileIdentity, u32), u32> {
+    let mut per_file: BTreeMap<FileIdentity, BTreeSet<u32>> = BTreeMap::new();
+    for d in ast.decls.ids() {
+        if d == ast.tu {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else {
+            continue;
+        };
+        if is_macro_made(ast, d, ext) {
+            continue;
+        }
+        let Ok(fr) = ast.decl_extents.decl_file_range(d, sm) else {
+            continue;
+        };
+        let Some(file) = files.get(&fr.file) else {
+            continue;
+        };
+        let base = inclusion_range_base(sm, ext, fr.start);
+        per_file.entry(file.clone()).or_default().insert(base);
+    }
+    let mut ranks = BTreeMap::new();
+    for (file, bases) in per_file {
+        for (ord, base) in bases.into_iter().enumerate() {
+            ranks.insert((file.clone(), base), ord as u32);
+        }
+    }
+    ranks
+}
+
+fn inclusion_ord_of(
+    sm: &SourceManager,
+    ext: &DeclExtent,
+    start: u32,
+    file: &FileIdentity,
+    ranks: &BTreeMap<(FileIdentity, u32), u32>,
+) -> Option<u32> {
+    let base = inclusion_range_base(sm, ext, start);
+    ranks.get(&(file.clone(), base)).copied()
+}
+
 fn build_new_index(
     new_ast: &Ast,
     new_sm: &SourceManager,
     new_files: &BTreeMap<FileId, FileIdentity>,
+    new_inc_ranks: &BTreeMap<(FileIdentity, u32), u32>,
 ) -> NewIndex {
     let mut by_key: BTreeMap<PrimaryKey, Vec<NewEntry>> = BTreeMap::new();
     for d in new_ast.decls.ids() {
@@ -1465,6 +1600,7 @@ fn build_new_index(
             own: own_file_range(ext, new_sm),
             name_range: name_file_range(ext, new_sm),
             owner: owner_path(new_ast, d),
+            inclusion_ord: inclusion_ord_of(new_sm, ext, fr.start, file, new_inc_ranks),
         };
         by_key.entry(key).or_default().push(entry);
     }
@@ -1647,13 +1783,16 @@ enum ImplicitMatch {
     Ambiguous,
 }
 
+#[allow(clippy::too_many_lines)]
 fn match_owner_mapped_implicit(
-    old_ast: &Ast,
-    new_ast: &Ast,
+    ctx: &Pass2Ctx<'_>,
+    idx: &Pass2Index,
     d: DeclId,
     forward: &BTreeMap<DeclId, DeclId>,
     inverse: &BTreeMap<DeclId, DeclId>,
 ) -> ImplicitMatch {
+    let old_ast = ctx.old_ast;
+    let new_ast = ctx.new_ast;
     let n = old_ast.decls.get(d);
     let kind = n.kind();
 
@@ -1710,7 +1849,8 @@ fn match_owner_mapped_implicit(
         }
     }
 
-    // 3. Implicit ParmVar of a mapped function (e.g. implicit copy/move ctor param).
+    // 3. Implicit ParmVar of a mapped function (e.g. implicit copy/move ctor,
+    //    lambda call_op, deduction guide, or builtin param).
     if kind == DeclKind::ParmVar
         && let Some(owner_fn) = n.ctx()
         && let Some(&owner_fn_prime) = forward.get(&owner_fn)
@@ -1720,9 +1860,9 @@ fn match_owner_mapped_implicit(
         let params_old = old_ast.lists.get(fn_old.params);
         let params_new = new_ast.lists.get(fn_new.params);
         if params_old.len() == params_new.len()
-            && let Some(idx) = params_old.iter().position(|&raw| DeclId::new(raw) == d)
+            && let Some(pos) = params_old.iter().position(|&raw| DeclId::new(raw) == d)
         {
-            let cand = DeclId::new(params_new[idx]);
+            let cand = DeclId::new(params_new[pos]);
             if !inverse.contains_key(&cand)
                 && new_ast.decl_extents.get(cand).is_none()
                 && new_ast.decls.get(cand).kind() == DeclKind::ParmVar
@@ -1730,6 +1870,179 @@ fn match_owner_mapped_implicit(
             {
                 return ImplicitMatch::Unique(cand);
             }
+        }
+    }
+
+    // 4. Implicit deduction guides (CXXDeductionGuide & wrapping
+    //    FunctionTemplate) through their mapped ClassTemplate owner.
+    if kind == DeclKind::CXXDeductionGuide
+        && let Some(ft) = old_ast.described_template(d)
+        && let Some(&ft_prime) = forward.get(&ft)
+        && let Some(pat_prime) = new_ast.template_info(ft_prime).and_then(|t| t.pattern)
+        && !inverse.contains_key(&pat_prime)
+        && new_ast.decls.get(pat_prime).kind() == DeclKind::CXXDeductionGuide
+    {
+        return ImplicitMatch::Unique(pat_prime);
+    }
+    if let Some((tmpl, sig_key)) = implicit_guide_target(old_ast, d)
+        && let Some(&tmpl_prime_raw) = forward.get(&tmpl)
+    {
+        let tmpl_prime = new_ast.first(tmpl_prime_raw);
+        if let (Some(old_bucket), Some(new_bucket)) =
+            (idx.old_guides.get(&(tmpl, sig_key)), idx.new_guides.get(&(tmpl_prime, sig_key)))
+            && old_bucket.len() == new_bucket.len()
+            && let Some(pos) = old_bucket.iter().position(|&x| x == d)
+        {
+            let cand = new_bucket[pos];
+            if !inverse.contains_key(&cand) {
+                return ImplicitMatch::Unique(cand);
+            }
+        }
+    }
+
+    // 5. Implicit template parameters of a mapped template (e.g. implicit
+    //    deduction guide FunctionTemplate or generic lambda call_op template).
+    if matches!(
+        kind,
+        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
+    ) && let Some(owner_ctx) = n.ctx()
+    {
+        let owner_tmpl = old_ast.described_template(owner_ctx).unwrap_or(owner_ctx);
+        if let Some(&tmpl_prime) = forward.get(&owner_tmpl)
+            && let (Some(ti_old), Some(ti_new)) =
+                (old_ast.template_info(owner_tmpl), new_ast.template_info(tmpl_prime))
+        {
+            let (pl_old, pl_new) = (ti_old.params, ti_new.params);
+            let old_tparams = old_ast.lists.get(old_ast.templates.param_list(pl_old).params);
+            let new_tparams = new_ast.lists.get(new_ast.templates.param_list(pl_new).params);
+            if old_tparams.len() == new_tparams.len()
+                && let Some(pos) = old_tparams.iter().position(|&raw| DeclId::new(raw) == d)
+            {
+                let cand = DeclId::new(new_tparams[pos]);
+                if !inverse.contains_key(&cand)
+                    && new_ast.decl_extents.get(cand).is_none()
+                    && new_ast.decls.get(cand).kind() == kind
+                    && portable_name(old_ast, d) == portable_name(new_ast, cand)
+                {
+                    return ImplicitMatch::Unique(cand);
+                }
+            }
+        }
+    }
+
+    // 6. Lambda closure CXXRecord through its mapped enclosing owner.
+    if kind == DeclKind::CXXRecord
+        && let Some(lam_id) = old_ast.closure_lambda(d)
+        && let Some(owner) = old_ast.closure_owner(d)
+        && let Some(&owner_prime) = forward.get(&owner)
+    {
+        let owner_kind = old_ast.decls.get(owner).kind();
+        let owner_is_open_scope = matches!(
+            owner_kind,
+            DeclKind::Namespace
+                | DeclKind::TranslationUnit
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        );
+        if let (Some(old_list), Some(new_list)) =
+            (idx.old_lambdas.get(&owner), idx.new_lambdas.get(&owner_prime))
+        {
+            if !owner_is_open_scope
+                && old_list.len() == new_list.len()
+                && let Some(pos) = old_list.iter().position(|&x| x == d)
+            {
+                let cand = new_list[pos];
+                if !inverse.contains_key(&cand) {
+                    return ImplicitMatch::Unique(cand);
+                }
+            }
+            if let Some(want_loc) =
+                shifted_loc_in_p_prime(ctx, old_ast.exprs.lambdas.get(lam_id).lbracket)
+            {
+                let cands: Vec<DeclId> = new_list
+                    .iter()
+                    .copied()
+                    .filter(|&c| {
+                        !inverse.contains_key(&c)
+                            && new_ast.closure_lambda(c).is_some_and(|nl| {
+                                loc_in_new_sm(ctx, new_ast.exprs.lambdas.get(nl).lbracket).as_ref()
+                                    == Some(&want_loc)
+                            })
+                    })
+                    .collect();
+                return match cands.as_slice() {
+                    [] => ImplicitMatch::None,
+                    [one] => ImplicitMatch::Unique(*one),
+                    _ => ImplicitMatch::Ambiguous,
+                };
+            }
+        }
+    }
+
+    // 7. Lambda closure members: operator() (and its wrapping FunctionTemplate),
+    //    conversion operators, static invokers, and implicit capture fields.
+    if let Some(owner) = n.ctx()
+        && let Some(lam_old) = old_ast.closure_lambda(owner)
+        && let Some(&owner_prime) = forward.get(&owner)
+        && let Some(lam_new) = new_ast.closure_lambda(owner_prime)
+    {
+        let ld_old = old_ast.exprs.lambdas.get(lam_old);
+        let ld_new = new_ast.exprs.lambdas.get(lam_new);
+        if ld_old.call_op == Some(d)
+            && let Some(new_op) = ld_new.call_op
+            && !inverse.contains_key(&new_op)
+        {
+            return ImplicitMatch::Unique(new_op);
+        }
+        if kind == DeclKind::FunctionTemplate
+            && let Some(old_op) = ld_old.call_op
+            && old_ast.described_template(old_op) == Some(d)
+            && let Some(new_op) = ld_new.call_op
+            && let Some(new_ft) = new_ast.described_template(new_op)
+            && !inverse.contains_key(&new_ft)
+        {
+            return ImplicitMatch::Unique(new_ft);
+        }
+        if kind == DeclKind::Field
+            && n.has(DeclFlags::IMPLICIT)
+            && ld_old.captures.len() == ld_new.captures.len()
+            && let Some(pos) = ld_old.captures.iter().position(|c| c.field == Some(d))
+            && let Some(cand) = ld_new.captures[pos].field
+            && !inverse.contains_key(&cand)
+        {
+            return ImplicitMatch::Unique(cand);
+        }
+        if matches!(
+            kind,
+            DeclKind::CXXConversion | DeclKind::CXXMethod | DeclKind::FunctionTemplate
+        ) {
+            let pname = portable_name(old_ast, d);
+            let cands: Vec<DeclId> = new_ast
+                .members(owner_prime)
+                .filter(|&m| {
+                    !inverse.contains_key(&m)
+                        && new_ast.decls.get(m).kind() == kind
+                        && portable_name(new_ast, m) == pname
+                })
+                .collect();
+            return match cands.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+    }
+
+    // 8. Unique TU-scope implicit builtins (__builtin_*, BuiltinTemplate, and
+    //    predefined compiler declarations with invalid source location).
+    if let Some(bk) = is_tu_builtin_decl(old_ast, d)
+        && let (Some(old_b), Some(new_b)) = (idx.old_builtins.get(&bk), idx.new_builtins.get(&bk))
+        && old_b.len() == 1
+        && new_b.len() == 1
+    {
+        let cand = new_b[0];
+        if !inverse.contains_key(&cand) {
+            return ImplicitMatch::Unique(cand);
         }
     }
 

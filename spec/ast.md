@@ -862,9 +862,11 @@ fields used by fewer than ~5% of decls of a kind go there.
 - Function-local scopes are **not** tables: block-scope lookup is sema's
   scope stack during parsing; afterwards function bodies are reached only
   through ids. Class scopes, namespaces and the TU are tables.
-- Lookup *rules* (hiding, using-directives, ADL, two-phase) are sema's;
-  the AST answers `lookup_local(ctx, name) -> &[DeclId]` and
-  `members(ctx) -> impl Iterator<DeclId>` (lexical order). For every
+- Lookup *rules* for unqualified lookup, class member lookup, ADL, and
+  two-phase lookup are sema's; the AST answers `lookup_local(ctx, name) ->
+  LookupResult`, `members(ctx) -> impl Iterator<DeclId>` (lexical order), and
+  owns the unified namespace-qualified lookup core (§4.3.2) that both
+  `Sema::lookup_qualified_walk` and tooling clients share. For every
   namespace opening (and linkage specification) `opening`,
   `members(opening)` lists exactly the declarations written directly in
   `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
@@ -881,31 +883,57 @@ fields used by fewer than ~5% of decls of a kind go there.
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
 
-#### 4.3.1 Plain namespace-qualified lookup (WP-3994)
-`kiln_ast::exact_map` provides read-only, deterministic plain
-namespace-qualified lookup directly on a finished `Ast`, matching
-`[namespace.qual]` and `Sema::lookup_qualified` for namespace and
-translation-unit contexts without requiring a live `Sema`:
+#### 4.3.1 (Reserved)
+Reserved for incremental lookup views.
 
-- `NsLookupKind`: `Ordinary`, `Tag`, `Nested`, `All`, `Type`, `Namespace`.
-- `NsLookupEntry { decl: DeclId, found: DeclId }`: `decl` is the resolved
-  latest declaration (with any `UsingShadow` stripped), `found` is the
-  declaration lookup actually hit (`UsingShadow` when found through a
-  using-declaration, else `decl`).
-- `NsLookupResult`: `NotFound`, `Found(Vec<NsLookupEntry>)` (single entity,
-  valid overload set of `Function`/`FunctionTemplate`, or same-scope tag +
-  non-tag pair under `All`), or `Ambiguous(Vec<NsLookupEntry>)`.
-- `Ast::lookup_ns_qualified(ns, name, kind)`,
-  `Ast::lookup_ns_qualified_name(ns, name, kind)` (does not mutate the
-  interner when `name` is absent), and `Ast::lookup_ns_path(ns_path, name,
-  kind)`: resolves `NamespaceAlias`es, searches `ns`'s primary context
-  (inline namespaces included, `ADL_ONLY` hidden friends skipped), applies
-  `[basic.scope.hiding]/2` tag hiding and duplicate-entity collapsing by
-  `Ast::first`, and—when nothing acceptable is found locally—searches
-  namespaces nominated by `using_directives` transitively, visiting each
-  namespace at most once and stopping along any branch that yields a match.
+#### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
+`kiln_ast::lookup` owns the **single** core implementation of
+namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
+ambiguity classification, shared directly by `Sema::lookup_qualified_walk`
+and read-only tooling queries on a finished `Ast`:
 
-#### 4.3.2 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
+- **`LookupKind`** (`Ordinary`, `Tag`, `Nested`, `All`, `Type`, `Namespace`;
+  aliased as `kiln_ast::exact_map::NsLookupKind`) and `is_tag_kind` /
+  `is_type_kind` / `is_invalid_typedef_name` / `scope_for_hiding`.
+- **`LookupEdgeProvider` trait:** yields a primary namespace's local ordinary
+  entries (`local_ordinary`) and its namespace-scope using-directives
+  (`using_directives`, `has_no_using_directives`). `Ast` implements
+  `LookupEdgeProvider` directly against its `LookupTables`; counterfactual
+  lookup views can supply overlaid edges over the exact same core walk.
+- **Core walk and filtering:** `Ast::accept_lookup`, `Ast::filter_lookup`,
+  and `Ast::walk_ns_qualified` implement `[namespace.qual]/2` (depth-first in
+  declaration order of using-directives, visiting each namespace at most once
+  and stopping along any branch that yields an acceptable declaration),
+  parameterized by an `accept` predicate, a `visible` hook (module visibility:
+  `Sema::module_visible_redecl` during parsing; `Ast::module_visibility()` /
+  `Ast::module_visible_redecl` on a finished `Ast`), and a using-directive hit
+  provenance sink (`UdirHit` for `Sema`, no-op for plain lookup).
+  `Sema::lookup_qualified_walk` delegates its namespace branch directly to
+  `Ast::walk_ns_qualified`, retaining only the dependent-context check, class
+  member lookup, and lookup-mark recording.
+- **Unified ambiguity classification:** `Ast::tag_type`,
+  `Ast::designated_type`, `Ast::is_ambiguous_ordinary_lookup`, and
+  `Ast::is_ambiguous_namespace_scope_lookup` own the canonical type-identity,
+  namespace-alias canonicalization (`resolve_alias`), overload-set, invalid
+  declaration, and unresolved-using rules; both `Sema::is_ambiguous_lookup` /
+  `Sema::is_ambiguous_namespace_scope_lookup` and `Ast::lookup_ns_qualified`
+  delegate to them.
+- **Read-only entry points (`kiln_ast::exact_map`):**
+  - `NsLookupEntry { decl: DeclId, found: DeclId }`: `decl` is the resolved
+    latest declaration (with any `UsingShadow` stripped), `found` is the
+    declaration lookup actually hit (`UsingShadow` when found through a
+    using-declaration, else `decl`).
+  - `NsLookupResult`: `NotFound`, `Found(Vec<NsLookupEntry>)` (single entity,
+    valid overload set, equivalent type/namespace aliases designating one
+    entity, or same-scope tag + non-tag pair under `All`), or
+    `Ambiguous(Vec<NsLookupEntry>)`.
+  - `Ast::lookup_ns_qualified`, `Ast::lookup_ns_qualified_with_edges`,
+    `Ast::lookup_ns_qualified_name` (does not mutate the interner when `name`
+    is absent), and `Ast::lookup_ns_path` (resolves `NamespaceAlias` chains
+    and equivalent namespace/alias sets along each path segment). Respects
+    C++20 module visibility (`Ast::module_visibility()`).
+
+#### 4.3.3 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
 When a tooling client applies a text edit for real and re-parses the edited
 program `P'` (spec/driver.md "Exact-path edited re-run"), `DeclMap`
 (`crates/kiln_ast/src/exact_map.rs`) maps every declaration in `P`'s `Ast`
@@ -926,9 +954,10 @@ to `P'`'s `Ast`:
     tokens come from a macro expansion, or a contributing macro invocation
     spans files (a declaration written directly in a file that merely uses a
     macro inside its initializer or body still maps).
-  - `Synthesized`: compiler-synthesized or implicit declaration (implicit
-    special member that could not be matched through a mapped owner,
-    compiler builtin, template instantiation, `TemplateParamObject`,
+  - `Synthesized`: compiler-synthesized or implicit declaration that could not
+    be matched through a mapped owner or unique builtin name (implicit
+    special member, deduction guide, or lambda closure whose owner did not
+    map, template instantiation, `TemplateParamObject`,
     `LifetimeExtendedTemporary`, implicit `UsingShadow` whose owner or
     target did not map, or `define_aggregate`-injected declaration).
   - `NonContiguousExtent`: §19 extent could not be resolved to a single
@@ -956,7 +985,8 @@ to `P'`'s `Ast`:
   3. **Kept declarations in unedited files** (untouched headers included):
      matched by physical file identity (`(dev, ino)` on Unix, normalized path
      elsewhere), exact §19 byte range, `DeclKind`, portable name, and
-     matching semantic owner path (narrowed by `own`/`name` spans).
+     matching semantic owner path (narrowed by per-file inclusion ordinal for
+     headers included multiple times, plus `own`/`name` spans).
   4. **Kept declarations in edited files:** byte ranges are shifted through
      that file's sorted, non-overlapping `TextReplacement`s; any replacement
      overlapping a declaration's extent yields `DeletedByEdit` or
@@ -964,12 +994,21 @@ to `P'`'s `Ast`:
      `Export` scopes, edits strictly inside `{ ... }` that leave the header
      and closing `}` untouched shift the closing offset cleanly so enclosing
      namespaces remain mapped across member moves).
-  5. **Owner-mapped implicits (fixed-point pass):** implicit class special
-     members (default/copy/move constructor, copy/move assignment, destructor)
-     of a mapped class map by unique role; implicit `UsingShadow` /
-     `ConstructorUsingShadow` declarations of a mapped `Using` declaration
-     map by mapped target entity (`Ast::first`); implicit `ParmVar`s of a
-     mapped function map by parameter index and name.
+  5. **Owner-mapped implicits and builtins (fixed-point pass):** implicit
+     class special members (injected-class-name, default/copy/move
+     constructor, copy/move assignment, destructor) of a mapped class map by
+     unique role; implicit `UsingShadow` / `ConstructorUsingShadow`
+     declarations of a mapped `Using` declaration map by mapped target entity
+     (`Ast::first`); implicit deduction guides (`CXXDeductionGuide` and
+     wrapping `FunctionTemplate`) map through their mapped `ClassTemplate`
+     owner by signature bucket and declaration order; lambda closure classes
+     (`Ast::closure_lambda` / `Ast::closure_owner`) map through their mapped
+     enclosing owner (by ordinal inside intact owners or shifted `[` offset
+     inside open scopes) together with their `operator()`, conversion
+     operators, static invokers, and implicit capture fields; implicit
+     `ParmVar`s and template parameters map by index through their mapped
+     owner; unique TU-scope implicit `__builtin_*` / `BuiltinTemplate` /
+     predefined compiler declarations map by `(DeclKind, name)`.
 - **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
   `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
   `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /
