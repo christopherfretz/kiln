@@ -5,17 +5,15 @@
 //! crash).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use scratch::scratch;
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-bmi-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -46,7 +44,7 @@ const M: &str = "export module m;\nexport int f() { return 41; }\n\
 const USE: &str = "import m;\nint main() { return f() + g() == 42 ? 0 : 1; }\n";
 
 /// A directory holding `m.cppm`, `u.cpp` and `m.pcm` (`--precompile`).
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("m.cppm"), M).unwrap();
     std::fs::write(d.join("u.cpp"), USE).unwrap();
@@ -232,7 +230,7 @@ fn report(path: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-fn setup_cm(name: &str) -> PathBuf {
+fn setup_cm(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("cm.cppm"), CM).unwrap();
     std::fs::write(d.join("u.cpp"), CUSE).unwrap();
@@ -585,7 +583,7 @@ const IUSE: &str = "import im;\n\
                     static_assert(static_cast<int>(ns::E::b) == 7);\n\
                     int main() { ns::P p = nullptr; return ns::add(1, 2) + twice(2) == 7 && !p ? 0 : 1; }\n";
 
-fn setup_im(name: &str) -> PathBuf {
+fn setup_im(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("im.cppm"), IM).unwrap();
     std::fs::write(d.join("u.cpp"), IUSE).unwrap();
@@ -2101,7 +2099,7 @@ const HM: &str = "export module m;\nexport {\n#include \"h.h\"\n}\n\
 const HUSE: &str = "import m;\nint main() {\n  hh::Box<int> b{1};\n  b.bad();\n\
                     return hh::add(1) + hh::twice(3) + hh::seven() + hh::P{4}.get() + sq(2);\n}\n";
 
-fn setup_hm(name: &str) -> PathBuf {
+fn setup_hm(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("h.h"), HH).unwrap();
     std::fs::write(d.join("m.cppm"), HM).unwrap();
@@ -2266,7 +2264,7 @@ fn image_round_trip(
     run: &str,
     err: &str,
     stdout: &str,
-) -> String {
+) -> (scratch::ScratchDir, String) {
     let d = scratch(dir);
     std::fs::write(d.join("m.cppm"), src).unwrap();
     std::fs::write(d.join("u.cpp"), run).unwrap();
@@ -2301,7 +2299,7 @@ fn image_round_trip(
         errs.push(e.stderr);
     }
     assert_eq!(errs[0], errs[1], "diagnostics differ between the image and the replay");
-    errs.swap_remove(0)
+    (d, errs.swap_remove(0))
 }
 
 /// WP-1284 (§11.11 "Constraints"): concepts, constrained templates and
@@ -2311,7 +2309,7 @@ fn image_round_trip(
 /// replay's notes, in the module ([temp.constr.constr]).
 #[test]
 fn kind2_declaration_image_constraints() {
-    let errs = image_round_trip(
+    let (_dir, errs) = image_round_trip(
         "image-cons",
         "imgc",
         IMGC,
@@ -2335,7 +2333,7 @@ fn kind2_declaration_image_constraints() {
 /// component of the dependent name, as after a replay ([temp.dep]).
 #[test]
 fn kind2_declaration_image_dependent_types() {
-    let errs = image_round_trip(
+    let (_dir, errs) = image_round_trip(
         "image-dep",
         "imgd",
         IMGD,
@@ -2367,7 +2365,7 @@ const IMGPI_ERR: &str =
 /// ([class.base.init], [temp.inst]/4).
 #[test]
 fn kind2_declaration_image_pattern_inits() {
-    let errs = image_round_trip(
+    let (_dir, errs) = image_round_trip(
         "image-pi",
         "imgpi",
         IMGPI,
@@ -2417,7 +2415,8 @@ int main() {
 }
 ";
     let err = "import w;\ntemplate <class U> struct hs<U *> {};\nint x = e_v<int> + nope;\n";
-    let errs = image_round_trip("image-wp1352", "w", src, run, err, "6 -1 4 2.5 4 6.25 5 10 12\n");
+    let (_dir, errs) =
+        image_round_trip("image-wp1352", "w", src, run, err, "6 -1 4 2.5 4 6.25 5 10 12\n");
     assert!(errs.contains("m.cppm:8:27: note: previous definition is here"), "{errs}");
 }
 
@@ -2458,7 +2457,7 @@ int main() {
 }
 ";
     let err = "import w;\nstatic_assert(ptrish<int>);\n";
-    let errs = image_round_trip("image-wp1353", "w", src, run, err, "1 1 3 4\n");
+    let (_dir, errs) = image_round_trip("image-wp1353", "w", src, run, err, "1 1 3 4\n");
     assert!(errs.contains("static assertion failed"), "{errs}");
 }
 
@@ -2484,7 +2483,7 @@ const IMGGL_RUN: &str =
 #[test]
 fn kind2_declaration_image_lambdas() {
     let err = "import imglf;\nint main() { lf::withcap = lf::withcap; }\n";
-    let errs = image_round_trip("image-lf", "imglf", IMGLF, IMGLF_RUN, err, "");
+    let (_dir, errs) = image_round_trip("image-lf", "imglf", IMGLF, IMGLF_RUN, err, "");
     let want = "cannot be assigned because its copy assignment operator is implicitly deleted";
     assert!(errs.contains(want), "{errs}");
 }
@@ -2497,7 +2496,7 @@ fn kind2_declaration_image_lambdas() {
 #[test]
 fn kind2_declaration_image_designators_and_spec_defaults() {
     let err = "import imgwf;\nstruct Z { int a; };\nint main() { return wf::dep(Z{1}).a; }\n";
-    let errs = image_round_trip("image-wf", "imgwf", IMGWF, IMGWF_RUN, err, "");
+    let (_dir, errs) = image_round_trip("image-wf", "imgwf", IMGWF, IMGWF_RUN, err, "");
     let want = "m.cppm:6:57: error: field designator 'e' does not refer to any field in type 'Z'";
     assert!(errs.contains(want), "{errs}");
 }
@@ -2515,7 +2514,7 @@ fn kind2_declaration_image_designators_and_spec_defaults() {
 fn kind2_declaration_image_generic_lambdas_in_templates() {
     let err = "import imggl;\nint main() { return gl::cons(1.5); }\n";
     let out = "3 4 5 97 0.5 | 12 15 6 9 | 6 5 6 7 | 6 7 3 | 5 9 8 6 | 5 3 5 5 9\n";
-    let errs = image_round_trip("image-gl", "imggl", IMGGL, IMGGL_RUN, err, out);
+    let (_dir, errs) = image_round_trip("image-gl", "imggl", IMGGL, IMGGL_RUN, err, out);
     assert!(errs.contains("m.cppm:"), "{errs}");
 }
 
@@ -2559,7 +2558,7 @@ int main() {
 }
 ";
     let err = "import w;\nderived *p = static_cast<base<other> *>(nullptr);\n";
-    let errs = image_round_trip("image-wp1360", "w", src, run, err, "1 42 1 3\n");
+    let (_dir, errs) = image_round_trip("image-wp1360", "w", src, run, err, "1 42 1 3\n");
     assert!(errs.contains("cannot initialize a variable of type 'derived *'"), "{errs}");
 }
 
@@ -2601,7 +2600,7 @@ int main() {
 }
 ";
     let err = "import w;\nint a = callp(1);\n";
-    let errs = image_round_trip("image-wp1368", "w", src, run, err, "2 1 3 1 3 7 1\n");
+    let (_dir, errs) = image_round_trip("image-wp1368", "w", src, run, err, "2 1 3 1 3 7 1\n");
     assert!(errs.contains("'p' is a private member of 'priv'"), "{errs}");
 }
 
@@ -2642,7 +2641,7 @@ int main() {
 }
 ";
     let err = "import w;\nlong twice(int);\n";
-    let errs = image_round_trip("image-wp1369", "w", src, run, err, "8 2 6 5 7 16\n");
+    let (_dir, errs) = image_round_trip("image-wp1369", "w", src, run, err, "8 2 6 5 7 16\n");
     assert!(errs.contains("functions that differ only in their return type"), "{errs}");
 }
 

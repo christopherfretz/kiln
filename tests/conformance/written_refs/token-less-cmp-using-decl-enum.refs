@@ -1,0 +1,20 @@
+8:97-8:98  type  'E' -> ext::E@8:22 in=(anonymous)@8:98
+8:100-8:101  type  'E' -> ext::E@8:22 in=(anonymous)@8:101
+9:28-9:31  nns  'ext' -> ext@8:11 q=::9:26 in=legacy::operator==@9:38
+9:33-9:36  nns  'ops' -> ext::ops@8:65 q=9:28 in=legacy::operator==@9:38
+9:38-9:48  using-decl  'operator==' -> ext::ops::operator==@8:86 q=9:33 in=legacy::operator==@9:38
+9:61-9:64  nns  'ext' -> ext@8:11 in=legacy::S::f@9:68
+9:66-9:67  type  'E' -> ext::E@8:22 q=9:61 in=legacy::S::f@9:68
+9:93-9:94  type  'S' -> legacy::S@9:57 in=(anonymous)@9:96 how=injected
+10:21-10:27  nns  'legacy' -> legacy@9:11 in=main@10:5
+10:29-10:30  type  'S' -> legacy::S@9:57 q=10:21 in=main@10:5
+10:31-10:34  nns  'ext' -> ext@8:11 in=main@10:5
+10:36-10:38  expr  'ex' -> ext::ex@8:37 q=10:31 in=main@10:5
+10:43-10:49  nns  'legacy' -> legacy@9:11 in=main@10:5
+10:51-10:52  type  'S' -> legacy::S@9:57 q=10:43 in=main@10:5
+10:53-10:56  nns  'ext' -> ext@8:11 in=main@10:5
+10:58-10:60  expr  'ey' -> ext::ey@8:45 q=10:53 in=main@10:5
+10:40-10:42  operator  '==' -> legacy::S::operator==@9:76 in=main@10:5 how=member adl-ns=legacy@9:11 adl-cls=legacy::S@9:57 adl-bring=legacy@9:11<-legacy::S@9:57 routes=none search=operator==:member+member-rev+unqualified+adl(ext::ops::operator==@8:86~legacy::operator==@9:38) ne-search=ext::ops@8:65,legacy::S@9:57:()
+token-less  8:42  builtin-conversion -> (builtin) in=ext::ex@8:37 how=builtin
+token-less  8:50  builtin-conversion -> (builtin) in=ext::ey@8:45 how=builtin
+token-less  9:76  defaulted-cmp-member[0] -> ext::ops::operator==@8:86 found=legacy::operator==@9:38 in=legacy::S::operator==@9:76 how=unqualified adl-ns=ext@8:11 adl-enum=ext::E@8:22 adl-bring=ext@8:11<-ext::E@8:22 routes=ord(legacy@9:11->legacy::operator==@9:38)

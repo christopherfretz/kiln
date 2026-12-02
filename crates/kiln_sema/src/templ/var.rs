@@ -298,19 +298,15 @@ impl Sema<'_, '_> {
             // clang reports at the declared type's begin (`SubstType` of
             // its `TypeSourceInfo`; WP-1839).
             sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
-            let ty = member_ty.map_or_else(|| sub.ty(pty, ploc), Ok);
+            // At its own written occurrence (spec/sema-templates.md §5.8).
+            let scope = sub.decl_written_scope(pattern, ploc);
+            let ty = member_ty
+                .map_or_else(|| sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)), Ok);
             // [dcl.align]/1: the pattern's alignment-specifiers, with a
             // dependent operand substituted (clang `InstantiateAttrs`).
             if ty.is_ok() {
                 sub.var_align_attrs(spec, pattern);
-                if !sub.sema.contains_placeholder(pty)
-                    && !sub.sema.is_ctad_placeholder(pty)
-                    && let Some(pw) = sub.sema.ast.decls.written_decl_type(pattern)
-                    && let Ok(sw) = sub.ty(pw, ploc)
-                    && sub.sema.ast.types.has_written_exprs(sw)
-                {
-                    sub.sema.builder().set_written_decl_type(spec, sw);
-                }
+                sub.var_written_types(spec, pattern, (pty, ploc), member_ty.is_some());
             }
             ty
         })
@@ -355,7 +351,12 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             if resubst_type {
                 sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
-                let Ok(ty) = sub.ty(pty, ploc) else {
+                // At its own written occurrence (spec/sema-templates.md §5.8):
+                // keeping the written scope avoids distance-guess `SpecMiss`
+                // entries on the second substitution, while `push_spec` /
+                // `push_token_less` deduplicate identical live rows.
+                let scope = sub.decl_written_scope(pattern, ploc);
+                let Ok(ty) = sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)) else {
                     sub.sema.invalidate(v);
                     return;
                 };
@@ -668,6 +669,11 @@ impl Sema<'_, '_> {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
             self.templ.explicit_spec = None;
+            if self.templ.explicit_spec_c_linkage {
+                self.templ.cur = None;
+                self.discard_resolved_nttp_exprs(&sid.args);
+                return None;
+            }
             // [temp.expl.spec]/2 (C++20 wording removed in C++23):
             // clang accepts a storage class as an extension.
             if let Some((s, l)) = ds.storage {

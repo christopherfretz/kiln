@@ -9,8 +9,12 @@
 //! `-E`, and the output naming rules.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use scratch::scratch;
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -18,13 +22,6 @@ fn kilnpp() -> PathBuf {
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pch-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -69,7 +66,7 @@ const MAIN: &str = "int main() { S s{helper(1)}; return s.v - 2; }\n";
 
 /// `CMake` 3.31's layout: `cmake_pch.hxx` (no guard) includes the user's
 /// header; `cmake_pch.hxx.cxx` is the producer's (empty) main file.
-fn cmake_setup(name: &str) -> PathBuf {
+fn cmake_setup(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("pch.hpp"), PCH_HPP).unwrap();
     std::fs::write(
@@ -551,8 +548,7 @@ fn user_only_depfile() {
 /// lines and its standard error with the program name replaced by `<cc>`.
 /// The PCHs are built by the same compiler, so clang++-19 runs the same
 /// cases with its own PCHs as the oracle.
-fn probe_cases(cc: &Path, pre: &[&str], name: &str) -> Vec<(String, i32, String, String)> {
-    let d = scratch(name);
+fn probe_cases(cc: &Path, pre: &[&str], d: &Path) -> Vec<(String, i32, String, String)> {
     let w = |f: &str, s: &str| std::fs::write(d.join(f), s).unwrap();
     std::fs::create_dir_all(d.join("inc")).unwrap();
     for dir in ["e.h.gch", "n.h.pch", "v.h.gch"] {
@@ -581,7 +577,7 @@ fn probe_cases(cc: &Path, pre: &[&str], name: &str) -> Vec<(String, i32, String,
     let go = |args: &[&str]| {
         let mut a = pre.to_vec();
         a.extend_from_slice(args);
-        run(cc, &d, &a)
+        run(cc, d, &a)
     };
     for (src, out, extra) in [
         ("pchsrc.h", "foo.h.pch", None),
@@ -672,7 +668,8 @@ fn probe_cases(cc: &Path, pre: &[&str], name: &str) -> Vec<(String, i32, String,
 /// with clang++-19 where installed.
 #[test]
 fn include_probes_for_pch() {
-    let kiln_res = probe_cases(&kilnpp(), &["-fclang-compat=19"], "probe-kiln");
+    let kiln_dir = scratch("probe-kiln");
+    let kiln_res = probe_cases(&kilnpp(), &["-fclang-compat=19"], &kiln_dir);
     let get = |c: &str| kiln_res.iter().find(|r| r.0 == c).unwrap_or_else(|| panic!("{c}"));
     let used = get("-include foo.h");
     assert_eq!((used.1, used.3.as_str()), (0, ""));
@@ -751,7 +748,8 @@ fn include_probes_for_pch() {
     assert_eq!(two.2, format!("{}\n{}", gone.2, gone.2));
     assert_eq!(two.3, gone.3.repeat(2));
     if have("clang++-19") {
-        let c = probe_cases(Path::new("clang++-19"), &[], "probe-clang");
+        let clang_dir = scratch("probe-clang");
+        let c = probe_cases(Path::new("clang++-19"), &[], &clang_dir);
         for (kr, cr) in kiln_res.iter().zip(&c) {
             assert_eq!(kr, cr, "kiln++ (left) and clang++-19 (right) differ");
         }

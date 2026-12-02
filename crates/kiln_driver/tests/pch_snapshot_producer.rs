@@ -10,18 +10,15 @@
 //! compiler is built, not what it accepts ([cpp.include] is unchanged).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use scratch::scratch;
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pchsnap-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -61,7 +58,7 @@ fn record(path: &Path) -> Vec<u8> {
 
 /// Precompiles `header` (written as `hdr.h`) both ways with `flags`;
 /// checks the two agree, and that the single pass stood in iff `single`.
-fn both(name: &str, header: &str, flags: &[&str], single: bool) -> PathBuf {
+fn both(name: &str, header: &str, flags: &[&str], single: bool) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("hdr.h"), header).unwrap();
     let mut args: Vec<&str> = flags.to_vec();

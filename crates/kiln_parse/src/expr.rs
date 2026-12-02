@@ -2061,6 +2061,7 @@ impl Parser<'_, '_> {
             self.bump();
             DeclName::ident(name)
         };
+        let name_end = self.tok_at(self.pos().saturating_sub(1)).span.hi;
         self.note_wname(nl, link);
         if template_kw {
             // `e.template f<args>` ([temp.names]/5): a template name.
@@ -2073,7 +2074,12 @@ impl Parser<'_, '_> {
             } else {
                 None
             };
-            return Some(self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow));
+            // The name is looked up once its arguments are parsed: its
+            // lookup notes under the name (spec/ast.md §18.17.1).
+            self.s.set_lookahead_key(name_end);
+            let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
+            self.s.set_lookahead_key(Loc::INVALID);
+            return Some(r);
         }
         let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
         // `e.f<args>` naming a member function template ([temp.names]/3).

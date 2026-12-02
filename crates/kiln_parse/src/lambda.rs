@@ -142,6 +142,7 @@ impl Parser<'_, '_> {
         } else {
             self.warn_cxx23_lambda_missing_parens();
         }
+        self.s.act_on_lambda_post_params();
         // clang `ParseLambdaExpressionAfterIntroducer`: GNU and `__declspec`
         // attributes may precede the lambda-specifier-seq (GCC and MSVC
         // compatibility); they appertain to the call operator.

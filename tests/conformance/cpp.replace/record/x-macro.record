@@ -14,6 +14,8 @@ def x-macro.cpp:510 K(n) file dir x-macro.cpp:502..x-macro.cpp:522 = case n : en
 param x-macro.cpp:510 0 n x-macro.cpp:512 uses b1:plain
 undef k.def:44 K ends x-macro.cpp:438 in i1
 undef k.def:44 K ends x-macro.cpp:510 in i2
+skipped-def k.def:10 K fn dir k.def:10..k.def:22 cond k.def:0 in i1
+skipped-def k.def:10 K fn dir k.def:10..k.def:22 cond k.def:0 in i2
 exp k.def:30 K def x-macro.cpp:438 end k.def:35 args a0=k.def:32..k.def:35/1 in i1
 exp k.def:37 K def x-macro.cpp:438 end k.def:42 args a0=k.def:39..k.def:42/1 in i1
 exp k.def:30 K def x-macro.cpp:510 end k.def:35 args a0=k.def:32..k.def:35/1 in i2

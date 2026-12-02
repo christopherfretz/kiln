@@ -248,6 +248,10 @@ pub struct InstFrame {
     /// The key scope the frame owns, as its index + 1 (0: none;
     /// spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
+    /// Local declarations instantiated so far while this frame's function
+    /// body is being substituted (read by `Substituter::map_enclosing_locals`
+    /// before the body is attached to the declaration; WP-3953).
+    pub(crate) subst_locals: Vec<DeclId>,
 }
 
 impl InstFrame {
@@ -273,6 +277,7 @@ impl InstFrame {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            subst_locals: Vec::new(),
         }
     }
 }
@@ -606,6 +611,7 @@ impl Sema<'_, '_> {
             start_nodes,
             child_ns: 0,
             key_scope: 0,
+            subst_locals: Vec::new(),
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -1003,6 +1009,7 @@ mod tests {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            subst_locals: Vec::new(),
         }
     }
 

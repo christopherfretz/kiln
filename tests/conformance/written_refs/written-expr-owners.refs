@@ -32,7 +32,7 @@
 30:29-30:30  member  'X' -> X<8>::~X@20:42 tilde=30:28 in=destroy@30:6
 31:46-31:47  expr  'f' -> f@10:15 in=vec_t@31:13 adl-ns= routes=ord(::->f@10:15)
 32:1-32:6  type  'vec_t' -> vec_t@31:13 in=v_gnu@32:7
-token-less  23:28  builtin-conversion -> (builtin) how=builtin
-token-less  24:24  builtin-conversion -> (builtin) how=builtin
-token-less  27:23  operator-new -> operator new@? how=qualified
-token-less  27:23  operator-delete -> operator delete@? how=qualified
+token-less  23:28  builtin-conversion -> (builtin) in=bi_direct@23:16 how=builtin
+token-less  24:24  builtin-conversion -> (builtin) in=bi_macro@24:13 how=builtin
+token-less  27:23  operator-new -> operator new@? in=c_new@27:6 how=qualified
+token-less  27:23  operator-delete -> operator delete@? in=c_new@27:6 how=qualified

@@ -6,17 +6,15 @@
 //! [module.import]).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use scratch::scratch;
+
 fn bin(name: &str) -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name(name)
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-scan-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -47,7 +45,7 @@ fn p1689(dir: &Path, cmd: &[&str]) -> Out {
 }
 
 /// A directory holding the test module sources.
-fn sources(name: &str) -> PathBuf {
+fn sources(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     let files: &[(&str, &str)] = &[
         ("hdr.h", "#define HDR 1\n"),
@@ -268,13 +266,14 @@ fn js(s: &str) -> String {
 }
 
 /// `sources` plus `sub/s.cppm` (an interface unit in another directory
-/// that includes `../hdr.h`).
-fn db_sources(name: &str) -> PathBuf {
+/// that includes `../hdr.h`), with the canonical path for the database.
+fn db_sources(name: &str) -> (scratch::ScratchDir, PathBuf) {
     let d = sources(name);
     std::fs::create_dir_all(d.join("sub")).unwrap();
     std::fs::write(d.join("sub/s.cppm"), "module;\n#include \"../hdr.h\"\nexport module s;\n")
         .unwrap();
-    d.canonicalize().unwrap()
+    let canonical = d.canonicalize().unwrap();
+    (d, canonical)
 }
 
 /// Writes `compile_commands.json` from `(directory, file, words-or-command,
@@ -325,7 +324,7 @@ fn rule(primary: &str, rest: &[String]) -> String {
 /// [module.import]).
 #[test]
 fn compilation_database_p1689() {
-    let d = db_sources("cdb-p1689");
+    let (_dir, d) = db_sources("cdb-p1689");
     let kpp = bin("kiln++");
     let k = kpp.to_str().unwrap();
     let main_cmd = format!("{k} -std=c++20 -c 'main.cpp' -o \"main.o\" -DX=\\\"q\\\"");
@@ -389,7 +388,7 @@ fn compilation_database_p1689() {
 /// reported under its `file` name and leaves the others (exit 1).
 #[test]
 fn compilation_database_make() {
-    let d = db_sources("cdb-make");
+    let (_dir, d) = db_sources("cdb-make");
     let kpp = bin("kiln++");
     let k = kpp.to_str().unwrap();
     let db = write_db(
@@ -475,7 +474,8 @@ fn compilation_database_errors() {
 /// modules, final newline) under their program names.
 #[test]
 fn experimental_full_shapes() {
-    let d = sources("full").canonicalize().unwrap();
+    let root = sources("full");
+    let d = root.canonicalize().unwrap();
     let ds = d.to_str().unwrap();
     let kpp = bin("kiln++");
     let k = kpp.to_str().unwrap();
@@ -581,7 +581,7 @@ fn differential_against_clang_scan_deps() {
         v.extend(o);
         v
     }
-    let root = db_sources("differential");
+    let (_dir, root) = db_sources("differential");
     // No unit imports a module twice (kiln lists it once, clang twice).
     std::fs::write(root.join("main.cpp"), "import m;\nint main() { return f(); }\n").unwrap();
     let cxx: &[&str] = &["clang++", "-std=c++20", "-c"];
