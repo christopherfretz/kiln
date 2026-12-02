@@ -179,18 +179,18 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 185:33-185:40  expr  'extc_cf' -> extc_a::extc_cf@183:16 in=test_extc_redecl@185:5 how=adl adl-ns=extc_a@176:11 adl-cls=extc_a::T@177:8 adl-bring=extc_a@176:11<-extc_a::T@177:8 routes=adl-ns(extc_a@176:11->extc_a::extc_cf@183:16)
 185:41-185:47  nns  'extc_a' -> extc_a@176:11 in=test_extc_redecl@185:5
 185:49-185:50  type  'T' -> extc_a::T@177:8 q=185:41 in=test_extc_redecl@185:5
-token-less  51:13  builtin-conversion -> (builtin) how=builtin
-token-less  76:30  builtin-conversion -> (builtin) how=builtin
-token-less  76:40  builtin-conversion -> (builtin) how=builtin
-token-less  88:63  builtin-conversion -> (builtin) how=builtin
-token-less  91:63  builtin-conversion -> (builtin) how=builtin
-token-less  121:3  range-begin -> rng::detail::begin@111:6 found=rng::begin@114:15 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::begin@114:15),adl-ns(rng::detail@100:11->rng::detail::begin@111:6)
-token-less  121:3  range-end -> rng::detail::end@112:6 found=rng::end@115:15 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::end@115:15),adl-ns(rng::detail@100:11->rng::detail::end@112:6)
-token-less  121:3  range-ne -> rng::detail::operator==@109:6 rewritten how=adl adl-ns=rng::detail@100:11 adl-cls=rng::detail::Iter@101:8 adl-bring=rng::detail@100:11<-rng::detail::Iter@101:8 names=operator!=,operator== routes=adl-ns(rng::detail@100:11->rng::detail::operator==@109:6)
-token-less  121:3  range-inc -> rng::detail::Iter::operator++@104:9 how=member routes=none
-token-less  121:3  range-deref -> rng::detail::Iter::operator*@103:7 how=member routes=none
-token-less  121:14  builtin-conversion -> (builtin) how=builtin
-token-less  wp3885-legacy.h:8:21  builtin-conversion -> (builtin) spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
-token-less  wp3885-legacy.h:8:35  builtin-conversion -> (builtin) spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
-token-less  wp3885-legacy.h:16:26  builtin-conversion -> (builtin) how=builtin
-token-less  wp3885-legacy.h:16:34  builtin-conversion -> (builtin) how=builtin
+token-less  51:13  builtin-conversion -> (builtin) in=s@51:7 how=builtin
+token-less  76:30  builtin-conversion -> (builtin) in=test_r9@76:5 how=builtin
+token-less  76:40  builtin-conversion -> (builtin) in=test_r9@76:5 how=builtin
+token-less  88:63  builtin-conversion -> (builtin) in=udl_ns1::operator""_k@88:15 how=builtin
+token-less  91:63  builtin-conversion -> (builtin) in=udl_ns2::operator""_w@91:15 how=builtin
+token-less  121:3  range-begin -> rng::detail::begin@111:6 found=rng::begin@114:15 in=test_implicit_range_for@119:5 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::begin@114:15),adl-ns(rng::detail@100:11->rng::detail::begin@111:6)
+token-less  121:3  range-end -> rng::detail::end@112:6 found=rng::end@115:15 in=test_implicit_range_for@119:5 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::end@115:15),adl-ns(rng::detail@100:11->rng::detail::end@112:6)
+token-less  121:3  range-ne -> rng::detail::operator==@109:6 in=test_implicit_range_for@119:5 rewritten how=adl adl-ns=rng::detail@100:11 adl-cls=rng::detail::Iter@101:8 adl-bring=rng::detail@100:11<-rng::detail::Iter@101:8 names=operator!=,operator== routes=adl-ns(rng::detail@100:11->rng::detail::operator==@109:6)
+token-less  121:3  range-inc -> rng::detail::Iter::operator++@104:9 in=test_implicit_range_for@119:5 how=member routes=none
+token-less  121:3  range-deref -> rng::detail::Iter::operator*@103:7 in=test_implicit_range_for@119:5 how=member routes=none
+token-less  121:14  builtin-conversion -> (builtin) in=test_implicit_range_for@119:5 how=builtin
+token-less  wp3885-legacy.h:8:21  builtin-conversion -> (builtin) in=legacy::detail::operator|@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:8:35  builtin-conversion -> (builtin) in=legacy::detail::operator|@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:16:26  builtin-conversion -> (builtin) in=legacy::fx@wp3885-legacy.h:16:21 how=builtin
+token-less  wp3885-legacy.h:16:34  builtin-conversion -> (builtin) in=legacy::fy@wp3885-legacy.h:16:29 how=builtin

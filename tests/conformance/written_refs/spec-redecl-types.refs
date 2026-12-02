@@ -1,0 +1,79 @@
+13:18-13:19  nns  'T' -> T@12:17 in=(anonymous)@13:22
+13:21-13:22  type  'X' -> (dependent) q=13:18 in=(anonymous)@13:22
+13:21-13:22  type  'X' -> S::X@11:19 spec=C<S>@12:27
+14:12-14:13  nns  'T' -> T@12:17 in=C::h@14:17
+14:15-14:16  type  'X' -> (dependent) q=14:12 in=C::h@14:17
+14:15-14:16  type  'X' -> S::X@11:19 spec=C<S>@12:27
+16:19-16:20  nns  'T' -> T@12:17 in=C::vs@16:24
+16:22-16:23  type  'X' -> (dependent) q=16:19 in=C::vs@16:24
+16:22-16:23  type  'X' -> S::X@11:19 spec=C<S>@12:27
+17:17-17:18  nns  'T' -> T@12:17 in=C@12:27
+17:20-17:21  elaborated  'Y' -> (dependent) q=17:17 in=C@12:27
+17:20-17:21  elaborated  'Y' -> S::Y@11:40 spec=C<S>@12:27
+19:26-19:27  type  'T' -> T@19:17 in=C::g@19:30
+19:24-19:25  nns  'C' -> C@12:27 in=C::g@19:30
+19:41-19:42  nns  'T' -> T@19:17 in=x@19:46
+19:44-19:45  type  'X' -> (dependent) q=19:41 in=x@19:46
+19:44-19:45  type  'X' -> S::X@11:19 spec=C<S>::g@19:30
+19:60-19:61  nns  'T' -> T@19:17 in=C::y@19:65
+19:63-19:64  type  'X' -> (dependent) q=19:60 in=C::y@19:65
+19:63-19:64  type  'X' -> S::X@11:19 spec=C<S>::g@19:30
+19:69-19:70  expr  'x' -> x@19:46 in=C::y@19:65
+19:79-19:80  expr  'y' -> C::y@19:65 in=C::g@19:30
+19:81-19:82  member  'v' -> (dependent) in=C::g@19:30
+19:81-19:82  member  'v' -> S::X::v@11:27 spec=C<S>::g@19:30
+19:30-19:31  redecl  'g' -> C::g@13:7 q=19:24 in=C::g@19:30
+20:29-20:30  nns  'T' -> T@20:17 in=C::h@20:40
+20:32-20:33  type  'X' -> (dependent) q=20:29 in=C::h@20:40
+20:32-20:33  type  'X' -> S::X@11:19 spec=C<S>::h@20:40
+20:36-20:37  type  'T' -> T@20:17 in=C::h@20:40
+20:34-20:35  nns  'C' -> C@12:27 in=C::h@20:40
+20:40-20:41  redecl  'h' -> C::h@14:17 q=20:34 in=C::h@20:40
+21:29-21:30  type  'T' -> T@21:17 in=C::In@21:33
+21:27-21:28  nns  'C' -> C@12:27 in=C::In@21:33
+21:33-21:35  redecl  'In' -> C::In@15:10 q=21:27 in=C::In@21:33
+21:47-21:48  nns  'T' -> T@21:17 in=C::In::m@21:52
+21:50-21:51  type  'X' -> (dependent) q=21:47 in=C::In::m@21:52
+21:50-21:51  type  'X' -> S::X@11:19 spec=C<S>::In@15:10
+22:29-22:30  nns  'T' -> T@22:17 in=C::vs@22:40
+22:32-22:33  type  'X' -> (dependent) q=22:29 in=C::vs@22:40
+22:32-22:33  type  'X' -> S::X@11:19 spec=C<S>::vs@16:24
+22:36-22:37  type  'T' -> T@22:17 in=C::vs@22:40
+22:34-22:35  nns  'C' -> C@12:27 in=C::vs@22:40
+22:40-22:42  redecl  'vs' -> C::vs@16:24 q=22:34 in=C::vs@22:40
+23:29-23:30  nns  'T' -> T@23:17 in=fd@23:34
+23:32-23:33  type  'X' -> (dependent) q=23:29 in=fd@23:34
+23:32-23:33  type  'X' -> S::X@11:19 spec=fd<S>@24:34
+23:37-23:38  type  'T' -> T@23:17 in=(anonymous)@23:38
+24:29-24:30  nns  'T' -> T@24:17 in=fd@24:34
+24:32-24:33  type  'X' -> (dependent) q=24:29 in=fd@24:34
+24:32-24:33  type  'X' -> S::X@11:19 spec=fd<S>@24:34
+24:37-24:38  type  'T' -> T@24:17 in=(anonymous)@24:38
+25:29-25:30  nns  'T' -> T@25:17 in=vt@25:34
+25:32-25:33  type  'X' -> (dependent) q=25:29 in=vt@25:34
+25:32-25:33  type  'X' -> S::X@11:19 spec=vt<S>@25:34
+25:48-25:49  nns  'T' -> T@25:17 in=vt@25:34
+25:51-25:52  type  'X' -> (dependent) q=25:48 in=vt@25:34
+25:51-25:52  type  'X' -> S::X@11:19 spec=vt<S>@25:34
+26:11-26:12  type  'S' -> S@11:8 in=a@26:5
+26:9-26:10  template  'C' -> C@12:27 in=a@26:5
+26:16-26:17  member  'g' -> C<S>::g@19:30 in=a@26:5
+26:26-26:27  type  'S' -> S@11:8 in=a@26:5
+26:24-26:25  template  'C' -> C@12:27 in=a@26:5
+26:31-26:32  member  'h' -> C<S>::h@20:40 in=a@26:5
+26:35-26:36  member  'v' -> S::X::v@11:27 in=a@26:5
+26:41-26:42  type  'S' -> S@11:8 in=a@26:5
+26:39-26:40  nns  'C' -> C@12:27 in=a@26:5
+26:45-26:47  type  'In' -> C<S>::In@15:10 q=26:39 in=a@26:5
+26:50-26:51  member  'm' -> C<S>::In::m@21:52 in=a@26:5
+26:52-26:53  member  'v' -> S::X::v@11:27 in=a@26:5
+26:58-26:59  type  'S' -> S@11:8 in=a@26:5
+26:56-26:57  nns  'C' -> C@12:27 in=a@26:5
+26:62-26:64  expr  'vs' -> C<S>::vs@16:24 q=26:56 in=a@26:5
+26:65-26:66  member  'v' -> S::X::v@11:27 in=a@26:5
+26:69-26:71  expr  'fd' -> fd<S>@24:34 found=fd@24:34 in=a@26:5 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->fd@24:34),adl-ns(::->fd@24:34)
+26:72-26:73  type  'S' -> S@11:8 in=a@26:5
+26:77-26:78  member  'v' -> S::X::v@11:27 in=a@26:5
+26:84-26:85  type  'S' -> S@11:8 in=a@26:5
+26:81-26:83  expr  'vt' -> vt@25:34 found=vt@25:34 in=a@26:5
+26:87-26:88  member  'v' -> S::X::v@11:27 in=a@26:5

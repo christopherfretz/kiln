@@ -4,7 +4,7 @@
 //! non-member and built-in candidates plus the C++20 rewritten
 //! comparisons — and the `CXXOperatorCallExpr` of the selected function.
 
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted};
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::expr::{BinaryOp, DeclRefExtra, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
@@ -325,6 +325,8 @@ impl Sema<'_, '_> {
                 self.ast.templates.oper_lookups.intern(&fns)
             }
             None => {
+                let at = self.ast.exprs.get(e).loc();
+                self.note_lookup_mark_at(at, true);
                 let mut fns: Vec<OperCandidate> = Vec::new();
                 let mut dep_provs: Vec<(DeclName, crate::lookup::WalkProvenance)> = Vec::new();
                 let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
@@ -501,6 +503,7 @@ impl Sema<'_, '_> {
                 for name in [Some(op), extra].into_iter().flatten() {
                     self.adl_lookup_dn(DeclName::operator(name), &adl_args, loc, &mut fns);
                 }
+                self.note_oper_adl(loc);
                 let adl: Vec<(DeclId, DeclId)> = fns[n_unqual..].to_vec();
                 for (d, f) in adl {
                     self.add_nonmember_oper(&mut set, d, f, op, extra, ops, &types, true);
@@ -592,6 +595,7 @@ impl Sema<'_, '_> {
         }
         let mut oper_provs = Vec::new();
         let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
+        self.lmarks.suspend(true);
         let (set, out, types, reversible) = self.oper_set_inner(
             form,
             op,
@@ -603,6 +607,11 @@ impl Sema<'_, '_> {
             true,
             track_prov.then_some(&mut oper_provs),
         );
+        self.lmarks.suspend(false);
+        // The operator's lookups ran: the mark is taken once they have
+        // declared what they find (an implicit member, spec/ast.md
+        // §18.17.1).
+        self.note_lookup_mark_at(loc, true);
         let spelling = match form {
             OperForm::Binary(b) => b.spelling(),
             OperForm::Unary(u) => u.spelling(),
@@ -802,7 +811,7 @@ impl Sema<'_, '_> {
         types: &[QualType],
         adl_only: bool,
     ) {
-        if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+        if self.is_invalid_candidate(d) {
             return;
         }
         let name = self.ast.decls.get(d).name().as_operator();
@@ -934,7 +943,7 @@ impl Sema<'_, '_> {
         // its declarations still compete.
         self.diagnose_member_ambiguity(&found, DeclName::operator(name), loc);
         for (&d, &f) in found.decls.iter().zip(&found.found) {
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 continue;
             }
             if self.kind_of(d) == DeclKind::FunctionTemplate {

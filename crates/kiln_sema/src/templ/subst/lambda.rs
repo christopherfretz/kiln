@@ -124,12 +124,14 @@ impl Substituter<'_, '_, '_> {
         let new = self.sema.ast.exprs.lambdas.get(lambda);
         let (closure, new_op) = (new.closure, new.call_op);
         self.locals.insert(data.closure, DeclOrPack::Decl(closure));
+        self.sema.note_written_tl_pattern(closure, data.closure);
         let Some(new_op) = new_op else {
             self.sema.act_on_lambda_error(lambda);
             self.forget_pattern_params(call_op);
             return Err(SubstFail);
         };
         self.locals.insert(call_op, DeclOrPack::Decl(new_op));
+        self.sema.note_written_tl_pattern(new_op, call_op);
         // The pattern call operator's attributes (`always_inline`,
         // `noinline`, `flatten`, `cold`, ...), as for any instantiated
         // function (clang `TransformLambdaExpr` → `InstantiateAttrs`): the

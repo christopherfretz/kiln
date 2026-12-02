@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -15,11 +17,13 @@ fn kilnpp() -> PathBuf {
 
 /// A fresh scratch directory with `dirs`, `files` and `links`
 /// (`(link, target)`).
-fn tree(name: &str, dirs: &[&str], files: &[(&str, &str)], links: &[(&str, &str)]) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-pp-shadow-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn tree(
+    name: &str,
+    dirs: &[&str],
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     for s in dirs {
         std::fs::create_dir_all(d.join(s)).unwrap();
     }
@@ -43,7 +47,6 @@ fn dump(dir: &Path, args: &[&str]) -> String {
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(o.status.success(), "kiln++ {args:?}:\n{stderr}");
-    let _ = std::fs::remove_dir_all(dir);
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
@@ -208,7 +211,6 @@ fn case_insensitive_prefix() {
         &[],
     );
     if !d.join("OWN").exists() {
-        let _ = std::fs::remove_dir_all(&d);
         return;
     }
     let out = dump(&d, &["-fkiln-pp-shadow-volatile=OWN", "main.cpp"]);

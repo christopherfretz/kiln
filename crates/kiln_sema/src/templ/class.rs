@@ -24,6 +24,7 @@ use crate::scope::{Scope, ScopeKind};
 use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
+use crate::templ::written;
 
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
@@ -588,6 +589,24 @@ impl Sema<'_, '_> {
         // locations: diagnostics on types point at the alias
         // declaration's `using` (spec/sema-templates.md §4.10).
         let at = self.templ.alias_using_loc.get(&pattern).copied().unwrap_or(loc);
+        // A member alias template of a class specialization: its aliased
+        // type is written after the `using` of the pattern it was
+        // instantiated from (the occurrence scope only; diagnostics keep
+        // the use).
+        let written_at = {
+            let mut t = tmpl;
+            let mut found = None;
+            // Bounded: one step per enclosing class specialization.
+            for _ in 0..64 {
+                let p = self.ast.template_info(t).and_then(|i| i.pattern);
+                found = p.and_then(|p| self.templ.alias_using_loc.get(&p).copied());
+                match self.ast.instantiated_from(t) {
+                    Some(f) if found.is_none() && f != t => t = f,
+                    _ => break,
+                }
+            }
+            found.unwrap_or(loc)
+        };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
         let r = self.in_inst_context(ctx, |s| {
@@ -595,7 +614,12 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.written_locs = false;
             sub.map_contexts(&pairs);
-            sub.ty(u, at)
+            // The aliased type is written after the `using`: each of its
+            // dependent names is its own occurrence there (spec/ast.md
+            // §18.9.4), though diagnostics point at the `using`.
+            let scope =
+                written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
+            sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
         self.pop_inst_frame();
         let Ok(u) = r else {
@@ -2214,6 +2238,46 @@ impl Sema<'_, '_> {
         q.is_const() && !q.is_volatile() && self.is_integral_or_enum(ty)
     }
 
+    /// The type of the instantiated definition of static data member `v`
+    /// (see `instantiate_static_member_def`): the member's own, or for a
+    /// member declared as an array of unknown bound, the out-of-line
+    /// definition `pdef`'s instantiated type.
+    fn static_member_def_type(
+        &mut self,
+        v: DeclId,
+        pdef: DeclId,
+        spec: DeclId,
+        args: &MultiLevelArgs,
+        pairs: &[(DeclId, DeclId)],
+    ) -> QualType {
+        let pn = *self.ast.decls.get(pdef);
+        let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+        // A member declared as an array of unknown bound gets its bound
+        // from the out-of-line definition ([dcl.array]/3), whose type is
+        // the one instantiated (clang `InstantiateVariableDefinition`):
+        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
+        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
+        let incomplete = |s: &Self, t: QualType| {
+            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
+        };
+        if incomplete(self, ty)
+            && let Some(pty) = pn.ty()
+            && !incomplete(self, pty)
+        {
+            let sty = self.in_inst_context(spec, |s| {
+                let mut sub = Substituter::new(s, args);
+                sub.entity = Some(spec);
+                sub.map_contexts(pairs);
+                let scope = sub.decl_written_scope(pdef, pn.loc());
+                sub.with_written_scope(scope, |sub| sub.ty(pty, pn.loc())).ok()
+            });
+            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
+                return t;
+            }
+        }
+        ty
+    }
+
     /// Instantiates the definition of non-inline static data member `v`
     /// of a specialization from its pattern's out-of-line definition
     /// ([temp.inst]/4, [class.static.data]/3): a redeclaration of `v`
@@ -2271,31 +2335,18 @@ impl Sema<'_, '_> {
         // §5.1; WP-2451), so a later run that reaches it replays its
         // diagnostics.
         let unit = self.sess_unit_begin();
-        let pn = *self.ast.decls.get(pdef);
-        let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
-        let mut ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
-        // A member declared as an array of unknown bound gets its bound
-        // from the out-of-line definition ([dcl.array]/3), whose type is
-        // the one instantiated (clang `InstantiateVariableDefinition`):
-        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
-        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
-        let incomplete = |s: &Self, t: QualType| {
-            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
-        };
-        if incomplete(self, ty)
-            && let Some(pty) = pn.ty()
-            && !incomplete(self, pty)
-        {
-            let sty = self.in_inst_context(spec, |s| {
+        // The out-of-line definition's own written type.
+        if self.ast.written_refs.has_pattern_nodes() {
+            self.in_inst_context(spec, |s| {
                 let mut sub = Substituter::new(s, &args);
                 sub.entity = Some(spec);
                 sub.map_contexts(&pairs);
-                sub.ty(pty, pn.loc()).ok()
+                sub.redecl_written_types(v, pdef);
             });
-            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
-                ty = t;
-            }
         }
+        let pn = *self.ast.decls.get(pdef);
+        let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
+        let ty = self.static_member_def_type(v, pdef, spec, &args, &pairs);
         let vspec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let pspec = self.ast.decls.var(pdef).map(|x| x.spec).unwrap_or_default();
         let spec_bits = pspec
@@ -2707,6 +2758,8 @@ impl Substituter<'_, '_, '_> {
                 lbrace
             };
         sub.map_params(&pp, &fp);
+        // An out-of-line definition's own written types.
+        sub.redecl_written_types(f, pdef);
         // The member was declared from the in-class declaration, whose
         // parameters may be named differently from the out-of-class
         // definition's: the body sees the definition's names (clang
@@ -2801,7 +2854,8 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let elems = self.expand_pattern(|s| {
-                    let ty = s.element_ty(b.ty, b.loc)?;
+                    let scope = written::WrittenScope::after(b.loc);
+                    let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))
                 });
@@ -2860,7 +2914,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 continue;
             }
-            if let Ok(ty) = self.ty(b.ty, b.loc) {
+            // The base's type is written after its start (§5.8).
+            let scope = written::WrittenScope::after(b.loc);
+            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {

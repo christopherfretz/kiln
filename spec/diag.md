@@ -245,7 +245,7 @@ diagnostics land):
 
 - `all`: `parentheses`, `misleading-indentation`, `packed-non-pod`.
 - `most`: `array-bounds`, `bool-operation`, `char-subscript`,
-  `delete-non-virtual-dtor`, `extern-c-compat`, `for-loop-analysis`,
+  `delete-non-virtual-dtor`, `for-loop-analysis`,
   `frame-address`, `implicit`, `infinite-recursion`,
   `int-in-bool-context`, `mismatched-tags`, `missing-braces`, `move`,
   `private-extern`, `self-assign`, `self-move`, `string-plus-int`,

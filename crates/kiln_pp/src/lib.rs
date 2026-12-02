@@ -84,10 +84,10 @@ pub use print::{PrintOptions, print_macros, print_preprocessed};
 pub use record::{
     Arg, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
     Divergence, DumpOptions, ExpFlags, ExpIx, Expansion, ImageUnit, IncContext, IncIx, IncKind,
-    IncOutcome, Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Query, Read,
-    ReadKind, ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats, SkippedIncIx,
-    SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, StackEvent, StackKind, Undef,
-    Use,
+    IncOutcome, Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Provenance,
+    Query, Read, ReadKind, ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats,
+    SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro,
+    SkippedMacroIx, SkippedMacroKind, StackEvent, StackKind, Undef, Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{

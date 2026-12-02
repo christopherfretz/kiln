@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+mod scratch;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,7 +20,7 @@ fn kilnpp() -> PathBuf {
 }
 
 struct Tree {
-    root: PathBuf,
+    root: scratch::ScratchDir,
     /// A fake GCC 14 installation (`.../lib/gcc/<triple>/14`).
     gcc14: String,
     /// The prefix of a fake GCC 16.1 installation.
@@ -30,7 +32,7 @@ struct Tree {
 }
 
 fn tree(name: &str) -> Tree {
-    let root = std::env::temp_dir().join(format!("kiln-meta-note-{}-{name}", std::process::id()));
+    let root = scratch::scratch(name);
     let gcc14 = root.join("old/lib/gcc/aarch64-linux-gnu/14");
     let gcc16 = root.join("new/lib/gcc/aarch64-linux-gnu/16.1.0");
     for d in [&gcc14, &gcc16] {

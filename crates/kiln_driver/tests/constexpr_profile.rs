@@ -7,21 +7,17 @@
 //! a module, and silence without the flags.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use scratch::scratch;
 
 use kiln_source::trace::Json;
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-constexpr-profile-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -50,7 +46,7 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 }
 
 /// `src` as `t.cpp` in a fresh directory.
-fn tu(name: &str, src: &str) -> PathBuf {
+fn tu(name: &str, src: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("t.cpp"), src).unwrap();
     d

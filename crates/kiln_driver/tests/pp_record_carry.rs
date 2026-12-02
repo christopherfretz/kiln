@@ -7,6 +7,8 @@
 //! by the record ([cpp.include], [cpp.import], [module.import]).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -15,11 +17,8 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh scratch directory with `files`.
-fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-pp-record-carry-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn tree(name: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     for (f, t) in files {
         std::fs::write(d.join(f), t).unwrap();
     }
@@ -929,4 +928,249 @@ fn wp3863_import_after_include_pch_and_modules() {
             "m_use_imp.cpp",
         ],
     );
+}
+
+/// WP-3963 + WP-3970 + WP-3971: identical `-D_GNU_SOURCE` / `-D__STDC_HOSTED__=1`
+/// provenance parity, skipped `#define`/`#undef` carriage across PCH snapshots,
+/// and forced-include (`-include` / `-imacros` + transitive `#include`) provenance.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_carries_provenance_and_skipped_macros() {
+    let d = tree(
+        "wp3963-prov",
+        &[
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#if 0
+#define SKIP_IN_PCH 1
+#define SKIP_FN_PCH(x) (x)
+#undef DEP_G
+#endif
+#include \"sub.h\"
+#endif
+",
+            ),
+            ("sub.h", "#define FROM_SUB 7\n"),
+            (
+                "main.cpp",
+                "\
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#ifdef FROM_SUB
+int ok = DEP_G + FROM_SUB;
+#endif
+",
+            ),
+            (
+                "repro.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#if __STDC_HOSTED__
+#define DEP_H 1
+#endif
+#ifndef DEP_H
+#include \"own2.h\"
+#endif
+int ok = DEP_G + DEP_H;
+",
+            ),
+            ("imac.h", "int dropped_by_imacros;\n#define IMAC_M 5\n#undef _GNU_SOURCE\n"),
+            (
+                "use_imac.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#include \"own.h\"
+#endif
+#ifdef IMAC_M
+int x = IMAC_M;
+#endif
+",
+            ),
+        ],
+    );
+
+    // 1. PCH carry of forced-include provenance + skipped `#define`/`#undef`.
+    let p = ok(
+        &d,
+        &[
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+    let snap = ok(
+        &d,
+        &[
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    let plain =
+        ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "main.cpp"]);
+    assert_eq!(snap.stdout, plain.stdout);
+    assert!(snap.stdout.contains("DEP_G forced-include prov cmdline,predefine"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("FROM_SUB forced-include prov cmdline"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-def pre.h:"), "{}", snap.stdout);
+    assert!(snap.stdout.contains(" SKIP_FN_PCH fn prov cmdline dir "), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-undef pre.h:"), "{}", snap.stdout);
+
+    // 2. WP-3963: identical `-D_GNU_SOURCE` and `-D__STDC_HOSTED__=1` give the
+    //    exact same pp-record dump as omitting them.
+    let base_dump = ok(&d, &["-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    let gnu_dump =
+        ok(&d, &["-D_GNU_SOURCE", "-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    let hosted_dump = ok(
+        &d,
+        &[
+            "-D__STDC_HOSTED__=1",
+            "-Wno-builtin-macro-redefined",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "repro.cpp",
+        ],
+    )
+    .stdout;
+    assert_eq!(gnu_dump, base_dump);
+    assert_eq!(hosted_dump, base_dump);
+    assert!(base_dump.contains("DEP_G file prov predefine"), "{base_dump}");
+    assert!(base_dump.contains("ifndef not-taken prov predefine"), "{base_dump}");
+    assert!(!base_dump.contains("cmdline"), "{base_dump}");
+
+    // Non-identical `-D_GNU_SOURCE=2` switches DEP_G to cmdline provenance!
+    let diff_dump =
+        ok(&d, &["-D_GNU_SOURCE=2", "-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    assert!(diff_dump.contains("DEP_G file prov cmdline "), "{diff_dump}");
+
+    // 3. WP-3971: `-imacros` `#define` and `#undef` get `forced-include prov cmdline`
+    //    and propagate `cmdline` to `#ifdef _GNU_SOURCE` / `#ifdef IMAC_M`.
+    let imac_dump =
+        ok(&d, &["-imacros", "imac.h", "-fkiln-dump-pp-record", "-fsyntax-only", "use_imac.cpp"])
+            .stdout;
+    assert!(imac_dump.contains("IMAC_M forced-include prov cmdline"), "{imac_dump}");
+    assert!(
+        imac_dump.contains("_GNU_SOURCE forced-include prov cmdline ends predefined:_GNU_SOURCE"),
+        "{imac_dump}"
+    );
+    assert!(imac_dump.contains("ifdef not-taken prov cmdline"), "{imac_dump}");
+    assert!(imac_dump.contains("ifdef taken prov cmdline"), "{imac_dump}");
+}
+
+/// Round-2 provenance tables (`skipped_macro_prov`, `push_prov`, `once_prov`)
+/// survive PCH snapshot round-trips with byte-identical `-fkiln-dump-pp-record`
+/// output vs plain `-include`.
+#[test]
+fn pch_snapshot_carries_r2_provenance_tables() {
+    let d = tree(
+        "wp3963-r2-carry",
+        &[
+            ("once.h", "#pragma once\nint from_once;\n"),
+            ("guard.h", "#ifndef G_H\n#define G_H 1\nint from_guard;\n#endif\n"),
+            (
+                "pre.h",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#ifdef _GNU_SOURCE
+#define SKIPPED_G 1
+#endif
+#pragma push_macro(\"_GNU_SOURCE\")
+#define _GNU_SOURCE 2
+",
+            ),
+            (
+                "main.cpp",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#ifndef SKIPPED_G
+int a = 1;
+#endif
+#pragma pop_macro(\"_GNU_SOURCE\")
+#ifdef _GNU_SOURCE
+int b = 1;
+#endif
+",
+            ),
+        ],
+    );
+
+    let p = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+
+    let snap = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+
+    let plain = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-include",
+            "pre.h",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(snap.stdout, plain.stdout);
+
+    // MED-4: SkippedOnce (`#pragma once`) and SkippedGuard in consumer inherit `prov cmdline` from PCH.
+    assert!(snap.stdout.contains("skipped-once file once.h prov cmdline"), "{}", snap.stdout);
+    assert!(
+        snap.stdout.contains("skipped-guard file guard.h guard guard.h:20 prov cmdline"),
+        "{}",
+        snap.stdout
+    );
+    // HIGH-1: `#ifndef SKIPPED_G` in consumer gets `prov cmdline` from skipped `#define` in PCH.
+    assert!(snap.stdout.contains("ifndef taken prov cmdline"), "{}", snap.stdout);
+    // MED-2: `#ifdef _GNU_SOURCE` after `pop_macro` in consumer gets `prov cmdline` from PCH `push_macro`.
+    assert!(snap.stdout.contains("ifdef not-taken prov cmdline"), "{}", snap.stdout);
 }

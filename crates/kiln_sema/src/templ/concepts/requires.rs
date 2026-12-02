@@ -400,6 +400,39 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Checks type requirement `typename t;` at `loc`
+    /// ([expr.prim.req.type]), as [`Self::requirement`] does.
+    fn type_requirement(
+        &mut self,
+        body: DeclId,
+        t: QualType,
+        loc: Loc,
+        recs: &mut Vec<SatRecord>,
+        dependent: &mut bool,
+    ) -> Option<Requirement> {
+        let kind = FrameKind::RequirementInstantiation;
+        // The type is written after the requirement's `typename`: the
+        // same type in two requirements takes its own occurrence
+        // (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
+        let scope = crate::templ::written::WrittenScope::after(loc);
+        let sub = |s: &mut Self| s.with_written_scope(scope, |s| s.ty(t, loc).ok());
+        match self.sfinae_as(kind, body, loc, sub) {
+            Some((Some(x), Ok(()))) => {
+                *dependent |= self.sema.ast.types.qflags(x).intersects(
+                    TypeFlags::DEPENDENT_INSTANTIATION.union(TypeFlags::UNEXPANDED_PACK),
+                );
+                Some(Requirement::Type(x, loc))
+            }
+            Some((_, st)) => {
+                let first = st.err().flatten();
+                let text = self.sema.type_requirement_text(t);
+                recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
+                None
+            }
+            None => None,
+        }
+    }
+
     /// Checks requirement `r` ([expr.prim.req.simple] to
     /// [expr.prim.req.nested]); a failure appends its note and gives
     /// `None`. A requirement whose substitution is still dependent sets
@@ -429,25 +462,7 @@ impl Substituter<'_, '_, '_> {
                 *dependent |= dep_expr(self, x);
                 Some(Requirement::Simple(x))
             }
-            Requirement::Type(t, loc) => {
-                let _ = at;
-                let kind = FrameKind::RequirementInstantiation;
-                match self.sfinae_as(kind, body, loc, |s| s.ty(t, loc).ok()) {
-                    Some((Some(x), Ok(()))) => {
-                        *dependent |= self.sema.ast.types.qflags(x).intersects(
-                            TypeFlags::DEPENDENT_INSTANTIATION.union(TypeFlags::UNEXPANDED_PACK),
-                        );
-                        Some(Requirement::Type(x, loc))
-                    }
-                    Some((_, st)) => {
-                        let first = st.err().flatten();
-                        let text = self.sema.type_requirement_text(t);
-                        recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
-                        None
-                    }
-                    None => None,
-                }
-            }
+            Requirement::Type(t, loc) => self.type_requirement(body, t, loc, recs, dependent),
             Requirement::Compound { expr, noexcept, constraint } => {
                 let x = self.req_expr(body, expr, recs)?;
                 if dep_expr(self, x) {

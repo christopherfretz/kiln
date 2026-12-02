@@ -65,7 +65,7 @@ impl Sema<'_, '_> {
     /// explicit specialization ([temp.expl.spec]/1). Paired with
     /// [`Sema::act_explicit_spec_end`].
     pub fn act_explicit_spec_start(&mut self, loc: Loc) {
-        self.check_explicit_spec_c_linkage(loc);
+        self.templ.explicit_spec_c_linkage = self.check_explicit_spec_c_linkage(loc);
         self.templ.explicit_spec = Some(loc);
         self.templ.explicit_depth = self.inst.stack.len();
     }
@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
     /// The declaration after `template<>` ended.
     pub fn act_explicit_spec_end(&mut self) {
         self.templ.explicit_spec = None;
+        self.templ.explicit_spec_c_linkage = false;
         self.templ.spec_headers.clear();
         self.templ.spec_own_header = None;
     }
@@ -86,7 +87,10 @@ impl Sema<'_, '_> {
     /// extraneous ([`Sema::check_extra_spec_headers`]).
     pub fn act_explicit_spec_headers(&mut self, heads: &[Loc]) {
         self.templ.spec_headers.clear();
-        if matches!(self.kind_of(self.ctx), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        if matches!(
+            self.kind_of(self.ctx),
+            DeclKind::Namespace | DeclKind::TranslationUnit | DeclKind::LinkageSpec
+        ) {
             self.templ.spec_headers.extend_from_slice(heads);
             self.templ.explicit_depth = self.inst.stack.len();
         }
@@ -264,13 +268,20 @@ impl Sema<'_, '_> {
                 }
             }
         } else if self.templ.explicit_spec.take().is_some() {
+            if self.templ.explicit_spec_c_linkage {
+                self.templ.spec_headers.clear();
+                return Err(());
+            }
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
             let _ = self.check_extra_spec_headers(qualifier, 0);
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
-            let _ = self.check_template_c_linkage(Loc::INVALID);
+            if self.check_template_c_linkage(Loc::INVALID) {
+                self.templ.cur = None;
+                return Err(());
+            }
             TagForm::Partial
         } else if self.templ.head_mismatch {
             return Err(());

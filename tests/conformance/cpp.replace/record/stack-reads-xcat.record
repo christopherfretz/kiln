@@ -1,4 +1,4 @@
-def command-line:A A command-line = 1 ended undef stack-reads-xcat.cpp:745
+def command-line:A A command-line prov cmdline = 1 ended undef stack-reads-xcat.cpp:745
 def stack-reads-xcat.cpp:391 M file dir stack-reads-xcat.cpp:383..stack-reads-xcat.cpp:394 = 1 ended replaced stack-reads-xcat.cpp:427
 def stack-reads-xcat.cpp:427 M file dir stack-reads-xcat.cpp:419..stack-reads-xcat.cpp:430 = 0
 def stack-reads-xcat.cpp:439 PUSH_IF_1 file dir stack-reads-xcat.cpp:431..stack-reads-xcat.cpp:477 = _Pragma ( "push_macro(\"M\")" )

@@ -10,6 +10,8 @@
 //! only kiln's side runs.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -78,8 +80,7 @@ fn vtable_layouts_match_clang() {
     if !clang {
         eprintln!("{CLANG} not found: checking kiln's side only");
     }
-    let dir = std::env::temp_dir().join(format!("kiln-vtable-dump-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("vtable-dump");
     let mut failures = Vec::new();
     let mut checked = 0usize;
     for (i, prog) in PROGRAMS.iter().enumerate() {
@@ -91,7 +92,7 @@ fn vtable_layouts_match_clang() {
             if !clang {
                 continue;
             }
-            let ll = dir.join(format!("p{i}.ll"));
+            let ll = dir.join(format!("p{i}-{triple}.ll"));
             let c = Command::new(CLANG)
                 .args(["-std=c++2c", "-w", "-S", "-emit-llvm", "-Xclang", "-fdump-vtable-layouts"])
                 .arg(format!("--target={triple}"))
@@ -101,7 +102,6 @@ fn vtable_layouts_match_clang() {
                 .output()
                 .unwrap();
             assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
-            let _ = std::fs::remove_file(&ll);
             let theirs = blocks(&String::from_utf8_lossy(&c.stdout));
             checked += theirs.len();
             if ours != theirs {
@@ -112,9 +112,7 @@ fn vtable_layouts_match_clang() {
                 ));
             }
         }
-        let _ = std::fs::remove_file(&src);
     }
-    let _ = std::fs::remove_dir(&dir);
     eprintln!("vtable_layouts: {checked} clang blocks checked");
     for f in &failures {
         eprintln!("{f}");
@@ -125,8 +123,7 @@ fn vtable_layouts_match_clang() {
 /// A non-dynamic class dumps nothing; a codegen job dumps too (WP-1745).
 #[test]
 fn flag_action() {
-    let dir = std::env::temp_dir().join(format!("kiln-vtable-flag-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("vtable-flag");
     let src = dir.join("s.cpp");
     std::fs::write(&src, "struct S { int i; };\nstruct P { virtual void f(); };\n").unwrap();
     let o = Command::new(kilnpp())

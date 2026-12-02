@@ -48,6 +48,8 @@
     reason = "d(ir), o(utput), e(rr), b(ytes), n, x, y: short-lived locals"
 )]
 
+mod scratch;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::process::ExitStatusExt as _;
@@ -57,16 +59,11 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use scratch::scratch;
+
 fn kiln_bin(cxx: bool) -> PathBuf {
     let k = PathBuf::from(env!("CARGO_BIN_EXE_kiln"));
     if cxx { k.with_file_name("kiln++") } else { k }
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pchfuzz-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn env_num(name: &str) -> Option<u64> {
@@ -517,7 +514,7 @@ fn fuzz_case(
     threads: usize,
     fast: bool,
     report: &Mutex<Report>,
-) {
+) -> scratch::ScratchDir {
     let d = scratch(&case.name);
     std::fs::write(d.join("prefix.h"), &case.header).unwrap();
     std::fs::write(d.join(case.main_name), &case.main).unwrap();
@@ -655,10 +652,7 @@ fn fuzz_case(
             });
         }
     });
-    let failed = !report.lock().unwrap().failures.is_empty();
-    if !failed {
-        let _ = std::fs::remove_dir_all(&d);
-    }
+    d
 }
 
 /// The corruption fuzz (see the module docs): every raw mutant is a clean
@@ -685,9 +679,9 @@ fn snapshot_corruption_fuzz() {
         failures: Vec::new(),
     });
     let started = Instant::now();
-    for case in &cases {
-        fuzz_case(case, iters, seed, threads, fast, &report);
-    }
+    // A failing mutant is saved in its case directory for the final report.
+    let _dirs: Vec<_> =
+        cases.iter().map(|case| fuzz_case(case, iters, seed, threads, fast, &report)).collect();
     let r = report.into_inner().unwrap();
     eprintln!(
         "pch-fuzz: {} case(s), {iters} mutants per model each, seed {seed:#x}, {threads} thread(s), {:.1} s",

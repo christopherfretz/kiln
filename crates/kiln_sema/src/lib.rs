@@ -169,6 +169,7 @@ mod visibility;
 mod vla;
 mod weak_import;
 mod written_keys;
+mod written_marks;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -782,6 +783,17 @@ pub struct Sema<'a, 'sm> {
     /// decomposition declared in a template, which instantiation
     /// deduces anew (the pattern's own may be deduced, spec/sema.md).
     pub(crate) decomp_written: kiln_source::fx::FxHashMap<DeclId, QualType>,
+    /// Instantiated local declarations and closures (their classes and
+    /// call operators) by the pattern declaration each was substituted
+    /// from, which `Ast::instantiated_from` does not record: the holders
+    /// of per-specialization token-less rows (spec/ast.md §18.15.1,
+    /// WP-3957). Empty unless written references are recorded.
+    pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// The instantiated variable whose initializer is being substituted
+    /// and the context around it then: a per-specialization token-less row
+    /// recorded in that context is held by the variable, as the pattern's
+    /// names in the initializer are (spec/ast.md §18.15.1).
+    pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).
     pub(crate) binding_packs: kiln_source::fx::FxHashSet<DeclId>,
@@ -1018,6 +1030,9 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
+    /// marks off.
+    pub(crate) lmarks: written_marks::LookupMarks,
     /// Transient capture/rewrite scratch for NTTP overload-set resolution
     /// (WP-3826).
     pub(crate) nttp_resolve: templ::NttpResolveScratch,
@@ -1781,6 +1796,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             requires_param_scopes: 0,
             concept_uses: None,
             decomp_written: kiln_source::fx::FxHashMap::default(),
+            written_tl_patterns: kiln_source::fx::FxHashMap::default(),
+            written_tl_claimant: None,
             binding_packs: kiln_source::fx::FxHashSet::default(),
             shadow_ctor: Vec::new(),
             binding_pack_elems: kiln_source::fx::FxHashMap::default(),
@@ -1832,6 +1849,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),
