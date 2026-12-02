@@ -8,6 +8,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3933)
+
+- Written-reference table (`spec/ast.md` §18.9.1, §18.9.4):
+  - Added `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`, accessor
+    `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, preserving
+    the 28-byte entry size) marking definition-resolved template-pattern
+    expression entries that would have been dependent had the enclosing
+    template's arguments been unknown (`[temp.dep.type]/1`,
+    `[temp.dep.expr]/5`: current-instantiation members `this->m`, implicit
+    `m`, `R::m`, `C<T>::m`, members of current-instantiation bases,
+    current-instantiation member variable templates, and enclosing
+    template-dependent names in member templates and generic lambdas).
+  - Extended the fail-closed `spec_misses()` backstop to expression and
+    dependent-operator recording sites (`note_written_spec_expr`,
+    `note_written_spec_failed`, `note_written_spec_oper`,
+    `note_written_spec_fold`, `note_written_spec_fold_none`) so missing
+    pattern nodes are reported as `SpecMiss` instead of dropped silently,
+    protecting fail-closed tooling clients beyond type sites.
+  - Carried `WrittenRef::extra_flags` through PCH snapshots (`FORMAT_VERSION`
+    233) and C++20 module declaration images (`IMAGE_VERSION` 128), with
+    unknown-bit validation on restore/decode.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at

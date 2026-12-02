@@ -34,10 +34,10 @@ use kiln_source::fx::FxHashMap;
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
-    RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
+    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
     TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
     WrittenRefs,
 };
@@ -323,6 +323,9 @@ impl WrittenRefs {
         let route_ok =
             |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
         for (i, r) in s.entries.iter().enumerate() {
+            if r.extra_flags & !REF_EXTRA_MASK != 0 {
+                return Err("a written-reference entry with unknown extra flags");
+            }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
             {
@@ -752,6 +755,7 @@ mod tests {
             qualifier: q,
             role: RefRole::Expr,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::None,
         }
     }
@@ -833,6 +837,29 @@ mod tests {
         let mut rd = Reader::new(&bytes);
         let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
         assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
+    }
+
+    /// spec/ast.md §18.9.1 (WP-3933): `WrittenRef::extra_flags`
+    /// (`REF_WOULD_BE_DEPENDENT`) round-trips through snapshots and unknown
+    /// bits are rejected on restore.
+    #[test]
+    fn would_be_dependent_extra_flags_round_trip_and_validate() {
+        use crate::written_refs::REF_WOULD_BE_DEPENDENT;
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let id = ast.written_refs.push(entry(RefQualifier::NONE)).expect("on");
+        assert!(!ast.written_refs.get(id).would_be_dependent());
+        ast.written_refs.set_would_be_dependent(id);
+        assert!(ast.written_refs.get(id).would_be_dependent());
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert!(back.written_refs.get(id).would_be_dependent());
+        assert_eq!(back.written_refs.get(id).extra_flags, REF_WOULD_BE_DEPENDENT);
+        let mut section = ast.written_refs.section();
+        section.entries[0].extra_flags = 0x80;
+        assert!(WrittenRefs::from_section(section, true).is_err(), "unknown extra_flags bit");
     }
 
     /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the

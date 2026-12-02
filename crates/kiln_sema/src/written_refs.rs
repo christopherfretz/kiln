@@ -4,10 +4,10 @@
 //! resolution and records lambda captures. Every entry point is one
 //! branch on the table's flag when recording is off.
 
-use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::ExprKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
-use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
+use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RangeFault,
@@ -154,8 +154,18 @@ impl Sema<'_, '_> {
         // A variable template-id with dependent arguments (`n::v<T>`):
         // lookup resolved the template name, and a variable template is
         // never overloaded, so the name names it (spec/ast.md §18.5).
+        // Remember its underlying dependent AST node so expression
+        // substitution recognizes it as resolved-at-definition rather than
+        // a missing pattern node (WP-3933).
+        let mut resolved_dep_node = None;
         let target = match target {
-            Target::Overloaded(x) => self.written_var_template(x).unwrap_or(target),
+            Target::Overloaded(x) => match self.written_var_template(x) {
+                Some(t) => {
+                    resolved_dep_node = Some(x);
+                    t
+                }
+                None => target,
+            },
             // The same for a member variable template of the current
             // instantiation named after `this->` (WP-3405).
             Target::Dependent(x) => {
@@ -167,9 +177,16 @@ impl Sema<'_, '_> {
                     qualifier: q,
                     role,
                     flags: if member { REF_MEMBER } else { 0 },
+                    extra_flags: 0,
                     how: RefLookup::None,
                 };
-                self.written_member_var_template(&probe, x).unwrap_or(target)
+                match self.written_member_var_template(&probe, x) {
+                    Some(t) => {
+                        resolved_dep_node = Some(x);
+                        t
+                    }
+                    None => target,
+                }
             }
             t => t,
         };
@@ -216,13 +233,229 @@ impl Sema<'_, '_> {
         } else if let Some(x) = e
             && entity.is_some()
         {
+            if flags & REF_DEPENDENT == 0 {
+                self.maybe_mark_would_be_dependent(id, x);
+            }
             self.note_function_name_routes(id, x);
         }
         if let Some(x) = node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
             self.note_pattern_found(id, x);
+        } else if let Some(x) = resolved_dep_node {
+            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
         }
         Some(id)
+    }
+
+    /// Marks definition-resolved expression entry `id` (built from `e`) with
+    /// `REF_WOULD_BE_DEPENDENT` when it names a member of the current
+    /// instantiation (`[temp.dep.type]/1`, `[temp.dep.expr]/5`) or an
+    /// enclosing template-dependent name inside a member template or generic
+    /// lambda (spec/ast.md §18.9.1, WP-3933).
+    fn maybe_mark_would_be_dependent(&mut self, id: WrittenRefId, e: ExprId) {
+        let r = *self.ast.written_refs.get(id);
+        let Some(entity) = r.entity else { return };
+        if r.flags & REF_DEPENDENT != 0 {
+            return;
+        }
+        if self.written_expr_would_be_dependent(e, entity, r.found, r.qualifier, r.role) {
+            self.ast.written_refs.set_would_be_dependent(id);
+        }
+    }
+
+    fn written_expr_would_be_dependent(
+        &self,
+        e: ExprId,
+        entity: DeclId,
+        found: Option<DeclId>,
+        q: RefQualifier,
+        role: RefRole,
+    ) -> bool {
+        if !self.in_template()
+            || !self.inst.stack.is_empty()
+            || !matches!(role, RefRole::Expr | RefRole::Member | RefRole::Template)
+        {
+            return false;
+        }
+        let e = self.peel_written_expr(e);
+        let n = *self.ast.exprs.get(e);
+        // 1. Member access on an object whose type is the current
+        //    instantiation (`this->m`, implicit `m`, `other.m`, `this->bm`,
+        //    `this->mw<T>`; [temp.dep.type]/1, [temp.dep.expr]/5).
+        match n.kind() {
+            ExprKind::MemberExpr => {
+                let base = self.peel_member_base(self.ast.exprs.operand(e));
+                let bt = self.ety(base);
+                let obj = if n.has(ExprFlags::ARROW) {
+                    self.pointee_sugared(bt).unwrap_or(bt)
+                } else {
+                    bt
+                };
+                if self.is_current_inst_type(obj) {
+                    return true;
+                }
+            }
+            ExprKind::CXXDependentScopeMemberExpr => {
+                let obj = match <ExprId as kiln_ast::ids::RawId>::from_raw(n.a()) {
+                    Some(b) => {
+                        let base = self.peel_member_base(b);
+                        let bt = self.ety(base);
+                        if n.aux() & 1 != 0 { self.pointee_sugared(bt).unwrap_or(bt) } else { bt }
+                    }
+                    None => match self.this_class() {
+                        Some((t, _)) => self.pointee_sugared(t).unwrap_or(t),
+                        None => QualType::ERROR,
+                    },
+                };
+                if obj != QualType::ERROR && self.is_current_inst_type(obj) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        // 2. Qualified expression whose nested-name-specifier names the
+        //    current instantiation (`R::m`, `C<T>::m`, `R::s`, `C<T>::s`,
+        //    `&R::m`, `Self::s`; [temp.dep.type]/1).
+        let nns =
+            self.written_expr_qualifier(e).or_else(|| self.ovl.members.get(&e).and_then(|m| m.nns));
+        if nns.is_some_and(|nns| self.is_current_inst_nns(nns)) {
+            return true;
+        }
+        // 3. Unqualified member of the current instantiation or one of its
+        //    non-dependent bases (`s`, `E`, `mw<T>`, `g(1)`).
+        if q == RefQualifier::NONE {
+            for d in [Some(entity), found].into_iter().flatten() {
+                if let Some(cls) = self.decl_class_owner(d)
+                    && (self.ast.decls.get(cls).has(DeclFlags::DEPENDENT_CTX)
+                        || self.class_is_base_of_enclosing_dependent(cls))
+                {
+                    return true;
+                }
+            }
+        }
+        // 4. Inside a nested template (member template of a templated class
+        //    or generic lambda inside a template): an outer non-type template
+        //    parameter, or a type-/value-dependent local or parameter of an
+        //    enclosing dependent function.
+        if self.ast.templates.dependent_depth >= 2 {
+            if self.kind_of(entity) == DeclKind::NonTypeTemplateParm
+                && self
+                    .ast
+                    .template_parm(entity)
+                    .is_some_and(|p| u32::from(p.depth) + 1 < self.ast.templates.dependent_depth)
+            {
+                return true;
+            }
+            if matches!(self.kind_of(entity), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
+                && (n.is_type_dependent() || n.is_value_dependent())
+                && self.is_enclosing_dependent_local(entity)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn peel_written_expr(&self, mut e: ExprId) -> ExprId {
+        let exprs = &self.ast.exprs;
+        for _ in 0..16 {
+            let n = exprs.get(e);
+            match n.kind() {
+                ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr | ExprKind::ParenExpr => {
+                    e = exprs.operand(e);
+                }
+                ExprKind::PackIndexingExpr => match ExprId::try_new(n.a()) {
+                    Some(p) => e = p,
+                    None => return e,
+                },
+                _ => return e,
+            }
+        }
+        e
+    }
+
+    fn peel_member_base(&self, mut e: ExprId) -> ExprId {
+        let exprs = &self.ast.exprs;
+        for _ in 0..16 {
+            match exprs.get(e).kind() {
+                ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr | ExprKind::ParenExpr => {
+                    e = exprs.operand(e);
+                }
+                _ => return e,
+            }
+        }
+        e
+    }
+
+    fn is_current_inst_type(&self, ty: QualType) -> bool {
+        self.ast.types.is_dependent(ty)
+            || self
+                .ast
+                .types
+                .as_record(ty)
+                .is_some_and(|r| self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX))
+    }
+
+    fn is_current_inst_nns(&self, mut nns: NnsId) -> bool {
+        if self.ast.types.nns_flags(nns).intersects(TypeFlags::DEPENDENT) {
+            return true;
+        }
+        for _ in 0..32 {
+            if let Nns::Type { ty, .. } = self.ast.types.nns_view(nns)
+                && self.is_current_inst_type(ty)
+            {
+                return true;
+            }
+            let Some(p) = self.ast.types.nns_prefix(nns) else { break };
+            nns = p;
+        }
+        false
+    }
+
+    fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
+        for _ in 0..16 {
+            let p = self.ast.semantic_parent(d)?;
+            match self.kind_of(p) {
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => return Some(p),
+                DeclKind::Enum => d = p,
+                _ if self.ast.is_transparent(p) => d = p,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn class_is_base_of_enclosing_dependent(&self, base_cls: DeclId) -> bool {
+        let mut cur = Some(self.ctx);
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if self.kind_of(c) == DeclKind::CXXRecord
+                && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+                && crate::conv::bases::is_derived_from(self, c, base_cls)
+            {
+                return true;
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        false
+    }
+
+    fn enclosing_fn_of(&self, mut d: DeclId) -> Option<DeclId> {
+        for _ in 0..64 {
+            if self.kind_of(d).is_function() {
+                return Some(self.ast.first(d));
+            }
+            d = self.ast.semantic_parent(d)?;
+        }
+        None
+    }
+
+    fn is_enclosing_dependent_local(&self, entity: DeclId) -> bool {
+        let Some(owner) = self.enclosing_fn_of(entity) else { return false };
+        let cur = self.enclosing_fn_of(self.ctx);
+        cur.is_some_and(|c| c != owner) && self.ast.decls.get(owner).has(DeclFlags::DEPENDENT_CTX)
     }
 
     /// The variable template the unresolved name `x` names: an
@@ -230,7 +463,7 @@ impl Sema<'_, '_> {
     /// (with the using-shadow it was found through), which only its
     /// dependent template arguments keep unresolved ([temp.names]/2,
     /// [temp.dep.expr]/3). A function template-id stays an overload set.
-    fn written_var_template(&self, x: ExprId) -> Option<Target> {
+    pub(crate) fn written_var_template(&self, x: ExprId) -> Option<Target> {
         if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr {
             return None;
         }
@@ -854,9 +1087,10 @@ impl Sema<'_, '_> {
         }
         let e = self.member_friend_pattern_member(fd);
         let dep = e.is_none()
-            && (d.qualifier_nns.is_some_and(|n| {
-                self.ast.types.nns_flags(n).intersects(kiln_ast::types::TypeFlags::DEPENDENT)
-            }) || d.qualifier.is_some_and(|q| self.is_dependent_ctx(q)));
+            && (d
+                .qualifier_nns
+                .is_some_and(|n| self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT))
+                || d.qualifier.is_some_and(|q| self.is_dependent_ctx(q)));
         (e, dep)
     }
 
@@ -1088,6 +1322,7 @@ impl Sema<'_, '_> {
             && self.inst.stack.is_empty()
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
         {
+            self.maybe_mark_would_be_dependent(id, x);
             self.fill_written_provenance(id);
             self.note_function_name_routes(id, x);
         } else if self.ast.written_refs.has_spec_pending() {
@@ -1107,6 +1342,7 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.has_pending()
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
         {
+            self.maybe_mark_would_be_dependent(id, x);
             self.fill_written_provenance(id);
             self.note_function_name_routes(id, x);
         }
@@ -2281,6 +2517,7 @@ impl Sema<'_, '_> {
             qualifier,
             role,
             flags,
+            extra_flags: 0,
             how: RefLookup::None,
         };
         r.how = r.default_how();

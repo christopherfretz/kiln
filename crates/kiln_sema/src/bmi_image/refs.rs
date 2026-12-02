@@ -35,11 +35,11 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, REF_DEPENDENT,
-    REF_GROUP, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
-    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome,
-    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
-    WrittenRef, WrittenRefId, search_names, search_reversible,
+    REF_EXTRA_MASK, REF_GROUP, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RootSlot,
+    RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
+    SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind,
+    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId,
+    UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -57,7 +57,7 @@ const ADL_SET_BYTES: usize = 5 * 4;
 const ROUTE_SET_BYTES: usize = 1 + 2 * 4;
 const ROUTE_NAME_BYTES: usize = 1 + 4;
 const ROUTE_ITEM_BYTES: usize = 1 + 3 * 4;
-const ENTRY_BYTES: usize = 9 * 4 + 3;
+const ENTRY_BYTES: usize = 9 * 4 + 4;
 const SPEC_BYTES: usize = 8 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
@@ -114,13 +114,14 @@ pub(super) struct RouteSetImgRec {
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl,
 /// routes` (declaration words, the qualifier an earlier entry's index,
 /// [`Q_GLOBAL`] or [`Q_SPEC`], the set an index into `sets`, the route
-/// set an index into `route_sets`; [`NONE`] for none), then role, flags
-/// and `how`.
+/// set an index into `route_sets`; [`NONE`] for none), then role, flags,
+/// `extra_flags` and `how`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct EntryRec {
     words: [u32; 9],
     role: u8,
     flags: u8,
+    extra_flags: u8,
     how: u8,
 }
 
@@ -473,6 +474,7 @@ impl Writer<'_, '_, '_> {
                 words,
                 role: r.role as u8,
                 flags: r.flags,
+                extra_flags: r.extra_flags,
                 how: r.how as u8,
             });
         }
@@ -1039,6 +1041,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         }
         b.u8(e.role);
         b.u8(e.flags);
+        b.u8(e.extra_flags);
         b.u8(e.how);
     }
     b.len(t.specs.len());
@@ -1271,7 +1274,13 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     decode_sets_and_routes(&mut r, &mut t)?;
     for _ in 0..r.count(ENTRY_BYTES)? {
         let words = u32_words(&mut r)?;
-        t.entries.push(EntryRec { words, role: r.u8()?, flags: r.u8()?, how: r.u8()? });
+        t.entries.push(EntryRec {
+            words,
+            role: r.u8()?,
+            flags: r.u8()?,
+            extra_flags: r.u8()?,
+            how: r.u8()?,
+        });
     }
     for _ in 0..r.count(SPEC_BYTES)? {
         let words = u32_words(&mut r)?;
@@ -1457,6 +1466,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (routes == NONE || routes < nrs)
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
+            && (e.extra_flags & !REF_EXTRA_MASK == 0)
             && RefLookup::from_u8(e.how).is_some()
     });
     let ne = t.entries.len() as u32;
@@ -1849,6 +1859,7 @@ impl Sema<'_, '_> {
                 qualifier,
                 role: RefRole::from_u8(e.role).unwrap_or(RefRole::Expr),
                 flags: e.flags,
+                extra_flags: e.extra_flags,
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
             // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
@@ -2412,7 +2423,13 @@ mod tests {
     fn with_table() -> Image {
         let mut img = sample();
         let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
-        let entry = |words, role: RefRole| EntryRec { words, role: role as u8, flags: 0, how: 1 };
+        let entry = |words, role: RefRole, flags| EntryRec {
+            words,
+            role: role as u8,
+            flags,
+            extra_flags: 0,
+            how: 1,
+        };
         img.refs = Refs::Table(Box::new(RefsRec {
             sets: vec![AdlSetRec {
                 ns: 1,
@@ -2433,23 +2450,13 @@ mod tests {
                 ],
             }],
             entries: vec![
-                entry([0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE, NONE], RefRole::Nns),
-                EntryRec {
-                    words: [2, 3, PARAM, NONE, 7, 0, NONE, 0, 0],
-                    role: RefRole::Expr as u8,
-                    flags: REF_DEPENDENT,
-                    how: 1,
-                },
+                entry([0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE, NONE], RefRole::Nns, 0),
+                entry([2, 3, PARAM, NONE, 7, 0, NONE, 0, 0], RefRole::Expr, REF_DEPENDENT),
                 // `decltype(e)::m` (WP-2828): its specifier's first token.
-                entry([2, 3, 1, NONE, LEX_TU, Q_SPEC, NONE, NONE, NONE], RefRole::Expr),
+                entry([2, 3, 1, NONE, LEX_TU, Q_SPEC, NONE, NONE, NONE], RefRole::Expr, 0),
                 // A name the declarator group of records 7 and 1 shares
                 // (WP-3144).
-                EntryRec {
-                    words: [0, 1, 1, NONE, 7, NONE, NONE, NONE, NONE],
-                    role: RefRole::Type as u8,
-                    flags: REF_GROUP,
-                    how: 1,
-                },
+                entry([0, 1, 1, NONE, 7, NONE, NONE, NONE, NONE], RefRole::Type, REF_GROUP),
             ],
             specs: vec![SpecRec { words: [1, 7, 1, NONE, NONE, NONE, 7, 0], flags: 0, how: 1 }],
             nodes: vec![
@@ -2749,6 +2756,7 @@ mod tests {
             words: [0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE, NONE],
             role: RefRole::Operator as u8,
             flags: 0,
+            extra_flags: 0,
             how: 1,
         });
         t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
@@ -2832,6 +2840,18 @@ mod tests {
     }
 
     #[test]
+    fn extra_flags_round_trip_and_validation() {
+        use kiln_ast::written_refs::REF_WOULD_BE_DEPENDENT;
+        let mut img = with_table();
+        table(&mut img).entries[0].extra_flags = REF_WOULD_BE_DEPENDENT;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let mut bad = img.clone();
+        table(&mut bad).entries[0].extra_flags = 0x80;
+        assert!(decode(&encode(&bad)).is_err());
+        assert!(decode_with(&encode(&bad), false).is_ok());
+    }
+
+    #[test]
     fn friend_head_refs_contiguity_is_validated() {
         let mut table = kiln_ast::written_refs::WrittenRefs::default();
         table.set_on(true);
@@ -2843,6 +2863,7 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::Unqualified,
         };
         let ids: Vec<WrittenRefId> = (0..5).map(|_| table.push(dummy()).unwrap()).collect();

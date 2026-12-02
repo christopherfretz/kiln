@@ -492,6 +492,7 @@ mod tests {
                 qualifier: RefQualifier::NONE,
                 role: RefRole::Expr,
                 flags: REF_DEPENDENT,
+                extra_flags: 0,
                 how: RefLookup::None,
             })
             .expect("on")

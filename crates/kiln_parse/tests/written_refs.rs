@@ -6255,3 +6255,207 @@ template bool op_before<C>(C, C);
         "expected complete ord+adl-ns routes on block-scope op_before<C>:\n{dump}"
     );
 }
+
+/// spec/ast.md §18.9.1 (WP-3933): definition-resolved template-pattern
+/// expression entries that would have been dependent had the enclosing
+/// template's arguments been unknown (`[temp.dep.type]/1`,
+/// `[temp.dep.expr]/5`) carry `WrittenRef::would_be_dependent()`, while
+/// plain non-template code, concrete/global references inside templates,
+/// member templates of non-template classes, generic lambdas outside
+/// templates, and truly dependent expressions (`REF_DEPENDENT`) do not.
+#[test]
+fn would_be_dependent_positive_and_negative_pairs() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+    let src = "\
+int g() { return 1; }
+struct Concrete { int m = 2; static constexpr int s = 3; };
+struct Base { int bm = 4; static constexpr int bs = 5; };
+struct Plain {
+  int m = 6; static constexpr int s = 7;
+  int f() { return this->m + m + Plain::m + Plain::s; }
+  template <class U> int mt(U u) { return this->m + Plain::m + Plain::s + u; }
+};
+template <class T> struct Simple {
+  int m = 1;
+  int f(Simple &other) { return other.m; }
+};
+template <class T> struct DepBase { int dm = 8; static constexpr int ds = 9; };
+template <class T> struct Box : Base, DepBase<T> {
+  int m = 10; static constexpr int s = 11;
+  int f(T t) {
+    Concrete c{};
+    Box<int> cb{};
+    return this->m + m + Box::m + Box<T>::m + Box::s + Box<T>::s + s
+         + this->bm + bm + Box::bm + Box<T>::bm + this->bs + Box::bs + Box<T>::bs
+         + Base::bs + Concrete::s + c.m + cb.m + Box<int>::s + ::g()
+         + this->dm + DepBase<T>::ds + t.val + T::k;
+  }
+  template <class U> int mt(U u) {
+    Concrete c{};
+    return this->m + Box::m + Box<T>::m + Box::s + Box<T>::s + c.m + ::g() + u;
+  }
+  int gl(T t) {
+    T local = t;
+    return [this, t, local](auto x) {
+      return this->m + Box::m + Box<T>::m + t.val + local.val + ::g() + Concrete::s + x;
+    }(1);
+  }
+};
+template <int N> struct NttpOuter {
+  template <class U> int mt(U u) { return N + u; }
+};
+int plain_gl(int p) { return [p](auto x) { return p + x + ::g() + Concrete::s; }(1); }
+struct Item { int val = 1; static constexpr int k = 2; };
+int run() {
+  Plain pl{}; Simple<int> si{}; Box<Item> b{}; NttpOuter<5> no{};
+  return pl.f() + pl.mt(1) + si.f(si) + b.f(Item{}) + b.mt(1) + b.gl(Item{}) + no.mt(1) + plain_gl(1);
+}
+";
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(
+            t.spec_misses().is_empty(),
+            "normal code must have zero misses: {:?}",
+            t.spec_misses()
+        );
+        // Collect `(line, text)` of every `would_be_dependent` entry, and
+        // verify mutual exclusion with `REF_DEPENDENT`.
+        let mut marked: Vec<(u32, String)> = Vec::new();
+        for (_, r) in t.iter() {
+            if r.would_be_dependent() {
+                assert_eq!(
+                    r.flags & REF_DEPENDENT,
+                    0,
+                    "would_be_dependent must not overlap REF_DEPENDENT: {r:?}"
+                );
+                assert!(r.entity.is_some(), "would_be_dependent must be resolved: {r:?}");
+                let (line, _) = line_col(sm, r.range.lo);
+                let text = sm.span_text(r.range).unwrap_or("?").to_owned();
+                marked.push((line, text));
+            }
+        }
+        // Negative lines: Plain::f (6), Plain::mt (7), concrete/global line (21),
+        // truly dependent line (22), plain_gl (38), run (42).
+        for neg_line in [6u32, 7, 21, 22, 38, 42] {
+            let bad: Vec<_> = marked.iter().filter(|(l, _)| *l == neg_line).collect();
+            assert!(
+                bad.is_empty(),
+                "line {neg_line} must have no would_be_dependent entries: {bad:?}"
+            );
+        }
+        // Positive lines:
+        let on_line = |line: u32| -> Vec<&str> {
+            marked.iter().filter(|(l, _)| *l == line).map(|(_, s)| s.as_str()).collect()
+        };
+        // Simple<T>::f: other.m
+        assert_eq!(on_line(11), vec!["m"]);
+        // Box<T>::f: this->m, m, Box::m, Box<T>::m, Box::s, Box<T>::s, s
+        assert_eq!(on_line(19), vec!["m", "m", "m", "m", "s", "s", "s"]);
+        // Box<T>::f: this->bm, bm, Box::bm, Box<T>::bm, this->bs, Box::bs, Box<T>::bs
+        assert_eq!(on_line(20), vec!["bm", "bm", "bm", "bm", "bs", "bs", "bs"]);
+        // Box<T>::mt<U>: this->m, Box::m, Box<T>::m, Box::s, Box<T>::s (not c.m, ::g, u)
+        assert_eq!(on_line(26), vec!["m", "m", "m", "s", "s"]);
+        // Box<T>::gl generic lambda: this->m, Box::m, Box<T>::m, t, local (not ::g, Concrete::s, x)
+        assert_eq!(on_line(31), vec!["m", "m", "m", "t", "local"]);
+        // NttpOuter<N>::mt<U>: outer NTTP N (not u)
+        assert_eq!(on_line(36), vec!["N"]);
+    });
+}
+
+/// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
+/// sites note a `SpecMiss` instead of silently dropping a row when a
+/// dependent expression's or operator's pattern node is missing, while normal
+/// expression substitution records spec rows with zero `SpecMiss`es.
+#[test]
+fn expression_spec_miss_backstop_catches_missing_pattern_nodes() {
+    use kiln_ast::written_refs::PatternNode;
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+    let src = "\
+struct A { int val; int operator+(const A &o) const { return val + o.val; } };
+template <class T> int f(T t) { return t.val + (t + t); }
+template int f<A>(A);
+";
+    // Control run: normal parse has zero misses and records rows for `val` and `+`.
+    with_ast(src, |ast, _| {
+        assert!(ast.written_refs.spec_misses().is_empty(), "{:?}", ast.written_refs.spec_misses());
+        assert!(ast.written_refs.spec_len() >= 3);
+    });
+
+    // Now parse the template definition as a prefix, intentionally forget its
+    // `PatternNode::Expr` and `PatternNode::Oper` entries to simulate dropped
+    // pattern nodes, and instantiate `f<A>` — the backstop must record
+    // explicit `SpecMiss` entries rather than dropping the rows silently.
+    let def_src = "\
+struct A { int val; int operator+(const A &o) const { return val + o.val; } };
+template <class T> int f(T t) { return t.val + (t + t); }
+";
+    let sm = SourceManager::new();
+    let f1 = sm.add_virtual("def.h", def_src.to_owned()).expect("file");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let pp_opts = |header: bool| {
+        let mut o = PpOptions::new(Std::Cxx26);
+        o.parser_pragmas = true;
+        o.main_is_header = header;
+        o
+    };
+    let mut pp1 = Preprocessor::new(&sm, &engine, &interner, pp_opts(true));
+    pp1.enter_main_file(f1);
+    let mut prefix = parse_prefix(
+        pp1,
+        Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    let dropped_nodes: Vec<(PatternNode, kiln_ast::written_refs::WrittenRefId)> =
+        prefix.sema.ast.written_refs.pattern_nodes().collect();
+    assert!(
+        dropped_nodes.iter().any(|(n, _)| matches!(n, PatternNode::Expr(_)))
+            && dropped_nodes.iter().any(|(n, _)| matches!(n, PatternNode::Oper(_, _))),
+        "expected both Expr and Oper pattern nodes before dropping: {dropped_nodes:?}"
+    );
+    for &(node, id) in &dropped_nodes {
+        prefix.sema.ast.written_refs.forget_pattern_node(node, id);
+    }
+    assert!(!prefix.sema.ast.written_refs.has_pattern_nodes());
+
+    let f2 = sm.add_virtual("inst.cpp", "template int f<A>(A);\n".to_owned()).expect("file");
+    let mut pp2 = Preprocessor::new(&sm, &engine, &interner, pp_opts(false));
+    pp2.enter_main_file(f2);
+    let (tu, _pp) = continue_preprocessed(prefix.sema, pp2, &target, &opts);
+    let errs: Vec<_> =
+        sink.take().into_iter().filter(|d| d.level >= kiln_diag::Level::Error).collect();
+    assert!(errs.is_empty(), "{errs:?}");
+    let misses = tu.ast.written_refs.spec_misses();
+    assert!(
+        misses.len() >= 3,
+        "expected misses for dropped `t.val`, outer `+`, and inner `+`, got {misses:?}"
+    );
+    let miss_locs: Vec<(u32, u32)> = misses.iter().map(|m| line_col(&sm, m.at)).collect();
+    // Line 2: `template <class T> int f(T t) { return t.val + (t + t); }`
+    // `val` is at col 42, outer `+` at col 46, inner `+` at col 51.
+    assert!(miss_locs.contains(&(2, 42)), "missing `val` expr miss in {miss_locs:?}");
+    assert!(miss_locs.contains(&(2, 46)), "missing outer `+` oper miss in {miss_locs:?}");
+    assert!(miss_locs.contains(&(2, 51)), "missing inner `+` oper miss in {miss_locs:?}");
+
+    // Verify those expression/operator `SpecMiss` entries round-trip through
+    // the PCH snapshot `WrittenRefsSection` identically.
+    let mut w = kiln_snap::Writer::new();
+    tu.ast.put_written_refs(&mut w);
+    let bytes = w.into_bytes();
+    let mut restored = tu.ast;
+    let mut r = kiln_snap::Reader::new(&bytes);
+    restored.get_written_refs(&mut r, (true, false), 0).expect("restored written refs");
+    assert_eq!(r.remaining(), 0);
+    let restored_locs: Vec<(u32, u32)> =
+        restored.written_refs.spec_misses().iter().map(|m| line_col(&sm, m.at)).collect();
+    assert_eq!(restored_locs, miss_locs, "expression spec_misses must survive snapshot round-trip");
+}

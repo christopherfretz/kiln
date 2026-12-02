@@ -1,3 +1,5 @@
+spec-miss  72:48 spec=a<int>@72:23
+spec-miss  73:39 spec=v<1>@73:26
 17:20-17:26  type  'size_t' -> size_t@16:7 in=(anonymous)@17:26
 20:29-20:35  type  'size_t' -> size_t@16:7 in=(anonymous)@20:35
 21:31-21:37  type  'size_t' -> size_t@16:7 in=(anonymous)@21:37
@@ -55,7 +57,7 @@
 44:13-44:16  operator  'new' -> (dependent) in=Box::Box<T>@44:3
 44:13-44:16  operator  'new' -> C::operator new@20:16 spec=Box<C>::Box@44:3 how=qualified
 44:13-44:16  operator  'new' -> operator new@? spec=Box<int>::Box@44:3 how=qualified
-45:19-45:20  expr  'p' -> Box::p@43:6 in=Box::~Box<T>@45:3
+45:19-45:20  expr  'p' -> Box::p@43:6 in=Box::~Box<T>@45:3 would-be-dep
 45:12-45:18  operator  'delete' -> (dependent) in=Box::~Box<T>@45:3
 45:12-45:18  operator  'delete' -> C::operator delete@22:15 spec=Box<C>::~Box@45:3 how=qualified
 45:12-45:18  operator  'delete' -> operator delete@? spec=Box<int>::~Box@45:3 how=qualified
