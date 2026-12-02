@@ -1075,3 +1075,30 @@ template <> struct S<1.0000000000000002> { static constexpr int k = 3; };
         "expected S<1.0000000000000002e0>::k in dump:\n{dump}"
     );
 }
+
+#[test]
+fn file_scope_asm_has_its_own_extent() {
+    let src = "asm(\"root\");\nnamespace legacy { asm(\"inner\"); struct S { int x; }; }\n\
+               extern \"C++\" { asm(\"braced\"); }\nextern \"C++\" asm(\"single\");";
+    let (sm, _, tu) = parse_src(src, true);
+    let ast = &tu.ast;
+    let asms: Vec<_> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::FileScopeAsm)
+        .map(|d| {
+            let extent = ast.decl_extent(d).expect("file-scope asm extent");
+            assert_eq!(extent.end, DeclEnd::Semi);
+            text(&sm, extent.full)
+        })
+        .collect();
+    assert_eq!(
+        asms,
+        [
+            "asm(\"root\");",
+            "asm(\"inner\");",
+            "asm(\"braced\");",
+            "extern \"C++\" asm(\"single\");"
+        ]
+    );
+}
