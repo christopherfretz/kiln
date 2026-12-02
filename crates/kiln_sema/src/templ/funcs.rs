@@ -1678,7 +1678,8 @@ impl Sema<'_, '_> {
             self.ast.templates.set_args_as_written(f, w, false);
             let first = self.ast.first(f);
             if self.ast.templates.has_spec_written_args_extra(first) {
-                self.ast.templates.push_spec_written_args(first, name_loc, w);
+                let at = self.ast.decls.get(f).loc();
+                self.ast.templates.push_spec_written_args(first, at, w);
             }
         }
         // Its namespace definition is the one it is written in or its
