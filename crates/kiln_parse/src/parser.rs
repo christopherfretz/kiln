@@ -421,6 +421,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         lit_opts: LiteralOptions,
     ) -> Self {
         let lex_opts = src.lex_options();
+        s.lex_opts = Some(lex_opts);
         let std = lex_opts.std;
         let cxx11 = std >= Std::Cxx11;
         // `contract_assert` is a keyword from C++26 on, unless
@@ -835,6 +836,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.pos += 1;
         self.prev_hi = t.span.hi;
         self.prev_lo = t.span.lo;
+        if self.s.records_written_refs() {
+            self.s.note_consumed_token(t.span);
+        }
         if let Some(r) = self.replay.last() {
             if r.inject && self.pos >= r.toks.len() {
                 // The inserted tokens are consumed: resume the stream.

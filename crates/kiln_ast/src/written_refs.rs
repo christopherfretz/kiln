@@ -82,6 +82,12 @@ pub struct RefLead {
     /// function template specialization's name (`friend void f<>(T);`).
     pub langle: Loc,
     pub rangle: Loc,
+    /// Where the name's expression begins (the location of the
+    /// `DeclRefExpr` or `MemberExpr`) when `range` was mapped into one
+    /// location space and no longer starts there: an operator-function-id
+    /// whose `operator` a macro spells while its next token is written in
+    /// the file (spec/ast.md §18.2.1, §18.11.1).
+    pub expr: Loc,
 }
 
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
@@ -289,6 +295,13 @@ pub const REF_GROUP: u8 = 32;
 /// `(builtin)`. Distinguishes a selected built-in candidate from
 /// [`REF_UNRESOLVED`].
 pub const REF_BUILTIN: u8 = 64;
+/// [`WrittenRef::flags`]: the name's tokens are not one run of source
+/// text in one location space (an operator-function-id split by an
+/// `#include`, or whose `operator` comes from a macro argument after
+/// other tokens of the invocation, or whose tokens `__VA_OPT__` emits
+/// apart), so no range covers exactly the name; `range` is its first
+/// token (spec/ast.md §18.2.1, WP-3866). Dumped `inexact`.
+pub const REF_INEXACT: u8 = 128;
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -723,6 +736,67 @@ pub struct WrittenRef {
     pub flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
+}
+
+/// How an entry's range breaks the range contract (spec/ast.md §18.2.1,
+/// WP-3866), from [`range_fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeFault {
+    /// An end is the invalid location or a location no buffer or
+    /// expansion entry holds.
+    Invalid,
+    /// `lo` and `hi` are not in one location space (one file range, one
+    /// expansion entry), or `hi` is before `lo`.
+    NotOrdered,
+    /// The range is empty: it covers no character of the name.
+    Empty,
+    /// The spelling of the range (`spelling_loc` of each end) is not an
+    /// ordered range of one file range.
+    SpellingNotOrdered,
+    /// `editable_file_range` of the spelling gave nothing, an inverted
+    /// range, or one that splits a character.
+    NotEditable,
+}
+
+impl RangeFault {
+    /// A short description, for the self-check's error.
+    pub fn describe(self) -> &'static str {
+        match self {
+            RangeFault::Invalid => "an end is an invalid or unknown location",
+            RangeFault::NotOrdered => "lo and hi are not ordered in one location space",
+            RangeFault::Empty => "the range is empty",
+            RangeFault::SpellingNotOrdered => "the spelling of the range is not ordered",
+            RangeFault::NotEditable => "the spelling has no editable file range",
+        }
+    }
+}
+
+/// Checks one entry's `range` against the range contract (spec/ast.md
+/// §18.2.1): both ends valid, `lo <= hi` in one location space, not
+/// empty; and a tooling client's mapping of it, `editable_file_range(
+/// Span::new(spelling_loc(lo), spelling_loc(hi)))`, is a non-empty range
+/// of one file whose ends are character boundaries. `None` when it
+/// holds. O(1) apart from the searches of the location tables.
+pub fn range_fault(sm: &SourceManager, range: Span) -> Option<RangeFault> {
+    if !range.lo.is_valid() || !range.hi.is_valid() || sm.entry_bounds(range.lo).is_none() {
+        return Some(RangeFault::Invalid);
+    }
+    if sm.same_entry_distance(range.lo, range.hi).is_none() {
+        return Some(RangeFault::NotOrdered);
+    }
+    if range.lo == range.hi {
+        return Some(RangeFault::Empty);
+    }
+    let sp = Span::new(sm.spelling_loc(range.lo), sm.spelling_loc(range.hi));
+    if !sp.lo.is_file() || sm.same_entry_distance(sp.lo, sp.hi).is_none() {
+        return Some(RangeFault::SpellingNotOrdered);
+    }
+    let Some((file, b, e)) = sm.editable_file_range(sp) else {
+        return Some(RangeFault::NotEditable);
+    };
+    let text = sm.text(file);
+    let whole = b < e && text.is_char_boundary(b as usize) && text.is_char_boundary(e as usize);
+    (!whole).then_some(RangeFault::NotEditable)
 }
 
 impl WrittenRef {
@@ -1768,6 +1842,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.push(l);
         }
@@ -1849,6 +1924,12 @@ impl WrittenRefs {
         l.rangle = rangle;
     }
 
+    /// Sets where the expression of entry `id` begins, when `range` was
+    /// mapped into one location space and starts elsewhere (§18.2.1).
+    pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
+        self.lead_mut(id).expr = at;
+    }
+
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -1865,6 +1946,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.insert(at, l);
         }
@@ -1896,6 +1978,13 @@ impl WrittenRefs {
         self.lead(id).map(|l| l.tilde).filter(|l| l.is_valid())
     }
 
+    /// Where the expression of entry `id` begins when its `range` was
+    /// mapped into one location space and starts elsewhere (`None` for
+    /// every other entry, spec/ast.md §18.2.1).
+    pub fn expr_lo(&self, id: WrittenRefId) -> Option<Loc> {
+        self.lead(id).map(|l| l.expr).filter(|l| l.is_valid())
+    }
+
     /// The location of the `]` or `)` that closes the `[` or `(` of the
     /// `operator` entry `id` (a subscript or a call of `operator()` or of
     /// a surrogate call function, spec/ast.md §18.13).
@@ -1921,11 +2010,13 @@ impl WrittenRefs {
     }
 
     /// Where the name of entry `id` begins as an expression stores it:
-    /// the `~` of a destructor name, else `range.lo`. The location of a
+    /// the `~` of a destructor name, else the expression's location when
+    /// `range` was mapped into one location space
+    /// ([`expr_lo`](Self::expr_lo)), else `range.lo`. The location of a
     /// `DeclRefExpr` or `MemberExpr` built from an id-expression or a
     /// member name equals it (the join, spec/ast.md §18.11.1).
     pub fn name_lo(&self, id: WrittenRefId) -> Loc {
-        self.tilde(id).unwrap_or(self.get(id).range.lo)
+        self.tilde(id).or_else(|| self.expr_lo(id)).unwrap_or(self.get(id).range.lo)
     }
 
     /// Where the qualified name ending in entry `id` begins: the leading
@@ -3419,6 +3510,10 @@ impl WrittenRefs {
             out.push_str(" tilde=");
             out.push_str(&pos(t));
         }
+        if let Some(e) = self.expr_lo(id) {
+            out.push_str(" expr=");
+            out.push_str(&pos(e));
+        }
         if let Some(c) = self.close(id) {
             out.push_str(" close=");
             out.push_str(&pos(c));
@@ -3529,6 +3624,9 @@ impl WrittenRefs {
                 out.push_str(" dep");
             }
             dump_rewrite_flags(r.flags, &mut out);
+            if r.flags & REF_INEXACT != 0 {
+                out.push_str(" inexact");
+            }
             if sm.is_macro_loc(r.range.lo) {
                 out.push_str(" exp=");
                 out.push_str(&pos(sm.expansion_loc(r.range.lo)));
@@ -4113,6 +4211,29 @@ fn dump_adl(
 mod tests {
     use super::*;
 
+    /// spec/ast.md §18.2.1 (WP-3866): `range_fault` over a name in an
+    /// included header, in order, inverted (its end mapped into the
+    /// buffer's own range, the defect), empty and invalid; and a name
+    /// from a macro body, whose spelling is in the `#define`.
+    #[test]
+    fn range_fault_reads_the_range_contract() {
+        use kiln_source::ExpansionKind;
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cpp", "#include \"h\"\n".into()).unwrap();
+        let h = sm.add_virtual("h", "template <> struct fp<int> {};\n".into()).unwrap();
+        let inc = sm.add_inclusion(h, sm.loc(main, 9)).unwrap();
+        let (lo, hi) = (inc.with_offset(19), inc.with_offset(21));
+        assert_eq!(range_fault(&sm, Span::new(lo, hi)), None);
+        assert_eq!(range_fault(&sm, Span::new(lo, sm.loc(h, 21))), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(hi, lo)), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(lo, lo)), Some(RangeFault::Empty));
+        assert_eq!(range_fault(&sm, Span::new(Loc::INVALID, hi)), Some(RangeFault::Invalid));
+        let tok = Span::new(lo, hi);
+        let m = sm.add_expansion(lo, 2, tok, ExpansionKind::Macro { name: tok }).unwrap();
+        assert_eq!(range_fault(&sm, Span::new(m, m.with_offset(2))), None);
+        assert_eq!(range_fault(&sm, Span::new(m, lo)), Some(RangeFault::NotOrdered));
+    }
+
     fn entry(enclosing: Option<DeclId>) -> WrittenRef {
         WrittenRef {
             range: Span::new(Loc::from_raw(1), Loc::from_raw(2)),
@@ -4220,8 +4341,22 @@ mod tests {
         let mut out = String::new();
         dump_rewrite_flags(REF_REWRITTEN | REF_REVERSED, &mut out);
         assert_eq!(out, " rewritten reversed");
-        assert_eq!(size_of::<RefLead>(), 28);
+        assert_eq!(size_of::<RefLead>(), 32);
         assert_eq!(size_of::<WrittenRef>(), 28);
+    }
+
+    /// WP-3866 (spec/ast.md §18.2.1, §18.11.1): an entry whose range was
+    /// mapped into one location space keeps its expression's location
+    /// for the join.
+    #[test]
+    fn a_mapped_range_keeps_its_expression_location() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let e = t.push(at(5, RefQualifier::NONE)).unwrap();
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (None, Loc::from_raw(5)));
+        t.set_expr_lo(e, Loc::from_raw(40));
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (Some(Loc::from_raw(40)), Loc::from_raw(40)));
+        assert_eq!(t.tilde(e), None);
     }
 
     /// WP-2828 (spec/ast.md §18.11.2): `decltype(s)::N::k`, the entry

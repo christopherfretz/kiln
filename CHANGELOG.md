@@ -107,6 +107,55 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   objects and C. A one-byte union tail is `i8` padding, not `[1 x i8]`, as
   in clang (spec/codegen.md "Constants").
 
+### Fixed (WP-3866)
+
+- The written-reference table's ranges are half-open and ordered in one
+  location space (spec/ast.md §18.2.1). A name re-measured from the
+  source text in an included header (a specialization or instantiation
+  target, a deduction guide's or constructor's declarator-id) no longer
+  gets an end before its start. A name with non-ASCII characters is
+  measured whole, and a name followed by Unicode whitespace ends at the
+  name. An operator-function-id or conversion-function-id whose
+  `operator` a macro spells while the next token is written in the file
+  (`R{}.OP==(r)` with `#define OP operator`) is recorded as the file
+  characters from the invocation through that token
+  (`SourceManager::one_space_range`). A name with a universal-character-name
+  (`caf\u00e9`, `\U...`, `\N{...}`) or a line splice is measured whole, not
+  up to its first backslash.
+- A name that is not one run of source text in one location space
+  (`operator` before an `#include` whose header spells `==`; a macro
+  invocation that spells more than the name, `W(R{}.OP) == r`; a name
+  built by `__VA_OPT__` with text after it in the body) is recorded with
+  its first token as the range and flagged inexact (`REF_INEXACT`, dumped
+  `inexact`). The first case crashed a debug build; the others recorded
+  text that is not the name. The check fails closed: a name of more than
+  one token that is longer than the parser's 32-token window, an
+  `#include` or directive between two of its tokens, tokens from two
+  arguments of one macro invocation (`P(operator, ==)`, also through a
+  nested macro, `#define P(a, b) I(a) b`, or with a body token between
+  them, `PK(operator, int)` with `#define PK(a, b) a const b`), an empty
+  macro expansion between a token and the edge of its argument
+  (`W(operator EF(junk)) ==`, `W(EF(junk) operator) ==`, also behind a
+  `//` comment), an argument whose invocation spells other arguments
+  that the body drops (`W(SEL(junk, operator)) ==` with
+  `#define SEL(a, b) b`), a function-like macro whose body spells a
+  token of the name while its arguments are not blank
+  (`OPN(junk) ==` with `#define OPN(z) operator`, `operator EQF(junk)`,
+  a directive between its parentheses), and a range of a macro body that
+  would cover a parameter (`M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`) also make it inexact.
+- A constructor's or destructor's ref-qualifier error in a header
+  entered twice is reported once per entry, as clang 19 does; it was
+  reported once.
+
+### Added (WP-3866)
+
+- `KILN_VERIFY_WRITTEN_REFS=1` records the written-reference table and
+  checks every entry against the range contract at the end of the unit
+  (error `drv_verify_written_refs`), as `-fkiln-dump-written-refs` also
+  does. `SourceManager::loc_in_range_of` and
+  `SourceManager::one_space_range`, `SourceManager::gap_range`, and
+  `kiln_lex::is_unicode_whitespace`.
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

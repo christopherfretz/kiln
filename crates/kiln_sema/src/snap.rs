@@ -46,6 +46,7 @@
 //! | `lax_vector_conversions` | configuration | `-flax-vector-conversions=` |
 //! | `range_lifetime_extension` | configuration | `-std=` (C++23 and later) |
 //! | `gnu` | configuration | `-std=gnu++NN` |
+//! | `lex_opts` | configuration | the lexer's options (`-std=`, `-fdollars-in-identifiers`, ...), set by the parser |
 //! | `gnu89_inline` | configuration | `-fgnu89-inline` / C standard |
 //! | `c` | configuration | `-x c`, `-std=cNN` |
 //! | `clang_compat` | configuration | `-fclang-compat=` |
@@ -78,6 +79,7 @@
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
+//! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
 //! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
@@ -164,7 +166,7 @@ macro_rules! sema_fields {
                 lambda_mangle,
                 size_t_sugar, signed_size_t_sugar, ptrdiff_t_sugar, modules],
             configuration: [target, abi, exceptions, rtti, access_control, reflection, coro_aligned_allocation,
-                lax_vector_conversions, range_lifetime_extension, gnu, gnu89_inline, c,
+                lax_vector_conversions, range_lifetime_extension, gnu, lex_opts, gnu89_inline, c,
                 clang_compat, cf_protection_branch, sve, sve_vector_bits, aarch64_cpu_valid,
                 target_features, x86_features, target_attr_features,
                 gnu_lib_builtins, no_builtin, no_builtin_fns, freestanding, contracts, sized_deallocation,
@@ -200,7 +202,8 @@ macro_rules! sema_fields {
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
-                cand_scratch, deduce_scratch, complex_div_unmet, written_walk_prov],
+                cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
+                written_walk_prov],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],

@@ -14135,7 +14135,7 @@ impl Sema<'_, '_> {
         while i > start as usize && text.get(i - 1).is_some_and(u8::is_ascii_whitespace) {
             i -= 1;
         }
-        u32::try_from(i).ok().filter(|&o| o > start).map(|o| sm.loc(file, o))
+        u32::try_from(i).ok().filter(|&o| o > start).and_then(|o| sm.loc_in_range_of(t, o))
     }
 
     // -- name classification -----------------------------------------------------

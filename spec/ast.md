@@ -3541,7 +3541,7 @@ field `Ast::written_refs`. Built in stages:
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
-| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1) |
+| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
@@ -3593,6 +3593,154 @@ qualifies. The tokens of a name outside its `range`, the leading `::`
 of a globally qualified name and the `~` of a destructor name, are in a
 cold side table (§18.11.2); the location an expression stores for a
 name is `name_lo(id)` (§18.11.1).
+
+#### 18.2.1 The range contract (WP-3866)
+
+Every entry's `range` is a half-open range `[lo, hi)` with `lo < hi`
+in **one location space**: both ends are in the same file range (the
+buffer's own range or one inclusion of it, spec/source.md "Types") or
+in the same macro expansion entry, so `same_entry_distance(lo, hi)` is
+`Some` and is the name's length in bytes. `hi` is the end of the name's
+last token, the location just past its last byte, in that same space
+(an entry is `[base, base + len]` with one extra position precisely so
+that it holds that end). The source manager's mapping is monotone on
+such a range: `spelling_loc(lo)` and `spelling_loc(hi)` are file
+locations of one file range exactly `hi - lo` apart. So a tooling
+client's path
+
+```
+let sp = Span::new(sm.spelling_loc(e.range.lo), sm.spelling_loc(e.range.hi));
+sm.editable_file_range(sp)   // Some((file, begin, end)), begin < end
+```
+
+gives the bytes of the name where it is spelled (in a `#define` for a
+name from a macro body, in the argument for one from a macro argument,
+in the header for one in an included file), and is never `None` for an
+entry: the spelling of a range is one file range, which rule 1 of
+spec/source.md "Editable file ranges" maps to itself. (`editable_range`
+of the raw `range` is a different question, what editing the name's
+*use* edits, and is `None` for a name inside a macro body, as spec/source.md
+documents.)
+
+A range is measured from the token the parser consumed; where the
+parser no longer holds the token, sema re-reads the text from the
+token's start (`Sema::token_end`, which hands a name with a `\u`, `\U` or `\N{...}`
+universal-character-name or a line splice to the lexer's own
+`kiln_lex::token_end`, so `caf\u00e9` and `a\` newline `b` are measured
+whole, `written_refs/ucn-splice.cpp`) and maps the end back with
+`SourceManager::loc_in_range_of(start, offset)`, never
+`SourceManager::loc(file, offset)`, which is the buffer's own range:
+for a name in an included header that put `hi` before `lo` (a
+specialization target, an explicit instantiation's, a deduction
+guide's or constructor's declarator-id; a tooling client dropped 156
+references of LLVM's `lib/Support` over it).
+
+A name whose tokens come from different spaces is mapped into one when
+it is recorded (`SourceManager::one_space_range`, spec/source.md
+"Ranges in one location space"): an operator-function-id or
+conversion-function-id whose `operator` a macro spells while the
+operator or type after it is written in the file (`R{}.OP==(r)`,
+`&R::OP==`, `OP int()` with `#define OP operator`) spans from the
+invocation `OP` to the end of its last token, the file range a reader
+sees; a name entirely inside one macro body or argument keeps its macro
+locations. The mapping is exact: it never takes in text of a token the
+name does not have.
+
+A name whose tokens are not one run of source text in one space, so no
+range covers exactly its text, is recorded **inexact**: its range is
+the name's first token (still a valid range under the contract) and
+its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). Sema checks
+every name with the last 32 tokens the parser consumed
+(`RecentTokens`, fed by `Parser::bump` while the table is on), where
+it finds the name's tokens by its ends. The name is exact only when
+all of these hold, and inexact otherwise (it fails closed):
+
+- **All its tokens are kept.** A name of more than one token that is
+  no longer all in the window (longer than 32 tokens, `operator
+  decltype(1+1+...)`, or recorded after 32 more were consumed) is
+  inexact whatever its text; one token is exact.
+- **Each gap is blank.** Between two neighbouring tokens,
+  `SourceManager::gap_range` (spec/source.md "Ranges in one location
+  space") must find one space holding both, in order, and the text
+  there must be whitespace, comments or line splices. So an `#include`
+  between two tokens (`decltype(` before a header that spells `1`),
+  a directive between them (`#define`, `#undef`, `#pragma`), text a
+  macro body puts between them (`R{}.VA(x)(r)` with
+  `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==`), tokens
+  from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
+  `#define P(a, b) a b`, whose invocation spells the comma, or
+  `Q(==, operator)` with the arguments in the other order, at any
+  level of nesting: `#define P(a, b) I(a) b`; two invocations,
+  `I(operator) I(==)`, are fine), text an empty macro expansion leaves
+  between a token
+  and the edge of its argument (`R{}.W(operator EF(junk)) ==(r)` with
+  `#define EF(x)`, or an empty object-like macro there) and a token
+  pasted from two arguments (`CAT(oper, ator)==`) each make the name
+  inexact. Blanks there are fine (`W( operator /**/) ==`).
+- **The name maps into one space.** `one_space_range` must give a
+  range: `operator` before an `#include` whose header spells `==`, and
+  `W(R{}.OP) == r` with `#define W(x) x` (where the invocation also
+  spells `R{}.`), are inexact, and so is a name whose first token
+  begins a macro argument after an empty expansion
+  (`R{}.W(EF(junk) operator) ==(r)`), or whose last token ends one
+  before such an expansion: the mapping checks both edges the same
+  way, and an argument other than the first (start) or last (end) of
+  its invocation fails it too: stepping out of the macro takes in the
+  other arguments' text (`R{}.W(SEL(junk, operator)) ==(r)` with
+  `#define SEL(a, b) b`). The check reads forwards, so a `(` in a
+  comment (`W(EF(junk) // (` with `operator) ==` on the next line) is
+  not taken for the invocation's. A token of the name that a
+  function-like macro's body spells makes the mapping take in the
+  whole invocation, so the invocation's arguments must be blank too,
+  apart from an argument the name's first token begins or its last
+  ends: `R{}.OPN(junk) ==(r)` with `#define OPN(z) operator`,
+  `R{}.operator EQF(junk)(r)` with `#define EQF(z) ==`, and an
+  invocation whose parentheses hold a directive are inexact, while
+  `R{}.OPN() ==(r)` and `C{}.OPF(int)()` with
+  `#define OPF(t) operator t` map to the invocation.
+  The mapping also fails, and the name is inexact, when its first and
+  last tokens come from two arguments of one invocation with a token of
+  the macro body between them (`C{}.PK(operator, int)()` with
+  `#define PK(a, b) a const b`), and when it would be a range of a macro
+  body that covers a parameter (`M2(R{}, ==)(r)` with
+  `#define M2(o, x) o.operator x`: the body spells `o.operator x`,
+  which every use of `M2` shares, and editing it would edit the
+  definition, not this name). A name whose tokens a macro body spells
+  entirely keeps its body range: there the body's text is the name.
+
+A tooling client that rewrites names skips an inexact entry
+or handles it by hand; it never edits text that is not the name. The
+mapping happens before the check, so the check still holds every
+recorded entry to the contract. The expression keeps its
+own location (the macro location of `operator`), so such an entry
+records it as `RefLead::expr` (`WrittenRefs::expr_lo`) and `name_lo`
+returns it: the join (§18.11.1) is unchanged.
+
+The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
+the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
+`SpellingNotOrdered`, `NotEditable`: the client path above gave
+nothing, an inverted range or one splitting a UTF-8 character).
+`Sema::push_written_ref` debug-asserts that a new entry is valid and
+ordered. At the end of the unit (`ParseOptions::verify_written_refs`)
+every entry is checked and each fault is the error
+`drv_verify_written_refs`: always with `-fkiln-dump-written-refs`, so
+every `written-refs:` test checks its ranges, and for any compile under
+`KILN_VERIFY_WRITTEN_REFS=1`, which turns the table on
+(`KILN_VERIFY_WRITTEN_REFS=1 cargo xtask test tests/conformance`, or
+`libcxx --gate m3`: every compile inherits the variable). The variable
+also turns the table on for a PCH producer, so `written_refs/pch-off.cpp`,
+whose premise is a producer without the table, differs under it; no
+other test changes. The lane over `tests/conformance` found one other
+fault, fixed with it: `Sema::token_end` measured an identifier of
+non-ASCII characters (a designator `ことば`) as one byte, splitting a
+UTF-8 character. A non-ASCII character is now measured whole and
+continues an identifier unless it is Unicode whitespace
+(`kiln_lex::is_unicode_whitespace`, the lexer's own rule: a no-break
+space after a name is whitespace, not part of it), and `$` continues
+one (`written_refs/utf8-names.cpp`, `written_refs/unicode-whitespace.cpp`).
+Review found the operator-name case above
+(`written_refs/operator-from-macro.cpp`). The libc++ M3 gate (642
+tests) is clean under it.
 
 ### 18.3 `enclosing`
 
@@ -4152,7 +4300,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -4169,9 +4317,12 @@ for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `close=` the `]` or `)`
+and `tilde=` gives the `~` of a destructor name; `expr=` the
+expression's location of an entry whose range was mapped into one
+location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, and `rewritten` and `reversed`
-its flags (§18.13); `args=` the `<` and `>` of a friend function
+its flags (§18.13); `inexact` an entry whose range is only the name's
+first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its
@@ -5483,7 +5634,9 @@ tool that reports on a call) finds the entry of its name by location.
   role `expr`, `member` or `template` has
   `WrittenRefs::name_lo(id) == ast.exprs.get(e).loc()`, and its
   `entity` is `ast.exprs.decl(e)`. `name_lo(id)` is `range.lo`, except
-  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2).
+  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2),
+  and for a name whose range was mapped into one location space, where
+  it is the expression's location (`expr_lo(id)`, §18.2.1).
   `ExprNode::loc()` is the one location either expression kind stores:
   the name's, never the qualifier's or the object expression's. A name
   sema resolves once more after recording it follows: a function
@@ -5571,15 +5724,17 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle }` (28
-bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
+(32 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
 name whose `qualifier` is `SPECIFIER` (WP-2828), the closing `]` or `)`
 of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 `<` and `>` of the template argument list after a friend function
-template specialization's name (WP-3008), each `Loc::INVALID` when
+template specialization's name (WP-3008), and the location of the
+name's expression when `range` was mapped into one location space and
+starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
 absent. A cold side table, sorted by entry, holds a row only for the
 entries that have one:
 
