@@ -280,6 +280,16 @@ impl Substituter<'_, '_, '_> {
     /// visibility. Fresh nodes for every call, so the elements of an
     /// expanded pack have their own.
     pub(crate) fn param_attrs(&mut self, np: DeclId, p: DeclId) -> Vec<AttrId> {
+        self.param_attrs_matching(np, p, |_, _| true)
+    }
+
+    /// Instantiates only the requested kinds of parameter attributes.
+    pub(crate) fn param_attrs_matching(
+        &mut self,
+        np: DeclId,
+        p: DeclId,
+        keep: impl Fn(&crate::Sema<'_, '_>, AttrKind) -> bool,
+    ) -> Vec<AttrId> {
         let ast = &self.sema.ast;
         if !ast.decls.get(p).has(DeclFlags::HAS_ATTRS) {
             return Vec::new();
@@ -289,7 +299,11 @@ impl Substituter<'_, '_, '_> {
             .iter::<AttrId>(ast.attrs.of_decl(p))
             .map(|a| (a, *ast.attrs.get(a)))
             .filter(|(_, n)| {
-                !matches!(n.kind, AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE)
+                keep(self.sema, n.kind)
+                    && !matches!(
+                        n.kind,
+                        AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE
+                    )
             })
             .collect();
         self.subst_attr_nodes(np, p, nodes)

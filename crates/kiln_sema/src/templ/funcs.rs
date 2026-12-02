@@ -7,7 +7,6 @@
 //! translation unit.
 
 use kiln_ast::QualType;
-use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
 use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
@@ -1662,15 +1661,15 @@ impl Sema<'_, '_> {
         params
     }
 
-    /// The matched specialization's inheritable attributes and default
-    /// arguments belong to the first written specialization's parameters.
-    /// This includes defaults materialized by earlier unevaluated calls.
+    /// Carry the primary template's inheritable parameter attributes and
+    /// the match's defaults, including any materialized by earlier
+    /// unevaluated calls, to the first written specialization.
     pub(crate) fn carry_function_spec_params(&mut self, f: DeclId, matched_params: ListId) {
         if matched_params == ListId::EMPTY {
             return;
         }
         let written = self.param_decls(f);
-        self.merge_param_attrs_from(&written, matched_params, AttrNode::FROM_SPEC_MATCH);
+        self.inherit_function_spec_param_attrs(f, &written);
         for (old, new) in self.ast.lists.iter::<DeclId>(matched_params).zip(written) {
             let pending = self.inst.lazy_defaults.remove(&old);
             if self.param_has_default(new) {
