@@ -4817,8 +4817,9 @@ impl Writer<'_, '_, '_> {
             }
             self.fn_sugar(i, written)?;
         }
-        // Defaults of an explicit function template specialization are
-        // recovered from its primary template by the reader (WP-3996).
+        // The Function record carries no default arguments on a written
+        // explicit specialization. The reader defers them from the
+        // primary template after loading its default expressions.
         let write_default = self.img.cspecs.get_fn(i).is_none();
         let mut params = Vec::with_capacity(plist.len());
         for (k, p) in plist.into_iter().enumerate() {
@@ -6961,7 +6962,7 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
-        self.image_spec_defaults(img, &ids, main);
+        self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);

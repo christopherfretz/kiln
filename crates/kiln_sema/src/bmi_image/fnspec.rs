@@ -18,11 +18,12 @@
 //! marks the specialization so once the bodies are built, as replay's
 //! uses did.
 
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{DeclKind, FnSpec, TemplLinkKind};
 use kiln_ast::ids::ListId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ArgView;
-use kiln_ast::{DeclHead, DeclId, QualType};
+use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 
 use super::classtempl::{CArg, ClassSpec};
@@ -177,6 +178,36 @@ impl Sema<'_, '_> {
         };
         self.image_set_written(img, tys, ids, c, sugared, f);
         Some((f, matched_params))
+    }
+
+    /// Reattaches the primary's message expressions after `image_attr_exprs`.
+    /// The specialization adopted the attribute copies before their operand
+    /// expressions were available. Written attributes keep their own operands.
+    pub(super) fn image_fn_spec_messages(&mut self, f: DeclId, pat: DeclId) {
+        let ast = &self.ast;
+        let attrs: Vec<_> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(f))
+            .filter_map(|a| {
+                let n = ast.attrs.get(a);
+                if n.flags & AttrNode::FROM_SPEC_MATCH == 0
+                    || !matches!(n.kind, AttrKind::DEPRECATED | AttrKind::NODISCARD)
+                {
+                    return None;
+                }
+                // The clone keeps the source token location, including
+                // when it came from a redeclaration of the primary.
+                let source = ast
+                    .redecls_of(pat)
+                    .flat_map(|r| ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)))
+                    .map(|o| ast.attrs.get(o))
+                    .find(|o| o.kind == n.kind && o.loc == n.loc)?;
+                Some((a, source.a, source.b))
+            })
+            .collect();
+        for (a, x, y) in attrs {
+            self.ast.attrs.set_args(a, x, y);
+        }
     }
 
     /// Marks the explicit specializations the unit used, once the bodies

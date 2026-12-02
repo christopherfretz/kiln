@@ -3924,6 +3924,12 @@ function entries).
   listed function entry. The reader finds or makes the specialization
   with `get_function_spec`, marks it explicit, adopts it as the written
   declaration (WP-3996) and, after the bodies, applies `fsuses`.
+  Once the primary template's expressions are available, the reader
+  restores inherited `deprecated` and `nodiscard` messages and defers
+  the specialization's inherited defaults. A carried body that uses one
+  names the written parameter through the existing `PARAM` index, and
+  the reader instantiates the default for that use. The writer uses the
+  same record and field encodings. `IMAGE_VERSION` remains 123.
   Still refused: one declared more than once, one with a pack
   argument, one not at namespace scope ("a template specialization:
   ...").
