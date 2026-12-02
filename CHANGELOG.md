@@ -13,6 +13,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Namespace lookup views refuse a new namespace when an inline enclosing
   namespace already finds the same name as a namespace. The differential
   harness now checks views that create and populate namespaces.
+- Refuse affected tag lookups when an early paste can introduce an
+  extra declaration in a new namespace.
 
 ### Fixed (WP-3996)
 

@@ -141,6 +141,8 @@ mod arm {
 mod rule {
     /// A new namespace could merge with one found from an inline ancestor.
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
+    /// An early paste can introduce a tag in a new namespace.
+    pub const NEW_ELABORATED_TAG: &str = "-layout:elaborated-tag";
     /// No written-reference table or extent.
     pub const NO_TABLE: &str = "-no-table";
     /// Too deep, or a question met while answering it.
@@ -202,6 +204,7 @@ pub const STABLE_ARMS: &[&str] = &[
 #[doc(hidden)]
 pub const STABLE_RULES: &[&str] = &[
     rule::INLINE_ANCESTOR,
+    rule::NEW_ELABORATED_TAG,
     rule::NO_TABLE,
     rule::DEPTH,
     rule::NOT_SIGNATURE,
@@ -2259,20 +2262,16 @@ impl<'a, 'c> View<'a, 'c> {
         v
     }
 
-    /// True when added declaration `d` names, unqualified and outside a
-    /// function body, a namespace-scope class or enumeration called `name`
-    /// whose entity the view does not add to `t`, from a namespace that
-    /// unqualified lookup from `t` does not search in the view (`t`, the
-    /// namespaces enclosing it, their inline namespaces and the
-    /// namespaces their using-directives nominate): from its new place the
-    /// name may find nothing, and an elaborated-type-specifier (`struct
-    /// Impl* p;` after `struct Impl;`) then declares a new class in `t`
-    /// ([basic.lookup.elab], [dcl.type.elab]/3). Read from the
-    /// written-reference table (a plain type name counts too: the view
-    /// does not tell them apart, an over-refusal). Not known (no table, or
-    /// no extent for `d`): true when a namespace of the unit declares a
-    /// class or enumeration named `name` (one scan of the unit's lookup
-    /// table). O(log n) in the table's entries for `name` otherwise.
+    /// True when a declaration pasted into `t` can introduce a namespace
+    /// tag named `name` through an unqualified reference outside a function
+    /// body ([basic.lookup.elab], [dcl.type.elab]/3). In an existing
+    /// namespace, this covers a tag that neither moves there nor belongs
+    /// to a namespace searched from `t`. A new namespace may open before
+    /// even a searched namespace's tag is declared (`-layout:elaborated-tag`).
+    /// The written-reference table also represents plain type names this
+    /// way, so they count conservatively. Without the table or a valid
+    /// extent, any namespace tag with the name suffices. O(log n) in the
+    /// table's entries for `name`, then linear in the matching range.
     fn names_tag_from(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
         let ast = self.ast;
         let full = match ast.decl_extent(d) {
@@ -2290,9 +2289,17 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 let r = refs.get(id);
                 let Some(e) = r.entity else { return true };
+                let outside_body = || !r.enclosing.is_some_and(|enc| self.in_function_body(enc, l));
+                if matches!(t, NsRef::New(_)) {
+                    if outside_body() {
+                        tally(rule::NEW_ELABORATED_TAG);
+                        return true;
+                    }
+                    return false;
+                }
                 !self.added_to(t, e)
                     && !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
-                    && !r.enclosing.is_some_and(|enc| self.in_function_body(enc, l))
+                    && outside_body()
             })
         })
     }

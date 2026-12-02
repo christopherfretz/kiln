@@ -1049,6 +1049,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     a namespace of the same name in its lookup table. That ancestor's
     namespace opening could extend the new namespace. The refusal names
     the colliding declaration.
+  - A lookup in a created namespace refuses an unqualified namespace tag
+    name read by a pasted declaration outside a function body
+    (`-layout:elaborated-tag`). The first paste position can precede the
+    tag's declaration, so an elaborated type specifier can introduce a
+    tag in the new namespace, including an extra declaration of a tag
+    later pasted there. The written-reference table also records plain
+    type names this way, so the check conservatively includes them.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as

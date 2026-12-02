@@ -3863,6 +3863,7 @@ const GATED_RULES: &[&str] = &[
     "-A:typedef",
     "-C:T",
     "-L1:inline-ancestor",
+    "-layout:elaborated-tag",
 ];
 
 /// Extra namespaces in every fourth generated source. Moving the marker
