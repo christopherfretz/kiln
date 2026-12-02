@@ -993,6 +993,17 @@ points, thunks and method indices are clang's.
   linkage. A namespace-scope variable whose type, or a function whose
   parameter types, have no linkage is unique-external (clang
   `getLVForNamespaceScopeDecl`): emitted `internal`, keeping its name.
+  The context is the closure's owner (clang `getLVForClosureType`): a
+  closure initializing a variable is externally visible only if that
+  variable is, its template arguments included ([basic.link]/15: a
+  lambda in `vt<(anonymous)::X>`'s or `VM::v<(anonymous)::X>`'s
+  initializer is `internal`, not a `linkonce_odr` that two units would
+  merge); one created in a member function's default argument takes the
+  function's linkage whether or not the function is inline (an
+  out-of-line `DA::f`'s `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr`;
+  WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+  `tests/codegen/lambda_linkage_default_arg_owner.cpp`,
+  `basic.link/templated-closure-linkage-two-units-run.cpp`).
 - **Mangling** (`mangle.rs`, Itanium §5.1.8): a numbered closure is
   `<closure-type-name> ::= Ul <lambda-sig> E [ <number> ] _` (`Ul..E_`
   for number 1, `Ul..E0_` for 2, ...), its signature the call operator's
@@ -1006,6 +1017,13 @@ points, thunks and method indices are clang's.
   template argument of an earlier internal function takes its `$_N`
   before the closures in that function's body (WP-802,
   `expr.prim.lambda.closure/internal-closure-name-numbering-run.cpp`).
+  The module-wide counter counts all IDs assigned so far, including
+  IDs assigned by per-function counters. Codegen reserves names for
+  internal inline members of anonymous classes, including local
+  classes, when it handles their definitions. A closure's own methods
+  take their names at first reference. The Clang 19 comparison
+  `tests/codegen/lambda_internal_emission_number.cpp` covers both target
+  triples (WP-3954).
   A closure created
   in a default argument of a function's parameter mangles in that
   function's local scope with `d [<number>] _` (the parameter counted
@@ -2278,6 +2296,23 @@ target ABI (clang `arrangeLLVMFunctionInfo` → `swiftcall::computeABIInfo`;
 Tests: `tests/conformance/dcl.attr.cconv/ir-swiftcall-{x86_64,aarch64}.cpp`,
 `swiftasync-musttail-{x86_64,aarch64}.cpp`, `swiftcall-diags-x86_64.cpp`,
 `x86-interrupt-ir-x86_64.cpp`.
+
+## Emission query
+
+`kiln_abi::emission` (`EmissionQuery` on `Ast`, `Emit`) answers, for a
+function or a dynamic class's vtable, whether this translation unit
+defines the symbol, defines it only when used, expects it elsewhere,
+has no symbol for it, or cannot tell (a closed list). Code generation's
+linkage decisions are the same code (`fn_def_linkage`,
+`set_def_linkage`, `defined_elsewhere`, `discardable_fn`,
+`vtable_linkage` match over `Emit`'s answers). Whether a definition is
+emitted at all also depends on what the unit uses, which the query does
+not see; that the answers agree with the emitted symbols, and with
+their linkage, is enforced by a differential test over the corpus. The
+answer type, the rule order, the
+vtable mapping, the closed `Unknown` list, the USED contract for pure
+virtual functions and the differential test are in
+`spec/landed/abi/WP-3867.md`.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a

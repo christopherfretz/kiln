@@ -594,7 +594,10 @@ impl Oven {
             self.external(b, ty, d)
         };
         self.regs[0] = u128::from(p);
+        let prev = self.run.destroying_var;
+        self.run.destroying_var = true;
         let ok = self.exec(b, df, 0).is_ok() && self.leak_notes(b).is_none();
+        self.run.destroying_var = prev;
         self.mem.free_static(p, &self.types);
         ok
     }
