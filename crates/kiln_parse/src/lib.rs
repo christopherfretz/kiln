@@ -155,6 +155,10 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-keys`; spec/ast.md §18.14): off by default,
     /// effective only with `written_refs`.
     pub written_ref_keys: bool,
+    /// Record the lookup-time marks of the written-reference table
+    /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
+    /// effective only with `written_refs`.
+    pub written_ref_marks: bool,
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
@@ -277,6 +281,7 @@ impl Default for ParseOptions {
             cfg_dump: false,
             written_refs: false,
             written_ref_keys: false,
+            written_ref_marks: false,
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
@@ -505,6 +510,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.cfg_dump = opts.cfg_dump;
     s.ast.written_refs.set_on(opts.written_refs);
     s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    s.set_written_ref_marks(opts.written_ref_marks);
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
@@ -686,6 +692,8 @@ fn finish_tu<'a, 'sm>(
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
     let (mut s, mut src) = p.finish();
+    // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
+    s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
     s.flush_subst_failed();
     if opts.verify_subst_failed {
@@ -854,6 +862,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues the prefix's (spec/ast.md §18.10.1).
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
     // The consumer records from its own options; a restored prefix's

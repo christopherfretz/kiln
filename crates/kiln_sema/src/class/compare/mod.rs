@@ -454,6 +454,25 @@ impl Sema<'_, '_> {
     }
 }
 
+/// The ordinary-lookup routes by which a defaulted comparison's captured
+/// operator lookup found one non-member function (spec/ast.md §18.16.4,
+/// WP-3957): what the definition-context walk gave, kept so its subobject
+/// rows' routes are those of that walk wherever the body is analyzed.
+#[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub(crate) struct CmpOrdRoutes {
+    /// The function's lookup key (its first declaration; a function
+    /// template's for a specialization).
+    pub key: DeclId,
+    /// The direct using-directive ordinary lookup found it through
+    /// (§18.7.3), if any.
+    pub udir: Option<DeclId>,
+    /// False when the walk's routes cannot be told exactly (C5: fail
+    /// closed).
+    pub complete: bool,
+    /// Its `Ordinary` routes.
+    pub routes: Vec<kiln_ast::written_refs::Route>,
+}
+
 /// The defaulted-comparison state of [`Sema`] (spec/sema-class.md §8.3),
 /// kept in [`crate::class::SpecialState`].
 #[derive(Debug, Default, kiln_snap::Snap)]
@@ -469,6 +488,11 @@ pub(crate) struct CompareState {
     /// `DefaultedOrDeletedFunctionInfo`), keyed by its first declaration:
     /// `(target decl, found decl)` pairs.
     pub lookups: FxHashMap<DeclId, Vec<(DeclId, DeclId)>>,
+    /// The ordinary-lookup routes of each non-member function in
+    /// `lookups`, computed from the same walk at the `= default` while
+    /// written references are recorded (spec/ast.md §18.16.4, WP-3957),
+    /// keyed like `lookups`. Empty when written references are off.
+    pub ord_routes: FxHashMap<DeclId, Vec<CmpOrdRoutes>>,
     /// Where each defaulted comparison's `= default` was written, keyed by
     /// its first declaration: the declaration defaulted there and the
     /// location (the synthesized body is placed at its last character).

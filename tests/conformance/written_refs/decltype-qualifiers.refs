@@ -37,8 +37,8 @@
 32:45-32:46  operator  '+' -> (builtin) spec=g<S>@30:24 how=builtin routes=none
 34:9-34:10  expr  'g' -> g<S>@30:24 found=g@30:24 in=u@34:5 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->g@30:24),adl-ns(::->g@30:24)
 34:11-34:12  expr  's' -> s@21:3 in=u@34:5
-token-less  19:47  builtin-conversion -> (builtin) how=builtin
-token-less  24:23  builtin-conversion -> (builtin) how=builtin
-token-less  31:34  builtin-conversion -> (builtin) spec=g<S>@30:24 how=builtin
-token-less  32:25  builtin-conversion -> (builtin) spec=g<S>@30:24 how=builtin
-token-less  32:45  builtin-conversion -> (builtin) spec=g<S>@30:24 how=builtin
+token-less  19:47  builtin-conversion -> (builtin) in=S::tm@19:33 how=builtin
+token-less  24:23  builtin-conversion -> (builtin) in=w@24:19 how=builtin
+token-less  31:34  builtin-conversion -> (builtin) in=v@31:30 spec=g<S>@30:24 how=builtin
+token-less  32:25  builtin-conversion -> (builtin) in=g@30:24 spec=g<S>@30:24 how=builtin
+token-less  32:45  builtin-conversion -> (builtin) in=g@30:24 spec=g<S>@30:24 how=builtin

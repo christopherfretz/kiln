@@ -1,0 +1,21 @@
+12:31-12:32  nns  'T' -> T@11:17 in=C::v1@12:165
+12:43-12:44  template  'Z' -> (dependent) q=12:31 in=C::v1@12:165
+12:43-12:44  template  'Z' -> A::Z@9:36 spec=C<A>@11:27
+12:29-12:30  template  'H' -> H@10:45 in=C::v1@12:165
+12:197-12:198  nns  'T' -> T@11:17 in=C::v2@12:212
+12:209-12:210  template  'Z' -> (dependent) q=12:197 in=C::v2@12:212
+12:209-12:210  template  'Z' -> A::Z@9:36 spec=C<A>@11:27
+12:195-12:196  template  'H' -> H@10:45 in=C::v2@12:212
+13:29-13:30  type  'U' -> U@13:19 in=(anonymous)@13:30
+13:34-13:35  nns  'T' -> T@11:17 in=(anonymous)@13:48
+13:46-13:47  template  'Z' -> (dependent) q=13:34 in=(anonymous)@13:48
+13:46-13:47  template  'Z' -> A::Z@9:36 spec=C<A>::f<int>@13:27
+13:46-13:47  template  'Z' -> A::Z@9:36 spec=C<A>@11:27
+13:32-13:33  template  'H' -> H@10:45 in=(anonymous)@13:48
+15:13-15:14  type  'A' -> A@9:8 in=c@15:16
+15:11-15:12  template  'C' -> C@11:27 in=c@15:16
+15:19-15:20  expr  'c' -> c@15:16 in=u@15:5
+15:21-15:22  member  'f' -> C<A>::f<int>@13:27 found=C<A>::f@13:27 in=u@15:5
+15:28-15:29  nns  'A' -> A@9:8 in=u@15:5
+15:31-15:32  template  'Z' -> A::Z@9:36 q=15:28 in=u@15:5
+15:26-15:27  template  'H' -> H@10:45 in=u@15:5

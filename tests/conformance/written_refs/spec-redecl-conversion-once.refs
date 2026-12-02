@@ -1,0 +1,21 @@
+12:21-12:22  nns  'T' -> T@11:17 in=C::operator typename type-parameter-0-0::Y@12:3
+12:24-12:25  type  'Y' -> (dependent) q=12:21 in=C::operator typename type-parameter-0-0::Y@12:3
+12:24-12:25  type  'Y' -> A::Y@9:19 spec=C<A>@11:27
+14:36-14:37  nns  'U' -> U@14:17 in=(anonymous)@14:40
+14:39-14:40  type  'Y' -> (dependent) q=14:36 in=(anonymous)@14:40
+14:39-14:40  type  'Y' -> B::Y@10:19 spec=z<B>@14:25
+15:22-15:23  type  'T' -> T@15:17 in=C::operator typename type-parameter-0-0::Y@15:26
+15:20-15:21  nns  'C' -> C@11:27 in=C::operator typename type-parameter-0-0::Y@15:26
+15:44-15:45  nns  'T' -> T@15:17 in=C::operator typename type-parameter-0-0::Y@15:26
+15:47-15:48  type  'Y' -> (dependent) q=15:44 in=C::operator typename type-parameter-0-0::Y@15:26
+15:47-15:48  type  'Y' -> A::Y@9:19 spec=C<A>::operator Y@15:26
+15:26-15:48  redecl  'operator typename T::Y' -> C::operator typename type-parameter-0-0::Y@12:3 q=15:20 in=C::operator typename type-parameter-0-0::Y@15:26
+16:16-16:17  type  'A' -> A@9:8 in=c@16:19
+16:14-16:15  template  'C' -> C@11:27 in=c@16:19
+16:22-16:23  nns  'A' -> A@9:8 in=y@16:27
+16:25-16:26  type  'Y' -> A::Y@9:19 q=16:22 in=y@16:27
+16:31-16:32  expr  'c' -> c@16:19 in=y@16:27
+16:40-16:41  expr  'y' -> y@16:27 in=use@16:6
+16:45-16:46  type  'B' -> B@10:8 in=use@16:6
+16:43-16:44  expr  'z' -> z<B>@14:25 found=z@14:25 in=use@16:6 adl-ns= routes=ord(::->z@14:25)
+token-less  16:31  conversion-function -> C<A>::operator Y@15:26 in=y@16:27 how=member

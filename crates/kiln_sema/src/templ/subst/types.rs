@@ -495,7 +495,16 @@ impl Substituter<'_, '_, '_> {
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
-                let ret = self.ty(p.ret(), loc)?;
+                // A function declaration's own type: each part at its
+                // written occurrence (§5.8).
+                let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
+                let ret = match own_decl {
+                    Some(d) => {
+                        let scope = self.signature_scope(d, None, loc);
+                        self.with_written_scope(scope, |s| s.ty(p.ret(), loc))?
+                    }
+                    None => self.ty(p.ret(), loc)?,
+                };
                 // clang reports at the function type's begin (its return
                 // type, the declaration's decl-specifiers), not the name.
                 let at = self.type_begin.unwrap_or(loc);
@@ -531,31 +540,39 @@ impl Substituter<'_, '_, '_> {
                 // elements carry its ABI (clang `TransformFunctionTypeParams`'
                 // `ExtParameterInfoBuilder`).
                 let mut info = p.info();
-                let (out, abis, origin) = if info.param_abis() == 0 && nested.is_none() {
-                    (self.expand_types(&params, loc), Vec::new(), Vec::new())
-                } else {
-                    let mut out = Vec::with_capacity(params.len());
-                    let mut abis = Vec::with_capacity(params.len());
-                    let mut origin = Vec::with_capacity(params.len());
-                    let mut res = Ok(());
-                    for (i, &t) in params.iter().enumerate() {
-                        match self.expand_types(&[t], loc) {
-                            Ok(v) => {
-                                if info.param_abis() != 0 {
-                                    let abi = self.sema.ast.types.param_abi(info, i);
-                                    abis.extend(std::iter::repeat_n(abi, v.len()));
+                let (out, abis, origin) =
+                    if info.param_abis() == 0 && nested.is_none() && own_decl.is_none() {
+                        (self.expand_types(&params, loc), Vec::new(), Vec::new())
+                    } else {
+                        let mut out = Vec::with_capacity(params.len());
+                        let mut abis = Vec::with_capacity(params.len());
+                        let mut origin = Vec::with_capacity(params.len());
+                        let mut res = Ok(());
+                        for (i, &t) in params.iter().enumerate() {
+                            let r = match own_decl {
+                                Some(d) => {
+                                    let scope = self.signature_scope(d, Some(i), loc);
+                                    self.with_written_scope(scope, |s| s.expand_types(&[t], loc))
                                 }
-                                origin.extend(std::iter::repeat_n(i, v.len()));
-                                out.extend(v);
-                            }
-                            Err(e) => {
-                                res = Err(e);
-                                break;
+                                None => self.expand_types(&[t], loc),
+                            };
+                            match r {
+                                Ok(v) => {
+                                    if info.param_abis() != 0 {
+                                        let abi = self.sema.ast.types.param_abi(info, i);
+                                        abis.extend(std::iter::repeat_n(abi, v.len()));
+                                    }
+                                    origin.extend(std::iter::repeat_n(i, v.len()));
+                                    out.extend(v);
+                                }
+                                Err(e) => {
+                                    res = Err(e);
+                                    break;
+                                }
                             }
                         }
-                    }
-                    (res.map(|()| out), abis, origin)
-                };
+                        (res.map(|()| out), abis, origin)
+                    };
                 (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
                 let out = out?;
                 if let Some(nested) = &nested {
@@ -674,6 +691,10 @@ impl Substituter<'_, '_, '_> {
                     // transform clones the typedef).
                     let u = self.ty(underlying, loc)?;
                     return Ok(self.sema.ast.types.typedef_type(decl, u).into());
+                }
+                if !ctx_is_record && !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty()
+                {
+                    self.maybe_seed_enclosing_locals(decl);
                 }
                 if ctx_is_record
                     || self.locals.contains_key(&decl)
@@ -820,7 +841,7 @@ impl Substituter<'_, '_, '_> {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
                     let r = self.sema.ast.types.dependent_name(keyword, n, name);
-                    self.note_spec_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r);
                     return Ok(r);
                 }
                 let ctx = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc))?;
@@ -833,7 +854,7 @@ impl Substituter<'_, '_, '_> {
                         | kiln_ast::types::TagKeyword::Union
                         | kiln_ast::types::TagKeyword::Enum
                 ) {
-                    return self.dependent_tag_name(keyword, n, name, ctx, loc);
+                    return self.dependent_tag_name(q, keyword, (n, name), ctx, loc);
                 }
                 let found = self.sema.lookup_qualified(ctx, name, LookupKind::Ordinary);
                 // [class.member.lookup]/6, [temp.local]/4: the
@@ -1127,7 +1148,7 @@ impl Substituter<'_, '_, '_> {
                         .ast
                         .types
                         .dependent_template_specialization(keyword, n, name, args);
-                    self.note_spec_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r);
                     return Ok(r);
                 }
                 // `T::template X<args>` ([temp.names]/5): the member
@@ -1142,8 +1163,12 @@ impl Substituter<'_, '_, '_> {
                 }
                 let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
                 // `T::template X<U>` names the member template `d` in this
-                // specialization (spec/ast.md §18.9, WP-3731).
-                self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
+                // specialization (spec/ast.md §18.9, WP-3731). As a
+                // qualifier component its row is the qualifier entry's
+                // (§18.9.4), so no type node is a miss there.
+                if !as_nns || self.has_spec_type_node(q, loc) {
+                    self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
+                }
                 let underlying = self.sema.template_name_for(d);
                 let tn = self.sema.ast.types.template_name(TemplateName::Qualified {
                     nns: n,
@@ -1479,15 +1504,16 @@ impl Substituter<'_, '_, '_> {
     /// keyword): a tag of `ctx` whose kind agrees with the class-key.
     fn dependent_tag_name(
         &mut self,
+        q: QualType,
         keyword: kiln_ast::types::TagKeyword,
-        nns: kiln_ast::NnsId,
-        name: kiln_source::symbol::Symbol,
+        (nns, name): (kiln_ast::NnsId, kiln_source::symbol::Symbol),
         ctx: DeclId,
         loc: Loc,
     ) -> SubstResult<QualType> {
         use kiln_ast::types::TagKeyword as K;
         let found = self.sema.lookup_qualified(ctx, name, LookupKind::Tag);
         let Some(&d) = found.decls.first() else {
+            self.note_spec_type(q, loc, None, None, Some(nns), None);
             let kind = match keyword {
                 K::Union => 2u8,
                 K::Class => 3,
@@ -1504,6 +1530,7 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         };
         if !self.sema.tag_matches(d, keyword) {
+            self.note_spec_type(q, loc, None, None, Some(nns), None);
             // At the class-key, as clang (the name is `loc`).
             let kw = self.sema.tag_keyword_loc(loc);
             self.sema.diag_wrong_tag(crate::decl::sym_str(self.sema, name), kw, d);
@@ -1511,6 +1538,10 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.mark_type_referenced(d);
         self.sema.check_found_access(&found, loc);
+        // What the elaborated name resolved to in this specialization
+        // (spec/ast.md §18.9.4).
+        let first = found.found.first().copied();
+        self.note_spec_type(q, loc, Some(d), first, Some(nns), found.naming);
         let t = self.decl_type(d);
         Ok(self.sema.ast.types.elaborated(keyword, Some(nns), t))
     }

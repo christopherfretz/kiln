@@ -12,13 +12,16 @@
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs` | state: the per-specialization table, its pattern nodes and their using-directives |
 //! | `unrecorded` | state |
+//! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
+//! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
+//! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
-//! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
+//! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
@@ -33,9 +36,10 @@ use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
     RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection,
-    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -89,6 +93,18 @@ pub struct WrittenRefsSection {
     search_rows: Vec<(WrittenRefId, OperSearchId)>,
     /// The per-specialization search rows, sorted by row.
     spec_search_rows: Vec<(SpecRefId, OperSearchId)>,
+    /// The rows no recording site could place (§18.9.4 "Misses"), in
+    /// recording order, each once.
+    spec_misses: Vec<SpecMiss>,
+    /// The producer recorded lookup-time marks (§18.17, WP-3918).
+    marks_on: bool,
+    /// One stored mark per entry, with `marks_on`.
+    marks: Vec<u32>,
+    /// One stored argument-dependent lookup mark per per-specialization
+    /// row, with `marks_on`.
+    spec_marks: Vec<u32>,
+    /// The runs of declarations instantiations made, with `marks_on`.
+    inst_decls: Vec<(u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -122,6 +138,7 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 
 impl WrittenRefs {
     fn section(&self) -> WrittenRefsSection {
+        let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         WrittenRefsSection {
             entries: self.entries.clone(),
             pending: sorted(&self.pending),
@@ -160,6 +177,11 @@ impl WrittenRefs {
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
+            spec_misses: self.spec_misses.clone(),
+            marks_on,
+            marks,
+            spec_marks,
+            inst_decls,
         }
     }
 
@@ -248,7 +270,48 @@ impl WrittenRefs {
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let subst = Self::subst_from_section(&mut s)?;
-        Ok(WrittenRefs { subst, ..Self::from_section_main(s, on)? })
+        let marks = (
+            s.marks_on,
+            std::mem::take(&mut s.marks),
+            std::mem::take(&mut s.spec_marks),
+            std::mem::take(&mut s.inst_decls),
+        );
+        let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
+        Ok(t)
+    }
+
+    /// The per-specialization misses' index; refuses a miss kept twice.
+    fn validate_spec_misses(
+        misses: &[SpecMiss],
+    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
+        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
+        if seen.len() != misses.len() {
+            return Err("a per-specialization miss kept twice");
+        }
+        Ok(seen)
+    }
+
+    /// Leads: by entry, once each, a `::` only on a global qualifier, a
+    /// specifier's first token only on a specifier qualifier, a closing
+    /// token only on an `operator` entry, a template argument list's `<`
+    /// with its `>`.
+    fn validate_leads(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let leads_ok = s.leads.windows(2).all(|w| w[0].entry < w[1].entry)
+            && s.leads.iter().all(|l| {
+                l.entry.index() < s.entries.len() && {
+                    let e = &s.entries[l.entry.index()];
+                    let link = e.qualifier.link();
+                    (!l.colon.is_valid() || link == QualLink::Global)
+                        && (!l.spec.is_valid() || link == QualLink::Specifier)
+                        && (!l.close.is_valid() || e.role == RefRole::Operator)
+                        && l.langle.is_valid() == l.rangle.is_valid()
+                }
+            });
+        if !leads_ok {
+            return Err("a written-reference lead out of order or on the wrong entry");
+        }
+        Ok(())
     }
 
     /// [`from_section`](Self::from_section) but the keyed table (left
@@ -267,24 +330,7 @@ impl WrittenRefs {
                 return Err("a written-reference qualifier that does not precede its entry");
             }
         }
-        // Leads: by entry, once each, a `::` only on a global qualifier,
-        // a specifier's first token only on a specifier qualifier, a
-        // closing token only on an `operator` entry, a template argument
-        // list's `<` with its `>`.
-        let leads_ok = s.leads.windows(2).all(|w| w[0].entry < w[1].entry)
-            && s.leads.iter().all(|l| {
-                entry_ok(l.entry) && {
-                    let e = &s.entries[l.entry.index()];
-                    let link = e.qualifier.link();
-                    (!l.colon.is_valid() || link == QualLink::Global)
-                        && (!l.spec.is_valid() || link == QualLink::Specifier)
-                        && (!l.close.is_valid() || e.role == RefRole::Operator)
-                        && l.langle.is_valid() == l.rangle.is_valid()
-                }
-            });
-        if !leads_ok {
-            return Err("a written-reference lead out of order or on the wrong entry");
-        }
+        Self::validate_leads(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
             && s.designators.iter().all(|&(_, id)| entry_ok(id))
@@ -315,6 +361,7 @@ impl WrittenRefs {
             return Err("a friend head reference range out of order or out of range");
         }
         let search = Self::validate_search(&s)?;
+        let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -356,6 +403,8 @@ impl WrittenRefs {
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
             search,
+            spec_misses: s.spec_misses,
+            spec_miss_seen,
             ..WrittenRefs::default()
         })
     }
@@ -765,6 +814,173 @@ mod tests {
         let mut r = Reader::new(&[0]);
         back.get_written_refs(&mut r, (true, false), 3).expect("read");
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
+    }
+
+    /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
+    /// recording order with their index rebuilt (a miss noted again after
+    /// the restore is kept once); a miss carried twice, or of a
+    /// declaration past the reading AST's (the id check every carried
+    /// declaration gets), is rejected.
+    #[test]
+    fn spec_misses_round_trip_and_are_validated() {
+        let tu = DeclId::new(ast_tu_index());
+        let m = SpecMiss { spec: tu, at: Loc::from_raw(9) };
+        let n = SpecMiss { spec: tu, at: Loc::from_raw(4) };
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let _ = ast.written_refs.push(entry(RefQualifier::NONE));
+        ast.written_refs.note_spec_miss(m);
+        ast.written_refs.note_spec_miss(n);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.spec_misses(), &[m, n]);
+        back.written_refs.note_spec_miss(m);
+        assert_eq!(back.written_refs.spec_misses().len(), 2, "the index is rebuilt");
+        let mut section = ast.written_refs.section();
+        section.spec_misses.push(m);
+        assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
+        let mut far = new_ast();
+        far.written_refs.set_on(true);
+        let _ = far.written_refs.push(entry(RefQualifier::NONE));
+        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        let bytes = put(&far);
+        let mut rd = Reader::new(&bytes);
+        let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
+        assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
+    }
+
+    /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the
+    /// declaration count and the block-directive bit; the sentinels decode
+    /// to their variants and a huge count clamps below them.
+    #[test]
+    fn marks_encode_and_decode() {
+        use crate::written_refs::{LookupMark, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT};
+        let at = |decls, block_directive| LookupMark::At { decls, block_directive };
+        assert_eq!(LookupMark::decode(LookupMark::encode(7, false)), at(7, false));
+        assert_eq!(LookupMark::decode(LookupMark::encode(7, true)), at(7, true));
+        assert_eq!(LookupMark::decode(MARK_NO_CONTEXT), LookupMark::NoContext);
+        assert_eq!(LookupMark::decode(MARK_IMPORTED), LookupMark::Imported);
+        assert_eq!(LookupMark::encode(usize::MAX, false), MARK_MAX);
+        assert_eq!(
+            LookupMark::decode(LookupMark::encode(usize::MAX, true)).decls(),
+            Some(MARK_MAX)
+        );
+        assert_eq!(LookupMark::NoContext.decls(), None);
+    }
+
+    /// spec/ast.md §18.17.5 (WP-3918): marks are kept only under the
+    /// sub-switch, a row pushed before it is on reads `NoContext`, a
+    /// truncation drops the marks with the rows, and both columns round
+    /// trip through a snapshot; a column that does not match its rows is
+    /// rejected, and a consumer without marks drops them.
+    #[test]
+    fn marks_round_trip_and_are_validated() {
+        use crate::written_refs::{LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT};
+        let tu = DeclId::new(ast_tu_index());
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        // Off: a pushed mark is not kept.
+        let early = ast.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext);
+        assert!(ast.written_refs.marks_mem_row().is_none());
+        ast.written_refs.set_marks_on(true);
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext, "padded");
+        let blk =
+            ast.written_refs.push_marked(entry(RefQualifier::NONE), LookupMark::encode(5, true));
+        let blk = blk.unwrap();
+        let imp = ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_IMPORTED).unwrap();
+        let unmarked =
+            ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_NO_CONTEXT).unwrap();
+        assert_eq!(
+            ast.written_refs.mark_of(blk),
+            LookupMark::At { decls: 5, block_directive: true }
+        );
+        assert_eq!(ast.written_refs.mark_counts(), (2, 1));
+        // A truncation drops the marks of the dropped rows.
+        let keep = ast.written_refs.mark(0);
+        let late = ast.written_refs.push_marked(entry(RefQualifier::NONE), 9).unwrap();
+        assert_eq!(ast.written_refs.mark_of(late).decls(), Some(9));
+        ast.written_refs.truncate(keep);
+        assert_eq!(ast.written_refs.mark_counts(), (2, 1));
+        ast.written_refs.set_mark(unmarked, LookupMark::encode(4, false));
+        assert_eq!(ast.written_refs.mark_counts(), (1, 1));
+        // A per-specialization row starts without an ADL mark.
+        let spec = SpecRef {
+            entry: blk,
+            spec: tu,
+            entity: None,
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::None,
+            routes: None,
+        };
+        let sid = ast.written_refs.push_spec(spec);
+        assert_eq!(ast.written_refs.spec_mark_of(sid), LookupMark::NoContext);
+        ast.written_refs.set_spec_mark(sid, LookupMark::encode(6, true));
+        let six = LookupMark::At { decls: 6, block_directive: false };
+        assert_eq!(ast.written_refs.spec_mark_of(sid), six, "the bit is not kept");
+        let row = ast.written_refs.marks_mem_row().expect("on");
+        assert_eq!(row.count, 4);
+        // The round trip.
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        back.written_refs.set_marks_on(true);
+        for id in [early, blk, imp, unmarked] {
+            assert_eq!(back.written_refs.mark_of(id), ast.written_refs.mark_of(id));
+        }
+        assert_eq!(back.written_refs.spec_mark_of(sid), six);
+        // A consumer without marks drops them.
+        back.written_refs.set_marks_on(false);
+        assert_eq!(back.written_refs.mark_of(blk), LookupMark::NoContext);
+        assert!(back.written_refs.marks_mem_row().is_none());
+        // A producer without marks: the consumer reads NoContext.
+        let mut plain = new_ast();
+        plain.written_refs.set_on(true);
+        let prefix = plain.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        let bytes = put(&plain);
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        back.written_refs.set_marks_on(true);
+        assert_eq!(back.written_refs.mark_of(prefix), LookupMark::NoContext);
+        // Columns that do not match their rows are rejected.
+        let section = ast.written_refs.section();
+        let mut short = section.clone();
+        short.marks.pop();
+        assert!(WrittenRefs::from_section(short, true).is_err(), "a short column");
+        let mut spec_long = section.clone();
+        spec_long.spec_marks.push(MARK_NO_CONTEXT);
+        assert!(WrittenRefs::from_section(spec_long, true).is_err(), "a long spec column");
+        let mut off = section;
+        off.marks_on = false;
+        assert!(WrittenRefs::from_section(off, true).is_err(), "a column without marks");
+    }
+
+    /// spec/ast.md §18.17.3 (WP-3918): the directive index answers the
+    /// prefix admitted at early mark and which directives are block-scope.
+    #[test]
+    fn directive_index_prefix_and_block_bits() {
+        use crate::written_refs::RefDirective;
+        let directive =
+            |d: u32, s: u32| RefDirective { decl: DeclId::new(d), scope: DeclId::new(s) };
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        t.set_marks_on(true);
+        let dirs: Vec<_> = (0..70).map(|i| (directive(10 + 2 * i, 1), i % 3 == 0)).collect();
+        t.set_directives(dirs);
+        assert_eq!(t.directives().len(), 70);
+        assert_eq!(t.directives_at(9).len(), 0);
+        assert_eq!(t.directives_at(10).len(), 1);
+        assert_eq!(t.directives_at(13).len(), 2);
+        assert_eq!(t.directives_at(u32::MAX).len(), 70);
+        assert!(t.directive_is_block(0) && !t.directive_is_block(1) && t.directive_is_block(69));
+        assert!(!t.directive_is_block(70));
     }
 
     /// spec/ast.md §18.12: the found sets round trip (the content index
@@ -1355,6 +1571,7 @@ mod tests {
         let row = TokenLessSelection {
             cause: TokenLessCause::Decl(d1),
             loc: Loc::from_raw(5),
+            holder: None,
             spec: None,
             entity: Some(d1),
             found: None,

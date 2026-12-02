@@ -49,12 +49,12 @@
 45:28-45:32  expr  'pick' -> pick<n::W, 4, 4>@41:74 found=pick@41:74 in=use@43:5 adl-ns=n@18:11 adl-cls=n::W@25:8 adl-bring=n@18:11<-n::W@25:8 routes=ord(::->pick@41:74)
 45:33-45:34  nns  'n' -> n@18:11 in=use@43:5
 45:36-45:37  type  'W' -> n::W@25:8 q=45:33 in=use@43:5
-token-less  23:28  builtin-conversion -> (builtin) how=builtin
-token-less  32:26  builtin-conversion -> (builtin) spec=call<n::S, 4>@32:46 how=builtin
-token-less  33:28  builtin-conversion -> (builtin) spec=sized<n::U, 8>@33:48 how=builtin
-token-less  37:28  builtin-conversion -> (builtin) spec=Host::make<n::S, 4>@37:55 how=builtin
-token-less  40:26  builtin-conversion -> (builtin) spec=pick<n::S, 4>@40:46 how=builtin
-token-less  40:26  builtin-conversion -> (builtin) spec=pick<n::W, 4>@40:46 how=builtin
-token-less  41:26  builtin-conversion -> (builtin) spec=pick<n::W, 4, 4>@41:74 how=builtin
-token-less  41:48  builtin-conversion -> (builtin) spec=pick<n::W, 4, 4>@41:74 how=builtin
-token-less  45:23  builtin-conversion -> (builtin) how=builtin
+token-less  23:28  builtin-conversion -> (builtin) in=n::U::s@23:15 how=builtin
+token-less  32:26  builtin-conversion -> (builtin) in=call@32:46 spec=call<n::S, 4>@32:46 how=builtin
+token-less  33:28  builtin-conversion -> (builtin) in=sized@33:48 spec=sized<n::U, 8>@33:48 how=builtin
+token-less  37:28  builtin-conversion -> (builtin) in=Host::make@37:55 spec=Host::make<n::S, 4>@37:55 how=builtin
+token-less  40:26  builtin-conversion -> (builtin) in=pick@40:46 spec=pick<n::S, 4>@40:46 how=builtin
+token-less  40:26  builtin-conversion -> (builtin) in=pick@40:46 spec=pick<n::W, 4>@40:46 how=builtin
+token-less  41:26  builtin-conversion -> (builtin) in=pick@41:74 spec=pick<n::W, 4, 4>@41:74 how=builtin
+token-less  41:48  builtin-conversion -> (builtin) in=pick@41:74 spec=pick<n::W, 4, 4>@41:74 how=builtin
+token-less  45:23  builtin-conversion -> (builtin) in=use@43:5 how=builtin
