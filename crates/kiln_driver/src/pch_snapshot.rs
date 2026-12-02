@@ -263,9 +263,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `Definition`/`Undef`/`Inclusion` and `Stage3::{cond_prov, undef_prov,
 /// skipped_macro_prov, push_prov, once_prov}`, and `PpRecord::skipped_macros`
 /// (`SkippedMacro`).
-/// version 232 (WP-4004) first using-directive paths of written entries and
+/// version 232 (WP-4003) friend bindings and deferred using-declaration candidates.
+/// version 233 (WP-4004) first using-directive paths of written entries and
 /// definition-time candidates in `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 232;
+pub(crate) const FORMAT_VERSION: u32 = 233;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -320,6 +321,7 @@ fn excluded(args: &Args) -> Args {
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
         dump_friend_forms: d.dump_friend_forms,
+        dump_friend_bindings: d.dump_friend_bindings,
         // The preprocessing record likewise: carried when the producer
         // recorded it, read when the consumer records (spec/pp.md
         // "Preprocessing record", stage 4).
@@ -1395,6 +1397,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),
+        (args.dump_friend_bindings, "-fkiln-dump-friend-bindings"),
         (args.dump_pp_record, "-fkiln-dump-pp-record"),
         (args.cfg_stats, "-fkiln-cfg-stats"),
         (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),

@@ -365,6 +365,17 @@ impl InstantiationStack {
                 .any(|f| matches!(f.kind, FrameKind::ConstraintsCheck | FrameKind::ConceptCheck))
     }
 
+    /// Whether an active template instantiation frame other than
+    /// [`FrameKind::AliasTemplate`] is on the stack (clang's
+    /// `inTemplateInstantiation()` for lambda mangling: clang's
+    /// `CheckTemplateIdType` pushes a `Memoization` record for an alias
+    /// template rather than an instantiation record, so an alias template
+    /// used directly in a non-inline function or non-templated scope is not
+    /// numbered unless an enclosing instantiation is active).
+    pub fn in_non_alias_instantiation(&self) -> bool {
+        self.frames.iter().any(|f| f.kind.is_instantiation() && f.kind != FrameKind::AliasTemplate)
+    }
+
     /// Whether every frame above the first `depth` is a checking frame
     /// that neither instantiates (its result is not cached) nor sets the
     /// SFINAE context: a diagnostic emitted there belongs to the step

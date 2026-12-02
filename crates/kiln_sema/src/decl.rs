@@ -6,8 +6,8 @@
 use crate::class::SpecialKind;
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{
-    Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, DefinitionBits, EnumData, FieldData,
-    FnSpec, FnStorage, FriendKind, LinkageLang, TagKind, TlsKind, VarSpec, VarStorage,
+    Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, EnumData,
+    FieldData, FnSpec, FnStorage, FriendKind, LinkageLang, TagKind, TlsKind, VarSpec, VarStorage,
 };
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::ids::RawId;
@@ -4900,6 +4900,16 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
+    /// [dcl.fct.def.general]/1: a previous member's body, delete or
+    /// explicit default counts as a definition for redeclaration notes.
+    pub(crate) fn is_previous_member_definition(&self, f: DeclId) -> bool {
+        let spec = self.fn_spec(f);
+        self.ast.definition(f) == Some(f)
+            || self.delayed_bodies.contains(&f)
+            || spec.is_deleted()
+            || spec.defaulted() == Defaulted::Explicit
+    }
+
     pub(crate) fn note_prev(
         &self,
         msg: kiln_diag::Diag,
@@ -6335,15 +6345,15 @@ impl Sema<'_, '_> {
             };
             let old_static =
                 self.ast.decls.function(p).is_some_and(|f| f.spec.storage() == FnStorage::Static);
-            let (msg, def) = if !same_ret {
-                let def = self.ast.decls.function(p).is_some_and(|f| f.body.is_some());
-                (self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc()), def)
+            let id = if !same_ret {
+                DiagId::sema_ovl_diff_return_type
             } else if old_static != (spec.storage() == FnStorage::Static) {
-                (self.diag(DiagId::sema_ovl_static_nonstatic_member, d.name_loc()), false)
+                DiagId::sema_ovl_static_nonstatic_member
             } else {
-                (self.diag(DiagId::sema_member_redeclared, d.name_loc()), false)
+                DiagId::sema_member_redeclared
             };
-            let msg = self.note_prev(msg, p, def);
+            let msg = self.diag(id, d.name_loc());
+            let msg = self.note_prev(msg, p, self.is_previous_member_definition(p));
             self.emit(msg);
             invalid_redecl = true;
         } else if let Some(p) = prev
@@ -8332,7 +8342,7 @@ impl Sema<'_, '_> {
             || f.spec.is_inline()
             || f.spec.implicit_inline()
             || f.spec.is_deleted()
-            || f.spec.defaulted() != kiln_ast::decl::Defaulted::No
+            || f.spec.defaulted() != Defaulted::No
         {
             return false;
         }
@@ -8846,12 +8856,14 @@ impl Sema<'_, '_> {
 
     /// Diagnoses initializing `extern` variable `v` (clang
     /// `AddInitializerToDecl`): an error at block scope (false: the
-    /// initializer is dropped); otherwise a warning, but not for a const
+    /// variable becomes invalid and the initializer is dropped); otherwise
+    /// a warning, but not for a const
     /// object or an `extern "C"` variable in C++, nor an instantiation.
     fn check_extern_init(&mut self, v: DeclId, loc: Loc) -> bool {
         use kiln_ast::templates::SpecKind;
         if self.in_local_scope() {
             self.error(DiagId::sema_block_extern_init, loc);
+            self.invalidate(v);
             return false;
         }
         let t = self.base_element(self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR));
@@ -10206,6 +10218,44 @@ impl Sema<'_, '_> {
         self.same_ignoring_exc_spec(pty, new.ty).then_some(p)
     }
 
+    /// A namespace friend template may depend only on its own parameters.
+    /// Compare it to the namespace candidates after dropping the enclosing
+    /// class's levels, leaving the semantic redeclaration for instantiation.
+    pub(crate) fn pattern_friend_template_candidate(
+        &mut self,
+        f: DeclId,
+        t: DeclId,
+    ) -> Option<DeclId> {
+        let d = self.ast.decls.get(f);
+        let ns = d.ctx()?;
+        if d.has(DeclFlags::INVALID)
+            || !matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            return None;
+        }
+        let name = d.name();
+        if !self.ast.lookup_local(ns, name).iter_with_inline().any(|(t, via_inline)| {
+            !via_inline
+                && self.kind_of(t) == DeclKind::FunctionTemplate
+                && !self.is_dependent_friend_fn(t)
+        }) {
+            return None;
+        }
+        let new = NewFn {
+            ty: d.ty()?,
+            head: Some(self.ast.template_info(t)?.params),
+            requires: self.ast.templates.trailing_requires.get(f).copied(),
+            enable_if: self.enable_if_list_of(f),
+            is_static: false,
+            member_using: false,
+            pass_object_size: !self.ast.pass_object_size_params(f).is_empty(),
+            explicit_object: self.has_explicit_object(f),
+        };
+        let new = self.friend_fn_new_at_depth(f, new, 0)?;
+        let p = self.pattern_friend_prev(ns, name, new)?;
+        self.ast.described_template(p)
+    }
+
     /// Whether function (template) `f` is a friend declared in a
     /// templated class: it is a pattern that only declares the function
     /// when the class is instantiated ([temp.inst]/4, [temp.friend]), so
@@ -10961,7 +11011,7 @@ impl Sema<'_, '_> {
         use_: TagUse,
         templ: bool,
         opaque_enum: bool,
-        nloc: Loc,
+        (nloc, friend_via): (Loc, Option<&mut Option<DeclId>>),
     ) -> Vec<DeclId> {
         // C23 6.2.1p4: in a parameter list, a declaration redeclares only
         // a tag of that list; a reference finds it first.
@@ -10998,6 +11048,9 @@ impl Sema<'_, '_> {
                     // clang lists these candidates latest-nominated first.
                     let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
                     self.diagnose_ambiguous_reference(DeclName::ident(n), &rev, false, nloc);
+                }
+                if let Some(via) = friend_via {
+                    *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
                 }
                 found.decls
             }
@@ -11337,7 +11390,7 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc)
+        self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc, None)
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -11370,6 +11423,7 @@ impl Sema<'_, '_> {
             scoped,
             fixed,
             loc,
+            None,
         )
     }
 
@@ -11388,6 +11442,7 @@ impl Sema<'_, '_> {
         scoped: u32,
         fixed: Option<QualType>,
         loc: Loc,
+        friend_via: Option<&mut Option<DeclId>>,
     ) -> DeclId {
         if use_ == TagUse::Declaration
             && let Some((_, nloc)) = name
@@ -11469,7 +11524,14 @@ impl Sema<'_, '_> {
             let found = if class_shadow || param_shadow {
                 Vec::new()
             } else {
-                self.tag_redecl_lookup(n, qualifier, use_, head.is_some(), opaque_enum, nloc)
+                self.tag_redecl_lookup(
+                    n,
+                    qualifier,
+                    use_,
+                    head.is_some(),
+                    opaque_enum,
+                    (nloc, friend_via),
+                )
             };
             if found.is_empty() && qualifier.is_none() && !self.c_in_proto_tag_scope() {
                 conflict = self.diagnose_tag_kind_conflict(
@@ -11949,9 +12011,10 @@ impl Sema<'_, '_> {
     }
 
     /// The elaborated-type-specifier of `friend class X;`
-    /// ([dcl.type.elab]/4, [class.friend]/11): an unqualified name refers
-    /// to a class found without looking beyond the innermost enclosing
-    /// namespace, else declares one there, hidden from ordinary lookup.
+    /// ([dcl.type.elab]/4, [class.friend]/11): an unqualified name finds
+    /// a class in the innermost enclosing namespace or its subtree.
+    /// If no eligible class is found, it declares one in that namespace,
+    /// hidden from ordinary lookup.
     fn act_on_friend_tag(
         &mut self,
         keyword: TagKeyword,
@@ -11961,8 +12024,10 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
+        use kiln_ast::FriendBindingRule::{InnermostNamespace, Qualified};
         self.pending_friend_class_head = None;
         self.pending_friend_class_qual = None;
+        self.pending_friend_tag_binding = None;
         let ns = self.enclosing_namespace().unwrap_or(self.ast.tu);
         if let (Some((n, nloc)), Some(q)) = (name, qualifier)
             && keyword != TagKeyword::Enum
@@ -11972,27 +12037,22 @@ impl Sema<'_, '_> {
             return d;
         }
         let (Some((n, nloc)), None, false) = (name, qualifier, keyword == TagKeyword::Enum) else {
-            return self.act_on_tag(
+            let mut via = None;
+            let d = self.act_on_tag_impl(
                 keyword,
                 name,
                 qualifier,
+                None,
                 TagUse::Reference,
                 scoped,
                 fixed,
                 loc,
+                Some(&mut via),
             );
-        };
-        let within = |s: &Self, d: DeclId| {
-            let mut c = s.ast.decls.get(d).ctx();
-            for _ in 0..10_000 {
-                match c {
-                    Some(x) if s.ast.redecl_context(x) == s.ast.redecl_context(ns) => return true,
-                    Some(x) if s.kind_of(x) == DeclKind::Namespace => return false,
-                    Some(x) => c = s.ast.decls.get(x).ctx(),
-                    None => return false,
-                }
+            if qualifier.is_some() && !self.is_invalid_decl(d) {
+                self.prepare_friend_tag_binding(Qualified, Some(d), via, false);
             }
-            false
+            return d;
         };
         if self.has_pending_head() {
             return self.act_on_friend_class_template(keyword, n, (loc, nloc), ns);
@@ -12006,49 +12066,23 @@ impl Sema<'_, '_> {
         if let Some(d) = self.act_on_local_friend_tag(keyword, n, loc, nloc) {
             return d;
         }
-        let lookup = self.lookup_name(n, LookupKind::Tag);
-        let found = lookup.decls;
-        // The innermost enclosing namespace's own tag of that name, also
-        // through a using-declaration there (`using iterators::core;`,
-        // when class-scope lookup found something else first).
-        let hidden = || {
-            self.ast
-                .lookup_local(ns, DeclName::ident(n))
-                .iter()
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .map(|d| self.ast.using_target(d).unwrap_or(d))
-                .find(|&d| is_tag_kind(self.kind_of(d)))
-        };
-        // [namespace.memdef]/3 limits the search by where the declaration
-        // found is: a using-declaration in the innermost enclosing
-        // namespace counts, and the friend is its target (boost's
-        // `friend class iterator_core_access;` through
-        // `using iterators::iterator_core_access;`; clang `ActOnTag`).
-        // A name found by class member lookup ([class.member.lookup]) was
-        // found in a class scope, which lies inside the innermost enclosing
-        // namespace: a member of a base class in another namespace counts,
-        // such as the injected-class-name of a base specialization (LLVM's
-        // `friend class TrailingObjects;`; [dcl.type.elab]/4).
-        let found_as = lookup.found.last().copied();
-        let in_class = lookup.naming.is_some();
-        let prev = found
-            .last()
-            .copied()
-            .filter(|&p| in_class || within(self, found_as.unwrap_or(p)))
-            .or_else(hidden);
-        // A typedef, alias or template found first is not a class
-        // ([dcl.type.elab]/2); clang's recovery keeps the class found, else
-        // declares the friend.
-        let types = self.lookup_name(n, LookupKind::Type);
-        let types_in_scope = types.naming.is_some()
-            || types.found.last().or(types.decls.last()).is_some_and(|&d| within(self, d));
-        let non_tag =
-            self.diagnose_friend_tag_non_tag(keyword, n, prev, &types.decls, types_in_scope, nloc);
-        if let Some(p) = prev {
+        let (selected, ambiguous) = self.lookup_friend_tag(ns, n, nloc);
+        let prev = selected.map(|(d, _, _)| d);
+        // The class-key cannot name a typedef or template in the same
+        // search. Recovery keeps a tag that was also found.
+        let types = self.lookup_friend_class_name(ns, n, LookupKind::Type);
+        let ty = self.friend_tag_candidates(ns, n, &types).next_back().map(|(d, _, _)| d);
+        let non_tag = !ambiguous && self.diagnose_friend_tag_non_tag(keyword, n, prev, ty, nloc);
+        if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                let via = self.ast.shadow_using(raw);
+                self.prepare_friend_tag_binding(
+                    rule,
+                    (!ambiguous).then_some(p),
+                    via.filter(|_| !ambiguous),
+                    false,
+                );
                 return p;
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
@@ -12058,7 +12092,106 @@ impl Sema<'_, '_> {
         h.misc = h.misc.with_friend(FriendKind::Undeclared);
         let d = self.namespace_tag_record(h, Self::tag_kind_of(keyword), None);
         self.friend_tag = Some(d);
+        self.prepare_friend_tag_binding(InnermostNamespace, Some(d), None, prev.is_none());
         d
+    }
+
+    /// The ordinary result through a class scope or at the nearest enclosing
+    /// namespace. A directive contributes names at its effective appearance
+    /// scope ([namespace.udir]/2), even when its target is declared closer.
+    fn lookup_friend_class_name(
+        &self,
+        ns: DeclId,
+        name: Symbol,
+        kind: LookupKind,
+    ) -> crate::lookup::Found {
+        if self.ast.lookup.has_no_using_directives()
+            && !self.scopes.walk().any(|(_, s)| s.is_local() && !s.using_dirs.is_empty())
+        {
+            return self.lookup_name(name, kind);
+        }
+        let (found, walk) = self.lookup_name_provenance(DeclName::ident(name), kind);
+        let in_namespace =
+            !walk.in_block && walk.scope.is_some_and(|s| self.ast.first(s) == self.ast.first(ns));
+        if found.naming.is_some() || in_namespace { found } else { crate::lookup::Found::default() }
+    }
+
+    /// The closest namespace's own spelling of `target`. Ordinary lookup
+    /// merges duplicate results, keeping the nominated spelling in place
+    /// of the same target found directly.
+    fn exact_friend_class_hit(&self, ns: DeclId, name: Symbol, target: DeclId) -> Option<DeclId> {
+        use kiln_ast::FriendBindingRule::InnermostNamespace;
+        let first = self.ast.first(target);
+        self.ast
+            .lookup_local(ns, DeclName::ident(name))
+            .iter_ordinary()
+            .filter(|&raw| self.ast.decls.hidden_shadow(raw).is_none())
+            .filter_map(|raw| self.module_visible_redecl(raw))
+            .filter(|&raw| {
+                self.ast.first(self.ast.strip_shadow(raw)) == first
+                    && self.friend_namespace_binding_rule(ns, raw) == Some(InnermostNamespace)
+            })
+            .last()
+    }
+
+    /// Restricts ordinary lookup of a class-key friend to the closest enclosing
+    /// namespace and its descendants, including the declaration scope of a
+    /// using-shadow. Class member lookup already supplies the naming class.
+    fn friend_tag_candidates<'a>(
+        &'a self,
+        ns: DeclId,
+        name: Symbol,
+        lookup: &'a crate::lookup::Found,
+    ) -> impl DoubleEndedIterator<Item = (DeclId, DeclId, kiln_ast::FriendBindingRule)> + 'a {
+        use kiln_ast::FriendBindingRule::{
+            EnclosingClass, InnermostNamespace, InnermostNamespaceSubtree,
+        };
+        lookup.decls.iter().enumerate().filter_map(move |(i, &d)| {
+            let raw = lookup.found.get(i).copied().unwrap_or(d);
+            let rule = if lookup.naming.is_some() {
+                EnclosingClass
+            } else {
+                self.friend_namespace_binding_rule(ns, raw)?
+            };
+            if rule == InnermostNamespaceSubtree
+                && let Some(exact) = self.exact_friend_class_hit(ns, name, d)
+            {
+                return Some((d, exact, InnermostNamespace));
+            }
+            Some((d, raw, rule))
+        })
+    }
+
+    /// Includes prior hidden friends in the namespace and its inline set.
+    /// A nominated non-inline namespace contributes only visible declarations.
+    fn lookup_friend_tag(
+        &self,
+        ns: DeclId,
+        n: Symbol,
+        nloc: Loc,
+    ) -> (Option<(DeclId, DeclId, kiln_ast::FriendBindingRule)>, bool) {
+        let lookup = self.lookup_friend_class_name(ns, n, LookupKind::Tag);
+        let mut candidates = self.friend_tag_candidates(ns, n, &lookup);
+        let selected = candidates.next_back();
+        let ambiguous = lookup.naming.is_none() && candidates.next().is_some();
+        if ambiguous {
+            let decls: Vec<_> =
+                self.friend_tag_candidates(ns, n, &lookup).map(|(d, _, _)| d).collect();
+            self.diagnose_ambiguous_reference(DeclName::ident(n), &decls, true, nloc);
+        }
+        let selected = selected.or_else(|| {
+            let local = self.ast.lookup_local(ns, DeclName::ident(n));
+            let (d, raw) = local
+                .iter()
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(|raw| (self.ast.using_target(raw).unwrap_or(raw), raw))
+                .find(|&(d, _)| is_tag_kind(self.kind_of(d)))?;
+            let rule = self.friend_namespace_binding_rule(ns, raw)?;
+            Some((d, raw, rule))
+        });
+        (selected, ambiguous)
     }
 
     /// `template<class U> friend class X;` ([temp.friend]/1): `X` names
@@ -12073,6 +12206,8 @@ impl Sema<'_, '_> {
         (kw, nloc): (Loc, Loc),
         ns: DeclId,
     ) -> DeclId {
+        use kiln_ast::friend_form::FriendBindingRule::EnclosingClass;
+        let enclosing_ns = ns;
         let head = self.take_template_head(None);
         // [temp.mem]/2: no member templates in a local class, friend
         // class templates included (clang `CheckClassTemplate`'s
@@ -12087,7 +12222,8 @@ impl Sema<'_, '_> {
         // befriended as `friend class C::X;` would be (clang
         // `CheckClassTemplate`; libc++ `elements_view::__iterator`'s
         // `template <bool> friend class __sentinel;`).
-        let member = self.lookup_name(n, LookupKind::All).decls.last().and_then(|&d| {
+        let lookup = self.lookup_friend_class_name(ns, n, LookupKind::All);
+        let member = lookup.decls.last().and_then(|&d| {
             let t = if self.kind_of(d) == DeclKind::ClassTemplate {
                 d
             } else {
@@ -12104,44 +12240,15 @@ impl Sema<'_, '_> {
             self.mark_type_referenced(p);
             self.friend_class_template = Some(t);
             self.pending_friend_class_head = Some((head, nloc));
+            let via = lookup.found.last().and_then(|&raw| self.ast.shadow_using(raw));
+            self.prepare_friend_tag_binding(EnclosingClass, Some(t), via, false);
             return p;
         }
         let local_raw: Vec<DeclId> = self.ast.lookup_local(ns, DeclName::ident(n)).iter().collect();
-        let prev =
-            local_raw.iter().copied().rev().find(|&d| {
-                is_tag_kind(self.kind_of(d)) || self.kind_of(d) == DeclKind::ClassTemplate
-            });
-        // Else a class template that ordinary lookup finds in a namespace
-        // nested in `ns` (an unnamed namespace's, through its implicit
-        // using-directive, or a nested namespace's through a using-declarator
-        // in `ns`) is the one redeclared, in its own namespace
-        // (clang `CheckClassTemplate`: `OutermostContext->Encloses`).
-        let (prev, ns) = if let Some(d) = prev {
-            (Some(d), ns)
-        } else {
-            let nested_in_ns = |d: DeclId| {
-                let c = self.ast.decls.get(d).ctx()?;
-                (self.kind_of(d) == DeclKind::ClassTemplate
-                    && self.kind_of(c) == DeclKind::Namespace
-                    && self.ast.first(c) != self.ast.first(ns)
-                    && self.encloses(ns, c))
-                .then_some((d, c))
-            };
-            let nested = self
-                .lookup_name(n, LookupKind::All)
-                .decls
-                .last()
-                .copied()
-                .and_then(nested_in_ns)
-                .or_else(|| {
-                    local_raw
-                        .iter()
-                        .copied()
-                        .filter(|&d| self.kind_of(d) == DeclKind::UsingShadow)
-                        .find_map(|s| nested_in_ns(self.ast.strip_shadow(s)))
-                });
-            nested.map_or((None, ns), |(d, c)| (Some(d), c))
-        };
+        let (prev, ns, raw) =
+            self.find_friend_class_template_in_namespace(ns, n, &local_raw, &lookup);
+        let rule = self.class_template_friend_namespace_rule(enclosing_ns, raw);
+        let via = raw.and_then(|d| self.ast.shadow_using(d));
         let dependent = head.is_some_and(|l| self.ast.templates.param_list(l).depth > 0);
         let prev = prev.map(|d| self.pattern_of(d).unwrap_or(d));
         if let Some(p) = prev {
@@ -12172,6 +12279,12 @@ impl Sema<'_, '_> {
                         let latest = self.ast.latest(p);
                         let d = self.builder().record(h, Self::tag_kind_of(keyword), Some(latest));
                         self.friend_class_template = self.finish_template_pattern(d);
+                        self.prepare_friend_tag_binding(
+                            rule,
+                            self.friend_class_template,
+                            via,
+                            false,
+                        );
                         return d;
                     }
                 } else {
@@ -12199,7 +12312,66 @@ impl Sema<'_, '_> {
         self.mark_pattern_next();
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
+        let candidate = if dependent {
+            prev.and_then(|p| self.ast.described_template(p))
+        } else {
+            self.friend_class_template
+        };
+        self.prepare_friend_tag_binding(rule, candidate, via, prev.is_none() && !dependent);
         d
+    }
+
+    /// Matches a class-template friend in the namespace and its descendants.
+    fn find_friend_class_template_in_namespace(
+        &self,
+        ns: DeclId,
+        name: Symbol,
+        local_raw: &[DeclId],
+        lookup: &crate::lookup::Found,
+    ) -> (Option<DeclId>, DeclId, Option<DeclId>) {
+        let prev =
+            local_raw.iter().copied().rev().find(|&d| {
+                is_tag_kind(self.kind_of(d)) || self.kind_of(d) == DeclKind::ClassTemplate
+            });
+        // Else a class template that ordinary lookup finds in a namespace
+        // nested in `ns` (an unnamed namespace's, through its implicit
+        // using-directive, or a nested namespace's through a using-declarator
+        // in `ns`) is the one redeclared, in its own namespace
+        // (clang `CheckClassTemplate`: `OutermostContext->Encloses`).
+        if let Some(d) = prev {
+            (Some(d), ns, Some(d))
+        } else {
+            let nested_in_ns = |d: DeclId| {
+                let c = self.ast.decls.get(d).ctx()?;
+                (self.kind_of(d) == DeclKind::ClassTemplate
+                    && self.kind_of(c) == DeclKind::Namespace
+                    && self.ast.first(c) != self.ast.first(ns)
+                    && self.encloses(ns, c))
+                .then_some((d, c))
+            };
+            let nested = lookup
+                .decls
+                .last()
+                .copied()
+                .and_then(nested_in_ns)
+                .map(|(d, c)| {
+                    let raw = self
+                        .exact_friend_class_hit(ns, name, d)
+                        .or_else(|| lookup.found.last().copied())
+                        .unwrap_or(d);
+                    (d, c, raw)
+                })
+                .or_else(|| {
+                    local_raw
+                        .iter()
+                        .copied()
+                        .filter(|&d| self.kind_of(d) == DeclKind::UsingShadow)
+                        .find_map(|s| {
+                            nested_in_ns(self.ast.strip_shadow(s)).map(|(d, c)| (d, c, s))
+                        })
+                });
+            nested.map_or((None, ns, None), |(d, c, raw)| (Some(d), c, Some(raw)))
+        }
     }
 
     /// [temp.friend]/1, [dcl.meaning.general]/3.5, [namespace.udecl]/11,
@@ -12255,14 +12427,14 @@ impl Sema<'_, '_> {
         // never namespaces nominated by using-directives; a class qualifier
         // searches only that class itself, never base classes (WP-3806).
         let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            self.lookup_in(q, n, LookupKind::All).decls
+            self.lookup_in(q, n, LookupKind::All)
         } else if self.kind_of(q) == DeclKind::CXXRecord {
             let def = self.ast.definition(q).unwrap_or(q);
-            self.lookup_in(def, n, LookupKind::All).decls
+            self.lookup_in(def, n, LookupKind::All)
         } else {
-            self.lookup_qualified(q, n, LookupKind::All).decls
+            self.lookup_qualified(q, n, LookupKind::All)
         };
-        let t = found.iter().copied().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
+        let t = found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
         if t.is_none()
             && found.is_empty()
             && !matches!(
@@ -12312,7 +12484,7 @@ impl Sema<'_, '_> {
                 self.invalidate(d);
                 return Some(d);
             }
-            let msg = if let Some(&other) = found.first() {
+            let msg = if let Some(&other) = found.decls.first() {
                 let msg =
                     self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));
                 self.note_prev(msg, other, true)
@@ -12336,6 +12508,18 @@ impl Sema<'_, '_> {
         self.mark_type_referenced(p);
         self.friend_class_template = Some(t);
         self.pending_friend_class_head = Some((head, nloc));
+        let via = found
+            .decls
+            .iter()
+            .position(|&d| d == t)
+            .and_then(|i| found.shadow(i))
+            .and_then(|shadow| self.ast.shadow_using(shadow));
+        self.prepare_friend_tag_binding(
+            kiln_ast::FriendBindingRule::Qualified,
+            Some(t),
+            via,
+            false,
+        );
         Some(p)
     }
 
@@ -14968,20 +15152,67 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         loc: Loc,
     ) -> bool {
+        self.diagnose_name_lookup(name, qualifier, loc).is_some_and(|(_, ambiguous)| ambiguous)
+    }
+
+    /// The using-declaration selected by the ordinary lookup used to
+    /// diagnose the committed type-name of a friend declaration.
+    pub fn diagnose_friend_type_name(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        selected: DeclId,
+        loc: Loc,
+    ) -> Option<DeclId> {
+        let (found, ambiguous) = self.diagnose_name_lookup(name, qualifier, loc)?;
+        (!ambiguous).then(|| self.friend_type_found_via(&found, selected)).flatten()
+    }
+
+    /// The using-declaration selected by type-name lookup immediately at
+    /// a friend template-id, before parsing its arguments.
+    pub fn friend_type_name_via(
+        &self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        selected: DeclId,
+    ) -> Option<DeclId> {
+        let found = match qualifier.map(|q| self.type_name_qualifier(q)) {
+            Some(q) => self.lookup_qualified(q, name, LookupKind::Ordinary),
+            None => self.lookup_name(name, LookupKind::Ordinary),
+        };
+        (!self.is_ambiguous_lookup(&found))
+            .then(|| self.friend_type_found_via(&found, selected))
+            .flatten()
+    }
+
+    fn friend_type_found_via(
+        &self,
+        found: &crate::lookup::Found,
+        selected: DeclId,
+    ) -> Option<DeclId> {
+        let first = self.ast.first(selected);
+        let i = found.decls.iter().position(|&d| self.ast.first(d) == first)?;
+        self.ast.shadow_using(found.shadow(i)?)
+    }
+
+    fn diagnose_name_lookup(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        loc: Loc,
+    ) -> Option<(crate::lookup::Found, bool)> {
         let qualifier = qualifier.map(|q| self.type_name_qualifier(q));
         if qualifier
             .is_some_and(|q| self.kind_of(q) == DeclKind::ClassTemplate || self.is_dependent_ctx(q))
         {
-            return false;
+            return None;
         }
         let found = match qualifier {
             Some(q) => self.lookup_qualified(q, name, LookupKind::Ordinary),
             None => self.lookup_name(name, LookupKind::Ordinary),
         };
-        if !self.is_ambiguous_lookup(&found) {
-            return false;
-        }
-        if !self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+        let ambiguous = self.is_ambiguous_lookup(&found);
+        if ambiguous && !self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
             self.diagnose_ambiguous_reference(
                 DeclName::ident(name),
                 &found.decls,
@@ -14989,7 +15220,7 @@ impl Sema<'_, '_> {
                 loc,
             );
         }
-        true
+        Some((found, ambiguous))
     }
 
     /// The first of the injected-class-names of specializations of one

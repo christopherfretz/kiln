@@ -1130,6 +1130,7 @@ impl<'a> AstBuilder<'a> {
     /// `misc.friend()` set); a hidden friend enters its namespace's table
     /// with `LookupFlags::ADL_ONLY` (`FriendKind::Undeclared`). The class's
     /// `friends` list is written once at `}` ([`AstBuilder::set_friends`]).
+    /// Record how the friend bound with [`AstBuilder::set_friend_binding`].
     pub fn friend(&mut self, record: DeclId, loc: Loc, target: FriendTarget) -> DeclId {
         let h = DeclHead::new(record, DeclName::EMPTY, loc).access(Access::Public);
         match target {
@@ -1143,6 +1144,20 @@ impl<'a> AstBuilder<'a> {
                 Payload::None(owned_tag.map_or(0, RawId::raw)),
                 None,
             ),
+        }
+    }
+
+    /// Records the semantic decision for a written friend or its substitution.
+    pub fn set_friend_binding(
+        &mut self,
+        d: DeclId,
+        mut binding: crate::friend_form::FriendBinding,
+    ) {
+        debug_assert_eq!(self.ast.decls.get(d).kind(), DeclKind::Friend);
+        binding.bound = binding.bound.map(|t| self.ast.first(t));
+        let map = &mut self.ast.decls.cold.friend_bindings;
+        if !map.refine(d, binding) {
+            let _ = map.insert(d, binding);
         }
     }
 

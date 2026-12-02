@@ -1474,8 +1474,10 @@ impl Substituter<'_, '_, '_> {
             ExprKind::IntegerPackExpr => self.integer_pack(e, loc, end),
             ExprKind::CXXNoexceptExpr => {
                 let o = ex(self).noexcept_operand(e);
-                let o = self.unevaluated_operand(o)?;
-                Ok(self.sema.act_on_noexcept_expr(o, loc, end))
+                self.sema.enter_noexcept_expr();
+                let o = self.expr(o);
+                self.sema.exit_noexcept_expr();
+                Ok(self.sema.act_on_noexcept_expr(o?, loc, end))
             }
             ExprKind::CXXThrowExpr => {
                 let o = ex(self).throw_operand(e);

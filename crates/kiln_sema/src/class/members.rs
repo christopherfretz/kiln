@@ -186,6 +186,11 @@ impl Sema<'_, '_> {
         let mut attr_prev = None;
         let mut invalid = false;
         if d.qualifier.is_none() {
+            // Clang rejects consteval on a variable, then checks the written
+            // initializer as constexpr using the declaration's original type.
+            if ds.consteval.is_some() && d.init_style.is_some() {
+                spec = spec.with_constexpr(true);
+            }
             if self.templ.local_template {
                 invalid = true;
             } else if self.is_local_class(ctx) {
