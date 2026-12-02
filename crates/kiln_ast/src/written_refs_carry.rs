@@ -34,12 +34,12 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
-    RefExtra, RefLead, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
-    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RootSlot,
+    RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef,
+    SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
+    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
+    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -316,6 +316,29 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// Entries: known extra-flag bits, `REF_WOULD_BE_DEPENDENT` only on
+    /// resolved non-dependent entries, and every qualifier before its entry.
+    fn validate_entries(entries: &[WrittenRef]) -> Result<(), &'static str> {
+        for (i, r) in entries.iter().enumerate() {
+            if r.extra_flags & !REF_EXTRA_MASK != 0 {
+                return Err("a written-reference entry with unknown extra flags");
+            }
+            if r.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+                && (r.flags & REF_DEPENDENT != 0 || r.entity.is_none())
+            {
+                return Err(
+                    "a written-reference entry with would-be-dependent on a dependent or entity-less entry",
+                );
+            }
+            if let QualLink::Entry(q) = r.qualifier.link()
+                && q.index() >= i
+            {
+                return Err("a written-reference qualifier that does not precede its entry");
+            }
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
@@ -325,13 +348,7 @@ impl WrittenRefs {
             |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
         let route_ok =
             |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
-        for (i, r) in s.entries.iter().enumerate() {
-            if let QualLink::Entry(q) = r.qualifier.link()
-                && q.index() >= i
-            {
-                return Err("a written-reference qualifier that does not precede its entry");
-            }
-        }
+        Self::validate_entries(&s.entries)?;
         Self::validate_leads(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
@@ -799,6 +816,7 @@ mod tests {
             qualifier: q,
             role: RefRole::Expr,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::None,
         }
     }
@@ -880,6 +898,47 @@ mod tests {
         let mut rd = Reader::new(&bytes);
         let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
         assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
+    }
+
+    /// spec/ast.md §18.9.1 (WP-3933): `WrittenRef::extra_flags`
+    /// (`REF_WOULD_BE_DEPENDENT`) round-trips through snapshots; unknown bits
+    /// and invariant violations (`REF_DEPENDENT` set or `entity.is_none()`)
+    /// are rejected on restore.
+    #[test]
+    fn would_be_dependent_extra_flags_round_trip_and_validate() {
+        let tu = DeclId::new(ast_tu_index());
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let e = WrittenRef { entity: Some(tu), ..entry(RefQualifier::NONE) };
+        let id = ast.written_refs.push(e).expect("on");
+        assert!(!ast.written_refs.get(id).would_be_dependent());
+        ast.written_refs.set_would_be_dependent(id);
+        assert!(ast.written_refs.get(id).would_be_dependent());
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert!(back.written_refs.get(id).would_be_dependent());
+        assert_eq!(back.written_refs.get(id).extra_flags, REF_WOULD_BE_DEPENDENT);
+
+        let section = ast.written_refs.section();
+        let mut unknown = section.clone();
+        unknown.entries[0].extra_flags = 0x80;
+        assert!(WrittenRefs::from_section(unknown, true).is_err(), "unknown extra_flags bit");
+
+        let mut dep_combo = section.clone();
+        dep_combo.entries[0].flags |= REF_DEPENDENT;
+        assert!(
+            WrittenRefs::from_section(dep_combo, true).is_err(),
+            "would-be-dependent combined with REF_DEPENDENT",
+        );
+
+        let mut no_entity = section;
+        no_entity.entries[0].entity = None;
+        assert!(
+            WrittenRefs::from_section(no_entity, true).is_err(),
+            "would-be-dependent without an entity",
+        );
     }
 
     /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the

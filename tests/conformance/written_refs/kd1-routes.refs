@@ -1,11 +1,11 @@
 wp3959-kd1.h:7:3-7:4  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::a@wp3959-kd1.h:7:5
 wp3959-kd1.h:8:13-8:14  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::begin@wp3959-kd1.h:8:16
 wp3959-kd1.h:9:19-9:20  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::begin@wp3959-kd1.h:9:22
-wp3959-kd1.h:8:33-8:34  expr  'a' -> ext::A::a@wp3959-kd1.h:7:5 in=ext::A::begin@wp3959-kd1.h:8:16
-wp3959-kd1.h:9:45-9:46  expr  'a' -> ext::A::a@wp3959-kd1.h:7:5 in=ext::A::begin@wp3959-kd1.h:9:22
+wp3959-kd1.h:8:33-8:34  expr  'a' -> ext::A::a@wp3959-kd1.h:7:5 in=ext::A::begin@wp3959-kd1.h:8:16 would-be-dep
+wp3959-kd1.h:9:45-9:46  expr  'a' -> ext::A::a@wp3959-kd1.h:7:5 in=ext::A::begin@wp3959-kd1.h:9:22 would-be-dep
 wp3959-kd1.h:13:3-13:4  type  'T' -> T@wp3959-kd1.h:12:17 in=ext::B::a@wp3959-kd1.h:13:5
 wp3959-kd1.h:14:13-14:14  type  'T' -> T@wp3959-kd1.h:12:17 in=ext::B::begin@wp3959-kd1.h:14:16
-wp3959-kd1.h:14:33-14:34  expr  'a' -> ext::B::a@wp3959-kd1.h:13:5 in=ext::B::begin@wp3959-kd1.h:14:16
+wp3959-kd1.h:14:33-14:34  expr  'a' -> ext::B::a@wp3959-kd1.h:13:5 in=ext::B::begin@wp3959-kd1.h:14:16 would-be-dep
 wp3959-kd1.h:16:41-16:42  type  'C' -> C@wp3959-kd1.h:16:17 in=c@wp3959-kd1.h:16:44
 wp3959-kd1.h:16:59-16:60  expr  'c' -> c@wp3959-kd1.h:16:44 in=ext::begin@wp3959-kd1.h:16:35
 wp3959-kd1.h:16:61-16:66  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:16:35

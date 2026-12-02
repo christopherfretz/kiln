@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKi
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -1145,7 +1145,9 @@ impl Sema<'_, '_> {
             // The template-id of a class-scope explicit specialization
             // selects the class. Its definition introduces no template
             // parameters, so its own members follow the enclosing levels.
-            if !self.is_instantiated_explicit_class(spec, info) {
+            if info.kind != SpecKind::ExplicitSpecialization
+                || self.ast.class_scope_specialization_pattern(spec).is_none()
+            {
                 args.push(info.args, tmpl, LevelMode::Substitute);
             }
             args
@@ -2581,19 +2583,12 @@ impl Sema<'_, '_> {
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
         if let Some((_, info)) = self.ast.spec_info(spec)
             && (self.ast.partial_spec_info(info.from).is_some()
-                || self.is_instantiated_explicit_class(spec, info))
+                || (info.kind == SpecKind::ExplicitSpecialization
+                    && self.ast.class_scope_specialization_pattern(spec).is_some()))
         {
             return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
-    }
-
-    /// Whether this class is an explicit specialization instantiated
-    /// with its enclosing class.
-    fn is_instantiated_explicit_class(&self, spec: DeclId, info: &SpecInfo) -> bool {
-        info.kind == SpecKind::ExplicitSpecialization
-            && self.kind_of(spec) == DeclKind::CXXRecord
-            && info.from != self.ast.first(spec)
     }
 
     /// The declaration of `f` instantiated from a pattern:
@@ -2756,20 +2751,39 @@ impl Sema<'_, '_> {
         e
     }
 
-    /// A call uses parameter `p`'s default argument at `loc`: the
-    /// instantiations deferred while building it are queued now.
-    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
-        let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
-        let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
+    /// A call uses parameter `p`'s default argument. Outside a dependent
+    /// declaration context, queue the instantiations deferred while building it.
+    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
+        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
+        if self.in_template() {
+            // A template head alone leaves its enclosing declaration
+            // context nondependent. This includes the parameters of a
+            // namespace function template and a namespace template alias.
+            let mut ctx = self.ast.redecl_context(self.context());
+            while self.kind_of(ctx) == DeclKind::RequiresExprBody {
+                let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+                ctx = self.ast.redecl_context(parent);
+            }
+            if self.is_dependent_decl_context(ctx) {
+                return;
+            }
+        }
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without
         // transferring the inner argument's uses to the outer one.
+        let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
-        for (f, at) in uses.clone() {
-            self.note_used_for_instantiation(f, loc);
+        for (f, at) in uses {
+            self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;
+    }
+
+    /// References recorded while parsing the default argument of `p`.
+    pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
+        let arg = self.ast.decls.param(p)?.default_arg?;
+        self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }
 

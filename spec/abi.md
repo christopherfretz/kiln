@@ -1024,6 +1024,9 @@ points, thunks and method indices are clang's.
   take their names at first reference. The Clang 19 comparison
   `tests/codegen/lambda_internal_emission_number.cpp` covers both target
   triples (WP-3954).
+  Eager constexpr instantiations also reserve their internal names when
+  their completed definitions reach codegen, including the names of
+  closures in default arguments (WP-3984).
   A closure created in a default argument in a class definition
   mangles in that function's local scope with `d [<number>] _` (the
   parameter counted from the last, clang `mangleLocalName`). In other
