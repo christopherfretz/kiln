@@ -656,6 +656,7 @@ impl SyntaxJob<'_> {
     /// file, no `-fconstexpr-report=` or `-fconstexpr-profile` /
     /// `-fconstexpr-stats`, no dumps.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines, reason = "keep parse finalization in output order")]
     fn after_parse<'sm>(
         &self,
         sm: &'sm SourceManager,

@@ -1242,6 +1242,8 @@ namespace Client {\n\
 
 #[test]
 fn friend_bindings_report_using_declarations_for_qualified_types() {
+    use kiln_ast::FriendBindingRule::{Ordinary, Qualified};
+
     let src = "\
 namespace Source { struct Plain; struct Tag; template<class T> struct Pack; }\n\
 namespace Qual { using Source::Plain; using Source::Tag; using Source::Pack; }\n\
@@ -1266,7 +1268,6 @@ struct Owner {\n\
             .collect::<Vec<_>>()
     });
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    use kiln_ast::FriendBindingRule::{Ordinary, Qualified};
     let want = [
         (Qualified, "Source::Plain", "Qual::Plain"),
         (Qualified, "Source::Tag", "Qual::Tag"),
