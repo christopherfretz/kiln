@@ -1,0 +1,17 @@
+def predefined:_GNU_SOURCE _GNU_SOURCE predefined prov predefine = 1 ended undef command-line:_GNU_SOURCE
+def skipped-define-and-push-pop-provenance.cpp:440 _GNU_SOURCE file dir skipped-define-and-push-pop-provenance.cpp:432..skipped-define-and-push-pop-provenance.cpp:453 = 2 ended popped skipped-define-and-push-pop-provenance.cpp:454
+undef command-line:_GNU_SOURCE _GNU_SOURCE prov cmdline ends predefined:_GNU_SOURCE
+skipped-def skipped-define-and-push-pop-provenance.cpp:343 DEP_G prov cmdline dir skipped-define-and-push-pop-provenance.cpp:343..skipped-define-and-push-pop-provenance.cpp:358 cond skipped-define-and-push-pop-provenance.cpp:324
+push skipped-define-and-push-pop-provenance.cpp:398 _GNU_SOURCE saves undefined
+pop skipped-define-and-push-pop-provenance.cpp:454 _GNU_SOURCE restores undefined replaces skipped-define-and-push-pop-provenance.cpp:440 push skipped-define-and-push-pop-provenance.cpp:398
+skipped-inc skipped-define-and-push-pop-provenance.cpp:506 include "never.h" header-name operand skipped-define-and-push-pop-provenance.cpp:515..skipped-define-and-push-pop-provenance.cpp:524 prov cmdline cond skipped-define-and-push-pop-provenance.cpp:487
+cond skipped-define-and-push-pop-provenance.cpp:324 ifdef not-taken prov cmdline cond skipped-define-and-push-pop-provenance.cpp:330..skipped-define-and-push-pop-provenance.cpp:342 group skipped-define-and-push-pop-provenance.cpp:342..skipped-define-and-push-pop-provenance.cpp:359
+read skipped-define-and-push-pop-provenance.cpp:324 tested _GNU_SOURCE undefined at skipped-define-and-push-pop-provenance.cpp:331
+cond skipped-define-and-push-pop-provenance.cpp:359 endif closes open skipped-define-and-push-pop-provenance.cpp:324 cond skipped-define-and-push-pop-provenance.cpp:365..skipped-define-and-push-pop-provenance.cpp:365
+cond skipped-define-and-push-pop-provenance.cpp:366 ifndef taken prov cmdline cond skipped-define-and-push-pop-provenance.cpp:373..skipped-define-and-push-pop-provenance.cpp:379 group skipped-define-and-push-pop-provenance.cpp:379..skipped-define-and-push-pop-provenance.cpp:391
+read skipped-define-and-push-pop-provenance.cpp:366 tested DEP_G undefined at skipped-define-and-push-pop-provenance.cpp:374
+cond skipped-define-and-push-pop-provenance.cpp:391 endif closes open skipped-define-and-push-pop-provenance.cpp:366 cond skipped-define-and-push-pop-provenance.cpp:397..skipped-define-and-push-pop-provenance.cpp:397
+cond skipped-define-and-push-pop-provenance.cpp:487 ifdef not-taken prov cmdline cond skipped-define-and-push-pop-provenance.cpp:493..skipped-define-and-push-pop-provenance.cpp:505 group skipped-define-and-push-pop-provenance.cpp:505..skipped-define-and-push-pop-provenance.cpp:525
+read skipped-define-and-push-pop-provenance.cpp:487 tested _GNU_SOURCE undefined at skipped-define-and-push-pop-provenance.cpp:494
+cond skipped-define-and-push-pop-provenance.cpp:525 endif closes open skipped-define-and-push-pop-provenance.cpp:487 cond skipped-define-and-push-pop-provenance.cpp:531..skipped-define-and-push-pop-provenance.cpp:531
+record complete

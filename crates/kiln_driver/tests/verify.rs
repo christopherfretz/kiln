@@ -4,7 +4,9 @@
 //! `clang++-19` is installed, compared live.
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+mod scratch;
+
+use std::path::Path;
 use std::process::Command;
 
 const CLANG: &str = "clang++-19";
@@ -61,9 +63,8 @@ int v2 = q2; // expected-error {{undeclared}}
 int v3 = q3; // expected-error {{undeclared}}
 ";
 
-fn setup(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kiln-verify-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn setup(tag: &str) -> scratch::ScratchDir {
+    let dir = scratch::scratch(tag);
     for (name, text) in [
         ("h.h", H_H),
         ("f1.cpp", F1),

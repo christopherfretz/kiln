@@ -768,8 +768,46 @@ impl Sema<'_, '_> {
         else {
             return QualType::DEPENDENT;
         };
+        // The type-constraint's arguments as written, not canonical: a
+        // dependent name among them (`C<typename T::X> auto`) is the
+        // pattern node of its written-reference entry, which the
+        // instantiation's substitution of these arguments resolves
+        // (spec/ast.md §18.9.4, WP-3920).
+        let args = match self.written_placeholder_args(declared) {
+            Some(w)
+                if args.is_some_and(|a| {
+                    self.ast.types.args(a).len() == self.ast.types.args(w).len()
+                }) =>
+            {
+                Some(w)
+            }
+            _ => args,
+        };
         let d = self.ast.types.auto_type(keyword, Some(QualType::DEPENDENT), concept, args, pack);
         self.replace_placeholder(declared, d)
+    }
+
+    /// The type-constraint arguments of the undeduced placeholder in
+    /// `declared` (as [`Sema::placeholder_step`] walks it) as written,
+    /// sugar kept.
+    fn written_placeholder_args(&self, declared: QualType) -> Option<kiln_ast::ids::ArgListId> {
+        let t = &self.ast.types;
+        let mut cur = declared;
+        for _ in 0..256 {
+            cur = match t.view(t.desugar_top(cur).ty()) {
+                TypeView::Auto { deduced: None, args, .. } => return args,
+                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
+                TypeView::MemberPointer { pointee, .. } => pointee,
+                TypeView::Function(f) => f.ret(),
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::IncompleteArray(e)
+                | TypeView::DependentSizedArray { elem: e, .. }
+                | TypeView::VariableArray { elem: e, .. } => e,
+                TypeView::ExtQual { base, .. } => base,
+                _ => return None,
+            };
+        }
+        None
     }
 
     /// `declared` with its placeholder (under pointer and reference

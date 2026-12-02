@@ -9,10 +9,14 @@
 //! objects directly instead of comparing with an oracle.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use scratch::scratch;
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -21,12 +25,6 @@ fn kilnpp() -> PathBuf {
 /// `tests/support`, for the `std::meta` declarations `kiln_meta.h` makes.
 fn support() -> String {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support").display().to_string()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-refl-mangle-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn have(tool: &str) -> bool {

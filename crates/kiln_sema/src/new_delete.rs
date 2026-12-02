@@ -605,7 +605,10 @@ impl Sema<'_, '_> {
                 if array_form { OverloadedOperator::ArrayNew } else { OverloadedOperator::New };
             // A class element type's own `operator new` (unless `::new`) is
             // looked up in the class first ([expr.new]/12).
+            self.lmarks.suspend(true);
             let alloc = self.alloc_fns(elem, op, global, loc);
+            self.lmarks.suspend(false);
+            self.note_lookup_mark_at(loc, true);
             let place_args: Vec<ExprId> =
                 placement.as_ref().map(|p| p.args.clone()).unwrap_or_default();
             // With function templates among them, the non-template functions
@@ -2645,7 +2648,10 @@ impl Sema<'_, '_> {
         let op = if array { OverloadedOperator::ArrayDelete } else { OverloadedOperator::Delete };
         // Unless `::delete`, the class's own `operator delete` is looked
         // up first ([expr.delete]/9).
+        self.lmarks.suspend(true);
         let found = self.alloc_fns(elem, op, global || !complete, loc);
+        self.lmarks.suspend(false);
+        self.note_lookup_mark_at(loc, true);
         let usual = if self.global_ops.seen_type_aware {
             match self.typed_usual_delete(&found, pointee, aligned, want_sized, !array, (loc, true))
             {

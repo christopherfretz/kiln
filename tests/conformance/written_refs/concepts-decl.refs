@@ -25,4 +25,4 @@
 23:25-23:30  concept  'Small' -> traits::Small@8:28 q=23:17 in=v@23:36
 23:48-23:49  expr  'v' -> v@23:36 in=(lambda)::operator()@23:14
 24:1-24:4  concept  'Any' -> Any@11:28 in=deduced@24:10
-token-less  8:49  builtin-conversion -> (builtin) how=builtin
+token-less  8:49  builtin-conversion -> (builtin) in=traits::Small@8:28 how=builtin

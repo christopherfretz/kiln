@@ -635,7 +635,11 @@ impl Sema<'_, '_> {
     /// own rows, `instantiation.retained` among them, are
     /// [`kiln_ast::Ast::memory`]'s.
     pub fn memory(&self) -> kiln_ast::mem::MemReport {
-        self.overload_memory()
+        let mut r = self.overload_memory();
+        if let Some(row) = self.ref_mark_notes_row() {
+            r.push(row);
+        }
+        r
     }
 
     /// The memory overload resolution holds (spec/sema-overload.md §1.4):

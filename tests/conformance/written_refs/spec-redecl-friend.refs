@@ -1,0 +1,26 @@
+9:29-9:30  nns  'T' -> T@9:17 in=k@9:34
+9:32-9:33  type  'Y' -> (dependent) q=9:29 in=k@9:34
+9:32-9:33  type  'Y' -> A::Y@8:19 spec=k<A>@10:52
+9:36-9:37  type  'T' -> T@9:17 in=(anonymous)@9:37
+10:47-10:48  nns  'T' -> T@10:28 in=X::@10:52
+10:50-10:51  type  'Y' -> (dependent) q=10:47 in=X::@10:52
+10:50-10:51  type  'Y' -> A::Y@8:19 spec=k<A>@10:52
+10:54-10:55  type  'T' -> T@10:28 in=(anonymous)@10:55
+10:52-10:53  elaborated  'k' -> k@9:34 in=X::@10:52
+11:29-11:30  nns  'T' -> T@11:17 in=k2@11:34
+11:32-11:33  type  'Y' -> (dependent) q=11:29 in=k2@11:34
+11:32-11:33  type  'Y' -> A::Y@8:19 spec=k2<A>@13:34
+11:37-11:38  type  'T' -> T@11:17 in=(anonymous)@11:38
+12:48-12:49  nns  'T' -> T@12:29 in=X2::@12:53
+12:51-12:52  type  'Y' -> (dependent) q=12:48 in=X2::@12:53
+12:51-12:52  type  'Y' -> A::Y@8:19 spec=k2<A>@13:34
+12:56-12:57  type  'T' -> T@12:29 in=(anonymous)@12:57
+12:53-12:55  elaborated  'k2' -> k2@11:34 in=X2::@12:53
+13:29-13:30  nns  'T' -> T@13:17 in=k2@13:34
+13:32-13:33  type  'Y' -> (dependent) q=13:29 in=k2@13:34
+13:32-13:33  type  'Y' -> A::Y@8:19 spec=k2<A>@13:34
+13:37-13:38  type  'T' -> T@13:17 in=(anonymous)@13:38
+15:3-15:4  expr  'k' -> k<A>@10:52 found=k@9:34 in=use@14:6 how=both adl-ns=:: adl-cls=A@8:8 adl-bring=::<-A@8:8 routes=ord(::->k@9:34),adl-ns(::->k@9:34)
+15:5-15:6  type  'A' -> A@8:8 in=use@14:6
+16:3-16:5  expr  'k2' -> k2<A>@13:34 found=k2@13:34 in=use@14:6 how=both adl-ns=:: adl-cls=A@8:8 adl-bring=::<-A@8:8 routes=ord(::->k2@13:34),adl-ns(::->k2@13:34)
+16:6-16:7  type  'A' -> A@8:8 in=use@14:6

@@ -16,7 +16,7 @@ use crate::macros::MacroDef;
 use crate::preprocessor::{Cond, Frame, Marker, Preprocessor};
 use crate::record::{
     CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
-    SkippedIncResolution,
+    SkippedIncResolution, SkippedMacroKind,
 };
 use crate::tok::{PpFlags, PpTok};
 
@@ -245,9 +245,10 @@ impl<'a> Preprocessor<'a, '_> {
         let i = std::mem::replace(&mut self.rec_inc, u32::MAX);
         let exp0 = std::mem::replace(&mut self.rec_inc_exp0, u32::MAX);
         let end = self.dir_end;
+        let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
             r.set_inc_end(i, end);
-            r.attach_inc_reads(i, exp0);
+            r.attach_inc_reads(i, exp0, interner);
         }
     }
 
@@ -279,13 +280,23 @@ impl<'a> Preprocessor<'a, '_> {
             return u32::MAX;
         }
         let source = self.rec_source(hash);
-        let kind = if source != DefSource::File && kind == IncKind::Include {
-            IncKind::CommandLine
-        } else {
-            kind
-        };
+        let kind =
+            if !source.is_file() && kind == IncKind::Include { IncKind::CommandLine } else { kind };
+        let base_prov = self.cur_base_prov();
+        let enclosing_cond =
+            self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let Some(r) = self.record.as_deref_mut() else { return u32::MAX };
-        let i = r.inclusion(kind, source, hash, name, written.unwrap_or(""), name_exp, parent);
+        let i = r.inclusion(
+            kind,
+            source,
+            hash,
+            name,
+            written.unwrap_or(""),
+            name_exp,
+            parent,
+            base_prov,
+            enclosing_cond,
+        );
         if kind == IncKind::HeaderImport {
             self.rec_hu = i;
         } else {
@@ -303,8 +314,9 @@ impl<'a> Preprocessor<'a, '_> {
         file: Option<FileId>,
         lookup: Option<u32>,
     ) {
+        let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
-            r.set_inc_outcome(i, outcome, file, lookup);
+            r.set_inc_outcome(i, outcome, file, lookup, interner);
         }
     }
 
@@ -559,7 +571,11 @@ impl<'a> Preprocessor<'a, '_> {
     fn rec_source(&self, loc: Loc) -> DefSource {
         let Some((f, off)) = self.sm.offset_of(loc) else { return DefSource::File };
         if self.sm.file_name(f) != "<built-in>" || !self.sm.is_virtual(f) {
-            return DefSource::File;
+            return if self.cur_file_ref().is_some_and(|cf| cf.forced_include) {
+                DefSource::ForcedInclude
+            } else {
+                DefSource::File
+            };
         }
         let tail = self.record.as_deref().and_then(|r| r.predef_tail);
         if tail.is_some_and(|(b, t)| b == f && off >= t)
@@ -571,14 +587,34 @@ impl<'a> Preprocessor<'a, '_> {
         }
     }
 
+    /// Inherited base provenance of the current file frame (HIGH-B).
+    fn cur_base_prov(&self) -> crate::record::Provenance {
+        self.cur_file_ref().map_or(crate::record::Provenance::EMPTY, |f| f.base_prov)
+    }
+
     /// Records the definition `def` that the `#define` being read makes.
     fn rec_define(&mut self, def: &Rc<MacroDef>) {
-        let source = self.rec_source(def.name_span.lo);
+        let mut source = self.rec_source(def.name_span.lo);
         let hash = self.dir_hash;
         let old = self.macros.get_rc(def.name).cloned();
+        // WP-3963: an identical `-D` redefinition of an active predefined
+        // macro preserves `DefSource::Predefined` provenance.
+        if source == DefSource::CommandLine
+            && let Some(prev) = old.as_ref()
+            && self.record.as_deref().is_some_and(|r| {
+                r.def_of(prev).is_some_and(|d| r.def(d).source == DefSource::Predefined)
+            })
+            && self.identical(prev, def)
+        {
+            source = DefSource::Predefined;
+        }
+        let base_prov = self.cur_base_prov();
+        let enclosing_cond =
+            self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
+        let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
             let end = std::mem::take(&mut r.pending_end);
-            r.define(def, old.as_ref(), source, hash, end);
+            r.define(def, old.as_ref(), source, hash, end, base_prov, enclosing_cond, interner);
         }
     }
 
@@ -636,8 +672,21 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             let source = self.rec_source(ntok.tok.span.lo);
             let hash = self.dir_hash;
+            let base_prov = self.cur_base_prov();
+            let enclosing_cond =
+                self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
+            let interner = self.interner;
             if let Some(r) = self.record.as_deref_mut() {
-                r.undef(name, hash, ntok.tok.span.lo, source, old.as_ref());
+                r.undef(
+                    name,
+                    hash,
+                    ntok.tok.span.lo,
+                    source,
+                    old.as_ref(),
+                    base_prov,
+                    enclosing_cond,
+                    interner,
+                );
             }
         }
         self.callbacks.macro_undefined(name, ntok.tok.span, old.as_deref());
@@ -1259,8 +1308,20 @@ impl Preprocessor<'_, '_> {
         } else {
             u32::MAX
         };
+        let base_prov = self.cur_base_prov();
+        let interner = self.interner;
         let c = match self.record.as_deref_mut() {
-            Some(r) => r.push_cond(kind, outcome, hash, name.tok.span.hi, end, prev, outer),
+            Some(r) => r.push_cond(
+                kind,
+                outcome,
+                hash,
+                name.tok.span.hi,
+                end,
+                prev,
+                outer,
+                base_prov,
+                interner,
+            ),
             None => u32::MAX,
         };
         self.shadow_cond_row(c, kind, prev);
@@ -1568,6 +1629,10 @@ impl Preprocessor<'_, '_> {
                     self.record_skipped_inclusion(d, hash, &name, top);
                     false
                 }
+                Dir::Define | Dir::Undef if self.rec_full() => {
+                    self.record_skipped_macro(d, hash, &name, top);
+                    false
+                }
                 _ => {
                     self.finish_directive();
                     false
@@ -1674,6 +1739,51 @@ impl Preprocessor<'_, '_> {
                 resolution,
                 cond,
                 parent,
+            );
+        }
+    }
+
+    /// Records a `#define` or `#undef` directive met inside a skipped
+    /// conditional group while full preprocessing-record capture is enabled
+    /// (spec/pp.md "Preprocessing record", WP-3970). Uses `Lexer`'s read-only
+    /// macro-name scanner without mutating the lexer or interning symbols into
+    /// `Interner`, so skipped groups never perturb token streams, symbol
+    /// numbering, or diagnostics when recording is enabled.
+    fn record_skipped_macro(&mut self, d: Dir, hash: Loc, dir_name: &PpTok, top: usize) {
+        let (mut name, name_span, mut function_like) = match &self.frames[top] {
+            Frame::File(f) => f.lx.peek_macro_name_readonly(dir_name.tok.span.hi, d == Dir::Define),
+            Frame::Macro(_) => (None, Span::empty(dir_name.tok.span.hi), false),
+        };
+        // `defined` cannot be used as a macro name (`read_macro_name(true)`).
+        if name.as_deref() == Some("defined") {
+            name = None;
+            function_like = false;
+        }
+        self.finish_directive();
+        let kind = match d {
+            Dir::Undef => SkippedMacroKind::Undef,
+            _ => SkippedMacroKind::Define,
+        };
+        let end = self.dir_end;
+        let base_prov = self.cur_base_prov();
+        let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
+        let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
+        // Read-only `Interner::get` check: never interns a skipped name.
+        let is_defined = name
+            .as_deref()
+            .is_some_and(|n| self.interner.get(n).is_some_and(|s| self.macros.is_defined(s)));
+        if let Some(r) = self.record.as_deref_mut() {
+            r.push_skipped_macro(
+                kind,
+                hash,
+                end,
+                name_span,
+                name,
+                function_like,
+                cond,
+                parent,
+                base_prov,
+                is_defined,
             );
         }
     }
@@ -1960,6 +2070,12 @@ impl Preprocessor<'_, '_> {
         let ok = self.record.is_some() && self.include_name_ok(&ft.tok);
         let ri = self.rec_inc_name(rk, &ft, ok, start);
         self.check_eod(dir, true);
+        // Finalize the inclusion row (end location + expanded-macro reads &
+        // provenance, e.g. `#include HDR`) before `mark_import_once` and
+        // `enter_included_file` read its provenance (HIGH-B).
+        if self.rec_inc != u32::MAX {
+            self.rec_inc_end();
+        }
         let Some((fname, angled)) = self.include_name(&ft.tok, ft.tok.span) else { return };
         let req = IncludeRequest {
             kind,
@@ -2011,13 +2127,13 @@ impl Preprocessor<'_, '_> {
         // `HeaderSearch::ShouldEnterIncludeFile`, WP-3863), and marks the file
         // imported so any subsequent `#include` skips it too.
         let import = d == Dir::Import;
-        let once =
-            self.once_files.contains(&r.file) || (import && self.import_entered.contains(&r.file));
+        let was_once = self.once_files.contains(&r.file);
+        let once = was_once || (import && self.import_entered.contains(&r.file));
         let skip = once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m));
         self.shadow_include(&r, skip, import, system);
         if skip {
             if import {
-                self.once_files.insert(r.file);
+                self.mark_import_once(r.file, ri, !was_once);
             }
             if self.record.is_some() {
                 self.rec_skipped(ri, &r, once);
@@ -2033,20 +2149,54 @@ impl Preprocessor<'_, '_> {
             self.shadow_depth_limit();
             return;
         }
-        if d == Dir::Import {
-            self.once_files.insert(r.file);
+        if import {
+            self.mark_import_once(r.file, ri, false);
         }
+        self.enter_included_file(&r, name.tok.span.lo, ft.tok.span.lo, system, extern_c, ri);
+    }
+
+    fn enter_included_file(
+        &mut self,
+        r: &ResolvedInclude,
+        from: Loc,
+        inc: Loc,
+        system: bool,
+        extern_c: bool,
+        ri: u32,
+    ) {
+        let forced_include =
+            self.in_predefines() || self.cur_file_ref().is_some_and(|f| f.forced_include);
+        let parent_base = self.cur_base_prov();
+        let inc_prov = self
+            .record
+            .as_deref()
+            .map_or(crate::record::Provenance::EMPTY, |rec| rec.inc_prov_of_raw(ri));
+        let child_base = parent_base
+            | inc_prov
+            | if forced_include {
+                crate::record::Provenance::CMDLINE
+            } else {
+                crate::record::Provenance::EMPTY
+            };
         self.include_depth += 1;
-        self.push_file(
-            r.file,
-            Some(name.tok.span.lo),
-            Some(ft.tok.span.lo),
-            r.lookup_index,
-            system,
-            extern_c,
-        );
+        self.push_file(r.file, Some(from), Some(inc), r.lookup_index, system, extern_c);
+        if let Some(Frame::File(f)) = self.frames.last_mut() {
+            f.forced_include = forced_include;
+            f.base_prov = child_base;
+        }
         if ri != u32::MAX {
             self.rec_entered(ri, r.file, r.lookup_index);
+        }
+    }
+
+    /// Marks `file` as imported-once and records its provenance when full
+    /// recording is active (MED-4).
+    fn mark_import_once(&mut self, file: FileId, ri: u32, from_prior_enter: bool) {
+        self.once_files.insert(file);
+        if self.rec_full()
+            && let Some(rec) = self.record.as_deref_mut()
+        {
+            rec.record_import_once_prov(file, ri, from_prior_enter);
         }
     }
 

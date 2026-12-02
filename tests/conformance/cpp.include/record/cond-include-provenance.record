@@ -1,0 +1,17 @@
+def cond_guard.h:29 COND_GUARD_H file prov cmdline dir cond_guard.h:21..cond_guard.h:43 = 1 in i1
+def cond_guard.h:52 FROM_COND_G file prov cmdline dir cond_guard.h:44..cond_guard.h:65 = 1 in i1
+inc cond-include-provenance.cpp:595 include "Inputs/cond_guard.h" name cond-include-provenance.cpp:604..cond-include-provenance.cpp:625 entered file cond_guard.h prov cmdline ctx i1
+inc cond-include-provenance.cpp:626 include "Inputs/cond_once.h" name cond-include-provenance.cpp:635..cond-include-provenance.cpp:655 entered file cond_once.h prov cmdline ctx i2
+inc cond-include-provenance.cpp:663 include "Inputs/cond_guard.h" name cond-include-provenance.cpp:672..cond-include-provenance.cpp:693 skipped-guard file cond_guard.h guard cond_guard.h:29 prov cmdline
+inc cond-include-provenance.cpp:694 include "Inputs/cond_once.h" name cond-include-provenance.cpp:703..cond-include-provenance.cpp:723 skipped-once file cond_once.h prov cmdline
+cond cond-include-provenance.cpp:584 ifdef taken prov cmdline cond cond-include-provenance.cpp:590..cond-include-provenance.cpp:594 group cond-include-provenance.cpp:594..cond-include-provenance.cpp:656
+read cond-include-provenance.cpp:584 tested CMD command-line:CMD at cond-include-provenance.cpp:591
+cond cond_guard.h:0 ifndef taken guard prov cmdline cond cond_guard.h:7..cond_guard.h:20 group cond_guard.h:20..cond_guard.h:88 in i1
+read cond_guard.h:0 tested COND_GUARD_H undefined at cond_guard.h:8 in i1
+cond cond_guard.h:88 endif closes open cond_guard.h:0 cond cond_guard.h:94..cond_guard.h:94 in i1
+cond cond-include-provenance.cpp:656 endif closes open cond-include-provenance.cpp:584 cond cond-include-provenance.cpp:662..cond-include-provenance.cpp:662
+cond cond-include-provenance.cpp:724 ifdef taken prov cmdline cond cond-include-provenance.cpp:730..cond-include-provenance.cpp:742 group cond-include-provenance.cpp:742..cond-include-provenance.cpp:780
+read cond-include-provenance.cpp:724 tested FROM_COND_G cond_guard.h:52 at cond-include-provenance.cpp:731
+cond cond-include-provenance.cpp:780 endif closes open cond-include-provenance.cpp:724 cond cond-include-provenance.cpp:786..cond-include-provenance.cpp:786
+once cond_once.h:0 in i2
+record complete

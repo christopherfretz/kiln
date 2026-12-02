@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 123;
+pub(crate) const IMAGE_VERSION: u32 = 125;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -852,6 +852,10 @@ struct Image {
     /// whose type (or return type) was deduced from a placeholder
     /// (`ColdDeclData::written_decl_type`), in ascending record order.
     written_decls: Vec<(u32, QRef)>,
+    /// WP-3919: the target written by an out-of-line conversion function
+    /// definition whose declared type is its earlier declaration's
+    /// (`TemplState::conv_written_ret`), in ascending record order.
+    conv_written: Vec<(u32, QRef)>,
     /// WP-3690: the nested-name-specifier written on a carried declaration
     /// (`ColdDeclData::decl_qualifier`), in ascending record order.
     decl_qualifiers: Vec<(u32, Vec<NnsRec>)>,
@@ -1706,6 +1710,7 @@ fn encode(img: &Image) -> Vec<u8> {
     specbase::encode_member_classes(&mut w, &img.mclasses);
     fpstate::encode_fp_inits(&mut w, &img.fp_inits);
     written::encode_written_decls(&mut w, &img.written_decls);
+    written::encode_written_decls(&mut w, &img.conv_written);
     written::encode_decl_qualifiers(&mut w, &img.decl_qualifiers);
     written::encode_explicit_inst_qualifiers(&mut w, &img.explicit_inst_qualifiers);
     written::encode_spec_written_args(&mut w, &img.spec_written_args);
@@ -2519,6 +2524,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.mclasses = specbase::decode_member_classes(&mut r)?;
     img.fp_inits = fpstate::decode_fp_inits(&mut r)?;
     img.written_decls = written::decode_written_decls(&mut r)?;
+    img.conv_written = written::decode_written_decls(&mut r)?;
     img.decl_qualifiers = written::decode_decl_qualifiers(&mut r)?;
     img.explicit_inst_qualifiers = written::decode_explicit_inst_qualifiers(&mut r)?;
     img.spec_written_args = written::decode_spec_written_args(&mut r)?;
@@ -3738,6 +3744,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     exprs::validate_late_nx(img)?;
     fpstate::validate_fp_inits(img)?;
     written::validate_written_decls(img, &|q| qref_ok(q, nt))?;
+    written::validate_conv_written(img, &|q| qref_ok(q, nt))?;
     written::validate_decl_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_explicit_inst_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_spec_written_args(img, &|q| qref_ok(q, nt))?;
@@ -5298,6 +5305,7 @@ impl Writer<'_, '_, '_> {
         self.walk_roots()?;
         self.lambda_contexts()?;
         self.written_decl_types()?;
+        self.conv_written_rets()?;
         self.decl_qualifiers()?;
         self.explicit_inst_qualifiers()?;
         self.spec_written_args()?;
@@ -6954,6 +6962,7 @@ impl Sema<'_, '_> {
         }
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
+        self.image_conv_written(img, &mut tys, &ids);
         self.image_decl_qualifiers(img, &mut tys, &ids);
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
@@ -7625,6 +7634,7 @@ mod tests {
             mclasses: specbase::MemberClasses::default(),
             fp_inits: Vec::new(),
             written_decls: Vec::new(),
+            conv_written: Vec::new(),
             decl_qualifiers: Vec::new(),
             explicit_inst_qualifiers: Vec::new(),
             spec_written_args: Vec::new(),
@@ -7805,6 +7815,28 @@ mod tests {
         // `selfbase::BASES_SELF` and `BASES_AFTER`, since WP-1360).
         set_bits(&mut img, B::BEING_DEFINED.bits());
         assert!(decode(&encode(&img)).is_err());
+    }
+
+    /// spec/ast.md §18.9.1 (WP-3919): the `conv_written` section's rows
+    /// are function records in ascending order, each once; anything else
+    /// is an error.
+    #[test]
+    fn rejects_corrupt_conv_written() {
+        let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
+        let mut img = sample();
+        img.conv_written = vec![(2, int), (7, int)];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [(&str, Vec<(u32, QRef)>); 4] = [
+            ("out of order", vec![(7, int), (2, int)]),
+            ("twice", vec![(2, int), (2, int)]),
+            ("not a function", vec![(2, int), (6, int)]),
+            ("record out of range", vec![(2, int), (NONE, int)]),
+        ];
+        for (what, rows) in corrupt {
+            let mut img = sample();
+            img.conv_written = rows;
+            assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
     }
 
     /// spec/modules.md §11.11 "Part 2a" (stage S3): a class record that

@@ -14,6 +14,9 @@
 //@ skip(clang): clang does not implement P2996 reflection
 //@ oracle: gcc
 //@ strict-diags
+//@ diag: 24:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 32:22 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 38:14 warning "empty struct has size 0 in C, size 1 in C++"
 #include <meta>
 extern "C" {
 typedef struct _cobj { int x; } CObj;

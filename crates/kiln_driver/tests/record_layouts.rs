@@ -8,6 +8,8 @@
 //! runs (it must succeed and dump at least one class per program).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -121,8 +123,7 @@ fn record_layouts_match_clang() {
 /// Both spellings are accepted; a codegen job dumps too (WP-1745).
 #[test]
 fn flag_spellings_and_action() {
-    let dir = std::env::temp_dir().join(format!("kiln-layout-flag-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("layout-flag");
     let src = dir.join("s.cpp");
     std::fs::write(&src, "struct S { char c; int i; };\n").unwrap();
     for flag in ["-fdump-record-layouts", "-fdump-record-layouts-complete"] {
