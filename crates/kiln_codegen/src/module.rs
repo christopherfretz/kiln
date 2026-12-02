@@ -1350,8 +1350,7 @@ impl<'a> Cg<'a> {
             // Friends appear in the lexical member list, but class
             // instantiation does not emit the functions they declare.
             if explicit
-                && (self.is_member_explicit_spec(m)
-                    || n.misc().friend() != kiln_ast::decl::FriendKind::None)
+                && (self.is_member_explicit_spec(m) || n.misc().friend() != FriendKind::None)
             {
                 continue;
             }

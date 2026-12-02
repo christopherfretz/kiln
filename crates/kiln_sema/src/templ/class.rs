@@ -2417,9 +2417,14 @@ impl Sema<'_, '_> {
     /// instantiated from: the matched partial specialization's
     /// ([temp.spec.partial.match]) or the primary template's.
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
-        let from = self.ast.spec_info(spec).map(|(_, s)| s.from);
-        if let Some(from) = from.filter(|&f| self.ast.partial_spec_info(f).is_some()) {
-            return self.ast.definition(from);
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && (self.ast.partial_spec_info(info.from).is_some()
+                || info.kind == SpecKind::ExplicitSpecialization
+                    && info.from != self.ast.first(spec))
+        {
+            // An instantiated class-scope explicit specialization uses
+            // the written specialization's members, like a partial.
+            return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
     }

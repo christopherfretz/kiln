@@ -9,11 +9,10 @@
 //! ([`Sema::base_levels`]).
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::{DeclKind, FriendTarget, TagKind};
+use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::ids::TemplateParamListId;
 use kiln_ast::types::TagKeyword;
 use kiln_diag::DiagId;
-use kiln_source::Span;
 
 use crate::decl::TagUse;
 use crate::declspec::DeclaratorContext;
@@ -62,15 +61,22 @@ impl Substituter<'_, '_, '_> {
         let args = self.args(written, loc)?;
         let args = self.sema.ast.types.args(args).to_vec();
         let keyword = match self.sema.ast.decls.record(m).map(|r| r.tag) {
-            Some(TagKind::Class) => TagKeyword::Class,
-            Some(TagKind::Union) => TagKeyword::Union,
+            Some(kiln_ast::decl::TagKind::Class) => TagKeyword::Class,
+            Some(kiln_ast::decl::TagKind::Union) => TagKeyword::Union,
             _ => TagKeyword::Struct,
         };
         let is_definition = self.sema.ast.definition(m) == Some(m);
         let use_ = if is_definition { TagUse::Definition } else { TagUse::Declaration };
         let spec = self
             .sema
-            .act_on_explicit_class_spec(keyword, tmpl, &args, &[], use_, Span::empty(loc))
+            .act_on_explicit_class_spec(
+                keyword,
+                tmpl,
+                &args,
+                &[],
+                use_,
+                kiln_source::Span::empty(loc),
+            )
             .map_err(|()| SubstFail)?;
         self.locals.insert(m, DeclOrPack::Decl(spec));
         let pattern = self.sema.ast.first(m);
