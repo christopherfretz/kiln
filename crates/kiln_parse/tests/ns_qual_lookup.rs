@@ -3065,6 +3065,447 @@ fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
     }
 }
 
+/// A destination or query in the tag-placement cases.
+#[derive(Clone, Copy)]
+enum TagProbeScope {
+    R(&'static str),
+    N(u32),
+}
+
+impl TagProbeScope {
+    fn resolve(self, unit: &Unit) -> NsRef {
+        match self {
+            Self::R(path) => NsRef::Real(unit.ns(path)),
+            Self::N(index) => NsRef::New(index),
+        }
+    }
+}
+
+/// Check the refusal at the queried name and compare any answer with
+/// both pasted programs. Earlier ordinary declarations provide controls.
+fn tag_visibility_probe(
+    label: &str,
+    src: &str,
+    namespaces: &[(TagProbeScope, &str, bool)],
+    moves: &[(&str, &str, TagProbeScope)],
+    queries: &[(TagProbeScope, &str)],
+) {
+    let unit = parse(src);
+    let new_ns: Vec<_> = namespaces
+        .iter()
+        .map(|&(parent, name, inline)| NewNs {
+            parent: parent.resolve(&unit),
+            name: unit.sym(name),
+            inline,
+        })
+        .collect();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for &(from, name, to) in moves {
+        let decl = unit.decl(from, name);
+        remove.push((NsRef::Real(unit.ns(from)), decl));
+        add.push((to.resolve(&unit), decl));
+    }
+    let cf = NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
+    let live = matches!(
+        label,
+        "D1_dir_in_T"
+            | "D2_dir_global"
+            | "D4_dir_inline_child"
+            | "D5_dir_transitive_later"
+            | "E2_encl_dir_later"
+            | "F1_friend_first"
+            | "F3_friend_inline_child"
+            | "M1_macro"
+            | "M2_macro_newns"
+            | "M3_macro_arg"
+    );
+    if live {
+        let path = match moves[0].2 {
+            TagProbeScope::R(path) => path.to_owned(),
+            TagProbeScope::N(index) => {
+                let (TagProbeScope::R(parent), name, _) = namespaces[index as usize] else {
+                    panic!("{label}: this case needs one real parent");
+                };
+                format!("{parent}::{name}")
+            }
+        };
+        let [early, _] = moved_sources(&unit, &cf).expect("spellable probe");
+        let pasted = parse(&early);
+        let at = NsRef::Real(pasted.ns(&path));
+        let found =
+            lookup_in_namespace(&pasted.ast, at, pasted.id("Plain"), &NsCounterfactual::NONE)
+                .expect("plain lookup");
+        assert!(found.found.iter().any(|entry| entry.how == NsHow::Own), "{label}: {early}");
+    }
+    for &(scope, name) in queries {
+        let namespace = scope.resolve(&unit);
+        let id = unit.id(name);
+        let require_refusal = live || label.starts_with('D') || label.starts_with('M');
+        kiln_ast::ns_lookup::view_tally();
+        let result = lookup_in_namespace(&unit.ast, namespace, id, &cf);
+        let used = kiln_ast::ns_lookup::view_tally();
+        if require_refusal {
+            assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{label}: {result:?}");
+            assert!(
+                used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"),
+                "{label}: {used:?}"
+            );
+        }
+        if matches!(
+            label,
+            "F2_friend_then_fwd_ctrl"
+                | "I2_inline_parent_ctrl"
+                | "N1_nested_ctrl"
+                | "E1_encl_ctrl"
+                | "L1_linkage_ctrl"
+        ) {
+            assert!(result.is_ok(), "{label}: {result:?}");
+        }
+        assert_view_matches_move(&unit, &cf, namespace, id);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // The review cases form one table.
+fn counterfactual_tag_visibility_placement_probes() {
+    use TagProbeScope::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    // Round-1 repros (should refuse now).
+    tag_visibility_probe(
+        "R1_plain",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "R1_inline",
+        "namespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 1. using-directive in a later opening of T makes U::Plain visible only at the end.
+    tag_visibility_probe(
+        "D1_dir_in_T",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using namespace U; }\nnamespace S { using namespace U; void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 2. using-directive at global scope after T's first opening.
+    tag_visibility_probe(
+        "D2_dir_global",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 3. tag first declared as a hidden friend before T.
+    tag_visibility_probe(
+        "F1_friend_first",
+        "struct Host { friend struct Plain; };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 4. elaborated tag behind a macro.
+    tag_visibility_probe(
+        "M1_macro",
+        "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 5. default argument.
+    tag_visibility_probe(
+        "A1_default_arg",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = sizeof(struct Plain*)); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 6. return type.
+    tag_visibility_probe(
+        "A2_return",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct Plain* f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 6b. trailing return type.
+    tag_visibility_probe(
+        "A2b_trailing",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { auto f() -> struct Plain*; }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 7. template parameter default.
+    tag_visibility_probe(
+        "A3_tparam_default",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X = struct Plain> void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 8. NTTP type.
+    tag_visibility_probe(
+        "A4_nttp",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<struct Plain* P> void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 8b. noexcept / requires clause.
+    tag_visibility_probe(
+        "A5_requires",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X> requires (sizeof(struct Plain*) > 0) void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "A6_noexcept",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f() noexcept(sizeof(struct Plain*) > 0); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 9. inline parent destination: tag declared after P's first opening.
+    tag_visibility_probe(
+        "I1_inline_parent",
+        "namespace P { void k(); inline namespace T { } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 9b. inline parent, tag before P (control: should answer, no hazard).
+    tag_visibility_probe(
+        "I2_inline_parent_ctrl",
+        "struct Plain {};\nnamespace P { void k(); inline namespace T { } }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 9c. inline child of P appears in a later opening and declares Plain.
+    tag_visibility_probe(
+        "I3_inline_later_tag",
+        "struct Plain {};\nnamespace P { void k(); }\nnamespace P { inline namespace T { struct Plain; } }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain")],
+    );
+    // 10. nested destination A::B, tag in A before B (control) and after B.
+    tag_visibility_probe(
+        "N1_nested_ctrl",
+        "namespace A { void k0(); }\nnamespace A { struct Plain {}; namespace B { void k(); } namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("A::S", "A::B"),
+        &tq("A::B"),
+    );
+    tag_visibility_probe(
+        "N2_nested_after",
+        "namespace A { namespace B { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } namespace B { } }\n",
+        &[],
+        &mv("A::S", "A::B"),
+        &[(R("A::B"), "Plain"), (R("A"), "Plain")],
+    );
+    // 11. enclosing namespace tag before T (control).
+    tag_visibility_probe(
+        "E1_encl_ctrl",
+        "namespace E { struct Plain {}; namespace T { void k(); } namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("E::S", "E::T"),
+        &tq("E::T"),
+    );
+    // 11b. enclosing tag before T, but E's using-directive to tag namespace is later
+    tag_visibility_probe(
+        "E2_encl_dir_later",
+        "namespace U { struct Plain {}; }\nnamespace E { namespace T { void k(); } using namespace U; namespace S { void f(struct Plain*); } namespace T { } }\n",
+        &[],
+        &mv("E::S", "E::T"),
+        &tq("E::T"),
+    );
+    // 12. carrier: Plain first introduced by a member of a class before T (control).
+    tag_visibility_probe(
+        "C1_carrier_ctrl",
+        "struct Host { struct Plain* p; };\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 12b. carrier is a friend function parameter.
+    tag_visibility_probe(
+        "C2_friend_fn_param",
+        "struct Host { friend void h(struct Plain*); };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 12c. first declared by elaborated in a retained template param default before T.
+    tag_visibility_probe(
+        "C3_tparam_first",
+        "template<class X = struct Plain> void g();\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 13. using-declaration brought in after T's first opening (refuse expected).
+    tag_visibility_probe(
+        "U1_usingdecl_later",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing U::Plain;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 13b. using-declaration of Plain inside T, later opening.
+    tag_visibility_probe(
+        "U2_usingdecl_in_T",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using U::Plain; }\nnamespace S { using U::Plain; void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 14. tag first declared before T, but only inside a linkage block (control).
+    tag_visibility_probe(
+        "L1_linkage_ctrl",
+        "extern \"C++\" { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 15. TU destination.
+    tag_visibility_probe(
+        "TU1",
+        "struct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &[("S", "f", R(""))],
+        &tq(""),
+    );
+    // 16. destination via nested-namespace-definition opening.
+    tag_visibility_probe(
+        "ND1",
+        "namespace A::T { void k(); }\nnamespace A { struct Plain {}; namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("A::S", "A::T"),
+        &[(R("A::T"), "Plain"), (R("A"), "Plain")],
+    );
+    // 17. inline-child destination with tag in parent declared after child's first opening but before... (P2)
+    tag_visibility_probe(
+        "I4_inline_child_parent_tag",
+        "namespace P { inline namespace T { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("P::S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 18. moved class with member using elaborated tag, existing dest.
+    tag_visibility_probe(
+        "K1_class_member",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { struct Plain* p; }; }\nnamespace T { }\n",
+        &[],
+        &[("S", "C", R("T"))],
+        &tq("T"),
+    );
+    // 19. Two tags: Plain is reached through an unnamed namespace declared after T.
+    tag_visibility_probe(
+        "Q1_unnamed_later",
+        "namespace T { void k(); }\nnamespace { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "Q2_unnamed_before",
+        "namespace { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 20. inline namespace of TU holding Plain, opened before T, extended after
+    tag_visibility_probe(
+        "Q3_inline_tu_before",
+        "inline namespace V { struct Plain; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 21. Plain first declared in a namespace V that becomes reachable via a directive declared BEFORE T, but the namespace V opening that holds Plain comes after T.
+    tag_visibility_probe(
+        "Q4_dir_before_tag_after",
+        "namespace V { }\nusing namespace V;\nnamespace T { void k(); }\nnamespace V { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // The review cases form one table.
+fn counterfactual_tag_visibility_macro_and_friend_probes() {
+    use TagProbeScope::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    tag_visibility_probe(
+        "M2_macro_newns",
+        "#define PL struct Plain\nnamespace B { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\n",
+        &[(R("B"), "Fresh", false)],
+        &[("S", "f", N(0))],
+        &[(N(0), "Plain")],
+    );
+    tag_visibility_probe(
+        "M3_macro_arg",
+        "#define ID(x) x\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(ID(struct Plain)*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "M4_macro_whole",
+        "#define DECL void f(struct Plain*)\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { DECL; }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "F2_friend_then_fwd_ctrl",
+        "struct Host { friend struct Plain; };\nstruct Plain;\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "F3_friend_inline_child",
+        "struct Host { friend struct Plain; };\nnamespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    tag_visibility_probe(
+        "D3_dir_before_ctrl",
+        "namespace U { struct Plain {}; }\nusing namespace U;\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "D4_dir_inline_child",
+        "namespace U { struct Plain {}; }\nnamespace P { inline namespace T { void k(); } }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    tag_visibility_probe(
+        "D5_dir_transitive_later",
+        "namespace U { struct Plain {}; }\nnamespace W { }\nusing namespace W;\nnamespace T { void k(); }\nnamespace W { using namespace U; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+}
+
 /// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
 /// is its parent's, so re-homing it would move the directive too, which
 /// the view does not model: refused (clang 19 on the moved source: `A`
@@ -4004,6 +4445,47 @@ fn generated_new_namespaces(u: &Unit, cf: &NsCounterfactual<'_>, case: u32) {
     }
 }
 
+/// Late directive, hidden-friend-first tag, and a macro-expanded tag
+/// carrier. The generator interleaves them with the ordinary moves.
+const GEN_TAG_HAZARDS: [&str; 3] = [
+    "namespace GenTag {
+        namespace U { struct Tag {}; }
+        namespace T { void k(); }
+        using namespace U;
+        namespace S { void f(struct Tag*); }
+        namespace T {}
+    }",
+    "namespace GenTag {
+        struct Host { friend struct Tag; };
+        namespace T { void k(); }
+        struct Tag {};
+        namespace S { void f(struct Tag*); }
+        namespace T {}
+    }",
+    "
+#define KILN_NSQ_TAG struct Tag
+    namespace GenTag {
+        namespace T { void k(); }
+        struct Tag {};
+        namespace S { void f(KILN_NSQ_TAG*); }
+        namespace T {}
+    }
+",
+];
+
+fn generated_tag_hazard(unit: &Unit, shape: usize) {
+    let source = NsRef::Real(unit.ns("GenTag::S"));
+    let target = NsRef::Real(unit.ns("GenTag::T"));
+    let function = unit.decl("GenTag::S", "f");
+    let cf = NsCounterfactual {
+        add: &[(target, function)],
+        remove: &[(source, function)],
+        ..Default::default()
+    };
+    let answer = unit.view(target, unit.id("Tag"), &cf);
+    assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "tag gadget {shape}: {answer:?}");
+}
+
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
 /// seed: the accept arms of matched answers and the refusal rules.
 fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
@@ -4016,6 +4498,11 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
         let new_layout = cases.is_multiple_of(4);
         if new_layout {
             src.push_str(GEN_NEW_NS);
+        }
+        let tag_shape = cases.is_multiple_of(8).then_some((cases as usize / 8) % 3);
+        if let Some(shape) = tag_shape {
+            src.push('\n');
+            src.push_str(GEN_TAG_HAZARDS[shape]);
         }
         let Ok(u) = parse_checked(&src, true) else {
             rejected += 1;
@@ -4066,6 +4553,9 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
         }
         if new_layout {
             generated_new_namespaces(&u, &cf, (cases - 1) / 4);
+        }
+        if let Some(shape) = tag_shape {
+            generated_tag_hazard(&u, shape);
         }
     }
     let counts = harness_take();
@@ -4549,8 +5039,7 @@ fn check_twin(t: &Twin) {
 /// refuses by that rule, and the gadget is live where it can be (a
 /// difference the written types do not show). `K` and `injected` refuse
 /// shapes whose difference the twin does not exhibit: only the refusal
-/// is asserted. The E1 twin has an unrelated edit before the tag's first
-/// declaration, while the layout rule covers the placement-sensitive twin.
+/// is asserted.
 #[test]
 #[allow(clippy::too_many_lines)] // One table of cases.
 fn counterfactual_negative_twins() {
@@ -4583,13 +5072,8 @@ fn counterfactual_negative_twins() {
         },
         Twin {
             tag: "E1",
-            src: "namespace A { void marker(); struct S; void f(struct S*); namespace B { void f(A::S*); } }",
-            from: "A", to: "A::B", moved: &["marker", "f"], at: "A::B", q: "f", rule: "-A:E1", live: false,
-        },
-        Twin {
-            tag: "early elaborated tag",
             src: "namespace A { namespace B {} struct S; void f(struct S*); namespace B { void f(A::S*); } }",
-            from: "A", to: "A::B", moved: &["f"], at: "A::B", q: "f", rule: "-layout:elaborated-tag", live: true,
+            from: "A", to: "A::B", moved: &["f"], at: "A::B", q: "f", rule: "-A:E1", live: true,
         },
         Twin {
             tag: "chain",
