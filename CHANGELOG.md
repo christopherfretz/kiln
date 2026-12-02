@@ -79,6 +79,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `kiln_abi` unit test covering every `VectorKind` and element type on
   AArch64 and x86-64.
 
+### Added (WP-3935, WP-3937, WP-3945)
+
+- **WP-3935:** Added public `Ast::is_inline_namespace(ns) -> bool` in
+  `crates/kiln_ast/src/linkage.rs` right beside `Ast::is_anonymous_namespace`
+  (with `AstBuilder::is_inline_namespace` delegating to it), reporting
+  per-entity namespace inlineness from the original definition's
+  `NamespaceData::INLINE` bit across reopenings (`false` for non-namespaces).
+- **WP-3937:** Added public `Ast::alias_chain(d)` in
+  `crates/kiln_ast/src/ast.rs` beside `Ast::resolve_alias`, yielding each
+  intermediate `NamespaceAlias` in hop order through the final `Namespace`
+  (canonical first declaration, matching `resolve_alias`), empty for
+  non-aliases, bounded to `10_000` hops, reusing `using_target` with zero
+  new AST storage.
+- **WP-3945:** Made `Ast::is_file_context(d) -> bool` public in
+  `crates/kiln_ast/src/linkage.rs` with a `MAX_CTX` loop bound (and
+  `kiln_abi::mangle` delegating to it) and documented it in `spec/ast.md`
+  §4.5 (`Ast::enclosing_namespace` is covered by WP-3924, #1045).
+
+### Changed (WP-3934)
+
+- **WP-3934:** Documented and pinned kiln's consistent acceptance of
+  `__typeof_unqual__(type)` in all disambiguated C++ type-id contexts
+  (template arguments, parameter lists, `sizeof`, `alignof`, C-style casts,
+  parenthesized `new (...)`) as an intentional extension in `spec/parse.md`
+  (where clang 19/22 omit `kw___typeof_unqual` from C++ type-id
+  disambiguation despite accepting it in `using`/`typedef`/`static_cast`/bare
+  `new`/`catch`/`requires`), verified by `ext.gnu.typeof/unqual-type-id.cpp`.
+
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
 - **WP-3888:** Implicit `co_await __promise.initial_suspend()` and
