@@ -35,21 +35,22 @@ impl Sema<'_, '_> {
     /// was deferred, for a use at `poi`. Returns `false` when the
     /// instantiation failed with an error (the caller then reports
     /// nothing more, as clang drops the call). A use before class replay
-    /// reports the call's `use_loc` and keeps the default pending.
-    pub(crate) fn instantiate_lazy_default(
-        &mut self,
-        f: DeclId,
-        p: DeclId,
-        poi: Loc,
-        use_loc: Loc,
-    ) -> bool {
+    /// diagnoses the call and keeps the default pending.
+    pub(crate) fn instantiate_lazy_default(&mut self, f: DeclId, p: DeclId, poi: Loc) -> bool {
         let Some((pat, a)) = self.inst.lazy_defaults.remove(&p) else { return true };
         if self.ast.decls.param(p).is_some_and(|x| x.default_arg.is_some()) {
             return true;
         }
         if self.unparsed_default_args.contains_key(&a) {
-            let at = self.ast.decls.get(p).loc();
-            let note = self.diag(DiagId::note_default_arg_used_here, use_loc);
+            let loc = self.decl_loc(p);
+            let starts = &self.ast.decls.cold.begin_loc;
+            // A synthesized parameter keeps the pattern's name location.
+            let at = starts
+                .get(p)
+                .or_else(|| (loc == self.decl_loc(a)).then(|| starts.get(a)).flatten())
+                .copied()
+                .unwrap_or(loc);
+            let note = self.diag(DiagId::note_default_arg_used_here, poi);
             let msg = self.diag(DiagId::sema_default_arg_recursive, at);
             self.emit(msg.with_note(note));
             self.inst.lazy_defaults.insert(p, (pat, a));

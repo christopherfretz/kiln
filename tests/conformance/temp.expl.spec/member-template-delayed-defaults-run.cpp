@@ -1,6 +1,8 @@
-//@ mode: run
+//@ expect: run
 //@ std: c++26
+//@ exit: 0
 
+// [temp.expl.spec], [class.mem.general]/7, [temp.inst]/12.
 // The match drops an empty parameter pack but still inherits x's default.
 struct Pack {
   template<class... Ts> static constexpr int f(int x = sizeof...(Ts), Ts...) {

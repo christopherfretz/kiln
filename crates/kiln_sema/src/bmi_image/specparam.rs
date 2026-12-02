@@ -156,8 +156,7 @@ impl Sema<'_, '_> {
                 }
                 (f, p)
             };
-            let use_loc = main.get(e.loc);
-            let _ = self.instantiate_lazy_default(f, p, use_loc, use_loc);
+            let _ = self.instantiate_lazy_default(f, p, main.get(e.loc));
         }
     }
 
