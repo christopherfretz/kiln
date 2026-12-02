@@ -10954,10 +10954,21 @@ explicit specialization errors remain. The blockers are:
   Vec<canonical ArgListId>) → (bool, records)`; `sat_atom` wraps
   `sat_atom_uncached`. An atom's `ExprId` belongs to one entity's
   constraint, so the key is that entity's levels; this replaces
-  `NormId` in §8.3's key. Not cached when a level is dependent or the
-  evaluation emitted or trapped an error. Single-level checks are
-  already served by `sat_cache`, so hits come from multi-level
-  constraints (member templates of class template specializations).
+  `NormId` in §8.3's key. Not cached when a level is dependent, when the
+  evaluation emitted or trapped an error, when `nested_locals` is active
+  for the entity, or when the entity is a constrained local entity
+  inside an enclosing function (`constraint_has_enclosing_fn`, WP-3953:
+  distinct `template for` iterations share the pattern atom `ExprId` and
+  template arguments while binding different iteration locals). Single-level
+  checks are already served by `sat_cache`; multi-level checks for
+  non-local member templates of class template specializations hit
+  `atom_cache`, while instantiated local entities (`member_constraints`
+  with `constraint_has_enclosing_fn`, non-dependent levels, and no
+  `partial_access`) are cached in `sat_cache` keyed by
+  `(tmpl, canonical_args)` (skipping cache insertion on a hard error) so
+  repeated calls to the same local lambda or local-class member reuse
+  their satisfaction result without colliding across `template for`
+  iterations.
   `SatCounters` gains `atoms`/`atom_hits`; the instantiation report's
   JSON totals row gains `"sat"`, `"sat_cached"`, `"atoms"`,
   `"atoms_cached"`, and the text format a `satisfaction: N (M cached)

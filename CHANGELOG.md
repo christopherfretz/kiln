@@ -18,7 +18,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     requires-clause (both during the enclosing body's instantiation via
     `InstFrame::subst_locals` and afterward via body traversal in
     `map_enclosing_locals`, including returned lambdas and function-pointer
-    conversions, with no PCH/BMI schema change).
+    conversions, with no PCH/BMI schema change). Constrained local entities
+    inside an enclosing function bypass the cross-entity `atom_cache` (so
+    distinct `template for` iterations cannot reuse another iteration's
+    atom evaluation) and instead cache concrete multi-level satisfaction in
+    `sat_cache` keyed by `(tmpl, canonical_args)` so repeated calls to the
+    same local lambda or local-class member hit the cache.
   - Capture-defaults (`[=]` / `[&]`) in a lambda's post-parameter
     declarator clauses (`noexcept`, trailing return type, trailing
     requires-clause) are now checked in the call operator's function
