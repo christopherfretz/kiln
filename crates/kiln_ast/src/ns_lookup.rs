@@ -2163,11 +2163,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when table entry `x`, a class or enumeration
     /// ([`View::is_tag`]), is moved apart from a declaration that carries
     /// one of its declarations ([`View::tag_carriers`]): a declaration of
-    /// it removed while its carrier stays, or every declaration of it
-    /// left in its namespace carried by a removed declaration (the name
-    /// would leave with them, which the view does not model). Not known
-    /// (no extent): true when the view removes anything from its
-    /// namespace. O(1) unless the view removes something from its
+    /// it removed while its carrier stays, or a kept declaration whose
+    /// carrier is removed. An unknown extent is also a refusal when the
+    /// view removes something from its namespace. O(1) unless the view removes something from its
     /// namespace.
     fn tag_apart(&self, x: DeclId) -> bool {
         let ast = self.ast;
@@ -2286,9 +2284,7 @@ impl<'a, 'c> View<'a, 'c> {
             if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
-            if let Some(full) = ast.decl_extent(d).map(|e| e.full)
-                && table.plain_run(full).is_none()
-            {
+            if ast.decl_extent(d).and_then(|e| table.plain_run(e.full)).is_none() {
                 tally(rule::NOT_PLAIN_TEXT);
                 return Err(NsViewError::NotPlainText(d));
             }
@@ -2372,7 +2368,7 @@ impl<'a, 'c> View<'a, 'c> {
             return why.map_or(Ok(()), Err);
         }
         let Some(table) = self.layout_evidence() else {
-            return match self.cf.add.first() {
+            return match self.cf.add.first().or_else(|| self.cf.remove.first()) {
                 Some(&(_, d)) if self.unit_has_tag(name) => Err(d),
                 _ => Ok(()),
             };

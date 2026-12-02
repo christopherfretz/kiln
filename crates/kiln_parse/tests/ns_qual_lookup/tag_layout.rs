@@ -120,10 +120,10 @@ fn complete_macro_in_a_body_does_not_taint_an_unrelated_tag() {
 #[test]
 fn plain_run_checks_real_directives_and_macro_boundaries() {
     use TagProbeScope::{N, R};
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, bool);
     let include = &[("arg.inc", "struct Plain*\n")];
     let member = &[("mem.inc", "struct Plain* p;\n")];
     let defines = &[("def.inc", "#define PL struct Plain\n")];
-    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, bool);
     let cases: &[Case<'_>] = &[
         (
             "namespace T {} struct Plain {}; namespace S { void f(\n#include \"arg.inc\"\n); }",
@@ -864,4 +864,12 @@ fn macro_elaborated_use_keeps_tag_set_but_changes_overload_grouping() {
     assert_eq!(found_count(&parse(&placements[1]), "T", "f"), 1);
     assert_eq!(u.qc("T", "Plain", &cf), "Plain@3 own");
     assert!(matches!(u.qe("T", "f", &cf), NsViewError::Unanswerable(_)));
+}
+
+#[test]
+fn absent_elaborated_evidence_refuses_kept_tag_queries_after_a_cut() {
+    let unit = parse_with("struct Plain; namespace N { void f(struct Plain*); }", false);
+    let remove = [(NsRef::Real(unit.ast.tu), unit.decl("", "Plain"))];
+    let cf = NsCounterfactual { remove: &remove, ..Default::default() };
+    assert!(matches!(unit.qe("N", "Plain", &cf), NsViewError::Unanswerable(_)));
 }

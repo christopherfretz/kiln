@@ -89,7 +89,7 @@ fn parse_checked_with_headers(
             &engine,
             target,
             &opts,
-            Default::default(),
+            kiln_parse::ConstexprLimits::default(),
         )
         .0
         .ast
@@ -621,49 +621,18 @@ fn nested_paste(
     text
 }
 
-/// The written program at both ends of every admissible opening, with
-/// independent choices for different destinations. Created namespaces
-/// are opened inside the nearest existing namespace. A tag whose
-/// extent is inside another edit moves with that carrier's text.
-fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
+/// The outermost text of each added declaration, with created
+/// namespaces spelled inside the nearest existing opening.
+fn source_pastes(
+    u: &Unit,
+    cf: &NsCounterfactual<'_>,
+    extent: &impl Fn(DeclId) -> Option<(usize, usize)>,
+) -> Option<Vec<(DeclId, String)>> {
     let ast = &u.ast;
-    if !cf.rehome_ns.is_empty() {
-        return None;
-    }
-    let main = u.sm.file_ids().next()?;
-    let off = |l: kiln_source::Loc| {
-        u.sm.offset_of(l).and_then(|(file, o)| (file == main).then_some(o as usize))
-    };
-    let extent = |d: DeclId| {
-        let full = ast.decl_extent(d)?.full;
-        let lo = off(u.sm.file_loc_at_macro_start(full.lo)?)?;
-        let hi = off(u.sm.file_loc_at_macro_end(full.hi)?)?;
-        (lo < hi).then_some((lo, hi))
-    };
     let normalize = |r| match r {
         NsRef::Real(d) => NsRef::Real(ast.first(ast.resolve_alias(d))),
         NsRef::New(_) => r,
     };
-    let mut cuts = Vec::new();
-    for &(_, r) in cf.remove {
-        let Some(r) = spelled(u, r).ok()? else { continue };
-        cuts.push(extent(r)?);
-    }
-    cuts.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
-    let mut outer: Vec<(usize, usize)> = Vec::new();
-    for (lo, hi) in cuts {
-        if let Some(&(_, end)) = outer.last()
-            && lo < end
-        {
-            if hi <= end {
-                continue;
-            }
-            return None;
-        }
-        outer.push((lo, hi));
-    }
-    let cuts = outer;
-
     let mut adds = Vec::new();
     for &(at, a) in cf.add {
         let Some(a) = spelled(u, a).ok()? else { continue };
@@ -706,7 +675,49 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
     if !pastes.is_empty() || !children.is_empty() {
         return None;
     }
+    Some(texts)
+}
 
+/// The written program at both ends of every admissible opening, with
+/// independent choices for different destinations. Created namespaces
+/// are opened inside the nearest existing namespace. A tag whose
+/// extent is inside another edit moves with that carrier's text.
+fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
+    let ast = &u.ast;
+    if !cf.rehome_ns.is_empty() {
+        return None;
+    }
+    let main = u.sm.file_ids().next()?;
+    let off = |l: kiln_source::Loc| {
+        u.sm.offset_of(l).and_then(|(file, o)| (file == main).then_some(o as usize))
+    };
+    let extent = |d: DeclId| {
+        let full = ast.decl_extent(d)?.full;
+        let lo = off(u.sm.file_loc_at_macro_start(full.lo)?)?;
+        let hi = off(u.sm.file_loc_at_macro_end(full.hi)?)?;
+        (lo < hi).then_some((lo, hi))
+    };
+    let mut cuts = Vec::new();
+    for &(_, r) in cf.remove {
+        let Some(r) = spelled(u, r).ok()? else { continue };
+        cuts.push(extent(r)?);
+    }
+    cuts.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    let mut outer: Vec<(usize, usize)> = Vec::new();
+    for (lo, hi) in cuts {
+        if let Some(&(_, end)) = outer.last()
+            && lo < end
+        {
+            if hi <= end {
+                continue;
+            }
+            return None;
+        }
+        outer.push((lo, hi));
+    }
+    let cuts = outer;
+
+    let texts = source_pastes(u, cf, &extent)?;
     let mut positions = Vec::new();
     for (n, _) in &texts {
         let mut openings = Vec::new();
@@ -759,7 +770,7 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
 type SameText = HashMap<(Option<String>, String), Vec<u32>>;
 
 /// The differential check of spec/ast.md §4.3.1: the program `cf` stands
-/// for, written out by [`moved_sources`] at both placements, parsed by
+/// for, written out by [`moved_sources`] at every opening, parsed by
 /// kiln and asked the plain lookup of `name` in `ns`, must give what the
 /// view gives, unless the view refuses (or flags a set it did not
 /// recompute) or kiln rejects the moved program. Counted in
