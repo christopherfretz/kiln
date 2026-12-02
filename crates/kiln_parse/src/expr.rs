@@ -529,9 +529,8 @@ impl Parser<'_, '_> {
             // classifies the name that follows (`TryAnnotateName`).
             if op == Some(BinaryOp::Comma)
                 && let Some((end, NameClass::Value(_), _)) = self.scan_name(self.pos())
-                && end == self.pos() + 1
             {
-                self.note_classified(self.pos());
+                self.note_classified(self.pos(), end);
             }
             let mut middle = None;
             let mut colon = None;
@@ -1221,9 +1220,9 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        self.s.enter_unevaluated();
+        self.s.enter_noexcept_expr();
         let e = self.parse_expression();
-        self.s.exit_unevaluated();
+        self.s.exit_noexcept_expr();
         let Some(e) = e else {
             self.skip_until(&[Punct::RParen], false, true);
             return Some(self.s.act_on_error_expr(&[], loc));
@@ -2982,7 +2981,14 @@ impl Parser<'_, '_> {
             let classified = self.was_classified(nl);
             return Some(self.s.act_on_call_name(name, nl, classified));
         }
-        let e = self.s.act_on_id_expression_in(name, nl, qual, self.whole_addr_operand(start));
+        let classified_call = qual.is_some() && self.at(Punct::LParen) && self.was_classified(nl);
+        let e = self.s.act_on_id_expression_in(
+            name,
+            nl,
+            qual,
+            self.whole_addr_operand(start),
+            classified_call,
+        );
         if self.s.clang_compat >= 22
             && qual.is_none()
             && class == NameClass::Undeclared

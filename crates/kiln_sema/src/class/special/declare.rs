@@ -581,7 +581,7 @@ impl Sema<'_, '_> {
                         Shape::Assign => self.diag(DiagId::sema_member_redeclared, sloc),
                         _ => self.diag(DiagId::sema_special_redeclared, sloc).arg(shape.sel()),
                     };
-                    let m = self.note_prev(m, p, false);
+                    let m = self.note_prev(m, p, self.is_previous_member_definition(p));
                     self.emit(m);
                     redecl_invalid = true;
                 }

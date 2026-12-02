@@ -411,22 +411,17 @@ impl Sema<'_, '_> {
 
     /// `friend class-key name;` whose ordinary lookup finds a typedef,
     /// type alias, class template or alias template (`found`, the last
-    /// one counting) that is not `prev`, the class the friend's tag
-    /// lookup chose ([dcl.type.elab]/2-4: clang `ActOnTag` sees type
-    /// names in the friend's lookup too, then `err_tag_reference_non_tag`).
-    /// `in_scope` is false for a name declared outside the innermost
-    /// enclosing namespace (the friend then declares a new class there).
-    /// True when diagnosed.
+    /// eligible type) that differs from the tag lookup's `prev`
+    /// ([dcl.type.elab]/2-4, clang `ActOnTag`). True when diagnosed.
     pub(crate) fn diagnose_friend_tag_non_tag(
         &mut self,
         keyword: TagKeyword,
         name: Symbol,
         prev: Option<DeclId>,
-        found: &[DeclId],
-        in_scope: bool,
+        found: Option<DeclId>,
         loc: Loc,
     ) -> bool {
-        let Some(&t) = found.last() else { return false };
+        let Some(t) = found else { return false };
         let non_tag = matches!(
             self.kind_of(t),
             DeclKind::Typedef
@@ -435,13 +430,12 @@ impl Sema<'_, '_> {
                 | DeclKind::TypeAliasTemplate
         );
         if !non_tag
-            || !in_scope
             || prev.is_some_and(|p| self.ast.first(p) == self.ast.first(t))
             || self.typedef_names_own_tag(t, name)
         {
             return false;
         }
-        self.diagnose_tag_reference_non_tag(keyword, name, &found[found.len() - 1..], loc)
+        self.diagnose_tag_reference_non_tag(keyword, name, &[t], loc)
     }
 
     /// An elaborated-type-specifier `keyword name` whose tag lookup found

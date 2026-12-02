@@ -3866,8 +3866,14 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   class whose key function is defined in this TU gets a strong
   `external` vtable; one whose key function is defined elsewhere gets an
   `external` declaration only; a class with no key function (or an
-  inline one) gets a `linkonce_odr` `unnamed_addr` definition in its own
-  COMDAT, as clang on ELF. Template patterns, dependent classes and
+  out-of-class `inline` one) gets a `linkonce_odr` `unnamed_addr` definition
+  in its own COMDAT, as clang on ELF. When the key function is defined
+  out-of-class as `inline` (and the class has external linkage), both the
+  key function (`Emit::is_emitted_inline_key_function`, clang `DeclMustBeEmitted`)
+  and the class's vtable/VTT/RTTI (`Cg::emit_key_function_vtables`) are
+  emitted `linkonce_odr` even when unused (WP-3951; in-class virtual
+  functions are not key functions and stay omitted when unused). Template
+  patterns, dependent classes and
   classes instantiated from a template (any kind but an explicit
   specialization) have no key function (Itanium 5.2.6, clang
   `computeKeyFunction`). A class under an explicit instantiation
@@ -3905,7 +3911,12 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   defined outside the class is an ordinary definition, and an in-class
   friend definition is emitted where used (WP-1620,
   `tests/conformance/temp.explicit/ir-friend-of-extern-template-defined-outside.cpp`). Implicitly declared special members are not
-  instantiations and are still emitted.
+  instantiations and are still emitted. A defined `weak` inline function
+  under `extern template` (or `gnu_inline`) is also emitted as a `weak`
+  definition even at `-O0` (`weak` overrides `GVA_AvailableExternally`),
+  without a trivial COMDAT (structors keep their `C5`/`D5` COMDAT), while a
+  non-inline member whose out-of-class definition carries `weak` before
+  `extern template` is declared `extern_weak` (WP-3952).
   An inline function carrying `always_inline` on any redeclaration
   (`Cg::is_always_inline_fn`) is the exception (WP-373, WP-389): as clang
   (`GVA_AvailableExternally`, kept at `-O0` only for `AlwaysInlineAttr`),
@@ -4030,7 +4041,12 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   `ir-bf16-sve-type-info-aarch64.cpp`), and pointers to them get a local
   `__pointer_type_info`. No other type kind reaches `Cg::rtti`: Sema
   rejects variably modified types in `typeid`, throws and handlers
-  (spec/sema.md §5.6). RTTI of a type that
+  (spec/sema.md §5.6). When RTTI is enabled, a class with
+  `__attribute__((weak))` (on any redeclaration) or any transitive base
+  class carrying it emits `_ZTI` and `_ZTS` as `weak_odr` in a COMDAT
+  (`Cg::record_is_weak_for_rtti`, clang `IsRecordTypeWeak`, WP-3955), while
+  its vtable keeps its normal linkage; under `-fno-rtti` exception-handling
+  RTTI stays `linkonce_odr`. RTTI of a type that
   involves an incomplete class has `internal` linkage, as has RTTI of a
   type without linkage or built from one (arrays and function types
   included, clang `getTypeInfoLinkage`). Linkage of class

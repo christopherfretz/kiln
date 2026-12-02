@@ -426,6 +426,7 @@ wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
 `temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-extern-c-nested-template-friends.cpp`,
 `temp.pre/p6-template-cxx-linkage-ok.cpp`,
 `dcl.link/extern-c-template-specializations.cpp`.
 
