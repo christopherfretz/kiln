@@ -1242,7 +1242,8 @@ impl PpRecord {
     /// conditional (`NONE` for an opener, or a stray directive), `outer`
     /// (for an opener) the row whose group holds it (`NONE`: none). An
     /// evaluated row takes the reads of the condition just evaluated.
-    /// Returns its index (`NONE` once full).
+    /// `forced_include` is true when inside a `-include` / `-imacros` file
+    /// (or transitively its `#include`s). Returns its index (`NONE` once full).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_cond(
         &mut self,
@@ -1253,9 +1254,12 @@ impl PpRecord {
         end: Loc,
         prev: u32,
         outer: u32,
+        forced_include: bool,
+        interner: &Interner,
     ) -> u32 {
         let c = self.push_cond_row(kind, outcome, hash, cond, end, prev);
-        self.attach_cond(c, kind, outcome, prev, outer);
+        let base_prov = if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
+        self.attach_cond(c, kind, outcome, prev, outer, base_prov, interner);
         c
     }
 
@@ -1357,20 +1361,69 @@ impl PpRecord {
 
     /// What became of inclusion `i`, with the file found and its
     /// search-path index. An `Entered` one becomes an instance.
+    /// In `Full` scope, `SkippedGuard` inherits its guard definition's
+    /// provenance (and any skipped-directive provenance for that macro), and
+    /// `SkippedOnce` inherits the provenance recorded when `#pragma once` or
+    /// `#import` marked the file once (MED-4, WP-3963/WP-3971).
     pub(crate) fn set_inc_outcome(
         &mut self,
         i: u32,
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        interner: &Interner,
     ) {
+        let extra_prov = if self.is_full() {
+            match outcome {
+                IncOutcome::SkippedGuard { def: Some(def) } => {
+                    let d = &self.defs[def.index()];
+                    d.provenance | self.skipped_macro_prov_of(interner.as_str(d.def.name))
+                }
+                IncOutcome::SkippedOnce => file.map_or(Provenance::EMPTY, |f| self.once_prov_of(f)),
+                _ => Provenance::EMPTY,
+            }
+        } else {
+            Provenance::EMPTY
+        };
         let Some(x) = self.incs.get_mut(i as usize) else { return };
         x.outcome = outcome;
         x.file = file;
         x.lookup = lookup;
+        x.provenance |= extra_prov;
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
         }
+    }
+
+    pub(crate) fn inc_prov_of_raw(&self, i: u32) -> Provenance {
+        if i == NONE {
+            Provenance::EMPTY
+        } else {
+            self.incs.get(i as usize).map_or(Provenance::EMPTY, |x| x.provenance)
+        }
+    }
+
+    /// Records provenance for `#import` marking `file` once (either when
+    /// `#import` enters `file`, or when `#import` skips a file previously
+    /// entered by `#include`, MED-4).
+    pub(crate) fn record_import_once_prov(
+        &mut self,
+        file: FileId,
+        inc: u32,
+        from_prior_enter: bool,
+    ) {
+        if !self.is_full() {
+            return;
+        }
+        let mut prov = self.inc_prov_of_raw(inc);
+        if from_prior_enter {
+            for x in &self.incs {
+                if x.file == Some(file) && matches!(x.outcome, IncOutcome::Entered { .. }) {
+                    prov |= x.provenance;
+                }
+            }
+        }
+        self.record_once_prov(file, prov);
     }
 
     /// Inclusion `i`'s instance starts at `base` (an `Entered` row, or an
@@ -1391,9 +1444,23 @@ impl PpRecord {
         }
     }
 
-    /// The `#pragma once` (or `_Pragma("once")`) at `at` took effect.
-    pub(crate) fn once(&mut self, at: Loc) {
+    /// The `#pragma once` (or `_Pragma("once")`) at `at` in `file` took effect.
+    pub(crate) fn once(
+        &mut self,
+        at: Loc,
+        file: FileId,
+        forced_include: bool,
+        enclosing_cond: u32,
+        rec_inc: u32,
+    ) {
         self.onces.push(at);
+        if self.is_full() {
+            let mut prov = self.cond_prov_of_raw(enclosing_cond) | self.inc_prov_of_raw(rec_inc);
+            if forced_include {
+                prov |= Provenance::CMDLINE;
+            }
+            self.record_once_prov(file, prov);
+        }
     }
 
     /// The number of expansions so far (where a directive's name
@@ -1421,6 +1488,7 @@ impl PpRecord {
     }
 
     /// A definition made by a directive (or the predefines).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define(
         &mut self,
         def: &Rc<MacroDef>,
@@ -1429,6 +1497,7 @@ impl PpRecord {
         hash: Loc,
         end: Loc,
         enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "define called on a Structure record");
         if !self.is_full() {
@@ -1436,6 +1505,7 @@ impl PpRecord {
         }
         let provenance = source.direct_provenance() | self.cond_prov_of_raw(enclosing_cond);
         self.clear_undef_prov(def.name);
+        self.clear_skipped_macro_prov(interner.as_str(def.name));
         let d = self.push_def(def, source, provenance, hash, end);
         if let Some(o) = old {
             let o = self.lookup(o);
@@ -1505,6 +1575,7 @@ impl PpRecord {
         source: DefSource,
         old: Option<&Rc<MacroDef>>,
         enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "undef called on a Structure record");
         if !self.is_full() {
@@ -1512,6 +1583,7 @@ impl PpRecord {
         }
         let provenance = source.direct_provenance() | self.cond_prov_of_raw(enclosing_cond);
         self.set_undef_prov(name, provenance);
+        self.clear_skipped_macro_prov(interner.as_str(name));
         let ended = old.map(|o| {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Undef(hash);
@@ -1521,19 +1593,29 @@ impl PpRecord {
     }
 
     /// `pop_macro` at `at` (its event's `at`) made `restored` current,
-    /// replacing `current`.
+    /// replacing `current`. Restores the undefined and skipped-directive
+    /// provenance captured at the matching `push_macro`, OR'd with any
+    /// enclosing conditional / forced-include provenance at the `pop_macro`
+    /// site (MED-2, WP-3963).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pop(
         &mut self,
         at: Loc,
         name: Symbol,
         restored: Option<&Rc<MacroDef>>,
         current: Option<&Rc<MacroDef>>,
+        forced_include: bool,
         enclosing_cond: u32,
+        interner: &Interner,
     ) {
         debug_assert!(self.is_full(), "pop called on a Structure record");
         if !self.is_full() {
             return;
         }
+        let (saved_undef, saved_skipped) = self.pop_macro_prov(name);
+        let pop_ctx = self.cond_prov_of_raw(enclosing_cond)
+            | if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
+        let name_str = interner.as_str(name);
         if let Some(c) = current {
             let c = self.lookup(c);
             self.defs[c.index()].ended = DefEnd::Popped(at);
@@ -1542,9 +1624,10 @@ impl PpRecord {
             let r = self.lookup(r);
             self.defs[r.index()].ended = DefEnd::Live;
             self.clear_undef_prov(name);
+            self.set_skipped_macro_prov(name_str, saved_skipped | pop_ctx);
         } else {
-            let prov = self.cond_prov_of_raw(enclosing_cond);
-            self.set_undef_prov(name, prov);
+            self.set_undef_prov(name, saved_undef | pop_ctx);
+            self.set_skipped_macro_prov(name_str, saved_skipped);
         }
     }
 
@@ -1811,7 +1894,10 @@ impl PpRecord {
     }
 
     /// Records a `#define` or `#undef` directive met inside a skipped
-    /// conditional group (WP-3970).
+    /// conditional group (WP-3970), and records skipped-directive provenance
+    /// when the enclosing skipped conditional carries non-empty provenance
+    /// (HIGH-1, WP-3963: always for skipped `#define`, and for skipped `#undef`
+    /// when the macro is currently defined).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_skipped_macro(
         &mut self,
@@ -1823,10 +1909,19 @@ impl PpRecord {
         function_like: bool,
         cond: u32,
         parent: u32,
+        is_defined: bool,
     ) {
         debug_assert!(self.is_full(), "push_skipped_macro called on a Structure record");
         if !self.is_full() {
             return;
+        }
+        if let Some(name_str) = name.as_deref()
+            && (kind == SkippedMacroKind::Define || is_defined)
+        {
+            let prov = self.cond_prov_of_raw(cond);
+            if !prov.is_empty() {
+                self.or_skipped_macro_prov(name_str, prov);
+            }
         }
         let Ok(i) = u32::try_from(self.skipped_macros.len()) else { return };
         if i >= IX_MASK {
@@ -2464,6 +2559,9 @@ impl<'r, 's> Dumper<'r, 's> {
             if let IncOutcome::SkippedGuard { def: Some(def) } = x.outcome {
                 let _ = write!(out, " guard {}", self.def_key(def));
             }
+            if r.scope.is_full() {
+                Self::write_prov(out, x.provenance);
+            }
             if let Some(&n) = self.inst.get(i)
                 && n > 0
             {
@@ -2481,7 +2579,7 @@ impl<'r, 's> Dumper<'r, 's> {
 
     fn write_skipped_incs(&self, out: &mut String) {
         let r = self.r;
-        for x in &r.skipped_inclusions {
+        for (i, x) in r.skipped_inclusions.iter().enumerate() {
             if self.rec_builtin(x.hash) {
                 continue;
             }
@@ -2504,6 +2602,9 @@ impl<'r, 's> Dumper<'r, 's> {
                     out.push_str(" not-found");
                 }
                 SkippedIncResolution::Unresolved => {}
+            }
+            if r.scope.is_full() {
+                Self::write_prov(out, r.skipped_inclusion_provenance(SkippedIncIx(i as u32)));
             }
             if let Some(c) = x.cond() {
                 let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
@@ -2740,7 +2841,7 @@ impl<'r, 's> Dumper<'r, 's> {
 
     fn write_skipped_macros(&self, out: &mut String) {
         let r = self.r;
-        for x in &r.skipped_macros {
+        for (i, x) in r.skipped_macros.iter().enumerate() {
             if self.rec_builtin(x.hash) {
                 continue;
             }
@@ -2753,6 +2854,7 @@ impl<'r, 's> Dumper<'r, 's> {
             if x.function_like {
                 out.push_str(" fn");
             }
+            Self::write_prov(out, r.skipped_macro_provenance(SkippedMacroIx(i as u32)));
             let _ = write!(out, " dir {}..{}", self.file_loc(x.hash), self.file_loc(x.end));
             if let Some(c) = x.cond() {
                 let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));

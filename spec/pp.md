@@ -1119,7 +1119,9 @@ things happened:
     or `-imacros` (including post-PCH `-include`s), and transitively any
     files `#include`/`#include_next`/`#import`ed from within them at any
     depth, carry `DefSource::ForcedInclude` on their `#define`, `#undef`,
-    and inclusion rows, giving them `Provenance::CMDLINE` while preserving
+    and inclusion rows, and `Provenance::CMDLINE` on their conditional rows
+    (all non-`#endif` directives, unioned with condition and parent
+    provenance), giving them `Provenance::CMDLINE` while preserving
     their physical file keys (`file:offset`), directive spans, and include
     contexts.
   - *Transitive propagation (`Full` scope).* A `Definition` or `Undef`
@@ -1127,16 +1129,30 @@ things happened:
     `#undef` (or `pop_macro` restoring undefined) with non-empty provenance
     records that provenance for the symbol in a sorted `undef_prov` table
     until the symbol is next `#define`d (or unconditionally `#undef`d /
-    popped to undefined). An evaluated conditional directive (`#if`,
-    `#ifdef`, `#ifndef`, `#elif`, `#elifdef`, `#elifndef`) unions
-    `def.provenance` for every bound read and `undef_prov[name]` for every
-    unbound read with its enclosing conditional's provenance and (for
-    `#elif*` / `#else`) the preceding branch's provenance; `Dead` and
-    `NotEvaluated` branches inherit enclosing and preceding-branch
+    popped to undefined). A skipped `#define` inside a provenanced
+    conditional group (or a skipped `#undef` when the macro is currently
+    defined) OR-accumulates the enclosing conditional's provenance in a
+    name-keyed `skipped_macro_prov` table (without interning into
+    `Interner`), cleared on any live `#define` or `#undef` of that name.
+    `push_macro` saves the macro's current `(undef_prov, skipped_macro_prov)`
+    (unioned with any enclosing conditional / forced-include provenance at
+    the push site) on `Stage3::push_prov`, and `pop_macro` restores it
+    unioned with any enclosing conditional / forced-include provenance at
+    the pop site. An evaluated conditional directive (`#if`, `#ifdef`,
+    `#ifndef`, `#elif`, `#elifdef`, `#elifndef`) unions `def.provenance`
+    for every bound read, `undef_prov[name]` for every unbound read, and
+    `skipped_macro_prov[name]` for every read with its forced-include base
+    provenance, enclosing conditional's provenance, and (for `#elif*` /
+    `#else`) the preceding branch's provenance; `Dead` and `NotEvaluated`
+    branches inherit forced-include, enclosing, and preceding-branch
     provenance; `#endif` rows carry `Provenance::EMPTY`. An `Inclusion`
     unions `source.direct_provenance()`, its enclosing conditional's
-    provenance, and `def.provenance` for every macro expanded in its
-    operand or `#embed` parameters. Exposed via `Definition::provenance`,
+    provenance, `def.provenance | skipped_macro_prov[name]` for every
+    macro expanded in its operand or `#embed` parameters, and—when
+    skipped—the guard definition's provenance (`SkippedGuard`) or the
+    `once_prov[file]` recorded when `#pragma once` or `#import` (including
+    `#import` skipping a previously-`#include`d file, WP-3990) marked the
+    file once (`SkippedOnce`). Exposed via `Definition::provenance`,
     `Undef::provenance`, `Inclusion::provenance`,
     `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and
     `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
@@ -1155,7 +1171,11 @@ things happened:
   `cond()` (innermost enclosing skipped conditional), and `parent()`
   (enclosing inclusion instance). Recorded in `Full` scope only by a
   read-only scan of the file's raw bytes right after the directive keyword,
-  without mutating `Lexer` state, interning symbols in `Interner`, emitting
+  decoding UTF-8 scalar values with `XID_Start`/`XID_Continue` validation
+  and universal-character-names (`\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
+  `\N{...}`) into canonical UTF-8 matching `kiln_lex` (returning `None`
+  for any malformed or non-XID UCN rather than a truncated name), without
+  mutating `Lexer` state, interning symbols in `Interner`, emitting
   diagnostics on malformed lines, or expanding macros; zero cost when
   recording is off or in `Structure` scope.
 - `expansions_of(d)` lists the expansions of a definition (a scan).
@@ -1694,14 +1714,14 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `def <key> <name>[(<params>)] <source> [prov <cmdline|predefine|cmdline,predefine>] [dir <#>..<end>] = <body>
 [ended ...]`, `param <def> <i> <name> <loc> uses <b3:plain|str|paste[/va-opt]>...`,
 `undef <key> <name> [forced-include] [prov <flags>] ends <def>|none`,
-`skipped-def <key> <name>|- [fn] dir <#>..<end> [cond <cond-key>]`,
-`skipped-undef <key> <name>|- dir <#>..<end> [cond <cond-key>]`,
+`skipped-def <key> <name>|- [fn] [prov <flags>] dir <#>..<end> [cond <cond-key>]`,
+`skipped-undef <key> <name>|- [prov <flags>] dir <#>..<end> [cond <cond-key>]`,
 `exp <key> <name> def <def>
 [parent <exp>] end <loc> [flags] [args <a0>...]`, then
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
-[file <name>] [dir <n>] [guard <def>] [ctx i<n>]`,
+[file <name>] [dir <n>] [guard <def>] [prov <flags>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
-operand <lo>..<hi> [file <name>|not-found] [cond <cond-key>]`, `cond <key> <kind>
+operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
 <outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
@@ -1959,7 +1979,7 @@ directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 221; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 222; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
 per made row 8 bytes plus 4 per operand, per stringize entry with at

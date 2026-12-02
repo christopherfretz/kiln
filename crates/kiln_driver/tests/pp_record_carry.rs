@@ -1036,7 +1036,7 @@ int x = IMAC_M;
     assert!(snap.stdout.contains("DEP_G forced-include prov cmdline,predefine"), "{}", snap.stdout);
     assert!(snap.stdout.contains("FROM_SUB forced-include prov cmdline"), "{}", snap.stdout);
     assert!(snap.stdout.contains("skipped-def pre.h:"), "{}", snap.stdout);
-    assert!(snap.stdout.contains(" SKIP_FN_PCH fn dir "), "{}", snap.stdout);
+    assert!(snap.stdout.contains(" SKIP_FN_PCH fn prov cmdline dir "), "{}", snap.stdout);
     assert!(snap.stdout.contains("skipped-undef pre.h:"), "{}", snap.stdout);
 
     // 2. WP-3963: identical `-D_GNU_SOURCE` and `-D__STDC_HOSTED__=1` give the
@@ -1078,4 +1078,107 @@ int x = IMAC_M;
     );
     assert!(imac_dump.contains("ifdef not-taken prov cmdline"), "{imac_dump}");
     assert!(imac_dump.contains("ifdef taken prov cmdline"), "{imac_dump}");
+}
+
+/// Round-2 provenance tables (`skipped_macro_prov`, `push_prov`, `once_prov`)
+/// and WP-3990 (`#import` after `#include`) survive PCH snapshot round-trips
+/// with byte-identical `-fkiln-dump-pp-record` output vs plain `-include`.
+#[test]
+fn pch_snapshot_carries_r2_provenance_tables() {
+    let d = tree(
+        "wp3963-r2-carry",
+        &[
+            ("once.h", "#pragma once\nint from_once;\n"),
+            ("guard.h", "#ifndef G_H\n#define G_H 1\nint from_guard;\n#endif\n"),
+            ("plain.h", "int from_plain;\n"),
+            (
+                "pre.h",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#include \"plain.h\"
+#ifdef _GNU_SOURCE
+#define SKIPPED_G 1
+#endif
+#pragma push_macro(\"_GNU_SOURCE\")
+#define _GNU_SOURCE 2
+",
+            ),
+            (
+                "main.cpp",
+                "\
+#include \"once.h\"
+#include \"guard.h\"
+#import \"plain.h\"
+#include \"plain.h\"
+#ifndef SKIPPED_G
+int a = 1;
+#endif
+#pragma pop_macro(\"_GNU_SOURCE\")
+#ifdef _GNU_SOURCE
+int b = 1;
+#endif
+",
+            ),
+        ],
+    );
+
+    let p = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+
+    let snap = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+
+    let plain = ok(
+        &d,
+        &[
+            "-U_GNU_SOURCE",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-include",
+            "pre.h",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(snap.stdout, plain.stdout);
+
+    // MED-4 + WP-3990: SkippedOnce (`#pragma once` and `#import` after `#include`)
+    // and SkippedGuard in consumer all inherit `prov cmdline` from PCH.
+    assert!(snap.stdout.contains("skipped-once file once.h prov cmdline"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-guard file guard.h guard "), "{}", snap.stdout);
+    assert!(snap.stdout.contains(" prov cmdline"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("import \"plain.h\""), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-once file plain.h prov cmdline"), "{}", snap.stdout);
+    // HIGH-1: `#ifndef SKIPPED_G` in consumer gets `prov cmdline` from skipped `#define` in PCH.
+    assert!(snap.stdout.contains("ifndef taken prov cmdline"), "{}", snap.stdout);
+    // MED-2: `#ifdef _GNU_SOURCE` after `pop_macro` in consumer gets `prov cmdline` from PCH `push_macro`.
+    assert!(snap.stdout.contains("ifdef not-taken prov cmdline"), "{}", snap.stdout);
 }

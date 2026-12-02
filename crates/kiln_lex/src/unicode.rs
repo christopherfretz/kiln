@@ -54,12 +54,12 @@ pub(crate) fn ascii_ident_end(bytes: &[u8], from: usize) -> usize {
 }
 
 /// [lex.name]: a non-ASCII character with the `XID_Start` property.
-pub(crate) fn is_xid_start(c: char) -> bool {
+pub fn is_xid_start(c: char) -> bool {
     !c.is_ascii() && in_table(XID_START, c as u32)
 }
 
 /// [lex.name]: a non-ASCII character with the `XID_Continue` property.
-pub(crate) fn is_xid_continue(c: char) -> bool {
+pub fn is_xid_continue(c: char) -> bool {
     !c.is_ascii() && in_table(XID_CONTINUE, c as u32)
 }
 

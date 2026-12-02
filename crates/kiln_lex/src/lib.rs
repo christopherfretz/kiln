@@ -33,7 +33,7 @@ pub use options::{CStd, LexMode, LexOptions, Std};
 pub use spelling::{clean, source_offset, spelling};
 pub use token::{Encoding, Punct, TokFlags, TokKind, Token};
 pub use token_end::{token_end, token_end_split, token_range, token_range_split};
-pub use unicode::{NameMatch, is_identifier, lookup_char_name};
+pub use unicode::{NameMatch, is_identifier, is_xid_continue, is_xid_start, lookup_char_name};
 
 /// The Unicode version of the identifier tables ([lex.name] uses UAX #31
 /// `XID_Start`/`XID_Continue`).

@@ -12,10 +12,10 @@ exp forced-include-provenance.cpp:555 FORCED_TOP def forced_pre.h:8 end forced-i
 exp forced-include-provenance.cpp:568 FORCED_SUB def forced_sub.h:8 end forced-include-provenance.cpp:568
 exp forced-include-provenance.cpp:581 IMACROS_MAC def forced_imacros.h:36 end forced-include-provenance.cpp:581
 exp forced-include-provenance.cpp:595 DERIVED_SUB def forced-include-provenance.cpp:506 end forced-include-provenance.cpp:595
-inc command-line:1 -include "forced_imacros.h" entered file forced_imacros.h ctx i1
-inc command-line:2 -include "forced_pre.h" entered file forced_pre.h ctx i2
-inc forced_pre.h:21 include "forced_sub.h" name forced_pre.h:30..forced_pre.h:44 entered file forced_sub.h ctx i3 in i2
-skipped-inc forced-include-provenance.cpp:456 include "own.h" header-name operand forced-include-provenance.cpp:465..forced-include-provenance.cpp:472 cond forced-include-provenance.cpp:437
+inc command-line:1 -include "forced_imacros.h" entered file forced_imacros.h prov cmdline ctx i1
+inc command-line:2 -include "forced_pre.h" entered file forced_pre.h prov cmdline ctx i2
+inc forced_pre.h:21 include "forced_sub.h" name forced_pre.h:30..forced_pre.h:44 entered file forced_sub.h prov cmdline ctx i3 in i2
+skipped-inc forced-include-provenance.cpp:456 include "own.h" header-name operand forced-include-provenance.cpp:465..forced-include-provenance.cpp:472 prov cmdline cond forced-include-provenance.cpp:437
 cond forced-include-provenance.cpp:437 ifdef not-taken prov cmdline cond forced-include-provenance.cpp:443..forced-include-provenance.cpp:455 group forced-include-provenance.cpp:455..forced-include-provenance.cpp:473
 read forced-include-provenance.cpp:437 tested _GNU_SOURCE undefined at forced-include-provenance.cpp:444
 cond forced-include-provenance.cpp:473 endif closes open forced-include-provenance.cpp:437 cond forced-include-provenance.cpp:479..forced-include-provenance.cpp:479

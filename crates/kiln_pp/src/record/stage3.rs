@@ -3,10 +3,11 @@
 //! evaluated condition, the `__has_include` and feature queries, the
 //! `push_macro`/`pop_macro` events, and the nesting of conditionals.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use kiln_lex::Symbol;
+use kiln_lex::{Interner, Symbol};
 use kiln_snap::Snap;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
@@ -382,6 +383,26 @@ pub(super) struct Stage3 {
     /// (WP-3963, WP-3971). Kept sorted so snapshot encoding is deterministic.
     /// Empty in [`crate::PpRecordScope::Structure`] scope.
     undef_prov: Vec<(Symbol, Provenance)>,
+    /// Keyed by macro name: provenance of macros whose current state (defined
+    /// or undefined) was preserved because a `#define` (or an `#undef` of a
+    /// currently-defined macro) was skipped inside a provenanced conditional
+    /// group, or because a provenanced `pop_macro` restored an active
+    /// definition (WP-3963, WP-3970). Keyed by name rather than `Symbol` so
+    /// skipped-group scanning never mutates `Interner`. Cleared on live
+    /// `#define` / `#undef`, and saved/restored across `push_macro`/`pop_macro`.
+    /// Empty in [`crate::PpRecordScope::Structure`] scope.
+    skipped_macro_prov: BTreeMap<Box<str>, Provenance>,
+    /// Per macro symbol with open `push_macro` frames: saved
+    /// `(undef_prov, skipped_macro_prov)` pairs captured at each `push_macro`
+    /// (OR'd with any enclosing conditional / forced-include provenance at the
+    /// push site) so `pop_macro` restores `-U` and skipped-directive provenance
+    /// (WP-3963). Empty when no `push_macro` is active or in `Structure` scope.
+    push_prov: BTreeMap<Symbol, Vec<(Provenance, Provenance)>>,
+    /// Per file with `#pragma once` (or `#import`) registered under non-empty
+    /// provenance (e.g. inside `-include`/`-imacros`, a provenanced `#include`,
+    /// or a provenanced conditional), so subsequent `SkippedOnce` inclusions
+    /// inherit that provenance (WP-3963, WP-3971). Empty in `Structure` scope.
+    once_prov: BTreeMap<FileId, Provenance>,
     /// `(group start, CondIx)` sorted by start, built on demand for
     /// `conds.len()` rows.
     #[snap(skip)]
@@ -590,6 +611,21 @@ impl Stage3 {
         {
             return Err("the undef provenance map is invalid");
         }
+        if !self
+            .skipped_macro_prov
+            .iter()
+            .all(|(k, &p)| !k.is_empty() && !p.is_empty() && p.is_valid())
+        {
+            return Err("the skipped-macro provenance map is invalid");
+        }
+        if !self.push_prov.iter().all(|(&s, v)| {
+            sym(s) && !v.is_empty() && v.iter().all(|&(a, b)| a.is_valid() && b.is_valid())
+        }) {
+            return Err("the push-macro provenance stack is invalid");
+        }
+        if !self.once_prov.iter().all(|(&f, &p)| file(f) && !p.is_empty() && p.is_valid()) {
+            return Err("the pragma-once provenance map is invalid");
+        }
         Ok(())
     }
 
@@ -612,6 +648,9 @@ impl Stage3 {
             && self.stack_read_ranges.is_empty()
             && self.cond_prov.is_empty()
             && self.undef_prov.is_empty()
+            && self.skipped_macro_prov.is_empty()
+            && self.push_prov.is_empty()
+            && self.once_prov.is_empty()
     }
 
     pub(super) fn narrow_to_structure(&mut self) {
@@ -641,6 +680,9 @@ impl Stage3 {
         self.scratch_overflow = false;
         self.cond_prov = Vec::new();
         self.undef_prov = Vec::new();
+        self.skipped_macro_prov = BTreeMap::new();
+        self.push_prov = BTreeMap::new();
+        self.once_prov = BTreeMap::new();
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -663,6 +705,20 @@ impl Stage3 {
             + self.enclosing.capacity() * size_of::<u32>()
             + self.cond_prov.capacity() * size_of::<Provenance>()
             + self.undef_prov.capacity() * size_of::<(Symbol, Provenance)>()
+            + self
+                .skipped_macro_prov
+                .keys()
+                .map(|k| size_of::<(Box<str>, Provenance)>() + k.len())
+                .sum::<usize>()
+            + self
+                .push_prov
+                .values()
+                .map(|v| {
+                    size_of::<(Symbol, Vec<(Provenance, Provenance)>)>()
+                        + v.capacity() * size_of::<(Provenance, Provenance)>()
+                })
+                .sum::<usize>()
+            + self.once_prov.len() * size_of::<(FileId, Provenance)>()
             + self.cond_index.borrow().1.capacity() * size_of::<(Loc, u32)>()
     }
 }
@@ -871,10 +927,90 @@ impl PpRecord {
         }
     }
 
+    pub(super) fn or_skipped_macro_prov(&mut self, name: &str, prov: Provenance) {
+        if prov.is_empty() || name.is_empty() {
+            return;
+        }
+        if let Some(p) = self.s3.skipped_macro_prov.get_mut(name) {
+            *p |= prov;
+        } else {
+            self.s3.skipped_macro_prov.insert(name.into(), prov);
+        }
+    }
+
+    pub(super) fn set_skipped_macro_prov(&mut self, name: &str, prov: Provenance) {
+        if prov.is_empty() {
+            self.s3.skipped_macro_prov.remove(name);
+        } else if let Some(p) = self.s3.skipped_macro_prov.get_mut(name) {
+            *p = prov;
+        } else if !name.is_empty() {
+            self.s3.skipped_macro_prov.insert(name.into(), prov);
+        }
+    }
+
+    pub(super) fn clear_skipped_macro_prov(&mut self, name: &str) {
+        if !self.s3.skipped_macro_prov.is_empty() {
+            self.s3.skipped_macro_prov.remove(name);
+        }
+    }
+
+    pub(super) fn skipped_macro_prov_of(&self, name: &str) -> Provenance {
+        if self.s3.skipped_macro_prov.is_empty() {
+            return Provenance::EMPTY;
+        }
+        self.s3.skipped_macro_prov.get(name).copied().unwrap_or(Provenance::EMPTY)
+    }
+
+    /// Saves the current undefined / skipped-directive provenance of `name`
+    /// onto its `push_macro` provenance stack (MED-2, WP-3963).
+    pub(crate) fn push_macro_prov(
+        &mut self,
+        name: Symbol,
+        interner: &Interner,
+        forced_include: bool,
+        enclosing_cond: u32,
+    ) {
+        if !self.is_full() {
+            return;
+        }
+        let ctx = self.cond_prov_of_raw(enclosing_cond)
+            | if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
+        let u = self.undef_prov_of(name) | ctx;
+        let s = self.skipped_macro_prov_of(interner.as_str(name)) | ctx;
+        self.s3.push_prov.entry(name).or_default().push((u, s));
+    }
+
+    pub(super) fn pop_macro_prov(&mut self, name: Symbol) -> (Provenance, Provenance) {
+        let Some(v) = self.s3.push_prov.get_mut(&name) else {
+            return (Provenance::EMPTY, Provenance::EMPTY);
+        };
+        let top = v.pop().unwrap_or((Provenance::EMPTY, Provenance::EMPTY));
+        if v.is_empty() {
+            self.s3.push_prov.remove(&name);
+        }
+        top
+    }
+
+    pub(super) fn record_once_prov(&mut self, file: FileId, prov: Provenance) {
+        if prov.is_empty() {
+            return;
+        }
+        *self.s3.once_prov.entry(file).or_insert(Provenance::EMPTY) |= prov;
+    }
+
+    pub(super) fn once_prov_of(&self, file: FileId) -> Provenance {
+        if self.s3.once_prov.is_empty() {
+            return Provenance::EMPTY;
+        }
+        self.s3.once_prov.get(&file).copied().unwrap_or(Provenance::EMPTY)
+    }
+
     /// Conditional row `c` was pushed with `outcome`: it takes the pending
     /// reads if it was evaluated; `prev` is the previous row of the same
     /// conditional (`NONE` for openers / stray directives); `outer` is the row
-    /// whose group holds an opener (`NONE`).
+    /// whose group holds an opener (`NONE`); `base_prov` is `CMDLINE` inside a
+    /// forced-include file (WP-3971).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn attach_cond(
         &mut self,
         c: u32,
@@ -882,6 +1018,8 @@ impl PpRecord {
         outcome: CondOutcome,
         prev: u32,
         outer: u32,
+        base_prov: Provenance,
+        interner: &Interner,
     ) {
         let enc = if kind.is_opener() {
             outer
@@ -910,6 +1048,9 @@ impl PpRecord {
                     } else {
                         reads_prov |= self.undef_prov_of(rd.name);
                     }
+                    if !self.s3.skipped_macro_prov.is_empty() {
+                        reads_prov |= self.skipped_macro_prov_of(interner.as_str(rd.name));
+                    }
                 }
             }
             if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
@@ -932,7 +1073,7 @@ impl PpRecord {
                 let enc_prov = self.cond_prov_of_raw(enc);
                 let prev_prov =
                     if kind.is_opener() { Provenance::EMPTY } else { self.cond_prov_of_raw(prev) };
-                enc_prov | prev_prov | reads_prov
+                base_prov | enc_prov | prev_prov | reads_prov
             };
             self.s3.cond_prov.push(cond_prov);
         }
@@ -943,17 +1084,34 @@ impl PpRecord {
     /// parameters, in entry order), and merges expanded macros' provenance
     /// into `incs[i].provenance`. Zero cost when recording is in
     /// [`crate::PpRecordScope::Structure`] or no expansion was entered.
-    pub(crate) fn attach_inc_reads(&mut self, i: u32, exp0: u32) {
+    pub(crate) fn attach_inc_reads(&mut self, i: u32, exp0: u32, interner: &Interner) {
         if i != NONE {
             if self.is_full() && exp0 != NONE {
                 let n_exp = self.exp_count();
                 let mut exp_prov = Provenance::EMPTY;
                 for e in exp0..n_exp {
                     let def_ix = self.exps[e as usize].def;
-                    exp_prov |= self.defs[def_ix.index()].provenance;
+                    let def = &self.defs[def_ix.index()];
+                    exp_prov |= def.provenance;
+                    if !self.s3.skipped_macro_prov.is_empty() {
+                        exp_prov |= self.skipped_macro_prov_of(interner.as_str(def.def.name));
+                    }
                 }
+                let mut import_once = None;
                 if let Some(inc) = self.incs.get_mut(i as usize) {
                     inc.provenance |= exp_prov;
+                    if inc.kind == super::IncKind::Import
+                        && matches!(
+                            inc.outcome,
+                            super::IncOutcome::Entered { .. } | super::IncOutcome::SkippedOnce
+                        )
+                        && let Some(file) = inc.file
+                    {
+                        import_once = Some((file, inc.provenance));
+                    }
+                }
+                if let Some((file, prov)) = import_once {
+                    self.record_once_prov(file, prov);
                 }
             }
             self.attach_exp_reads(OWNER_INC | i, exp0);
