@@ -4526,7 +4526,19 @@ impl Cg<'_> {
         if let Some(d) = direct {
             self.target_feature_call_check(e, d);
         }
-        let vals = self.emit_call_args_for(&sig, &args, direct)?;
+        // clang `EmitCallExpr` / `EmitCallArgs`: an overloaded assignment or
+        // compound-assignment operator evaluates its right operand before its
+        // left operand ([over.match.oper]/2, [expr.ass]/1;
+        // `EvaluationOrder::ForceRightToLeft`). Applies to non-member
+        // compound assignments (`a += b`) and C++23 explicit-object-parameter
+        // (`deducing this`) assignment operators (`a = b`, `a += b`).
+        let rtl = ast.exprs.get(e).kind() == ExprKind::CXXOperatorCallExpr
+            && crate::class::is_assignment_operator(ast.exprs.operator_call_op(e));
+        let vals = if rtl {
+            self.emit_call_args_rtl(&sig, &args, direct)?
+        } else {
+            self.emit_call_args_for(&sig, &args, direct)?
+        };
         // WP-1485: -fcontracts-client-check= (spec/contracts.md §6.3).
         let mut dest = dest;
         let client = match direct.and_then(|d| self.client_checked(d)) {
@@ -4744,25 +4756,58 @@ impl Cg<'_> {
         args: &[ExprId],
         callee: Option<DeclId>,
     ) -> R<Vec<CallArg>> {
+        self.emit_call_args_ordered(sig, args, callee, false)
+    }
+
+    /// [`Self::emit_call_args_for`] evaluating arguments right-to-left while
+    /// preserving parameter order in the returned vector (for overloaded
+    /// assignment / compound-assignment `CXXOperatorCallExpr`, WP-3969).
+    pub(crate) fn emit_call_args_rtl(
+        &mut self,
+        sig: &Sig,
+        args: &[ExprId],
+        callee: Option<DeclId>,
+    ) -> R<Vec<CallArg>> {
+        self.emit_call_args_ordered(sig, args, callee, true)
+    }
+
+    fn emit_call_args_ordered(
+        &mut self,
+        sig: &Sig,
+        args: &[ExprId],
+        callee: Option<DeclId>,
+        rtl: bool,
+    ) -> R<Vec<CallArg>> {
         let ast = self.ast;
         let arg_tys: Vec<QualType> = args.iter().map(|&a| ast.exprs.get(a).ty()).collect();
-        let mut vals = Vec::with_capacity(args.len());
-        for (i, &a) in args.iter().enumerate() {
+        let mut vals: Vec<Option<CallArg>> = (0..args.len()).map(|_| None).collect();
+        let emit_one = |cg: &mut Self, i: usize, vals: &mut [Option<CallArg>]| -> R<()> {
+            let a = args[i];
             // clang `EmitCallArg`'s `DisableDebugLocationUpdates`.
-            let off = self.dbg_disable(ast.exprs.get(a).kind() == ExprKind::CXXDefaultArgExpr);
-            let v = self.emit_call_arg(sig.params[i], a, arg_tys[i]);
-            self.dbg_enable(off);
+            let off = cg.dbg_disable(ast.exprs.get(a).kind() == ExprKind::CXXDefaultArgExpr);
+            let v = cg.emit_call_arg(sig.params[i], a, arg_tys[i]);
+            cg.dbg_enable(off);
             let v = v?;
             // clang `EmitNonNullArgCheck`, after `EmitCallArg`, of an
             // argument that is not a reference binding.
             if let (Some(d), CallArg::Scalar(x)) = (callee, &v)
-                && self.referee(sig.params[i]).is_none()
+                && cg.referee(sig.params[i]).is_none()
             {
-                self.ub_nonnull_arg(d, i, a, *x)?;
+                cg.ub_nonnull_arg(d, i, a, *x)?;
             }
-            vals.push(v);
+            vals[i] = Some(v);
+            Ok(())
+        };
+        if rtl {
+            for i in (0..args.len()).rev() {
+                emit_one(self, i, &mut vals)?;
+            }
+        } else {
+            for i in 0..args.len() {
+                emit_one(self, i, &mut vals)?;
+            }
         }
-        Ok(vals)
+        Ok(vals.into_iter().map(|v| v.expect("every argument index visited once")).collect())
     }
 
     /// clang `EmitCallArg` of `a` (of type `ty`) for parameter type

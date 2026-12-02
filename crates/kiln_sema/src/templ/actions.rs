@@ -254,6 +254,7 @@ impl Sema<'_, '_> {
         prefix: Option<(DeclId, NnsId)>,
         name: Symbol,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         if let Some((p, pn)) = prefix
             && self.is_dependent_ctx(p)
@@ -306,8 +307,12 @@ impl Sema<'_, '_> {
             self.note_written_loc(WrittenKey::Nns(n), loc);
             return Some((self.decltype_scope_marker(), n));
         }
-        let (ctx, spelled) =
-            self.act_on_nested_name_written(prefix.map(|(p, n)| (p, Some(n))), name, loc)?;
+        let (ctx, spelled) = self.act_on_nested_name_written(
+            prefix.map(|(p, n)| (p, Some(n))),
+            name,
+            loc,
+            require_complete,
+        )?;
         let n = self.nns_component(prefix.map(|p| p.1), ctx, spelled);
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             self.note_written_loc(WrittenKey::Nns(n), loc);
@@ -455,6 +460,7 @@ impl Sema<'_, '_> {
         &mut self,
         ty: QualType,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
         if self.ast.types.flags(ty.ty()).contains(TypeFlags::DEPENDENT) {
@@ -466,7 +472,7 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         };
-        if !self.require_complete_nns(ty, loc) {
+        if require_complete && !self.require_complete_nns(ty, loc) {
             return None;
         }
         Some((self.ast.definition(r).unwrap_or(r), n))
@@ -499,6 +505,7 @@ impl Sema<'_, '_> {
         ty: QualType,
         template_kw: bool,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix, ty, template_kw });
         // A dependent `X<args>::` is completed at instantiation; its point
@@ -537,9 +544,11 @@ impl Sema<'_, '_> {
             }
         }
         if !self.is_dependent_type(ty) {
-            // [expr.prim.id.qual]/1: the class must be complete; an
-            // alias template specialization may name an enumeration.
-            if !self.require_complete_nns(ty, loc) {
+            // [expr.prim.id.qual]/1: the class must be complete when a
+            // member name follows `::`; a pointer-to-member declarator
+            // (`E<int>::*`, [dcl.mptr]/1, [temp.inst]/2, WP-3931) does not
+            // require completeness or instantiate the specialization.
+            if require_complete && !self.require_complete_nns(ty, loc) {
                 return None;
             }
             let t = &self.ast.types;
@@ -1890,18 +1899,20 @@ impl Sema<'_, '_> {
     /// made at its name, before its constraint-expression: its locus is
     /// immediately after its concept-name ([basic.scope.pdecl]), so the
     /// declarations in the constraint-expression follow it (spec/ast.md
-    /// §4.6). It stays out of lookup until [`Sema::act_concept`] (or
-    /// [`Sema::act_concept_failed`]) finishes it: the constraint-expression
-    /// does not find it ([temp.concept]).
+    /// §4.6). Clang 22 makes it visible to its own constraint-expression
+    /// unless the scope already declares that name.
     pub fn act_concept_start(
         &mut self,
         head: TemplateParamListId,
         name: Symbol,
         loc: Loc,
     ) -> DeclId {
+        let visible = self.clang_compat >= 22 && self.lookup_current_scope(name).is_empty();
         let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
         let c = self.builder().concept_deferred(h, head);
-        self.builder().unregister_name(c);
+        if !visible {
+            self.builder().unregister_name(c);
+        }
         c
     }
 
@@ -1909,6 +1920,7 @@ impl Sema<'_, '_> {
     /// failed to parse (diagnosed): invalid, out of lookup, with an error
     /// expression as its constraint.
     pub fn act_concept_failed(&mut self, c: DeclId, loc: Loc) {
+        self.builder().unregister_name(c);
         let e = self.act_on_error_expr(&[], loc);
         self.builder().set_concept_constraint(c, e);
         self.invalidate(c);
@@ -1928,6 +1940,9 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let _ = self.take_template_head(None);
         self.templ.cur = None;
+        // Check for previous declarations without finding the concept
+        // that was temporarily visible in its own definition.
+        self.builder().unregister_name(c);
         // [temp.concept]: a concept-definition inhabits a namespace scope
         // (clang `ActOnConceptDefinition`, at the name).
         if self.in_local_scope() || self.kind_of(self.ctx) == DeclKind::CXXRecord {

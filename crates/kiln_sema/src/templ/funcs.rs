@@ -594,9 +594,7 @@ impl Sema<'_, '_> {
         let head = self.at_explicit_head();
         let spec_head = if head { self.templ.explicit_spec.take() } else { None };
         let inst = if head { self.templ.explicit_inst.take() } else { None };
-        if let Some(spec_loc) = spec_head
-            && self.check_template_extern_c_linkage(spec_loc)
-        {
+        if spec_head.is_some() && self.templ.explicit_spec_c_linkage {
             self.templ.cur = None;
             self.templ.spec_own_header = None;
             if !self.templ.fn_def_next {
@@ -786,10 +784,9 @@ impl Sema<'_, '_> {
         ty: QualType,
         loc: Loc,
     ) -> Option<DeclId> {
-        let head = self.at_explicit_head();
-        if head
-            && let Some(spec_loc) = self.templ.explicit_spec.take()
-            && self.check_template_extern_c_linkage(spec_loc)
+        if self.at_explicit_head()
+            && self.templ.explicit_spec.take().is_some()
+            && self.templ.explicit_spec_c_linkage
         {
             return None;
         }
@@ -1815,8 +1812,8 @@ impl Sema<'_, '_> {
     /// ([temp.expl.spec]/7).
     pub(crate) fn act_on_explicit_member_var_spec(&mut self, m: DeclId, name_loc: Loc) -> bool {
         if self.at_explicit_head()
-            && let Some(spec_loc) = self.templ.explicit_spec
-            && self.check_template_extern_c_linkage(spec_loc)
+            && self.templ.explicit_spec.is_some()
+            && self.templ.explicit_spec_c_linkage
         {
             return false;
         }
@@ -1861,9 +1858,7 @@ impl Sema<'_, '_> {
         if self.templ.explicit_spec.is_none() || !self.at_explicit_head() {
             return;
         }
-        if let Some(spec_loc) = self.templ.explicit_spec.take() {
-            let _ = self.check_template_extern_c_linkage(spec_loc);
-        }
+        self.templ.explicit_spec = None;
         let Some((i, info)) = self.ast.member_spec_info(self.ast.first(p)).map(|(i, x)| (i, *x))
         else {
             return;

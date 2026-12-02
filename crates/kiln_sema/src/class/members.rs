@@ -483,10 +483,11 @@ impl Sema<'_, '_> {
             let Some(q) = n.ty() else { continue };
             let volatile = self.ast.types.effective_quals(q).is_volatile();
             if !self.is_literal_type(q) || volatile {
+                let fname = if n.name().is_empty() { self.ty_arg(q) } else { self.decl_arg(f) };
                 return msg.with_note(
                     self.diag(DiagId::note_non_literal_field, n.loc())
                         .arg(&rd)
-                        .arg(self.decl_arg(f))
+                        .arg(fname)
                         .arg(self.ty_arg(q))
                         .arg(u8::from(volatile)),
                 );

@@ -78,6 +78,11 @@ pub struct FrontEndOptions {
     /// spec/pp.md "Preprocessing record", WP-3729). Default:
     /// [`kiln_pp::PpRecordScope::Full`].
     pub pp_record_scope: kiln_pp::PpRecordScope,
+    /// Shadow preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
+    /// preprocessing", WP-3906): the record's reads say whether they may
+    /// differ without the volatile files' directives. Implies the full
+    /// record. Default: off.
+    pub pp_shadow: Option<kiln_pp::Shadow>,
     /// Resolve header-name operands of skipped-group inclusion directives
     /// (`PpOptions::pp_record_resolve_skipped`, spec/pp.md "Preprocessing
     /// record", WP-3865); implies `pp_record`. Off by default.
@@ -165,6 +170,7 @@ impl Default for FrontEndOptions {
             environment: Environment::process(),
             pp_record: false,
             pp_record_scope: kiln_pp::PpRecordScope::Full,
+            pp_shadow: None,
             pp_record_resolve_skipped: false,
             written_refs: false,
             written_ref_keys: false,
@@ -192,6 +198,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("environment", &self.environment)
             .field("pp_record", &self.pp_record)
             .field("pp_record_scope", &self.pp_record_scope)
+            .field("pp_shadow", &self.pp_shadow)
             .field("pp_record_resolve_skipped", &self.pp_record_resolve_skipped)
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
@@ -493,6 +500,8 @@ pub(crate) struct PpHooks {
     pub(crate) pp_record: bool,
     /// `FrontEndOptions::pp_record_scope`.
     pub(crate) pp_record_scope: kiln_pp::PpRecordScope,
+    /// `FrontEndOptions::pp_shadow`.
+    pub(crate) pp_shadow: Option<kiln_pp::Shadow>,
     /// `FrontEndOptions::pp_record_resolve_skipped`.
     pub(crate) pp_record_resolve_skipped: bool,
     /// `FrontEndOptions::consulted_bytes`.
@@ -844,6 +853,7 @@ fn run_here<R>(
             record_lookups: options.record_lookups,
             pp_record: options.pp_record || options.pp_record_resolve_skipped,
             pp_record_scope: options.pp_record_scope,
+            pp_shadow: options.pp_shadow.clone(),
             pp_record_resolve_skipped: options.pp_record_resolve_skipped,
             consulted_bytes: options.consulted_bytes,
             events,

@@ -1098,8 +1098,17 @@ translation unit that fails costs about what it costs clang:
   (clang's `MergeVarDeclTypes` for a local variable). An instantiated
   block-scope `extern` declaration keeps its function as its context but
   names the namespace-scope entity, which the mangler resolves
-  (spec/abi.md §8.27, WP-462). Test:
-  tests/conformance/basic.link/local-extern-template-pattern.cpp (WP-330).
+  (spec/abi.md §8.27, WP-462). Block-scope operator and literal-operator
+  declarations participate in the same redeclaration lookup (using
+  `redecl_candidates` for the enclosing namespace, including hidden
+  friends and inline namespaces, and `local_externs` by `DeclName` with
+  a sentinel `Symbol` for non-identifiers), enter `Scope::local_names`
+  for unqualified lookup, defer dependent-type redeclaration matching in
+  template patterns until instantiation, and are remapped from pattern
+  to instantiation in `Substituter::oper_rebuild_set` / `remap_oper_set`
+  (WP-3927). Test:
+  tests/conformance/basic.link/local-extern-template-pattern.cpp (WP-330),
+  tests/conformance/temp.inst/local-function-redecl-chain-run.cpp (WP-3927).
 - **`classify_name`** gives the parser a name's category: type,
   namespace, value, or undeclared.
   Landed (WP-140): a non-dependent typedef or alias qualifier is
@@ -3352,6 +3361,17 @@ instantiation unless stated.
     position on a function definition`. Test:
     `tests/conformance/ext.gnu.alias/alias-diagnostics.cpp`,
     `tests/conformance/ext.gnu.weak/weakref-diagnostics.cpp`.
+  - `internal_linkage` (GNU syntax or `clang::`; WP-807,
+    `internal_linkage.rs`): subjects are exactly a variable, a function
+    or a class; on a variable template's explicit or partial
+    specialization (clang's `VarTemplateSpecializationDecl` and
+    `VarTemplatePartialSpecializationDecl` are not plain `VarDecl`s) it
+    is `'internal_linkage' attribute only applies to variables,
+    functions and classes` (-Wignored-attributes) and dropped, so a
+    partial specialization's instantiations keep their usual linkage
+    (`template<class T> [[clang::internal_linkage]] int v<T*>`:
+    `_Z1vIPiE` is `linkonce_odr`, clang 19 and 22; WP-3942). Tests:
+    `tests/conformance/ext.gnu.internal_linkage/`.
   - `may_alias` (GNU syntax or `gnu::`; WP-423, clang `MayAliasAttr`):
     kept on any declaration without a diagnostic (no subject list); with
     arguments `'may_alias' attribute takes no arguments`. A GNU
@@ -4321,6 +4341,14 @@ instantiation unless stated.
   `tests/conformance/dcl.attr/attribute-after-definition*.{cpp,c}`; the
   order: `crates/kiln_driver/tests/driver.rs`
   `precede_definition_warning_before_redeclaration_errors`.
+  `internal_linkage` added by a redeclaration (`internal_linkage.rs`)
+  follows clang's order: `MergeVarDecl` merges the attributes first, so
+  on a variable after its definition it is that warning; a function's
+  is checked before `MergeFunctionDecl` merges anything, so it is
+  "'internal_linkage' attribute does not appear on the first
+  declaration" at the redeclaration's name, noting the previous
+  declaration, even after the definition (WP-3943;
+  `ext.gnu.internal_linkage/internal-linkage-after-function-definition.cpp`).
 - **Attribute namespaces** ([dcl.attr.grammar]/6, WP-373; clang
   `normalizeAttrScopeName`): the reserved spellings `__gnu__` and
   `_Clang` name the `gnu` and `clang` namespaces (`norm_attr_scope` in
@@ -5236,14 +5264,18 @@ instantiation unless stated.
     The storage class itself stays `None`, so the AST dump shows no
     `extern`, as in clang. `extern "C" int x; extern "C" int x = 1;`
     is a declaration followed by its definition.
-  - [dcl.link]/6-7 (`extern_c.rs`, WP-3921, WP-3922, WP-3923):
+  - [dcl.link]/6-7 (`extern_c.rs`, WP-3921, WP-3922, WP-3923, WP-3936):
     `Sema::extern_c` maps each name declared as a C-linkage function or
     variable (non-template; namespace-scope, unqualified friend in a class
     inside `extern "C"`, or block-scope function / `extern` variable
-    declaration inside `extern "C"`) to its latest declaration, recorded
-    after declaration attributes are attached (`act_on_declarator`,
+    declaration inside `extern "C"`, including lambdas and non-dependent
+    or instantiated generic-lambda declarations) to its latest declaration,
+    recorded after declaration attributes are attached (`act_on_declarator`,
     `declare_friend_fn`) so `Ast::is_extern_c` sees `internal_linkage`
-    attributes as well as `static` and `const`. An unqualified function or
+    attributes as well as `static` and `const`. Return-type conflicts
+    between two `extern "C"` declarations check `enclosing_linkage_lang`
+    so block-scope declarations inside `extern "C"` match clang 19
+    (`ovl_diff_return_type`) and clang 22 (`conflicting_types`). An unqualified function or
     variable declared with C language linkage that finds no redeclaration
     by ordinary lookup links to that entity's redecl group, so two
     `extern "C" void f();` in different namespaces (including friends and
@@ -5820,9 +5852,24 @@ specification as written (`TypeNames` prints ` noexcept`,
   newest *valid* corresponding declaration; when only invalid ones
   correspond, the new declaration is invalid without a diagnostic and
   without being compared. A name whose lookup finds only invalid
-  functions resolves a call against the last one found (so an
-  inviable call is still `no matching function`); a reference to an
-  invalid function is an erroneous expression without a diagnostic.
+  functions is an erroneous expression without a diagnostic (clang's
+  `CheckDeclInExpr`, WP-3943): a call of it in an operand, an
+  initializer or a `return`, a qualified one, and a name not called
+  report nothing more. The exception is an unqualified callee the
+  parser classified first, where clang's `ClassifyName` forms the
+  overload set without that check: the name starts a statement or a
+  condition, starts a parenthesized expression or a template argument,
+  or follows a comma operator (the declaration scan,
+  `Scan::decl_specifier`, or `isNotExpressionStart` after a comma, notes
+  it: `Parser::note_classified`, the latest eight token locations). The
+  call is then resolved against the last invalid function found (so an
+  inviable call is still `no matching function`). A redeclaration of a
+  friend with a default argument ("must be the only declaration",
+  [dcl.fct.default]/4) is invalid and redeclares nothing, as clang's
+  `MergeCXXFunctionDecl` failure. Tests:
+  `expr.prim.id/invalid-function-reference-recovery.cpp`,
+  `dcl.fct.default/friend-default-arg-redeclared-recovery.cpp`,
+  `dcl.fct.default/friend-default-arg-extern-c-run.cpp`.
   A function template whose function is invalid (a parameter type that
   names no type) is invalid too (`finish_template_pattern`); an id-expression
   whose lookup finds it beside other declarations ignores it
@@ -7333,11 +7380,13 @@ Names there are not odr-used.
   the function or variable has no definition yet (a defaulted or deleted
   function counts as defined).
 - A default argument is potentially evaluated only where a call uses it
-  ([dcl.fct.default]/5; clang's `PotentiallyEvaluatedIfUsed`): the uses
-  recorded while one is parsed (in place or replayed,
-  `begin_default_arg_uses` / `end_default_arg_uses`) move to the stored
-  argument and are recorded again at each call that uses it
-  (`queue_default_arg_uses`).
+  ([dcl.fct.default]/5, clang's `PotentiallyEvaluatedIfUsed`). Parsing and
+  conversion record the argument's uses of undefined entities and
+  deferred function instantiations on the stored expression. A call
+  replays these uses immediately, including a call written in another
+  default argument (clang's `CheckCXXDefaultArgExpr`,
+  `queue_default_arg_uses`). This keeps the order of deferred definitions
+  in `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
@@ -7346,8 +7395,9 @@ Names there are not odr-used.
   at the use. Skipped: deduction guides, invalid declarations, `weakref`
   and `alias` entities, variables with an initializer on any
   redeclaration (an in-class static member initializer), builtins,
-  pure virtual functions (kiln does not tell a virtual call from a
-  qualified one), and anything in namespace `std` or nested in it (the
+  pure virtual functions (only a qualified call that does not form a
+  pointer to member, or a destructor call, marks one used:
+  spec/landed/abi/WP-3867.md "USED"), and anything in namespace `std` or nested in it (the
   evaluator supplies the `std::meta` metafunctions and a `constexpr`
   `std::uncaught_exceptions` without a definition).
 - The classification, in order:

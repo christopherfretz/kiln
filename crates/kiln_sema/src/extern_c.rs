@@ -146,14 +146,15 @@ impl Sema<'_, '_> {
         name: Symbol,
         is_var: bool,
         is_internal: bool,
+        dependent: bool,
         at: Loc,
     ) -> Option<DeclId> {
-        if self.is_c() || self.in_template() {
+        if self.is_c() || (self.in_template() && dependent) {
             return None;
         }
         let c = !is_internal && self.enclosing_linkage_lang(self.ctx) == Some(LinkageLang::C);
         let global = self.ast.enclosing_namespace(self.ctx) == self.ast.tu;
-        if !c && !global {
+        if !c && (!global || self.in_template()) {
             return None;
         }
         if let Some(&prev) = self.extern_c.get(&name) {
@@ -213,7 +214,8 @@ impl Sema<'_, '_> {
     /// constrained friends, and internal-linkage entities).
     pub(crate) fn record_extern_c(&mut self, name: Symbol, d: DeclId) {
         if self.is_c()
-            || self.in_template()
+            || (self.in_template()
+                && self.ast.decls.get(d).ty().is_none_or(|t| self.ast.types.is_dependent(t)))
             || !matches!(self.kind_of(d), DeclKind::Function | DeclKind::Var)
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).flags().contains(kiln_ast::decl::DeclFlags::INVALID)
@@ -234,11 +236,18 @@ impl Sema<'_, '_> {
     /// enclosing context `ctx`, through any kind of context (clang's
     /// `isLinkageSpecContext`).
     pub(crate) fn enclosing_linkage_lang(&self, ctx: DeclId) -> Option<LinkageLang> {
+        let ls = self.enclosing_linkage_spec(ctx)?;
+        self.ast.decls.scope(ls)?.linkage_lang()
+    }
+
+    /// The innermost linkage specification lexically enclosing context
+    /// `ctx` ([`Self::enclosing_linkage_lang`]).
+    pub(crate) fn enclosing_linkage_spec(&self, ctx: DeclId) -> Option<DeclId> {
         let mut c = Some(ctx);
         for _ in 0..10_000 {
             let x = c?;
             match self.kind_of(x) {
-                DeclKind::LinkageSpec => return self.ast.decls.scope(x)?.linkage_lang(),
+                DeclKind::LinkageSpec => return Some(x),
                 DeclKind::TranslationUnit => return None,
                 _ => {}
             }
@@ -299,46 +308,6 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// The innermost lexically enclosing `extern "C"` linkage specification
-    /// of `ctx`, if any (clang `DeclContext::isInExternCContext` with the
-    /// `LinkageSpecDecl` anchor). Walks through classes, functions,
-    /// namespaces, and export blocks; an intervening `extern "C++"` stops
-    /// the walk and returns `None`.
-    pub(crate) fn enclosing_extern_c_spec(&self, ctx: DeclId) -> Option<DeclId> {
-        let mut c = Some(ctx);
-        for _ in 0..10_000 {
-            let x = c?;
-            if self.kind_of(x) == DeclKind::LinkageSpec {
-                return self
-                    .ast
-                    .decls
-                    .scope(x)
-                    .is_some_and(|s| s.linkage_lang() == Some(LinkageLang::C))
-                    .then_some(x);
-            }
-            if self.kind_of(x) == DeclKind::TranslationUnit {
-                return None;
-            }
-            c = self.ast.decls.lexical_ctx(x).or_else(|| self.ast.decls.get(x).ctx());
-        }
-        None
-    }
-
-    /// [temp.pre]/4 (clang `CheckTemplateDeclScope`, `err_template_linkage`):
-    /// templates (including explicit and partial specializations) must have
-    /// C++ linkage. Diagnoses at `loc` with `note_extern_c_begins_here` and
-    /// returns `true` when lexically inside an `extern "C"` linkage
-    /// specification.
-    pub(crate) fn check_template_extern_c_linkage(&mut self, loc: Loc) -> bool {
-        let Some(ls) = self.enclosing_extern_c_spec(self.ctx) else {
-            return false;
-        };
-        let note = self.diag(DiagId::note_extern_c_begins_here, self.ast.decls.get(ls).loc());
-        let msg = self.diag(DiagId::sema_template_linkage, loc).with_note(note);
-        self.emit(msg);
-        true
-    }
-
     /// Whether record `r` is eligible for `-Wextern-c-compat`: a non-lambda
     /// `struct` or `union` without bases inside an `extern "C"` context,
     /// neither dependent, templated, a specialization, nor instantiated.
@@ -359,7 +328,7 @@ impl Sema<'_, '_> {
             && !self.ast.decls.get(r).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
             && self.ast.instantiated_from(r).is_none()
             && self.ast.described_template(first).is_none()
-            && self.enclosing_extern_c_spec(r).is_some()
+            && self.enclosing_linkage_lang(r) == Some(LinkageLang::C)
     }
 
     /// clang `-Wextern-c-compat` (`Sema::CheckCompletedCXXClass`,

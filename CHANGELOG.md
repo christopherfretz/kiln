@@ -8,16 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-3958)
+### Fixed (WP-3958, WP-3986a)
 
 - Diagnostic parity fixes matching clang 19 and clang 22:
   - Added `-Wextern-c-compat` (`Group::ExternCCompat`, `sema_extern_c_compat`)
     warning on C-like `struct`/`union` definitions in `extern "C"` contexts
-    that have size 0 in C and non-zero size in C++, together with `[temp.pre]/4`
-    `templates must have C++ linkage` (`sema_template_linkage`, noting the
-    enclosing `extern "C"` specification); `extern "C"` structs whose only
-    member is a variable, class, or alias member template still emit
-    `-Wextern-c-compat` while member function templates do not, matching clang.
+    that have size 0 in C and non-zero size in C++ (suppressing dependent,
+    templated, specialized, and instantiated records); `extern "C"` structs
+    whose only member is a variable, class, type-alias, or friend class
+    template still emit `-Wextern-c-compat` while member or friend function
+    templates do not, matching clang.
+  - Extended `[temp.pre]/6` `templates must have C++ linkage`
+    (`sema_template_c_linkage`, WP-3943) recovery across explicit/partial
+    specializations and nested templates inside class templates in `extern "C"`
+    (WP-3986a): enclosing class templates, partial specializations, and
+    explicitly specialized member classes in the same `extern "C"` block
+    suppress duplicate nested template diagnostics (including inside deferred
+    member function bodies), while function templates and generic lambdas in
+    `extern "C"` still diagnose nested local-class member templates, matching
+    clang 19 and 22.
   - `internal_linkage` attribute checks (`check_internal_linkage_attrs`) now
     consult `attr_merge_prev` so invalid variable and out-of-line static data
     member redefinitions after a definition emit the `-Wignored-attributes`
@@ -35,9 +44,241 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     specifier`) no longer mark the `DeclSpec` invalid, keeping the preceding
     valid specifier so subsequent calls and uses (such as `extern mutable int
     bl(int); bl(1, 2);`) are still checked.
-  - PCH snapshot `FORMAT_VERSION` bumped 220 → 221 for the two new `DiagId`s
-    (`sema_extern_c_compat`, `sema_template_linkage`); no BMI or AST schema
-    changes.
+  - PCH snapshot `FORMAT_VERSION` bumped 226 → 227 for `sema_extern_c_compat`
+    (`Group::ExternCCompat`) and removal of `HeadBuild::c_linkage`; no BMI
+    capsule or BMI image schema changes.
+
+### Fixed (WP-3946)
+
+- Aggregate and union constants containing vectors whose LLVM IR ABI
+  alignment exceeds C++ record alignment (such as `<3 x double>`,
+  `<4 x double>`, `<2 x fp128>`, and `<3 x fp128>` on AArch64, where C++
+  vector alignment caps at 16 bytes) now emit packed IR struct constants
+  `<{ ... }>` with explicit padding matching `sizeof(T)`, fixing wrong
+  array element strides (e.g. `ga[1].tail` reading padding `0` instead of
+  the element value).
+  - Removed the erroneous 16-byte ABI alignment cap on `D::Vector` in
+    `Cg::ir_layout`, matching LLVM's uncapped `DataLayout` vector alignment
+    on both AArch64 and x86-64.
+  - Routed `Cg::union_const` through `build_struct_const` so union
+    constants with an active member whose IR alignment does not divide the
+    union size (or 1-byte tail padding) emit packed literal structs.
+
+### Fixed (WP-3969, WP-3976)
+
+- **WP-3969:** Overloaded assignment and compound-assignment operators (`=`,
+  `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `<<=`, `>>=`) invoked in
+  operator notation (`CXXOperatorCallExpr`) now evaluate their right-hand
+  operand before their left-hand operand in both constant evaluation (Oven)
+  and runtime codegen across member, non-member, explicit-object-parameter
+  (`deducing this`), virtual, trivial, by-value, reference, and `sret` forms
+  (`[over.match.oper]/2`, P0145R3), while `<<`, `>>`, `[]`, `->*`, `,`, `&&`,
+  `||` and explicit `.operator=(...)` / `operator+=(...)` calls keep
+  left-to-right order (matching clang 19 and 22 on aarch64 and x86_64).
+- **WP-3976:** Gated union active-member activation by assignment during
+  constant evaluation on C++20+ (`P1330R0`), rejecting active-member changes
+  in C++17 and earlier with clang's exact `assignment to member ...` /
+  `member call on member ...` notes while keeping assignments to the already
+  active member and whole-union trivial copy/move assignments valid; restored
+  C++14 RHS-first evaluation for inline trivial `operator=` in Oven.
+
+### Fixed (WP-3947, WP-3948, WP-3940)
+
+- **WP-3947:** Constexpr union active-member activation (`Op::SetActive`) and
+  active-member checks (`Op::ActiveCheck`) are now deferred until the full
+  lvalue chain—including array subscript indices—has been evaluated, so
+  expressions such as `u.b[(u.a[0] = 7, 1)] = 5;` and `u.b[u.a[0]] = 5;`
+  activate `b` at store time after evaluating the index (and reject reading
+  `u.a[0]` afterwards), compound assignment / increment / read checks see
+  index side effects, parenthesized/comma/conditional LHS forms outside
+  `S(E)` do not change the active member, and trivial `CXXOperatorCallExpr`
+  `operator=` evaluates its RHS before its LHS per `[expr.ass]/1`.
+- **WP-3948:** Fixed literal-type and C++20 `constexpr` destructor checks for
+  classes with virtual bases (`[basic.types.general]/10`, `[class.dtor]/9`):
+  `Sema::has_constexpr_dtor` and `special_member_bits` now check subobject
+  `constexpr` destructors recursively in C++20 for implicit and in-class
+  defaulted destructors (rejecting unions and anonymous-union structs holding
+  a class with a virtual base as non-literal, and rejecting defaulted
+  `constexpr` destructors on wrappers), require `TRIVIAL_DTOR` before C++20
+  (so defaulted virtual destructors are not literal in C++17), and print
+  anonymous-union field types in `note_non_literal_field`.
+- **WP-3940:** Under C++20+, `Oven::has_constant_destruction` now skips
+  `Op::SetVptr` on unbacked `Origin::External` objects during `destroy_var`,
+  so local objects with an implicitly- or explicitly-`constexpr` defaulted or
+  empty virtual destructor have constant destruction and emit no destructor
+  call (matching clang 19 and 22 on both aarch64 and x86_64), while virtual
+  calls on non-`const` objects inside a destructor still read the missing
+  vptr and keep the call.
+
+### Fixed (WP-3927, WP-3936, WP-3944)
+
+- **WP-3927:** Block-scope function declarations (including overloaded
+  operators such as `operator==`, literal operators such as
+  `operator""_k`, and declarations matching hidden friends) inside
+  function-template instantiations, class-template member functions, and
+  generic lambdas now chain onto their enclosing namespace-scope entity
+  in either order (`find_prev_function` now searches `redecl_candidates`
+  with full `DeclName`, records block-scope operators/literal operators
+  in `local_externs` and `Scope::local_names`, defers dependent-type
+  block-scope function matching until instantiation, preserves
+  `FnStorage::Extern` in `pattern_declspec`, and remaps pattern
+  block-scope operator declarations in `Substituter::oper_rebuild_set` /
+  `remap_oper_set`; found by a tooling client). No PCH or module image
+  schema change.
+- **WP-3936:** Block-scope `extern` declarations inside `extern "C"`
+  blocks (member functions, lambdas, lambdas in namespaces, members of
+  classes in unnamed namespaces, lambdas in member functions, and
+  generic-lambda instantiations; covered by WP-3923 + WP-3927; found by
+  a tooling client) now also report clang 22's `conflicting types`
+  diagnostic on return-type mismatch (`enclosing_linkage_lang` instead
+  of `ctx_is_extern_c`) and diagnose non-dependent `extern "C"`
+  conflicts in generic lambdas in either order, while leaving
+  non-`extern "C"` block-scope declarations and non-`extern` locals
+  unchained. No PCH or module image schema change.
+- **WP-3944:** `extern "C"` internal-linkage separation (A1:
+  `__attribute__((internal_linkage))` in separate namespaces inside
+  `extern "C"`) and friend-in-`extern "C"` cross-namespace chaining
+  (A2), covered by WP-3921 and WP-3922, verified with AST redeclaration
+  chain tests and clang-19 `nm` parity.
+
+### Fixed (WP-3949)
+
+- `cargo xtask release-gate run` deleted `oss-llvm_clang`'s build tree as
+  soon as the row finished, so `oss-llvm_selfhost`, which builds with that
+  tree's clang, failed at once with "which is not built". A row's build
+  tree is now kept while a pending row (one this run has not started, or
+  any row without a done record for this commit and `kiln++`) is staged on
+  it (`stage_of`), and deleted after the last such row has run; a run that
+  ends with a kept tree prints its path and size. A staged row whose
+  parent's tree is gone, or whose parent is not done for this commit and
+  `kiln++`, fails before building and names the `--step <parent>,<row>
+  --redo` command to run (spec/harness.md "Release gate").
+
+### Fixed (WP-3950)
+
+- A constant union whose active member is a bit-field (`union { int i : 3;
+  long l; }` initialized with `.i = 1`) is emitted as clang emits it: one
+  `i8` per byte the bit-field covers, with the bits outside the field zero,
+  then the padding (`{ i8 1, [7 x i8] undef }`), instead of the bit-field's
+  storage unit type (`{ i32 1, [4 x i8] undef }`). The same holds for arrays
+  of unions, unions in classes, a local's `__const` copy, template parameter
+  objects and C. A one-byte union tail is `i8` padding, not `[1 x i8]`, as
+  in clang (spec/codegen.md "Constants").
+
+### Fixed (WP-3866)
+
+- The written-reference table's ranges are half-open and ordered in one
+  location space (spec/ast.md §18.2.1). A name re-measured from the
+  source text in an included header (a specialization or instantiation
+  target, a deduction guide's or constructor's declarator-id) no longer
+  gets an end before its start. A name with non-ASCII characters is
+  measured whole, and a name followed by Unicode whitespace ends at the
+  name. An operator-function-id or conversion-function-id whose
+  `operator` a macro spells while the next token is written in the file
+  (`R{}.OP==(r)` with `#define OP operator`) is recorded as the file
+  characters from the invocation through that token
+  (`SourceManager::one_space_range`). A name with a universal-character-name
+  (`caf\u00e9`, `\U...`, `\N{...}`) or a line splice is measured whole, not
+  up to its first backslash.
+- A name that is not one run of source text in one location space
+  (`operator` before an `#include` whose header spells `==`; a macro
+  invocation that spells more than the name, `W(R{}.OP) == r`; a name
+  built by `__VA_OPT__` with text after it in the body) is recorded with
+  its first token as the range and flagged inexact (`REF_INEXACT`, dumped
+  `inexact`). The first case crashed a debug build; the others recorded
+  text that is not the name. The check fails closed: a name of more than
+  one token that is longer than the parser's 32-token window, an
+  `#include` or directive between two of its tokens, tokens from two
+  arguments of one macro invocation (`P(operator, ==)`, also through a
+  nested macro, `#define P(a, b) I(a) b`, or with a body token between
+  them, `PK(operator, int)` with `#define PK(a, b) a const b`), an empty
+  macro expansion between a token and the edge of its argument
+  (`W(operator EF(junk)) ==`, `W(EF(junk) operator) ==`, also behind a
+  `//` comment), an argument whose invocation spells other arguments
+  that the body drops (`W(SEL(junk, operator)) ==` with
+  `#define SEL(a, b) b`), a function-like macro whose body spells a
+  token of the name while its arguments are not blank
+  (`OPN(junk) ==` with `#define OPN(z) operator`, `operator EQF(junk)`,
+  a directive between its parentheses), and a range of a macro body that
+  would cover a parameter (`M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`) also make it inexact.
+- A constructor's or destructor's ref-qualifier error in a header
+  entered twice is reported once per entry, as clang 19 does; it was
+  reported once.
+
+### Added (WP-3866)
+
+- `KILN_VERIFY_WRITTEN_REFS=1` records the written-reference table and
+  checks every entry against the range contract at the end of the unit
+  (error `drv_verify_written_refs`), as `-fkiln-dump-written-refs` also
+  does. `SourceManager::loc_in_range_of` and
+  `SourceManager::one_space_range`, `SourceManager::gap_range`, and
+  `kiln_lex::is_unicode_whitespace`.
+
+### Added (WP-3961)
+
+- Written-reference lookup routes (spec/ast.md §18.16.4): an unqualified
+  call or operator found through using-directives gets one complete
+  `Ordinary` route per directive path instead of `routes=incomplete`:
+  several directives nominating the same namespace (in one scope, as a
+  source file and a file it includes both write, or in a block scope, an
+  enclosing namespace and an inline namespace) give one route each, and a
+  chain of directives (`b` nominates `c`, `c` nominates `a`) gives one
+  route naming the whole path, a diamond one route per path, a cycle no
+  extra route. `scope` follows [namespace.udir]/2 (the nearest namespace
+  enclosing the nominated namespace and the first directive's scope).
+  Routes through directives are ordered by their directives in
+  declaration order.
+- `RouteKind::Ordinary::udir` is now an `Option<UdirPath>`:
+  `UdirPath::One(DeclId)` for one directive, `UdirPath::Chain(UdirChainId)`
+  for two or more (interned; `WrittenRefs::udir_chain`), with
+  `WrittenRefs::udir_path` and `WrittenRefs::route_udirs` returning the
+  directives as a slice either way. The dump keeps `udir=X` for one
+  directive and prints a chain as `udir=X>Y`. Carried by precompiled
+  headers (snapshot format 225) and module images (image version 123).
+- Unqualified lookup with many using-directives in scope: the walk's
+  directive set is indexed by hash and the directives consumed at a scope
+  are taken in one pass (each was a linear scan per directive).
+
+### Added (WP-3959)
+
+- Written references: `route_state(id) -> RouteState { NotInScope,
+  Complete, Incomplete }` (with `spec_route_state`, `subst_route_state`,
+  `token_less_route_state`, `route_state_of`, and the
+  `Ast::token_less_route_state` forwarder), a three-valued read of a
+  row's lookup routes. spec/ast.md §18.16.1 now states that a route set
+  is present on every row it puts in scope and absent otherwise, so
+  `NotInScope` means "not a lookup of this kind", never "unknown"; the
+  route invariant test checks it (presence invariant P) over the
+  written-reference corpus, and an ignored variant over
+  `<bits/stdc++.h>` or any `KILN_REFS_TU`. The dump is unchanged.
+
+### Fixed (WP-3959)
+
+- Written references: the per-specialization row of an instantiated
+  unqualified call kept only its selected function, without `how`, the
+  ADL set or the lookup routes, when building the call instantiated a
+  constexpr winner's definition whose own overload resolutions (an
+  overloaded member call such as `c.begin()`) overwrote the
+  last-resolution slot before the call's lookup was described. The
+  call's rows are now kept until it is described (spec/ast.md §18.9.4,
+  §18.16).
+
+### Fixed (WP-3954, WP-3938)
+
+- Queue template calls in default arguments at the point where a call uses
+  the default, preserving Clang's deferred lambda emission order.
+- Assign internal anonymous class names when their inline members are first
+  mangled, before later uses consume the same counter.
+- Diagnose a concept that refers to itself at the reference, with a note at
+  the concept declaration, in Clang 22 compatibility mode.
+
+### Fixed (WP-3965, WP-3968)
+
+- Instantiate class-scope explicit specializations of member class
+  templates with the enclosing class's arguments (CWG 727).
+- Emit namespace-scope friend function definitions once when their
+  friend declarations appear in an explicitly instantiated class template.
 
 ### Added (WP-3885)
 
@@ -66,6 +307,89 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     multiple), and `routes=`.
   - Carried through PCH snapshots (`FORMAT_VERSION` 217) and C++20 module
     declaration images (`IMAGE_VERSION` 120).
+
+### Fixed (WP-3913, WP-3914, WP-3915)
+
+- **WP-3913:** Freezing `long double` (`x86_fp80`) vector constants on
+  x86-64 now checks each lane's initialized value length (`value_len`,
+  10 bytes for x87 80-bit extended) rather than its 16-byte stride with
+  tail padding in `Oven::walk`, preserving real lane values in IR
+  constants, constant evaluation, NTTP equivalence, and Itanium
+  mangling. `IrType::Vector` and codegen `ir_layout` also use LLVM's
+  80-bit element size for `x86_fp80` vectors so structs holding odd-lane
+  `long double` vectors (`ext_vector_type(3)`) emit matching tail
+  padding.
+- **WP-3914:** Array reference and pointer non-type template arguments
+  with qualification conversions (`const`, `volatile`, `const volatile`,
+  multi-dimensional arrays, struct arrays, multi-level pointer
+  conversions, and known-to-unknown bound array conversions) now compare
+  similar types (`TypeContext::similar`, `[conv.qual]/2`) in mangling
+  `lvalue_path`, `Sema::is_subobject_ptr` / `subobject_path`,
+  `nttp_value_expr`, and constant printing, emitting whole-object `cv`
+  conversions instead of `so` subobjects while keeping subobject `so`
+  and no-conversion forms intact.
+- **WP-3915:** Unified vector byte-size calculation in `AstNames::size_of`
+  and `kiln_abi::layout` onto `TargetTypes::vector_width_align_bits`
+  (and fixed `_BitInt` element sizing in `AstNames::size_of` via
+  `TargetTypes::bit_int_size_align_bits`), guarded by an exhaustive
+  `kiln_abi` unit test covering every `VectorKind` and element type on
+  AArch64 and x86-64.
+
+### Added (WP-3935, WP-3937, WP-3945)
+
+- **WP-3935:** Added public `Ast::is_inline_namespace(ns) -> bool` in
+  `crates/kiln_ast/src/linkage.rs` right beside `Ast::is_anonymous_namespace`
+  (with `AstBuilder::is_inline_namespace` delegating to it), reporting
+  per-entity namespace inlineness from the original definition's
+  `NamespaceData::INLINE` bit across reopenings (`false` for non-namespaces).
+- **WP-3937:** Added public `Ast::alias_chain(d)` in
+  `crates/kiln_ast/src/ast.rs` beside `Ast::resolve_alias`, yielding each
+  intermediate `NamespaceAlias` in hop order through the final `Namespace`
+  (canonical first declaration, matching `resolve_alias`), empty for
+  non-aliases, bounded to `10_000` hops, reusing `using_target` with zero
+  new AST storage.
+- **WP-3945:** Made `Ast::is_file_context(d) -> bool` public in
+  `crates/kiln_ast/src/linkage.rs` with a `MAX_CTX` loop bound (and
+  `kiln_abi::mangle` delegating to it) and documented it in `spec/ast.md`
+  §4.5 (`Ast::enclosing_namespace` is covered by WP-3924, #1045).
+
+### Changed (WP-3934)
+
+- **WP-3934:** Documented and pinned kiln's consistent acceptance of
+  `__typeof_unqual__(type)` in all disambiguated C++ type-id contexts
+  (template arguments, parameter lists, `sizeof`, `alignof`, C-style casts,
+  parenthesized `new (...)`) as an intentional extension in `spec/parse.md`
+  (where clang 19/22 omit `kw___typeof_unqual` from C++ type-id
+  disambiguation despite accepting it in `using`/`typedef`/`static_cast`/bare
+  `new`/`catch`/`requires`), verified by `ext.gnu.typeof/unqual-type-id.cpp`.
+
+### Fixed (WP-3926, WP-3931, WP-3939)
+
+- **WP-3926:** Mangling a generic or templated lambda whose trailing
+  requires-clause names its own init-capture(s) no longer recurses forever
+  through `operator()`'s requires-clause and overflows the stack: `Mangler`
+  tracks active `encoding_stack` and `active_requires`, encodes references
+  to the lambda's own init-capture as implicit-object member access
+  (`dtdefpT <source-name>`, non-primary) matching `[expr.prim.lambda.capture]/6`,
+  and guards `Mangler::encoding` against general cycles (failing closed via
+  `unmangleable`).
+- **WP-3931:** Forming a pointer-to-member type or declaring a non-type
+  template parameter of pointer-to-member type whose class is an incomplete
+  class template specialization (`template<class> struct E; template<int E<int>::*> int m();`,
+  including through type aliases, `decltype(...)`, member classes, and splices)
+  no longer requires the class to be complete or implicitly instantiates it
+  when `::` is immediately followed by `*` (`[dcl.mptr]/1`, `[temp.inst]/2`),
+  while value-typed incomplete class NTTPs and nested member-class lookups
+  (`E<int>::Inner::*`) continue to be rejected as in clang.
+- **WP-3939:** Lambda expressions (as well as nested class definitions,
+  consteval blocks, and GNU statement expressions) appearing inside an
+  explicit specialization's, partial specialization's, or explicit
+  instantiation's template arguments, parameter types, or trailing return
+  type (`template<> struct X<decltype([] { int k2 = 0; return k2; }())> {};`)
+  no longer inherit the enclosing declaration's pending `template<>` /
+  `[extern] template` / template-head state (`Sema::hide_open_heads` now
+  clears all pending template-declaration markers and `parse_lambda_expr`
+  saves and restores them across the lambda).
 
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
@@ -199,6 +523,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`new (H2(1)) int`, `new (H2{1}) int`) remain placement arguments
   (WP-3917). Found by a tooling client.
 
+### Fixed (WP-3903, WP-3904, WP-3905)
+
+- A `.*` / `->*` that reaches a union member now designates that member in
+  constant evaluation: `(u.*pm)[2]` and `(u.*pm) + 1 - u.b` with `pm =
+  &U::b` step within `b`, not a sibling array member over the same bytes
+  (both were rejected), and the template argument `(u.*pm) + 1` no longer
+  collides with `&u.a[1]` ("duplicate explicit instantiation"; the two
+  symbols now match clang's). A member pointer template argument whose
+  base conversion path has no record layout is an internal error instead
+  of a silently wrong `this` adjustment in its symbol.
+- A subscript of a union array member whose element lvalue is only
+  loaded, or only written by an assignment, compound assignment or
+  increment whose result is discarded (directly or through a `.` member,
+  base class or `.*`), is tagged with the member only where a sibling
+  array of that element type has another extent, so
+  `union { int a[64]; int b[64]; }` subscripts in `x += u.a[i]`,
+  `u.a[i] += 3;` and `v.b[i].e += 1;` take the untagged fast path again
+  (a 9-16% regression since WP-3869). Any other subscript stays fully
+  tagged, so a reference that outlives the access (`int &r = ++u.b[1]`,
+  `int &r = ++v.b[1].e`, `&(u.b[1] = 7)`) still designates its member.
+- The "in call to" note of a constant evaluation prints a pointer argument
+  through the union member it was formed through (`&u.b[0]`, not the
+  active member's `&u.a[0]`). `std::construct_at` of a subobject of an
+  inactive union member was already rejected before C++26; a test pins it.
+
 ### Fixed (WP-3883, WP-3884)
 
 - Template-argument value printing in entity keys (`AstNames::for_keys` /
@@ -289,6 +638,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `TT x(i)`) is a dependent type in the pattern rather than an
   undeduced placeholder, so tooling that reads the pattern sees a
   type-dependent expression.
+
 ### Added (WP-3900, WP-3901)
 
 - A declaration-order contract for tooling clients (spec/ast.md §4.6):

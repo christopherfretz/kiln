@@ -152,7 +152,7 @@ pub(crate) fn c99_incompat(c: char, first: bool) -> Option<bool> {
 /// Non-ASCII characters clang treats as whitespace (with
 /// `ext_unicode_whitespace`): the Unicode `White_Space` characters beyond
 /// ASCII, except U+0085 and U+180E which clang also accepts.
-pub(crate) fn is_unicode_whitespace(c: char) -> bool {
+pub fn is_unicode_whitespace(c: char) -> bool {
     matches!(
         c,
         '\u{0085}' | '\u{00A0}' | '\u{1680}' | '\u{180E}' | '\u{2000}'

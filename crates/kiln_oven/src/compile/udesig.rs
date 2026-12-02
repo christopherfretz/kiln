@@ -31,6 +31,9 @@ const MAX_CHAIN: usize = 64;
 /// The most element positions an array step expands to; past it a union
 /// level is tagged without looking (a tag is never wrong, only slower).
 const MAX_OFFSETS: usize = 64;
+/// The most subobjects a sibling member's array search visits
+/// ([`Compiler::tag_array_chain`]); past it the level is tagged.
+const MAX_VISITS: usize = 4096;
 
 /// One step of a member access chain, outermost access first.
 #[derive(Clone, Copy)]
@@ -50,6 +53,126 @@ impl Compiler<'_> {
     /// member holds the object or one of its scalars; returns the register holding
     /// the result.
     pub(super) fn tag_union_chain(&mut self, e: ExprId, q: u32) -> u32 {
+        self.tag_chain(e, q, false)
+    }
+
+    /// [`Compiler::tag_union_chain`] for the base of a subscript that
+    /// reads or writes an element of array member `e` (`u.a[i]`, the
+    /// member access itself checks the active member): only a union level
+    /// where another member holds an array of one of `e`'s element types
+    /// (at any array depth) at overlapping bytes with a different extent is
+    /// tagged, for the element step stays in `e` and not in that sibling
+    /// ([`crate::ty::Types::extent_picked`], WP-3869). Members such as
+    /// `union { int a[64]; int b[64]; }` have one extent, so a subscript of
+    /// either keeps the untagged fast path (WP-3904).
+    pub(super) fn tag_array_chain(&mut self, e: ExprId, q: u32) -> u32 {
+        self.tag_chain(e, q, true)
+    }
+
+    /// The arrays an object of array type `t` at offset 0 is made of, its
+    /// arrays of arrays included (start, element count, element type);
+    /// `None` when not an array or past [`MAX_OFFSETS`] rows (then every
+    /// level that may be confused is tagged).
+    fn array_extents(&self, mut t: OTy) -> Option<Vec<(u64, u64, OTy)>> {
+        let types = &self.o.types;
+        let mut starts = vec![0u64];
+        let mut out = Vec::new();
+        while let TyKind::Array { elem, n } = types.kind(t) {
+            out.extend(starts.iter().map(|&s| (s, n, elem)));
+            if !matches!(types.kind(elem), TyKind::Array { .. }) {
+                break;
+            }
+            if starts.len().saturating_mul(n as usize) > MAX_OFFSETS {
+                return None;
+            }
+            let es = types.size(elem);
+            starts = starts.iter().flat_map(|&s| (0..n).map(move |i| s + i * es)).collect();
+            t = elem;
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Whether a member of union `rec` other than `idx` holds an array of
+    /// an element type of `ours` (arrays relative to each offset of
+    /// `offs` in the union) at overlapping bytes with another start or
+    /// element count: the extent of an untagged element pointer could be
+    /// that sibling's ([`crate::ty::Types::extent`]). True when the
+    /// search is too large to finish.
+    fn sibling_extent_differs(
+        &self,
+        rec: OTy,
+        idx: usize,
+        offs: &[u64],
+        ours: &[(u64, u64, OTy)],
+    ) -> bool {
+        let t = &self.o.types;
+        if offs.len().saturating_mul(ours.len()) > MAX_PAIRS {
+            return true;
+        }
+        let span = |s: u64, n: u64, e: OTy| (s, s + n.saturating_mul(t.size(e)).max(1));
+        t.fields(rec).iter().enumerate().any(|(j, g)| {
+            if j == idx || g.width.is_some() || t.holds_no_data(g.ty) {
+                return false;
+            }
+            let mut theirs = Vec::new();
+            let mut budget = MAX_VISITS;
+            if !self.arrays_alike(g.ty, g.offset, ours, &mut theirs, &mut budget) {
+                return true;
+            }
+            theirs.iter().any(|&(s2, k, e2)| {
+                let (a2, b2) = span(s2, k, e2);
+                offs.iter().any(|&r| {
+                    ours.iter().any(|&(s1, n1, e1)| {
+                        let (a1, b1) = span(r + s1, n1, e1);
+                        a1 < b2 && a2 < b1 && (a1 != a2 || n1 != k) && t.alike(e1, e2)
+                    })
+                })
+            })
+        })
+    }
+
+    /// Pushes the arrays (start, element count, element type) inside an
+    /// object of type `t` at `base` whose element type is alike one of
+    /// `ours`; false when more than [`MAX_LEAVES`] are found or `budget`
+    /// subobjects are visited.
+    fn arrays_alike(
+        &self,
+        t: OTy,
+        base: u64,
+        ours: &[(u64, u64, OTy)],
+        out: &mut Vec<(u64, u64, OTy)>,
+        budget: &mut usize,
+    ) -> bool {
+        let types = &self.o.types;
+        let Some(b) = budget.checked_sub(1) else { return false };
+        *budget = b;
+        match types.kind(t) {
+            TyKind::Array { elem, n } => {
+                if ours.iter().any(|&(_, _, e)| types.alike(e, elem)) {
+                    out.push((base, n, elem));
+                    if out.len() > MAX_LEAVES {
+                        return false;
+                    }
+                }
+                if !matches!(types.kind(elem), TyKind::Array { .. } | TyKind::Record { .. }) {
+                    return true;
+                }
+                let es = types.size(elem);
+                (0..n).all(|i| self.arrays_alike(elem, base + i * es, ours, out, budget))
+            }
+            TyKind::Record { .. } => types
+                .fields(t)
+                .iter()
+                .filter(|f| f.width.is_none())
+                .all(|f| self.arrays_alike(f.ty, base + f.offset, ours, out, budget)),
+            _ => true,
+        }
+    }
+
+    /// [`Compiler::tag_union_chain`]; `extent_only`: a union level is
+    /// tagged only where a sibling's array extent may differ
+    /// ([`Compiler::tag_array_chain`]).
+    fn tag_chain(&mut self, e: ExprId, q: u32, extent_only: bool) -> u32 {
         let steps = self.chain_steps(e);
         if !steps.iter().any(|s| {
             matches!(s, Step::Field { rec, .. }
@@ -61,8 +184,11 @@ impl Compiler<'_> {
         if self.o.types.holds_no_data(fty) {
             return q;
         }
+        // The extent-only mode compares the arrays `e` is made of, not
+        // scalars.
+        let arrays = if extent_only { self.array_extents(fty) } else { None };
         let mut leaves = Vec::new();
-        let mut wide = !self.scalar_leaves(fty, 0, &mut leaves);
+        let mut wide = arrays.is_none() && !self.scalar_leaves(fty, 0, &mut leaves);
         let mut q = q;
         // The offsets of `e`'s object in the object of the current step.
         let mut offs: Vec<u64> = vec![0];
@@ -83,19 +209,22 @@ impl Compiler<'_> {
                     // that member holds too.
                     let t = &self.o.types;
                     let wide = wide || offs.len() * leaves.len() > MAX_PAIRS;
-                    let shared = fs.iter().enumerate().any(|(j, g)| {
-                        j != idx
-                            && g.width.is_none()
-                            && !t.holds_no_data(g.ty)
-                            && (wide
-                                || offs.iter().any(|&r| {
-                                    (r >= g.offset && t.has_subobject(g.ty, r - g.offset, fty))
-                                        || leaves.iter().any(|&(d, lt)| {
-                                            r + d >= g.offset
-                                                && t.has_subobject(g.ty, r + d - g.offset, lt)
-                                        })
-                                }))
-                    });
+                    let shared = match &arrays {
+                        Some(ours) if !wide => self.sibling_extent_differs(rec, idx, &offs, ours),
+                        _ => fs.iter().enumerate().any(|(j, g)| {
+                            j != idx
+                                && g.width.is_none()
+                                && !t.holds_no_data(g.ty)
+                                && (wide
+                                    || offs.iter().any(|&r| {
+                                        (r >= g.offset && t.has_subobject(g.ty, r - g.offset, fty))
+                                            || leaves.iter().any(|&(d, lt)| {
+                                                r + d >= g.offset
+                                                    && t.has_subobject(g.ty, r + d - g.offset, lt)
+                                            })
+                                    }))
+                        }),
+                    };
                     if shared {
                         let r = self.reg();
                         let aux = crate::kbc::UNION_DESIG | (idx as u32) << 4;

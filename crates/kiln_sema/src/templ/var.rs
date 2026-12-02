@@ -593,9 +593,8 @@ impl Sema<'_, '_> {
         let r = if let Some(head) = head {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
-            if let Some(spec_loc) = self.templ.explicit_spec.take()
-                && self.check_template_extern_c_linkage(spec_loc)
-            {
+            self.templ.explicit_spec = None;
+            if self.templ.explicit_spec_c_linkage {
                 self.templ.cur = None;
                 self.discard_resolved_nttp_exprs(&sid.args);
                 return None;
