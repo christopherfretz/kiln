@@ -3955,7 +3955,19 @@ impl crate::Ast {
     /// instantiated from, a variable template's specialization to its
     /// template. `None` for a row without an entity.
     pub fn spec_origin(&self, r: &SpecRef) -> Option<DeclId> {
-        let mut d = self.first(self.strip_shadow(r.found.or(r.entity)?));
+        let raw = self.strip_shadow(r.found.or(r.entity)?);
+        // Step through `instantiated_from` on `raw` before canonicalizing to
+        // `first` only for block-scope declarations (whose pattern's semantic
+        // context is a function): an instantiated block-scope function
+        // declaration may have chained onto an earlier namespace-scope
+        // declaration (`first(raw)` is the namespace-scope one), while the
+        // pattern's dependent block-scope declaration was unchained (WP-3927).
+        let mut d = self
+            .instantiated_from(raw)
+            .filter(|&p| {
+                self.decls.get(p).ctx().is_some_and(|c| self.decls.get(c).kind().is_function())
+            })
+            .map_or_else(|| self.first(raw), |p| self.first(p));
         // A member of a member class is instantiated from the member of
         // the pattern's member class: one step per enclosing
         // instantiation. A variable template's specialization (a row

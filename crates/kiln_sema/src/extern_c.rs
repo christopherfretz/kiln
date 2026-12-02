@@ -146,14 +146,15 @@ impl Sema<'_, '_> {
         name: Symbol,
         is_var: bool,
         is_internal: bool,
+        dependent: bool,
         at: Loc,
     ) -> Option<DeclId> {
-        if self.is_c() || self.in_template() {
+        if self.is_c() || (self.in_template() && dependent) {
             return None;
         }
         let c = !is_internal && self.enclosing_linkage_lang(self.ctx) == Some(LinkageLang::C);
         let global = self.ast.enclosing_namespace(self.ctx) == self.ast.tu;
-        if !c && !global {
+        if !c && (!global || self.in_template()) {
             return None;
         }
         if let Some(&prev) = self.extern_c.get(&name) {
@@ -213,7 +214,8 @@ impl Sema<'_, '_> {
     /// constrained friends, and internal-linkage entities).
     pub(crate) fn record_extern_c(&mut self, name: Symbol, d: DeclId) {
         if self.is_c()
-            || self.in_template()
+            || (self.in_template()
+                && self.ast.decls.get(d).ty().is_none_or(|t| self.ast.types.is_dependent(t)))
             || !matches!(self.kind_of(d), DeclKind::Function | DeclKind::Var)
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).flags().contains(kiln_ast::decl::DeclFlags::INVALID)
