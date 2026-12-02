@@ -2279,6 +2279,23 @@ Tests: `tests/conformance/dcl.attr.cconv/ir-swiftcall-{x86_64,aarch64}.cpp`,
 `swiftasync-musttail-{x86_64,aarch64}.cpp`, `swiftcall-diags-x86_64.cpp`,
 `x86-interrupt-ir-x86_64.cpp`.
 
+## Emission query
+
+`kiln_abi::emission` (`EmissionQuery` on `Ast`, `Emit`) answers, for a
+function or a dynamic class's vtable, whether this translation unit
+defines the symbol, defines it only when used, expects it elsewhere,
+has no symbol for it, or cannot tell (a closed list). Code generation's
+linkage decisions are the same code (`fn_def_linkage`,
+`set_def_linkage`, `defined_elsewhere`, `discardable_fn`,
+`vtable_linkage` match over `Emit`'s answers). Whether a definition is
+emitted at all also depends on what the unit uses, which the query does
+not see; that the answers agree with the emitted symbols, and with
+their linkage, is enforced by a differential test over the corpus. The
+answer type, the rule order, the
+vtable mapping, the closed `Unknown` list, the USED contract for pure
+virtual functions and the differential test are in
+`spec/landed/abi/WP-3867.md`.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of
