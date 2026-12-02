@@ -17,7 +17,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Check the initializer of a static data member declared `consteval` as
   `constexpr` after diagnosing the invalid specifier.
 - Preserve the deleted state when `= delete` redefines a function with a
-  body, so a later call diagnoses the deleted overload.
+  body, so later unqualified and qualified calls diagnose the deleted function.
 - Identify a previous class member definition in redeclaration notes,
   including when its body is pending delayed parsing.
 - Suppress repeated C-linkage diagnostics for templates inside an enclosing
