@@ -29,7 +29,7 @@ use crate::constfold::int_info;
 use crate::conv::{self, ArithConvKind, ConvCtx, ConvError};
 use crate::init::InitList;
 use crate::literal;
-use crate::lookup::LookupKind;
+use crate::lookup::{Found, LookupKind, WalkProvenance};
 use crate::overload::oper::{OperForm, OperResult};
 use crate::type_diff::DiffArgs as _;
 use crate::vector_ops::VecParts;
@@ -2227,6 +2227,26 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Looks up a qualified expression name and carries the namespace
+    /// walk to its written-reference row. The namespace lookup records
+    /// its lookup-time mark through `lookup_in_dn` in either mode.
+    pub(crate) fn lookup_qualified_expr_name(
+        &self,
+        qualifier: DeclId,
+        name: DeclName,
+    ) -> (Found, Option<WalkProvenance>) {
+        if self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            let (found, walk) =
+                self.lookup_qualified_walk(qualifier, name, LookupKind::Ordinary, true);
+            (found, Some(walk))
+        } else {
+            (self.lookup_qualified_dn(qualifier, name, LookupKind::Ordinary), None)
+        }
+    }
+
     /// [`Sema::act_on_id_expression`] for any unqualified-id: an
     /// identifier, an operator-function-id or a conversion-function-id
     /// ([expr.prim.id.unqual]/1; WP-121).
@@ -2258,7 +2278,7 @@ impl Sema<'_, '_> {
             None => self.declare_implicit_named_in_scope(name),
         }
         let (found, walk_prov) = match qualifier {
-            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            Some(q) => self.lookup_qualified_expr_name(q, name),
             None if self.records_written_refs() && self.inst.stack.is_empty() => {
                 let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
                 (f, Some(p))
