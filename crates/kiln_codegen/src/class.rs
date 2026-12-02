@@ -867,18 +867,23 @@ impl Cg<'_> {
     }
 
     /// The linkage clang gives a definition of function `d`
-    /// (`getFunctionLinkage`, as [`Cg::set_def_linkage`] sets it).
+    /// (`getFunctionLinkage` → `getLLVMLinkageForDeclarator`), which
+    /// [`Cg::set_def_linkage`] sets: a match over
+    /// [`kiln_abi::emission::Emit::definition`], with `weak` for a GNU
+    /// `weak` one (ahead of the inline and `available_externally` rules)
+    /// and `available_externally` for a definition kept under an explicit
+    /// instantiation declaration or `gnu_inline` (spec/abi.md "Emission
+    /// query").
     pub(crate) fn fn_def_linkage(&self, d: DeclId) -> Linkage {
-        if self.fn_internal(d) {
-            Linkage::Internal
-        } else if self.is_available_externally_fn(self.ast.first(d)) {
-            Linkage::AvailableExternally
-        } else if self.is_explicit_inst_definition(d) {
-            Linkage::WeakOdr
-        } else if self.fn_is_inline(d) {
-            Linkage::LinkOnceOdr
-        } else {
-            Linkage::External
+        use kiln_abi::emission::{Always, Emission, OnUse};
+        match self.em().definition(d) {
+            Emission::OnUse(OnUse::Internal) => Linkage::Internal,
+            Emission::Always(Always::Weak) => Linkage::Weak,
+            Emission::OnUse(_) if self.ast.is_weak_decl(d) => Linkage::Weak,
+            _ if self.is_available_externally_fn(self.ast.first(d)) => Linkage::AvailableExternally,
+            Emission::Always(Always::WeakOdr) => Linkage::WeakOdr,
+            Emission::OnUse(_) => Linkage::LinkOnceOdr,
+            _ => Linkage::External,
         }
     }
 
@@ -909,8 +914,9 @@ impl Cg<'_> {
         {
             return Ok(false);
         }
+        // A weak (`weak_odr`, `weak`) one is in the `D5` comdat.
         let linkage = self.fn_def_linkage(d);
-        if linkage == Linkage::WeakOdr {
+        if matches!(linkage, Linkage::WeakOdr | Linkage::Weak) {
             return Ok(false);
         }
         // A defaulted destructor's synthesized body is on its first
@@ -987,7 +993,10 @@ impl Cg<'_> {
         if declaration
             || matches!(
                 target_linkage,
-                Linkage::LinkOnceOdr | Linkage::WeakOdr | Linkage::AvailableExternally
+                Linkage::LinkOnceOdr
+                    | Linkage::WeakOdr
+                    | Linkage::Weak
+                    | Linkage::AvailableExternally
             )
         {
             return Ok(false);
@@ -2793,7 +2802,7 @@ pub(crate) fn is_trivially_copyable(ast: &kiln_ast::Ast, q: QualType) -> bool {
 }
 
 /// clang `CXXOperatorCallExpr::isAssignmentOp`.
-fn is_assignment_operator(op: kiln_ast::names::OverloadedOperator) -> bool {
+pub(crate) fn is_assignment_operator(op: kiln_ast::names::OverloadedOperator) -> bool {
     use kiln_ast::names::OverloadedOperator as O;
     matches!(
         op,

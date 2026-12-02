@@ -65,6 +65,7 @@ impl Sema<'_, '_> {
     /// explicit specialization ([temp.expl.spec]/1). Paired with
     /// [`Sema::act_explicit_spec_end`].
     pub fn act_explicit_spec_start(&mut self, loc: Loc) {
+        self.check_explicit_spec_c_linkage(loc);
         self.templ.explicit_spec = Some(loc);
         self.templ.explicit_depth = self.inst.stack.len();
     }
@@ -269,6 +270,7 @@ impl Sema<'_, '_> {
             let _ = self.check_extra_spec_headers(qualifier, 0);
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
+            let _ = self.check_template_c_linkage(Loc::INVALID);
             TagForm::Partial
         } else if self.templ.head_mismatch {
             return Err(());
@@ -990,7 +992,7 @@ impl Sema<'_, '_> {
     /// `template<> class X<args>` ([temp.expl.spec]): the specialization,
     /// checked against its previous state (clang's
     /// `CheckSpecializationInstantiationRedecl`).
-    fn act_on_explicit_class_spec(
+    pub(super) fn act_on_explicit_class_spec(
         &mut self,
         keyword: TagKeyword,
         tmpl: DeclId,
@@ -1020,13 +1022,28 @@ impl Sema<'_, '_> {
                 let note = self
                     .diag(DiagId::note_instantiation_required_here, info.point_of_instantiation)
                     .arg(explicit);
-                // clang: `Context.getTypeDeclType(PrevDecl)`, fully scoped
-                // (`N::X<short>::M<int>`).
-                let t = self.tag_type(spec);
+                // Clang prints the template-id alone while instantiating
+                // a class-scope specialization with its enclosing class.
+                let name = if self.kind_of(self.ctx) == DeclKind::CXXRecord
+                    && self.inst_template(info.template) != info.template
+                {
+                    let mut name = self.unqualified_decl_name(tmpl);
+                    let names = crate::names::sema_names(self);
+                    let args = self.ast.types.canonical_args(info.args);
+                    kiln_ast::types::write_arg_list_scoped(
+                        &self.ast.types,
+                        &names,
+                        args,
+                        &mut name,
+                    );
+                    name
+                } else {
+                    self.decl_ty_str(self.tag_type(spec))
+                };
                 let d = self
                     .diag(DiagId::sema_spec_after_instantiation, name_loc)
                     .range(range)
-                    .arg(self.decl_ty_str(t))
+                    .arg(name)
                     .with_note(note);
                 self.emit(d);
                 return Err(());

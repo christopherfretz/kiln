@@ -552,13 +552,19 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     `AggExprEmitter::VisitBinAssign` and
     `VisitPointerToDataMemberBinaryOperator`; WP-1739);
   - an assignment operator call (`CXXOperatorCallExpr` with `=`, `+=`,
-    ... and a member callee) evaluates its right operand before the
-    object (clang `EvaluationOrder::ForceRightToLeft`): a trivial
-    copy/move assignment emits the source lvalue, then the object, then
-    the `memcpy` (nothing for an empty class); any other assignment
-    operator emits its argument, then the object, then names the callee.
-    `a.operator=(b)` keeps object-first order (WP-172;
-    `tests/codegen/assign_rhs_first.cpp`).
+    ..., `>>=`) evaluates its right operand before its left operand
+    (clang `EvaluationOrder::ForceRightToLeft`): for a member callee
+    (`emit_method_call`), a trivial copy/move assignment emits the source
+    lvalue, then the object, then the `memcpy` (nothing for an empty
+    class), and any other member assignment operator emits its argument,
+    then the object, then names the callee; for a non-member compound
+    assignment or a C++23 explicit-object-parameter (`deducing this`)
+    assignment operator (`emit_call_inner` / `emit_call_args_rtl`),
+    arguments are emitted right-to-left while keeping parameter order in
+    the call. Explicit `a.operator=(b)` and `operator+=(a, b)` calls keep
+    left-to-right order (WP-172, WP-3969;
+    `tests/codegen/assign_rhs_first.cpp`,
+    `tests/codegen/overloaded_operator_eval_order.cpp`).
   - a call of a builtin (callee a `BuiltinFnToFnPtr` cast of a
     `kiln_ast::decl::builtin` function) is never a call of the builtin
     (`builtins.rs`, clang `EmitBuiltinExpr`; landed in WP-088):
@@ -985,14 +991,23 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     The full decision rules, from `EmitAutoVarInit` to
     `EmitCXXConstructExpr`, are in `spec/landed/codegen/WP-1008.md`.
 - Constants (`consts.rs`): a union constant is its active member followed
-  by `[N x i8] undef` padding, typed as the union when the element types
+  by `[N x i8] undef` padding (one byte: `i8 undef`; zero bytes instead
+  where C's padding is zeroed), typed as the union when the element types
   match its IR type, else as a literal struct. The active member is the
   one the initializer list names, else the one the Oven recorded in the
   frozen image (`ByteImage::unions`; matched by offset and by the
   member's context, so nested unions at one offset resolve), so a union
   made active by an assignment in a constructor body or by a trivial copy
   assignment (libc++'s `std::string` constructors) is emitted, as clang
-  emits its `APValue` (WP-212). An image with no recorded member is
+  emits its `APValue` (WP-212). An active bit-field is not its storage
+  unit's type: as clang's `ConstantAggregateBuilder::addBits`, it is one
+  `i8` per byte its bits cover from the union's start (bits outside the
+  field zero), so `union { int i : 3; long l; }` with `.i = 1` is
+  `{ i8 1, [7 x i8] undef }` and a 40-bit field is five `i8`s; the
+  padding follows (WP-3950, `tests/codegen/union_bitfield_const.cpp`,
+  `tests/c/dcl/union-bitfield-constant-ir.c`). Every union constant (globals, arrays of unions, a local's
+  `__const` copy, template parameter objects) is built here. An image
+  with no recorded member is
   `zeroinitializer` when all its bytes are zero, else an error. When a
   global's definition has a different IR type from the declaration an
   earlier use created (a union, or a record holding one, initialized
@@ -4981,6 +4996,7 @@ enclosing class (`Cg::explicit_inst_kind`):
 | explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`) |
 | under an explicit instantiation definition | `GVA_StrongODR` | `weak_odr` in its own COMDAT, never deferred; vtable/RTTI `weak_odr`; C2/D2 in a C5/D5 COMDAT with `weak_odr` C1/D1 aliases |
 | under an explicit instantiation declaration | `GVA_AvailableExternally` (only defined when optimizing) | no definition; references name the external symbol; vtable an `external` declaration |
+| GNU `weak`, with a body, under an explicit instantiation declaration (or GNU inline) | `GVA_AvailableExternally`, but `weak` is tested first | `weak`, deferred until used (emitted unused when also GNU `used`: the emission query's `Always(Retained)`, spec/landed/abi/WP-3867.md rules 3 and 7), at every `-O` level; no COMDAT (a destructor keeps its D5 COMDAT, D1 an alias); `tests/codegen/weak_extern_template.cpp` (WP-3867) |
 | implicitly declared special member of either | `GVA_DiscardableODR` | `linkonce_odr` (not an instantiation) |
 | member (or member of a member class) declared `exclude_from_explicit_instantiation` | `GVA_DiscardableODR` | `linkonce_odr`, deferred until used: the enclosing class's explicit instantiation does not govern it (`Ast::excluded_from_explicit_instantiation`; libc++'s `_LIBCPP_HIDE_FROM_ABI`, WP-214; `tests/codegen/exclude_from_explicit_inst.cpp`) |
 | static local of a `weak_odr` function | `GVA_DiscardableODR` | `linkonce_odr` |

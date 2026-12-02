@@ -5,7 +5,7 @@
 // parameter, variable template specialization or decomposition), no
 // arguments, not on a variable with automatic storage (a warning at its
 // name), on the first declaration of a function or variable (else an
-// error, or after a definition a warning); it gives internal linkage, so
+// error, or after a variable's definition a warning); it gives internal linkage, so
 // `weak` conflicts with it. `common` is an error in C++, which rules out
 // clang's `common` / `internal_linkage` exclusion.
 //@ expect: compile-fail

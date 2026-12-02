@@ -377,6 +377,19 @@ impl Oven {
         cls: OTy,
         base_obj: bool,
     ) -> Result<(), Fault> {
+        // [expr.const]/7 (`Oven::has_constant_destruction`, WP-3940):
+        // entering the constexpr destructor of a non-const polymorphic
+        // variable whose object is outside its lifetime (unbacked
+        // `Origin::External`) does not itself fail constant destruction;
+        // only an actual dynamic-type use inside the body (virtual call,
+        // `typeid`, etc.) reads the missing vptr and fails.
+        if self.run.destroying_var
+            && self.mem.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
+                a.base == crate::mem::UNBACKED && matches!(a.origin, Origin::External(_))
+            })
+        {
+            return Ok(());
+        }
         let i = self.poly_info(b, cls);
         let fault = |f| Fault::Mem { f, ak: ak::INIT, ty: cls, p: raw };
         let start = u64::from(Ptr::decode(raw).off);

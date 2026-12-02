@@ -1,0 +1,3 @@
+12:19-12:20  spec-target  'X' -> X@11:26 in=X@12:19
+13:17-13:18  spec-target  'X' -> X@11:26 in=X@13:17
+15:16-15:18  spec-target  'vx' -> vx@14:23 in=vx@15:16

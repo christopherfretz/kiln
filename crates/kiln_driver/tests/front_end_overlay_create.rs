@@ -26,7 +26,7 @@ use kiln_pp::LookupLog;
 use kiln_source::{FileOrigin, Overlay};
 
 /// A fresh directory under the target directory, removed when dropped.
-struct Tree(PathBuf);
+struct Tree(scratch::ScratchDir);
 
 impl Tree {
     fn new(name: &str) -> Tree {
@@ -67,12 +67,6 @@ impl Tree {
         let t = Tree::new(name);
         walk(&self.0, &t.0);
         t
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

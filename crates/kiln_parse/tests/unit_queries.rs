@@ -1364,3 +1364,27 @@ fn enclosing_namespace_queries() {
     assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "exported_in_n")), mn);
     assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "in_exported_ns")), me);
 }
+
+/// WP-3924 / WP-3945: `Ast::enclosing_namespace` for a block-scope local class
+/// and a block-scope `extern` variable inside a member function of a class in
+/// namespace `a`, plus a global declaration returning `ast.tu`.
+#[test]
+fn enclosing_namespace_block_scope_local_and_extern() {
+    let bu = parse(
+        "int global_x;\n\
+         namespace a {\n\
+           struct S {\n\
+             void m() {\n\
+               struct Local {};\n\
+               extern int bx;\n\
+               (void)sizeof(Local);\n\
+               (void)bx;\n\
+             }\n\
+           };\n\
+         }\n",
+    );
+    let ba = bu.one(DeclKind::Namespace, "a");
+    assert_eq!(bu.ast.enclosing_namespace(bu.one(DeclKind::CXXRecord, "Local")), ba);
+    assert_eq!(bu.ast.enclosing_namespace(bu.one(DeclKind::Var, "bx")), ba);
+    assert_eq!(bu.ast.enclosing_namespace(bu.one(DeclKind::Var, "global_x")), bu.ast.tu);
+}

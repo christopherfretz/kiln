@@ -443,6 +443,9 @@ impl StdCache {
         a.pp_record_scope = kiln_pp::PpRecordScope::Full;
         a.pp_record_resolve_skipped = false;
         a.dump_pp_record = false;
+        a.pp_shadow_volatile.clear();
+        a.pp_shadow_havoc = None;
+        a.pp_shadow_params = false;
         // A module file carries no builtin-macro literal table (spec/ast.md
         // §22.4).
         a.builtin_literals = false;

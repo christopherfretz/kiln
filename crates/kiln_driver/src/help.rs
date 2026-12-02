@@ -367,6 +367,16 @@ KILN DEVELOPMENT:
   -fkiln-pp-record[=<full|structure>]
                           [kiln] Keep the preprocessing record (full by
                           default, or inclusions and conditionals only)
+  -fkiln-pp-shadow-volatile=<prefix>
+                          [kiln] Shadow preprocessing: files under <prefix>
+                          are volatile; each record read says whether it may
+                          differ without their directives (repeatable; needs
+                          -fkiln-pp-record=full)
+  -fkiln-pp-shadow-havoc=<f1|all>
+                          [kiln] Shadow preprocessing's havoc mode (default
+                          f1)
+  -fkiln-pp-shadow-params [kiln] Shadow preprocessing: -D/-U may differ too
+                          (reserved)
   -fkiln-builtin-literals [kiln] Record which builtin macro made each literal
                           (shown by -fdump-ast)
   -fkiln-cfg-stats        [kiln] With -fsyntax-only: control-flow graph sizes
@@ -485,6 +495,8 @@ mod tests {
             "on|off" => "off",
             "min|default|detail|all" => "detail",
             "full|structure" => "structure",
+            "prefix" => "own",
+            "f1|all" => "all",
             _ => panic!("{form}: no sample value for <{ph}>; add one to `sample`"),
         }
     }
@@ -525,6 +537,10 @@ mod tests {
                     // `-C`/`-CC` are only allowed with `-E`, as in clang.
                     if matches!(argv[0].as_str(), "-C" | "-CC") {
                         argv.push("-E".to_owned());
+                    }
+                    // Shadow preprocessing needs the full record.
+                    if argv[0].starts_with("-fkiln-pp-shadow") {
+                        argv.push("-fkiln-pp-record".to_owned());
                     }
                     argv.push("t.cpp".to_owned());
                     let a = Args::parse(&argv);

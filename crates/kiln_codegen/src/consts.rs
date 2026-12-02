@@ -1141,8 +1141,9 @@ impl Cg<'_> {
     }
 
     /// A union constant (clang `ConstStructBuilder` for unions): the active
-    /// member then `undef` padding, as the union's IR type when the element
-    /// types match it, else a literal struct.
+    /// member (an active bit-field as the `i8`s of the bytes it covers)
+    /// then `undef` padding, as the union's IR type when the element types
+    /// match it, else a literal struct.
     fn union_const(
         &mut self,
         img: &Img,
@@ -1167,14 +1168,31 @@ impl Cg<'_> {
                 ile.and_then(|l| crate::fold::flexible_elements_init(self.ast, l)) == Some(x)
             })
             .and_then(|x| self.folds.get(x).map(|c| (x, c)));
-        let c = if let Some((x, v)) = fam {
+        // An active bit-field is written through clang's
+        // `ConstantAggregateBuilder::addBits` (`AppendBitField`): one
+        // `i8` per byte its bits cover, from the union's start, whatever
+        // its storage unit's IR type ([class.bit]/1, [class.union]/2).
+        let bf = self.tys.record(rd).bitfields.get(&f).copied().filter(|b| b.size > 0);
+        let fields = if let Some((x, v)) = fam {
             let xt = self.ast.exprs.get(x).ty();
-            self.const_value(v, xt, Some(x), false)?
+            vec![(0, self.const_value(v, xt, Some(x), false)?)]
+        } else if let Some(b) = bf {
+            // The bits outside the field are zero (`addBits` widens the
+            // value with `zext`); the targets are little-endian.
+            let (first, last) = (u64::from(b.offset), u64::from(b.offset) + u64::from(b.size));
+            let mut bytes = Vec::new();
+            for k in first / 8..last.div_ceil(8) {
+                let (bl, bh) = (first.max(k * 8) - k * 8, last.min(k * 8 + 8) - k * 8);
+                let mask = ((1u16 << bh) - (1u16 << bl)) as u8;
+                let v = img.byte(off + b.storage_offset + k) & mask;
+                bytes.push((b.storage_offset + k, self.m.const_int(LTy::I8, i128::from(v))));
+            }
+            bytes
         } else {
             let fit = self.tys.convert(fq);
-            self.image_const(img, off, &fit, sub)?
+            vec![(0, self.image_const(img, off, &fit, sub)?)]
         };
-        self.build_struct_const(t, size, &[(0, c)])
+        self.build_struct_const(t, size, &fields)
     }
 
     /// clang `EmitArrayConstant` over fully expanded elements, the first

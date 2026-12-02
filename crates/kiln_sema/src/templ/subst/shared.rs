@@ -37,7 +37,10 @@ impl Sema<'_, '_> {
         {
             self.count_var_ref(d);
         }
-        if self.ast.exprs.non_odr_use(x) == NonOdrUse::None && self.ast.decls.function(d).is_some()
+        if self.names_pure_virtual_unused(x, kind) {
+            self.ast.decls.set_flags(d, kiln_ast::decl::DeclFlags::REFERENCED);
+        } else if self.ast.exprs.non_odr_use(x) == NonOdrUse::None
+            && self.ast.decls.function(d).is_some()
         {
             self.mark_function_referenced(d, loc);
         } else if kind == ExprKind::DeclRefExpr && self.ast.decls.get(d).kind() == DeclKind::Var {

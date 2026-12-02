@@ -98,7 +98,7 @@ const FORMS: &[(&str, bool)] = &[
     ("_ZTSL2IL", false),
 ];
 
-fn ir(name: &str, src: &str, file: &str, args: &[&str]) -> String {
+fn ir(name: &str, src: &str, file: &str, args: &[&str]) -> (scratch::ScratchDir, String) {
     let d = scratch::scratch(name);
     std::fs::write(d.join(file), src).unwrap();
     let o = Command::new(kilnpp())
@@ -108,9 +108,8 @@ fn ir(name: &str, src: &str, file: &str, args: &[&str]) -> String {
         .current_dir(&d)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&d);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8(o.stdout).unwrap()
+    (d, String::from_utf8(o.stdout).unwrap())
 }
 
 /// The string of `@<sym>` (`sym` without the `@`, quoted if LLVM quotes
@@ -136,7 +135,7 @@ fn marker_where_gcc_writes_it() {
         ("libstdcxx", &["-stdlib=libstdc++"][..]),
         ("forced", &["-stdlib=libc++", "-fkiln-rtti-local-marker"][..]),
     ] {
-        let ir = ir(name, SOURCE, "t.cpp", args);
+        let (_dir, ir) = ir(name, SOURCE, "t.cpp", args);
         for &(sym, mark) in FORMS {
             let s = name_string(&ir, sym);
             let plain = sym.trim_matches('"').trim_start_matches("_ZTS");
@@ -152,14 +151,14 @@ fn marker_where_gcc_writes_it() {
 /// for byte; the last switch wins.
 #[test]
 fn no_marker_with_libcxx_or_switched_off() {
-    let off = ir("off", SOURCE, "t.cpp", &["-fno-kiln-rtti-local-marker"]);
+    let (_dir, off) = ir("off", SOURCE, "t.cpp", &["-fno-kiln-rtti-local-marker"]);
     assert_eq!(marked(&off), 0, "{off}");
-    let libcxx = ir("libcxx", SOURCE, "t.cpp", &["-stdlib=libc++"]);
+    let (_dir, libcxx) = ir("libcxx", SOURCE, "t.cpp", &["-stdlib=libc++"]);
     assert_eq!(libcxx, off);
-    let last =
+    let (_dir, last) =
         ir("last", SOURCE, "t.cpp", &["-fkiln-rtti-local-marker", "-fno-kiln-rtti-local-marker"]);
     assert_eq!(last, off);
-    let on =
+    let (_dir, on) =
         ir("on", SOURCE, "t.cpp", &["-fno-kiln-rtti-local-marker", "-fkiln-rtti-local-marker"]);
     assert_eq!(marked(&on), FORMS.iter().filter(|f| f.1).count());
 }
@@ -169,7 +168,7 @@ fn no_marker_with_libcxx_or_switched_off() {
 #[test]
 fn fno_rtti_exception_type_info() {
     let src = "namespace { struct S {}; }\nvoid f() { throw S(); }\n";
-    let ir = ir("nortti", src, "t.cpp", &["-fno-rtti"]);
+    let (_dir, ir) = ir("nortti", src, "t.cpp", &["-fno-rtti"]);
     assert_eq!(name_string(&ir, "_ZTSN12_GLOBAL__N_11SE"), "*N12_GLOBAL__N_11SE");
 }
 
@@ -177,7 +176,8 @@ fn fno_rtti_exception_type_info() {
 #[test]
 fn c_unchanged() {
     let src = "static struct { int a; } s;\nint *f(void) { return &s.a; }\n";
-    let plain = ir("c-plain", src, "t.c", &[]);
-    assert_eq!(ir("c-on", src, "t.c", &["-fkiln-rtti-local-marker"]), plain);
+    let (_dir, plain) = ir("c-plain", src, "t.c", &[]);
+    let (_dir, on) = ir("c-on", src, "t.c", &["-fkiln-rtti-local-marker"]);
+    assert_eq!(on, plain);
     assert!(!plain.contains("_ZTS"));
 }

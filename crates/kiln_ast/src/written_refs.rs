@@ -82,6 +82,12 @@ pub struct RefLead {
     /// function template specialization's name (`friend void f<>(T);`).
     pub langle: Loc,
     pub rangle: Loc,
+    /// Where the name's expression begins (the location of the
+    /// `DeclRefExpr` or `MemberExpr`) when `range` was mapped into one
+    /// location space and no longer starts there: an operator-function-id
+    /// whose `operator` a macro spells while its next token is written in
+    /// the file (spec/ast.md §18.2.1, §18.11.1).
+    pub expr: Loc,
 }
 
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
@@ -289,6 +295,13 @@ pub const REF_GROUP: u8 = 32;
 /// `(builtin)`. Distinguishes a selected built-in candidate from
 /// [`REF_UNRESOLVED`].
 pub const REF_BUILTIN: u8 = 64;
+/// [`WrittenRef::flags`]: the name's tokens are not one run of source
+/// text in one location space (an operator-function-id split by an
+/// `#include`, or whose `operator` comes from a macro argument after
+/// other tokens of the invocation, or whose tokens `__VA_OPT__` emits
+/// apart), so no range covers exactly the name; `range` is its first
+/// token (spec/ast.md §18.2.1, WP-3866). Dumped `inexact`.
+pub const REF_INEXACT: u8 = 128;
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -536,14 +549,15 @@ pub struct Route {
 pub enum RouteKind {
     /// Ordinary unqualified lookup ([basic.lookup.unqual],
     /// [over.match.oper]/3.2, [over.literal]/2): `scope` is the declaration
-    /// of the scope where lookup stopped (a namespace, the translation unit,
-    /// or a function for block scope), and `udir` is the using-directive that
-    /// made `found` visible there, if any.
+    /// of the scope where `found` appears to lookup (a namespace, the
+    /// translation unit, or a function for block scope), and `udir` is the
+    /// path of using-directives that made `found` visible there, if any
+    /// (spec/ast.md §18.16.4, WP-3961).
     Ordinary {
-        /// The scope where ordinary lookup stopped.
+        /// The scope where `found` appears to ordinary lookup.
         scope: DeclId,
-        /// The using-directive that made `found` visible, if any.
-        udir: Option<DeclId>,
+        /// The using-directive path that made `found` visible, if any.
+        udir: Option<UdirPath>,
     },
     /// Argument-dependent lookup in an associated namespace
     /// ([basic.lookup.argdep]/4.1): `ns` is in `adl_set.namespaces()` and is
@@ -559,6 +573,77 @@ pub enum RouteKind {
         /// The associated class declaring the hidden friend.
         class: DeclId,
     },
+}
+
+/// The using-directives through which an [`RouteKind::Ordinary`] route
+/// found its declaration, in path order (spec/ast.md §18.16.4, WP-3961):
+/// the first directive is active in the scope of the lookup, each later
+/// one inhabits the namespace the one before it nominates, and the last
+/// nominates the namespace whose lookup table holds `found`.
+/// [`WrittenRefs::udir_path`] gives the directives as a slice either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum UdirPath {
+    /// One directive nominating the namespace that holds `found` (dumped
+    /// `udir=X`).
+    One(DeclId),
+    /// Two or more directives, interned in the table (dumped
+    /// `udir=X>Y>...`).
+    Chain(UdirChainId),
+}
+
+/// The id of an interned chain of two or more using-directives (index + 1;
+/// spec/ast.md §18.16.4, WP-3961): equal ids hold identical chains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct UdirChainId(NonZeroU32);
+
+impl UdirChainId {
+    /// The chain's index in interning order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("directive chains exhausted");
+        UdirChainId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// An interned directive chain: a span of `udir_chain_items`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub(crate) struct UdirChainRec {
+    pub(crate) start: u32,
+    pub(crate) len: u32,
+}
+
+/// Whether a row carries a lookup-route record (spec/ast.md §18.16.1,
+/// WP-3959). A route set is present on every row §18.16.1 puts in scope
+/// and absent on every other row, so `NotInScope` means "not a lookup of
+/// this kind" and never "unknown".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RouteState {
+    /// No route set: the row's lookup is not one §18.16.1 covers (a
+    /// qualified name, a member access, a non-call use of a name, ...).
+    NotInScope,
+    /// The route set lists every route of the selected function
+    /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
+    Complete,
+    /// The route set is present but a route could not be computed exactly
+    /// (fail-closed, §18.16.4 C5): treat the routes as unknown.
+    Incomplete,
+}
+
+impl RouteState {
+    /// The state of a row whose route-set id is `set`, with `flags` its
+    /// record's flags.
+    #[inline]
+    fn of(set: Option<RouteSetId>, flags: impl FnOnce(RouteSetId) -> u8) -> Self {
+        match set {
+            None => RouteState::NotInScope,
+            Some(s) if flags(s) & ROUTES_COMPLETE != 0 => RouteState::Complete,
+            Some(_) => RouteState::Incomplete,
+        }
+    }
 }
 
 /// The id of an interned lookup-route record (index + 1): equal ids hold
@@ -723,6 +808,67 @@ pub struct WrittenRef {
     pub flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
+}
+
+/// How an entry's range breaks the range contract (spec/ast.md §18.2.1,
+/// WP-3866), from [`range_fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeFault {
+    /// An end is the invalid location or a location no buffer or
+    /// expansion entry holds.
+    Invalid,
+    /// `lo` and `hi` are not in one location space (one file range, one
+    /// expansion entry), or `hi` is before `lo`.
+    NotOrdered,
+    /// The range is empty: it covers no character of the name.
+    Empty,
+    /// The spelling of the range (`spelling_loc` of each end) is not an
+    /// ordered range of one file range.
+    SpellingNotOrdered,
+    /// `editable_file_range` of the spelling gave nothing, an inverted
+    /// range, or one that splits a character.
+    NotEditable,
+}
+
+impl RangeFault {
+    /// A short description, for the self-check's error.
+    pub fn describe(self) -> &'static str {
+        match self {
+            RangeFault::Invalid => "an end is an invalid or unknown location",
+            RangeFault::NotOrdered => "lo and hi are not ordered in one location space",
+            RangeFault::Empty => "the range is empty",
+            RangeFault::SpellingNotOrdered => "the spelling of the range is not ordered",
+            RangeFault::NotEditable => "the spelling has no editable file range",
+        }
+    }
+}
+
+/// Checks one entry's `range` against the range contract (spec/ast.md
+/// §18.2.1): both ends valid, `lo <= hi` in one location space, not
+/// empty; and a tooling client's mapping of it, `editable_file_range(
+/// Span::new(spelling_loc(lo), spelling_loc(hi)))`, is a non-empty range
+/// of one file whose ends are character boundaries. `None` when it
+/// holds. O(1) apart from the searches of the location tables.
+pub fn range_fault(sm: &SourceManager, range: Span) -> Option<RangeFault> {
+    if !range.lo.is_valid() || !range.hi.is_valid() || sm.entry_bounds(range.lo).is_none() {
+        return Some(RangeFault::Invalid);
+    }
+    if sm.same_entry_distance(range.lo, range.hi).is_none() {
+        return Some(RangeFault::NotOrdered);
+    }
+    if range.lo == range.hi {
+        return Some(RangeFault::Empty);
+    }
+    let sp = Span::new(sm.spelling_loc(range.lo), sm.spelling_loc(range.hi));
+    if !sp.lo.is_file() || sm.same_entry_distance(sp.lo, sp.hi).is_none() {
+        return Some(RangeFault::SpellingNotOrdered);
+    }
+    let Some((file, b, e)) = sm.editable_file_range(sp) else {
+        return Some(RangeFault::NotEditable);
+    };
+    let text = sm.text(file);
+    let whole = b < e && text.is_char_boundary(b as usize) && text.is_char_boundary(e as usize);
+    (!whole).then_some(RangeFault::NotEditable)
 }
 
 impl WrittenRef {
@@ -954,6 +1100,15 @@ pub struct TokenLessSelection {
     pub flags: u8,
 }
 
+/// A rebuilt overload set whose resolution's rows are collected after
+/// nested work ([`WrittenRefs::watch_spec_last`], WP-3959).
+#[derive(Clone, Copy, Debug)]
+struct SpecWatch {
+    set: ExprId,
+    spec: Option<SpecRefId>,
+    key: Option<(ScopeRef, u32)>,
+}
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -983,6 +1138,11 @@ pub struct WrittenRefs {
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
     route_index: HashMap<RouteSetKey, RouteSetId>,
+    /// The interned using-directive chains of `Ordinary` routes (§18.16.4,
+    /// WP-3961), by `UdirChainId` index: runs of `udir_chain_items`.
+    udir_chains: Vec<UdirChainRec>,
+    udir_chain_items: Vec<DeclId>,
+    udir_chain_index: HashMap<Box<[DeclId]>, UdirChainId>,
     /// Definition-time ordinary lookup routes of dependent pattern entries,
     /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
     spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
@@ -1027,6 +1187,13 @@ pub struct WrittenRefs {
     /// The per-specialization entry the last overload-resolution patch
     /// made, with the overload set it resolved.
     spec_last: Option<(ExprId, SpecRefId)>,
+    /// The rebuilt overload sets of instantiated calls whose rows are
+    /// collected only after the call is built (innermost last), each with
+    /// the per-specialization and keyed rows its resolution made: building
+    /// the winner's reference can instantiate a constexpr definition whose
+    /// own resolutions overwrite `spec_last` and the keyed `last` (§18.9.4,
+    /// WP-3959). Transient, as `spec_last`.
+    spec_watch: Vec<SpecWatch>,
     /// The specialization the frames below depth `.0` stand for while a
     /// function template specialization's signature is substituted
     /// (§18.9.2): its declaration exists before its frame's entity says.
@@ -1768,6 +1935,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.push(l);
         }
@@ -1849,6 +2017,12 @@ impl WrittenRefs {
         l.rangle = rangle;
     }
 
+    /// Sets where the expression of entry `id` begins, when `range` was
+    /// mapped into one location space and starts elsewhere (§18.2.1).
+    pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
+        self.lead_mut(id).expr = at;
+    }
+
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -1865,6 +2039,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.insert(at, l);
         }
@@ -1896,6 +2071,13 @@ impl WrittenRefs {
         self.lead(id).map(|l| l.tilde).filter(|l| l.is_valid())
     }
 
+    /// Where the expression of entry `id` begins when its `range` was
+    /// mapped into one location space and starts elsewhere (`None` for
+    /// every other entry, spec/ast.md §18.2.1).
+    pub fn expr_lo(&self, id: WrittenRefId) -> Option<Loc> {
+        self.lead(id).map(|l| l.expr).filter(|l| l.is_valid())
+    }
+
     /// The location of the `]` or `)` that closes the `[` or `(` of the
     /// `operator` entry `id` (a subscript or a call of `operator()` or of
     /// a surrogate call function, spec/ast.md §18.13).
@@ -1921,11 +2103,13 @@ impl WrittenRefs {
     }
 
     /// Where the name of entry `id` begins as an expression stores it:
-    /// the `~` of a destructor name, else `range.lo`. The location of a
+    /// the `~` of a destructor name, else the expression's location when
+    /// `range` was mapped into one location space
+    /// ([`expr_lo`](Self::expr_lo)), else `range.lo`. The location of a
     /// `DeclRefExpr` or `MemberExpr` built from an id-expression or a
     /// member name equals it (the join, spec/ast.md §18.11.1).
     pub fn name_lo(&self, id: WrittenRefId) -> Loc {
-        self.tilde(id).unwrap_or(self.get(id).range.lo)
+        self.tilde(id).or_else(|| self.expr_lo(id)).unwrap_or(self.get(id).range.lo)
     }
 
     /// Where the qualified name ending in entry `id` begins: the leading
@@ -2149,6 +2333,59 @@ impl WrittenRefs {
         id
     }
 
+    /// The using-directive path `dirs` as a route's `udir` (§18.16.4,
+    /// WP-3961): `None` when empty, [`UdirPath::One`] for one directive,
+    /// else an interned [`UdirPath::Chain`].
+    pub fn intern_udir_path(&mut self, dirs: &[DeclId]) -> Option<UdirPath> {
+        match dirs {
+            [] => None,
+            [d] => Some(UdirPath::One(*d)),
+            _ => {
+                if let Some(&id) = self.udir_chain_index.get(dirs) {
+                    return Some(UdirPath::Chain(id));
+                }
+                let id = UdirChainId::from_index(self.udir_chains.len());
+                let start =
+                    u32::try_from(self.udir_chain_items.len()).expect("directive chains exhausted");
+                self.udir_chain_items.extend_from_slice(dirs);
+                let len = u32::try_from(dirs.len()).expect("directive chain too long");
+                self.udir_chains.push(UdirChainRec { start, len });
+                self.udir_chain_index.insert(dirs.into(), id);
+                Some(UdirPath::Chain(id))
+            }
+        }
+    }
+
+    /// The directives of interned chain `c`, in path order (two or more).
+    pub fn udir_chain(&self, c: UdirChainId) -> &[DeclId] {
+        let r = self.udir_chains[c.index()];
+        let lo = r.start as usize;
+        &self.udir_chain_items[lo..lo + r.len as usize]
+    }
+
+    /// The directives of path `p`, in path order (§18.16.4): one for
+    /// [`UdirPath::One`], two or more for [`UdirPath::Chain`].
+    pub fn udir_path<'a>(&'a self, p: &'a UdirPath) -> &'a [DeclId] {
+        match p {
+            UdirPath::One(d) => std::slice::from_ref(d),
+            UdirPath::Chain(c) => self.udir_chain(*c),
+        }
+    }
+
+    /// The using-directives of route `r`, in path order (§18.16.4): empty
+    /// for an `Ordinary` route without directives and for ADL routes.
+    pub fn route_udirs<'a>(&'a self, r: &'a Route) -> &'a [DeclId] {
+        match &r.kind {
+            RouteKind::Ordinary { udir: Some(p), .. } => self.udir_path(p),
+            _ => &[],
+        }
+    }
+
+    /// The number of distinct interned directive chains.
+    pub fn udir_chain_count(&self) -> usize {
+        self.udir_chains.len()
+    }
+
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
         self.extra.entry(id).or_default().routes = Some(set);
@@ -2203,6 +2440,18 @@ impl WrittenRefs {
     /// True when entry `id` has [`ROUTES_COMPLETE`] set (§18.16).
     pub fn routes_complete(&self, id: WrittenRefId) -> bool {
         self.route_flags(id) & ROUTES_COMPLETE != 0
+    }
+
+    /// Whether entry `id` has a route set, and whether it is complete
+    /// (§18.16.1, WP-3959).
+    pub fn route_state(&self, id: WrittenRefId) -> RouteState {
+        self.route_state_of(self.route_set_id(id))
+    }
+
+    /// The [`RouteState`] of a row whose route-set id is `set`.
+    #[inline]
+    pub fn route_state_of(&self, set: Option<RouteSetId>) -> RouteState {
+        RouteState::of(set, |s| self.route_flags_of(s))
     }
 
     /// Remembers the definition-time ordinary lookup routes of dependent
@@ -2516,13 +2765,22 @@ impl WrittenRefs {
     /// `index` of scope `scope`.
     pub fn set_subst_last(&mut self, x: ExprId, scope: ScopeRef, index: u32) {
         self.subst.last = Some((x, scope, index));
+        if let Some(w) = self.watch_of(x) {
+            w.key = Some((scope, index));
+        }
     }
 
-    /// The keyed row resolving the overload set `x` made, once.
+    /// The keyed row resolving the overload set `x` made, once (kept by
+    /// [`watch_spec_last`](Self::watch_spec_last) as for
+    /// [`take_spec_last`](Self::take_spec_last)).
     pub fn take_subst_last(&mut self, x: ExprId) -> Option<(ScopeRef, u32)> {
+        let watched = self.watch_of(x).and_then(|w| w.key.take());
         match self.subst.last.take() {
             Some((e, s, i)) if e == x => Some((s, i)),
-            _ => None,
+            other => {
+                self.subst.last = other;
+                watched
+            }
         }
     }
 
@@ -2542,14 +2800,48 @@ impl WrittenRefs {
     /// Remembers that resolving the overload set `x` made entry `id`.
     pub fn set_spec_last(&mut self, x: ExprId, id: SpecRefId) {
         self.spec_last = Some((x, id));
+        if let Some(w) = self.watch_of(x) {
+            w.spec = Some(id);
+        }
     }
 
-    /// The entry resolving the overload set `x` made, once.
+    /// The entry resolving the overload set `x` made, once: from the
+    /// last-resolution slot, or kept by [`watch_spec_last`](Self::watch_spec_last)
+    /// when a nested resolution overwrote the slot meanwhile.
     pub fn take_spec_last(&mut self, x: ExprId) -> Option<SpecRefId> {
+        let watched = self.watch_of(x).and_then(|w| w.spec.take());
         match self.spec_last.take() {
             Some((e, id)) if e == x => Some(id),
-            _ => None,
+            other => {
+                self.spec_last = other;
+                watched
+            }
         }
+    }
+
+    /// The rows resolving the rebuilt overload set `x` makes are kept for
+    /// [`take_spec_last`](Self::take_spec_last) and
+    /// [`take_subst_last`](Self::take_subst_last) until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), whatever nested
+    /// resolutions happen in between (§18.9.4, WP-3959).
+    pub fn watch_spec_last(&mut self, x: ExprId) {
+        self.spec_watch.push(SpecWatch { set: x, spec: None, key: None });
+    }
+
+    /// Ends [`watch_spec_last`](Self::watch_spec_last) for `x`.
+    pub fn unwatch_spec_last(&mut self, x: ExprId) {
+        if let Some(i) = self.spec_watch.iter().rposition(|w| w.set == x) {
+            self.spec_watch.remove(i);
+        }
+    }
+
+    /// The innermost watch of the overload set `x`.
+    #[inline]
+    fn watch_of(&mut self, x: ExprId) -> Option<&mut SpecWatch> {
+        if self.spec_watch.is_empty() {
+            return None;
+        }
+        self.spec_watch.iter_mut().rev().find(|w| w.set == x)
     }
 
     /// Sets (or clears, returning the previous one) the specialization
@@ -2693,6 +2985,11 @@ impl WrittenRefs {
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
     pub fn spec_routes_complete(&self, r: &SpecRef) -> bool {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
+    /// [`route_state`](Self::route_state) of per-specialization entry `r`.
+    pub fn spec_route_state(&self, r: &SpecRef) -> RouteState {
+        self.route_state_of(r.routes)
     }
 
     /// The using-directive entry `id` was found through (§18.7.3).
@@ -3009,6 +3306,11 @@ impl WrittenRefs {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
     }
 
+    /// [`route_state`](Self::route_state) of token-less selection `r`.
+    pub fn token_less_route_state(&self, r: &TokenLessSelection) -> RouteState {
+        self.route_state_of(r.routes)
+    }
+
     /// The bytes (live, reserved) of the token-less table (§18.15.5).
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
@@ -3298,13 +3600,19 @@ impl WrittenRefs {
         let rname = size_of::<DeclName>() as u64;
         let ritem = size_of::<Route>() as u64;
         let rkey = (size_of::<(RouteSetKey, RouteSetId)>() as u64) * 2;
-        let rlists = self.route_names.len() as u64 * rname + self.route_items.len() as u64 * ritem;
+        let rlists = self.route_names.len() as u64 * rname
+            + self.route_items.len() as u64 * ritem
+            + self.udir_chain_items.len() as u64 * 4;
+        let rchain = size_of::<UdirChainRec>() as u64;
+        let chain_key_bytes = (size_of::<(Box<[DeclId]>, UdirChainId)>() as u64) * 2;
         let live = self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
             + lists
             + self.route_sets.len() as u64 * rset
             + self.route_index.len() as u64 * rkey
+            + self.udir_chains.len() as u64 * rchain
+            + self.udir_chain_index.len() as u64 * chain_key_bytes
             + 2 * rlists;
         let reserved = self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
@@ -3315,6 +3623,9 @@ impl WrittenRefs {
             + self.route_names.capacity() as u64 * rname
             + self.route_items.capacity() as u64 * ritem
             + self.route_index.capacity() as u64 * rkey
+            + self.udir_chains.capacity() as u64 * rchain
+            + self.udir_chain_items.capacity() as u64 * 4
+            + self.udir_chain_index.capacity() as u64 * chain_key_bytes
             + rlists;
         (live, reserved)
     }
@@ -3418,6 +3729,10 @@ impl WrittenRefs {
         if let Some(t) = self.tilde(id) {
             out.push_str(" tilde=");
             out.push_str(&pos(t));
+        }
+        if let Some(e) = self.expr_lo(id) {
+            out.push_str(" expr=");
+            out.push_str(&pos(e));
         }
         if let Some(c) = self.close(id) {
             out.push_str(" close=");
@@ -3529,6 +3844,9 @@ impl WrittenRefs {
                 out.push_str(" dep");
             }
             dump_rewrite_flags(r.flags, &mut out);
+            if r.flags & REF_INEXACT != 0 {
+                out.push_str(" inexact");
+            }
             if sm.is_macro_loc(r.range.lo) {
                 out.push_str(" exp=");
                 out.push_str(&pos(sm.expansion_loc(r.range.lo)));
@@ -3872,13 +4190,18 @@ impl WrittenRefs {
                 RouteKind::Ordinary { scope, udir } => {
                     out.push_str("ord(");
                     dump_adl_decl(scope, ast, pos, decl, out);
-                    if let Some(u) = udir {
+                    if let Some(p) = &udir {
                         out.push_str(",udir=");
-                        if let Some(n) = ast.using_target(u) {
-                            names.write_decl_name(n, true, out);
+                        for (j, &u) in self.udir_path(p).iter().enumerate() {
+                            if j > 0 {
+                                out.push('>');
+                            }
+                            if let Some(n) = ast.using_target(u) {
+                                names.write_decl_name(n, true, out);
+                            }
+                            out.push('@');
+                            out.push_str(&pos(ast.decls.get(u).loc()));
                         }
-                        out.push('@');
-                        out.push_str(&pos(ast.decls.get(u).loc()));
                     }
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
@@ -3947,6 +4270,12 @@ impl crate::Ast {
         self.written_refs.token_less_routes_complete(row)
     }
 
+    /// Whether token-less selection `row` has a route set, and whether it
+    /// is complete (§18.16.1, WP-3959).
+    pub fn token_less_route_state(&self, row: &TokenLessSelection) -> RouteState {
+        self.written_refs.token_less_route_state(row)
+    }
+
     /// The declaration of a dependent entry's found set that the
     /// per-specialization row `r` selected (spec/ast.md §18.12, the join
     /// of the two): the first declaration of what lookup found (`found`,
@@ -3955,7 +4284,19 @@ impl crate::Ast {
     /// instantiated from, a variable template's specialization to its
     /// template. `None` for a row without an entity.
     pub fn spec_origin(&self, r: &SpecRef) -> Option<DeclId> {
-        let mut d = self.first(self.strip_shadow(r.found.or(r.entity)?));
+        let raw = self.strip_shadow(r.found.or(r.entity)?);
+        // Step through `instantiated_from` on `raw` before canonicalizing to
+        // `first` only for block-scope declarations (whose pattern's semantic
+        // context is a function): an instantiated block-scope function
+        // declaration may have chained onto an earlier namespace-scope
+        // declaration (`first(raw)` is the namespace-scope one), while the
+        // pattern's dependent block-scope declaration was unchained (WP-3927).
+        let mut d = self
+            .instantiated_from(raw)
+            .filter(|&p| {
+                self.decls.get(p).ctx().is_some_and(|c| self.decls.get(c).kind().is_function())
+            })
+            .map_or_else(|| self.first(raw), |p| self.first(p));
         // A member of a member class is instantiated from the member of
         // the pattern's member class: one step per enclosing
         // instantiation. A variable template's specialization (a row
@@ -4101,6 +4442,29 @@ fn dump_adl(
 mod tests {
     use super::*;
 
+    /// spec/ast.md §18.2.1 (WP-3866): `range_fault` over a name in an
+    /// included header, in order, inverted (its end mapped into the
+    /// buffer's own range, the defect), empty and invalid; and a name
+    /// from a macro body, whose spelling is in the `#define`.
+    #[test]
+    fn range_fault_reads_the_range_contract() {
+        use kiln_source::ExpansionKind;
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cpp", "#include \"h\"\n".into()).unwrap();
+        let h = sm.add_virtual("h", "template <> struct fp<int> {};\n".into()).unwrap();
+        let inc = sm.add_inclusion(h, sm.loc(main, 9)).unwrap();
+        let (lo, hi) = (inc.with_offset(19), inc.with_offset(21));
+        assert_eq!(range_fault(&sm, Span::new(lo, hi)), None);
+        assert_eq!(range_fault(&sm, Span::new(lo, sm.loc(h, 21))), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(hi, lo)), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(lo, lo)), Some(RangeFault::Empty));
+        assert_eq!(range_fault(&sm, Span::new(Loc::INVALID, hi)), Some(RangeFault::Invalid));
+        let tok = Span::new(lo, hi);
+        let m = sm.add_expansion(lo, 2, tok, ExpansionKind::Macro { name: tok }).unwrap();
+        assert_eq!(range_fault(&sm, Span::new(m, m.with_offset(2))), None);
+        assert_eq!(range_fault(&sm, Span::new(m, lo)), Some(RangeFault::NotOrdered));
+    }
+
     fn entry(enclosing: Option<DeclId>) -> WrittenRef {
         WrittenRef {
             range: Span::new(Loc::from_raw(1), Loc::from_raw(2)),
@@ -4208,8 +4572,22 @@ mod tests {
         let mut out = String::new();
         dump_rewrite_flags(REF_REWRITTEN | REF_REVERSED, &mut out);
         assert_eq!(out, " rewritten reversed");
-        assert_eq!(size_of::<RefLead>(), 28);
+        assert_eq!(size_of::<RefLead>(), 32);
         assert_eq!(size_of::<WrittenRef>(), 28);
+    }
+
+    /// WP-3866 (spec/ast.md §18.2.1, §18.11.1): an entry whose range was
+    /// mapped into one location space keeps its expression's location
+    /// for the join.
+    #[test]
+    fn a_mapped_range_keeps_its_expression_location() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let e = t.push(at(5, RefQualifier::NONE)).unwrap();
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (None, Loc::from_raw(5)));
+        t.set_expr_lo(e, Loc::from_raw(40));
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (Some(Loc::from_raw(40)), Loc::from_raw(40)));
+        assert_eq!(t.tilde(e), None);
     }
 
     /// WP-2828 (spec/ast.md §18.11.2): `decltype(s)::N::k`, the entry
@@ -4416,6 +4794,76 @@ mod tests {
             flags: 0,
             how: RefLookup::Member,
         }
+    }
+
+    /// `route_state` and its row variants tell a row without a route set
+    /// (`NotInScope`) from a complete and an incomplete one (spec/ast.md
+    /// §18.16.1, WP-3959).
+    #[test]
+    fn route_state_is_three_valued() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).unwrap();
+        let name = [DeclName::EMPTY];
+        let route =
+            Route { found: DeclId::new(7), kind: RouteKind::AdlNamespace { ns: DeclId::new(3) } };
+        let complete = t.intern_routes(&name, &[route], ROUTES_COMPLETE);
+        let incomplete = t.intern_routes(&name, &[], 0);
+        assert_eq!(t.route_state(w), RouteState::NotInScope);
+        assert!(!t.routes_complete(w));
+        t.set_routes(w, incomplete);
+        assert_eq!(t.route_state(w), RouteState::Incomplete);
+        assert!(!t.routes_complete(w));
+        t.set_routes(w, complete);
+        assert_eq!(t.route_state(w), RouteState::Complete);
+        assert!(t.routes_complete(w));
+        // An empty complete set (a member or built-in winner) is in scope.
+        let member = t.intern_routes(&name, &[], ROUTES_COMPLETE);
+        assert_eq!(t.route_state_of(Some(member)), RouteState::Complete);
+        for (set, want) in [
+            (None, RouteState::NotInScope),
+            (Some(incomplete), RouteState::Incomplete),
+            (Some(complete), RouteState::Complete),
+        ] {
+            let spec = SpecRef { routes: set, ..spec_row(w, 10, 20) };
+            assert_eq!(t.spec_route_state(&spec), want);
+            assert_eq!(t.spec_routes_complete(&spec), want == RouteState::Complete);
+            let subst = SubstRef::of_spec(&spec);
+            assert_eq!(t.subst_route_state(&subst), want);
+            assert_eq!(t.subst_routes_complete(&subst), want == RouteState::Complete);
+        }
+    }
+
+    /// A watched overload set keeps the rows its resolution made while a
+    /// nested resolution overwrites the last-resolution slots (§18.9.4,
+    /// WP-3959); an unwatched one still reads only the slot.
+    #[test]
+    fn a_watched_set_keeps_its_rows_across_nested_resolutions() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).unwrap();
+        let (outer, inner) = (ExprId::new(5), ExprId::new(9));
+        let a = t.push_spec(spec_row(w, 10, 20));
+        let b = t.push_spec(spec_row(w, 11, 21));
+        let scope = ScopeRef { index: 0, serial: 1, flags: 0 };
+        t.watch_spec_last(outer);
+        t.set_spec_last(outer, a);
+        t.set_subst_last(outer, scope, 3);
+        // The winner's constexpr definition resolves its own call.
+        t.set_spec_last(inner, b);
+        t.set_subst_last(inner, scope, 4);
+        assert_eq!(t.take_spec_last(outer), Some(a));
+        assert_eq!(t.take_subst_last(outer), Some((scope, 3)));
+        assert_eq!(t.take_spec_last(outer), None, "taken once");
+        // The slot still holds the inner set's rows.
+        assert_eq!(t.take_spec_last(inner), Some(b));
+        assert_eq!(t.take_subst_last(inner), Some((scope, 4)));
+        t.unwatch_spec_last(outer);
+        assert!(t.spec_watch.is_empty());
+        // Unwatched: a nested resolution overwrites the slot.
+        t.set_spec_last(outer, a);
+        t.set_spec_last(inner, b);
+        assert_eq!(t.take_spec_last(outer), None);
     }
 
     #[test]

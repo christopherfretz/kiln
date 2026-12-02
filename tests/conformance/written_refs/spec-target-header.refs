@@ -1,0 +1,30 @@
+spec_target_hdr.h:4:20-4:22  spec-target  'fp' -> legacy::fp@spec_target_hdr.h:3:46 in=legacy::fp@spec_target_hdr.h:4:20
+spec_target_hdr.h:7:29-7:30  type  'T' -> T@spec_target_hdr.h:7:17 in=hs::C@spec_target_hdr.h:7:27
+spec_target_hdr.h:7:27-7:28  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 in=hs::C@spec_target_hdr.h:7:27
+spec_target_hdr.h:8:20-8:21  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 in=hs::C@spec_target_hdr.h:8:20
+spec_target_hdr.h:9:17-9:18  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 in=hs::C@spec_target_hdr.h:9:17
+spec_target_hdr.h:10:24-10:25  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 in=hs::C@spec_target_hdr.h:10:24
+spec_target_hdr.h:11:26-11:27  type  'T' -> T@spec_target_hdr.h:11:17 in=(anonymous)@spec_target_hdr.h:11:27
+spec_target_hdr.h:12:17-12:18  spec-target  'f' -> hs::f@spec_target_hdr.h:11:24 in=hs::f<int>@spec_target_hdr.h:12:17
+spec_target_hdr.h:13:14-13:15  spec-target  'f' -> hs::f@spec_target_hdr.h:11:24 in=hs@spec_target_hdr.h:5:11
+spec_target_hdr.h:14:21-14:22  spec-target  'f' -> hs::f@spec_target_hdr.h:11:24 in=hs@spec_target_hdr.h:5:11
+spec_target_hdr.h:16:27-16:28  spec-target  'v' -> hs::v@spec_target_hdr.h:15:34 in=hs::v@spec_target_hdr.h:16:27
+spec_target_hdr.h:18:22-18:23  spec-target  'C' -> hs::C@spec_target_hdr.h:6:27 in=hs::C@spec_target_hdr.h:18:22 exp=spec_target_hdr.h:19:1
+12:15-12:21  nns  'legacy' -> legacy@spec_target_hdr.h:3:11 in=static_assert@12:1
+12:23-12:25  nns  'fp' -> legacy::fp@spec_target_hdr.h:3:46 q=12:15 in=static_assert@12:1
+12:32-12:33  expr  'v' -> legacy::fp<int>::v@spec_target_hdr.h:4:51 q=12:23 in=static_assert@12:1
+13:15-13:17  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=static_assert@13:1
+13:19-13:20  nns  'C' -> hs::C@spec_target_hdr.h:6:27 q=13:15 in=static_assert@13:1
+13:28-13:29  expr  'v' -> hs::C<int *>::v@spec_target_hdr.h:7:56 q=13:19 in=static_assert@13:1
+13:38-13:40  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=static_assert@13:1
+13:42-13:43  nns  'C' -> hs::C@spec_target_hdr.h:6:27 q=13:38 in=static_assert@13:1
+13:50-13:51  expr  'v' -> hs::C<int>::v@spec_target_hdr.h:8:50 q=13:42 in=static_assert@13:1
+13:60-13:62  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=static_assert@13:1
+13:64-13:65  nns  'C' -> hs::C@spec_target_hdr.h:6:27 q=13:60 in=static_assert@13:1
+13:73-13:74  expr  'v' -> hs::C<char>::v@spec_target_hdr.h:18:50 q=13:64 in=static_assert@13:1
+14:15-14:17  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=static_assert@14:1
+14:19-14:20  expr  'v' -> hs::v@spec_target_hdr.h:16:27 found=hs::v@spec_target_hdr.h:15:34 q=14:15 in=static_assert@14:1
+15:20-15:22  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=use@15:5
+15:24-15:25  expr  'f' -> hs::f<int>@spec_target_hdr.h:11:24 found=hs::f@spec_target_hdr.h:11:24 q=15:20 in=use@15:5
+15:31-15:33  nns  'hs' -> hs@spec_target_hdr.h:5:11 in=use@15:5
+15:35-15:36  expr  'f' -> hs::f<long>@spec_target_hdr.h:11:24 found=hs::f@spec_target_hdr.h:11:24 q=15:31 in=use@15:5

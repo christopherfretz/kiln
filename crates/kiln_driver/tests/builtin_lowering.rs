@@ -39,7 +39,6 @@ mod scratch;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::process::Command;
 
 /// The operand type: converts to any type sema asks for. The same line
@@ -53,7 +52,7 @@ const ANY: &str = "typedef struct _IO_FILE FILE; \
 const UNLOWERED: [&str; 3] = ["not supported yet", "IR lowering failed", "not a library builtin"];
 
 struct Probe {
-    dir: PathBuf,
+    dir: scratch::ScratchDir,
     target: &'static str,
     compat: u32,
     /// The `-m<feature>` flags (every x86 feature).

@@ -1,0 +1,18 @@
+opmacro_mod.cppm:5:34-5:35  type  'R' -> om::R@opmacro_mod.cppm:5:8 in=(anonymous)@opmacro_mod.cppm:5:36 how=injected
+opmacro_mod.cppm:6:16-6:17  type  'R' -> om::R@opmacro_mod.cppm:5:8 in=a@opmacro_mod.cppm:6:18
+opmacro_mod.cppm:6:21-6:22  type  'R' -> om::R@opmacro_mod.cppm:5:8 in=b@opmacro_mod.cppm:6:23
+opmacro_mod.cppm:6:35-6:36  expr  'a' -> a@opmacro_mod.cppm:6:18 in=om::eq@opmacro_mod.cppm:6:13
+opmacro_mod.cppm:6:37-6:41  member  'OP==' -> om::R::operator==@opmacro_mod.cppm:5:17 expr=opmacro_mod.cppm:2:12 in=om::eq@opmacro_mod.cppm:6:13
+opmacro_mod.cppm:6:42-6:43  expr  'b' -> b@opmacro_mod.cppm:6:23 in=om::eq@opmacro_mod.cppm:6:13
+opmacro_mod.cppm:7:17-7:18  type  'R' -> om::R@opmacro_mod.cppm:5:8 in=a@opmacro_mod.cppm:7:19
+opmacro_mod.cppm:7:31-7:32  expr  'a' -> a@opmacro_mod.cppm:7:19 in=om::conv@opmacro_mod.cppm:7:12
+opmacro_mod.cppm:7:33-7:39  member  'OP int' -> om::R::operator int@opmacro_mod.cppm:5:55 expr=opmacro_mod.cppm:2:12 in=om::conv@opmacro_mod.cppm:7:12
+opmacro_mod.cppm:8:29-8:30  nns  'R' -> om::R@opmacro_mod.cppm:5:8 in=om::ptr@opmacro_mod.cppm:8:13
+opmacro_mod.cppm:8:32-8:36  expr  'OP==' -> om::R::operator==@opmacro_mod.cppm:5:17 q=opmacro_mod.cppm:8:29 expr=opmacro_mod.cppm:2:12 in=om::ptr@opmacro_mod.cppm:8:13
+12:21-12:23  nns  'om' -> om@opmacro_mod.cppm:4:18 in=run@12:6
+12:25-12:27  expr  'eq' -> om::eq@opmacro_mod.cppm:6:13 q=12:21 in=run@12:6
+12:39-12:41  nns  'om' -> om@opmacro_mod.cppm:4:18 in=run@12:6
+12:43-12:47  expr  'conv' -> om::conv@opmacro_mod.cppm:7:12 q=12:39 in=run@12:6
+12:60-12:62  nns  'om' -> om@opmacro_mod.cppm:4:18 in=run@12:6
+12:64-12:67  expr  'ptr' -> om::ptr@opmacro_mod.cppm:8:13 q=12:60 in=run@12:6
+token-less  12:67  builtin-conversion -> (builtin) how=builtin

@@ -1995,11 +1995,14 @@ impl Preprocessor<'_, '_> {
             && r.is_full()
             && defs.iter().any(|d| !r.knows(d))
         {
-            r.set_flag(crate::record::RecordFlags::IMPORTED);
+            r.set_plain_flag(crate::record::RecordFlags::IMPORTED);
         }
         for d in defs {
             self.macros.map.insert(d.name, d.clone());
         }
+        // Shadow tracking does not follow a header unit (spec/pp.md
+        // "Shadow preprocessing").
+        self.shadow_incomplete();
     }
 }
 

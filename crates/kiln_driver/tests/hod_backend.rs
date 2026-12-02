@@ -156,7 +156,7 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();

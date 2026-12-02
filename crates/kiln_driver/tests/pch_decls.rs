@@ -688,7 +688,7 @@ int main() {
 /// WP-1342: `header` carries a snapshot, and `tu` compiled against it
 /// agrees with replay (`same`, `-fkiln-pch-snapshot=check`) for syntax
 /// and IR, and runs to exit code 0. Returns the fixture directory.
-fn snapshot_agrees(name: &str, header: &str, tu: &str) -> PathBuf {
+fn snapshot_agrees(name: &str, header: &str, tu: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("a.h"), header).unwrap();
     let o = ok(&d, &["-std=c++20", "-v", "-x", "c++-header", "a.h", "-o", "a.pch"]);
@@ -1238,7 +1238,7 @@ fn damaged_section_block_is_an_error() {
 /// WP-1343: `header` carries a snapshot (in C++26), and `tu` compiles
 /// the same through it as through the replay, and `check` agrees.
 /// Returns the fixture directory.
-fn carried_1343(name: &str, header: &str, tu: &str) -> PathBuf {
+fn carried_1343(name: &str, header: &str, tu: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("a.h"), header).unwrap();
     std::fs::write(d.join("a.cpp"), tu).unwrap();

@@ -594,7 +594,7 @@ impl Substituter<'_, '_, '_> {
                 let o = self.expr(o);
                 self.sema.address_operand = saved;
                 let o = o?;
-                self.sema.oper_override = self.sema.oper_rebuild_set(e);
+                self.sema.oper_override = self.oper_rebuild_set(e);
                 let r = self.sema.act_on_unary(op, o, loc);
                 self.sema.oper_override = None;
                 self.note_oper_operands(e, &[o]);
@@ -769,7 +769,7 @@ impl Substituter<'_, '_, '_> {
                             // operator has two operands ([over.oper]/8).
                             unreachable!("a one-operand call of operator {op:?}")
                         };
-                        self.sema.oper_override = self.sema.oper_rebuild_set(e);
+                        self.sema.oper_override = self.oper_rebuild_set(e);
                         let r = self.sema.act_on_unary(u, a, loc);
                         self.sema.oper_override = None;
                         self.note_oper_operands(e, &[a]);
@@ -783,7 +783,7 @@ impl Substituter<'_, '_, '_> {
                         let Some(b) = binary_of(op) else {
                             unreachable!("a two-operand call of operator {op:?}")
                         };
-                        self.sema.oper_override = self.sema.oper_rebuild_set(e);
+                        self.sema.oper_override = self.oper_rebuild_set(e);
                         let x = self.sema.act_on_binary(b, l, r, loc);
                         self.sema.oper_override = None;
                         self.note_oper_operands(e, &[l, r]);
@@ -1475,13 +1475,25 @@ impl Substituter<'_, '_, '_> {
             // `TransformCoyieldExpr`); the coroutine is built in the
             // instantiation's body.
             ExprKind::DependentCoawaitExpr | ExprKind::CoawaitExpr => {
-                let ord = self.sema.ast.templates.oper_lookups.set_of(e);
+                let ord = self
+                    .sema
+                    .ast
+                    .templates
+                    .oper_lookups
+                    .set_of(e)
+                    .map(|id| self.remap_oper_set(id));
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = self.expr(o)?;
                 Ok(self.sema.build_coawait_with_ord(o, loc, ord))
             }
             ExprKind::CoyieldExpr => {
-                let ord = self.sema.ast.templates.oper_lookups.set_of(e);
+                let ord = self
+                    .sema
+                    .ast
+                    .templates
+                    .oper_lookups
+                    .set_of(e)
+                    .map(|id| self.remap_oper_set(id));
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = match self.braced_source(o) {
                     Some(b) => {
@@ -3499,11 +3511,73 @@ impl Substituter<'_, '_, '_> {
             return Ok(x);
         }
         let r = self.expr(r)?;
-        self.sema.oper_override = self.sema.oper_rebuild_set(e);
+        self.sema.oper_override = self.oper_rebuild_set(e);
         let x = self.sema.act_on_binary(op, l, r, loc);
         self.sema.oper_override = None;
         self.note_oper_operands(e, &[l, r]);
         Ok(x)
+    }
+
+    /// Remaps any pattern block-scope operator declarations in an
+    /// `OperSetId` to their instantiated declarations in `self.locals`
+    /// (WP-3927). Returns `id` unchanged when no candidate is local.
+    pub(crate) fn remap_oper_set(
+        &mut self,
+        id: kiln_ast::oper_lookup::OperSetId,
+    ) -> kiln_ast::oper_lookup::OperSetId {
+        let cands = self.sema.ast.templates.oper_lookups.candidates(id);
+        let any_local = cands.iter().any(|c| {
+            matches!(self.locals.get(&c.decl), Some(super::DeclOrPack::Decl(_)))
+                || matches!(self.locals.get(&c.found), Some(super::DeclOrPack::Decl(_)))
+        });
+        if !any_local {
+            return id;
+        }
+        let mapped: Vec<kiln_ast::oper_lookup::OperCandidate> = cands
+            .iter()
+            .map(|c| {
+                let decl = match self.locals.get(&c.decl) {
+                    Some(&super::DeclOrPack::Decl(x)) => x,
+                    _ => c.decl,
+                };
+                let found = match self.locals.get(&c.found) {
+                    Some(&super::DeclOrPack::Decl(x)) => x,
+                    _ => c.found,
+                };
+                kiln_ast::oper_lookup::OperCandidate { decl, found }
+            })
+            .collect();
+        self.sema.ast.templates.oper_lookups.intern(&mapped)
+    }
+
+    /// `Sema::oper_rebuild_set(e)` with any pattern block-scope operator
+    /// declarations mapped to this instantiation's (`self.locals`, WP-3927).
+    pub(crate) fn oper_rebuild_set(
+        &mut self,
+        e: ExprId,
+    ) -> Option<crate::overload::oper::OperRebuild> {
+        let (cands, adl) = self.sema.oper_rebuild_set(e)?;
+        let cands = match cands {
+            crate::overload::oper::OperCands::Set(id) => {
+                crate::overload::oper::OperCands::Set(self.remap_oper_set(id))
+            }
+            crate::overload::oper::OperCands::One(c) => {
+                let decl = match self.locals.get(&c.decl) {
+                    Some(&super::DeclOrPack::Decl(x)) => x,
+                    _ => c.decl,
+                };
+                let found = match self.locals.get(&c.found) {
+                    Some(&super::DeclOrPack::Decl(x)) => x,
+                    _ => c.found,
+                };
+                crate::overload::oper::OperCands::One(kiln_ast::oper_lookup::OperCandidate {
+                    decl,
+                    found,
+                })
+            }
+            crate::overload::oper::OperCands::None => crate::overload::oper::OperCands::None,
+        };
+        Some((cands, adl))
     }
 
     /// A braced-init-list of the pattern. A semantic list built from a

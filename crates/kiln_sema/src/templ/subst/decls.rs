@@ -56,8 +56,10 @@ impl Substituter<'_, '_, '_> {
             }
         } else if let Some(f) = ast.decls.function(d) {
             let s = f.spec;
-            if s.storage() == FnStorage::Static {
-                ds.storage = Some((StorageSpec::Static, loc));
+            match s.storage() {
+                FnStorage::Static => ds.storage = Some((StorageSpec::Static, loc)),
+                FnStorage::Extern => ds.storage = Some((StorageSpec::Extern, loc)),
+                FnStorage::None => {}
             }
             if s.is_inline() {
                 ds.inline = Some(loc);

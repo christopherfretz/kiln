@@ -1044,7 +1044,11 @@ pays nothing for it.
   is a writable static allocation (`Origin::Var`) holding `value`, or
   indeterminate without one; its `mutable` members are outside their
   lifetime, so reading or writing them faults. Any other variable's
-  object is external: every access faults. `const_context` is clang's
+  object is external (`Origin::External`, unbacked): every data access
+  and dynamic-type read (`VCall`, `typeid`) faults, while `Op::SetVptr`
+  on entry to its destructor is a no-op (`RunState::destroying_var`,
+  WP-3940) so a defaulted or empty `constexpr` virtual destructor has
+  constant destruction under C++20+. `const_context` is clang's
   "is constant-initialized static" flag (lax evaluation, `RunState`).
   Silent, not recorded; an outermost evaluation (false when nested); the
   temporary object is freed (`Memory::free_static`, "Abstract memory")
@@ -3503,6 +3507,31 @@ exists; otherwise the assignment is "assignment to object outside its
 lifetime" ([basic.life]/7)
 (`tests/conformance/class.union/constexpr-destroy-member-then-union.cpp`,
 `tests/conformance/basic.life/constexpr-lifetime-union-ended.cpp`).
+Union member activations (`Op::SetActive`) and active-member checks
+(`Op::ActiveCheck`) collected along an lvalue chain are deferred until the
+full lvalue—including array subscript indices—has been evaluated
+(`Compiler::pending_unions`, `lv_defer`, `flush_union_ops`, WP-3947), so
+`u.b[(u.a[0] = 7, 1)] = 5` and `u.b[u.a[0]] = 5` evaluate their indices
+before activating `b` at store time, and parenthesized, comma, and
+conditional LHS forms outside `[class.union.general]/6` `S(E)` check
+rather than activate.
+Active-member activation by assignment (`P1330R0`) is gated on C++20+
+(`cxx_year() >= 2020`, WP-3976): before C++20, `Access::Write` to a union
+member emits `Op::ActiveCheck` (`ak::ASSIGN`) rather than `Op::SetActive`,
+and a trivial class-member `operator=` evaluates its object as `Access::Addr`
+so `Op::EndLife` aux 4 rejects an inactive member with `ak::MEMBER_CALL`,
+while assigning to the already active member or trivially assigning a whole
+union object stays valid
+(`tests/conformance/class.union/constexpr-assign-active-member-cxx17{,-errors}.cpp`).
+For overloaded operators invoked in operator notation (`CXXOperatorCallExpr`),
+`=` and all compound assignments (`+=`..`>>=`) evaluate their right-hand
+operand before their left-hand operand in `method_call` (both inline trivial
+copy/move assignment from C++14 on and general member calls via pre-evaluated
+arguments) and `call_frame_with_args` (non-member and explicit-object-parameter
+calls), while `<<`, `>>`, `[]`, `->*`, `,`, `&&`, `||` and explicit
+`.operator=`/`operator+=` calls keep left-to-right order (`[over.match.oper]/2`,
+WP-3969, WP-3976; `tests/conformance/over.match.oper/eval-order-run.cpp`,
+`tests/conformance/expr.ass/constexpr-trivial-assign-eval-order-cxx14.cpp`).
 No new memory state: the entry already existed and is removed with the
 destruction. Clang 19 accepts destroying a union with a user-provided
 destructor twice and reading a member after it; kiln rejects both.

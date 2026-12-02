@@ -505,7 +505,9 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let Some((file, pos)) = sm.offset_of(start) else { return start };
         let text = sm.text(file).as_bytes();
-        let at = |i: usize| u32::try_from(i).map_or(start, |o| sm.loc(file, o));
+        let at = |i: usize| {
+            u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(start, o)).unwrap_or(start)
+        };
         let mut i = pos as usize;
         let mut left = off as usize;
         loop {

@@ -21,7 +21,7 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh directory holding `name` with `src`.
-fn scratch(test: &str, name: &str, src: &str) -> PathBuf {
+fn scratch(test: &str, name: &str, src: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(test);
     std::fs::write(d.join(name), src).unwrap();
     d

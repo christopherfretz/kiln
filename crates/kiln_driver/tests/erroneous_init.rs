@@ -16,8 +16,13 @@ fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
 }
 
-/// Compiles `src` with `-S -emit-llvm -o -` plus `args`; (exit code, IR, stderr).
-fn emit(name: &str, src: &str, args: &[&str]) -> (Option<i32>, String, String) {
+/// Compiles `src` with `-S -emit-llvm -o -` plus `args` and returns the
+/// output with its scratch directory.
+fn emit(
+    name: &str,
+    src: &str,
+    args: &[&str],
+) -> (scratch::ScratchDir, Option<i32>, String, String) {
     let d = scratch::scratch(name);
     std::fs::write(d.join("t.cpp"), src).unwrap();
     let o: Output = Command::new(kilnpp())
@@ -27,8 +32,8 @@ fn emit(name: &str, src: &str, args: &[&str]) -> (Option<i32>, String, String) {
         .current_dir(&d)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&d);
     (
+        d,
         o.status.code(),
         String::from_utf8_lossy(&o.stdout).into_owned(),
         String::from_utf8_lossy(&o.stderr).into_owned(),
@@ -56,7 +61,7 @@ const SRC: &str = "void use(void *);\n\
 
 #[test]
 fn cxx26_fills_by_default() {
-    let (code, ir, err) = emit("cxx26", SRC, &["-std=c++26"]);
+    let (_dir, code, ir, err) = emit("cxx26", SRC, &["-std=c++26"]);
     assert_eq!((code, err.as_str()), (Some(0), ""), "{ir}");
     let p = body(&ir, "plain");
     assert_eq!(fills(p), 3, "{p}");
@@ -84,18 +89,18 @@ fn cxx23_and_uninitialized_do_not_fill() {
         ("cxx17", &["-std=c++17"][..]),
         ("uninit", &["-std=c++26", "-ftrivial-auto-var-init=uninitialized"][..]),
     ] {
-        let (code, ir, err) = emit(name, SRC, args);
+        let (_dir, code, ir, err) = emit(name, SRC, args);
         assert_eq!(code, Some(0), "{name}: {err}");
         assert!(!ir.contains("auto-init") && !ir.contains("llvm.memset"), "{name}:\n{ir}");
     }
     // The flag also turns the fill on before C++26 (clang's meaning).
-    let (_, ir, _) = emit("cxx23zero", SRC, &["-std=c++23", "-ftrivial-auto-var-init=zero"]);
+    let (_dir, _, ir, _) = emit("cxx23zero", SRC, &["-std=c++23", "-ftrivial-auto-var-init=zero"]);
     assert_eq!(fills(body(&ir, "plain")), 3, "{ir}");
 }
 
 #[test]
 fn max_size_and_remark() {
-    let (code, ir, err) = emit("remark", SRC, &["-std=c++26", "-Rauto-var-init"]);
+    let (_dir, code, ir, err) = emit("remark", SRC, &["-std=c++26", "-Rauto-var-init"]);
     assert_eq!(code, Some(0));
     assert!(
         err.contains(
@@ -106,28 +111,31 @@ fn max_size_and_remark() {
     );
     assert_eq!(err.matches("remark:").count(), 1, "{err}");
     // 0 is no limit, as for clang; a smaller limit leaves `a` (64) alone.
-    let (_, ir0, _) = emit("max0", SRC, &["-std=c++26", "-ftrivial-auto-var-init-max-size=0"]);
+    let (_dir, _, ir0, _) =
+        emit("max0", SRC, &["-std=c++26", "-ftrivial-auto-var-init-max-size=0"]);
     assert_eq!(fills(body(&ir0, "big")), 2);
-    let (_, ir8, _) = emit("max8", SRC, &["-std=c++26", "-ftrivial-auto-var-init-max-size=8"]);
+    let (_dir, _, ir8, _) =
+        emit("max8", SRC, &["-std=c++26", "-ftrivial-auto-var-init-max-size=8"]);
     assert_eq!(fills(body(&ir8, "plain")), 2, "{ir8}");
     assert_eq!(fills(body(&ir, "plain")), 3);
 }
 
 #[test]
 fn flag_values() {
-    let (code, ir, err) = emit("pattern", SRC, &["-std=c++26", "-ftrivial-auto-var-init=pattern"]);
+    let (_dir, code, ir, err) =
+        emit("pattern", SRC, &["-std=c++26", "-ftrivial-auto-var-init=pattern"]);
     assert_eq!((code, err.as_str()), (Some(0), ""), "{ir}");
     let p = body(&ir, "plain");
     assert_eq!(fills(p), 3, "{p}");
     assert!(p.contains("store i32 -1431655766, ptr %1, align 4, !annotation"), "{p}");
     assert!(p.contains(" %2, i8 -86, i64 64, i1 false), !annotation"), "{p}");
-    let (code, _, err) = emit("bogus", SRC, &["-ftrivial-auto-var-init=bogus"]);
+    let (_dir, code, _, err) = emit("bogus", SRC, &["-ftrivial-auto-var-init=bogus"]);
     assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains("unsupported argument 'bogus' to option '-ftrivial-auto-var-init='"),
         "{err}"
     );
-    let (code, _, err) = emit("badmax", SRC, &["-ftrivial-auto-var-init-max-size=x"]);
+    let (_dir, code, _, err) = emit("badmax", SRC, &["-ftrivial-auto-var-init-max-size=x"]);
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("invalid integral value 'x'"), "{err}");
 }
@@ -154,13 +162,14 @@ const AGG: &str = "void use(void *);\n\
 
 #[test]
 fn cxx26_default_skips_redundant_prefill() {
-    let (code, ir, err) = emit("agg", AGG, &["-std=c++26"]);
+    let (_dir, code, ir, err) = emit("agg", AGG, &["-std=c++26"]);
     assert_eq!((code, err.as_str()), (Some(0), ""), "{ir}");
     for (f, n) in [("full", 0), ("padded", 3), ("unnamed_bf", 1), ("kept", 3)] {
         let b = body(&ir, f);
         assert_eq!(fills(b), n, "{f}:\n{b}");
     }
-    let (code, ir, err) = emit("aggzero", AGG, &["-std=c++26", "-ftrivial-auto-var-init=zero"]);
+    let (_dir, code, ir, err) =
+        emit("aggzero", AGG, &["-std=c++26", "-ftrivial-auto-var-init=zero"]);
     assert_eq!((code, err.as_str()), (Some(0), ""), "{ir}");
     let b = body(&ir, "full");
     assert_eq!(fills(b), 3, "{b}");

@@ -35,7 +35,7 @@ fn kiln() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_kiln"))
 }
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("plain.s"), PLAIN).unwrap();
     std::fs::write(d.join("cpp.S"), CPP).unwrap();

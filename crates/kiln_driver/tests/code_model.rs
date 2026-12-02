@@ -24,7 +24,7 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
 }
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("m.cpp"), "int g;\nint f() { return g; }\n").unwrap();
     std::fs::write(d.join("n.cpp"), "int h() { return 1; }\n").unwrap();

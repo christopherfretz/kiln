@@ -1,0 +1,18 @@
+// udir-paths-pch.cpp's prefix included as text (spec/ast.md §18.16.4,
+// WP-3961): the same golden (the two files keep their code on the same
+// lines).
+//@ written-refs: udir-paths-pch.refs
+//@ args: -fkiln-written-refs
+//@ std: c++20
+#include "Inputs/udir_paths.h"
+//
+//
+//
+// The second of two directives to `legacy`, as a source file and the file
+// it includes both write: one route per directive.
+using namespace legacy;
+int two() { return f(1) + (S{1} != S{2}); }
+int run() {
+  return dep::use::callt(1) + dep::use::callt(dep::impl::W{}) +
+         dep::use::C<long>{}.run(2L) + dep::blkt(3) + ch::b::H{}.v;
+}

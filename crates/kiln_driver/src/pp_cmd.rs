@@ -284,6 +284,7 @@ impl Job<'_> {
         o.pp_record_scope = a.pp_record_scope;
         o.pp_record_resolve_skipped = a.pp_record_resolve_skipped;
         o.builtin_literals = a.builtin_literals;
+        o.shadow = a.pp_shadow();
         if let Some(epoch) = time::reproducible_epoch(a.reproducible_time, &a.env) {
             let (date, t, stamp) = time::spellings(epoch);
             o.reproducible_time = Some((date, t));
@@ -775,6 +776,9 @@ impl Job<'_> {
                 opts.pp_record = true;
                 opts.pp_record_resolve_skipped = true;
             }
+        }
+        if let Some(sh) = hooks.and_then(|h| h.pp_shadow.clone()) {
+            opts.shadow = Some(sh);
         }
         if !staged {
             // `-E -dD`/`-dI` print the directives in place (`-dM` and

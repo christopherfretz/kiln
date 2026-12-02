@@ -16,7 +16,7 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh directory for one test, holding `a.cpp`.
-fn workdir(name: &str) -> PathBuf {
+fn workdir(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("a.cpp"), "#define N 1\nint first = N;\nconstexpr int two = 2;\n")
         .unwrap();

@@ -32,7 +32,7 @@ extern \"C\" __attribute__((no_sanitize(\"coverage\"))) int nf(int x) { return x
 extern \"C\" int keep(int x) { return x ? g(x) : 2; }\n\
 extern \"C\" int drop(int x) { return x ? g(x) : 3; }\n";
 
-fn scratch() -> PathBuf {
+fn scratch() -> scratch::ScratchDir {
     let d = scratch::scratch("sanitize-coverage-test");
     std::fs::write(d.join("c.cpp"), SRC).unwrap();
     // An allowlist must name the source file too; a list that leaves the

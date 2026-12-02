@@ -69,31 +69,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The start of a default argument's parse: the mark to pass to
-    /// [`Sema::end_default_arg_uses`].
-    pub fn begin_default_arg_uses(&self) -> usize {
-        self.undefined_used.len()
-    }
-
-    /// The end of a default argument's parse, `arg` the stored argument
-    /// (`None` when it is invalid). A default argument is potentially
-    /// evaluated only where a call uses it ([dcl.fct.default]/5, clang's
-    /// `PotentiallyEvaluatedIfUsed` context), so the undefined entities
-    /// it used since `mark` are moved to the argument and noted again by
-    /// [`Sema::queue_default_arg_uses`] at each call that uses it.
-    pub fn end_default_arg_uses(&mut self, mark: usize, arg: Option<kiln_ast::ExprId>) {
-        if mark >= self.undefined_used.len() {
-            return;
-        }
-        let moved = self.undefined_used.split_off(mark);
-        for (d, _) in &moved {
-            self.undefined_used_seen.remove(d);
-        }
-        if let Some(arg) = arg {
-            self.inst.deferred_default_uses.entry(arg).or_default().extend(moved);
-        }
-    }
-
     /// Whether function or variable `first` has a definition (a deleted
     /// or defaulted function counts, as in clang `FunctionDecl::isDefined`).
     /// A builtin alias (`__clang_arm_builtin_alias`, WP-810) is a builtin:

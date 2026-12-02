@@ -20,7 +20,7 @@ fn kilnpp() -> PathBuf {
 }
 
 struct Tree {
-    root: PathBuf,
+    root: scratch::ScratchDir,
     /// A fake GCC 14 installation (`.../lib/gcc/<triple>/14`).
     gcc14: String,
     /// The prefix of a fake GCC 16.1 installation.

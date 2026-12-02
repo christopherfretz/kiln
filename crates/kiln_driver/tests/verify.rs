@@ -6,7 +6,7 @@
 
 mod scratch;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const CLANG: &str = "clang++-19";
@@ -63,7 +63,7 @@ int v2 = q2; // expected-error {{undeclared}}
 int v3 = q3; // expected-error {{undeclared}}
 ";
 
-fn setup(tag: &str) -> PathBuf {
+fn setup(tag: &str) -> scratch::ScratchDir {
     let dir = scratch::scratch(tag);
     for (name, text) in [
         ("h.h", H_H),

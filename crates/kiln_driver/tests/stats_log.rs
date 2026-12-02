@@ -64,7 +64,7 @@ struct task {
 task run() { co_return; }
 ";
 
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();

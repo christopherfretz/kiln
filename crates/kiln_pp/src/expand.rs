@@ -112,7 +112,13 @@ impl VaOpt {
 impl Preprocessor<'_, '_> {
     /// `SourceManager::add_expansion`, tolerating invalid inputs (falls
     /// back to the spelling location).
-    pub(crate) fn add_exp(&self, spelling: Loc, len: u32, exp: Span, kind: ExpansionKind) -> Loc {
+    pub(crate) fn add_exp(
+        &mut self,
+        spelling: Loc,
+        len: u32,
+        exp: Span,
+        kind: ExpansionKind,
+    ) -> Loc {
         if !spelling.is_valid() {
             return spelling;
         }
@@ -130,7 +136,7 @@ impl Preprocessor<'_, '_> {
             k => k,
         };
         self.sm.add_expansion(spelling, len, exp, kind).unwrap_or_else(|_| {
-            if let Some(r) = &self.record {
+            if let Some(r) = self.record.as_deref_mut() {
                 r.set_flag(RecordFlags::LOC_SPACE_EXHAUSTED);
             }
             spelling
@@ -156,8 +162,11 @@ impl Preprocessor<'_, '_> {
         name: Loc,
         end: Loc,
         parent: u32,
+        div: u8,
     ) -> u32 {
-        self.rec_expansion(def, name, end, parent, None)
+        let e = self.rec_expansion(def, name, end, parent, None);
+        self.shadow_expansion(def.name, name, e, div);
+        e
     }
 
     /// While recording: the expansion the next name token belongs to (the
@@ -267,6 +276,7 @@ impl Preprocessor<'_, '_> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
         let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
             return Some(t);
         }
@@ -331,7 +341,9 @@ impl Preprocessor<'_, '_> {
         }
         def.used.set(true);
         let rec = if full {
-            self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut())
+            let e = self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut());
+            self.shadow_expansion(def.name, t.tok.span.lo, e, 0);
+            e
         } else {
             u32::MAX
         };
@@ -359,6 +371,7 @@ impl Preprocessor<'_, '_> {
             r.set_flag(TokFlags::START_OF_LINE, sol);
             r.set_flag(TokFlags::LEADING_SPACE, ls);
             if let Some(s) = r.ident() {
+                self.shadow_mention(s, r.tok.span.lo);
                 if let Some(nd) = self.macros.get_rc(s) {
                     if !nd.enabled.get() || Rc::ptr_eq(nd, def) {
                         r.pf.insert(PpFlags::NO_EXPAND);
@@ -713,7 +726,7 @@ impl Preprocessor<'_, '_> {
     /// Appends argument tokens `src` for the parameter token `param`:
     /// `##` loses its operator meaning and the tokens are given macro-arg
     /// locations. Returns the index of the first appended token.
-    fn append_arg(&self, out: &mut Vec<PpTok>, src: &[PpTok], param: Span) -> usize {
+    fn append_arg(&mut self, out: &mut Vec<PpTok>, src: &[PpTok], param: Span) -> usize {
         let first = out.len();
         out.extend_from_slice(src);
         for t in &mut out[first..] {
@@ -957,7 +970,7 @@ impl Preprocessor<'_, '_> {
     /// Gives argument tokens macro-arg locations expanded at the parameter
     /// token `param` (clang `updateLocForMacroArgTokens`): runs of nearby
     /// tokens of one entry share one source-manager entry.
-    fn relocate(&self, param: Span, toks: &mut [PpTok]) {
+    fn relocate(&mut self, param: Span, toks: &mut [PpTok]) {
         crate::profile::time!(t_relocate_ns);
         let mut b = 0;
         while b < toks.len() {
@@ -1391,6 +1404,7 @@ impl Preprocessor<'_, '_> {
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();
+        let seq0 = self.shadow_seq();
         let name_span = t.tok.span;
         let mut text = String::new();
         let mut kind = TokKind::PpNumber;
@@ -1463,6 +1477,7 @@ impl Preprocessor<'_, '_> {
             Builtin::Counter => {
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
+                self.shadow_counter();
             }
             Builtin::FltEvalMethod => {
                 let _ = write!(text, "{}", self.features.flt_eval_method());
@@ -1516,7 +1531,8 @@ impl Preprocessor<'_, '_> {
         }
         let old = self.rec_cur;
         if let Some((def, parent)) = pending {
-            self.rec_cur = self.rec_builtin_expansion(&def, t.tok.span.lo, at.lo, parent);
+            let div = self.shadow_builtin(b, seq0);
+            self.rec_cur = self.rec_builtin_expansion(&def, t.tok.span.lo, at.lo, parent, div);
             if let (Some(v), Some(r)) = (query, self.record.as_deref_mut()) {
                 r.query_end(self.rec_cur, v);
             }

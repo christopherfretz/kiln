@@ -1391,6 +1391,71 @@ impl Compiler<'_> {
     /// `refs` which parameters are references. By-value class arguments
     /// are materialized by the caller and destroyed at the end of its
     /// full-expression. Returns the window base (the scalar result).
+    /// Evaluates one call argument `a` (at parameter index `i`) into register
+    /// `slot`, pushing any by-value aggregate parameter onto `kept` (using
+    /// `keep_slot` if a separate copy below the call window is needed, else
+    /// `slot` itself).
+    #[allow(clippy::too_many_arguments, reason = "argument lowering context")]
+    fn eval_call_arg(
+        &mut self,
+        i: usize,
+        a: ExprId,
+        slot: u32,
+        refs: &[bool],
+        params: &[DeclId],
+        keep_slot: Option<u32>,
+        kept: &mut Vec<(u32, bool)>,
+    ) {
+        let aty = self.ety(a);
+        if refs.get(i).copied().unwrap_or(false) {
+            self.bind_ref(a, slot);
+        } else if self.o.types.is_aggregate(aty) {
+            let q = self.ast().exprs.get(a).ty().without_quals();
+            if !self.literal_check_relaxed() && !super::is_literal_type(self.ast(), q) {
+                // clang `EvaluateCallArg` -> `EvaluateInPlace` ->
+                // `CheckLiteralType`: a by-value argument (to a
+                // declared or a variadic parameter) is a prvalue
+                // initializing a parameter object, never the object
+                // of the evaluated declaration.
+                let t = crate::Oven::type_name(self.ast(), q);
+                self.trap(
+                    a,
+                    &format!("non-literal type '{t}' cannot be used in a constant expression"),
+                );
+            } else if i >= refs.len() && self.vararg_non_trivial(q) {
+                // [expr.call]/12: passing a class with a non-trivial
+                // copy or move constructor or destructor through the
+                // ellipsis is conditionally-supported; clang
+                // (`DefaultVariadicArgumentPromotion`) makes the
+                // argument `(__builtin_trap(), a)`, which no constant
+                // evaluation gets past.
+                let at = self.begin(a);
+                self.trap_loc(at, super::builtins::INVALID.into());
+            }
+            // [expr.call]/7: the parameter object, named (and
+            // located, for its destructor's "in call to" note) by
+            // the callee's first declaration of the parameter, as
+            // clang's canonicalized `APValue` base does.
+            let (origin, at) = match params.get(i) {
+                Some(&pd) => (Origin::Var(pd), self.ast().decls.get(pd).loc()),
+                None => (Origin::Temp(a), self.begin(a)),
+            };
+            self.alloc(slot, aty, origin, false, a);
+            let k = match keep_slot {
+                Some(k) => {
+                    self.emit(Op::Mov, 0, &[k, slot]);
+                    k
+                }
+                None => slot,
+            };
+            kept.push((k, self.dtor_of(aty).is_some()));
+            self.init(a, slot, aty);
+            self.push_cleanup(slot, aty, 0, at);
+        } else {
+            self.rv_into(a, slot);
+        }
+    }
+
     #[allow(clippy::too_many_arguments, reason = "the parts of a call")]
     pub(super) fn call_frame(
         &mut self,
@@ -1403,6 +1468,22 @@ impl Compiler<'_> {
         refs: &[bool],
         loc: Option<Loc>,
     ) -> u32 {
+        self.call_frame_with_args(e, callee, rty, sret, this, args, refs, loc, None)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the parts of a call")]
+    fn call_frame_with_args(
+        &mut self,
+        e: ExprId,
+        callee: Callee,
+        rty: OTy,
+        sret: Option<u32>,
+        this: Option<u32>,
+        args: &[ExprId],
+        refs: &[bool],
+        loc: Option<Loc>,
+        pre_args: Option<PreArgs<'_>>,
+    ) -> u32 {
         // A call returning a reference (a glvalue) returns the referent's
         // address in a register, whatever the referent's type.
         let is_sret = self.o.types.is_aggregate(rty) && !self.node(e).value_category().is_glvalue();
@@ -1413,16 +1494,19 @@ impl Compiler<'_> {
         // The parameter objects' addresses, kept below the call window
         // (the result overwrites its first register): their lifetime ends
         // when the call returns (`EndParam` below).
-        let by_value = args
-            .iter()
-            .enumerate()
-            .filter(|&(i, &a)| {
-                !refs.get(i).copied().unwrap_or(false) && {
-                    let aty = self.ety(a);
-                    self.o.types.is_aggregate(aty)
-                }
-            })
-            .count() as u32;
+        let by_value = if pre_args.is_some() {
+            0
+        } else {
+            args.iter()
+                .enumerate()
+                .filter(|&(i, &a)| {
+                    !refs.get(i).copied().unwrap_or(false) && {
+                        let aty = self.ety(a);
+                        self.o.types.is_aggregate(aty)
+                    }
+                })
+                .count() as u32
+        };
         let keep = self.next;
         for _ in 0..by_value {
             self.reg();
@@ -1445,51 +1529,32 @@ impl Compiler<'_> {
         if let Some(t) = this {
             self.emit(Op::Mov, 0, &[base + u32::from(is_sret), t]);
         }
-        let params = self.callee_params(callee);
-        for (i, &a) in args.iter().enumerate() {
-            let slot = base + first + i as u32;
-            let aty = self.ety(a);
-            if refs.get(i).copied().unwrap_or(false) {
-                self.bind_ref(a, slot);
-            } else if self.o.types.is_aggregate(aty) {
-                let q = self.ast().exprs.get(a).ty().without_quals();
-                if !self.literal_check_relaxed() && !super::is_literal_type(self.ast(), q) {
-                    // clang `EvaluateCallArg` -> `EvaluateInPlace` ->
-                    // `CheckLiteralType`: a by-value argument (to a
-                    // declared or a variadic parameter) is a prvalue
-                    // initializing a parameter object, never the object
-                    // of the evaluated declaration.
-                    let t = crate::Oven::type_name(self.ast(), q);
-                    self.trap(
-                        a,
-                        &format!("non-literal type '{t}' cannot be used in a constant expression"),
-                    );
-                } else if i >= refs.len() && self.vararg_non_trivial(q) {
-                    // [expr.call]/12: passing a class with a non-trivial
-                    // copy or move constructor or destructor through the
-                    // ellipsis is conditionally-supported; clang
-                    // (`DefaultVariadicArgumentPromotion`) makes the
-                    // argument `(__builtin_trap(), a)`, which no constant
-                    // evaluation gets past.
-                    let at = self.begin(a);
-                    self.trap_loc(at, super::builtins::INVALID.into());
+        if let Some(PreArgs { regs, kept: pre_kept }) = pre_args {
+            kept = pre_kept;
+            for (i, &r) in regs.iter().enumerate() {
+                self.emit(Op::Mov, 0, &[base + first + i as u32, r]);
+            }
+        } else {
+            let params = self.callee_params(callee);
+            // [over.match.oper]/2, [expr.ass]/1 (WP-3969): non-member compound
+            // assignments (`a += b`) and explicit-object-parameter (`deducing
+            // this`) assignment operators (`a = b`, `a += b`) sequence RHS
+            // before LHS.
+            let rtl = this.is_none()
+                && self.node(e).kind() == ExprKind::CXXOperatorCallExpr
+                && is_assignment_operator(self.ast().exprs.operator_call_op(e));
+            if rtl {
+                for i in (0..args.len()).rev() {
+                    let slot = base + first + i as u32;
+                    let k = keep + kept.len() as u32;
+                    self.eval_call_arg(i, args[i], slot, refs, &params, Some(k), &mut kept);
                 }
-                // [expr.call]/7: the parameter object, named (and
-                // located, for its destructor's "in call to" note) by
-                // the callee's first declaration of the parameter, as
-                // clang's canonicalized `APValue` base does.
-                let (origin, at) = match params.get(i) {
-                    Some(&pd) => (Origin::Var(pd), self.ast().decls.get(pd).loc()),
-                    None => (Origin::Temp(a), self.begin(a)),
-                };
-                self.alloc(slot, aty, origin, false, a);
-                let k = keep + kept.len() as u32;
-                self.emit(Op::Mov, 0, &[k, slot]);
-                kept.push((k, self.dtor_of(aty).is_some()));
-                self.init(a, slot, aty);
-                self.push_cleanup(slot, aty, 0, at);
             } else {
-                self.rv_into(a, slot);
+                for (i, &a) in args.iter().enumerate() {
+                    let slot = base + first + i as u32;
+                    let k = keep + kept.len() as u32;
+                    self.eval_call_arg(i, a, slot, refs, &params, Some(k), &mut kept);
+                }
             }
         }
         let pc = match callee {
@@ -1647,19 +1712,68 @@ impl Compiler<'_> {
             && !qualified
             && !class_final
             && !self.exact_dynamic_type(obj, arrow);
-        // [class.union.general]/6: `u.m = x` by a trivial assignment
-        // operator makes `m` (and each union member on the access chain)
-        // active, as a built-in assignment does (clang's
-        // `MaybeHandleUnionActiveMemberChange`); only the operator syntax
-        // does: `u.m.operator=(x)` is a member call on `m` (WP-224).
-        let trivial_assign = self.node(e).kind() == ExprKind::CXXOperatorCallExpr
-            && spec.is_some_and(kiln_ast::decl::FnSpec::is_trivial)
-            && self.ast().decls.get(md).name().as_operator()
-                == Some(kiln_ast::names::OverloadedOperator::Equal);
+        // [class.union.general]/6 (C++20+, P1330R0): `u.m = x` by a trivial
+        // assignment operator makes `m` (and each union member on the access
+        // chain) active, as a built-in assignment does (clang's
+        // `MaybeHandleUnionActiveMemberChange`); only operator syntax in
+        // C++20+ does: before C++20 or with `u.m.operator=(x)` it is a member
+        // call on `m` (WP-224, WP-3976).
+        let is_op_call = self.node(e).kind() == ExprKind::CXXOperatorCallExpr;
+        let op_assign = is_op_call && is_assignment_operator(self.ast().exprs.operator_call_op(e));
+        let is_eq_op = self.ast().decls.get(md).name().as_operator()
+            == Some(kiln_ast::names::OverloadedOperator::Equal);
+        let activate_union = self.b.cxx_year() >= 2020
+            && is_op_call
+            && is_eq_op
+            && spec.is_some_and(kiln_ast::decl::FnSpec::is_trivial);
+        let cls = self.method_class(md);
+        let callee_e = callee;
+        let callee_target = match cls {
+            Some(cls) if dispatch => Callee::Virtual(md, cls),
+            _ => Callee::Direct(md),
+        };
+        // A trivial copy/move assignment operator (C++14+, or explicit
+        // `constexpr` in C++11) runs inline as `Op::Copy` below.
+        let trivial_copy_inline = is_eq_op
+            && spec.is_some_and(|s| {
+                s.is_trivial()
+                    && (self.b.cxx_year() >= 2014
+                        || s.constexpr_kind() != kiln_ast::decl::ConstexprKind::None)
+            })
+            && cls.is_some_and(|cls| matches!(self.kind(cls), TyKind::Record { .. }))
+            && args.len() == 1;
+        // [over.match.oper]/2, [expr.ass]/1: for an overloaded assignment or
+        // compound-assignment operator (`a = b`, `a += b`, ...) invoked in
+        // operator notation, evaluate RHS before LHS (`this`) — both for the
+        // inline trivial copy fast path (WP-3947, WP-3976) and for arbitrary
+        // member assignment / compound-assignment calls (WP-3969).
+        let trivial_copy_rhs = if op_assign && !arrow && trivial_copy_inline {
+            let cls = cls.expect("guarded by trivial_copy_inline");
+            let read = !self.o.types.holds_no_data(cls);
+            Some(self.lv_mem(args[0], if read { Access::Read } else { Access::Addr }))
+        } else {
+            None
+        };
+        let pre_args = if op_assign && !arrow && !trivial_copy_inline {
+            let params = self.callee_params(callee_target);
+            let arg_regs: Vec<u32> = (0..args.len()).map(|_| self.reg()).collect();
+            let mut kept = Vec::new();
+            for i in (0..args.len()).rev() {
+                self.eval_call_arg(i, args[i], arg_regs[i], &refs, &params, None, &mut kept);
+            }
+            Some((arg_regs, kept))
+        } else {
+            None
+        };
         let this = if arrow {
             self.member_object(obj, |c| c.rv(obj))
         } else if self.node(obj).value_category().is_glvalue() {
-            self.lv_mem(obj, if trivial_assign { Access::Write } else { Access::Addr })
+            let saved = activate_union.then(|| self.rmw_loc.replace(self.node(e).loc()));
+            let p = self.lv_mem(obj, if activate_union { Access::Write } else { Access::Addr });
+            if let Some(prev) = saved {
+                self.rmw_loc = prev;
+            }
+            p
         } else {
             let oty = self.ety(obj);
             self.materialize(obj, oty)
@@ -1677,16 +1791,11 @@ impl Compiler<'_> {
             let c = self.reg();
             self.emit(Op::PtrToBool, 0, &[c, this]);
             let ok = self.jmp_if(c, true);
-            self.trap(callee, NULL_MEMBER_CALL);
+            self.trap(callee_e, NULL_MEMBER_CALL);
             self.patch_here(ok);
             self.next = m;
         }
-        let callee_e = callee;
-        let cls = self.method_class(md);
-        let callee = match cls {
-            Some(cls) if dispatch => Callee::Virtual(md, cls),
-            _ => Callee::Direct(md),
-        };
+        let callee = callee_target;
         // An explicit destructor call ends the object's lifetime
         // ([basic.life]/1.4; spec/oven.md "Transient allocation").
         let dtor = cls.filter(|_| self.ast().decls.get(md).kind() == DeclKind::CXXDestructor);
@@ -1713,21 +1822,34 @@ impl Compiler<'_> {
         // ([class.copy]/26 C++11, N3652), so it is called and noted as a
         // non-constexpr function, as clang does; from C++14 on the year
         // alone decides.
-        if spec.is_some_and(|s| {
-            s.is_trivial()
-                && (self.b.cxx_year() >= 2014
-                    || s.constexpr_kind() != kiln_ast::decl::ConstexprKind::None)
-        }) && self.ast().decls.get(md).name().as_operator()
-            == Some(kiln_ast::names::OverloadedOperator::Equal)
+        if trivial_copy_inline
             && let (Some(cls), [src]) = (cls, args)
             && let TyKind::Record { union, .. } = self.kind(cls)
         {
-            let read = !self.o.types.holds_no_data(cls);
-            let s = self.lv_mem(*src, if read { Access::Read } else { Access::Addr });
+            let s = match trivial_copy_rhs {
+                Some(s) => s,
+                None => {
+                    let read = !self.o.types.holds_no_data(cls);
+                    self.lv_mem(*src, if read { Access::Read } else { Access::Addr })
+                }
+            };
             self.emit_site(Op::Copy, 4 | if union { 0 } else { 2 }, &[this, s, cls.0], e, loc);
             return this;
         }
-        let r = self.call_frame(e, callee, rty, sret, Some(this), args, &refs, Some(loc));
+        let r = match pre_args {
+            Some((arg_regs, kept)) => self.call_frame_with_args(
+                e,
+                callee,
+                rty,
+                sret,
+                Some(this),
+                args,
+                &refs,
+                Some(loc),
+                Some(PreArgs { regs: &arg_regs, kept }),
+            ),
+            None => self.call_frame(e, callee, rty, sret, Some(this), args, &refs, Some(loc)),
+        };
         if let Some(cls) = dtor {
             self.emit_site(Op::EndLife, 2, &[this, cls.0], e, loc);
         }
@@ -1797,6 +1919,34 @@ impl Compiler<'_> {
         self.opaque.remove(&src);
         self.next = m;
     }
+}
+
+/// Pre-evaluated arguments and their by-value cleanup entries for a member
+/// assignment `CXXOperatorCallExpr` whose RHS runs before `this` (WP-3969).
+struct PreArgs<'a> {
+    regs: &'a [u32],
+    kept: Vec<(u32, bool)>,
+}
+
+/// Whether overloaded operator `op` is an assignment or compound-assignment
+/// operator whose right operand is sequenced before its left operand
+/// ([over.match.oper]/2, [expr.ass]/1; clang `CXXOperatorCallExpr::isAssignmentOp`).
+fn is_assignment_operator(op: kiln_ast::names::OverloadedOperator) -> bool {
+    use kiln_ast::names::OverloadedOperator as O;
+    matches!(
+        op,
+        O::Equal
+            | O::StarEqual
+            | O::SlashEqual
+            | O::PercentEqual
+            | O::PlusEqual
+            | O::MinusEqual
+            | O::LessLessEqual
+            | O::GreaterGreaterEqual
+            | O::AmpEqual
+            | O::CaretEqual
+            | O::PipeEqual
+    )
 }
 
 /// A constructor step that is not an element's ([`crate::CtorStep`]).

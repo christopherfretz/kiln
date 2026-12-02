@@ -22,7 +22,7 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh scratch directory with `files` (parents created).
-fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
+fn tree(name: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     for (f, t) in files {
         let p = d.join(f);

@@ -32,10 +32,10 @@ use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
-    RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteSetId, RouteSetKey, RouteSetRec,
-    SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs,
+    RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
+    SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection,
+    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
@@ -52,6 +52,8 @@ pub struct WrittenRefsSection {
     route_sets: Vec<RouteSetRec>,
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
+    udir_chains: Vec<UdirChainRec>,
+    udir_chain_items: Vec<DeclId>,
     udir_cache: Vec<((DeclId, DeclId), Option<DeclId>)>,
     designators: Vec<(Loc, WrittenRefId)>,
     specs: Vec<SpecRef>,
@@ -127,6 +129,8 @@ impl WrittenRefs {
             route_sets: self.route_sets.clone(),
             route_names: self.route_names.clone(),
             route_items: self.route_items.clone(),
+            udir_chains: self.udir_chains.clone(),
+            udir_chain_items: self.udir_chain_items.clone(),
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
@@ -291,6 +295,7 @@ impl WrittenRefs {
             return Err("a written-reference id out of range");
         }
         let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
+        let udir_chain_index = Self::validate_udir_chains(&s)?;
         let route_index = Self::validate_routes(&s)?;
         let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
@@ -322,6 +327,9 @@ impl WrittenRefs {
             route_names: s.route_names,
             route_items: s.route_items,
             route_index,
+            udir_chains: s.udir_chains,
+            udir_chain_items: s.udir_chain_items,
+            udir_chain_index,
             udir_cache: s.udir_cache.into_iter().collect(),
             designators: s.designators.into_iter().collect(),
             inst_target: None,
@@ -384,9 +392,39 @@ impl WrittenRefs {
         prev as usize == bringers.len()
     }
 
+    /// The directive chains of `Ordinary` routes (§18.16.4, WP-3961): each a
+    /// span of two or more items in range, interned once.
+    fn validate_udir_chains(
+        s: &WrittenRefsSection,
+    ) -> Result<HashMap<Box<[DeclId]>, UdirChainId>, &'static str> {
+        let mut index = HashMap::with_capacity(s.udir_chains.len());
+        for (i, c) in s.udir_chains.iter().enumerate() {
+            let lo = c.start as usize;
+            let Some(dirs) = s.udir_chain_items.get(lo..lo.saturating_add(c.len as usize)) else {
+                return Err("a directive chain past its items");
+            };
+            if dirs.len() < 2 {
+                return Err("a directive chain of fewer than two directives");
+            }
+            if index.insert(dirs.into(), UdirChainId::from_index(i)).is_some() {
+                return Err("a directive chain interned twice");
+            }
+        }
+        Ok(index)
+    }
+
     fn validate_routes(
         s: &WrittenRefsSection,
     ) -> Result<HashMap<RouteSetKey, RouteSetId>, &'static str> {
+        let chain_ok = |r: &Route| match r.kind {
+            RouteKind::Ordinary { udir: Some(UdirPath::Chain(c)), .. } => {
+                c.index() < s.udir_chains.len()
+            }
+            _ => true,
+        };
+        if !s.route_items.iter().all(chain_ok) {
+            return Err("a route's directive chain out of range");
+        }
         for &name in &s.route_names {
             let Some(n) = DeclName::from_raw(name.to_raw()) else {
                 return Err("a lookup route name with a reserved tag");
@@ -1471,5 +1509,62 @@ mod tests {
         let mut oob_ord = ast.written_refs.section();
         oob_ord.spec_ord_routes[0].1 = RouteSetId(std::num::NonZeroU32::new(9).unwrap());
         assert!(WrittenRefs::from_section(oob_ord, true).is_err());
+    }
+
+    /// WP-3961: `Ordinary` routes with one directive and with a directive
+    /// chain round trip (the chain interned once, rebuilt index hit) and
+    /// malformed chains are rejected (short, past the items, duplicated, a
+    /// route naming no chain).
+    #[test]
+    fn udir_chains_round_trip_and_validate() {
+        use crate::names::DeclName;
+        use crate::written_refs::{ROUTES_COMPLETE, Route, RouteKind, UdirPath};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let id = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let (d1, d2, d3) = (tu, tu, tu);
+        let t = &mut ast.written_refs;
+        assert_eq!(t.intern_udir_path(&[]), None);
+        assert_eq!(t.intern_udir_path(&[d1]), Some(UdirPath::One(d1)));
+        let chain = t.intern_udir_path(&[d1, d2, d3]).unwrap();
+        assert_eq!(t.intern_udir_path(&[d1, d2, d3]), Some(chain));
+        assert_eq!(t.udir_chain_count(), 1);
+        let routes = [
+            Route {
+                found: tu,
+                kind: RouteKind::Ordinary { scope: tu, udir: Some(UdirPath::One(d1)) },
+            },
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: Some(chain) } },
+        ];
+        assert_eq!(t.route_udirs(&routes[0]), &[d1]);
+        assert_eq!(t.route_udirs(&routes[1]), &[d1, d2, d3]);
+        let rs = t.intern_routes(&[DeclName::EMPTY], &routes, ROUTES_COMPLETE);
+        t.set_routes(id, rs);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        let b = &back.written_refs;
+        assert_eq!(b.routes(id), &routes);
+        assert_eq!(b.route_udirs(&b.routes(id)[1]), &[d1, d2, d3]);
+        let mut rebuilt = WrittenRefs::from_section(ast.written_refs.section(), true).unwrap();
+        assert_eq!(rebuilt.intern_udir_path(&[d1, d2, d3]), Some(chain));
+
+        let mut short = ast.written_refs.section();
+        short.udir_chains[0].len = 1;
+        assert!(WrittenRefs::from_section(short, true).is_err());
+        let mut past = ast.written_refs.section();
+        past.udir_chains[0].len = 9;
+        assert!(WrittenRefs::from_section(past, true).is_err());
+        let mut dup = ast.written_refs.section();
+        dup.udir_chains.push(dup.udir_chains[0]);
+        assert!(WrittenRefs::from_section(dup, true).is_err());
+        let mut oob = ast.written_refs.section();
+        oob.udir_chains.clear();
+        oob.udir_chain_items.clear();
+        assert!(WrittenRefs::from_section(oob, true).is_err());
     }
 }

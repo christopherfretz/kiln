@@ -22,7 +22,7 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
 }
 
-fn scratch() -> PathBuf {
+fn scratch() -> scratch::ScratchDir {
     let d = scratch::scratch("complex-range-test");
     std::fs::write(
         d.join("c.cpp"),

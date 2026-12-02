@@ -58,7 +58,7 @@ fn record(path: &Path) -> Vec<u8> {
 
 /// Precompiles `header` (written as `hdr.h`) both ways with `flags`;
 /// checks the two agree, and that the single pass stood in iff `single`.
-fn both(name: &str, header: &str, flags: &[&str], single: bool) -> PathBuf {
+fn both(name: &str, header: &str, flags: &[&str], single: bool) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("hdr.h"), header).unwrap();
     let mut args: Vec<&str> = flags.to_vec();

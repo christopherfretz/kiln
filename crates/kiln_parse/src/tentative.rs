@@ -363,6 +363,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         let Some((end, class)) = self.name_here() else {
             return Tpr::False;
         };
+        if end == self.i + 1 && matches!(class, NameClass::Value(_)) {
+            self.p.note_classified(self.i);
+        }
         if matches!(class, NameClass::Undeclared) && self.undeclared_type_start(end) {
             return Tpr::True;
         }

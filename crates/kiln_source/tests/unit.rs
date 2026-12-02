@@ -750,6 +750,51 @@ fn cpp_include_inclusion_ranges_alias_the_buffer() {
     assert_eq!(sm.include_loc(from1), Loc::INVALID);
 }
 
+// spec: source.md "Ranges are half-open and the mapping is monotone",
+// `loc_in_range_of` (WP-3866); [cpp.include], [cpp.replace]. An offset
+// read from a header's text maps back into the inclusion it was read
+// from (`loc` gives the buffer's own range, another location space), and
+// a half-open end at the end of a file, at the end of an inclusion and at
+// the end of a macro expansion entry stays in its range, with a
+// monotone, editable spelling.
+#[test]
+fn cpp_include_half_open_ends_stay_in_their_range() {
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", "#include \"h\"\nint x;\n".into()).unwrap();
+    let h = sm.add_virtual("h", "struct fp;\nint abc".into()).unwrap();
+    let len = sm.text(h).len() as u32;
+    let own = sm.loc(h, 0);
+    let inc = sm.add_inclusion(h, sm.loc(main, 9)).unwrap();
+    assert!(own < inc);
+    // `abc` at the end of the header, read back from its text.
+    let name = inc.with_offset(15);
+    let (file, pos) = sm.offset_of(name).unwrap();
+    assert_eq!((file, pos), (h, 15));
+    let end = sm.loc_in_range_of(name, len).unwrap();
+    assert_eq!(end, inc.with_offset(len));
+    assert_eq!(sm.same_entry_distance(name, end), Some(3));
+    // The defect: `loc` is the buffer's own range, before the inclusion.
+    assert!(sm.loc(h, len) < name);
+    assert_eq!(sm.same_entry_distance(name, sm.loc(h, len)), None);
+    // In the buffer's own range (a main file) it is `loc`.
+    assert_eq!(sm.loc_in_range_of(own.with_offset(3), 7), Some(sm.loc(h, 7)));
+    assert_eq!(sm.loc_in_range_of(sm.loc(main, 0), 2), Some(sm.loc(main, 2)));
+    // Past the end-of-file location, an invalid or a macro anchor: none.
+    assert_eq!(sm.loc_in_range_of(name, len + 1), None);
+    assert_eq!(sm.loc_in_range_of(Loc::INVALID, 0), None);
+    let tok = Span::new(name, end);
+    let m = sm.add_expansion(name, 3, tok, ExpansionKind::Macro { name: tok }).unwrap();
+    assert_eq!(sm.loc_in_range_of(m, 0), None);
+    // A half-open end: the file range's and the entry's last location.
+    for (lo, hi) in [(name, end), (m, m.with_offset(3))] {
+        assert_eq!(sm.same_entry_distance(lo, hi), Some(3));
+        let sp = Span::new(sm.spelling_loc(lo), sm.spelling_loc(hi));
+        assert_eq!(sp, Span::new(name, end));
+        assert_eq!(sm.editable_file_range(sp), Some((h, 15, len)));
+        assert_eq!(sm.span_text(sp), Some("abc"));
+    }
+}
+
 // spec: reflection.md §3.9, driver.md `-fkiln-source-path-style=`;
 // [support.srcloc.cons] (the file name is implementation-defined): under
 // the gcc style an included file is named by the spelling the
@@ -1079,4 +1124,121 @@ fn cpp_rescan_expansion_entries_list_the_table() {
     let new: Vec<_> = sm.expansion_entries(3).collect();
     assert_eq!(new.len(), 1);
     assert_eq!((new[0].index, new[0].info.base, new[0].parent), (3, more, Some(0)));
+}
+
+/// spec/source.md "Ranges in one location space": the gap between two
+/// tokens that leave macro arguments. Simulates
+/// ```text
+/// #define W(x) x
+/// #define P(a, b) a b
+/// #define Q(a, b) W(a) b
+/// #define O a
+/// W( a /**/) b W(a EF(j)) b W(EF(j) a) b P(a, b) Q(a, b) W(O) b
+/// ```
+/// (`EF(j)` expands to nothing).
+#[test]
+fn cpp_subst_gap_ranges_across_arguments() {
+    let src = "#define W(x) x\n#define P(a, b) a b\n#define Q(a, b) W(a) b\n#define O a\n\
+               W( a /**/) b W(a EF(j)) b W(EF(j) a) b P(a, b) Q(a, b) W(O) b\n";
+    let sm = SourceManager::new();
+    let f = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let at = |off: u32| sm.loc(f, off);
+    let line = nth(src, "W( a", 0);
+    let used = |s: &str| line + nth(&src[line as usize..], s, 0);
+    let span_of = |s: &str| Span::new(at(used(s)), at(used(s) + s.len() as u32));
+    let text = |s: Span| sm.span_text(s).map(str::to_owned);
+    let w_body = nth(src, "x\n", 0);
+    // A use of `W` with the argument spelled at `arg` (one token).
+    let use_w = |inv: Span, arg: Loc| {
+        let name = Span::new(inv.lo, inv.lo.with_offset(1));
+        let body = sm.add_expansion(at(w_body), 1, inv, ExpansionKind::Macro { name }).unwrap();
+        let param = Span::new(body, body.with_offset(1));
+        sm.add_expansion(arg, 1, param, ExpansionKind::MacroArg).unwrap()
+    };
+    let b_after = |inv: &str| at(used(inv) + inv.len() as u32 + 1);
+
+    // Only blanks between `a` and its argument's `)`: the gap is the
+    // file text after the invocation.
+    let inv = span_of("W( a /**/)");
+    let arg_a = use_w(inv, at(used("a /**/")));
+    let gap = sm.gap_range(arg_a.with_offset(1), b_after("W( a /**/)")).unwrap();
+    assert_eq!(text(gap).as_deref(), Some(" "));
+    let range = sm.one_space_range(Span::new(arg_a, b_after("W( a /**/)").with_offset(1))).unwrap();
+    assert_eq!(text(range).as_deref(), Some("W( a /**/) b"));
+
+    // An empty expansion after `a` in its argument: no gap.
+    let arg_a = use_w(span_of("W(a EF(j))"), at(used("a EF")));
+    assert_eq!(sm.gap_range(arg_a.with_offset(1), b_after("W(a EF(j))")), None);
+    // ... before `a`: the range cannot begin at the invocation.
+    let arg_a = use_w(span_of("W(EF(j) a)"), at(used("a) b P")));
+    let b_tok = b_after("W(EF(j) a)");
+    assert_eq!(sm.one_space_range(Span::new(arg_a, b_tok.with_offset(1))), None);
+    assert_eq!(text(sm.gap_range(arg_a.with_offset(1), b_tok).unwrap()).as_deref(), Some(" "));
+
+    // Two arguments of one invocation: the comma between them is in the
+    // invocation's text.
+    let inv = span_of("P(a, b)");
+    let name = Span::new(inv.lo, inv.lo.with_offset(1));
+    let p_exp =
+        sm.add_expansion(at(nth(src, "a b\n", 0)), 3, inv, ExpansionKind::Macro { name }).unwrap();
+    let pa = sm
+        .add_expansion(
+            at(used("a, b)")),
+            1,
+            Span::new(p_exp, p_exp.with_offset(1)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    let pb = sm
+        .add_expansion(
+            at(used("a, b)") + 3),
+            1,
+            Span::new(p_exp.with_offset(2), p_exp.with_offset(3)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    assert_eq!(sm.gap_range(pa.with_offset(1), pb), None);
+
+    // The same through a nested macro: `a` leaves `W`'s argument for
+    // `Q`'s body before it leaves `Q`'s argument; the flag sticks.
+    let inv = span_of("Q(a, b)");
+    let name = Span::new(inv.lo, inv.lo.with_offset(1));
+    let q_body = nth(src, "W(a) b\n", 0);
+    let q_exp = sm.add_expansion(at(q_body), 6, inv, ExpansionKind::Macro { name }).unwrap();
+    let qa = sm
+        .add_expansion(
+            at(used("a, b) W")),
+            1,
+            Span::new(q_exp.with_offset(2), q_exp.with_offset(3)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    let wa = use_w(Span::new(q_exp, q_exp.with_offset(4)), qa);
+    let qb = sm
+        .add_expansion(
+            at(used("a, b) W") + 3),
+            1,
+            Span::new(q_exp.with_offset(5), q_exp.with_offset(6)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    assert_eq!(sm.gap_range(wa.with_offset(1), qb), None);
+
+    // A pre-expanded argument: its spelling is `O`'s body, which steps
+    // out to the invocation `O` before its edge is read.
+    let o_name = span_of("O");
+    let o_exp = sm
+        .add_expansion(at(nth(src, "a\nW(", 0)), 1, o_name, ExpansionKind::Macro { name: o_name })
+        .unwrap();
+    let arg_a = use_w(span_of("W(O)"), o_exp);
+    let gap = sm.gap_range(arg_a.with_offset(1), b_after("W(O)")).unwrap();
+    assert_eq!(text(gap).as_deref(), Some(" "));
+
+    // Two arguments of one invocation with a body token between them: no
+    // one-space range; one end inside `P`'s body at a parameter: none.
+    assert_eq!(sm.one_space_range(Span::new(pa, pb.with_offset(1))), None);
+    assert_eq!(sm.one_space_range(Span::new(p_exp.with_offset(1), pb.with_offset(1))), None);
+    // `P`'s body alone keeps its locations.
+    let body = Span::new(p_exp, p_exp.with_offset(3));
+    assert_eq!(sm.one_space_range(body), Some(body));
 }

@@ -5578,13 +5578,16 @@ int extc_x = cf(A::T{});
     assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
 }
 
-/// WP-3885 MED 1: transitive `using namespace` chains and deduplicated
-/// multi-path using-directives must fail closed (`!routes_complete`, empty
-/// routes), while single-hop direct using-directives (including via an inline
-/// namespace or alongside an unrelated transitive chain) stay complete.
+/// WP-3961 (was WP-3885 MED 1, which failed these closed): transitive
+/// `using namespace` chains and several directives reaching the same
+/// namespace give one complete `Ordinary` route per directive path
+/// (spec/ast.md §18.16.4), in declaration order of the path's directives,
+/// each with the whole path; single-hop direct directives (including via an
+/// inline namespace or alongside an unrelated transitive chain) keep one
+/// one-directive route.
 #[test]
-fn transitive_and_deduped_using_directive_routes_fail_closed() {
-    use kiln_ast::written_refs::RouteKind;
+fn transitive_and_multi_path_using_directive_routes_are_complete() {
+    use kiln_ast::written_refs::{RouteKind, UdirPath};
     let src = "\
 namespace C { int f(int); }
 namespace A { using namespace C; }
@@ -5642,46 +5645,105 @@ int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; r
             .map_or_else(|| panic!("missing call `f` on line {line}"), |(id, _)| id)
     };
 
-    // Transitive or deduped paths must fail closed.
-    for (line, label) in [
-        (6u32, "t3 block-scope transitive A->C"),
-        (9, "namespace D transitive D->A->C"),
-        (11, "two transitive roots A->C and B->C"),
-        (12, "direct C + transitive A->C"),
-        (13, "transitive A->C + direct C"),
-        (14, "duplicate block-scope using namespace C"),
-        (17, "block + enclosing namespace using namespace C"),
-        (22, "duplicate namespace-scope using namespace C"),
+    // Per line: each route's directive path, as `line:col` of each
+    // directive.
+    let pos = |d: kiln_ast::DeclId| {
+        let (l, c) = line_col(&sm, ast.decls.get(d).loc());
+        format!("{l}:{c}")
+    };
+    for (line, want) in [
+        (6u32, &["6:12>2:15"][..]),
+        (9, &["8:3>2:15"]),
+        (11, &["11:19>2:15", "11:38>3:15"]),
+        (12, &["12:30", "12:49>2:15"]),
+        (13, &["13:30>2:15", "13:49"]),
+        (14, &["14:19", "14:38"]),
+        (17, &["16:3", "17:24"]),
+        (22, &["20:3", "21:3"]),
+        (24, &["24:22"]),
+        (27, &["26:3"]),
+        (32, &["31:5"]),
+        (35, &["35:61"]),
     ] {
         let id = call_on(line);
-        assert!(
-            !t.routes_complete(id),
-            "{label} (line {line}): expected !routes_complete, got routes={:?}",
-            t.routes(id),
-        );
-        assert!(
-            t.routes(id).is_empty(),
-            "{label} (line {line}): expected empty routes when incomplete",
-        );
+        assert!(t.routes_complete(id), "line {line}: expected routes_complete");
+        let got: Vec<String> = t
+            .routes(id)
+            .iter()
+            .map(|rt| {
+                let RouteKind::Ordinary { scope, udir: Some(p) } = rt.kind else {
+                    panic!("line {line}: expected Ordinary with udir, got {:?}", rt.kind);
+                };
+                assert_eq!(scope, ast.tu, "line {line}: [namespace.udir]/2 scope");
+                let dirs = t.udir_path(&p);
+                assert_eq!(matches!(p, UdirPath::Chain(_)), dirs.len() > 1, "line {line}");
+                assert_eq!(t.route_udirs(rt), dirs, "line {line}");
+                dirs.iter().map(|&d| pos(d)).collect::<Vec<_>>().join(">")
+            })
+            .collect();
+        assert_eq!(got, want, "line {line}");
     }
+}
 
-    // Single-hop direct controls stay complete.
-    for (line, label) in [
-        (24u32, "direct block-scope using namespace C"),
-        (27, "direct namespace-scope using namespace C"),
-        (32, "direct inline-namespace using namespace C"),
-        (35, "direct C alongside unrelated transitive chain"),
-    ] {
-        let id = call_on(line);
-        assert!(t.routes_complete(id), "{label} (line {line}): expected routes_complete");
-        let [rt] = t.routes(id) else {
-            panic!("{label} (line {line}): expected 1 route, got {:?}", t.routes(id));
-        };
-        assert!(
-            matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }),
-            "{label} (line {line}): expected Ordinary with udir, got {:?}",
-            rt.kind,
-        );
+/// WP-3961 cost (spec/ast.md §18.16.4): route collection stays linear in
+/// the directives on the paths it reports. A star of 1000 namespaces each
+/// nominating `hub`, all nominated at file scope, gives 1000 two-directive
+/// routes; 1000 directives to `hub` in one scope give 1000 one-directive
+/// routes; a chain of 1000 directives gives one 1000-directive route. Each
+/// whole compile stays under one second in a debug build. The file-scope
+/// directives name their namespaces with `::`: an unqualified
+/// namespace-name lookup searches every directive already in scope, so N
+/// of them in one scope cost O(N^2) in lookup alone, routes or not.
+#[test]
+fn udir_path_routes_scale_linearly() {
+    use kiln_ast::written_refs::RouteKind;
+    use std::fmt::Write as _;
+    const N: usize = 1000;
+    let mut star = String::from("namespace hub { int f(int); }\n");
+    for i in 0..N {
+        writeln!(star, "namespace s{i} {{ using namespace hub; }}").unwrap();
+    }
+    for i in 0..N {
+        writeln!(star, "using namespace ::s{i};").unwrap();
+    }
+    star.push_str("int g() { return f(1); }\n");
+    let mut dups = String::from("namespace hub { int f(int); }\n");
+    for _ in 0..N {
+        dups.push_str("using namespace ::hub;\n");
+    }
+    dups.push_str("int g() { return f(1); }\n");
+    let mut chain = String::from("namespace c0 { int f(int); }\n");
+    for i in 1..N {
+        writeln!(chain, "namespace c{i} {{ using namespace c{}; }}", i - 1).unwrap();
+    }
+    writeln!(chain, "using namespace c{};", N - 1).unwrap();
+    chain.push_str("int g() { return f(1); }\n");
+    for (name, src, routes, len) in
+        [("star", star, N, 2), ("dups", dups, N, 1), ("chain", chain, 1, N)]
+    {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(&format!("{name}.cpp"), src).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let t0 = std::time::Instant::now();
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let took = t0.elapsed();
+        assert_eq!(engine.error_count(), 0, "{name}: the source compiles");
+        let t = &tu.ast.written_refs;
+        let (id, _) = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && sm.span_text(r.range) == Some("f"))
+            .expect("the call");
+        assert!(t.routes_complete(id), "{name}: complete");
+        let rts = t.routes(id);
+        assert_eq!(rts.len(), routes, "{name}: one route per path");
+        for rt in rts {
+            assert!(matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }), "{name}");
+            assert_eq!(t.route_udirs(rt).len(), len, "{name}: the whole path");
+        }
+        assert!(took < std::time::Duration::from_secs(1), "{name}: {took:?}");
     }
 }
 
@@ -5886,5 +5948,48 @@ S s = { .a = 3 };
     assert!(
         dump_nested.contains("ns::S::(anonymous struct at anon_member.cpp:11:3)::a@12:9"),
         "expected single-scoped anonymous struct with basename:\n{dump_nested}"
+    );
+}
+
+/// WP-3927: a dependent operator whose specialization selects a namespace
+/// operator template must resolve ordinary routes against the template
+/// (`winner_key`), never against the template's pattern `FunctionDecl`
+/// (which would dump `routes=incomplete`), while an instantiated block-scope
+/// operator declaration still projects to its block-scope pattern declaration.
+#[test]
+fn dependent_namespace_operator_template_routes_complete() {
+    let src = "\
+namespace N {
+  template <class T> struct X {};
+  template <class T> bool operator<(X<T>, X<T>) { return false; }
+  template <class T> bool c(T a) { return a < a; }
+  bool u() { return c(X<int>{}); }
+}
+struct C { int v; };
+bool operator==(C a, C b) { return a.v == b.v; }
+template <class T> bool op_before(T a, T b) {
+  bool operator==(T, T);
+  return a == b;
+}
+template bool op_before<C>(C, C);
+";
+    let (count, dump, _) = run_src(src, true, |t| {
+        for (id, _) in t.iter() {
+            for (_, r) in t.specs_of(id) {
+                assert!(t.spec_routes_complete(r), "expected complete routes on spec row {r:?}");
+            }
+        }
+    });
+    assert!(count > 0);
+    assert!(!dump.contains("routes=incomplete"), "must not have incomplete routes:\n{dump}");
+    assert!(
+        dump.contains("routes=ord(N@1:11->N::operator<@3:27),adl-ns(N@1:11->N::operator<@3:27)"),
+        "expected complete ord+adl-ns routes on N::operator<:\n{dump}"
+    );
+    assert!(
+        dump.contains(
+            "routes=ord(op_before@9:25->op_before(type-parameter-0-0, type-parameter-0-0)::operator==@10:8),adl-ns(::->operator==@8:6)"
+        ),
+        "expected complete ord+adl-ns routes on block-scope op_before<C>:\n{dump}"
     );
 }

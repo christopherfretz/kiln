@@ -41,7 +41,7 @@ const MAIN: &str = "#include \"h.h\"\n\
                     static_assert(k == 144);\n\
                     int main() { Box<int> b{k}; return b.get(); }\n";
 
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch::scratch(name);
     std::fs::create_dir_all(d.join("out")).unwrap();
     std::fs::create_dir_all(d.join("tr")).unwrap();
@@ -210,14 +210,14 @@ fn check_structure(j: &Json) {
     }
 }
 
-fn trace_of(name: &str, extra: &[&str]) -> Json {
+fn trace_of(name: &str, extra: &[&str]) -> (scratch::ScratchDir, Json) {
     let d = setup(name);
     let mut a = vec!["-std=c++20", "-c", "-ftime-trace", "t.cpp"];
     a.extend_from_slice(extra);
     run(&kilnpp(), &d, &a);
     let j = Json::parse(&std::fs::read_to_string(d.join("t.json")).unwrap()).unwrap();
     check_structure(&j);
-    j
+    (d, j)
 }
 
 /// clang's frontend and backend events, and the Oven's top-level
@@ -230,7 +230,7 @@ fn event_names_and_details() {
     if !tools() {
         return;
     }
-    let j = trace_of("names", &["-ftime-trace-granularity=0"]);
+    let (_dir, j) = trace_of("names", &["-ftime-trace-granularity=0"]);
     let ev = events(&j);
     let has = |name: &str, detail: &str| ev.iter().any(|e| e.name == name && e.detail() == detail);
     for (name, detail) in [
@@ -263,7 +263,7 @@ fn event_names_and_details() {
     let inst = ev.iter().find(|e| e.name == "InstantiateClass").unwrap();
     assert!(inst.arg("file").is_none());
 
-    let j = trace_of("verbose", &["-ftime-trace-granularity=0", "-ftime-trace-verbose"]);
+    let (_dir, j) = trace_of("verbose", &["-ftime-trace-granularity=0", "-ftime-trace-verbose"]);
     let ev = events(&j);
     // Memoized: each `fib(n)` runs once, `fib(12)` .. `fib(0)`.
     assert!(ev.iter().filter(|e| e.name == "ConstevalCall" && e.detail() == "fib").count() >= 13);
@@ -282,7 +282,7 @@ fn granularity_drops_short_events() {
     if !tools() {
         return;
     }
-    let j = trace_of("gran", &["-ftime-trace-granularity=100000000"]);
+    let (_dir, j) = trace_of("gran", &["-ftime-trace-granularity=100000000"]);
     let ev = events(&j);
     assert!(
         ev.iter().all(|e| e.ph == "M" || e.name.starts_with("Total ")),

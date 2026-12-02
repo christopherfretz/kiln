@@ -62,15 +62,8 @@ fn scratch_base() -> &'static Path {
 }
 
 /// A fresh directory under [`scratch_base`].
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> scratch::ScratchDir {
     scratch::scratch_in(scratch_base(), name)
-}
-
-/// Removes a test's directory when it is not under the target directory.
-fn done(d: &Path) {
-    if !d.starts_with(env!("CARGO_TARGET_TMPDIR")) {
-        std::fs::remove_dir_all(d).unwrap();
-    }
 }
 
 const STD: &str = "module;\n#include <answer.h>\nexport module std;\n\
@@ -87,7 +80,7 @@ const USE_COMPAT: &str =
 /// `None` when this toolchain does not take libc++ from the sysroot (an
 /// LLVM directory with its own libc++ comes first), so the miniature
 /// cannot stand in for it.
-fn setup(name: &str) -> Option<PathBuf> {
+fn setup(name: &str) -> Option<scratch::ScratchDir> {
     let d = scratch(name);
     let sys = d.join("sys/usr");
     std::fs::create_dir_all(sys.join("include/c++/v1")).unwrap();
@@ -187,7 +180,6 @@ fn miss_builds_then_hit_reuses() {
     std::fs::remove_file(d.join("u.o")).unwrap();
     ok(&d, &["-fmodules-cache-path=cache", "-c", "u.cpp", "-o", "u.o"]);
     assert!(d.join("u.o").is_file());
-    done(&d);
 }
 
 /// `-fconstexpr-stats` / `-fconstexpr-profile` / `-fconstexpr-report`
@@ -215,7 +207,6 @@ fn constexpr_profile_is_the_importers_only() {
     assert_eq!(locs.iter().filter(|l| l.starts_with("u.cpp:")).count(), 1, "{report}");
     assert!(!report.contains("answer.h"), "{report}");
     assert_eq!(entries(&d.join("cache")).len(), 1, "the miss built std");
-    done(&d);
 }
 
 #[test]
@@ -234,7 +225,6 @@ fn std_compat_caches_both_modules() {
     let r = remarks(&ok(&d, &["-v", "-fmodules-cache-path=cache", "-fsyntax-only", "u.cpp"]));
     assert_eq!(r.len(), 1, "{r:?}");
     assert!(r[0].starts_with("using"), "{r:?}");
-    done(&d);
 }
 
 /// The rule in the dependency file `f` in `dir`, unwrapped, as its
@@ -304,7 +294,6 @@ fn depfile_same_on_miss_and_hit() {
         listed,
         [e.join("std.compat.pcm").display().to_string(), e.join("std.pcm").display().to_string()]
     );
-    done(&d);
 }
 
 #[test]
@@ -331,7 +320,6 @@ fn changed_inputs_rebuild() {
     ok(&d, &["-DX=1", "-fmodules-cache-path=cache", "-fsyntax-only", "u.cpp"]);
     ok(&d, &["-fno-exceptions", "-fmodules-cache-path=cache", "-fsyntax-only", "u.cpp"]);
     assert_eq!(entries(&d.join("cache")).len(), 4);
-    done(&d);
 }
 
 /// Starts `kiln++ -std=c++20 --sysroot=sys -stdlib=libc++
@@ -383,7 +371,6 @@ fn racing_misses_all_succeed() {
     let Some(d) = setup("race") else { return };
     race(&d, 4);
     check_settled(&d, "cache");
-    done(&d);
 }
 
 /// WP-1074: before the entry lock, every racer built and renamed both
@@ -405,7 +392,6 @@ fn many_racing_misses_build_once() {
         assert!(built >= 1, "{errs:#?}");
     }
     check_settled(&d, "cache");
-    done(&d);
 }
 
 /// WP-1074: a racer killed (SIGKILL) at some point of its compile, maybe
@@ -430,7 +416,6 @@ fn killed_racer_leaves_no_trace() {
         ok(&d, &[&cache, "-fsyntax-only", "c.cpp"]);
         check_settled(&d, &format!("cache{round}"));
     }
-    done(&d);
 }
 
 /// The entry directory `d`'s cache settles on for `c.cpp`, made a miss
@@ -466,7 +451,7 @@ fn miss_waits_for_the_lock_holder() {
     let Some(d) = setup("held") else { return };
     if !locks_exclude(scratch_base()) {
         eprintln!("advisory locks do not exclude here; skipping");
-        return done(&d);
+        return;
     }
     let e = emptied_entry(&d);
     let left = ["std.compat.pcm.tmp.4242", "std.pcm.tmp.4242", "std.stamp.tmp.4242.ThreadId(1).7"];
@@ -493,7 +478,6 @@ fn miss_waits_for_the_lock_holder() {
     let r = remarks(&text);
     assert!(r[1].starts_with("building 'std.compat' into"), "{r:?}");
     check_settled(&d, "cache");
-    done(&d);
 }
 
 /// WP-1074: a holder that never finishes delays a miss by the wait limit
@@ -504,7 +488,7 @@ fn stuck_holder_falls_back() {
     let Some(d) = setup("stuck") else { return };
     if !locks_exclude(scratch_base()) {
         eprintln!("advisory locks do not exclude here; skipping");
-        return done(&d);
+        return;
     }
     let e = emptied_entry(&d);
     let held = hold_lock(&e);
@@ -529,7 +513,6 @@ fn stuck_holder_falls_back() {
     drop(held);
     ok(&d, &["-fmodules-cache-path=cache", "-fsyntax-only", "c.cpp"]);
     check_settled(&d, "cache");
-    done(&d);
 }
 
 /// WP-1074: a lock file a killed compile left in a valid entry is removed
@@ -544,7 +527,6 @@ fn hit_removes_a_stale_lock_file() {
     let r = remarks(&ok(&d, &["-v", "-fmodules-cache-path=cache", "-fsyntax-only", "c.cpp"]));
     assert!(r.iter().all(|l| l.starts_with("using")), "{r:?}");
     check_settled(&d, "cache");
-    done(&d);
 }
 
 #[test]
@@ -559,7 +541,6 @@ fn unwritable_cache_falls_back() {
     assert!(r[0].ends_with("; building 'std' from its source"), "{r:?}");
     // Silently without `-v`.
     assert_eq!(ok(&d, &["-fmodules-cache-path=file/cache", "-c", "u.cpp"]), "");
-    done(&d);
 }
 
 #[test]
@@ -596,7 +577,6 @@ fn location_and_switches() {
     ));
     assert!(r.is_empty(), "{r:?}");
     assert!(!d.join("given").exists());
-    done(&d);
 }
 
 #[test]
@@ -617,7 +597,6 @@ fn print_file_name_finds_the_manifest() {
         let rel = rest.split('"').nth(1).unwrap();
         assert!(printed.parent().unwrap().join(rel).is_file(), "{rel} from {}", printed.display());
     }
-    done(&d);
 }
 
 const DAY: u64 = 24 * 60 * 60;
@@ -717,7 +696,6 @@ fn prune_removes_unused_entries() {
         assert!(r.contains(&format!("removed unused '{}'", held.display())), "{r:?}");
     }
     assert!(!held.exists() && young.is_dir() && outside.is_dir());
-    done(&d);
 }
 
 /// WP-1050: `-fmodules-prune-interval=` and `-fmodules-prune-after=` as in
@@ -760,5 +738,4 @@ fn prune_flags() {
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("-fmodules-prune-interval=<seconds>"), "{help}");
     assert!(help.contains("-fmodules-prune-after=<seconds>"), "{help}");
-    done(&d);
 }

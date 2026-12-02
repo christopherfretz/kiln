@@ -208,6 +208,7 @@ sema_template_arg_not_decl_ref = Error (0) "non-type template argument does not 
 sema_template_arg_not_pointer_to_member_form = Error (0) "non-type template argument is not a pointer to member constant";
 sema_template_arg_not_valid_template = Error (1) "template argument does not refer to a {0:class or alias template|variable template|concept}, or template template parameter";
 sema_template_arg_template_params_mismatch = Error (0) "template template argument has different template parameters than its corresponding template template parameter";
+sema_template_c_linkage = Error (0) "templates must have C++ linkage";
 sema_template_constraints_not_satisfied = Error (3) "constraints not satisfied for {0:class template|function template|variable template|alias template|template template parameter|template} '{1}' {2}";
 sema_template_decl_in_local = Error (0) "templates cannot be declared inside of a local class";
 sema_template_different_requires_clause = Error (0) "requires clause differs in template redeclaration";

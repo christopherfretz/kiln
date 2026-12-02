@@ -372,6 +372,10 @@ pub struct Sema<'a, 'sm> {
     /// A GNU dialect (`-std=gnu++NN`): some extension warnings are
     /// off by default (clang's `*_in_gnu_mode` diagnostics, WP-183).
     pub gnu: bool,
+    /// The options the unit's tokens were lexed with, for measuring a
+    /// token the parser no longer holds by lexing it again
+    /// (`Sema::token_end`; set by the parser, `None` before it runs).
+    pub lex_opts: Option<kiln_lex::LexOptions>,
     /// GNU89 inline semantics in C (`-fgnu89-inline`, or before C99):
     /// an `extern inline` definition is inline-only and may be followed
     /// by another definition (clang `canRedefineFunction`, WP-1286).
@@ -511,6 +515,11 @@ pub struct Sema<'a, 'sm> {
     /// `ExcessPrecisionNotSatisfied`: the first such division's operator,
     /// and per wider type its count (starting at its index in the list).
     pub(crate) complex_div_unmet: (Option<Loc>, Vec<(QualType, usize)>),
+    /// The last tokens the parser consumed while the written-reference
+    /// table is on (`Sema::note_consumed_token`): a recorded name's
+    /// tokens are checked to be one run of source text
+    /// (spec/ast.md §18.2.1).
+    pub(crate) recent_toks: written_refs::RecentTokens,
     /// Transient ordinary-lookup provenance carried from the original lookup
     /// to written-reference route recording (WP-3885; empty when off).
     pub(crate) written_walk_prov: lookup::WrittenWalkScratch,
@@ -913,6 +922,9 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set by [`Sema::act_on_call_name`] for a callee the parser
+    /// classified; taken by the id-expression it builds.
+    pub(crate) classified_call_ref: bool,
     /// Building the type of a function parameter pack's declarator:
     /// a declarator whose type is in error recovers as clang's
     /// `GetFullTypeForDeclarator` does (an erroneous base or chunk is
@@ -1668,6 +1680,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             expansion_element_init: false,
             expansion_vars: Vec::new(),
             gnu: false,
+            lex_opts: None,
             gnu89_inline: false,
             c: None,
             clang_compat: 22,
@@ -1697,6 +1710,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             fp_eval_on_command_line: false,
             complex_promoted: false,
             complex_div_unmet: (None, Vec::new()),
+            recent_toks: written_refs::RecentTokens::default(),
             written_walk_prov: lookup::WrittenWalkScratch::default(),
             cfg_dump: false,
             cfg_stats: false,
@@ -1796,6 +1810,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,
             declarator_field: false,

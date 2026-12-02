@@ -113,9 +113,17 @@ struct Declared {
     /// user-provided or `explicit`: before C++20 only these make the class
     /// a non-aggregate ([dcl.init.aggr]/1 in C++11-17, with DR1518).
     provided_or_explicit_ctor: bool,
-    /// The user-declared destructor is `constexpr` (or defaulted in
-    /// class, decided by [`Sema::defaulted_is_constexpr`]).
-    dtor_constexpr: Option<bool>,
+    /// How a user-declared destructor affects `constexpr` / literalness.
+    dtor_kind: DtorKind,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DtorKind {
+    #[default]
+    Implicit,
+    ExplicitConstexpr,
+    InClassDefaulted,
+    NonConstexpr,
 }
 
 impl Sema<'_, '_> {
@@ -437,24 +445,7 @@ impl Sema<'_, '_> {
                 if self.std != kiln_lex::Std::Cxx20 {
                     return self.std > kiln_lex::Std::Cxx20;
                 }
-                let bases: Vec<DeclId> = self
-                    .ast
-                    .decls
-                    .bases(c, &self.ast.lists)
-                    .copied()
-                    .collect::<Vec<BaseSpec>>()
-                    .iter()
-                    .filter_map(|b| self.base_class(b))
-                    .collect();
-                let fields: Vec<DeclId> = self
-                    .special_fields(c)
-                    .into_iter()
-                    .filter(|&f| !self.is_invalid_decl(f))
-                    .filter_map(|f| self.ast.decls.get(f).ty())
-                    .filter(|&t| !self.ast.types.is_reference(t))
-                    .filter_map(|t| self.element_class(t))
-                    .collect();
-                return bases.into_iter().chain(fields).all(|s| self.has_constexpr_dtor(s));
+                return self.subobjects_have_constexpr_dtor(c);
             }
             K::CopyCtor | K::MoveCtor => {
                 if self.is_union(c) {
@@ -678,13 +669,75 @@ impl Sema<'_, '_> {
     /// still to be implicitly declared (clang `hasConstexprDestructor`).
     pub(crate) fn has_constexpr_dtor(&self, c: DeclId) -> bool {
         let d = self.class_def(c);
-        match self.ast.destructor(d) {
-            Some(f) => self.fn_spec(f).constexpr_kind() != ConstexprKind::None,
-            None => {
-                !self.vbases_forbid_constexpr(self.defn_bits(d))
-                    || self.special.vbase_dtor_constexpr.contains(&d)
+        if let Some(f) = self.ast.destructor(d) {
+            return self.fn_spec(f).constexpr_kind() != ConstexprKind::None;
+        }
+        if self.std < kiln_lex::Std::Cxx20 {
+            return false;
+        }
+        if self.vbases_forbid_constexpr(self.defn_bits(d))
+            && !self.special.vbase_dtor_constexpr.contains(&d)
+        {
+            return false;
+        }
+        if self.std == kiln_lex::Std::Cxx20 {
+            return self.subobjects_have_constexpr_dtor(d);
+        }
+        true
+    }
+
+    /// Whether every base class and non-static data member of class `c` has
+    /// a constexpr destructor ([class.dtor]/9 in C++20; WP-3948). For a union
+    /// at clang compat >= 22, variant members with non-trivial destructors
+    /// delete the union's destructor rather than clearing
+    /// `DefaultedDestructorIsConstexpr`; variant members with trivial
+    /// non-constexpr destructors (e.g. a class with a virtual base) still
+    /// clear it in both clang 19 and clang 22.
+    ///
+    /// Memoized per completed class definition in
+    /// `ClassifyMemo::subobjects_constexpr_dtor` so deep multi-field class
+    /// DAGs stay linear instead of exponential.
+    fn subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
+        let d = self.class_def(c);
+        if let Some(&cached) = self.classify_memo.borrow().subobjects_constexpr_dtor.get(&d) {
+            return cached;
+        }
+        let ok = self.compute_subobjects_have_constexpr_dtor(d);
+        if self.defn_bits(d).contains(DefinitionBits::COMPLETE) {
+            self.classify_memo.borrow_mut().subobjects_constexpr_dtor.insert(d, ok);
+        }
+        ok
+    }
+
+    fn compute_subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
+        let union = self.is_union(c);
+        for b in self.ast.decls.bases(c, &self.ast.lists) {
+            if let Some(bc) = self.base_class(b)
+                && !self.has_constexpr_dtor(bc)
+            {
+                return false;
             }
         }
+        for f in self.special_fields_iter(c) {
+            if self.is_invalid_decl(f) {
+                continue;
+            }
+            let Some(t) = self.ast.decls.get(f).ty() else { continue };
+            if self.ast.types.is_reference(t) {
+                continue;
+            }
+            let Some(fc) = self.element_class(t) else { continue };
+            if union
+                && self.clang_compat >= 22
+                && !self.defn_bits(fc).contains(DefinitionBits::TRIVIAL_DTOR)
+            {
+                continue;
+            }
+            if !self.has_constexpr_dtor(fc) {
+                return false;
+            }
+        }
+        true
     }
 
     pub(crate) fn vbases_forbid_constexpr(&self, bits: DefinitionBits) -> bool {
@@ -862,10 +915,13 @@ impl Sema<'_, '_> {
                     }
                 }
                 SpecialKind::Dtor => {
-                    out.dtor_constexpr = Some(
-                        spec.constexpr_kind() != ConstexprKind::None
-                            || in_class_default && !vb_forbid,
-                    );
+                    out.dtor_kind = if spec.constexpr_kind() != ConstexprKind::None {
+                        DtorKind::ExplicitConstexpr
+                    } else if in_class_default {
+                        DtorKind::InClassDefaulted
+                    } else {
+                        DtorKind::NonConstexpr
+                    };
                 }
                 _ => {}
             }
@@ -1232,14 +1288,37 @@ impl Sema<'_, '_> {
         {
             bits = bits.with(DefinitionBits::HAS_CONSTEXPR_CTOR);
         }
-        let constexpr_dtor = decl.dtor_constexpr.unwrap_or(no_vbases);
+        // [basic.types.general]/10 (WP-3948): before C++20 a literal class
+        // needs a trivial destructor; from C++20 on it needs a constexpr
+        // destructor (in C++20 an implicit or in-class defaulted destructor
+        // is constexpr only when no virtual bases forbid it and every
+        // subobject's destructor is constexpr).
+        let dtor_ok = if self.std < kiln_lex::Std::Cxx20 {
+            bits.contains(DefinitionBits::TRIVIAL_DTOR)
+        } else {
+            let sub_ok = if self.std == kiln_lex::Std::Cxx20 {
+                let ok = self.subobjects_have_constexpr_dtor(d);
+                self.classify_memo.borrow_mut().subobjects_constexpr_dtor.insert(d, ok);
+                ok
+            } else {
+                true
+            };
+            let defaulted_ok =
+                (no_vbases || self.special.vbase_dtor_constexpr.contains(&d)) && sub_ok;
+            match decl.dtor_kind {
+                DtorKind::ExplicitConstexpr => true,
+                DtorKind::InClassDefaulted | DtorKind::Implicit => defaulted_ok,
+                DtorKind::NonConstexpr => false,
+            }
+        };
         // [expr.prim.lambda.closure]/3 (P0170R1): a closure type is
         // literal from C++17 when its members are (no constructor is
         // needed), and never before (clang `CXXRecordDecl::isLiteral`).
         // WP-1225.
         let lambda = bits.contains(DefinitionBits::LAMBDA)
             || self.ast.decls.record(r).is_some_and(|x| x.lambda.is_some());
-        let literal = constexpr_dtor
+        let literal = no_vbases
+            && dtor_ok
             && if lambda {
                 self.std >= kiln_lex::Std::Cxx17
             } else {
