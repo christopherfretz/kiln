@@ -7185,15 +7185,15 @@ impl Compiler<'_> {
         };
         if union {
             match acc {
-                // [class.union.general]/6: an assignment begins the
-                // lifetime of member `m` named on its left side (S(E))
-                // only if `m` is of non-class type or of a class type
-                // with a non-deleted trivial default constructor (or an
-                // array of such); otherwise `m` must already be active
-                // (WP-1575; checked as a write to it). Deferred until the
-                // full lvalue (including subscript indices) is evaluated
-                // (WP-3947).
-                Access::Write if !self.implicit_union_member(fi.ty) => {
+                // [class.union.general]/6 (C++20+, P1330R0): an assignment
+                // begins the lifetime of member `m` named on its left side
+                // (S(E)) only in C++20+ and only if `m` is of non-class type
+                // or of a class type with a non-deleted trivial default
+                // constructor (or an array of such); before C++20 or otherwise
+                // `m` must already be active (WP-1575, WP-3976; checked as a
+                // write to it). Deferred until the full lvalue (including
+                // subscript indices) is evaluated (WP-3947).
+                Access::Write if self.b.cxx_year() < 2020 || !self.implicit_union_member(fi.ty) => {
                     let loc = self.rmw_loc.unwrap_or_else(|| self.node(e).loc());
                     self.pending_unions.push(PendingUnion {
                         p,

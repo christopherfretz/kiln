@@ -2793,7 +2793,7 @@ pub(crate) fn is_trivially_copyable(ast: &kiln_ast::Ast, q: QualType) -> bool {
 }
 
 /// clang `CXXOperatorCallExpr::isAssignmentOp`.
-fn is_assignment_operator(op: kiln_ast::names::OverloadedOperator) -> bool {
+pub(crate) fn is_assignment_operator(op: kiln_ast::names::OverloadedOperator) -> bool {
     use kiln_ast::names::OverloadedOperator as O;
     matches!(
         op,
