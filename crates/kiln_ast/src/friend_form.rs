@@ -886,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn binding_is_8_bytes() {
+    fn binding_is_12_bytes() {
         assert_eq!(size_of::<FriendBinding>(), 12);
     }
 }

@@ -38,6 +38,19 @@ use super::{
 impl FriendBindingRec {
     const INTRODUCES: u8 = 0x80;
 
+    fn flags(rule: FriendBindingRule, introduces: bool) -> u8 {
+        use FriendBindingRule as R;
+        let tag = match rule {
+            R::InnermostNamespace => 0,
+            R::Ordinary => 1,
+            R::Qualified => 2,
+            R::EnclosingClass => 3,
+            R::Implicit => 4,
+            R::InnermostNamespaceSubtree => 5,
+        };
+        tag | if introduces { Self::INTRODUCES } else { 0 }
+    }
+
     pub(super) fn rule(self) -> Option<FriendBindingRule> {
         use FriendBindingRule as R;
         match self.flags & !Self::INTRODUCES {
@@ -180,7 +193,7 @@ impl Writer<'_, '_, '_> {
             return Err("a friend specialization or member of a class template");
         }
         let b = ast.friend_binding(d);
-        let flags = b.rule as u8 | if b.introduces { FriendBindingRec::INTRODUCES } else { 0 };
+        let flags = FriendBindingRec::flags(b.rule, b.introduces);
         let bound = match b.bound {
             Some(d) => self.recs.get(&d).copied().ok_or("a friend binding outside the image")?,
             None => NONE,

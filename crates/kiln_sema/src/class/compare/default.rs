@@ -3,6 +3,7 @@
 //! `operator<=>` ([class.compare.default]/4; spec/sema-class.md §4.12).
 
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, FnSpec, FriendKind};
+use kiln_ast::friend_form::FriendBindingRule;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
 use kiln_ast::types::{ExcSpec, FuncProto, Quals, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
@@ -619,7 +620,8 @@ impl Sema<'_, '_> {
             let eq_fn = self.declare_implicit_equality_for(r, s);
             if self.ast.decls.get(eq_fn).misc().friend() != FriendKind::None {
                 let loc = self.ast.decls.get(s).loc();
-                let _ = self.builder().friend(r, loc, kiln_ast::decl::FriendTarget::Decl(eq_fn));
+                let fd = self.builder().friend(r, loc, kiln_ast::decl::FriendTarget::Decl(eq_fn));
+                self.record_friend_binding(fd, FriendBindingRule::Implicit, Some(eq_fn), false);
                 friends.push(eq_fn);
             }
         }
