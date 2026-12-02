@@ -16,7 +16,7 @@
 
 use kiln_ast::consts::{PtrBase, Scalar, UnionPath};
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{CastKind, ExprFlags, NonOdrUse, UnaryOp};
+use kiln_ast::expr::{CastKind, ExprFlags, ExprKind, NonOdrUse, UnaryOp};
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
@@ -221,6 +221,21 @@ impl Sema<'_, '_> {
         let target = self.ast.types.pointee(pty)?;
         let lv = self.object_lvalue(base, offset, target, unions, loc)?;
         if self.ast.types.is_reference(ty) {
+            if let Some(pt) = self.ast.types.pointee(ty)
+                && !self.ast.types.same_type(self.ety(lv), pt)
+            {
+                let vc = self.ast.exprs.get(lv).value_category();
+                return Some(self.builder().cast(
+                    ExprKind::ImplicitCastExpr,
+                    CastKind::NoOp,
+                    lv,
+                    pt,
+                    vc,
+                    None,
+                    loc,
+                    ExprFlags::NONE,
+                ));
+            }
             return Some(lv);
         }
         let a = self.act_on_unary(UnaryOp::AddrOf, lv, loc);
@@ -258,11 +273,10 @@ impl Sema<'_, '_> {
             return false;
         };
         let t = &self.ast.types;
-        if t.is_void(target) || t.same_unqualified(dt, target) {
+        if t.is_void(target) || t.similar(dt, target) {
             return false;
         }
-        t.is_reference(ty)
-            || !t.element(dt).is_some_and(|e| t.is_array(dt) && t.same_unqualified(e, target))
+        t.is_reference(ty) || !t.element(dt).is_some_and(|e| t.is_array(dt) && t.similar(e, target))
     }
 
     /// A reference to the object `d` declares: a variable (as an
@@ -320,7 +334,7 @@ impl Sema<'_, '_> {
         if depth > MAX_DEPTH {
             return false;
         }
-        if offset == 0 && self.ast.types.same_unqualified(ty, target) {
+        if offset == 0 && self.ast.types.similar(ty, target) {
             return true;
         }
         if self.ast.types.is_array(ty) {

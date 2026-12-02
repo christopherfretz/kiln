@@ -1867,7 +1867,7 @@ impl Parser<'_, '_> {
                     .and_then(|(args, _, r)| self.s.act_on_splice_template_type(e, &args, loc, r))
             });
             if self.at(Punct::ColonColon) {
-                let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc));
+                let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, true));
                 self.set_decltype_scope(qual, loc);
             }
         } else if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {

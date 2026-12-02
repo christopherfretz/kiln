@@ -75,7 +75,7 @@ impl Compiler<'_> {
     }
 
     /// The object operand of `obj.*mp` / `p->*mp`: its address.
-    fn mp_object(&mut self, obj: ExprId, arrow: bool, acc: Access) -> u32 {
+    fn mp_object(&mut self, e: ExprId, obj: ExprId, arrow: bool, acc: Access) -> u32 {
         if arrow {
             return self.rv(obj);
         }
@@ -85,7 +85,10 @@ impl Compiler<'_> {
                 Access::Addr => Access::Addr,
                 Access::Read | Access::Rmw => Access::Read,
             };
-            return self.lv_mem(obj, sub);
+            let saved = self.pass_light(e, obj);
+            let p = self.lv_mem(obj, sub);
+            self.light_lv = saved;
+            return p;
         }
         let oty = self.ety(obj);
         self.materialize(obj, oty)
@@ -96,7 +99,7 @@ impl Compiler<'_> {
         let ast = self.ast();
         let arrow = ast.exprs.binary_op(e) == BinaryOp::PtrMemI;
         let [a, b] = ast.exprs.operands(e);
-        let obj = self.mp_object(a, arrow, acc);
+        let obj = self.mp_object(e, a, arrow, acc);
         let mp = self.rv(b);
         let r = self.reg();
         // clang reports a bad member pointer at the operand.
@@ -146,7 +149,7 @@ impl Compiler<'_> {
             _ => (Vec::new(), false),
         };
         let loc = self.begin(e);
-        let obj = self.mp_object(a, arrow, Access::Addr);
+        let obj = self.mp_object(e, a, arrow, Access::Addr);
         let mp = self.rv(b);
         let this = self.reg();
         let at = self.node(b).loc();

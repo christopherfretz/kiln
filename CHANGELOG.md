@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3946)
+
+- Aggregate and union constants containing vectors whose LLVM IR ABI
+  alignment exceeds C++ record alignment (such as `<3 x double>`,
+  `<4 x double>`, `<2 x fp128>`, and `<3 x fp128>` on AArch64, where C++
+  vector alignment caps at 16 bytes) now emit packed IR struct constants
+  `<{ ... }>` with explicit padding matching `sizeof(T)`, fixing wrong
+  array element strides (e.g. `ga[1].tail` reading padding `0` instead of
+  the element value).
+  - Removed the erroneous 16-byte ABI alignment cap on `D::Vector` in
+    `Cg::ir_layout`, matching LLVM's uncapped `DataLayout` vector alignment
+    on both AArch64 and x86-64.
+  - Routed `Cg::union_const` through `build_struct_const` so union
+    constants with an active member whose IR alignment does not divide the
+    union size (or 1-byte tail padding) emit packed literal structs.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
@@ -35,6 +51,89 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     multiple), and `routes=`.
   - Carried through PCH snapshots (`FORMAT_VERSION` 217) and C++20 module
     declaration images (`IMAGE_VERSION` 120).
+
+### Fixed (WP-3913, WP-3914, WP-3915)
+
+- **WP-3913:** Freezing `long double` (`x86_fp80`) vector constants on
+  x86-64 now checks each lane's initialized value length (`value_len`,
+  10 bytes for x87 80-bit extended) rather than its 16-byte stride with
+  tail padding in `Oven::walk`, preserving real lane values in IR
+  constants, constant evaluation, NTTP equivalence, and Itanium
+  mangling. `IrType::Vector` and codegen `ir_layout` also use LLVM's
+  80-bit element size for `x86_fp80` vectors so structs holding odd-lane
+  `long double` vectors (`ext_vector_type(3)`) emit matching tail
+  padding.
+- **WP-3914:** Array reference and pointer non-type template arguments
+  with qualification conversions (`const`, `volatile`, `const volatile`,
+  multi-dimensional arrays, struct arrays, multi-level pointer
+  conversions, and known-to-unknown bound array conversions) now compare
+  similar types (`TypeContext::similar`, `[conv.qual]/2`) in mangling
+  `lvalue_path`, `Sema::is_subobject_ptr` / `subobject_path`,
+  `nttp_value_expr`, and constant printing, emitting whole-object `cv`
+  conversions instead of `so` subobjects while keeping subobject `so`
+  and no-conversion forms intact.
+- **WP-3915:** Unified vector byte-size calculation in `AstNames::size_of`
+  and `kiln_abi::layout` onto `TargetTypes::vector_width_align_bits`
+  (and fixed `_BitInt` element sizing in `AstNames::size_of` via
+  `TargetTypes::bit_int_size_align_bits`), guarded by an exhaustive
+  `kiln_abi` unit test covering every `VectorKind` and element type on
+  AArch64 and x86-64.
+
+### Added (WP-3935, WP-3937, WP-3945)
+
+- **WP-3935:** Added public `Ast::is_inline_namespace(ns) -> bool` in
+  `crates/kiln_ast/src/linkage.rs` right beside `Ast::is_anonymous_namespace`
+  (with `AstBuilder::is_inline_namespace` delegating to it), reporting
+  per-entity namespace inlineness from the original definition's
+  `NamespaceData::INLINE` bit across reopenings (`false` for non-namespaces).
+- **WP-3937:** Added public `Ast::alias_chain(d)` in
+  `crates/kiln_ast/src/ast.rs` beside `Ast::resolve_alias`, yielding each
+  intermediate `NamespaceAlias` in hop order through the final `Namespace`
+  (canonical first declaration, matching `resolve_alias`), empty for
+  non-aliases, bounded to `10_000` hops, reusing `using_target` with zero
+  new AST storage.
+- **WP-3945:** Made `Ast::is_file_context(d) -> bool` public in
+  `crates/kiln_ast/src/linkage.rs` with a `MAX_CTX` loop bound (and
+  `kiln_abi::mangle` delegating to it) and documented it in `spec/ast.md`
+  §4.5 (`Ast::enclosing_namespace` is covered by WP-3924, #1045).
+
+### Changed (WP-3934)
+
+- **WP-3934:** Documented and pinned kiln's consistent acceptance of
+  `__typeof_unqual__(type)` in all disambiguated C++ type-id contexts
+  (template arguments, parameter lists, `sizeof`, `alignof`, C-style casts,
+  parenthesized `new (...)`) as an intentional extension in `spec/parse.md`
+  (where clang 19/22 omit `kw___typeof_unqual` from C++ type-id
+  disambiguation despite accepting it in `using`/`typedef`/`static_cast`/bare
+  `new`/`catch`/`requires`), verified by `ext.gnu.typeof/unqual-type-id.cpp`.
+
+### Fixed (WP-3926, WP-3931, WP-3939)
+
+- **WP-3926:** Mangling a generic or templated lambda whose trailing
+  requires-clause names its own init-capture(s) no longer recurses forever
+  through `operator()`'s requires-clause and overflows the stack: `Mangler`
+  tracks active `encoding_stack` and `active_requires`, encodes references
+  to the lambda's own init-capture as implicit-object member access
+  (`dtdefpT <source-name>`, non-primary) matching `[expr.prim.lambda.capture]/6`,
+  and guards `Mangler::encoding` against general cycles (failing closed via
+  `unmangleable`).
+- **WP-3931:** Forming a pointer-to-member type or declaring a non-type
+  template parameter of pointer-to-member type whose class is an incomplete
+  class template specialization (`template<class> struct E; template<int E<int>::*> int m();`,
+  including through type aliases, `decltype(...)`, member classes, and splices)
+  no longer requires the class to be complete or implicitly instantiates it
+  when `::` is immediately followed by `*` (`[dcl.mptr]/1`, `[temp.inst]/2`),
+  while value-typed incomplete class NTTPs and nested member-class lookups
+  (`E<int>::Inner::*`) continue to be rejected as in clang.
+- **WP-3939:** Lambda expressions (as well as nested class definitions,
+  consteval blocks, and GNU statement expressions) appearing inside an
+  explicit specialization's, partial specialization's, or explicit
+  instantiation's template arguments, parameter types, or trailing return
+  type (`template<> struct X<decltype([] { int k2 = 0; return k2; }())> {};`)
+  no longer inherit the enclosing declaration's pending `template<>` /
+  `[extern] template` / template-head state (`Sema::hide_open_heads` now
+  clears all pending template-declaration markers and `parse_lambda_expr`
+  saves and restores them across the lambda).
 
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
@@ -167,6 +266,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `new H2(...)`, while placement arguments that are CTAD expressions
   (`new (H2(1)) int`, `new (H2{1}) int`) remain placement arguments
   (WP-3917). Found by a tooling client.
+
+### Fixed (WP-3903, WP-3904, WP-3905)
+
+- A `.*` / `->*` that reaches a union member now designates that member in
+  constant evaluation: `(u.*pm)[2]` and `(u.*pm) + 1 - u.b` with `pm =
+  &U::b` step within `b`, not a sibling array member over the same bytes
+  (both were rejected), and the template argument `(u.*pm) + 1` no longer
+  collides with `&u.a[1]` ("duplicate explicit instantiation"; the two
+  symbols now match clang's). A member pointer template argument whose
+  base conversion path has no record layout is an internal error instead
+  of a silently wrong `this` adjustment in its symbol.
+- A subscript of a union array member whose element lvalue is only
+  loaded, or only written by an assignment, compound assignment or
+  increment whose result is discarded (directly or through a `.` member,
+  base class or `.*`), is tagged with the member only where a sibling
+  array of that element type has another extent, so
+  `union { int a[64]; int b[64]; }` subscripts in `x += u.a[i]`,
+  `u.a[i] += 3;` and `v.b[i].e += 1;` take the untagged fast path again
+  (a 9-16% regression since WP-3869). Any other subscript stays fully
+  tagged, so a reference that outlives the access (`int &r = ++u.b[1]`,
+  `int &r = ++v.b[1].e`, `&(u.b[1] = 7)`) still designates its member.
+- The "in call to" note of a constant evaluation prints a pointer argument
+  through the union member it was formed through (`&u.b[0]`, not the
+  active member's `&u.a[0]`). `std::construct_at` of a subobject of an
+  inactive union member was already rejected before C++26; a test pins it.
 
 ### Fixed (WP-3883, WP-3884)
 

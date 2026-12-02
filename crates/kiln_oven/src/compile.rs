@@ -1499,6 +1499,16 @@ pub(crate) struct Compiler<'a> {
     /// Comma left operands not evaluated: the ignored values of the
     /// `__builtin_object_size` trial being compiled (WP-302).
     skip_effects: Vec<ExprId>,
+    /// The glvalue (parentheses skipped) being compiled whose lvalue is
+    /// used only by the access itself and never escapes: the operand of
+    /// an lvalue-to-rvalue load, or the left operand of a discarded-value
+    /// assignment, compound assignment or increment ([`Compiler::effect`]).
+    /// A `.` member access, a base class cast, a `.*` object and an array
+    /// subscript's decayed array pass it on to their object
+    /// (`Compiler::pass_light`), and nothing else does,
+    /// so a subscript it names is tagged only for its element step
+    /// ([`Compiler::tag_array_base`], WP-3904).
+    light_lv: Option<ExprId>,
     /// The construction progress of the constructor being compiled
     /// ([`Oven::ctor_steps`]).
     ctor_steps: Vec<crate::CtorStep>,
@@ -1579,6 +1589,7 @@ impl<'a> Compiler<'a> {
             srcloc: None,
             decl_lambda: None,
             skip_effects: Vec::new(),
+            light_lv: None,
             ctor_steps: Vec::new(),
             elem_track: None,
             addr_int_at: None,
@@ -5770,7 +5781,12 @@ impl Compiler<'_> {
                 let fast = fast::minmax_args(self.ast(), op).and_then(|a| self.minmax_value(op, a));
                 let p = match fast {
                     Some((p, ..)) => p,
-                    None => self.lv(op, Access::Read),
+                    None => {
+                        let saved = self.light_lv.replace(skip_parens(self.ast(), op));
+                        let p = self.lv(op, Access::Read);
+                        self.light_lv = saved;
+                        p
+                    }
                 };
                 let at = self.sites_len();
                 self.load(p, ty, ak::READ, op, dst);
@@ -6703,14 +6719,20 @@ impl Compiler<'_> {
                 let (p, (i, (w, s))) = if decay {
                     let inner = self.ast().exprs.operand(pe0);
                     let sub = if acc == Access::Addr { Access::Addr } else { acc };
+                    // The row `u.b[i]` of `u.b[i][j]` only feeds the
+                    // element step, so it is light when `e` is.
                     if pe == a {
+                        let saved = self.pass_light(e, inner);
                         let p = self.lv_mem(inner, sub);
-                        let p = self.tag_array_base(inner, p, acc);
+                        self.light_lv = saved;
+                        let p = self.tag_array_base(e, inner, p, acc);
                         (p, self.index_rv(ie, false))
                     } else {
                         let i = self.index_rv(ie, false);
+                        let saved = self.pass_light(e, inner);
                         let p = self.lv_mem(inner, sub);
-                        (self.tag_array_base(inner, p, acc), i)
+                        self.light_lv = saved;
+                        (self.tag_array_base(e, inner, p, acc), i)
                     }
                 } else if pe == a {
                     let p = self.rv(pe);
@@ -6886,7 +6908,9 @@ impl Compiler<'_> {
                     Access::Addr => Access::Addr,
                     Access::Read | Access::Rmw => Access::Read,
                 };
+                let saved = self.pass_light(e, op);
                 let p = self.lv_mem(op, sub);
+                self.light_lv = saved;
                 let r = self.reg();
                 self.class_cast(e, p, r, false, down);
                 if acc == Access::Addr && !down {
@@ -7068,7 +7092,10 @@ impl Compiler<'_> {
                 Access::Addr => Access::Addr,
                 Access::Read | Access::Rmw => Access::Read,
             };
-            self.lv_mem(base, sub)
+            let saved = self.pass_light(e, base);
+            let p = self.lv_mem(base, sub);
+            self.light_lv = saved;
+            p
         };
         // `p->m` checks its operand for null even at offset 0 (clang:
         // "cannot access field of null pointer"); `.` on an lvalue cannot
@@ -7135,13 +7162,25 @@ impl Compiler<'_> {
     /// designates (`compile/udesig.rs`), so the step stays in that member
     /// and not a sibling array over the same bytes (`u.b[0][1] = 7` of
     /// `union { int a[1]; int b[1][2]; }`, WP-3869). An `Addr` access
-    /// tagged it already, as its member access did.
-    fn tag_array_base(&mut self, inner: ExprId, p: u32, acc: Access) -> u32 {
+    /// tagged it already, as its member access did. When subscript `e` is
+    /// the root, or on the object chain, of a glvalue that is only loaded
+    /// or written by a discarded-value assignment or increment
+    /// ([`Compiler::light_lv`]) its element lvalue never escapes and the
+    /// tag only serves the element step, so only union levels where a
+    /// sibling array's extent may differ are tagged (`tag_array_chain`,
+    /// WP-3904). Any other subscript, whatever its access, keeps every
+    /// level's tag, as its address would: the element lvalue of
+    /// `int &r = ++u.b[1]` or `int &r = ++v.b[1].e` outlives the access.
+    fn tag_array_base(&mut self, e: ExprId, inner: ExprId, p: u32, acc: Access) -> u32 {
         let m = skip_parens(self.ast(), inner);
         if acc == Access::Addr || self.node(m).kind() != ExprKind::MemberExpr {
             return p;
         }
-        self.tag_union_chain(m, p)
+        if self.light_lv == Some(e) {
+            self.tag_array_chain(m, p)
+        } else {
+            self.tag_union_chain(m, p)
+        }
     }
 
     /// `a = b` (scalar or trivially copyable aggregate); returns the place.
@@ -8086,6 +8125,24 @@ impl Compiler<'_> {
 
     // ---- effects and calls ------------------------------------------------
 
+    /// Marks the left operand of discarded-value assignment `e` as
+    /// [`Compiler::light_lv`]; returns the previous mark.
+    fn discard_lhs(&mut self, e: ExprId) -> Option<ExprId> {
+        let ast = self.ast();
+        let a = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
+        self.light_lv.replace(a)
+    }
+
+    /// Passes [`Compiler::light_lv`] from `e` to its object `obj` (a `.`
+    /// member access, base class cast, `.*` or the array a subscript
+    /// steps within): `obj` is marked when `e` is, and unmarked
+    /// otherwise. Returns the previous mark to restore.
+    pub(super) fn pass_light(&mut self, e: ExprId, obj: ExprId) -> Option<ExprId> {
+        let saved = self.light_lv;
+        self.light_lv = if saved == Some(e) { Some(skip_parens(self.ast(), obj)) } else { None };
+        saved
+    }
+
     /// Evaluates `e` for its side effects.
     fn effect(&mut self, e: ExprId) {
         if self.skip_effects.contains(&e) || self.dependent_trap(e) {
@@ -8177,10 +8234,14 @@ impl Compiler<'_> {
                         }
                     }
                     BinaryOp::Assign => {
+                        let saved = self.discard_lhs(e);
                         self.assign(e);
+                        self.light_lv = saved;
                     }
                     _ if op.is_compound_assignment() => {
+                        let saved = self.discard_lhs(e);
                         self.compound_assign(e);
+                        self.light_lv = saved;
                     }
                     // A wide integer, or the comparison-category object
                     // of a discarded builtin `<=>` ([expr.spaceship]/4,
@@ -8195,12 +8256,16 @@ impl Compiler<'_> {
                 }
             }
             ExprKind::CompoundAssignOperator => {
+                let saved = self.discard_lhs(e);
                 self.compound_assign(e);
+                self.light_lv = saved;
             }
             ExprKind::UnaryOperator if self.ast().exprs.unary_op(e).is_inc_dec() => {
                 let op = self.ast().exprs.unary_op(e);
                 let x = self.ast().exprs.operand(e);
+                let saved = self.light_lv.replace(skip_parens(self.ast(), x));
                 let place = self.lv_rmw(x, e);
+                self.light_lv = saved;
                 let xty = self.ety(x);
                 self.inc_dec(place, xty, op, None, e);
             }
