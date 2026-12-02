@@ -44,6 +44,15 @@ pub enum LookupKind {
     Namespace,
 }
 
+/// Named namespace declarations and aliases by spelling. A name with
+/// distinct declarations has no unique candidate, even if only one is
+/// visible. This is derived from the append-only declaration arena.
+#[derive(Debug, Default)]
+pub(crate) struct NamespaceNameIndex {
+    scanned: usize,
+    candidates: FxHashMap<Symbol, Option<DeclId>>,
+}
+
 /// The result of a lookup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
@@ -700,6 +709,44 @@ impl Sema<'_, '_> {
         self.lookup_name_walk(dname, kind, skip_records, false).0
     }
 
+    /// Finds a namespace name declared directly in an open namespace
+    /// scope, when its spelling has only one candidate in the TU.
+    fn direct_namespace_name(&self, name: Symbol) -> Option<(DeclId, Found)> {
+        let candidate = {
+            let mut memo = self.classify_memo.borrow_mut();
+            let index = &mut memo.namespaces;
+            for d in self.ast.decls.ids().skip(index.scanned) {
+                kiln_ast::expr::note_search_steps(1);
+                let decl = self.ast.decls.get(d);
+                if matches!(decl.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+                    && let Some(name) = decl.name().as_ident()
+                {
+                    let first = self.ast.first(d);
+                    let entry = index.candidates.entry(name).or_insert(Some(first));
+                    if *entry != Some(first) {
+                        *entry = None;
+                    }
+                }
+            }
+            index.scanned = self.ast.decls.len();
+            index.candidates.get(&name).copied().flatten()?
+        };
+        let owner = self.ast.decls.get(candidate).ctx()?;
+        let owner = self.ast.primary_context(self.ast.redecl_context(owner));
+        let scope = self
+            .scopes
+            .walk()
+            .map(|(_, s)| s)
+            .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
+            .filter_map(|s| s.entity)
+            .find(|&e| self.ast.primary_context(e) == owner)?;
+        let found = self.lookup_in(scope, name, LookupKind::Namespace);
+        match found.decls.as_slice() {
+            [d] if self.ast.first(*d) == candidate => Some((scope, found)),
+            _ => None,
+        }
+    }
+
     /// The scope walk of [`Sema::lookup_name_scoped`], with its provenance
     /// when `prov` (spec/ast.md §18.7.1; empty otherwise, nothing
     /// allocated).
@@ -873,6 +920,20 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
+            // A directive can make the unique candidate appear in its
+            // declaring namespace or an enclosing namespace. The open
+            // declaring scope already finds it directly. At that scope,
+            // written references record the direct declaration's provenance.
+            if kind == LookupKind::Namespace
+                && udirs.is_none()
+                && self.any_using_directive()
+                && let Some((scope, found)) = self.direct_namespace_name(name)
+            {
+                if prov {
+                    p.scope = Some(scope);
+                }
+                return (found, p);
+            }
             // The nominated namespaces' results, after the namespace's own.
             let mut nominated: Vec<DeclId> = Vec::new();
             // [namespace.udir]/2: the members of a nominated namespace
@@ -998,6 +1059,7 @@ impl Sema<'_, '_> {
                 work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
             }
             while let Some((n, eff, via, transitive)) = work.pop() {
+                kiln_ast::expr::note_search_steps(1);
                 let n = self.ast.first(n);
                 if let Some(existing) = out.iter_mut().find(|e| e.0 == n) {
                     if !transitive
