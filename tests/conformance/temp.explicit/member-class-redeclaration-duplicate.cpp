@@ -3,9 +3,8 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags
-//@ xfail(kiln): the first explicit instantiation also falsely reports a duplicate member
-//@ diag: 15:17 error "duplicate explicit instantiation of 'Twice<int>'"
-//@ diag: 14:17 note "previous explicit instantiation is here"
+//@ diag: 14:17 error "duplicate explicit instantiation of 'Twice<int>'"
+//@ diag: 13:17 note "previous explicit instantiation is here"
 
 template<class T> struct Twice {
   struct Inv;

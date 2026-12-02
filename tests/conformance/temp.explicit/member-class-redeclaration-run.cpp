@@ -3,7 +3,6 @@
 // the enclosing template processes each member class once (WP-4034).
 //@ expect: run
 //@ std: c++20
-//@ xfail(kiln): explicit instantiation treats member-class redeclarations as separate members
 
 template<class T> struct InClass {
   class Inv;
