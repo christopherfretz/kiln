@@ -1549,16 +1549,15 @@ impl Sema<'_, '_> {
     }
 
     /// Whether instantiated static data member `m`'s pattern currently has a
-    /// definition (in-class initializer, `inline`/`constexpr` in-class
-    /// definition, or out-of-line definition): [temp.explicit]/10 (WP-3954).
+    /// definition (`inline` or C++17+ `constexpr` in-class definition, or
+    /// out-of-line definition): [temp.explicit]/10 (WP-3954). A non-inline
+    /// `static const` member with an in-class initializer is only a
+    /// declaration ([class.static.data]/3), not a definition.
     fn static_member_has_pattern_def(&self, m: DeclId) -> bool {
         let Some(pattern) = self.ast.instantiated_from(m) else { return false };
-        if self
-            .ast
-            .decls
-            .var(pattern)
-            .is_some_and(|x| x.init.is_some() || x.spec.is_inline() || x.spec.is_constexpr())
-        {
+        if self.ast.decls.var(pattern).is_some_and(|x| {
+            x.spec.is_inline() || (self.std >= kiln_lex::Std::Cxx17 && x.spec.is_constexpr())
+        }) {
             return true;
         }
         self.ast.redecls_of(pattern).any(|x| {

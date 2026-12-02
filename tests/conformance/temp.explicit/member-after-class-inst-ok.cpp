@@ -99,3 +99,15 @@ struct I {
 };
 template struct I<int>;
 extern template int I<int>::c;
+
+// 10. Non-inline static const member with in-class initializer is only a
+// declaration ([class.static.data]/3), not a definition; an out-of-line
+// definition and explicit instantiation after the enclosing class's explicit
+// instantiation are valid.
+template <class T>
+struct J {
+  static const int ci = 3;
+};
+template struct J<int>;
+template <class T> const int J<T>::ci;
+template const int J<int>::ci;

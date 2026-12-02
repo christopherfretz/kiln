@@ -1349,6 +1349,17 @@ impl Substituter<'_, '_, '_> {
         } else {
             lb
         };
+        let active_fn = self.sema.func.as_ref().map(|f| f.decl);
+        let locals_mark = active_fn.and_then(|f| {
+            self.sema
+                .inst
+                .stack
+                .frames
+                .iter()
+                .rev()
+                .find(|fr| fr.entity == f)
+                .map(|fr| fr.subst_locals.len())
+        });
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);
@@ -1365,6 +1376,7 @@ impl Substituter<'_, '_, '_> {
         let decl = child.expansion_decl(data.decl);
         child.sema.expansion_element_init = outer;
         if let Ok(v) = decl {
+            child.note_active_fn_local(v);
             // [class.temporary]/8 (CWG3043): the element's temporaries
             // persist for the lifetime of the for-range-declaration.
             child.sema.extend_init_temporaries(v);
@@ -1381,6 +1393,11 @@ impl Substituter<'_, '_, '_> {
         let failed_init_use = child.failed_init_use;
         let failed_locals = std::mem::take(&mut child.failed_locals);
         drop(child);
+        if let (Some(f), Some(mark)) = (active_fn, locals_mark)
+            && let Some(fr) = self.sema.inst.stack.frames.iter_mut().rev().find(|fr| fr.entity == f)
+        {
+            fr.subst_locals.truncate(mark);
+        }
         self.stmt_failed |= failed;
         self.init_failures += init_failures;
         self.failed_inits.extend(failed_inits);

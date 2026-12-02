@@ -546,13 +546,21 @@ storage duration; an init-capture alone is allowed (tests
 **Enclosing locals in deferred requires-clauses** (WP-3953). When a
 constrained lambda or local class member inside a template function,
 generic lambda, or class template member function has its deferred
-constraints checked (`Substituter::seed_enclosing_params`),
+constraints checked (`Substituter::seed_enclosing_params`), enclosing
+`(pattern_fn, inst_fn, target_child)` triples are recorded lazily and
+expanded by `map_enclosing_locals` only when substitution actually looks
+up a local declaration belonging to one of those enclosing pattern
+functions (avoiding body walks when constraints name no enclosing locals).
 `map_enclosing_locals` maps pattern local declarations (`Var`, `Binding`,
 `Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`, `TypeAlias`,
 `Function`, `NamespaceAlias`) to their instantiated counterparts by
-`(kind, name, loc)`, reading `InstFrame::subst_locals` while the
-enclosing body is still being substituted and traversing the attached body
-once complete (tests `expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`).
+`(kind, name, loc)` with ambiguity rejection (duplicate keys stay
+unmapped), reading `InstFrame::subst_locals` (scoped per `template for`
+expansion iteration) while the enclosing body is still being substituted
+and walking the attached body along the lexical scope path to
+`target_child` (`collect_locals_for_target`) once complete (tests
+`expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-enclosing-local{,-fail}.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

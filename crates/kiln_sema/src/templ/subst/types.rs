@@ -675,6 +675,10 @@ impl Substituter<'_, '_, '_> {
                     let u = self.ty(underlying, loc)?;
                     return Ok(self.sema.ast.types.typedef_type(decl, u).into());
                 }
+                if !ctx_is_record && !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty()
+                {
+                    self.maybe_seed_enclosing_locals(decl);
+                }
                 if ctx_is_record
                     || self.locals.contains_key(&decl)
                     || self.failed_locals.contains(&decl)

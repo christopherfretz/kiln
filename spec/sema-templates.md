@@ -2722,8 +2722,9 @@ specialization kind `ExplicitInstantiationDefinition` (so its vtable and
 RTTI are emitted `weak_odr`); one already defined keeps its implicit
 kind (clang `InstantiateClassMembers`; `instantiate_members_of`). For
 defined non-template member functions (including `= default` and
-`= delete`), defined static data members (in-class initializer, `inline`,
-`constexpr`, or out-of-line definition), and member classes (skipping
+`= delete`), defined static data members (`inline`, C++17+ `constexpr`,
+or out-of-line definition; not a non-inline `static const` in-class
+initializer), and member classes (skipping
 friend declarations, `[class.friend]/6`, explicit specializations, and
 `exclude_from_explicit_instantiation` members), `instantiate_members_of`
 propagates `ExplicitInstantiationDefinition` /
