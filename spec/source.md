@@ -54,14 +54,21 @@ chunked append-only arena (`OnceLock` slots, doubling chunk sizes).
 ## SourceManager API
 Buffers:
 - `new()` / `Default`.
-- `set_work_dir(WorkDir)` / `work_dir()` (WP-2121; spec/driver.md
+- `set_work_dir(WorkDir)` / `work_dir()` (WP-2121, WP-3941; spec/driver.md
   "Working directory"): every relative path the manager opens (`load_*`,
-  `add_lazy_file`, `loaded_file`, the GCC spelling's `realpath`) is
-  joined onto a fixed `WorkDir` first; the buffer's `file_name` stays the
-  path as given. Only the first call has an effect; the default,
-  `WorkDir::process()`, joins nothing (the operating system resolves
-  against the process's current directory). A lazy buffer records the
-  joined path. `WorkDir` (`at`, `of_process`, `resolve`, `join`,
+  `add_lazy_file`, `loaded_file`, lazy buffer reads, the GCC spelling's
+  `realpath`) is joined onto a fixed `WorkDir` first; the buffer's
+  `file_name` stays the path as given. Only the first call has an effect;
+  the default, `WorkDir::process()`, joins nothing (the operating system
+  resolves against the process's current directory). A lazy buffer added
+  via `add_lazy_file` records the joined path, and reading any lazy buffer
+  (such as one restored from a snapshot with a relative path) joins its
+  relative path onto `work_dir`. When the first `set_work_dir` installs a
+  fixed directory on a manager that already holds any relative on-disk or
+  identify-only path (e.g. a restored snapshot), it rebuilds `by_path`
+  against the new `work_dir`; calling `set_work_dir` with
+  `WorkDir::process()` or when no existing entry has a relative path skips
+  the rebuild. `WorkDir` (`at`, `of_process`, `resolve`, `join`,
   `current`, `absolute`, `canonicalize`) is the value the driver and the
   preprocessor share; nothing changes the process's directory.
 - `load_file(&Path) -> Result<FileId, LoadError>`: identity by device and
@@ -765,12 +772,15 @@ derive it. The field classification tables are at the impls
   `start == 0`, `len == 0`) and restored as identify-only without reading
   the file.
 - **Rebuilt**: the path index (`by_path`), by `stat`ing each on-disk
-  buffer's path and each identify-only entry's `identified_path` in id
-  order (an identify-only entry with `identified_path == None`, such as a
-  virtual or overlay-created identify-only entry, is skipped); line-start
-  tables, on first use.
+  buffer's path and each identify-only entry's `identified_path` (joined
+  onto `work_dir`) in id order (an identify-only entry with
+  `identified_path == None`, such as a virtual or overlay-created
+  identify-only entry, is skipped); line-start tables, on first use.
   **Transient**: the lookup hints. **Configuration** (not stored, set by
-  the consumer): the macro prefix map and the source path style.
+  the consumer): the macro prefix map, the source path style, and
+  `work_dir` (relative lazy buffer paths resolve against `work_dir` on
+  demand, and installing a fixed `work_dir` rebuilds `by_path` when any
+  restored entry has a relative disk path).
 - A buffer name is its path as given (`to_string_lossy`): a non-UTF-8 path
   is restored lossily.
 - Decoding validates what queries rely on: ranges tile file space in order
