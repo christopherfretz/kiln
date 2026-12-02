@@ -260,7 +260,7 @@ impl Preprocessor<'_, '_> {
     /// taken after had been read at `at` (spec/pp.md "Preprocessor-state record").
     pub fn install_state(&mut self, st: &PpState, at: Loc) {
         if let Some(r) = &self.record {
-            r.set_flag(crate::record::RecordFlags::RESTORED);
+            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
         for d in &st.macros {
             self.macros.map.insert(d.name, d.clone());
@@ -303,6 +303,7 @@ impl Preprocessor<'_, '_> {
         if !st.diag.states.is_empty() {
             self.diags.pragma_install(at, &st.diag);
         }
+        self.shadow_incomplete();
     }
 
     /// The round trip of a header unit's exported macros through the

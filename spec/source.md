@@ -147,6 +147,14 @@ Buffers:
   locations only, in any range of the buffer; `None` for invalid, unknown
   and macro locations). `add_inclusion` also panics on an identify-only
   entry.
+- `loc_in_range_of(anchor: Loc, offset) -> Option<Loc>` (WP-3866): byte
+  `offset` of the file range holding the file location `anchor` (its
+  buffer's own range or the inclusion it is in); `None` for invalid,
+  unknown and macro anchors and for `offset > len`. Code that reads a
+  buffer's text after `offset_of(anchor)` maps an offset back with this,
+  never with `loc`: `loc(file, offset)` is in the buffer's own range,
+  which for a location in an included header is another location space
+  (an end mapped by `loc` comes before a start lexed in the inclusion).
 
 Inclusions ([cpp.include]; clang allocates a `FileID` per `#include`):
 - `add_inclusion(FileId, included_from: Loc) -> Result<Loc, LocSpaceExhausted>`
@@ -261,12 +269,147 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   maps a whole entry by a constant offset into one entry, so within an
   entry `spelling_loc(hi) - spelling_loc(lo) == hi - lo`: the O(1) fast
   path for token lengths and gaps (clang `isInSameSLocAddrSpace`).
+- **Ranges are half-open and the mapping is monotone** (WP-3866). A
+  `Span` `[lo, hi)` of source text has `lo <= hi` in one location space
+  (`same_entry_distance(lo, hi)` is `Some`); its `hi` is the location
+  just past the last byte, which every file range and expansion entry
+  holds (each has one position past its last byte, so the end of a
+  name at the end of a file, at the end of an inclusion or at the end of
+  a macro argument or body stays in the same space). On such a range
+  `spelling_loc` is monotone: `spelling_loc(lo) <= spelling_loc(hi)`,
+  both file locations in one file range, exactly `hi - lo` apart (the
+  spelling of an inclusion range is itself; of an expansion entry, one
+  constant offset into one file range). `editable_file_range` of that
+  spelling is the same bytes. The written-reference table states its
+  ranges' contract on this (spec/ast.md §18.2.1).
   Lookups use per-manager hints (relaxed atomics) before a binary
   search: for expansion entries the last entry found, then the newest
   entry and the hint's two neighbours; for file ranges the last range
   found, then the one found before it (lookups alternate between the
   file being read and the header a macro was defined in). Hints only
   change speed; every hit is checked against the range.
+- **Ranges in one location space** (WP-3866): `one_space_range(Span) ->
+  Option<Span>` is the range itself when it is ordered in one space;
+  else the file characters the rules of "Editable file ranges" below map
+  it to, before their same-file check, when those are ordered in one
+  buffer range; else the first level where the same rules, applied one
+  expansion at a time, put the ends in one space in order: the begin
+  steps out of an expansion only from its first location (clang's
+  `isAtStartOfImmediateMacroExpansion`), the end only from its last
+  (`isAtEndOfImmediateMacroExpansion`), and the first begin that lies in
+  one space with some end of the end's chain, in order, wins. So the
+  result is exact: it never takes in a token the range does not. A
+  name whose tokens come from different spaces (`OP==` with
+  `#define OP operator`: `operator` from the macro, `==` from the file)
+  becomes the file range from the invocation `OP` through `==`
+  (`ARG(OP INT)` with `#define ARG(n) n` becomes that whole invocation);
+  the same name inside a macro body that a file invocation does not
+  begin and end (`#define CALL(x) (x.OP==(x))`) stays in that body; a
+  name whose tokens all come from one macro body or argument keeps its
+  macro locations. `None` when no level puts the ends in one space in
+  order: ends in different files (`operator` before an `#include` whose
+  header spells `==`), a begin inside an argument whose invocation holds
+  other tokens before it (`W(R{}.OP) ==` with `#define W(x) x`: clang's
+  `makeFileCharRange` is invalid there too), unknown
+  locations. It costs one `same_entry_distance` when the range is
+  already in one space.
+
+  A step that leaves a macro argument for its parameter is taken only
+  when the argument's own written text holds nothing but blanks
+  (whitespace, line splices, comments) between the token and the
+  invocation's edge: on the end side only blanks and the closing `)`
+  follow the token's immediate spelling (the argument is the last); on
+  the start side only the macro name, blanks and `(` come before it
+  (the argument is the first). Both are read forwards, from the token
+  or from the name, so a comment is skipped whole and a `(` inside one
+  (`W(EF(junk) // (` before `operator) ==` on the next line) is not
+  taken for the invocation's. Anything else there is text the range
+  would take in without standing for it: a macro invocation that
+  expanded to nothing (`W(EF(junk) operator) ==` with `#define EF(x)`)
+  or another argument (`W(SEL(junk, operator)) ==` and
+  `operator SEL(junk, ==)` with `#define SEL(a, b) b`: a step out of
+  the body takes in the whole invocation); without the step, `None`
+  (or an inner level). When the token's
+  spelling is not in the invocation's own space (a pre-expanded
+  argument, `W(OP) ==`), it is first walked out to that space with the
+  same checked steps; failing that, the step is not taken. The edge
+  checks of one walk take at most 256 steps in all (a check's steps may
+  check further edges); `gap_range`, each of the two walks that check a
+  `makeFileCharRange` result, and the stepwise search each have their
+  own budget, and running out fails closed. The walk's own steps,
+  including steps out of macro bodies, draw on no budget: they are
+  bounded only by the 4096-step chain bound (so a name passed through
+  128 or more forwarding macros, `W(W(...W(operator)...)) ==`, runs out
+  of edge-check steps and is `None`, while one through 127 maps). The
+  rule applies to the begin and the end of the mapped range, whichever
+  way it is found.
+
+  A step out of a macro body (from its first or last location to the
+  start or end of the invocation) takes in the whole invocation, so for
+  a function-like macro the arguments must be blank (whitespace, line
+  splices, comments), except the first argument of an invocation whose
+  argument the begin left and the last of one whose argument the end
+  left (their edge checks made them first and last; the name's tokens
+  are in them). The check is made on the level the ends meet in, over
+  every body either end stepped out of on the way, including in edge
+  checks; failing it, the result is `None`. So `OPN(junk) ==` with
+  `#define OPN(z) operator`, `operator EQF(junk)` with
+  `#define EQF(z) ==`, `W(OPN(junk)) ==`, `OPX(int x = 5, junk) ==` with
+  `#define OPX(...) operator`, and an invocation whose parentheses hold
+  a directive (`OPN(` and `) ==` around `#if 1`/`#endif` lines) are
+  `None`, while `OPN( /**/ ) ==`, `OPF(int)` with
+  `#define OPF(t) operator t` and `J0(operator)` with
+  `#define J0(x) x ==` map to the invocation. An argument text holding
+  a character or string literal is not split and fails closed. The
+  rule fails closed on two realistic shapes as well, which are `None`
+  although the text they take in is the name: a macro whose body
+  invokes the one that spells `operator` with its own parameter
+  (`#define NEST(x) OPN(x) ==` used as `R{}.NEST()(R{})`: the inner
+  invocation's argument is the parameter `x`, not blank in the body's
+  text), and an object-like macro that names it (`#define OBJ OPN`
+  used as `R{}.OBJ() ==(R{})`: `OPN`'s invocation begins in `OBJ`'s
+  body and ends at the `)` in the file, so it is not one run of text
+  that can be read as an invocation).
+  `gap_range` does not make this check: the text it gives lies between
+  the invocation and the next token, not inside the invocation.
+
+  Each step that leaves an argument records the argument's invocation
+  and parameter use (the parameter token in the macro body), including
+  the arguments the edge check's walk leaves. The result is `None` when
+  the two ends left different parameter uses of one invocation: the
+  invocation spells the comma between the arguments
+  (`PK(operator, int)` with `#define PK(a, b) a const b`,
+  `PB(operator, ])` with `#define PB(a, b) a [ b`). Arguments of
+  different invocations (`I(operator) I(==)`) and one parameter use
+  (`I(I(operator) ==)`) are fine. It is also `None` when the level the
+  ends meet in is a macro body that one end reached by leaving an
+  argument: the range would cover a parameter of the definition, text
+  every use of the macro shares and that is not the argument
+  (`o.operator x` for `M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`). A range that a macro body spells
+  entirely keeps its body locations.
+- **Gaps between tokens** (WP-3866): `gap_range(end, start) ->
+  Option<Span>`, for the end of one token and the start of the next,
+  is the text between them in the first location space both reach in
+  order with the same steps (the end steps out of an expansion only
+  from its last location, the start only from its first); a location
+  in a macro argument that cannot step out (the argument continues in
+  the neighbouring entry, as a pre-expanded `ARG(OP INT)` does) steps
+  to its spelling instead, where the argument was written (clang's
+  `getFileLoc`). `None` when no level does (different files, an
+  `#include` between the tokens, out of order), and when the two sides
+  left different parameter uses of one invocation on their way to that
+  space, as recorded above: the tokens come from two arguments
+  (`P(operator, ==)` with `#define P(a, b) a b`, or with
+  `#define P(a, b) I(a) b`, where `operator` leaves `I`'s argument and,
+  in the walk that checks its edge, `P`'s), whose invocation spells the
+  text between them. `I(operator) I(==)` is the space between the two
+  invocations. A step that leaves
+  an argument follows the edge rule of "Ranges in one location space"
+  (`W(operator EF(junk)) ==` is `None`; `W( operator /**/) ==` is the
+  space after the invocation). The written-reference
+  table checks that every gap of a multi-token name is blank
+  (spec/ast.md §18.2.1).
 - `expansion_loc(Loc)`: follows `expansion.lo` to the outermost
   invocation's file location. `expansion_span(Loc) -> Span`: the outermost
   invocation's file range (start walks `expansion.lo`, end walks

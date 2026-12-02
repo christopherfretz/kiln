@@ -551,7 +551,9 @@ impl Sema<'_, '_> {
     }
 
     /// The end of the identifier, keyword, number or punctuator token at
-    /// `at`, from the source text. For a macro location the token is
+    /// `at`, from the source text (a token holding a backslash, a
+    /// universal-character-name or a line splice, by
+    /// `kiln_lex::token_end`). For a macro location the token is
     /// measured where it is spelled and the end is that far past `at` in
     /// its expansion entry (clang `Lexer::getLocForEndOfToken`); `None`
     /// if it would leave the entry.
@@ -567,16 +569,36 @@ impl Sema<'_, '_> {
             return sm.same_entry_distance(at, end).map(|_| end);
         }
         let (file, pos) = sm.offset_of(at)?;
-        let text = sm.text(file).as_bytes();
+        let src = sm.text(file);
+        let text = src.as_bytes();
         let start = pos as usize;
         // The end-of-file location (a `)` missing at EOF, `alignof(int`)
         // starts no token (WP-972: measuring one stepped past the buffer).
-        if start >= text.len() {
+        if start >= text.len() || !src.is_char_boundary(start) {
             return None;
         }
         let mut i = start;
-        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'\'';
-        if text.get(i).is_some_and(|&c| word(c)) {
+        // The length of the word character at `i`, or 0. A non-ASCII
+        // character is measured whole and continues a name unless it is
+        // Unicode whitespace, as the lexer reads an identifier ([lex.name]:
+        // XID characters, and others kept for recovery; WP-3866: a name of
+        // non-ASCII characters was measured as one byte, splitting a
+        // character, and a no-break space after a name was taken into
+        // it). `$` is one too (clang's default `-fdollars-in-identifiers`).
+        let word_len = |i: usize| -> usize {
+            match text.get(i) {
+                Some(&c) if c.is_ascii() => usize::from(
+                    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'\'' | b'$'),
+                ),
+                Some(_) => src
+                    .get(i..)
+                    .and_then(|r| r.chars().next())
+                    .filter(|&ch| !kiln_lex::is_unicode_whitespace(ch))
+                    .map_or(0, char::len_utf8),
+                None => 0,
+            }
+        };
+        if word_len(i) > 0 {
             while let Some(&c) = text.get(i) {
                 // An exponent sign continues a number (`1.5e+3`).
                 let exp_sign = (c == b'+' || c == b'-')
@@ -585,10 +607,15 @@ impl Sema<'_, '_> {
                     && (text[start].is_ascii_digit() || text[start] == b'.');
                 // `.` continues a number (`1.5`), not a name (`a.b`).
                 let ident_dot = c == b'.' && !(text[start].is_ascii_digit() || text[start] == b'.');
-                if !(word(c) || exp_sign) || ident_dot {
+                let n = word_len(i);
+                if exp_sign {
+                    i += 1;
+                    continue;
+                }
+                if n == 0 || ident_dot {
                     break;
                 }
-                i += 1;
+                i += n;
             }
         } else {
             // A punctuator, longest match first ([lex.operators]). A `>`
@@ -603,9 +630,21 @@ impl Sema<'_, '_> {
             let rest = text.get(i..).unwrap_or_default();
             i += PUNCT.iter().find(|p| rest.starts_with(p)).map_or(1, |p| p.len());
         }
-        // In the inclusion `at` is in, not the buffer's own range (a
-        // header's tokens are spelled in the range its `#include` entered).
-        u32::try_from(i - start).ok().map(|n| at.with_offset(n))
+        // A backslash in the token, a universal-character-name (`\u00e9`,
+        // `\U`, `\N{...}`) or a line splice (`a\<newline>b`), is measured
+        // by lexing the token again, as the parser read it ([lex.phases]
+        // phase 2, [lex.universal.char]; WP-3866: such a name was cut at
+        // the backslash).
+        if (text[start] == b'\\' || text.get(i) == Some(&b'\\'))
+            && let Some(opts) = self.lex_opts
+            && let Some(end) = kiln_lex::token_end(sm, self.ast.symbols(), at, opts)
+        {
+            return Some(end);
+        }
+        // In `at`'s own location range: `sm.loc(file, ..)` is the
+        // buffer's own range, before every inclusion of the header
+        // (WP-3866: a name in an included header got `hi < lo`).
+        u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(at, o))
     }
 }
 

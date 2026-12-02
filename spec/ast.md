@@ -389,6 +389,20 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
 - `Ast::strip_shadow(d)` looks through a `UsingShadow`;
   `Ast::resolve_alias(d)` follows alias chains to the namespace's first
   declaration.
+- `Ast::alias_chain(d)` (WP-3937) iterates the targets of a
+  `NamespaceAlias` in hop order — each intermediate `NamespaceAlias`
+  followed by the final `Namespace` as its first declaration (matching
+  `Ast::resolve_alias(d)`). For a dependent namespace alias
+  (`namespace X = [:r:];` in a template), whose target is stored as a
+  `TypeAlias` carrying the splice (`kiln_sema/src/splice.rs`),
+  `alias_chain` yields that `TypeAlias` as its last element rather than
+  a `Namespace`. For
+  `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
+  `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
+  `NamespaceAlias`; bounded to `10_000` hops (`Ast::MAX_ALIAS_HOPS`) so
+  malformed cyclic chains terminate. Reuses `Ast::using_target` with no
+  extra AST storage. `Ast::resolve_alias(d)` builds on it. Tests:
+  `crates/kiln_ast/tests/builder.rs`, `crates/kiln_parse/tests/using_linkage.rs`.
 - `prev` replaces an earlier shadow of the same target (or an earlier
   alias to the same namespace) in the lookup table; it is not yet a
   redeclaration-chain link (no `Redecl` payload for these kinds), so
@@ -1000,6 +1014,30 @@ translation unit, when sema is gone) ask one computation:
   `extern "C"` context keeps it, as in clang (above), a block-scope
   `extern` one in an `extern "C"` function included. In C every function and
   variable with linkage has it.
+- `Ast::is_file_context(d) -> bool` (WP-3945; `crates/kiln_ast/src/linkage.rs`):
+  true when `d`'s semantic context (`ctx`) is a `Namespace` or
+  `TranslationUnit` (or `None`, i.e. `ast.tu`), looking through
+  `LinkageSpec` (`extern "C"` / `extern "C++"`) and `Export`
+  (`export { ... }`) blocks; bounded to `MAX_CTX` steps. Returns `true`
+  for global/namespace declarations, declarations inside namespace-scope
+  `extern "C"` or `export` blocks, namespaces, `ast.tu`, and unqualified
+  hidden friend functions (whose semantic context is the enclosing
+  namespace); returns `false` for class members (including out-of-line
+  definitions), function parameters/locals/block-scope `extern`s,
+  enumerators (whose semantic context is the `Enum`), and `Friend`
+  nodes. `kiln_abi::mangle` delegates to it.
+- `Ast::is_anonymous_namespace(ns) -> bool` and
+  `Ast::is_inline_namespace(ns) -> bool` (WP-3935; `crates/kiln_ast/src/linkage.rs`):
+  per-entity namespace predicates for tooling clients.
+  `is_anonymous_namespace(ns)` is true when `ns` is an unnamed namespace
+  (`NamespaceData::ANONYMOUS`). `is_inline_namespace(ns)` is true when
+  `ns` is a `Namespace` whose original definition (`Ast::first(ns)`)
+  carries `NamespaceData::INLINE` ([namespace.def.general]/3: every
+  reopening inherits the original definition's inlineness; distinct from
+  `Ast::written_inline(ns)` in §19.4, which reports whether the `inline`
+  keyword was written on that specific opening), and `false` for
+  non-namespaces (including `TranslationUnit` and `NamespaceAlias`).
+  `AstBuilder::is_inline_namespace` delegates to it.
 - `Ast::language_linkage(d) -> LanguageLinkage { Cxx, C, None }` is
   [dcl.link] for tooling clients: `C` when `is_extern_c(d)` (and `d`
   has linkage), `Cxx` for any other function or variable whose name has
@@ -2263,7 +2301,16 @@ has no row; clang's `VisitCXXMethodDecl`), so a non-type argument no
 parameter deduces (`h<8>()`) still selects it; its `SpecInfo.from` is
 the pattern class's declaration, whose definition it is instantiated
 from (clang's member specialization info), the one exception to "an
-explicit specialization is never instantiated" ([temp.expl.spec]/7).
+explicit specialization is never instantiated" ([temp.expl.spec]/7)
+for functions. A class-scope explicit specialization of a member class
+template is likewise entered in each enclosing instantiation's member
+template. Its `SpecInfo.from` points to the written class specialization.
+`spec_pattern_class` returns that specialization's definition when
+mapping members, just as it selects the matched partial's definition
+or the primary's for other instantiations. A class-scope explicit
+specialization contributes no parameter level of its own. A template
+declared inside it substitutes its own arguments after those of the
+enclosing class (WP-3965).
 
 ### 8.4 Deduction results, substitution, instantiation stack
 - Deduction produces a `DeducedArgs` scratch (a `Vec<TemplateArg>` with
@@ -2941,8 +2988,9 @@ context-free defaults (`NoEnv`):
   - `Array { elem, stride, len }`;
   - `Vector { elem, stride, len, bit_packed }` (fixed-length GNU/clang
     vectors, WP-3896; `bit_packed` is true for 1-bit-per-lane `bool` ext
-    vectors; integer lanes print in plain decimal without casts or char
-    quotes, matching clang's `APValue::printPretty`);
+    vectors; vector byte sizes share `TargetTypes::vector_width_align_bits`
+    with `kiln_abi::layout`, WP-3915; integer lanes print in plain decimal
+    without casts or char quotes, matching clang's `APValue::printPretty`);
   - `Record { members, union }`, with each `Member` carrying name, type,
     bit offset, size, bit-field width and `FieldDecl`, bases first;
   - `Unknown`.
@@ -3417,7 +3465,7 @@ impls and their classification tables; every other table derives `Snap`.
   restoring compilation's own option decides whether that section is
   read or skipped (§18.10.1). Within the table, the scratch of one
   declaration or instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`, empty at rest) is transient, its two
+  `spec_last`, `spec_watch`, `spec_key`, empty at rest) is transient, its two
   indexes (`adl_index`, `spec_seen`) are rebuilt, and its `on` bit is
   the restoring compilation's.
 - **Validated** on read (an `Invalid` error, never a panic): arena
@@ -3503,7 +3551,7 @@ field `Ast::written_refs`. Built in stages:
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
-| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1) |
+| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
@@ -3555,6 +3603,154 @@ qualifies. The tokens of a name outside its `range`, the leading `::`
 of a globally qualified name and the `~` of a destructor name, are in a
 cold side table (§18.11.2); the location an expression stores for a
 name is `name_lo(id)` (§18.11.1).
+
+#### 18.2.1 The range contract (WP-3866)
+
+Every entry's `range` is a half-open range `[lo, hi)` with `lo < hi`
+in **one location space**: both ends are in the same file range (the
+buffer's own range or one inclusion of it, spec/source.md "Types") or
+in the same macro expansion entry, so `same_entry_distance(lo, hi)` is
+`Some` and is the name's length in bytes. `hi` is the end of the name's
+last token, the location just past its last byte, in that same space
+(an entry is `[base, base + len]` with one extra position precisely so
+that it holds that end). The source manager's mapping is monotone on
+such a range: `spelling_loc(lo)` and `spelling_loc(hi)` are file
+locations of one file range exactly `hi - lo` apart. So a tooling
+client's path
+
+```
+let sp = Span::new(sm.spelling_loc(e.range.lo), sm.spelling_loc(e.range.hi));
+sm.editable_file_range(sp)   // Some((file, begin, end)), begin < end
+```
+
+gives the bytes of the name where it is spelled (in a `#define` for a
+name from a macro body, in the argument for one from a macro argument,
+in the header for one in an included file), and is never `None` for an
+entry: the spelling of a range is one file range, which rule 1 of
+spec/source.md "Editable file ranges" maps to itself. (`editable_range`
+of the raw `range` is a different question, what editing the name's
+*use* edits, and is `None` for a name inside a macro body, as spec/source.md
+documents.)
+
+A range is measured from the token the parser consumed; where the
+parser no longer holds the token, sema re-reads the text from the
+token's start (`Sema::token_end`, which hands a name with a `\u`, `\U` or `\N{...}`
+universal-character-name or a line splice to the lexer's own
+`kiln_lex::token_end`, so `caf\u00e9` and `a\` newline `b` are measured
+whole, `written_refs/ucn-splice.cpp`) and maps the end back with
+`SourceManager::loc_in_range_of(start, offset)`, never
+`SourceManager::loc(file, offset)`, which is the buffer's own range:
+for a name in an included header that put `hi` before `lo` (a
+specialization target, an explicit instantiation's, a deduction
+guide's or constructor's declarator-id; a tooling client dropped 156
+references of LLVM's `lib/Support` over it).
+
+A name whose tokens come from different spaces is mapped into one when
+it is recorded (`SourceManager::one_space_range`, spec/source.md
+"Ranges in one location space"): an operator-function-id or
+conversion-function-id whose `operator` a macro spells while the
+operator or type after it is written in the file (`R{}.OP==(r)`,
+`&R::OP==`, `OP int()` with `#define OP operator`) spans from the
+invocation `OP` to the end of its last token, the file range a reader
+sees; a name entirely inside one macro body or argument keeps its macro
+locations. The mapping is exact: it never takes in text of a token the
+name does not have.
+
+A name whose tokens are not one run of source text in one space, so no
+range covers exactly its text, is recorded **inexact**: its range is
+the name's first token (still a valid range under the contract) and
+its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). Sema checks
+every name with the last 32 tokens the parser consumed
+(`RecentTokens`, fed by `Parser::bump` while the table is on), where
+it finds the name's tokens by its ends. The name is exact only when
+all of these hold, and inexact otherwise (it fails closed):
+
+- **All its tokens are kept.** A name of more than one token that is
+  no longer all in the window (longer than 32 tokens, `operator
+  decltype(1+1+...)`, or recorded after 32 more were consumed) is
+  inexact whatever its text; one token is exact.
+- **Each gap is blank.** Between two neighbouring tokens,
+  `SourceManager::gap_range` (spec/source.md "Ranges in one location
+  space") must find one space holding both, in order, and the text
+  there must be whitespace, comments or line splices. So an `#include`
+  between two tokens (`decltype(` before a header that spells `1`),
+  a directive between them (`#define`, `#undef`, `#pragma`), text a
+  macro body puts between them (`R{}.VA(x)(r)` with
+  `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==`), tokens
+  from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
+  `#define P(a, b) a b`, whose invocation spells the comma, or
+  `Q(==, operator)` with the arguments in the other order, at any
+  level of nesting: `#define P(a, b) I(a) b`; two invocations,
+  `I(operator) I(==)`, are fine), text an empty macro expansion leaves
+  between a token
+  and the edge of its argument (`R{}.W(operator EF(junk)) ==(r)` with
+  `#define EF(x)`, or an empty object-like macro there) and a token
+  pasted from two arguments (`CAT(oper, ator)==`) each make the name
+  inexact. Blanks there are fine (`W( operator /**/) ==`).
+- **The name maps into one space.** `one_space_range` must give a
+  range: `operator` before an `#include` whose header spells `==`, and
+  `W(R{}.OP) == r` with `#define W(x) x` (where the invocation also
+  spells `R{}.`), are inexact, and so is a name whose first token
+  begins a macro argument after an empty expansion
+  (`R{}.W(EF(junk) operator) ==(r)`), or whose last token ends one
+  before such an expansion: the mapping checks both edges the same
+  way, and an argument other than the first (start) or last (end) of
+  its invocation fails it too: stepping out of the macro takes in the
+  other arguments' text (`R{}.W(SEL(junk, operator)) ==(r)` with
+  `#define SEL(a, b) b`). The check reads forwards, so a `(` in a
+  comment (`W(EF(junk) // (` with `operator) ==` on the next line) is
+  not taken for the invocation's. A token of the name that a
+  function-like macro's body spells makes the mapping take in the
+  whole invocation, so the invocation's arguments must be blank too,
+  apart from an argument the name's first token begins or its last
+  ends: `R{}.OPN(junk) ==(r)` with `#define OPN(z) operator`,
+  `R{}.operator EQF(junk)(r)` with `#define EQF(z) ==`, and an
+  invocation whose parentheses hold a directive are inexact, while
+  `R{}.OPN() ==(r)` and `C{}.OPF(int)()` with
+  `#define OPF(t) operator t` map to the invocation.
+  The mapping also fails, and the name is inexact, when its first and
+  last tokens come from two arguments of one invocation with a token of
+  the macro body between them (`C{}.PK(operator, int)()` with
+  `#define PK(a, b) a const b`), and when it would be a range of a macro
+  body that covers a parameter (`M2(R{}, ==)(r)` with
+  `#define M2(o, x) o.operator x`: the body spells `o.operator x`,
+  which every use of `M2` shares, and editing it would edit the
+  definition, not this name). A name whose tokens a macro body spells
+  entirely keeps its body range: there the body's text is the name.
+
+A tooling client that rewrites names skips an inexact entry
+or handles it by hand; it never edits text that is not the name. The
+mapping happens before the check, so the check still holds every
+recorded entry to the contract. The expression keeps its
+own location (the macro location of `operator`), so such an entry
+records it as `RefLead::expr` (`WrittenRefs::expr_lo`) and `name_lo`
+returns it: the join (§18.11.1) is unchanged.
+
+The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
+the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
+`SpellingNotOrdered`, `NotEditable`: the client path above gave
+nothing, an inverted range or one splitting a UTF-8 character).
+`Sema::push_written_ref` debug-asserts that a new entry is valid and
+ordered. At the end of the unit (`ParseOptions::verify_written_refs`)
+every entry is checked and each fault is the error
+`drv_verify_written_refs`: always with `-fkiln-dump-written-refs`, so
+every `written-refs:` test checks its ranges, and for any compile under
+`KILN_VERIFY_WRITTEN_REFS=1`, which turns the table on
+(`KILN_VERIFY_WRITTEN_REFS=1 cargo xtask test tests/conformance`, or
+`libcxx --gate m3`: every compile inherits the variable). The variable
+also turns the table on for a PCH producer, so `written_refs/pch-off.cpp`,
+whose premise is a producer without the table, differs under it; no
+other test changes. The lane over `tests/conformance` found one other
+fault, fixed with it: `Sema::token_end` measured an identifier of
+non-ASCII characters (a designator `ことば`) as one byte, splitting a
+UTF-8 character. A non-ASCII character is now measured whole and
+continues an identifier unless it is Unicode whitespace
+(`kiln_lex::is_unicode_whitespace`, the lexer's own rule: a no-break
+space after a name is whitespace, not part of it), and `$` continues
+one (`written_refs/utf8-names.cpp`, `written_refs/unicode-whitespace.cpp`).
+Review found the operator-name case above
+(`written_refs/operator-from-macro.cpp`). The libc++ M3 gate (642
+tests) is clean under it.
 
 ### 18.3 `enclosing`
 
@@ -4117,7 +4313,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -4134,9 +4330,12 @@ for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `close=` the `]` or `)`
+and `tilde=` gives the `~` of a destructor name; `expr=` the
+expression's location of an entry whose range was mapped into one
+location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, and `rewritten` and `reversed`
-its flags (§18.13); `args=` the `<` and `>` of a friend function
+its flags (§18.13); `inexact` an entry whose range is only the name's
+first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its
@@ -4426,7 +4625,8 @@ After `exp=` (§18.6), in this order and each only when present:
   the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
   `routes=` prints `incomplete` when `ROUTES_COMPLETE` is clear, `none`
   for an empty complete route set (member or built-in selection), or
-  comma-separated `ord(<scope>[,udir=<u@l:c>]-><found>)`,
+  comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
+  (a directive chain joined by `>`, §18.16.4, WP-3961),
   `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
 
 #### 18.7.6 Cost
@@ -5277,7 +5477,7 @@ names to be carried.
   **Rebuilt** on read: the set index, the found-set index and the row
   de-duplication index, from the sets and the live rows. **Transient**: the scratch of one
   declaration or one instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`), empty at the end of a prefix.
+  `spec_last`, `spec_watch`, `spec_key`), empty at the end of a prefix.
 - **Validated** on read (an `Invalid` error, never a panic): every
   entry, row and set id in range, every qualifier before the entry it
   qualifies, the leads sorted and each `::` on a globally qualified
@@ -5448,7 +5648,9 @@ tool that reports on a call) finds the entry of its name by location.
   role `expr`, `member` or `template` has
   `WrittenRefs::name_lo(id) == ast.exprs.get(e).loc()`, and its
   `entity` is `ast.exprs.decl(e)`. `name_lo(id)` is `range.lo`, except
-  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2).
+  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2),
+  and for a name whose range was mapped into one location space, where
+  it is the expression's location (`expr_lo(id)`, §18.2.1).
   `ExprNode::loc()` is the one location either expression kind stores:
   the name's, never the qualifier's or the object expression's. A name
   sema resolves once more after recording it follows: a function
@@ -5536,15 +5738,17 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle }` (28
-bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
+(32 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
 name whose `qualifier` is `SPECIFIER` (WP-2828), the closing `]` or `)`
 of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 `<` and `>` of the template argument list after a friend function
-template specialization's name (WP-3008), each `Loc::INVALID` when
+template specialization's name (WP-3008), and the location of the
+name's expression when `range` was mapped into one location space and
+starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
 absent. A cold side table, sorted by entry, holds a row only for the
 entries that have one:
 
@@ -7713,6 +7917,36 @@ no re-walk), and ADL routes re-scan the associated namespaces for the
 selected winner only; the resulting route sets are interned in
 `WrittenRefs`.
 
+**Presence (WP-3959).** A route set is present on **every** row of the
+kinds above (once its lookup selected a function, or failed as a
+resolved row records) and **absent** on every other row. Absence is
+therefore information, never a hole: `route_state(id) -> RouteState`
+(with `spec_route_state`, `subst_route_state`, `token_less_route_state`
+and the `Ast::token_less_route_state` forwarder) answers
+
+- `NotInScope`: no route set; the row's lookup is not one of the kinds
+  above (a qualified name, a member access, a use of a name that is not
+  the callee of a call, ...). It never means "unknown";
+- `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
+  of them (empty for a member or built-in winner, C1);
+- `Incomplete`: the set is present but fail-closed (C5); a client treats
+  its routes as unknown and refuses.
+
+`route_set_id`/`routes_complete` stay as they were (`routes_complete` is
+`route_state == Complete`). The check is part of the invariant test
+(§18.16.5, **P**): every row of an unqualified call — a `CallExpr` whose
+callee, through parentheses and implicit conversions, is an unqualified
+`DeclRefExpr` — of an operator or of a literal operator that selects a
+non-member function has a route set (allocation and deallocation
+functions, `[expr.new]`/`[expr.delete]`, are not operator lookups and
+have none). In
+particular the per-specialization row of a dependent call keeps its
+route set (and `how`, and its ADL set) when building the call
+instantiates a constexpr winner's definition whose own overload
+resolutions run before the call's lookup is described (§18.9.4; the
+resolution's rows are kept per overload set, not in a single
+last-resolution slot).
+
 #### 18.16.2 Bringers (A1–A2)
 
 `AdlSet` carries, for each namespace in `adl_set.namespaces()`, the
@@ -7743,18 +7977,86 @@ operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
 `routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
 and `RouteKind` is:
 
-- `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
-  the namespace, translation unit, or function owning the block scope in
-  which ordinary lookup stopped, and `udir` is the direct `UsingDirective`
-  that made `found` visible, if any. A single-hop direct `using namespace`
-  directive (including one declared in an inline namespace of the holding
-  namespace) produces a complete route; when a matching namespace was
-  reached transitively through a chain of `using namespace` directives
-  (length ≥ 2) or via more than one directive path (deduplicated during
-  the walk, or duplicate directives in the same namespace), route
-  collection fails closed (`ROUTES_COMPLETE` clear, empty `routes`);
+- `Ordinary { scope: DeclId, udir: Option<UdirPath> }`, where `udir` is
+  the path of using-directives that made `found` visible, if any, and
+  `scope` is the namespace, translation unit, or function owning the block
+  scope in which `found` appears to ordinary lookup (see "Directive
+  paths" below);
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`.
+
+**Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
+of one directive or `Chain(UdirChainId)` for two or more; the table
+interns chains (`WrittenRefs::intern_udir_path`, `udir_chain`), and
+`WrittenRefs::udir_path(&UdirPath)` / `route_udirs(&Route) -> &[DeclId]`
+give the directives as one slice either way (empty for a route without
+directives). A path lists its directives in order: the first is active in
+a scope of the lookup ([basic.lookup.unqual]/2: a block scope or a
+namespace scope the lookup point is in, the namespace's inline namespace
+set included), each later one inhabits the namespace (or one of its
+inline namespaces) that the one before it nominates
+([namespace.udir]/4), and the last nominates the namespace whose lookup
+table holds `found`. The rules:
+
+- **One route per path.** Every distinct path that makes `found` visible
+  where the lookup stopped gets its own route: two directives nominating
+  the same namespace (in one scope, as a source file and a file it
+  includes both write; in a block scope and an enclosing namespace; in a
+  namespace and one of its inline namespaces) give two routes, a diamond
+  (two paths into one namespace) gives one route per path, and a step
+  whose namespace holds several directives nominating the next
+  namespace multiplies the paths through it. Identical paths (the same
+  directives, as when an inline namespace's directive is seen from the
+  namespace itself and from the inline namespace) give one route.
+- **Simple paths.** A path visits each namespace at most once, so a cycle
+  of directives (`p` nominates `q`, `q` nominates `p`) ends the walk and
+  adds no route beyond the paths without the cycle.
+- **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
+  nearest namespace (or the translation unit) enclosing both the
+  nominated namespace holding `found` and the namespace that stands for
+  the first directive's scope (that namespace, or the innermost
+  namespace enclosing a block scope): for a chain, the first directive's
+  scope counts, not the scopes of the later directives (a directive
+  reached transitively is active in the scope of the first). A path
+  counts only when the namespace scope where lookup stopped encloses its
+  `scope`; one whose names appear farther out was never searched.
+- **Order.** Routes without directives come first, in lookup order;
+  then the directive routes, sorted by their paths compared directive by
+  directive in declaration order (the order the directives were
+  declared in the translation unit, a precompiled prefix's and an
+  imported unit's before the importer's own).
+- **Fail closed (C5).** Route collection clears `ROUTES_COMPLETE` when a
+  step's namespace holds no directive nominating the next namespace (a
+  directive the walk saw but whose declaration is not in the AST), and
+  when the paths exceed `MAX_UDIR_PATH_STEPS` (2^18 arrivals visited
+  plus directives written; a lattice of diamonds has exponentially many
+  paths).
+- **Cost.** The walk records the directive graph it explores (one edge
+  per directive table entry it pops) only when provenance is asked for,
+  and keeps it only when the scope it stopped in has a directive hit.
+  Route collection indexes that graph once, enumerates the simple paths
+  backwards from the hit's namespace, and maps each step to directive
+  declarations through a per-namespace index built by one scan of the
+  namespace's members and extended as directives are declared
+  (`note_udir_decl`): linear in the directives on the paths it reports.
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`udir_path_routes_scale_linearly`) checks a star of 1000 namespaces
+  each nominating one hub (1000 two-directive routes), 1000 directives
+  to one namespace in one scope (1000 one-directive routes) and a chain
+  of 1000 directives (one 1000-directive route), each whole compile under
+  one second in a debug build. The unqualified walk itself
+  (`visible_using_directives`) indexes the namespaces it has reached by
+  hash once there are more than 16 and takes the entries consumed at a
+  scope in one stable pass; both were linear per directive before, so a
+  scope with N directives cost O(N^2) per lookup. An unqualified lookup
+  still visits every directive in scope, so N unqualified namespace
+  names in N directives of one scope cost O(N^2) overall (the test's
+  file-scope directives are written `using namespace ::n;`).
+- **Dump.** A one-directive route prints `udir=<ns>@<l:c>` as before
+  WP-3961; a chain prints its directives joined by `>`:
+  `ord(<scope>,udir=<ns1>@<l:c>><ns2>@<l:c>->found)` (§18.7.5). A client
+  of the API tells them apart by the `UdirPath` variant or by the length
+  of `route_udirs`.
 
 `found` is the visible declaration as lookup returned it, **before
 shadows are stripped** and without collapsing redeclarations across
@@ -7780,21 +8082,33 @@ function declaration).
   namespace of the using-declaration; a function declared in an inline
   namespace `v1` gets no second route through its enclosing namespace).
   For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
-  `Ordinary { scope, udir }`, `udir` (when `Some`) is a `UsingDirective`
-  whose nominated namespace encloses `found` (up to inline namespaces)
-  and `scope` is a namespace or translation unit; when `udir` is `None`,
+  `Ordinary { scope, udir }`, when `udir` is `Some`, every directive of
+  the path is a `UsingDirective`, the last one's nominated namespace
+  encloses `found` (up to inline namespaces), each earlier one nominates
+  the namespace (up to inline namespaces) holding the next, and `scope`
+  is a namespace or translation unit enclosing the last nominated
+  namespace; when `udir` is `None`,
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
   `found`.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
-  **Fail closed:** if a route cannot be computed exactly (for example, a
-  dependent token-less operator whose definition-context ordinary walk
-  provenance was not stored, a matching namespace reached transitively
-  through a `using namespace` chain or via deduplicated/duplicate
-  directives, or a `UdirVia` that cannot be mapped to a unique directive),
-  `ROUTES_COMPLETE` is left clear and no partial list is marked complete.
+  **Fail closed:** if a route cannot be computed exactly, `ROUTES_COMPLETE`
+  is left clear and no partial list is marked complete. The cases that
+  remain (WP-3961 completed directive chains and several directives to
+  one namespace): a dependent token-less selection whose
+  definition-context ordinary walk provenance was not stored (some
+  `operator co_await` and defaulted-comparison rows),
+  an ordinary lookup that stopped in a class scope, a directive path step
+  that maps to no directive declaration, and directive paths past
+  `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
+  `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
+  this three-valued (WP-3959): `Complete` when the flag is set,
+  `Incomplete` when a set is present without it, and `NotInScope` when
+  the row has no set, which by §18.16.1 is never a hole. Because every
+  in-scope row has a set, C1–C4 apply to every complete in-scope row
+  rather than to whichever rows happened to get one.
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
@@ -7810,15 +8124,22 @@ function declaration).
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope.
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
-  `route_flags`, `routes_complete`, plus `spec_*`, `subst_*`, and
+  `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
+  plus `spec_*`, `subst_*`, and
   `token_less_*` variants (and `Ast::token_less_*` forwarders); on
   `AdlSet`: `namespace_bringers`, `bringers`, `namespaces_with_bringers`.
 - **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
   slices, `route_sets`, `route_names`, `route_items`, and
   `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
-  route flags, intern uniqueness, and id bounds). The module image `refs`
-  section carries `AdlSetRec` bringers, `route_strings`, `route_sets`,
-  `spec_ord_routes`, and per-row `routes` indices (`IMAGE_VERSION` 120).
+  route flags, intern uniqueness, and id bounds; since WP-3961
+  `FORMAT_VERSION` 225 also carries the directive chains `udir_chains` /
+  `udir_chain_items`, validated as in-range spans of two or more
+  directives interned once, every `UdirPath::Chain` of a route in range).
+  The module image `refs` section carries `AdlSetRec` bringers,
+  `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
+  indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
+  `route_strings` and route tag 3 for an `Ordinary` route through a
+  chain, `b` its index).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):
@@ -7851,12 +8172,36 @@ function declaration).
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
   including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
-  ADL sets / 3,639 complete route sets, and
+  ADL sets / 3,639 complete route sets, plus the presence invariant P of
+  §18.16.1 (WP-3959: 0 violations across 951 TUs / 1,882 call and
+  operator rows; before the fix 4 rows of unqualified calls in the corpus,
+  in `temp.inst/constexpr-mutual-recursion.cpp` and
+  `temp.friend/friend-template-body-names-own-specialization.cpp`, and
+  16 in `<bits/stdc++.h>`);
+  `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
+  ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
+  host's libstdc++; and
   `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_ast/src/written_refs.rs` (`route_state_is_three_valued`,
+  `a_watched_set_keeps_its_rows_across_nested_resolutions`),
   `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
-  `adl_routes_and_bringers_round_trip_through_module_image`), and
-  `tests/conformance/written_refs/adl-routes.cpp`.
+  `adl_routes_and_bringers_round_trip_through_module_image`),
+  `tests/conformance/written_refs/adl-routes.cpp`, and
+  `tests/conformance/written_refs/kd1-routes*.cpp` (WP-3959: one golden
+  at C++17 and C++20, through `#include`, `-include` and a PCH). Directive paths
+  (WP-3961): `crates/kiln_ast/src/written_refs_carry.rs`
+  (`udir_chains_round_trip_and_validate`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`transitive_and_multi_path_using_directive_routes_are_complete`,
+  `udir_path_routes_scale_linearly`), the C4 path checks of
+  `routes_and_bringers_satisfy_invariants`, and
+  `tests/conformance/written_refs/udir-paths-*.cpp` (two directives, two-
+  and three-directive chains, a diamond, a cycle, block-scope, enclosing
+  and inline-namespace directives, and dependent calls in a function
+  template, a class template and a block scope, with one golden for a
+  textual include and a precompiled header and one for a module image
+  and its replay), `udir-chains.cpp` and `inst-udir.cpp`.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -7877,14 +8222,9 @@ Opt-in under the table: `ParseOptions::written_ref_marks` (the driver's
 sub-switch or the table off) nothing in this section allocates, every
 lookup site tests one bool (`LookupMarks::on`), `Ast::memory()` has no
 row for it, and the snapshot section's rows and the image are those of
-a compiler without it. The dump is too, but for one fix that came with
-this stage and shows with marks off: a row whose name is spelled in a
-macro a header defines now spans the name (its end was measured in the
-header buffer's own range, not the range its `#include` entered, and
-was lost, so the span was empty, §18.5). On `<bits/stdc++.h>` that
-changes 145 rows: 133 explicit specializations' template names and 12
-lambda captures, all from library macros (`header-macro-span.cpp`). Storage: `kiln_ast::written_refs`
-(`written_refs_marks.rs`); the marks are taken by sema
+a compiler without it, and so is the dump. Storage:
+`kiln_ast::written_refs` (`written_refs_marks.rs`); the marks are taken
+by sema
 (`kiln_sema::written_marks`).
 
 #### 18.17.1 The mark
@@ -7923,8 +8263,9 @@ Which lookup is a row's:
   `lookup_name_provenance`, whose walk keeps §18.7.1's provenance: a
   user-defined literal's literal operator, a named
   operator-function-id, a template-id's name; `lookup_in_class_dn`, a
-  non-dependent qualified walk, the parser's classification) notes its mark under the end of the current token,
-  of the last consumed token and of the token before that one (a
+  non-dependent qualified walk, the parser's classification) notes its
+  mark under the end of the current token, of the last consumed token
+  and of the token before that one (a
   nested-name-specifier's name is looked up once its `::` is consumed).
   A lookup the parser's lookahead runs for a name ahead (tentative
   parsing, `scan_name_walk`) notes under that name's end only
@@ -8088,7 +8429,7 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
 #### 18.17.5 Carriage, memory and cost
 
 - **PCH snapshots.** `WrittenRefsSection` carries `marks_on`, `marks`,
-  `spec_marks` and `inst_decls` (snapshot `FORMAT_VERSION` 221); a restore checks
+  `spec_marks` and `inst_decls` (snapshot `FORMAT_VERSION` 227); a restore checks
   that the columns match the rows. A consumer that records marks
   continues the prefix's marks; one made without marks gives the
   prefix's rows `NoContext` (`mark=none`); a consumer that does not

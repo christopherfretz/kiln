@@ -756,7 +756,12 @@ impl Sema<'_, '_> {
     /// a namespace, namespace alias, class or enumeration; the qualifier
     /// context and the nested-name-specifier, or a dependent marker
     /// context with `Nns::Splice` while `e` is dependent.
-    pub fn act_on_nested_name_splice(&mut self, e: ExprId, loc: Loc) -> Option<(DeclId, NnsId)> {
+    pub fn act_on_nested_name_splice(
+        &mut self,
+        e: ExprId,
+        loc: Loc,
+        require_complete: bool,
+    ) -> Option<(DeclId, NnsId)> {
         let r = match self.splice_entity(e) {
             Spliced::Error => return None,
             Spliced::Dependent => {
@@ -778,7 +783,7 @@ impl Sema<'_, '_> {
                 if self.ast.types.as_record(ty).is_some()
                     || self.ast.types.as_enum(ty).is_some() =>
             {
-                self.act_on_nested_name_decltype(ty, loc)
+                self.act_on_nested_name_decltype(ty, loc, require_complete)
             }
             _ => {
                 let at = self.begin_loc(e);

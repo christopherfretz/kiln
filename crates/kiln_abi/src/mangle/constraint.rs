@@ -182,6 +182,7 @@ impl Mangler<'_, '_> {
         let saved_depth = std::mem::replace(&mut self.real_depth, true);
         let saved_failed = self.failed.take();
         self.out.push('Q');
+        self.active_requires.push(r);
         if !self.expression(r) {
             // No encoding: a hard error at the innermost unsupported
             // subexpression (clang's "cannot yet mangle expression
@@ -189,6 +190,7 @@ impl Mangler<'_, '_> {
             let at = self.failed.unwrap_or(r);
             self.anon.unmangleable.push(at);
         }
+        self.active_requires.pop();
         self.failed = saved_failed;
         self.real_depth = saved_depth;
         self.fn_depth = saved_fn;

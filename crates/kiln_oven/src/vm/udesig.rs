@@ -277,7 +277,7 @@ impl Oven {
 
     /// The member of union type `u` that a pointer's tag designates, if
     /// any.
-    pub(super) fn desig_member(&self, desig: u32, u: OTy) -> Option<u32> {
+    pub(crate) fn desig_member(&self, desig: u32, u: OTy) -> Option<u32> {
         if desig == 0 { None } else { self.udesig.member(desig, u) }
     }
 

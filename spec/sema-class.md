@@ -1478,8 +1478,16 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   unaffected). Test:
   `tests/conformance/class.default.ctor/constexpr-defaulted-vbase-order-cxx23.cpp`.
 - Before C++23 the per-subobject rule holds: each base's and each member's
-  selected constructor (default, copy or move as the member requires) or
-  assignment must be constexpr, a member without an initializer and a union
+  selected constructor (default, copy or move as the member requires),
+  assignment, or (in C++20, `subobjects_have_constexpr_dtor`, WP-3948)
+  destructor must be constexpr (for a union at clang compat >= 22, variant
+  members with non-trivial destructors delete the union's destructor rather
+  than clearing `DefaultedDestructorIsConstexpr`, while variant members with
+  trivial non-constexpr destructors—such as classes with virtual bases—make
+  the union's destructor non-constexpr and the union non-literal in C++20);
+  before C++20 a literal class requires `TRIVIAL_DTOR` (so a defaulted
+  virtual destructor is not literal in C++17). A member without an
+  initializer and a union
   are fine (P1331), and a virtual base makes it non-constexpr. A member's
   or base's class "has a constexpr default constructor" (clang
   `hasConstexprDefaultConstructor`, `Sema::has_constexpr_default_ctor`)

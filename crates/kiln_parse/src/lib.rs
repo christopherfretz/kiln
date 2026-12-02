@@ -223,6 +223,11 @@ pub struct ParseOptions {
     /// silent-failure marks (`Sema::verify_subst_failed`, spec/ast.md
     /// §4.1) and report each violation as an error.
     pub verify_subst_failed: bool,
+    /// At the end of the unit, check every written-reference range
+    /// against the range contract (spec/ast.md §18.2.1, WP-3866;
+    /// `KILN_VERIFY_WRITTEN_REFS=1`, `-fkiln-dump-written-refs`) and
+    /// report each fault as an error. Effective only with `written_refs`.
+    pub verify_written_refs: bool,
     /// The unit is a prefix ([`kiln_sema::Sema::tu_prefix`]): a header
     /// being precompiled, or the PCH producer's snapshot pass.
     pub prefix: bool,
@@ -242,6 +247,7 @@ impl Default for ParseOptions {
             record_image: false,
             image_census: false,
             verify_subst_failed: false,
+            verify_written_refs: false,
             prefix: false,
             exceptions: true,
             rtti: true,
@@ -692,6 +698,9 @@ fn finish_tu<'a, 'sm>(
     s.flush_subst_failed();
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
+    }
+    if opts.verify_written_refs {
+        s.report_written_ref_faults();
     }
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());

@@ -1243,10 +1243,23 @@ the first lex in a skipped group and at a split `>>`).
     followed by the operand of `sizeof` (`parse_trait_operand`, clang's
     `ParseExprAfterUnaryExprOrTypeTrait`): `( type-id )`, or an
     unevaluated unary-expression, a parenthesized one taking its postfix
-    suffix (`__typeof(x)(y)` is the type of the call `x(y)`). As clang,
-    `__typeof_unqual` does not begin a type-id in the disambiguator
-    (`tentative.rs`) or a functional cast, so a template argument or a
-    C-style cast cannot start with it ("expected expression").
+    suffix (`__typeof(x)(y)` is the type of the call `x(y)`). As an
+    intentional extension (WP-3934), kiln accepts `__typeof_unqual` /
+    `__typeof_unqual__` consistently as a type-id and decl-specifier
+    starter in every disambiguated context (`tentative.rs`,
+    `new_delete.rs`: template arguments, function parameter lists,
+    `sizeof`, `alignof`, C-style casts, and parenthesized `new (...)`)
+    as well as unambiguous contexts (`using`, `typedef`, `static_cast`,
+    bare `new`, `catch`, `requires`). Clang 19 and 22 omit
+    `kw___typeof_unqual` from their C++ tentative disambiguator while
+    accepting it in unambiguous type-id positions, producing an
+    inconsistent split (`expected expression` in template arguments,
+    `sizeof`, casts, and `variable has incomplete type 'void'` for
+    `void p(__typeof_unqual__(const int))`), while GCC 16.1 does not
+    recognise `__typeof_unqual__` in C++ at all. Functional casts
+    (`__typeof_unqual__(const int)(1)`) remain excluded
+    (`is_simple_type_kw` in `expr.rs`), matching clang. Pinned by
+    `tests/conformance/ext.gnu.typeof/unqual-type-id.cpp`.
     A concept name followed by `auto` or `decltype ( auto` begins a
     declaration in the statement disambiguator (`tentative.rs`), so
     `std::same_as<X> decltype(auto) r = e;` in a block is a constrained

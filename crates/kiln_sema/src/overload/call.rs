@@ -267,6 +267,12 @@ impl Sema<'_, '_> {
         let mut facts = None;
         let explain = wref.is_some() || wspec;
         let parked = self.ovl.single_specs.len();
+        // Building the winner's reference can instantiate its constexpr
+        // definition, whose own resolutions would overwrite the row this
+        // call's resolution made before it is described (WP-3959).
+        if wspec {
+            self.ast.written_refs.watch_spec_last(named);
+        }
         let r = self.resolve_unresolved_call_inner(callee, args, braced, &mut facts, explain);
         if let Some(w) = wref {
             if r.is_none() {
@@ -283,6 +289,7 @@ impl Sema<'_, '_> {
                 }
                 _ => self.note_written_spec_call(named, name, facts.as_ref()),
             }
+            self.ast.written_refs.unwatch_spec_last(named);
         }
         r
     }
