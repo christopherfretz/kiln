@@ -53,6 +53,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - A friend declared in a nested local class can bind a tag from the
   enclosing local class's members, bases or using-declarations.
 
+### Added (WP-4004)
+
+- `Ast::udir_path` reports the first verified using-directive path of a
+  written reference, including type, variable, namespace and qualified
+  names. Its status is independent of exhaustive lookup routes.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
