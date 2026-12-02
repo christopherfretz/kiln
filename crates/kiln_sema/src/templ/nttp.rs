@@ -767,14 +767,32 @@ impl Sema<'_, '_> {
                 };
                 let t = &self.ast.types;
                 if t.is_reference(ty) {
+                    if let Some(pt) = t.pointee(ty)
+                        && !t.same_type(self.ety(r), pt)
+                    {
+                        let vc = self.ast.exprs.get(r).value_category();
+                        return Some(self.builder().cast(
+                            ExprKind::ImplicitCastExpr,
+                            CastKind::NoOp,
+                            r,
+                            pt,
+                            vc,
+                            None,
+                            loc,
+                            ExprFlags::NONE,
+                        ));
+                    }
                     return Some(r);
                 }
                 let rt = self.ety(r);
-                // A pointer to the array itself (`int (*)[2]`, the argument
-                // `&arr`) takes its address below.
-                let to_array =
-                    self.ast.types.pointee(ty).is_some_and(|p| self.ast.types.is_array(p));
-                if self.ast.types.is_array(rt) && !to_array {
+                // A pointer to the whole array itself (`int (*)[2]`,
+                // `const int (*)[2]`, `const int (*)[]`, the argument `&arr`)
+                // takes its address below; a pointer to an array element
+                // (`int *` for `arr`, `const int (*)[3]` for `int m[2][3]`)
+                // decays ([conv.array]; WP-3914).
+                let to_whole_array =
+                    self.ast.types.pointee(ty).is_some_and(|p| self.ast.types.similar(rt, p));
+                if self.ast.types.is_array(rt) && !to_whole_array {
                     // `arr` as a pointer argument: the array decays ([conv.array]).
                     return crate::conv::implicit_convert(
                         self,

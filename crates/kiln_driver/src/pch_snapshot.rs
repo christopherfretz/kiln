@@ -237,10 +237,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
 /// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
 /// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
-/// version 221 (WP-3963, WP-3970, WP-3971) `DefSource::ForcedInclude`,
+/// version 221 (WP-3903) diagnostic ID `cg_member_pointer_no_layout`.
+/// version 222 (WP-3963, WP-3970, WP-3971) `DefSource::ForcedInclude`,
 /// `Provenance` on `Definition`/`Undef`/`Inclusion` and `Stage3::{cond_prov,
 /// undef_prov}`, and `PpRecord::skipped_macros` (`SkippedMacro`).
-pub(crate) const FORMAT_VERSION: u32 = 221;
+pub(crate) const FORMAT_VERSION: u32 = 222;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

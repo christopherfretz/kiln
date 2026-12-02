@@ -608,16 +608,21 @@ impl Mangler<'_, '_> {
             | ExprKind::CXXReflectExpr
             // A pack index has no encoding and no `X…E` wrapper.
             | ExprKind::PackIndexingExpr => true,
-            // An enumerator is its value's literal.
-            ExprKind::DeclRefExpr => matches!(
-                ast.decls.get(ast.exprs.decl(e)).kind(),
-                DeclKind::EnumConstant
-                    | DeclKind::Var
-                    | DeclKind::VarTemplateSpecialization
-                    | DeclKind::Function
-                    | DeclKind::CXXMethod
-                    | DeclKind::TemplateParamObject
-            ),
+            // An enumerator is its value's literal; an own init-capture
+            // encodes as a member access (`dtdefpT <name>`), not a primary.
+            ExprKind::DeclRefExpr => {
+                let d = ast.exprs.decl(e);
+                !self.is_own_init_capture(d)
+                    && matches!(
+                        ast.decls.get(d).kind(),
+                        DeclKind::EnumConstant
+                            | DeclKind::Var
+                            | DeclKind::VarTemplateSpecialization
+                            | DeclKind::Function
+                            | DeclKind::CXXMethod
+                            | DeclKind::TemplateParamObject
+                    )
+            }
             // A template parameter reference is wrapped (`XT_E`).
             _ => false,
         }
@@ -654,6 +659,17 @@ impl Mangler<'_, '_> {
                 self.symbol(name);
                 self.out.push('E');
             }
+            // An init-capture of the lambda whose call operator is currently
+            // being encoded names the closure's member (`dtdefpT <name>`),
+            // matching implicit-object member access and avoiding infinite
+            // recursion through the call operator's requires-clause (WP-3926).
+            DeclKind::Var if self.is_own_init_capture(d) => {
+                let Some(name) = ast.decls.get(d).name().as_ident() else {
+                    return false;
+                };
+                self.out.push_str("dtdefpT");
+                self.symbol(name);
+            }
             // Any other named entity, a variable, function, static data
             // member or non-static data member (`&R<int>::m`): `L
             // <mangled-name> E` (clang `mangleDeclRefExpr`'s external
@@ -664,9 +680,17 @@ impl Mangler<'_, '_> {
             | DeclKind::Function
             | DeclKind::CXXMethod
             | DeclKind::TemplateParamObject => {
+                let before = self.out.len();
+                let saved_cycle = std::mem::replace(&mut self.cycle_hit, false);
                 self.out.push('L');
                 self.entity(d);
                 self.out.push('E');
+                let hit = self.cycle_hit;
+                self.cycle_hit = saved_cycle;
+                if hit {
+                    self.out.truncate(before);
+                    return false;
+                }
             }
             _ => return false,
         }

@@ -585,6 +585,16 @@ impl<'a> Cg<'a> {
                 self.diags.push(d);
             }
         }
+        // A member pointer argument whose base path had no layout
+        // (WP-3903): its symbol would carry a wrong `this` adjustment.
+        let mut seen = FxHashSet::default();
+        for d in self.anon.take_unlaid_member_pointers() {
+            if seen.insert(d) {
+                let at = Span::empty(self.ast.decls.get(d).loc());
+                let name = self.qualified_name(d);
+                self.diags.push(Diag::new(DiagId::cg_member_pointer_no_layout, at).arg(name));
+            }
+        }
         let stats = self.mason_stats.take();
         (r.map(|()| self.m), self.diags, stats)
     }

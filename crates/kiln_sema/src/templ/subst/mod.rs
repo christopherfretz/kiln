@@ -1018,7 +1018,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             Nns::Splice(e) => {
                 let e = self.expr(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
-                let (_, m) = self.sema.act_on_nested_name_splice(e, nl).ok_or(SubstFail)?;
+                let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
                 return Ok(m);
             }
             Nns::Namespace { prefix: Some(p), ns } => {
