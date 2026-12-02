@@ -1004,7 +1004,8 @@ impl Sema<'_, '_> {
             // Clang's Normal case suppresses numbering based solely on
             // instantiation for a ParmVarDecl context. Inline functions
             // (including constexpr functions) still use their own stream.
-            return self.in_inline_function(ctx).then_some((ctx, None));
+            return (self.in_inline_function(ctx) || self.spec_formed_inline(ctx))
+                .then_some((ctx, None));
         }
         if is_function(kind) {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()
@@ -1138,6 +1139,17 @@ impl Sema<'_, '_> {
         }
         let Some((_, info)) = self.ast.spec_info(first) else { return false };
         self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(out_of_class)
+    }
+
+    /// The function-template redeclarations present when `f` was formed
+    /// can add `inline` to its original pattern. An explicit specialization
+    /// gets its specifiers from its own declaration ([temp.expl.spec]/12).
+    fn spec_formed_inline(&self, f: DeclId) -> bool {
+        let first = self.ast.first(f);
+        self.ast.spec_info(first).is_some_and(|(_, info)| {
+            info.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                && self.ast.redecls_of(info.from).any(|r| r < first && self.fn_spec(r).is_inline())
+        })
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in
