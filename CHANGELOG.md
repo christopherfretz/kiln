@@ -90,6 +90,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template"` diagnostics without ever accepting invalid code silently); and
   `sema_non_constant_constraint` attaches Oven constant-evaluation failure
   notes (`with_failure_notes`), matching `clang++-19` and `clang++-22`.
+### Fixed (WP-3979, WP-3986b)
+
+- Diagnose conflicting `thread_local` and `register` declaration specifiers
+  in either order.
+- Keep block-scope `extern` initializer checks after a conflicting `auto`
+  type specifier, including C23's missing initializer diagnostic. Mark a
+  variable with a rejected initializer invalid before checking later uses.
+- Check the initializer of a static data member declared `consteval` as
+  `constexpr` after diagnosing the invalid specifier.
+- Preserve the deleted state when `= delete` redefines a function with a
+  body, so unqualified and qualified calls diagnose the deleted function.
+  Deduction from a rejected function template reports a substitution failure.
+- Identify a previous class member definition in redeclaration notes,
+  including when its body is pending delayed parsing.
 
 ### Fixed (WP-3919, WP-3920)
 

@@ -1544,6 +1544,7 @@ impl Parser<'_, '_> {
                             | Kw::Consteval
                             | Kw::Constinit
                     )
+                    || self.recover_block_extern_auto(ctx, &ds, k, &e)
                     || (k == Kw::Auto
                         && ((self.s.is_c() && !self.c23_auto_deduces())
                             || self.cxx98_auto_storage()));
@@ -1551,6 +1552,24 @@ impl Parser<'_, '_> {
                     ds.invalid = true;
                 }
                 self.spec_error(&e, loc);
+            } else if ds.thread_local.is_some()
+                && matches!(ds.storage, Some((StorageSpec::Register, _)))
+            {
+                // [dcl.stc]: only static and extern can accompany
+                // thread_local. Clang keeps register for later checks.
+                let prev = if k == Kw::Register {
+                    match thread_spelling.as_deref() {
+                        Some("thread_local") if self.s.is_c() => "_Thread_local",
+                        spelling => spelling.unwrap_or("thread_local"),
+                    }
+                } else {
+                    "register"
+                };
+                let msg = self.s.diag(DiagId::parse_invalid_decl_spec_combination, loc).arg(prev);
+                self.emit(msg);
+                ds.thread_local = None;
+                ds.thread_kind = kiln_ast::decl::TlsKind::None;
+                thread_spelling = None;
             }
         }
         if let Some((at, end, attrs)) = trailing {
@@ -1594,6 +1613,27 @@ impl Parser<'_, '_> {
         }
         ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
         ds
+    }
+
+    /// Clang drops the conflicting specifier and still checks a local
+    /// extern's initializer. The leading placeholder remains undeduced
+    /// when no initializer was written.
+    fn recover_block_extern_auto(
+        &self,
+        ctx: DeclaratorContext,
+        ds: &DeclSpec,
+        keyword: Kw,
+        error: &SpecError,
+    ) -> bool {
+        matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
+            && matches!(ds.storage, Some((StorageSpec::Extern, _)))
+            && error.id == DiagId::parse_invalid_decl_spec_combination
+            && (ds.base == TypeSpecKind::Auto
+                && is_type_specifier_kw(keyword)
+                && error.args.first().is_some_and(|s| s == "auto")
+                || self.s.c_at_least(kiln_lex::CStd::C23)
+                    && keyword == Kw::Auto
+                    && error.args.first().is_some_and(|s| s == "extern"))
     }
 
     /// A type-specifier-seq ([dcl.type.general]/1: a type-id, new-type-id,
