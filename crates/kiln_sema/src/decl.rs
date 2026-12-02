@@ -756,13 +756,26 @@ impl Sema<'_, '_> {
     /// `ActOnCXXEnterDeclaratorScope`): the rest of the declarator, its
     /// parameters, array bounds and trailing return type, is looked up in
     /// the scope of `N` and the contexts between it and the current one
-    /// ([basic.lookup.unqual]/1, /6, [dcl.meaning]). Returns what
+    /// ([basic.lookup.unqual]/1, [dcl.meaning]). Returns what
     /// [`Sema::act_on_exit_declarator_scope`] leaves.
     pub fn act_on_enter_declarator_scope(&mut self, qual: DeclId) -> usize {
-        if !matches!(self.kind_of(qual), DeclKind::CXXRecord | DeclKind::Namespace) {
+        self.enter_declarator_scope(qual, false)
+    }
+
+    fn enter_declarator_scope(&mut self, qual: DeclId, friend: bool) -> usize {
+        let kind = self.kind_of(qual);
+        if !matches!(kind, DeclKind::CXXRecord | DeclKind::Namespace) {
             return 0;
         }
-        let n = self.push_scopes_between(qual, self.ctx);
+        let n = if friend && kind == DeclKind::Namespace {
+            if self.encloses(qual, self.ctx) {
+                return 0;
+            }
+            self.scopes.push(Scope::new(ScopeKind::Namespace, Some(qual)));
+            1
+        } else {
+            self.push_scopes_between(qual, self.ctx)
+        };
         if n > 0 {
             // The current context is the qualifier's
             // (clang's `EnterDeclaratorContext`): `X<P...>::` names the
@@ -777,6 +790,22 @@ impl Sema<'_, '_> {
             self.ctx = c;
         }
         n
+    }
+
+    /// The lookup scope for the part of `d` after its declarator-id.
+    /// For a namespace-qualified friend, enter the nominated namespace
+    /// without also entering its enclosing scopes ([basic.lookup.unqual]/6).
+    /// A qualified block declaration is ill-formed ([dcl.meaning.general]/3)
+    /// and its parameters are parsed in the lexical context for recovery.
+    pub fn act_on_enter_declarator_suffix_scope(&mut self, d: &Declarator) -> usize {
+        let Some(qual) = d.qualifier else { return 0 };
+        if matches!(
+            d.ctx,
+            DeclaratorContext::Block | DeclaratorContext::Condition | DeclaratorContext::ForInit
+        ) {
+            return 0;
+        }
+        self.enter_declarator_scope(qual, d.friend)
     }
 
     /// The type of the decl-specifiers `base` of a declaration whose
@@ -1352,7 +1381,7 @@ impl Sema<'_, '_> {
             return (0, false);
         };
         let quals = *quals;
-        let scopes = d.qualifier.map_or(0, |q| self.act_on_enter_declarator_scope(q));
+        let scopes = self.act_on_enter_declarator_suffix_scope(d);
         let mut frame = PrototypeFrame {
             depth: self.scopes.len(),
             params: Vec::new(),
@@ -6324,12 +6353,13 @@ impl Sema<'_, '_> {
                 .arg(self.qualifier_desc(ctx));
             // A friend template matches by equivalence, not deduction:
             // no candidates are noted (clang).
-            let found: Vec<DeclId> =
-                if self.kind_of(ctx) == DeclKind::CXXRecord && new_fn.head.is_none() {
-                    self.ast.lookup_local(ctx, dname).iter().collect()
-                } else {
-                    Vec::new()
-                };
+            let found: Vec<DeclId> = if new_fn.head.is_some() {
+                Vec::new()
+            } else if self.kind_of(ctx) == DeclKind::CXXRecord {
+                self.ast.lookup_local(ctx, dname).iter().collect()
+            } else {
+                self.lookup_in_dn(ctx, dname, LookupKind::Ordinary).found
+            };
             let msg = self.with_friend_candidate_notes(msg, &found, ty);
             self.emit(msg);
             invalid_redecl = true;

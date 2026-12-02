@@ -37,6 +37,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   deterministic, and introduces zero PCH/BMI schema changes (spec/ast.md
   §4.3.2–§4.3.3, spec/driver.md "Exact-path edited re-run").
 
+### Fixed (WP-3861)
+
+- An in-class explicit specialization of a constructor or `operator=`
+  template of a class template (`template<> W(short) {}`, CWG727) is now
+  the instantiated member template's specialization in every
+  instantiation of the class, so it keeps the template's `explicit` /
+  `explicit(expr)` ([temp.expl.spec]/2, [dcl.fct.spec]/3): conversions,
+  copy-initialization and overload resolution no longer treat it as a
+  converting constructor. One that only an instantiation deduces
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there,
+  also when the class template comes from a module built with
+  `-fkiln-bmi-image`. An out-of-class `template<> template<>
+  W<int>::W(short) {}` redefines that specialization; with a single
+  `template<>` the definition matches no declaration, as in clang.
+
 ### Fixed (WP-4018)
 
 - Prototype `ParmVar` declarations created while parsing a qualified
@@ -87,6 +102,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `Ast::udir_path` reports the first verified using-directive path of a
   written reference, including type, variable, namespace and qualified
   names. Its status is independent of exhaustive lookup routes.
+
+### Fixed (WP-4021, WP-4025, WP-4026)
+
+- Array types from cached variable-template specializations complete from
+  a later definition when an expression needs the bound.
+- Qualified friend declarators search the named scope before looking up
+  parameter names from the friend's enclosing scopes.
+- Rejected block-scope qualified function declarations keep their
+  parameters in the lexical declaration's context.
 
 ### Fixed (WP-3996)
 

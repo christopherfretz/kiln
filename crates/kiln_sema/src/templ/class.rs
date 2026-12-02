@@ -1821,8 +1821,10 @@ impl Sema<'_, '_> {
         // instantiated class ([temp.expl.spec]/2, CWG 727) is the
         // exception: its definition is the pattern class's, instantiated
         // with the class's arguments (clang `VisitCXXMethodDecl`).
+        // So is one matched only there (`TemplState::dependent_member_specs`).
         let class_scope = self.ast.instantiated_from(f).is_some_and(|p| {
             self.ast.spec_info(p).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                || self.templ.dependent_member_specs.contains_key(&p)
         });
         if explicit == Some(SpecKind::ExplicitSpecialization) && !class_scope {
             return;

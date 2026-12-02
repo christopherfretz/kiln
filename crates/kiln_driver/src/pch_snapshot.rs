@@ -267,7 +267,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 233 (WP-3860) `TemplState::dependent_subst_frame`.
 /// version 234 (WP-4004) first using-directive paths of written entries and
 /// definition-time candidates in `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 234;
+/// version 235 (WP-3861) `TemplState::dependent_member_specs`.
+pub(crate) const FORMAT_VERSION: u32 = 235;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
