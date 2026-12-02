@@ -238,7 +238,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
 /// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
 /// version 221 (WP-3903) diagnostic ID `cg_member_pointer_no_layout`.
-pub(crate) const FORMAT_VERSION: u32 = 221;
+/// version 222 (WP-3943) diagnostic ID `sema_template_c_linkage`.
+pub(crate) const FORMAT_VERSION: u32 = 222;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
