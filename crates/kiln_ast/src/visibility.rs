@@ -71,13 +71,14 @@ impl Default for VisibilityOptions {
 }
 
 /// clang's `LinkageInfo` visibility part: a visibility and whether it came
-/// from an attribute (a declaration's own, its class's, its namespace's or
-/// a `#pragma GCC visibility`).
+/// from an attribute or pragma. Explicit visibility can be inherited from
+/// a class or namespace, a template argument, or a variable's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lv {
     /// The visibility.
     pub vis: Visibility,
-    /// Whether an attribute gave it.
+    /// Whether an attribute or pragma gave the resulting visibility,
+    /// directly or through another declaration or type.
     pub explicit: bool,
 }
 
@@ -176,10 +177,9 @@ fn uses_type_visibility(ast: &Ast, d: DeclId) -> bool {
 /// symbol). A declaration of internal linkage ([`Ast::linkage`]) answers
 /// default, as clang's `LinkageInfo::internal()`.
 ///
-/// Each call starts an empty memo; to ask many, use a
-/// [`VisibilityQuery`]. What this cannot answer is in spec/ast.md §29.3
-/// (a declaration that is not a definition: code generation keeps only
-/// an explicit visibility there).
+/// Each call starts an empty memo. Use a [`VisibilityQuery`] to ask many
+/// questions, and [`VisibilityQuery::lv`] to read the explicit flag used
+/// for declaring an undefined symbol (spec/ast.md §29.3).
 pub fn visibility(ast: &Ast, d: DeclId, opts: &VisibilityOptions) -> Visibility {
     VisibilityQuery::new(ast, *opts).visibility(d)
 }
@@ -216,8 +216,9 @@ impl<'a> VisibilityQuery<'a> {
         self.lv(d).vis
     }
 
-    /// The finished-unit visibility of `d` and whether an attribute or
-    /// pragma gave it, using the same rule as [`visibility`].
+    /// The finished-unit visibility of this declaration and whether an
+    /// attribute or pragma gave it, using the same rule as [`visibility`].
+    /// Redeclarations can have different results.
     ///
     /// For a declaration without a definition, code generation applies
     /// this visibility only when `explicit` is true.
