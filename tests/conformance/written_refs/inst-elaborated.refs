@@ -1,0 +1,19 @@
+10:26-10:27  type  'T' -> T@10:17 in=(anonymous)@10:27
+10:38-10:39  nns  'T' -> T@10:17 in=p@10:44
+10:41-10:42  type  'Y' -> (dependent) q=10:38 in=p@10:44
+10:41-10:42  type  'Y' -> HY::Y@9:20 spec=g<HY>@10:24
+10:64-10:65  expr  'p' -> p@10:44 in=g@10:24
+10:68-10:69  expr  'p' -> p@10:44 in=g@10:24
+10:71-10:72  member  'v' -> (dependent) in=g@10:24
+10:71-10:72  member  'v' -> HY::Y::v@9:28 spec=g<HY>@10:24
+11:46-11:47  nns  'T' -> T@11:17 in=F2@11:27
+11:49-11:50  elaborated  'Y' -> (dependent) q=11:46 in=F2@11:27
+11:49-11:50  elaborated  'Y' -> HY::Y@9:20 spec=F2<HY>@11:27
+12:50-12:51  nns  'T' -> T@12:17 in=Unused@12:27
+12:53-12:54  elaborated  'Y' -> (dependent) q=12:50 in=Unused@12:27
+13:4-13:6  type  'HY' -> HY@9:8 in=f2@13:8
+13:1-13:3  template  'F2' -> F2@11:27 in=f2@13:8
+14:9-14:10  expr  'g' -> g<HY>@10:24 found=g@10:24 in=a@14:5 how=both adl-ns=:: adl-cls=HY@9:8 adl-bring=::<-HY@9:8 routes=ord(::->g@10:24),adl-ns(::->g@10:24)
+14:11-14:13  type  'HY' -> HY@9:8 in=a@14:5
+token-less  10:48  builtin-conversion -> (builtin) spec=g<HY>@10:24 how=builtin
+token-less  10:64  builtin-conversion -> (builtin) spec=g<HY>@10:24 how=builtin

@@ -12,13 +12,14 @@
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs` | state: the per-specialization table, its pattern nodes and their using-directives |
 //! | `unrecorded` | state |
+//! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
-//! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
+//! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
@@ -33,9 +34,10 @@ use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
     RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection,
-    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
@@ -88,6 +90,9 @@ pub struct WrittenRefsSection {
     search_rows: Vec<(WrittenRefId, OperSearchId)>,
     /// The per-specialization search rows, sorted by row.
     spec_search_rows: Vec<(SpecRefId, OperSearchId)>,
+    /// The rows no recording site could place (§18.9.4 "Misses"), in
+    /// recording order, each once.
+    spec_misses: Vec<SpecMiss>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -159,6 +164,7 @@ impl WrittenRefs {
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
+            spec_misses: self.spec_misses.clone(),
         }
     }
 
@@ -250,6 +256,39 @@ impl WrittenRefs {
         Ok(WrittenRefs { subst, ..Self::from_section_main(s, on)? })
     }
 
+    /// The per-specialization misses' index; refuses a miss kept twice.
+    fn validate_spec_misses(
+        misses: &[SpecMiss],
+    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
+        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
+        if seen.len() != misses.len() {
+            return Err("a per-specialization miss kept twice");
+        }
+        Ok(seen)
+    }
+
+    /// Leads: by entry, once each, a `::` only on a global qualifier, a
+    /// specifier's first token only on a specifier qualifier, a closing
+    /// token only on an `operator` entry, a template argument list's `<`
+    /// with its `>`.
+    fn validate_leads(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let leads_ok = s.leads.windows(2).all(|w| w[0].entry < w[1].entry)
+            && s.leads.iter().all(|l| {
+                l.entry.index() < s.entries.len() && {
+                    let e = &s.entries[l.entry.index()];
+                    let link = e.qualifier.link();
+                    (!l.colon.is_valid() || link == QualLink::Global)
+                        && (!l.spec.is_valid() || link == QualLink::Specifier)
+                        && (!l.close.is_valid() || e.role == RefRole::Operator)
+                        && l.langle.is_valid() == l.rangle.is_valid()
+                }
+            });
+        if !leads_ok {
+            return Err("a written-reference lead out of order or on the wrong entry");
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
@@ -266,24 +305,7 @@ impl WrittenRefs {
                 return Err("a written-reference qualifier that does not precede its entry");
             }
         }
-        // Leads: by entry, once each, a `::` only on a global qualifier,
-        // a specifier's first token only on a specifier qualifier, a
-        // closing token only on an `operator` entry, a template argument
-        // list's `<` with its `>`.
-        let leads_ok = s.leads.windows(2).all(|w| w[0].entry < w[1].entry)
-            && s.leads.iter().all(|l| {
-                entry_ok(l.entry) && {
-                    let e = &s.entries[l.entry.index()];
-                    let link = e.qualifier.link();
-                    (!l.colon.is_valid() || link == QualLink::Global)
-                        && (!l.spec.is_valid() || link == QualLink::Specifier)
-                        && (!l.close.is_valid() || e.role == RefRole::Operator)
-                        && l.langle.is_valid() == l.rangle.is_valid()
-                }
-            });
-        if !leads_ok {
-            return Err("a written-reference lead out of order or on the wrong entry");
-        }
+        Self::validate_leads(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
             && s.designators.iter().all(|&(_, id)| entry_ok(id))
@@ -314,6 +336,7 @@ impl WrittenRefs {
             return Err("a friend head reference range out of order or out of range");
         }
         let search = Self::validate_search(&s)?;
+        let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -355,6 +378,8 @@ impl WrittenRefs {
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
             search,
+            spec_misses: s.spec_misses,
+            spec_miss_seen,
             ..WrittenRefs::default()
         })
     }
@@ -749,6 +774,41 @@ mod tests {
         let mut r = Reader::new(&[0]);
         back.get_written_refs(&mut r, (true, false), 3).expect("read");
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
+    }
+
+    /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
+    /// recording order with their index rebuilt (a miss noted again after
+    /// the restore is kept once); a miss carried twice, or of a
+    /// declaration past the reading AST's (the id check every carried
+    /// declaration gets), is rejected.
+    #[test]
+    fn spec_misses_round_trip_and_are_validated() {
+        let tu = DeclId::new(ast_tu_index());
+        let m = SpecMiss { spec: tu, at: Loc::from_raw(9) };
+        let n = SpecMiss { spec: tu, at: Loc::from_raw(4) };
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let _ = ast.written_refs.push(entry(RefQualifier::NONE));
+        ast.written_refs.note_spec_miss(m);
+        ast.written_refs.note_spec_miss(n);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.spec_misses(), &[m, n]);
+        back.written_refs.note_spec_miss(m);
+        assert_eq!(back.written_refs.spec_misses().len(), 2, "the index is rebuilt");
+        let mut section = ast.written_refs.section();
+        section.spec_misses.push(m);
+        assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
+        let mut far = new_ast();
+        far.written_refs.set_on(true);
+        let _ = far.written_refs.push(entry(RefQualifier::NONE));
+        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        let bytes = put(&far);
+        let mut rd = Reader::new(&bytes);
+        let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
+        assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
     }
 
     /// spec/ast.md §18.12: the found sets round trip (the content index

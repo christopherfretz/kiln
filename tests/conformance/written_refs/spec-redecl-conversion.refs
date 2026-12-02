@@ -1,0 +1,103 @@
+11:21-11:22  nns  'T' -> T@10:17 in=C::operator typename type-parameter-0-0::Y@11:3
+11:24-11:25  type  'Y' -> (dependent) q=11:21 in=C::operator typename type-parameter-0-0::Y@11:3
+11:24-11:25  type  'Y' -> A::Y@9:46 spec=C<A>@10:27
+12:21-12:22  nns  'T' -> T@10:17 in=C::operator typename type-parameter-0-0::B::Y@12:3
+12:24-12:25  nns  'B' -> (dependent) q=12:21 in=C::operator typename type-parameter-0-0::B::Y@12:3
+12:24-12:25  nns  'B' -> A::B@9:19 spec=C<A>@10:27
+12:27-12:28  type  'Y' -> (dependent) q=12:24 in=C::operator typename type-parameter-0-0::B::Y@12:3
+12:27-12:28  type  'Y' -> A::B::Y@9:30 spec=C<A>@10:27
+13:27-13:28  nns  'T' -> T@10:17 in=C::operator const typename type-parameter-0-0::Y *@13:3
+13:30-13:31  type  'Y' -> (dependent) q=13:27 in=C::operator const typename type-parameter-0-0::Y *@13:3
+13:30-13:31  type  'Y' -> A::Y@9:46 spec=C<A>@10:27
+14:31-14:32  nns  'A' -> A@9:8 in=C::operator Z<type-parameter-1-0>@14:22
+14:36-14:37  type  'U' -> U@14:19 in=C::operator Z<type-parameter-1-0>@14:22
+14:34-14:35  template  'Z' -> A::Z@9:76 q=14:31 in=C::operator Z<type-parameter-1-0>@14:22
+15:12-15:13  nns  'T' -> T@10:17 in=C::m@15:17
+15:15-15:16  type  'Y' -> (dependent) q=15:12 in=C::m@15:17
+15:15-15:16  type  'Y' -> A::Y@9:46 spec=C<A>@10:27
+15:28-15:29  nns  'T' -> T@10:17 in=(anonymous)@15:32
+15:31-15:32  type  'Y' -> (dependent) q=15:28 in=(anonymous)@15:32
+15:31-15:32  type  'Y' -> A::Y@9:46 spec=C<A>@10:27
+15:43-15:44  nns  'T' -> T@10:17 in=(anonymous)@15:50
+15:46-15:47  nns  'B' -> (dependent) q=15:43 in=(anonymous)@15:50
+15:46-15:47  nns  'B' -> A::B@9:19 spec=C<A>@10:27
+15:49-15:50  type  'Y' -> (dependent) q=15:46 in=(anonymous)@15:50
+15:49-15:50  type  'Y' -> A::B::Y@9:30 spec=C<A>@10:27
+17:22-17:23  type  'T' -> T@17:17 in=C::operator typename type-parameter-0-0::Y@17:26
+17:20-17:21  nns  'C' -> C@10:27 in=C::operator typename type-parameter-0-0::Y@17:26
+17:44-17:45  nns  'T' -> T@17:17 in=C::operator typename type-parameter-0-0::Y@17:26
+17:47-17:48  type  'Y' -> (dependent) q=17:44 in=C::operator typename type-parameter-0-0::Y@17:26
+17:47-17:48  type  'Y' -> A::Y@9:46 spec=C<A>::operator Y@17:26
+17:68-17:69  nns  'T' -> T@17:17 in=C::y@17:73
+17:71-17:72  type  'Y' -> (dependent) q=17:68 in=C::y@17:73
+17:71-17:72  type  'Y' -> A::Y@9:46 spec=C<A>::operator Y@17:26
+17:83-17:84  expr  'y' -> C::y@17:73 in=C::operator typename type-parameter-0-0::Y@17:26
+17:26-17:48  redecl  'operator typename T::Y' -> C::operator typename type-parameter-0-0::Y@11:3 q=17:20 in=C::operator typename type-parameter-0-0::Y@17:26
+18:22-18:23  type  'T' -> T@18:17 in=C::operator typename type-parameter-0-0::B::Y@18:26
+18:20-18:21  nns  'C' -> C@10:27 in=C::operator typename type-parameter-0-0::B::Y@18:26
+18:44-18:45  nns  'T' -> T@18:17 in=C::operator typename type-parameter-0-0::B::Y@18:26
+18:47-18:48  nns  'B' -> (dependent) q=18:44 in=C::operator typename type-parameter-0-0::B::Y@18:26
+18:47-18:48  nns  'B' -> A::B@9:19 spec=C<A>::operator Y@18:26
+18:50-18:51  type  'Y' -> (dependent) q=18:47 in=C::operator typename type-parameter-0-0::B::Y@18:26
+18:50-18:51  type  'Y' -> A::B::Y@9:30 spec=C<A>::operator Y@18:26
+18:26-18:51  redecl  'operator typename T::B::Y' -> C::operator typename type-parameter-0-0::B::Y@12:3 q=18:20 in=C::operator typename type-parameter-0-0::B::Y@18:26
+19:22-19:23  type  'T' -> T@19:17 in=C::operator const typename type-parameter-0-0::Y *@19:26
+19:20-19:21  nns  'C' -> C@10:27 in=C::operator const typename type-parameter-0-0::Y *@19:26
+19:50-19:51  nns  'T' -> T@19:17 in=C::operator const typename type-parameter-0-0::Y *@19:26
+19:53-19:54  type  'Y' -> (dependent) q=19:50 in=C::operator const typename type-parameter-0-0::Y *@19:26
+19:53-19:54  type  'Y' -> A::Y@9:46 spec=C<A>::operator const Y *@19:26
+19:26-19:56  redecl  'operator const typename T::Y *' -> C::operator const typename type-parameter-0-0::Y *@13:3 q=19:20 in=C::operator const typename type-parameter-0-0::Y *@19:26
+20:41-20:42  type  'T' -> T@20:17 in=C::operator Z<type-parameter-1-0>@20:45
+20:39-20:40  nns  'C' -> C@10:27 in=C::operator Z<type-parameter-1-0>@20:45
+20:54-20:55  nns  'A' -> A@9:8 in=C::operator Z<type-parameter-1-0>@20:45
+20:59-20:60  type  'U' -> U@20:36 in=C::operator Z<type-parameter-1-0>@20:45
+20:57-20:58  template  'Z' -> A::Z@9:76 q=20:54 in=C::operator Z<type-parameter-1-0>@20:45
+20:81-20:82  nns  'T' -> T@20:17 in=C::y@20:86
+20:84-20:85  type  'Y' -> (dependent) q=20:81 in=C::y@20:86
+20:84-20:85  type  'Y' -> A::Y@9:46 spec=C<A>::operator Z<int><int>@20:45
+20:95-20:96  expr  'y' -> C::y@20:86 in=C::operator Z<type-parameter-1-0>@20:45
+20:45-20:61  redecl  'operator A::Z<U>' -> C::operator Z<type-parameter-1-0>@14:22 q=20:39 in=C::operator Z<type-parameter-1-0>@20:45
+21:29-21:30  nns  'T' -> T@21:17 in=C::m@21:40
+21:32-21:33  type  'Y' -> (dependent) q=21:29 in=C::m@21:40
+21:32-21:33  type  'Y' -> A::Y@9:46 spec=C<A>::m@21:40
+21:36-21:37  type  'T' -> T@21:17 in=C::m@21:40
+21:34-21:35  nns  'C' -> C@10:27 in=C::m@21:40
+21:51-21:52  nns  'T' -> T@21:17 in=(anonymous)@21:55
+21:54-21:55  type  'Y' -> (dependent) q=21:51 in=(anonymous)@21:55
+21:54-21:55  type  'Y' -> A::Y@9:46 spec=C<A>::m@21:40
+21:66-21:67  nns  'T' -> T@21:17 in=(anonymous)@21:73
+21:69-21:70  nns  'B' -> (dependent) q=21:66 in=(anonymous)@21:73
+21:69-21:70  nns  'B' -> A::B@9:19 spec=C<A>::m@21:40
+21:72-21:73  type  'Y' -> (dependent) q=21:69 in=(anonymous)@21:73
+21:72-21:73  type  'Y' -> A::B::Y@9:30 spec=C<A>::m@21:40
+21:86-21:87  nns  'T' -> T@21:17 in=C::a@21:91
+21:89-21:90  type  'Y' -> (dependent) q=21:86 in=C::a@21:91
+21:89-21:90  type  'Y' -> A::Y@9:46 spec=C<A>::m@21:40
+21:101-21:102  expr  'a' -> C::a@21:91 in=C::m@21:40
+21:40-21:41  redecl  'm' -> C::m@15:17 q=21:34 in=C::m@21:40
+23:5-23:6  type  'A' -> A@9:8 in=c@23:8
+23:3-23:4  template  'C' -> C@10:27 in=c@23:8
+24:3-24:4  nns  'A' -> A@9:8 in=y@24:8
+24:6-24:7  type  'Y' -> A::Y@9:46 q=24:3 in=y@24:8
+24:12-24:13  expr  'c' -> c@23:8 in=y@24:8
+25:3-25:4  nns  'A' -> A@9:8 in=b@25:11
+25:6-25:7  nns  'B' -> A::B@9:19 q=25:3 in=b@25:11
+25:9-25:10  type  'Y' -> A::B::Y@9:30 q=25:6 in=b@25:11
+25:15-25:16  expr  'c' -> c@23:8 in=b@25:11
+26:9-26:10  nns  'A' -> A@9:8 in=p@26:15
+26:12-26:13  type  'Y' -> A::Y@9:46 q=26:9 in=p@26:15
+26:19-26:20  expr  'c' -> c@23:8 in=p@26:15
+27:3-27:4  nns  'A' -> A@9:8 in=z@27:13
+27:6-27:7  template  'Z' -> A::Z@9:76 q=27:3 in=z@27:13
+27:17-27:18  expr  'c' -> c@23:8 in=z@27:13
+28:3-28:4  expr  'c' -> c@23:8 in=use@22:6
+28:5-28:6  member  'm' -> C<A>::m@21:40 in=use@22:6
+28:7-28:8  expr  'y' -> y@24:8 in=use@22:6
+28:10-28:11  expr  'b' -> b@25:11 in=use@22:6
+29:9-29:10  expr  'p' -> p@26:15 in=use@22:6
+30:9-30:10  expr  'z' -> z@27:13 in=use@22:6
+token-less  19:74  builtin-conversion -> (builtin) spec=C<A>::operator const Y *@19:26 how=builtin
+token-less  24:12  conversion-function -> C<A>::operator Y@17:26 how=member
+token-less  25:15  conversion-function -> C<A>::operator Y@18:26 how=member
+token-less  26:19  conversion-function -> C<A>::operator const Y *@19:26 how=member
+token-less  27:17  conversion-function -> C<A>::operator Z<int><int>@20:45 found=C<A>::operator Z<type-parameter-0-0>@14:22 how=member

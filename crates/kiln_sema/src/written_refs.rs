@@ -737,7 +737,21 @@ impl Sema<'_, '_> {
             Some(d) => (self.written_template_shadow(lookup.0, lookup.1, d), 0),
             None => (None, REF_DEPENDENT),
         };
-        self.push_written_ref(range, entity, found, role, q, flags)
+        let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        // A dependent `nns::template name` is resolved by the
+        // instantiation, found again by where its name is written (stage
+        // 4, spec/ast.md §18.9.4).
+        if let ArgView::Template(tn) | ArgView::TemplateExpansion { name: tn, .. } = arg.view()
+            && flags == REF_DEPENDENT
+            && matches!(
+                self.ast.types.template_name_view(tn),
+                TemplateName::DependentIdentifier { .. }
+            )
+        {
+            self.note_written_loc(crate::templ::written::WrittenKey::Template(tn), range.lo);
+            self.ast.written_refs.note_pattern_node(PatternNode::Template(tn, range.lo), id);
+        }
+        Some(id)
     }
 
     /// Records the pack named by `sizeof...(name)` at `range` (role
@@ -774,6 +788,19 @@ impl Sema<'_, '_> {
             None => REF_UNRESOLVED,
         };
         self.push_written_ref(range, entity, None, role, q, flags)
+    }
+
+    /// The dependent entry `id` names the dependent type `t` written at
+    /// `loc` (`friend class T::X;`): `t`'s pattern node, for the rows of
+    /// the specializations that substitute it (spec/ast.md §18.9.4).
+    pub fn note_written_type_node(&mut self, id: WrittenRefId, t: QualType, loc: Loc) {
+        if self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && !self.ast.types.is_error(t)
+            && self.ast.types.is_dependent(t)
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(t.without_quals(), loc), id);
+        }
     }
 
     /// The template-id declarator-id entry `id` (an explicit

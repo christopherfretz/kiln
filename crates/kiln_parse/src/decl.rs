@@ -3068,8 +3068,13 @@ impl Parser<'_, '_> {
             if use_ == TagUse::Reference && self.s.records_written_refs() {
                 self.note_type_name(name_span, link, ds.named, None, RefRole::Type);
             } else if self.s.records_written_refs() {
-                // `friend class T::X;`: found at instantiation.
-                self.s.note_written_decl_name(name_span, None, RefRole::Elaborated, link, true);
+                // `friend class T::X;`: found at instantiation, each
+                // specialization's row on its pattern node (§18.9.4).
+                let id =
+                    self.s.note_written_decl_name(name_span, None, RefRole::Elaborated, link, true);
+                if let (Some(id), Some(t)) = (id, ds.named) {
+                    self.s.note_written_type_node(id, t, name_span.lo);
+                }
             }
             return;
         }

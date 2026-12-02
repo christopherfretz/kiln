@@ -247,7 +247,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
 /// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
 /// version 226 (WP-3938) the diagnostic ID `sema_concept_self_reference`.
-pub(crate) const FORMAT_VERSION: u32 = 226;
+/// version 229 (WP-3919) `WrittenRefsSection::spec_misses`, the
+/// per-specialization rows no recording site could place, and
+/// `TemplState::conv_written_ret`.
+pub(crate) const FORMAT_VERSION: u32 = 229;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

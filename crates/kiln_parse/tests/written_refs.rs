@@ -5884,6 +5884,63 @@ int use() {
     });
 }
 
+const MEMBER_HEAD_SRC: &str = "struct B { struct X { int m; }; template <class> struct Z { int m; }; };\n\
+namespace n { struct S : B { struct X { int m; }; template <class> struct Z { int m; }; }; }\n\
+template <class T, class U> concept C = sizeof(U) > 0;\n\
+template <class P> struct F { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct K { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class P> struct A { template <class T, typename T::X *Q = nullptr, class U = typename T::X> using I = U; };\n\
+template <class P> struct V { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> static constexpr int v = sizeof(U); };\n\
+template <class T> int pf() { C<typename T::X> auto v = 0; return v; }\n\
+template <class T> C<typename T::X> auto pr() { return 0; }\n\
+template <class T> C<typename T::X> auto pv = 0;\n\
+int use = F<int>::g(n::S{}) + K<int>::I<n::S>{}.u.m + sizeof(A<int>::I<n::S>) + V<int>::v<n::S> + pf<n::S>() + pr<n::S>() + pv<n::S>;\n\
+template <class P> struct UF { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };\n\
+template <class P> struct UK { template <class T, typename T::template Z<int> *Q = nullptr, class U = typename T::X> struct I { U u; }; };\n\
+template <class T> int upf() { C<typename T::X> auto v = 0; return v; }\n\
+UF<int> uf; UK<int> uk;\n";
+
+/// spec/ast.md §18.9.1 "Completeness", §18.9.4 (WP-3919, WP-3920): every
+/// dependent name in a used member template's head (a non-type
+/// parameter's type, a `T::template Z<int>` type, a default type
+/// argument; member function, class, alias and variable templates) and in
+/// a used deduced placeholder's type-constraint has a row naming `n::S`'s
+/// member; the same names in templates never used (their classes
+/// instantiated) have none; and no recording site missed its pattern
+/// entry, so "no rows" means "never substituted".
+#[test]
+fn member_template_head_and_placeholder_rows_are_complete() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+    with_ast(MEMBER_HEAD_SRC, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "no misses: {:?}", t.spec_misses());
+        let (mut used, mut unused) = (0, 0);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            match line {
+                4..=10 => {
+                    used += 1;
+                    assert!(!rows.is_empty(), "line {line}: a used entry with no rows");
+                    for s in &rows {
+                        let e = s.entity.expect("resolved");
+                        assert_eq!(line_col(sm, ast.decls.get(e).loc()).0, 2, "n::S's member");
+                    }
+                }
+                12..=14 => {
+                    unused += 1;
+                    assert!(rows.is_empty(), "line {line}: an unused entry with rows {rows:?}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((used, unused), (11, 5));
+    });
+}
+
 /// WP-3895: written-refs dump must use basename (not command-line relative
 /// path) in `(anonymous struct/union at ...)` and must not duplicate enclosing
 /// scopes (`U::U::`), for both main-file and included-header declarations.

@@ -1,0 +1,182 @@
+19:26-19:30  base  'Base' -> Base@18:8 in=n::S@19:22
+20:60-20:61  nns  'T' -> T@20:48 in=M3::g@20:90
+20:63-20:64  type  'X' -> (dependent) q=20:60 in=M3::g@20:90
+20:63-20:64  type  'X' -> n::S::X@19:40 spec=M3<int>::g<n::S, nullptr>@20:90
+20:92-20:93  type  'T' -> T@20:48 in=(anonymous)@20:93
+21:10-21:12  nns  'M3' -> M3@20:27 in=u1@21:5
+21:19-21:20  expr  'g' -> M3<int>::g<n::S, nullptr>@20:90 found=M3<int>::g@20:90 q=21:10 in=u1@21:5
+21:21-21:22  nns  'n' -> n@19:11 in=u1@21:5
+21:24-21:25  type  'S' -> n::S@19:22 q=21:21 in=u1@21:5
+22:71-22:72  nns  'T' -> T@22:49 in=MDC::Inner@22:84
+22:74-22:75  type  'X' -> (dependent) q=22:71 in=MDC::Inner@22:84
+22:74-22:75  type  'X' -> n::S::X@19:40 spec=MDC<int>::Inner@22:84
+22:92-22:93  type  'U' -> U@22:58 in=MDC::Inner::u@22:94
+23:1-23:4  nns  'MDC' -> MDC@22:27 in=u6@23:23
+23:17-23:18  nns  'n' -> n@19:11 in=u6@23:23
+23:20-23:21  type  'S' -> n::S@19:22 q=23:17 in=u6@23:23
+23:11-23:16  template  'Inner' -> MDC<int>::Inner@22:84 q=23:1 in=u6@23:23
+25:36-25:37  type  'U' -> U@25:17 in=EI@25:27
+25:27-25:29  spec-target  'EI' -> EI@24:38 in=EI@25:27
+25:54-25:55  type  'U' -> U@25:17 in=EI::type@25:47
+26:80-26:81  nns  'T' -> T@26:48 in=M2::g@26:119
+26:83-26:84  type  'X' -> (dependent) q=26:80 in=M2::g@26:119
+26:83-26:84  type  'X' -> n::S::X@19:40 spec=M2<int>::g<n::S, 0>@26:119
+26:60-26:62  nns  'EI' -> EI@24:38 in=M2::g@26:119
+26:98-26:102  type  'type' -> (dependent) q=26:60 in=M2::g@26:119
+26:98-26:102  type  'type' -> EI<true, int>::type@25:47 spec=M2<int>::g<n::S, 0>@26:119
+26:121-26:122  type  'T' -> T@26:48 in=(anonymous)@26:122
+27:10-27:12  nns  'M2' -> M2@26:27 in=u9@27:5
+27:19-27:20  expr  'g' -> M2<int>::g<n::S, 0>@26:119 found=M2<int>::g@26:119 q=27:10 in=u9@27:5
+27:21-27:22  nns  'n' -> n@19:11 in=u9@27:5
+27:24-27:25  type  'S' -> n::S@19:22 q=27:21 in=u9@27:5
+28:60-28:61  nns  'T' -> T@28:48 in=F1::g@28:90
+28:63-28:64  type  'X' -> (dependent) q=28:60 in=F1::g@28:90
+28:63-28:64  type  'X' -> n::S::X@19:40 spec=F1<int>::g<n::S, nullptr>@28:90
+28:92-28:93  type  'T' -> T@28:48 in=(anonymous)@28:93
+29:10-29:12  nns  'F1' -> F1@28:27 in=f1@29:5
+29:19-29:20  expr  'g' -> F1<int>::g<n::S, nullptr>@28:90 found=F1<int>::g@28:90 q=29:10 in=f1@29:5
+29:21-29:22  nns  'n' -> n@19:11 in=f1@29:5
+29:24-29:25  type  'S' -> n::S@19:22 q=29:21 in=f1@29:5
+30:60-30:61  nns  'T' -> T@30:48 in=F2::g@30:104
+30:72-30:73  template  'Z' -> (dependent) q=30:60 in=F2::g@30:104
+30:72-30:73  template  'Z' -> n::S::Z@19:78 spec=F2<int>::g<n::S, nullptr>@30:104
+30:106-30:107  type  'T' -> T@30:48 in=(anonymous)@30:107
+31:10-31:12  nns  'F2' -> F2@30:27 in=f2@31:5
+31:19-31:20  expr  'g' -> F2<int>::g<n::S, nullptr>@30:104 found=F2<int>::g@30:104 q=31:10 in=f2@31:5
+31:21-31:22  nns  'n' -> n@19:11 in=f2@31:5
+31:24-31:25  type  'S' -> n::S@19:22 q=31:21 in=f2@31:5
+32:70-32:71  nns  'T' -> T@32:48 in=F3::g@32:87
+32:73-32:74  type  'X' -> (dependent) q=32:70 in=F3::g@32:87
+32:73-32:74  type  'X' -> n::S::X@19:40 spec=F3<int>::g<n::S, n::S::X>@32:87
+32:89-32:90  type  'T' -> T@32:48 in=(anonymous)@32:90
+32:108-32:109  type  'U' -> U@32:57 in=F3::g@32:87
+33:10-33:12  nns  'F3' -> F3@32:27 in=f3@33:5
+33:19-33:20  expr  'g' -> F3<int>::g<n::S, typename n::S::X>@32:87 found=F3<int>::g@32:87 q=33:10 in=f3@33:5
+33:21-33:22  nns  'n' -> n@19:11 in=f3@33:5
+33:24-33:25  type  'S' -> n::S@19:22 q=33:21 in=f3@33:5
+34:60-34:61  nns  'T' -> T@34:48 in=C1::I@34:86
+34:63-34:64  type  'X' -> (dependent) q=34:60 in=C1::I@34:86
+34:63-34:64  type  'X' -> n::S::X@19:40 spec=C1<int>::I@34:86
+35:1-35:3  nns  'C1' -> C1@34:27 in=c1@35:18
+35:12-35:13  nns  'n' -> n@19:11 in=c1@35:18
+35:15-35:16  type  'S' -> n::S@19:22 q=35:12 in=c1@35:18
+35:10-35:11  template  'I' -> C1<int>::I@34:86 q=35:1 in=c1@35:18
+36:60-36:61  nns  'T' -> T@36:48 in=C2::I@36:100
+36:72-36:73  template  'Z' -> (dependent) q=36:60 in=C2::I@36:100
+36:72-36:73  template  'Z' -> n::S::Z@19:78 spec=C2<int>::I@36:100
+37:1-37:3  nns  'C2' -> C2@36:27 in=c2@37:18
+37:12-37:13  nns  'n' -> n@19:11 in=c2@37:18
+37:15-37:16  type  'S' -> n::S@19:22 q=37:12 in=c2@37:18
+37:10-37:11  template  'I' -> C2<int>::I@36:100 q=37:1 in=c2@37:18
+38:70-38:71  nns  'T' -> T@38:48 in=C3::I@38:83
+38:73-38:74  type  'X' -> (dependent) q=38:70 in=C3::I@38:83
+38:73-38:74  type  'X' -> n::S::X@19:40 spec=C3<int>::I@38:83
+38:87-38:88  type  'U' -> U@38:57 in=C3::I::u@38:89
+39:1-39:3  nns  'C3' -> C3@38:27 in=c3@39:18
+39:12-39:13  nns  'n' -> n@19:11 in=c3@39:18
+39:15-39:16  type  'S' -> n::S@19:22 q=39:12 in=c3@39:18
+39:10-39:11  template  'I' -> C3<int>::I@38:83 q=39:1 in=c3@39:18
+40:60-40:61  nns  'T' -> T@40:48 in=A1::I@40:85
+40:63-40:64  type  'X' -> (dependent) q=40:60 in=A1::I@40:85
+40:63-40:64  type  'X' -> n::S::X@19:40 spec=A1<int>::I@40:85
+40:89-40:90  type  'T' -> T@40:48 in=A1::I@40:85
+41:1-41:3  nns  'A1' -> A1@40:27 in=a1@41:18
+41:12-41:13  nns  'n' -> n@19:11 in=a1@41:18
+41:15-41:16  type  'S' -> n::S@19:22 q=41:12 in=a1@41:18
+41:10-41:11  template  'I' -> A1<int>::I@40:85 q=41:1 in=a1@41:18
+42:60-42:61  nns  'T' -> T@42:48 in=A2::I@42:99
+42:72-42:73  template  'Z' -> (dependent) q=42:60 in=A2::I@42:99
+42:72-42:73  template  'Z' -> n::S::Z@19:78 spec=A2<int>::I@42:99
+42:103-42:104  type  'T' -> T@42:48 in=A2::I@42:99
+43:1-43:3  nns  'A2' -> A2@42:27 in=a2@43:18
+43:12-43:13  nns  'n' -> n@19:11 in=a2@43:18
+43:15-43:16  type  'S' -> n::S@19:22 q=43:12 in=a2@43:18
+43:10-43:11  template  'I' -> A2<int>::I@42:99 q=43:1 in=a2@43:18
+44:70-44:71  nns  'T' -> T@44:48 in=A3::I@44:82
+44:73-44:74  type  'X' -> (dependent) q=44:70 in=A3::I@44:82
+44:73-44:74  type  'X' -> n::S::X@19:40 spec=A3<int>::I@44:82
+44:86-44:87  type  'U' -> U@44:57 in=A3::I@44:82
+45:1-45:3  nns  'A3' -> A3@44:27 in=a3@45:18
+45:12-45:13  nns  'n' -> n@19:11 in=a3@45:18
+45:15-45:16  type  'S' -> n::S@19:22 q=45:12 in=a3@45:18
+45:10-45:11  template  'I' -> A3<int>::I@44:82 q=45:1 in=a3@45:18
+46:60-46:61  nns  'T' -> T@46:48 in=V1::v@46:100
+46:63-46:64  type  'X' -> (dependent) q=46:60 in=V1::v@46:100
+46:63-46:64  type  'X' -> n::S::X@19:40 spec=V1<int>::v@46:100
+47:10-47:12  nns  'V1' -> V1@46:27 in=v1@47:5
+47:21-47:22  nns  'n' -> n@19:11 in=v1@47:5
+47:24-47:25  type  'S' -> n::S@19:22 q=47:21 in=v1@47:5
+47:19-47:20  expr  'v' -> V1<int>::v@46:100 found=V1<int>::v@46:100 q=47:10 in=v1@47:5
+48:60-48:61  nns  'T' -> T@48:48 in=V2::v@48:114
+48:72-48:73  template  'Z' -> (dependent) q=48:60 in=V2::v@48:114
+48:72-48:73  template  'Z' -> n::S::Z@19:78 spec=V2<int>::v@48:114
+49:10-49:12  nns  'V2' -> V2@48:27 in=v2@49:5
+49:21-49:22  nns  'n' -> n@19:11 in=v2@49:5
+49:24-49:25  type  'S' -> n::S@19:22 q=49:21 in=v2@49:5
+49:19-49:20  expr  'v' -> V2<int>::v@48:114 found=V2<int>::v@48:114 q=49:10 in=v2@49:5
+50:70-50:71  nns  'T' -> T@50:48 in=V3::v@50:97
+50:73-50:74  type  'X' -> (dependent) q=50:70 in=V3::v@50:97
+50:73-50:74  type  'X' -> n::S::X@19:40 spec=V3<int>::v@50:97
+50:108-50:109  type  'U' -> U@50:57 in=V3::v@50:97
+51:10-51:12  nns  'V3' -> V3@50:27 in=v3@51:5
+51:21-51:22  nns  'n' -> n@19:11 in=v3@51:5
+51:24-51:25  type  'S' -> n::S@19:22 q=51:21 in=v3@51:5
+51:19-51:20  expr  'v' -> V3<int>::v@50:97 found=V3<int>::v@50:97 q=51:10 in=v3@51:5
+53:31-53:32  nns  'T' -> T@53:19 in=UN::g@53:61
+53:34-53:35  type  'X' -> (dependent) q=53:31 in=UN::g@53:61
+53:63-53:64  type  'T' -> T@53:19 in=(anonymous)@53:64
+54:41-54:42  nns  'T' -> T@54:19 in=UN::I@54:54
+54:44-54:45  type  'X' -> (dependent) q=54:41 in=UN::I@54:54
+54:58-54:59  type  'U' -> U@54:28 in=UN::I::u@54:60
+55:31-55:32  nns  'T' -> T@55:19 in=UN::A@55:70
+55:43-55:44  template  'Z' -> (dependent) q=55:31 in=UN::A@55:70
+55:74-55:75  type  'T' -> T@55:19 in=UN::A@55:70
+56:41-56:42  nns  'T' -> T@56:19 in=UN::v@56:68
+56:44-56:45  type  'X' -> (dependent) q=56:41 in=UN::v@56:68
+58:1-58:3  template  'UN' -> UN@52:27 in=un@58:9
+59:89-59:90  nns  'T' -> T@59:77 in=O::M::g@59:144
+59:92-59:93  type  'X' -> (dependent) q=59:89 in=O::M::g@59:144
+59:92-59:93  type  'X' -> n::S::X@19:40 spec=O<int>::M<long>::g<n::S, nullptr, n::S::X>@59:144
+59:127-59:128  nns  'T' -> T@59:77 in=O::M::g@59:144
+59:130-59:131  type  'X' -> (dependent) q=59:127 in=O::M::g@59:144
+59:130-59:131  type  'X' -> n::S::X@19:40 spec=O<int>::M<long>::g<n::S, nullptr, n::S::X>@59:144
+59:146-59:147  type  'T' -> T@59:77 in=(anonymous)@59:147
+60:9-60:10  nns  'O' -> O@59:27 in=o@60:5
+60:17-60:18  nns  'M' -> O<int>::M@59:57 q=60:9 in=o@60:5
+60:26-60:27  expr  'g' -> O<int>::M<long>::g<n::S, nullptr, typename n::S::X>@59:144 found=O<int>::M<long>::g@59:144 q=60:17 in=o@60:5
+60:28-60:29  nns  'n' -> n@19:11 in=o@60:5
+60:31-60:32  type  'S' -> n::S@19:22 q=60:28 in=o@60:5
+62:30-62:31  type  'P' -> P@62:17 in=PS@62:27
+62:27-62:29  spec-target  'PS' -> PS@61:36 in=PS@62:27
+62:68-62:69  nns  'T' -> T@62:56 in=PS::g@62:123
+62:71-62:72  type  'X' -> (dependent) q=62:68 in=PS::g@62:123
+62:71-62:72  type  'X' -> n::S::X@19:40 spec=PS<char, int>::g<n::S, nullptr, n::S::X>@62:123
+62:106-62:107  nns  'T' -> T@62:56 in=PS::g@62:123
+62:109-62:110  type  'X' -> (dependent) q=62:106 in=PS::g@62:123
+62:109-62:110  type  'X' -> n::S::X@19:40 spec=PS<char, int>::g<n::S, nullptr, n::S::X>@62:123
+62:125-62:126  type  'T' -> T@62:56 in=(anonymous)@62:126
+63:10-63:12  nns  'PS' -> PS@61:36 in=ps@63:5
+63:25-63:26  expr  'g' -> PS<char, int>::g<n::S, nullptr, typename n::S::X>@62:123 found=PS<char, int>::g@62:123 q=63:10 in=ps@63:5
+63:27-63:28  nns  'n' -> n@19:11 in=ps@63:5
+63:30-63:31  type  'S' -> n::S@19:22 q=63:27 in=ps@63:5
+65:70-65:71  nns  'U' -> U@65:48 in=D1::I@65:83
+65:73-65:74  type  'X' -> (dependent) q=65:70 in=D1::I@65:83
+65:73-65:74  type  'X' -> m::T::X@64:33 spec=D1<int>::I@65:83
+65:73-65:74  type  'X' -> n::S::X@19:40 spec=D1<int>::I@65:83
+65:87-65:88  type  'D' -> D@65:57 in=D1::I::d@65:89
+66:1-66:3  nns  'D1' -> D1@65:27 in=d1a@66:18
+66:12-66:13  nns  'n' -> n@19:11 in=d1a@66:18
+66:15-66:16  type  'S' -> n::S@19:22 q=66:12 in=d1a@66:18
+66:10-66:11  template  'I' -> D1<int>::I@65:83 q=66:1 in=d1a@66:18
+67:1-67:3  nns  'D1' -> D1@65:27 in=d1b@67:18
+67:12-67:13  nns  'm' -> m@64:11 in=d1b@67:18
+67:15-67:16  type  'T' -> m::T@64:22 q=67:12 in=d1b@67:18
+67:10-67:11  template  'I' -> D1<int>::I@65:83 q=67:1 in=d1b@67:18
+token-less  20:70  builtin-conversion -> (builtin) spec=M3<int>::g<n::S, nullptr>@20:90 how=builtin
+token-less  26:88  builtin-conversion -> (builtin) how=builtin
+token-less  28:70  builtin-conversion -> (builtin) spec=F1<int>::g<n::S, nullptr>@28:90 how=builtin
+token-less  30:84  builtin-conversion -> (builtin) spec=F2<int>::g<n::S, nullptr>@30:104 how=builtin
+token-less  32:101  builtin-conversion -> (builtin) how=builtin
+token-less  50:101  builtin-conversion -> (builtin) how=builtin
+token-less  59:99  builtin-conversion -> (builtin) spec=O<int>::M<long>::g<n::S, nullptr, n::S::X>@59:144 how=builtin
+token-less  62:78  builtin-conversion -> (builtin) spec=PS<char, int>::g<n::S, nullptr, n::S::X>@62:123 how=builtin

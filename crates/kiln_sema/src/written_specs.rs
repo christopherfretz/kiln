@@ -14,7 +14,7 @@ use kiln_ast::written_refs::{
     AdlSet, PatternNode, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup,
     RouteSetId, SPEC_BUILTIN, ScopeRef, SpecRef, SpecRefId, SubstRef, WrittenRefId,
 };
-use kiln_ast::{DeclId, ExprId, NnsId, QualType};
+use kiln_ast::{DeclId, ExprId, NnsId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -234,20 +234,38 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, None, None, None);
     }
 
-    /// The substituter resolved the dependent type `q`, written with its
-    /// name at `loc` (§5.8's occurrence), as naming `entity` (found as
+    /// A recording site could not find the pattern node of the dependent
+    /// name it substituted at `at` (§18.9.4 "Misses"): the row it would
+    /// have recorded for the current specialization is counted instead of
+    /// dropped, so a client can tell an incomplete table from a name never
+    /// substituted. Nothing outside an instantiation (no key, nothing
+    /// would have been recorded).
+    pub(crate) fn note_written_spec_miss(&mut self, at: Loc) {
+        if let Some(spec) = self.written_spec_key() {
+            let m = kiln_ast::written_refs::SpecMiss { spec, at };
+            self.ast.written_refs.note_spec_miss(m);
+        }
+    }
+
+    /// The substituter resolved the dependent type or template name of
+    /// pattern node `node` (`PatternNode::Type` with §5.8's occurrence of
+    /// its name, or `PatternNode::Template`) as naming `entity` (found as
     /// `found`) after the substituted qualifier `nns` (§18.9.4).
-    pub(crate) fn note_written_spec_type(
+    pub(crate) fn note_written_spec_node(
         &mut self,
-        q: QualType,
-        loc: Loc,
+        node: PatternNode,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         nns: Option<NnsId>,
         naming: Option<DeclId>,
     ) {
-        let node = PatternNode::Type(q.without_quals(), loc);
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
+            let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
+            // A name that fails in a SFINAE context records nothing
+            // anyway (§18.9.3).
+            if entity.is_some() || !self.inst.stack.is_sfinae() {
+                self.note_written_spec_miss(loc);
+            }
             return;
         };
         let Some(keys) = self.written_row_keys(w, Some(node)) else { return };
@@ -280,6 +298,15 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
+            // A dependent using-declarator the parse made no node for
+            // (§18.9.4 "Misses"); a resolved one has no node by design.
+            if matches!(
+                self.kind_of(pattern),
+                DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename
+            ) && !self.inst.stack.is_sfinae()
+            {
+                self.note_written_spec_miss(self.ast.decls.get(pattern).loc());
+            }
             return;
         };
         let entity = match inst.map(|i| (i, self.kind_of(i))) {
@@ -321,6 +348,17 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
+            // A dependent friend specialization named by an identifier
+            // the parse made no node for (§18.9.4 "Misses"); an
+            // operator-function-id has no entry to miss, and one the
+            // pattern matched (`f<int>(int)`) has its target there.
+            if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
+                && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
+                && row.name.as_ident().is_some()
+                && !self.inst.stack.is_sfinae()
+            {
+                self.note_written_spec_miss(row.name_loc);
+            }
             return;
         };
         let (entity, found) = match inst.map(|f| self.ast.decls.friend_target(f)) {
