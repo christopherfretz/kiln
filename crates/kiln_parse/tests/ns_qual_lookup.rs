@@ -3617,7 +3617,7 @@ const GATED_RULES: &[&str] = &[
     "-not-signature",
     "-B:form",
     "-B:value",
-    "-C:K",
+    "-C:K-bases",
     "-A:E2",
     "-A:delta",
     "-A:chain",
@@ -4293,11 +4293,17 @@ fn counterfactual_negative_twins() {
             from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-not-signature", live: true,
         },
         Twin {
-            tag: "K",
+            tag: "K-bases",
             src: "struct B1 { typedef int Inner; };
                   namespace A { struct C : B1 { friend void f(C*, Inner); }; }
                   namespace B { void f(int); void f(char); }",
-            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K", live: false,
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K-bases", live: false,
+        },
+        Twin {
+            tag: "K",
+            src: "namespace A { template<class T> struct Box {}; template<> struct Box<int> { friend void f(Box*, int); }; }
+                  namespace B { void f(int); void f(char); }",
+            from: "A", to: "B", moved: &["#0", "#1"], at: "B", q: "f", rule: "-C:K", live: false,
         },
         Twin {
             tag: "injected",

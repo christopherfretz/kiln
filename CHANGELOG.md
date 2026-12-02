@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4001, stage 1a)
+
+- `kiln_ast::FriendView` (`FriendView::new`, `FriendView::binding`, `AsIf`,
+  `BeforeFriend`, `FriendAnswer`, `FriendRefusal`, spec/ast.md §23.8) answers
+  view-aware friend binding under a counterfactual namespace view for tooling
+  clients (stage 1a: frozen prefix `F0`, unqualified function friends `U`,
+  unqualified friend function templates with no same-name template `UT∅`, and
+  namespace-qualified function friends `QF` both as written and under `as_if`,
+  with base-specifier rule-K refusals tallied separately under `-C:K-bases`
+  apart from `-C:K`).
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
