@@ -1,0 +1,662 @@
+// rev1084 round 4 probes (WP-4032). Append to crates/kiln_parse/tests/ns_qual_lookup.rs;
+// the r4 section below relies on helpers from the r2/r3 sections (included first).
+
+// Append to crates/kiln_parse/tests/ns_qual_lookup.rs (uses its helpers). Set PROBE_OUT to an existing dir for the pasted sources.
+// ===== review probes (rev1084 round 2, not committed) =====
+#[derive(Clone, Copy)]
+enum PR { R(&'static str), N(u32) }
+
+fn pr(u: &Unit, p: PR) -> NsRef {
+    match p { PR::R(s) => NsRef::Real(u.ns(s)), PR::N(i) => NsRef::New(i) }
+}
+
+fn probe(label: &str, src: &str, nns: &[(PR, &str, bool)], moves: &[(&str, &str, PR)], qs: &[(PR, &str)]) {
+    let out = std::env::var("PROBE_OUT").unwrap_or_else(|_| "probe-out".to_owned());
+    let u = match parse_checked(src, true) { Ok(u) => u, Err(e) => { println!("##### {label}\n  ORIGINAL REJECTED {e:?}"); return; } };
+    let new_ns: Vec<NewNs> = nns.iter().map(|&(p, n, inl)| NewNs { parent: pr(&u, p), name: u.sym(n), inline: inl }).collect();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for &(from, name, to) in moves {
+        let d = u.decl(from, name);
+        remove.push((NsRef::Real(u.ns(from)), d));
+        add.push((pr(&u, to), d));
+    }
+    let cf = NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
+    println!("##### {label}");
+    match moved_sources(&u, &cf) {
+        None => println!("  moved_sources: None (unspellable)"),
+        Some(ss) => for (i, s) in ss.iter().enumerate() {
+            std::fs::write(format!("{out}/{label}_{i}.cpp"), s).unwrap();
+            println!("  placement {i}: kiln {}", match parse_checked(s, true) { Ok(_) => "ok".to_owned(), Err(e) => format!("REJECTS {e:?}") });
+        },
+    }
+    for &(q, n) in qs {
+        let ns = pr(&u, q);
+        kiln_ast::ns_lookup::view_tally();
+        let r = lookup_in_namespace(&u.ast, ns, u.id(n), &cf);
+        let used = kiln_ast::ns_lookup::view_tally();
+        let rules: Vec<_> = used.iter().filter(|(x, _)| x.starts_with('-')).map(|&(x, _)| x).collect();
+        let shown = match &r { Ok(l) => format!("OK [{}]", u.render(l, &cf)), Err(e) => format!("ERR {e:?} {rules:?}") };
+        harness_take();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assert_view_matches_move(&u, &cf, ns, u.id(n))));
+        let c = harness_take();
+        let verdict = match res { Ok(()) => format!("matched={} refused={} ill={} unspell={}", c.matched, c.refused, c.ill_formed, c.unspellable), Err(_) => "MISMATCH".to_owned() };
+        println!("  q {n}: {shown} | harness {verdict}");
+    }
+}
+
+#[test]
+fn probe_rev1084r2() {
+    use PR::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    // Round-1 repros (should refuse now).
+    probe("R1_plain", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("R1_inline", "namespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P::T"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    // 1. using-directive in a later opening of T makes U::Plain visible only at the end.
+    probe("D1_dir_in_T", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using namespace U; }\nnamespace S { using namespace U; void f(struct Plain*); }\n", &[], &mv("S", "T"), &tq("T"));
+    // 2. using-directive at global scope after T's first opening.
+    probe("D2_dir_global", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 3. tag first declared as a hidden friend before T.
+    probe("F1_friend_first", "struct Host { friend struct Plain; };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 4. elaborated tag behind a macro.
+    probe("M1_macro", "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 5. default argument.
+    probe("A1_default_arg", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = sizeof(struct Plain*)); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 6. return type.
+    probe("A2_return", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct Plain* f(); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 6b. trailing return type.
+    probe("A2b_trailing", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { auto f() -> struct Plain*; }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 7. template parameter default.
+    probe("A3_tparam_default", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X = struct Plain> void f(); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 8. NTTP type.
+    probe("A4_nttp", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<struct Plain* P> void f(); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 8b. noexcept / requires clause.
+    probe("A5_requires", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X> requires (sizeof(struct Plain*) > 0) void f(); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("A6_noexcept", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f() noexcept(sizeof(struct Plain*) > 0); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 9. inline parent destination: tag declared after P's first opening.
+    probe("I1_inline_parent", "namespace P { void k(); inline namespace T { } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    // 9b. inline parent, tag before P (control: should answer, no hazard).
+    probe("I2_inline_parent_ctrl", "struct Plain {};\nnamespace P { void k(); inline namespace T { } }\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    // 9c. inline child of P appears in a later opening and declares Plain.
+    probe("I3_inline_later_tag", "struct Plain {};\nnamespace P { void k(); }\nnamespace P { inline namespace T { struct Plain; } }\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P"), &[(R("P"), "Plain")]);
+    // 10. nested destination A::B, tag in A before B (control) and after B.
+    probe("N1_nested_ctrl", "namespace A { void k0(); }\nnamespace A { struct Plain {}; namespace B { void k(); } namespace S { void f(struct Plain*); } }\n", &[], &mv("A::S", "A::B"), &tq("A::B"));
+    probe("N2_nested_after", "namespace A { namespace B { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } namespace B { } }\n", &[], &mv("A::S", "A::B"), &[(R("A::B"), "Plain"), (R("A"), "Plain")]);
+    // 11. enclosing namespace tag before T (control).
+    probe("E1_encl_ctrl", "namespace E { struct Plain {}; namespace T { void k(); } namespace S { void f(struct Plain*); } }\n", &[], &mv("E::S", "E::T"), &tq("E::T"));
+    // 11b. enclosing tag before T, but E's using-directive to tag namespace is later
+    probe("E2_encl_dir_later", "namespace U { struct Plain {}; }\nnamespace E { namespace T { void k(); } using namespace U; namespace S { void f(struct Plain*); } namespace T { } }\n", &[], &mv("E::S", "E::T"), &tq("E::T"));
+    // 12. carrier: Plain first introduced by a member of a class before T (control).
+    probe("C1_carrier_ctrl", "struct Host { struct Plain* p; };\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "T"), &tq("T"));
+    // 12b. carrier is a friend function parameter.
+    probe("C2_friend_fn_param", "struct Host { friend void h(struct Plain*); };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 12c. first declared by elaborated in a retained template param default before T.
+    probe("C3_tparam_first", "template<class X = struct Plain> void g();\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "T"), &tq("T"));
+    // 13. using-declaration brought in after T's first opening (refuse expected).
+    probe("U1_usingdecl_later", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing U::Plain;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 13b. using-declaration of Plain inside T, later opening.
+    probe("U2_usingdecl_in_T", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using U::Plain; }\nnamespace S { using U::Plain; void f(struct Plain*); }\n", &[], &mv("S", "T"), &tq("T"));
+    // 14. tag first declared before T, but only inside a linkage block (control).
+    probe("L1_linkage_ctrl", "extern \"C++\" { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "T"), &tq("T"));
+    // 15. TU destination.
+    probe("TU1", "struct Plain {};\nnamespace S { void f(struct Plain*); }\n", &[], &[("S", "f", R(""))], &tq(""));
+    // 16. destination via nested-namespace-definition opening.
+    probe("ND1", "namespace A::T { void k(); }\nnamespace A { struct Plain {}; namespace S { void f(struct Plain*); } }\n", &[], &mv("A::S", "A::T"), &[(R("A::T"), "Plain"), (R("A"), "Plain")]);
+    // 17. inline-child destination with tag in parent declared after child's first opening but before... (P2)
+    probe("I4_inline_child_parent_tag", "namespace P { inline namespace T { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } }\n", &[], &mv("P::S", "P::T"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    // 18. moved class with member using elaborated tag, existing dest.
+    probe("K1_class_member", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { struct Plain* p; }; }\nnamespace T { }\n", &[], &[("S", "C", R("T"))], &tq("T"));
+    // 19. Two tags: Plain is reached through an unnamed namespace declared after T.
+    probe("Q1_unnamed_later", "namespace T { void k(); }\nnamespace { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("Q2_unnamed_before", "namespace { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 20. inline namespace of TU holding Plain, opened before T, extended after
+    probe("Q3_inline_tu_before", "inline namespace V { struct Plain; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    // 21. Plain first declared in a namespace V that becomes reachable via a directive declared BEFORE T, but the namespace V opening that holds Plain comes after T.
+    probe("Q4_dir_before_tag_after", "namespace V { }\nusing namespace V;\nnamespace T { void k(); }\nnamespace V { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+}
+
+#[test]
+fn probe_rev1084r2_b() {
+    use PR::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    probe("M2_macro_newns", "#define PL struct Plain\nnamespace B { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\n", &[(R("B"), "Fresh", false)], &[("S", "f", N(0))], &[(N(0), "Plain")]);
+    probe("M3_macro_arg", "#define ID(x) x\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(ID(struct Plain)*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("M4_macro_whole", "#define DECL void f(struct Plain*)\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { DECL; }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("F2_friend_then_fwd_ctrl", "struct Host { friend struct Plain; };\nstruct Plain;\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("F3_friend_inline_child", "struct Host { friend struct Plain; };\nnamespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P::T"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    probe("D3_dir_before_ctrl", "namespace U { struct Plain {}; }\nusing namespace U;\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+    probe("D4_dir_inline_child", "namespace U { struct Plain {}; }\nnamespace P { inline namespace T { void k(); } }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\n", &[], &mv("S", "P::T"), &[(R("P"), "Plain"), (R("P::T"), "Plain")]);
+    probe("D5_dir_transitive_later", "namespace U { struct Plain {}; }\nnamespace W { }\nusing namespace W;\nnamespace T { void k(); }\nnamespace W { using namespace U; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", &[], &mv("S", "T"), &tq("T"));
+}
+// rev1084 round 3 probes against head daeef6f93. Results (clang++-19 -std=c++2c
+// confirms every MISMATCH below by appending `static_assert(sizeof(T::Plain*) > 0);`):
+//   WRONG (view accepts, a placement differs):
+//     P1c, P1e, P1f, P2c  carrier of the early declaration moves away (both placements)
+//     P1d                 same at p0; plus the TU query keeps the moved carrier's declaration
+//     MI1, MI2            #include inside the moved extent (p0); MI3 new destination (both)
+//     K2 (by hand)        tag added with its carrier; outer tag declared before T's last opening (p1)
+//     PP1, PP2, PP4       preprocessor state differs at the placement (PP3: not tag-specific)
+//   Everything else refuses or matches.
+// Append to crates/kiln_parse/tests/ns_qual_lookup.rs (uses its helpers).
+// Set PROBE_OUT to an existing directory to keep the pasted sources (and
+// headers) for a clang++-19 cross-check. Run:
+//   cargo test -p kiln_parse --test ns_qual_lookup probe_rev1084r3 -- --nocapture --test-threads=1
+// ===== review probes (rev1084 round 3, not committed) =====
+#[derive(Clone, Copy)]
+enum PR3 {
+    R(&'static str),
+    N(u32),
+}
+
+fn pr3(u: &Unit, p: PR3) -> NsRef {
+    match p {
+        PR3::R(s) => NsRef::Real(u.ns(s)),
+        PR3::N(i) => NsRef::New(i),
+    }
+}
+
+/// Parses `src` as `t.cpp` with in-memory `headers`, both tables on.
+fn parse_h(src: &str, headers: &[(&str, &str)]) -> Result<Unit, Vec<String>> {
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { written_refs: true, decl_extents: true, ..Default::default() };
+    let mut ppo = kiln_pp::PpOptions::new(opts.std);
+    ppo.parser_pragmas = true;
+    let mut resolver = kiln_pp::MemoryResolver::new();
+    for &(name, text) in headers {
+        resolver = resolver.with_header(name, text);
+    }
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &i, ppo);
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(file);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&i),
+        &engine,
+        target,
+        &opts,
+        kiln_parse::ConstexprLimits::default(),
+    );
+    let errors: Vec<String> =
+        sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
+    drop(engine);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Unit { ast: tu.ast, i, sm, src: src.to_owned() })
+}
+
+type Mv3 = (&'static str, &'static str, PR3);
+
+/// The view's answer for each query, then the moved program at both
+/// placements (parsed with the same headers) and its plain answer.
+fn probe3(
+    label: &str,
+    src: &str,
+    headers: &[(&str, &str)],
+    nns: &[(PR3, &str, bool)],
+    moves: &[Mv3],
+    qs: &[(PR3, &str)],
+) {
+    let out = std::env::var("PROBE_OUT").ok();
+    println!("##### {label}");
+    let u = match parse_h(src, headers) {
+        Ok(u) => u,
+        Err(e) => {
+            println!("  ORIGINAL REJECTED {e:?}");
+            return;
+        }
+    };
+    let new_ns: Vec<NewNs> =
+        nns.iter().map(|&(p, n, inl)| NewNs { parent: pr3(&u, p), name: u.sym(n), inline: inl }).collect();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for &(from, name, to) in moves {
+        let d = u.decl(from, name);
+        remove.push((NsRef::Real(u.ns(from)), d));
+        add.push((pr3(&u, to), d));
+    }
+    let cf = NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
+    let sources = moved_sources(&u, &cf);
+    let moved: Vec<Option<Unit>> = match &sources {
+        None => {
+            println!("  moved_sources: None (unspellable)");
+            Vec::new()
+        }
+        Some(ss) => ss
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if let Some(dir) = &out {
+                    std::fs::write(format!("{dir}/{label}_{i}.cpp"), s).unwrap();
+                    for &(n, t) in headers {
+                        std::fs::write(format!("{dir}/{n}"), t).unwrap();
+                    }
+                }
+                match parse_h(s, headers) {
+                    Ok(m) => Some(m),
+                    Err(e) => {
+                        println!("  placement {i}: kiln REJECTS {e:?}");
+                        None
+                    }
+                }
+            })
+            .collect(),
+    };
+    for &(q, n) in qs {
+        let ns = pr3(&u, q);
+        kiln_ast::ns_lookup::view_tally();
+        let r = lookup_in_namespace(&u.ast, ns, u.id(n), &cf);
+        let used = kiln_ast::ns_lookup::view_tally();
+        let rules: Vec<_> = used.iter().filter(|(x, _)| x.starts_with('-')).map(|&(x, _)| x).collect();
+        let viewed = r.as_ref().ok().and_then(|l| u.canonical(l, &cf));
+        let shown = match (&r, &viewed) {
+            (Ok(l), Some(_)) => format!("OK [{}]", u.render(l, &cf)),
+            (Ok(_), None) => "OK but not recomputed".to_owned(),
+            (Err(e), _) => format!("ERR {e:?} {rules:?}"),
+        };
+        let qpath = u.ns_ref_path(ns, &cf);
+        let mut verdicts = Vec::new();
+        for (i, m) in moved.iter().enumerate() {
+            let (Some(m), Some(qp)) = (m, &qpath) else {
+                verdicts.push(format!("p{i}:skip"));
+                continue;
+            };
+            let plain = lookup_in_namespace(&m.ast, NsRef::Real(m.ns(qp)), m.id(n), &NsCounterfactual::NONE)
+                .expect("a plain lookup");
+            let expect = m.canonical(&plain, &NsCounterfactual::NONE).expect("a plain answer");
+            match &viewed {
+                None => verdicts.push(format!("p{i}:refused(moved={expect:?})")),
+                Some(v) if *v == expect => verdicts.push(format!("p{i}:match")),
+                Some(v) => verdicts.push(format!("p{i}:MISMATCH view={v:?} moved={expect:?}")),
+            }
+        }
+        println!("  q {n}: {shown} | {}", verdicts.join(" "));
+    }
+}
+
+#[test]
+fn probe_rev1084r3_macros() {
+    use PR3::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    let none: &[(&str, &str)] = &[];
+    // Controls: macro-free, accepted.
+    probe3("C0_ctrl", "struct Plain {};\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Macro defined in a header, invoked in the moved declaration.
+    probe3("MH1_hdr_macro", "#include \"pl.h\"\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\nnamespace T { }\n", &[("pl.h", "#define PL struct Plain\n")], &[], &mv("S", "T"), &tq("T"));
+    // Command-line style (top of file).
+    probe3("MD1_cmdline", "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Function-like macro whose argument is the tag.
+    probe3("MF1_fnlike_arg", "#define PTR(x) x*\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PTR(struct Plain)); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Macro expanding to another macro.
+    probe3("MN1_nested", "#define B2 struct Plain\n#define A2 B2\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(A2*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // _Pragma in the declaration, tag written directly.
+    probe3("MP1_pragma_direct", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(_Pragma(\"GCC diagnostic push\") struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // _Pragma inside the macro with the tag.
+    probe3("MP2_pragma_macro", "#define PP _Pragma(\"GCC diagnostic push\") struct Plain _Pragma(\"GCC diagnostic pop\")\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PP*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Tag in a template argument through a macro.
+    probe3("MT1_targ", "#define PL struct Plain\ntemplate <class X> struct Box {};\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(Box<PL>*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("MT2_targ_fnlike", "#define ID(x) x\ntemplate <class X> struct Box {};\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(Box<ID(struct Plain)>*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Macro in a different declaration of the moved group (g carries it, f is clean).
+    probe3("MG1_group", "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int); void g(PL*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T")), ("S", "g", R("T"))], &tq("T"));
+    // Macro as the first token of the declaration.
+    probe3("MS1_first_token", "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { PL* f(); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // Macro as the last token of the declaration.
+    probe3("ML1_last_token", "#define PLP struct Plain*)\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PLP; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // #include in the middle of the declaration: the tag's tokens are in another file.
+    probe3("MI1_include_param", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(\n#include \"arg.inc\"\n); }\nnamespace T { }\n", &[("arg.inc", "struct Plain*\n")], &[], &mv("S", "T"), &tq("T"));
+    probe3("MI2_include_class", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C {\n#include \"mem.inc\"\n}; }\nnamespace T { }\n", &[("mem.inc", "struct Plain* p;\n")], &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("MI3_include_new_ns", "namespace B { void k(); }\nstruct Plain {};\nnamespace S { void f(\n#include \"arg.inc\"\n); }\n", &[("arg.inc", "struct Plain*\n")], &[(R("B"), "Fresh", false)], &[("S", "f", N(0))], &[(N(0), "Plain")]);
+    // #include of a macro definition inside the declaration, then its use.
+    probe3("MI4_include_defines", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(\n#include \"def.inc\"\nPL*); }\nnamespace T { }\n", &[("def.inc", "#define PL struct Plain\n")], &[], &mv("S", "T"), &tq("T"));
+}
+
+#[test]
+fn probe_rev1084r3_layout() {
+    use PR3::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    let none: &[(&str, &str)] = &[];
+    // 1. Tag first declared by an elaborated-type-specifier in a function parameter at namespace scope.
+    probe3("P1a_param_before", "void g(struct Plain*);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P1b_param_after", "namespace T { void k(); }\nvoid g(struct Plain*);\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 1c. The carrier before T moves away in the same view (to W).
+    probe3("P1c_carrier_moves_away", "void g(struct Plain*);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &[(R("T"), "Plain"), (R("W"), "Plain"), (R(""), "Plain")]);
+    // 1d. Same, with a later definition keeping ::Plain alive.
+    probe3("P1d_carrier_moves_away_def_after", "void g(struct Plain*);\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &[(R("T"), "Plain"), (R(""), "Plain")]);
+    // 1e. Carrier is a variable.
+    probe3("P1e_var_carrier_moves", "struct Plain* gp;\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "gp", R("W")), ("S", "f", R("T"))], &[(R("T"), "Plain")]);
+    // 1f. Carrier in an enclosing namespace E of T moves out.
+    probe3("P1f_encl_carrier_moves", "namespace E { void g(struct Plain*); namespace T { void k(); } namespace S { void f(struct Plain*); } namespace T { } }\nnamespace W { }\n", none, &[], &[("E", "g", R("W")), ("E::S", "f", R("E::T"))], &[(R("E::T"), "Plain")]);
+    // 2. Tag first declared in a template parameter list.
+    probe3("P2a_tparam_before", "template <struct Plain* P> void g();\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P2b_tparam_after", "namespace T { void k(); }\ntemplate <struct Plain* P> void g();\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P2c_tparam_default_carrier_moves", "template <class X = struct Plain> void g();\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &tq("T"));
+    // 3. using-declaration before / after first(T).
+    probe3("P3a_usingdecl_before", "namespace U { struct Plain {}; }\nusing U::Plain;\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P3b_usingdecl_after", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing U::Plain;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P3c_usingdecl_in_S", "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { using U::Plain; void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 4. Keys.
+    probe3("P4a_union_after", "namespace T { void k(); }\nunion Plain { int i; };\nnamespace S { void f(union Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P4b_union_before", "union Plain { int i; };\nnamespace T { void k(); }\nnamespace S { void f(union Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P4c_enum_after", "namespace T { void k(); }\nenum Plain { e0 };\nnamespace S { void f(enum Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P4d_enum_before", "enum Plain { e0 };\nnamespace T { void k(); }\nnamespace S { void f(enum Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P4e_class_key", "namespace T { void k(); }\nclass Plain {};\nnamespace S { void f(class Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 5. Opaque enum declaration.
+    probe3("P5a_opaque_before", "enum Plain : int;\nnamespace T { void k(); }\nenum Plain : int { e0 };\nnamespace S { void f(enum Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P5b_opaque_after", "namespace T { void k(); }\nenum Plain : int;\nnamespace S { void f(enum Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P5c_opaque_moved", "namespace T { void k(); }\nnamespace S { enum Plain : int; }\nnamespace T { }\n", none, &[], &[("S", "Plain", R("T"))], &tq("T"));
+    probe3("P5d_enum_class_after", "namespace T { void k(); }\nenum class Plain : int;\nnamespace S { void f(enum Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 6. Lambda in a default argument.
+    probe3("P6a_lambda_param", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = [](struct Plain* p) { return 0; }(nullptr)); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P6b_lambda_body", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = [] { struct Plain* p = nullptr; return p ? 1 : 0; }()); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P6c_lambda_ret", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = [] () -> struct Plain* { return nullptr; }() ? 1 : 0); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P6d_lambda_param_fresh", "namespace T { void k(); }\nnamespace S { void f(int = [](struct Fresh* p) { return 0; }(nullptr)); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &[(R("T"), "Fresh"), (R("S"), "Fresh"), (R(""), "Fresh")]);
+    // 7. Requires-clause.
+    probe3("P7a_requires_expr_param", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> requires requires(struct Plain* p) { p; } void f(); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P7b_trailing_requires", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> void f() requires (sizeof(struct Plain*) > 0); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 8. Inline namespace declared after first(T) brings the tag into the enclosing namespace.
+    probe3("P8a_inline_after", "namespace T { void k(); }\ninline namespace V { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P8b_inline_before_tag_after", "inline namespace V { }\nnamespace T { void k(); }\ninline namespace V { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P8c_inline_before_ctrl", "inline namespace V { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P8d_inline_in_encl", "namespace E { namespace T { void k(); } inline namespace V { struct Plain {}; } namespace S { void f(struct Plain*); } namespace T { } }\n", none, &[], &mv("E::S", "E::T"), &tq("E::T"));
+    // 9. Unnamed namespace.
+    probe3("P9a_unnamed_encl", "namespace { struct Plain {}; namespace T { void k(); } }\nnamespace S { void f(struct Plain*); }\nnamespace { namespace T { } }\n", none, &[], &mv("S", "::T"), &tq("::T"));
+    probe3("P9b_unnamed_after", "namespace T { void k(); }\nnamespace { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 10. extern "C++" block.
+    probe3("P10a_extern_cxx_after", "namespace T { void k(); }\nextern \"C++\" { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P10b_extern_cxx_carrier", "extern \"C++\" { void g(struct Plain*); }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P10c_extern_cxx_in_S", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { extern \"C++\" void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 11. Module declaration (if supported).
+    probe3("P11_module", "export module m;\nnamespace T { void k(); }\nexport struct Plain {};\nexport namespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    // 12. Tag moves with its carrier, but an outer tag is declared between the openings.
+    probe3("K2_moves_with_outer_later", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nstruct Fresh {};\nnamespace T { }\n", none, &[], &[("S", "f", R("T")), ("S", "Fresh", R("T"))], &[(R("T"), "Fresh")]);
+    probe3("K3_moves_with_outer_before", "struct Fresh;\nnamespace T { void k(); }\nnamespace S { struct Fresh; void f(struct Fresh*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Fresh")]);
+    // 13. Elaborated tag in a moved class's mem-initializer / NSDMI.
+    probe3("P13a_nsdmi", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { void* p = (struct Plain*)nullptr; }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P13b_ctor_init", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { void* p; C() : p((struct Plain*)nullptr) {} }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P13c_ctor_init_fresh", "namespace T { void k(); }\nnamespace S { struct C { void* p; C() : p((struct Fresh*)nullptr) {} }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &[(R("T"), "Fresh")]);
+    // 14. Concept / alias / variable template.
+    probe3("P14a_concept", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> concept f = sizeof(struct Plain*) > 0; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14b_alias", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { using f = struct Plain*; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14c_alignas", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { alignas(struct Plain*) char f; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14d_static_assert_in_class", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { static_assert(sizeof(struct Plain*) > 0); }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P14e_decltype", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { decltype((struct Plain*)nullptr) f; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14f_explicit_spec", "namespace T { template <class X> void g(X); void k(); }\nstruct Plain {};\ntemplate <> void T::g<struct Plain*>(struct Plain*);\nnamespace T { }\n", none, &[], &[], &tq("T"));
+    probe3("P14g_friend_in_class", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { friend struct Plain; }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P14h_class_template_arg", "template <class X> struct Box {};\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { Box<struct Plain> f; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14i_noexcept_fn_tmpl", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> void f() noexcept(sizeof(struct Plain*) > 0); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14j_explicit_bool", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { explicit(sizeof(struct Plain*) > 0) C(int); }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P14k_enum_base", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { enum f : decltype(sizeof(struct Plain*)) { z }; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14l_bitfield", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { int b : sizeof(struct Plain*); }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T"))], &tq("T"));
+    probe3("P14m_deduction_guide", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> struct f { f(X); }; f(struct Plain*) -> f<int>; }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14n_var_template", "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template <class X> constexpr int f = sizeof(struct Plain*); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+    probe3("P14o_ttp_default", "template <class> struct Box {};\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { template <template <class = struct Plain> class X = Box> void f(); }\nnamespace T { }\n", none, &[], &mv("S", "T"), &tq("T"));
+}
+
+/// K2 by hand: the harness cannot spell a move of a tag together with its
+/// carrier (overlapping extents), so the two placements are written out.
+/// clang++-19 agrees: T::Fresh exists at the start placement only.
+#[test]
+fn probe_rev1084r3_k2_by_hand() {
+    let src = "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nstruct Fresh {};\nnamespace T { }\n";
+    let u = parse(src);
+    let add = [(NsRef::Real(u.ns("T")), u.decl("S", "f")), (NsRef::Real(u.ns("T")), u.decl("S", "Fresh"))];
+    let remove = [(NsRef::Real(u.ns("S")), u.decl("S", "f")), (NsRef::Real(u.ns("S")), u.decl("S", "Fresh"))];
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    println!("K2 view T::Fresh: {}", u.qc("T", "Fresh", &cf));
+    let p0 = "namespace T {\nvoid f(struct Fresh*);\n;\n void k(); }\nnamespace S {  }\nstruct Fresh {};\nnamespace T { }\n";
+    let p1 = "namespace T { void k(); }\nnamespace S {  }\nstruct Fresh {};\nnamespace T {\nvoid f(struct Fresh*);\n;\n }\n";
+    for (i, s) in [p0, p1].into_iter().enumerate() {
+        let m = parse(s);
+        println!("K2 placement {i} T::Fresh: {}", m.qi("T", "Fresh"));
+    }
+}
+
+/// Preprocessor state differs between the original and a placement: a
+/// macro defined (or undefined) between them re-spells the pasted text.
+#[test]
+fn probe_rev1084r3_pp_state() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    // A tag introduced by a macro defined after the original declaration.
+    probe3("PP1_tag_macro_defined_later", "namespace T { void k(); }\nstruct PL {};\nnamespace S { void f(PL*); }\n#define PL struct Fresh\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Fresh"), (R("T"), "f")]);
+    // A macro defined before T and undefined before the original.
+    probe3("PP2_tag_macro_undefined_before", "#define PL struct Fresh\nnamespace T { void k(); }\n#undef PL\nstruct PL {};\nnamespace S { void f(PL*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Fresh")]);
+    // Not tag-specific: the moved name itself is re-spelled.
+    probe3("PP3_name_macro_defined_later", "namespace T { void k(); }\nnamespace S { void f(); }\n#define f g\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f"), (R("T"), "g")]);
+    // A conditional in the extent that flips between placements.
+    probe3("PP4_ifdef_flips", "namespace T { void k(); }\nnamespace S { void f(\n#ifdef LATE\nstruct Fresh*\n#else\nint\n#endif\n); }\n#define LATE\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Fresh")]);
+}
+// ===== review probes (rev1084 round 4, not committed) =====
+// Needs the round-3 probe helpers (probe3, PR3, parse_h) appended first.
+// Run: PROBE_OUT=<dir> cargo test -p kiln_parse --test ns_qual_lookup probe_rev1084r4 -- --nocapture --test-threads=1
+
+#[test]
+fn probe_rev1084r4_upper_bound() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    let fresh = |s: &'static str, t: &'static str| [(s, "f", R(t)), (s, "Fresh", R(t))];
+    let tf = |t: &'static str| [(R(t), "Fresh"), (R(""), "Fresh")];
+    // Attack 1: non-types must not block D.
+    probe3("A1a_nontype_fn", "void Fresh();\nnamespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1b_nontype_var_in_T", "namespace T { void k(); int Fresh; }\nnamespace S { void f(struct Fresh*); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1c_stat_F", "struct Plain {};\nint Plain(int);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R(""), "Plain")]);
+    probe3("A1c2_stat_D", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nint Fresh(int);\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1j_enumerator", "enum { Fresh };\nnamespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1k_namespace_same_name", "namespace Fresh { }\nnamespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    // Types on the chain after T's first opening.
+    probe3("A1d_typedef_later", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\ntypedef int Fresh;\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("A1e_alias_tmpl_later", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\ntemplate <class> using Fresh = int;\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("A1f_class_tmpl_encl_later", "namespace E { namespace T { void k(); } namespace S { void f(struct Fresh*); } template <class> struct Fresh; namespace T { } }\n", none, &[], &fresh("E::S", "E::T"), &[(R("E::T"), "Fresh")]);
+    probe3("A1g_dir_in_later_T", "namespace U { struct Fresh {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nnamespace T { using namespace U; }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("A1h_class_later_global", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nstruct Fresh {};\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1i_usingdecl_later", "namespace U { struct Fresh {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nusing U::Fresh;\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("A1l_inline_child_of_global_later", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\ninline namespace V { struct Fresh {}; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("A1m_dir_global_to_unnamed_later", "namespace T { void k(); }\nnamespace S { void f(struct Fresh*); }\nnamespace { struct Fresh {}; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    // Attack 5: D inside classes.
+    probe3("B5a_dependent_base", "namespace T { void k(); }\nnamespace S { template <class X> struct f : X { struct Fresh* p; }; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("B5b_nested_class", "namespace T { void k(); }\nnamespace S { struct f { struct In { struct Fresh* p; }; }; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("B5d_template_arg", "template <class> struct Box {};\nnamespace T { void k(); }\nnamespace S { Box<struct Fresh> f; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("B5e_base_member", "struct B { struct Fresh {}; };\nnamespace T { void k(); }\nnamespace S { struct f : B { struct Fresh* p; }; }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Fresh")]);
+    probe3("B5f_lambda_default", "namespace T { void k(); }\nnamespace S { void f(int = [](struct Fresh* p) { return 0; }(nullptr)); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("B5g_noexcept_fresh", "namespace T { void k(); }\nnamespace S { void f() noexcept(sizeof(struct Fresh*) > 0); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("B5h_requires_fresh", "namespace T { void k(); }\nnamespace S { template <class X> requires (sizeof(struct Fresh*) > 0) void f(); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("B5i_typedef_struct", "namespace T { void k(); }\nnamespace S { typedef struct Fresh* f; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+}
+
+#[test]
+fn probe_rev1084r4_carriers() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    let qs = [(R("T"), "Plain"), (R("W"), "Plain"), (R(""), "Plain")];
+    let tail = "namespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n";
+    let carriers: &[(&str, &str, &str)] = &[
+        ("C3a_typedef", "typedef struct Plain* PP;\n", "PP"),
+        ("C3b_alias", "using PP = struct Plain*;\n", "PP"),
+        ("C3c_member", "struct PP { struct Plain* p; };\n", "PP"),
+        ("C3d_friend_fn", "struct PP { friend void h(struct Plain*); };\n", "PP"),
+        ("C3e_static_mem_fn", "struct PP { static void h(struct Plain*); };\n", "PP"),
+        ("C3h_nested_member", "struct PP { struct In { struct Plain* p; }; };\n", "PP"),
+        ("C3i_enum_base", "enum PP : decltype(sizeof(struct Plain*)) { e0 };\n", "PP"),
+        ("C3j_var_template", "template <class X> constexpr int PP = sizeof(struct Plain*);\n", "PP"),
+        ("C3l_concept", "template <class X> concept PP = sizeof(struct Plain*) > 0;\n", "PP"),
+        ("C3m_class_tmpl_default", "template <class X = struct Plain> struct PP {};\n", "PP"),
+        ("C3n_fn_ret", "struct Plain* PP();\n", "PP"),
+        ("C3o_var", "struct Plain* PP;\n", "PP"),
+        ("C3p_deduction_guide_cls", "template <class X> struct PP { PP(X); };\nPP(struct Plain*) -> PP<int>;\n", "PP"),
+    ];
+    for &(label, head, carrier) in carriers {
+        let src = format!("{head}{tail}");
+        let src: &'static str = Box::leak(src.into_boxed_str());
+        probe3(label, src, none, &[], &[("", carrier, R("W")), ("S", "f", R("T"))], &qs);
+    }
+    // First declaration carried away, a definition before T stays.
+    probe3("C3g_first_carried_def_before", "void g(struct Plain*);\nstruct Plain {};\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &qs);
+    // Carrier moves into T together with f, tag listed.
+    probe3("C3k_carrier_into_T", "void g(struct Plain*);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("T")), ("", "Plain", R("T")), ("S", "f", R("T"))], &qs);
+    // Carrier moves into T, tag NOT listed.
+    probe3("C3k2_carrier_into_T_unlisted", "void g(struct Plain*);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("T")), ("S", "f", R("T"))], &qs);
+    // Kept carrier, tag declaration itself listed as moved away (by the harness: tag inside the carrier's extent).
+    probe3("C3q_tag_listed_carrier_kept", "void g(struct Plain*);\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "Plain", R("W")), ("S", "f", R("T"))], &qs);
+    // E1: frozen with a carried first declaration (attack 4).
+    probe3("E4a_frozen_carried", "void g(struct Plain*);\nnamespace T { void k(); void f(int); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &[(R("T"), "f"), (R("T"), "Plain")]);
+    probe3("E4b_frozen_carried_def_after", "void g(struct Plain*);\nnamespace T { void k(); void f(int); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("", "g", R("W")), ("S", "f", R("T"))], &[(R("T"), "f"), (R("T"), "Plain")]);
+    probe3("E4c_frozen_ctrl", "struct Plain;\nnamespace T { void k(); void f(int); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f"), (R("T"), "Plain")]);
+    probe3("E4d_frozen_carrier_in_T_ctrl", "namespace T { void g(struct Plain*); void f(int); }\nnamespace S { void f(struct ::T::Plain*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f"), (R("T"), "Plain")]);
+}
+
+#[test]
+fn probe_rev1084r4_kept() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    probe3("K6a_dir_in_ancestor", "namespace U { }\nnamespace A { using namespace U; namespace N { void h(struct Plain*); } }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("U"))], &[(R("A::N"), "Plain"), (R("U"), "Plain")]);
+    probe3("K6a2_dir_after_use", "namespace U { }\nnamespace A { namespace N { void h(struct Plain*); } using namespace U; }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("U"))], &[(R("A::N"), "Plain")]);
+    probe3("K6b_newns_retargets_dir_found", "namespace U { struct Plain; }\nnamespace A { namespace N { using namespace U; void h(struct Plain*); } }\n", none, &[(R("A"), "U", false)], &[], &[(R("A::N"), "Plain"), (R("A"), "Plain")]);
+    probe3("K6c_newns_retargets_ancestor_dir_found", "namespace U { struct Plain; }\nnamespace A { using namespace U; namespace N { void h(struct Plain*); } }\n", none, &[(R("A"), "U", false)], &[], &[(R("A::N"), "Plain"), (R("A"), "Plain")]);
+    probe3("K6d_newns_retargets_dir_declared", "namespace U { }\nnamespace A { namespace N { using namespace U; void h(struct Plain*); } }\nnamespace S { struct Plain; }\n", none, &[(R("A"), "U", false)], &[("S", "Plain", N(0))], &[(R("A::N"), "Plain")]);
+    probe3("K6d2_newns_retargets_ancestor_declared", "namespace U { }\nnamespace A { using namespace U; namespace N { void h(struct Plain*); } }\nnamespace S { struct Plain; }\n", none, &[(R("A"), "U", false)], &[("S", "Plain", N(0))], &[(R("A::N"), "Plain")]);
+    probe3("K6d3_newns_inline_declared", "namespace A { namespace N { void h(struct Plain*); } }\nnamespace S { struct Plain; }\n", none, &[(R("A"), "V", true)], &[("S", "Plain", N(0))], &[(R("A::N"), "Plain")]);
+    probe3("K6f_moved_alias_retargets_dir", "namespace U1 { struct Plain; }\nnamespace U2 { }\nnamespace AL = U2;\nnamespace A { namespace AL = U1; namespace N { using namespace AL; void h(struct Plain*); } }\nnamespace W { }\n", none, &[], &[("A", "AL", R("W"))], &[(R("A::N"), "Plain")]);
+    probe3("K6f2_added_alias_retargets_dir", "namespace U1 { struct Plain; }\nnamespace U2 { }\nnamespace AL = U1;\nnamespace A { namespace N { using namespace AL; void h(struct Plain*); } }\nnamespace W { namespace AL = U2; }\n", none, &[], &[("W", "AL", R("A"))], &[(R("A::N"), "Plain")]);
+    probe3("K6f3_added_ns_retargets_dir", "namespace U { struct Plain; }\nnamespace A { namespace N { using namespace U; void h(struct Plain*); } }\nnamespace W { namespace U { } }\n", none, &[], &[], &[(R("A::N"), "Plain")]);
+    probe3("K6g_nested_reopen_after_paste", "namespace T { namespace N { } }\nnamespace T { namespace N { void h(struct Plain*); } }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("T"))], &[(R("T::N"), "Plain")]);
+    probe3("K6h_found_inline_moved", "inline namespace V { struct Plain; }\nnamespace N { void h(struct Plain*); }\nnamespace W { }\n", none, &[], &[("V", "Plain", R("W"))], &[(R("N"), "Plain")]);
+    probe3("K6i_found_carrier_removed", "void g(struct Plain*);\nnamespace N { void h(struct Plain*); }\nnamespace W { }\n", none, &[], &[("", "g", R("W"))], &[(R("N"), "Plain"), (R(""), "Plain")]);
+    probe3("K6j_before_front", "void h(struct Plain*);\nnamespace T { }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("T"))], &[(R(""), "Plain"), (R("T"), "Plain")]);
+    probe3("K6k_after_front_disjoint", "namespace T { }\nnamespace N { void h(struct Plain*); }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("T"))], &[(R("N"), "Plain"), (R("T"), "Plain")]);
+    probe3("K6l_found_usingdecl_moved", "namespace U { struct Plain; }\nnamespace N { using U::Plain; void h(struct Plain*); }\nnamespace W { }\n", none, &[], &[("N", "Plain", R("W"))], &[(R("N"), "Plain")]);
+    probe3("K6m_readd_elsewhere", "namespace A { struct Plain; }\nnamespace B { }\nnamespace A { void h(struct Plain*); }\n", none, &[], &[("A", "Plain", R("B"))], &[(R("A"), "Plain"), (R("B"), "Plain")]);
+    probe3("K6n_in_dest_after_front_reopen", "namespace T { }\nnamespace S { struct Plain; }\nnamespace T { void h(struct Plain*); }\n", none, &[], &[("S", "Plain", R("T"))], &[(R("T"), "Plain")]);
+    probe3("K6o_kept_found_enclosing_type_added_closer", "struct Plain;\nnamespace N { }\nnamespace N { void h(struct Plain*); }\nnamespace S { struct Plain; }\n", none, &[], &[("S", "Plain", R("N"))], &[(R("N"), "Plain"), (R(""), "Plain")]);
+    probe3("K6p_class_with_base_unrelated_move", "struct B { };\nnamespace N { struct D : B { struct Plain* p; }; }\nnamespace S { struct Other; }\nnamespace W { }\n", none, &[], &[("S", "Other", R("W"))], &[(R("N"), "Plain"), (R("W"), "Other")]);
+    probe3("K6q_qualified_ool_default_arg", "namespace N { void f(int); }\nnamespace S { struct Fresh; }\nvoid N::f(int x = sizeof(struct Fresh*)) { }\n", none, &[], &[("S", "Fresh", R("N"))], &[(R(""), "Fresh"), (R("N"), "Fresh")]);
+    probe3("K6r_qualified_ool_class_member", "namespace N { struct C; }\nnamespace S { struct Fresh; }\nstruct N::C { struct Fresh* p; };\n", none, &[], &[("S", "Fresh", R("N"))], &[(R(""), "Fresh"), (R("N"), "Fresh")]);
+    probe3("K6s_qualified_ool_fn_ret", "namespace N { struct Fresh; struct Fresh* g(); }\nnamespace S { struct Other; }\nstruct Fresh* N::g() { return nullptr; }\n", none, &[], &[("S", "Other", R("N"))], &[(R(""), "Fresh"), (R("N"), "Fresh")]);
+}
+
+#[test]
+fn probe_rev1084r4_macros_pp() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    let tf = |t: &'static str| [(R(t), "Fresh"), (R(""), "Fresh")];
+    let fresh = |s: &'static str, t: &'static str| [(s, "f", R(t)), (s, "Fresh", R(t))];
+    probe3("E7b_fnlike_declared", "#define PTR(x) x*\nnamespace T { void k(); }\nnamespace S { void f(PTR(struct Fresh)); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh"), (R("T"), "f")]);
+    probe3("E7c_one_invocation_two_decls", "#define TWO void f(struct Plain*); void g(struct Plain*);\nstruct Plain {};\nnamespace T { void k(); }\nnamespace S { TWO }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("E7c2_one_invocation_two_decls_both", "#define TWO void f(struct Plain*); void g(struct Plain*);\nstruct Plain {};\nnamespace T { void k(); }\nnamespace S { TWO }\nnamespace T { }\n", none, &[], &[("S", "f", R("T")), ("S", "g", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("E7d_macro_tail_into_kept", "#define HEAD void f(struct Fresh*); void\nnamespace T { void k(); }\nnamespace S { HEAD g(); }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &[(R("T"), "Fresh")]);
+    probe3("E7e_kept_use_macro_KD1", "#define PL struct Plain\nstruct Plain;\nnamespace T { }\nnamespace N { void h(PL*); }\n", none, &[], &[("", "Plain", R("T"))], &[(R("N"), "Plain")]);
+    probe3("E7e2_kept_use_fnlike_KD1", "#define ID(x) x\nstruct Plain;\nnamespace T { }\nnamespace N { void h(ID(struct Plain)*); }\n", none, &[], &[("", "Plain", R("T"))], &[(R("N"), "Plain")]);
+    probe3("E7f_block_macro_unrelated", "#define CHECK(x) (void)sizeof(struct Other*)\nstruct Other {};\nnamespace S { void f() { CHECK(1); } }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Other"), (R(""), "Other")]);
+    probe3("E7g_member_macro", "#define MEM struct Fresh* p;\nnamespace T { void k(); }\nnamespace S { struct f { MEM }; }\nnamespace T { }\n", none, &[], &fresh("S", "T"), &tf("T"));
+    probe3("E7h_nested_fnlike", "#define ID(x) x\n#define PTR(x) ID(x)*\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PTR(struct Plain)); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("E7i_paste_token", "#define CAT(a, b) a##b\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct CAT(Pl, ain)*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("E7j_macro_whole_decl_last", "#define DECL void f(struct Plain*);\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { DECL }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("E7k_kept_macro_two_decls_one_uses", "#define TWO struct Plain; void h(struct Plain*);\nnamespace T { }\nnamespace N { TWO }\n", none, &[], &[("N", "Plain", R("T"))], &[(R("N"), "Plain")]);
+    // PP1 (attack 8).
+    probe3("P8a_pragma_body", "namespace T { void k(); }\nnamespace S { void f() {\n#pragma GCC diagnostic push\n} }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8b_if_extent", "namespace T { void k(); }\nnamespace S { void f(\n#if 1\nint\n#endif\n); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8c_skipped_group", "namespace T { void k(); }\nnamespace S { void f(\n#if 0\n#error no\n#endif\nint); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8d_hash_in_literal_comment", "namespace T { void k(); }\nnamespace S { void f(const char* = \"#define X\"); /* \n#include <x> */ }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8g_partial_macro_start", "#define BEGIN_F void f(\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { BEGIN_F struct Plain*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("T"), "f")]);
+    probe3("P8h_partial_macro_cross", "#define CLOSE ); void g(\nnamespace T { void k(); }\nnamespace S { void f(int CLOSE int); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8i_digraph_directive", "namespace T { void k(); }\nnamespace S { void f(\n%:if 1\nint\n%:endif\n); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    probe3("P8j_null_directive", "namespace T { void k(); }\nnamespace S { void f(\n#\nint); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "f")]);
+    // _Pragma push/pop_macro in a moved body changes kept text's macro state.
+    probe3("P8e_pragma_op_pop_macro", "#define NM Q\n_Pragma(\"push_macro(\\\"NM\\\")\")\n#undef NM\n#define NM R\nnamespace T { void k(); }\nnamespace S { void f() { _Pragma(\"pop_macro(\\\"NM\\\")\") } }\nnamespace NM { struct X; }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R(""), "Q"), (R(""), "R")]);
+    probe3("P8e2_pragma_op_pop_macro_ns_scope", "#define NM Q\n_Pragma(\"push_macro(\\\"NM\\\")\")\n#undef NM\n#define NM R\nnamespace T { void k(); }\nnamespace S { void f(int = 0 _Pragma(\"pop_macro(\\\"NM\\\")\")); }\nnamespace NM { struct X; }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R(""), "Q"), (R(""), "R")]);
+}
+
+#[test]
+fn probe_rev1084r4_friends_two_dest() {
+    use PR3::*;
+    let none: &[(&str, &str)] = &[];
+    probe3("F9a_hidden_friend_moved_into_kept_use", "namespace S { struct C { friend struct Plain; }; }\nnamespace T { void h(struct Plain*); }\n", none, &[], &[("S", "C", R("T"))], &[(R("T"), "Plain"), (R("S"), "Plain")]);
+    probe3("F9b_use_redeclares_hidden_friend_moved", "namespace T { void k(); }\nnamespace S { struct C { friend struct Plain; }; void f(struct Plain*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T"))], &[(R("T"), "Plain"), (R("S"), "Plain")]);
+    probe3("F9c_paste_reveals_kept_friend", "namespace T { struct C { friend struct Plain; }; }\nnamespace S { void f(struct Plain*); }\n", none, &[], &[("S", "f", R("T")), ("S", "Plain", R("T"))], &[(R("T"), "Plain"), (R("S"), "Plain")]);
+    probe3("F9d_friend_fn_param_moved_class", "namespace T { void k(); }\nnamespace S { struct C { friend void g(struct Fresh*); }; }\nnamespace T { }\n", none, &[], &[("S", "C", R("T")), ("S", "Fresh", R("T"))], &[(R("T"), "Fresh"), (R("S"), "Fresh")]);
+    probe3("F9e_friend_first_then_kept_use_moved_tag", "namespace S { struct C { friend struct Plain; }; struct Plain; void h(struct Plain*); }\nnamespace W { }\n", none, &[], &[("S", "Plain", R("W"))], &[(R("S"), "Plain"), (R("W"), "Plain")]);
+    // Two destinations.
+    probe3("TD1_two_dest_nested", "namespace T { void k(); namespace W { void k2(); } }\nnamespace S { void f(struct Plain*); void g(struct Plain*); }\nnamespace T { }\n", none, &[], &[("S", "f", R("T")), ("S", "Plain", R("T")), ("S", "g", R("T::W"))], &[(R("T"), "Plain"), (R("T::W"), "Plain")]);
+    probe3("TD2_two_dest_siblings_share_tag", "namespace T { void k(); }\nnamespace W { void k2(); }\nnamespace S { void f(struct Plain*); void g(struct Plain*); }\nnamespace T { }\nnamespace W { }\n", none, &[], &[("S", "f", R("T")), ("S", "Plain", R("T")), ("S", "g", R("W"))], &[(R("T"), "Plain"), (R("W"), "Plain")]);
+    probe3("TD3_witness_moved_to_other_dest", "struct Plain;\nnamespace T { void k(); }\nnamespace W { }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n", none, &[], &[("", "Plain", R("W")), ("S", "f", R("T"))], &[(R("T"), "Plain"), (R("W"), "Plain"), (R(""), "Plain")]);
+    // Multi-declarator.
+    probe3("X1_multi_declarator", "namespace T { void k(); }\nnamespace S { struct Fresh *a, *b; }\nnamespace T { }\n", none, &[], &[("S", "b", R("T"))], &[(R("T"), "Fresh"), (R("S"), "Fresh"), (R("T"), "b")]);
+}
+
+/// Session reuse: the same refusal (and the same answer) on repeated
+/// queries over one unit, interleaved with other queries.
+#[test]
+fn probe_rev1084r4_replay() {
+    let src = "struct Plain; namespace T{} namespace N{ void h(struct Plain*); }";
+    let u = parse(src);
+    let add = [(NsRef::Real(u.ns("T")), u.decl("", "Plain"))];
+    let remove = [(NsRef::Real(u.ns("")), u.decl("", "Plain"))];
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let a = format!("{:?}", lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("Plain"), &cf));
+    let b = format!("{:?}", lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id("h"), &cf));
+    let c = format!("{:?}", lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("Plain"), &cf));
+    let d = format!("{:?}", lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("Plain"), &NsCounterfactual::NONE));
+    let e = format!("{:?}", lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("Plain"), &cf));
+    println!("REPLAY a={a}\n b={b}\n c={c}\n d={d}\n e={e}");
+    assert_eq!(a, c);
+    assert_eq!(a, e);
+}
+
+/// An image-style unit (prefix then continuation): no layout table, so
+/// the coarse fallback. PP1 is not checked there.
+#[test]
+fn probe_rev1084r4_prefix_continue() {
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+    let headers: &[(&str, &str)] = &[("arg.inc", "#pragma once\nint\n")];
+    let main = "void g(int);\nnamespace T { void k(); }\nnamespace S { void f(\n#include \"arg.inc\"\n); }\nvoid g(\n#include \"arg.inc\"\n);\nnamespace T { }\n";
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { written_refs: true, decl_extents: true, ..ParseOptions::default() };
+    let pp_opts = |header: bool| {
+        let mut o = PpOptions::new(Std::Cxx26);
+        o.parser_pragmas = true;
+        o.main_is_header = header;
+        o
+    };
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let ast = {
+    let pfile = sm.add_virtual("prefix.h", "struct Unrelated;\n".to_owned()).unwrap();
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(true));
+    pp.enter_main_file(pfile);
+    let p = parse_prefix(pp, Arc::clone(&interner), &engine, target.clone(), &opts, kiln_parse::ConstexprLimits::default());
+    let file = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+    let mut resolver = kiln_pp::MemoryResolver::new();
+    for &(name, text) in headers {
+        resolver = resolver.with_header(name, text);
+    }
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(false));
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(file);
+    let tu = continue_preprocessed(p.sema, pp, &target, &opts).0;
+    tu.ast
+    };
+    let errs: Vec<_> = sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
+    println!("PREFIX errors {errs:?}");
+    drop(engine);
+    let u = Unit { ast, i: interner, sm, src: main.to_owned() };
+    let add = [(NsRef::Real(u.ns("T")), u.decl("S", "f"))];
+    let remove = [(NsRef::Real(u.ns("S")), u.decl("S", "f"))];
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ast.tu), u.id("g"), &cf);
+    let shown = r.as_ref().map(|l| u.render(l, &cf)).map_err(|e| format!("{e:?}"));
+    println!("PREFIX view ::g = {shown:?}");
+    // The fresh-parse twin, for comparison (PP1 refuses).
+    probe3("H2n_fresh", main, headers, &[], &[("S", "f", PR3::R("T"))], &[(PR3::R(""), "g")]);
+}
