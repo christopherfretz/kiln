@@ -2599,26 +2599,39 @@ impl Sema<'_, '_> {
         e
     }
 
-    /// A call uses parameter `p`'s default argument at `loc`: the
-    /// instantiations deferred while building it are queued now.
+    /// A call uses parameter `p`'s default argument. Outside a dependent
+    /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
-        // Even a resolved call in a dependent context does not yet
-        // instantiate definitions referenced by the omitted argument.
-        // Substitution visits the use again when it builds the call.
+        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
         if self.in_template() {
-            return;
+            // A template head alone leaves its enclosing declaration
+            // context nondependent. This includes the parameters of a
+            // namespace function template and a namespace template alias.
+            let mut ctx = self.ast.redecl_context(self.context());
+            while self.kind_of(ctx) == DeclKind::RequiresExprBody {
+                let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+                ctx = self.ast.redecl_context(parent);
+            }
+            if self.is_dependent_decl_context(ctx) {
+                return;
+            }
         }
-        let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
-        let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without
         // transferring the inner argument's uses to the outer one.
+        let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
-        for (f, at) in uses.clone() {
+        for (f, at) in uses {
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;
+    }
+
+    /// References recorded while parsing the default argument of `p`.
+    pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
+        let arg = self.ast.decls.param(p)?.default_arg?;
+        self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }
 

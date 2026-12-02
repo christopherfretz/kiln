@@ -295,6 +295,9 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.types.exc_spec(&pp)
         else {
             let spec = self.sema.ast.types.exc_spec(&pp);
+            if let ExcSpec::NoexceptExpr { expr, .. } = spec {
+                self.sema.replay_shared_unevaluated_defaults(expr);
+            }
             self.sema.set_member_exception_spec(f, spec);
             return None;
         };

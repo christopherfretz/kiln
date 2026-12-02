@@ -15,3 +15,29 @@ template<class T> int local() {
   };
   return 0;
 }
+
+// These declarations only need the enclosing specialization's member
+// declarations. Its defaults wait until a call uses them.
+template<class T> struct Unused {
+  int size(int x = sizeof(f()));
+  template<class U> int member_template(U, int x = f());
+};
+Unused<int> unused;
+template<class T> struct UnusedExceptionSpec {
+  void member() noexcept(noexcept(f())) {}
+};
+UnusedExceptionSpec<int> unused_exception_spec;
+
+// Non-dependent types formed in the pattern stay resolved, even when
+// substitution uses the enclosing declaration.
+template<class T> struct Resolved {
+  using Alias = decltype(f());
+  decltype(f()) member() { return 0; }
+};
+Resolved<int>::Alias alias;
+Resolved<int> resolved;
+template<class T> int array_bound(T) {
+  int values[sizeof(f())];
+  return sizeof(values);
+}
+int size = array_bound(0);

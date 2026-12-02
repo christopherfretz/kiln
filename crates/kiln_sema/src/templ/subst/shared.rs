@@ -12,12 +12,13 @@
 //! null dereferences the definition warned about are warned about again
 //! (spec/sema.md §5.15), and so are the arguments of its variadic calls
 //! that the definition did not check (`Sema::check_variadic_args`), and
-//! so are its always-non-null comparisons (`Sema::reissue_null_compares`). Unevaluated operands and lambda bodies are not
-//! entered.
+//! so are its always-non-null comparisons (`Sema::reissue_null_compares`).
+//! In unevaluated operands, only deferred default argument references
+//! are replayed. Lambda bodies are handled as their own functions.
 
-use kiln_ast::ExprId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprFlags, ExprKind, NonOdrUse};
+use kiln_ast::{DeclId, ExprId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -105,7 +106,11 @@ impl Sema<'_, '_> {
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
-        if self.unevaluated > 0 || self.in_template() {
+        if self.in_template() {
+            return;
+        }
+        if self.unevaluated > 0 {
+            self.replay_shared_unevaluated_defaults(e);
             return;
         }
         let rewarn = self.null_deref_rewarn_active();
@@ -124,15 +129,18 @@ impl Sema<'_, '_> {
                 compares.push(x);
             }
             match kind {
+                ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXNoexceptExpr => {
+                    self.replay_shared_unevaluated_defaults(x);
+                    continue;
+                }
                 // Unevaluated operands ([expr.context]/1) and the bodies
                 // of lambdas (their own functions).
-                ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXNoexceptExpr
-                | ExprKind::ExpressionTraitExpr
+                ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
                 ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
+                    self.replay_shared_unevaluated_defaults(x);
                     continue;
                 }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
@@ -209,6 +217,41 @@ impl Sema<'_, '_> {
         for a in diagnose_ifs {
             self.recheck_diagnose_if(a);
         }
+    }
+
+    /// Replaying an omitted argument marks the declarations it uses even
+    /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`).
+    pub(crate) fn replay_shared_unevaluated_defaults(&mut self, e: ExprId) {
+        for p in self.deferred_default_args_in(e) {
+            self.queue_default_arg_uses(p);
+        }
+    }
+
+    /// Omitted arguments in the expression whose references were recorded
+    /// for replay, without visiting nested function bodies.
+    pub(crate) fn deferred_default_args_in(&self, e: ExprId) -> Vec<DeclId> {
+        let mut params = Vec::new();
+        if self.inst.deferred_default_uses.is_empty() {
+            return params;
+        }
+        let mut stack = self.take_walk_stack(e);
+        while let Some(x) = stack.pop() {
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::CXXDefaultArgExpr => {
+                    let p = self.ast.exprs.default_arg_param(x);
+                    if self.deferred_default_arg_uses(p).is_some() {
+                        params.push(p);
+                    }
+                }
+                _ => {
+                    let base = stack.len();
+                    self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+                    stack[base..].reverse();
+                }
+            }
+        }
+        self.put_walk_stack(stack);
+        params
     }
 
     /// The default arguments and member initializers among `kids` are
