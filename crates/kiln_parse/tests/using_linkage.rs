@@ -445,7 +445,7 @@ fn static_member_is_cxx() {
 fn no_language_linkage() {
     let (ast, i) = parse(
         "extern \"C\" {\n\
-           struct T {};\n\
+           struct T { int x; };\n\
            enum En { e };\n\
            static void sfn();\n\
            static int sv;\n\

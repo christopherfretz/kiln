@@ -666,12 +666,11 @@ fn instantiation_order_does_not_change_rows() {
 /// declaration that spells a dependent name of their signatures
 /// otherwise: every key both units have gives one row (K-3e, the callee
 /// by entity), and `user` is not `PARTIAL`.
-fn same_rows_after_another_spelling(dir: &str, hdr: &str, other: &str, user: &str) -> usize {
-    let d = scratch(dir);
+fn same_rows_after_another_spelling(d: &Path, hdr: &str, other: &str, user: &str) -> usize {
     let one = format!("{hdr}{user}int a() {{ return user(); }}\n");
     let two = format!("{hdr}{other}{user}int b() {{ return user(); }}\n");
-    let ra = defs_of(&d, "one.cpp", &one, &["-std=c++20"]).unwrap();
-    let rb = defs_of(&d, "two.cpp", &two, &["-std=c++20"]).unwrap();
+    let ra = defs_of(d, "one.cpp", &one, &["-std=c++20"]).unwrap();
+    let rb = defs_of(d, "two.cpp", &two, &["-std=c++20"]).unwrap();
     let u = row(&ra, "_Z4userv").expect("user's row");
     assert_eq!(u.flags & PARTIAL, 0, "{u:?}");
     let mut shared = 0;
@@ -705,7 +704,7 @@ fn callee_by_entity_fmt_shape() {
     );
     let other = "template <class T, ns::enable_if_t<ns::has<T>::value, int> = 0> bool g(T) { return true; }\n";
     let user = "inline int user() { return ns::W<int>().on(1) + ns::W<int>().on('c'); }\n";
-    assert!(same_rows_after_another_spelling("defs-k3e-fmt", &hdr, other, user) >= 2);
+    assert!(same_rows_after_another_spelling(&scratch("defs-k3e-fmt"), &hdr, other, user) >= 2);
 }
 
 /// What names the other templated callees (K-3e): a member function of a
@@ -720,13 +719,13 @@ fn callee_forms_across_units() {
         "{SIG_HDR}template <class X> struct C {{ int f(ns::enable_if_t<ns::has<X>::value, int> i) {{ return i; }} }};\n"
     );
     let user = "inline int user() { return C<int>().f(1); }\n";
-    same_rows_after_another_spelling("defs-k3e-member", &member, other, user);
+    same_rows_after_another_spelling(&scratch("defs-k3e-member"), &member, other, user);
     let var = format!(
         "{SIG_HDR}template <class T> constexpr int v = ns::has<T>::value ? 1 : 2;\n\
          template <class T> inline int vv = v<T> + 1;\n"
     );
     let user = "inline int user() { return vv<int> + vv<char>; }\n";
-    same_rows_after_another_spelling("defs-k3e-var", &var, other, user);
+    same_rows_after_another_spelling(&scratch("defs-k3e-var"), &var, other, user);
     let mt = format!(
         "{SIG_HDR}template <class X> struct C {{\n\
            template <class T, ns::enable_if_t<ns::has<T>::value, int> = 0> int m(T) {{ return 1; }}\n\
@@ -734,7 +733,7 @@ fn callee_forms_across_units() {
          }};\n"
     );
     let user = "inline int user() { return C<int>().m(1) + C<long>().m('c'); }\n";
-    assert!(same_rows_after_another_spelling("defs-k3e-mt", &mt, other, user) >= 2);
+    assert!(same_rows_after_another_spelling(&scratch("defs-k3e-mt"), &mt, other, user) >= 2);
 }
 
 /// O-16 (K-3e): `USES_INTERNAL` on a row whose definition odr-uses an

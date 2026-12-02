@@ -16,6 +16,8 @@
 //!   bytes; built in another directory, only the paths differ.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 /// WP-1392: identity, validation, modes and the section header.
 mod product {
 
@@ -30,9 +32,8 @@ mod product {
         Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("kiln-pch-snap-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    fn scratch(name: &str) -> crate::scratch::ScratchDir {
+        let d = crate::scratch::scratch(name);
         std::fs::create_dir_all(d.join("sys")).unwrap();
         d
     }
@@ -84,7 +85,7 @@ mod product {
 
     /// A directory with the prefix built into `h.pch` with `flags` and
     /// `-fkiln-pch-snapshot`.
-    fn built(name: &str, flags: &[&str]) -> PathBuf {
+    fn built(name: &str, flags: &[&str]) -> crate::scratch::ScratchDir {
         let d = scratch(name);
         std::fs::write(d.join("h.h"), HEADER).unwrap();
         std::fs::write(d.join("sys/s.h"), SYS).unwrap();
@@ -581,6 +582,8 @@ mod behaviour {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
+    use crate::scratch::scratch;
+
     fn kiln_bin(cxx: bool) -> PathBuf {
         let k = PathBuf::from(env!("CARGO_BIN_EXE_kiln"));
         if cxx { k.with_file_name("kiln++") } else { k }
@@ -593,13 +596,6 @@ mod behaviour {
             .stderr(Stdio::null())
             .status()
             .is_ok()
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("kiln-pchsnap-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
     }
 
     fn write(d: &Path, files: &[(&str, &str)]) {
@@ -1170,15 +1166,10 @@ mod reproducible {
 
     use kiln_pp::bmi;
 
+    use crate::scratch::scratch;
+
     fn kilnpp() -> PathBuf {
         Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("kiln-pch-repro-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
     }
 
     /// A C++ prefix with class and function templates, generic and

@@ -70,6 +70,7 @@ Exceptions = "exceptions" [];
 ExcessInitializers = "excess-initializers" [];
 ExcessiveRegsave = "excessive-regsave" [];
 ExplicitSpecializationStorageClass = "explicit-specialization-storage-class" [];
+ExternCCompat = "extern-c-compat" [];
 ExternInitializer = "extern-initializer" [];
 // ----- WP-197 (DR482 namespace extra qualification)
 ExtraQualification = "extra-qualification" [];

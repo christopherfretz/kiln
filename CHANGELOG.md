@@ -134,6 +134,144 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   target type selects an overload. Missing definition-time evidence is
   reported as incomplete.
 
+### Fixed (WP-3953, WP-3954)
+
+- **WP-3953:**
+  - Enclosing `static constexpr` / `constexpr` local variables, local
+    enumerations, and local classes declared inside a function template,
+    generic lambda, or class template member function now resolve when
+    named in a nested lambda's or local class member's deferred
+    requires-clause (both during the enclosing body's instantiation via
+    `InstFrame::subst_locals` and afterward via body traversal in
+    `map_enclosing_locals`, including returned lambdas and function-pointer
+    conversions, with no PCH/BMI schema change). Constrained local entities
+    inside an enclosing function bypass the cross-entity `atom_cache` (so
+    distinct `template for` iterations cannot reuse another iteration's
+    atom evaluation) and instead cache concrete multi-level satisfaction in
+    `sat_cache` keyed by `(tmpl, canonical_args)` so repeated calls to the
+    same local lambda or local-class member hit the cache.
+  - Capture-defaults (`[=]` / `[&]`) in a lambda's post-parameter
+    declarator clauses (`noexcept`, trailing return type, trailing
+    requires-clause) are now checked in the call operator's function
+    context (accepted at namespace scope, matching clang 19 and 22),
+    `RequiresExprBody` is unwrapped for the local-lambda capture-default
+    check under `-fclang-compat=19` (matching clang 19 while preserving
+    clang 22's rejection unless `this` is capturable), and
+    `this_capturable` now checks open post-introducer lambdas so an
+    uncapturing enclosing lambda inside a member function or default member
+    initializer blocks `this` capture under clang 22.
+  - Verified `-Wextraneous-template-head` against `clang++-19` (plain
+    warning, no group) and `clang++-22` (default-error warning in
+    `-Wextraneous-template-head` across C++11–C++23, downgraded by
+    `-Wno-error=extraneous-template-head` and silenced by
+    `-Wno-extraneous-template-head`); kiln already matches both.
+- **WP-3954:** Explicit instantiation of a class template specialization
+  (`template struct O<int>;` / `extern template struct O<int>;`) now
+  propagates member specialization kind and point of instantiation onto its
+  defined non-template member functions (including `= default` and
+  `= delete`), static data members (out-of-line, `inline`, `constexpr`),
+  and member classes recursively in `instantiate_members_of`, skipping
+  friends, undefined members, explicit specializations, and
+  `exclude_from_explicit_instantiation` members. Duplicate explicit
+  instantiations (`[temp.spec.general]/5`) and `extern template`
+  declarations after definitions (`[temp.explicit]/11`) are diagnosed in
+  both member-after-class and class-after-member orders with clang's
+  unqualified member names and points of instantiation (including implicit
+  uses queued prior to the explicit instantiation).
+
+### Fixed (WP-3982)
+
+- Unqualified using-directives resolve directly declared, unique namespace
+  names without revisiting the directive graph for each name.
+- Driver integration tests use fresh, isolated scratch directories and
+  remove them on success.
+
+### Fixed (WP-3958, WP-3986a)
+
+- Diagnostic parity fixes matching clang 19 and clang 22:
+  - Added `-Wextern-c-compat` (`Group::ExternCCompat`, `sema_extern_c_compat`)
+    warning on C-like `struct`/`union` definitions in `extern "C"` contexts
+    that have size 0 in C and non-zero size in C++ (suppressing dependent,
+    templated, specialized, and instantiated records); `extern "C"` structs
+    whose only member is a variable, class, type-alias, or friend class
+    template still emit `-Wextern-c-compat` while member or friend function
+    templates do not, matching clang.
+  - Extended `[temp.pre]/6` `templates must have C++ linkage`
+    (`sema_template_c_linkage`, WP-3943) recovery across explicit/partial
+    specializations and nested templates inside class templates in `extern "C"`
+    (WP-3986a): enclosing class templates, partial specializations, and
+    explicitly specialized member classes in the same `extern "C"` block
+    suppress duplicate nested template diagnostics (including inside deferred
+    member function bodies), while function templates and generic lambdas in
+    `extern "C"` still diagnose nested local-class member templates, matching
+    clang 19 and 22.
+  - `internal_linkage` attribute checks (`check_internal_linkage_attrs`) now
+    consult `attr_merge_prev` so invalid variable and out-of-line static data
+    member redefinitions after a definition emit the `-Wignored-attributes`
+    `"attribute declaration must precede definition"` warning before the
+    redefinition error, while function redeclarations after a definition emit
+    `"'internal_linkage' attribute does not appear on the first declaration"`.
+  - Overload candidate filtering (`is_invalid_candidate`) keeps invalid
+    redefinitions of already-valid functions (whose canonical declaration is
+    valid) in free-call, member-call, operator, and address-of-overload sets
+    and candidate notes, while marking return-type-only redeclarations
+    (`sema_ovl_diff_return_type`) invalid so they neither duplicate candidate
+    notes nor cause spurious ambiguity.
+  - Conflicting storage-class and `constexpr`/`consteval`/`constinit`
+    specifier combinations (`cannot combine with previous '...' declaration
+    specifier`) no longer mark the `DeclSpec` invalid, keeping the preceding
+    valid specifier so subsequent calls and uses (such as `extern mutable int
+    bl(int); bl(1, 2);`) are still checked.
+  - PCH snapshot `FORMAT_VERSION` bumped to 231 (batch 8) for `sema_extern_c_compat`
+    (`Group::ExternCCompat`) and removal of `HeadBuild::c_linkage`; no BMI
+    capsule or BMI image schema changes.
+
+### Added (WP-3963, WP-3970, WP-3971, WP-3977)
+
+- Preprocessor provenance and skipped-macro recording in the opt-in
+  preprocessing record (`-fkiln-pp-record`) plus builtin-macro inspection,
+  requested by a tooling client (`spec/pp.md` "Preprocessing record"):
+  - **WP-3963:** An identical `-D` redefinition of an active predefined macro
+    (e.g. `-D_GNU_SOURCE` on `linux-gnu` C++ or `-D__STDC_HOSTED__=1`)
+    preserves `DefSource::Predefined` instead of switching to
+    `DefSource::CommandLine`. Added a 1-byte `Provenance` bitflag
+    (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) propagated transitively across
+    conditionals (`PpRecord::cond_provenance`, `#if`/`#ifdef`/`#ifndef`/
+    `#elif*`/`#else` chains and nested groups), across `#include` boundaries
+    via `FileFrame::base_prov`, definitions (`Definition::provenance`),
+    `#undef`s (`Undef::provenance`, sorted `undef_prov`, `skipped_macro_prov`
+    for skipped `#define`/`#undef` inside provenanced conditionals without
+    mutating `Interner`, and `push_prov` preserving `-U`/skipped provenance
+    across `push_macro`/`pop_macro`), and inclusions (`Inclusion::provenance`,
+    including `SkippedGuard` guard provenance and `SkippedOnce` `once_prov`
+    from `#pragma once`), with zero size growth on `Definition` (32 B),
+    `Undef` (24 B), `Conditional` (20 B), and `Inclusion` (72 B).
+  - **WP-3970:** `#define` and `#undef` directives inside skipped conditional
+    groups (including nested dead groups and skipped `#else`/`#elif`
+    branches) are now recorded in `PpRecord::skipped_macros()`
+    (`SkippedMacro`, `SkippedMacroIx`, `SkippedMacroKind::{Define, Undef}`,
+    `Full` scope only), kept strictly separate from `defs()`, `undefs()`, and
+    `MacroTable`. Uses read-only `Lexer::peek_macro_name_readonly` (linear
+    in macro-name length, matching live `kiln_lex` identifier rules for UTF-8
+    tables, UCNs, line splices, comments, and encoding prefixes), with zero
+    `Interner` / `Lexer` perturbation, zero diagnostics on malformed skipped
+    directives, and zero cost when recording is off or in `Structure` scope.
+  - **WP-3971:** `#define`, `#undef`, inclusion, and conditional directives
+    inside files entered via `-include` or `-imacros` (and transitively any
+    files `#include`d from them at any depth) carry `DefSource::ForcedInclude`
+    and `Provenance::CMDLINE`, preserving their physical file keys and include
+    contexts while propagating command-line provenance into downstream
+    conditionals and skipped-once/guard inclusions.
+  - **WP-3977:** Exposed `MacroDef::builtin(&self) -> Option<Builtin>` so
+    tooling clients can identify `__COUNTER__`, `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__`, and all other builtin macros
+    directly from `MacroTable` or `PpRecord::def(id).def`.
+  - `-fkiln-dump-pp-record` prints `forced-include`, `prov <flags>` (on `def`,
+    `undef`, `cond`, `inc`, `skipped-inc`, `skipped-def`, and `skipped-undef`
+    lines), and `skipped-def` / `skipped-undef` lines. Carried through PCH
+    snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration
+    images do not carry `PpRecord` and are unchanged).
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI
