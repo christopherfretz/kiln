@@ -1096,6 +1096,22 @@ impl<'a> AstBuilder<'a> {
         self.ast.decls.set_has_attrs(d);
     }
 
+    /// Prepends written attributes to the ones inherited while
+    /// matching an explicit function template specialization.
+    pub fn prepend_attrs(&mut self, d: DeclId, attrs: &[AttrId]) {
+        if attrs.is_empty() {
+            return;
+        }
+        let old = self.ast.attrs.of_decl(d);
+        let mut all = attrs.to_vec();
+        all.extend(self.ast.lists.iter::<AttrId>(old));
+        let list = self.ast.lists.push(&all);
+        if !self.ast.attrs.decl_attrs.refine(d, list) {
+            let _ = self.ast.attrs.decl_attrs.insert(d, list);
+        }
+        self.ast.decls.set_has_attrs(d);
+    }
+
     // ---------------------------------------------------------------------
     // Classes (spec/sema-class.md §8.1)
     // ---------------------------------------------------------------------

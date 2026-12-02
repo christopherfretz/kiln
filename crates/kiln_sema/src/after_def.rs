@@ -14,6 +14,7 @@
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId};
 use kiln_diag::DiagId;
 
@@ -93,6 +94,19 @@ impl Sema<'_, '_> {
             Some((n, p)) if n == d => p,
             _ => self.ast.prev(d),
         }
+    }
+
+    /// The first written function template specialization has already
+    /// adopted the match's attributes when its own attributes are checked.
+    /// For checks that compare these two lists, the match is now `d`.
+    pub(crate) fn first_function_spec_attr_match(&self, d: DeclId) -> Option<DeclId> {
+        (self.kind_of(d).is_function()
+            && self.ast.prev(d).is_none()
+            && self
+                .ast
+                .spec_info(d)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization))
+        .then_some(d)
     }
 
     /// The definition of `d`'s entity that an earlier declaration is

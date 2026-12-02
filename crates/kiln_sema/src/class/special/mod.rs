@@ -508,19 +508,15 @@ impl Sema<'_, '_> {
             self.invalidate(f);
             return;
         }
-        // The declaration kiln makes for an explicit specialization's
-        // specialization (`template<> void f<int>() = delete;`), or the
-        // instantiated member a member specialization redeclares
-        // (`template<> void C<int>::q() = delete;`), does not count
-        // (clang skips its implicit one the same way).
+        // A non-template member specialization still follows its
+        // instantiated declaration (`template<> void C<int>::q() =
+        // delete;`). That initial declaration does not count.
         if let Some(p) = self.ast.prev(f)
             && self.ast.definition(p).is_none_or(|d| d == f)
             && !(self.ast.prev(p).is_none()
-                && (self.ast.spec_info(p).is_some_and(|(_, s)| {
-                    s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
-                }) || self.ast.member_spec_info(p).is_some_and(|(_, m)| {
+                && self.ast.member_spec_info(p).is_some_and(|(_, m)| {
                     m.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
-                })))
+                }))
         {
             let m = self.diag(DiagId::sema_deleted_not_first, loc);
             let m = self.note_prev(m, p, false);
@@ -528,8 +524,8 @@ impl Sema<'_, '_> {
             self.invalidate(f);
             return;
         }
-        // Deletion is read off the first declaration: an explicit
-        // specialization's is kiln's specialization declaration.
+        // Deletion is read off the first declaration, which may be the
+        // instantiated declaration of a non-template member.
         for g in [f, first] {
             self.ast.decls.mark_function(g, FnSpec::new().with_deleted(true));
             if let Some(m) = msg {
