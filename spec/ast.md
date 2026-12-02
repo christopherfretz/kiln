@@ -1090,7 +1090,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
       search chain before the use. An unaffected use before the edit
       front keeps its original decision. An unverified change to a base
       lookup can affect a kept use even when the edit touches a different
-      name. The view refuses to read a carrier separately from a tag
+      name. The route check includes enclosing directives whose written
+      names may bind differently after a namespace or namespace alias
+      edit. The view refuses to read a carrier separately from a tag
       declaration it introduces.
   - Stage 0 uses position-independent L1 and treats a created
     destination's earliest opening as unknown. L1 can refuse a separate

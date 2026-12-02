@@ -873,3 +873,34 @@ fn absent_elaborated_evidence_refuses_kept_tag_queries_after_a_cut() {
     let cf = NsCounterfactual { remove: &remove, ..Default::default() };
     assert!(matches!(unit.qe("N", "Plain", &cf), NsViewError::Unanswerable(_)));
 }
+
+#[test]
+fn a_kept_ancestor_directive_can_rebind_after_a_layout_edit() {
+    for found in [false, true] {
+        let (good, bad) = if found { ("struct Plain {};", "") } else { ("", "struct Plain {};") };
+        let src = format!(
+            "namespace Good {{ {good} }} namespace Bad {{ {bad} }} namespace A = Good; \
+             namespace S {{ namespace A = ::Bad; }} \
+             namespace N {{ using namespace A; namespace Child {{ void h(struct Plain*); }} }}"
+        );
+        let u = parse(&src);
+        let (add, remove) = move_view(&u, "S", "N", &["A"]);
+        let moved = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        let new = [NewNs { parent: NsRef::Real(u.ns("N")), name: u.sym("A"), inline: false }];
+        let created = NsCounterfactual { new_ns: &new, ..Default::default() };
+        assert_eq!(found_count(&u, "N::Child", "Plain"), usize::from(!found));
+        // Creating an empty N::A matters only when the old directive
+        // found Plain. Moving S::A swaps the two namespaces either way.
+        for cf in [Some(&moved), found.then_some(&created)].into_iter().flatten() {
+            let rewrite = moved_sources(&u, cf).expect("spellable layout");
+            assert_eq!(found_count(&parse(&rewrite[0]), "N::Child", "Plain"), usize::from(found));
+            let at = NsRef::Real(u.ns("N::Child"));
+            let answer = lookup_in_namespace(&u.ast, at, u.id("Plain"), cf);
+            assert!(
+                matches!(answer, Err(NsViewError::Unanswerable(_))),
+                "{src}, created namespaces={}: {answer:?}",
+                cf.new_ns.len()
+            );
+        }
+    }
+}

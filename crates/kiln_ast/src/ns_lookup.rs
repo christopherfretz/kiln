@@ -1157,7 +1157,10 @@ struct TagEdits {
     removed: HashSet<usize>,
     changed: HashSet<DeclName>,
     added_types: HashMap<DeclName, HashSet<NsRef>>,
+    /// A lookup can see a different namespace or alias along a route.
     changes_routes: bool,
+    /// The set of edges or scope parents changes directly.
+    changes_graph: bool,
     changes_types: bool,
 }
 
@@ -2319,8 +2322,11 @@ impl<'a, 'c> View<'a, 'c> {
     fn tag_edits(&self, table: &crate::written_refs::NsLayout) -> &TagEdits {
         self.tag_edits.get_or_init(|| {
             let ast = self.ast;
-            let mut edits =
-                TagEdits { changes_routes: !self.cf.rehome_ns.is_empty(), ..TagEdits::default() };
+            let mut edits = TagEdits {
+                changes_routes: !self.cf.new_ns.is_empty(),
+                changes_graph: !self.cf.rehome_ns.is_empty(),
+                ..TagEdits::default()
+            };
             for (adding, &(at, d)) in self
                 .cf
                 .add
@@ -2330,8 +2336,10 @@ impl<'a, 'c> View<'a, 'c> {
             {
                 let at = self.norm(at);
                 let text = self.using_of(d).unwrap_or(d);
-                if ast.decls.get(d).kind() == DeclKind::UsingDirective {
-                    edits.changes_routes = true;
+                match ast.decls.get(d).kind() {
+                    DeclKind::UsingDirective => edits.changes_graph = true,
+                    DeclKind::NamespaceAlias => edits.changes_routes = true,
+                    _ => {}
                 }
                 for r in std::iter::once(d).chain(ast.using_shadows(text)) {
                     if self.type_entry(NsRef::Real(r)) {
@@ -2368,8 +2376,16 @@ impl<'a, 'c> View<'a, 'c> {
             return why.map_or(Ok(()), Err);
         }
         let Some(table) = self.layout_evidence() else {
-            return match self.cf.add.first().or_else(|| self.cf.remove.first()) {
-                Some(&(_, d)) if self.unit_has_tag(name) => Err(d),
+            let edited = self
+                .cf
+                .add
+                .first()
+                .or_else(|| self.cf.remove.first())
+                .map(|&(_, d)| d)
+                .or_else(|| self.cf.rehome_ns.first().map(|&(d, _)| d))
+                .or_else(|| (!self.cf.new_ns.is_empty()).then(|| self.real_above(NsRef::New(0))));
+            return match edited {
+                Some(d) if self.unit_has_tag(name) => Err(d),
                 _ => Ok(()),
             };
         };
@@ -2387,8 +2403,9 @@ impl<'a, 'c> View<'a, 'c> {
                 })
             })
             .or_else(|| {
-                let name_changed = edits.changes_routes || edits.changed.contains(&name);
-                if !name_changed && !edits.changes_types {
+                let scope_changed =
+                    edits.changes_routes || edits.changes_graph || edits.changes_types;
+                if !scope_changed && !edits.changed.contains(&name) {
                     return None;
                 }
                 rows.iter().find_map(|&i| {
@@ -2403,9 +2420,8 @@ impl<'a, 'c> View<'a, 'c> {
                     // A changed base name can move a kept tag into or
                     // out of the lookup even though this name was never
                     // directly edited.
-                    let base_changed = (edits.changes_types || edits.changes_routes)
-                        && !self.no_enclosing_bases(use_.context);
-                    (base_changed || (name_changed && !self.kept_elaborated_use(use_, edits)))
+                    let base_changed = scope_changed && !self.no_enclosing_bases(use_.context);
+                    (base_changed || !self.kept_elaborated_use(use_, edits))
                         .then_some(Self::elaborated_decl(use_))
                 })
             });
@@ -2530,12 +2546,17 @@ impl<'a, 'c> View<'a, 'c> {
                         .any(|r| r.index() <= use_.before && self.tag_decl_survives(r))
             }
             ElaboratedOutcome::Declared(d) => {
-                if self.tag_apart(d) || edits.changes_routes {
+                if self.tag_apart(d) || edits.changes_graph {
                     return false;
                 }
-                let Some(added) = edits.added_types.get(&use_.name) else { return true };
+                let added = edits.added_types.get(&use_.name);
+                if added.is_none() && !edits.changes_routes && !edits.changes_types {
+                    return true;
+                }
+                // Even with no new edges or tag additions, an enclosing
+                // directive can now read a different namespace alias.
                 self.visible_from(NsRef::Real(use_.namespace))
-                    .is_some_and(|visible| added.is_disjoint(&visible))
+                    .is_some_and(|visible| added.is_none_or(|added| added.is_disjoint(&visible)))
             }
         }
     }
