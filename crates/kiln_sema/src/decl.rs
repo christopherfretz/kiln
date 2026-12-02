@@ -13324,7 +13324,7 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 self.ast.add_using_directive(e, nominated);
-                self.written_walk_prov.udir_unique.clear();
+                self.note_udir_decl(e, nominated, d);
             }
         }
         d

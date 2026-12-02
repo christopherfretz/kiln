@@ -4612,7 +4612,8 @@ After `exp=` (§18.6), in this order and each only when present:
   the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
   `routes=` prints `incomplete` when `ROUTES_COMPLETE` is clear, `none`
   for an empty complete route set (member or built-in selection), or
-  comma-separated `ord(<scope>[,udir=<u@l:c>]-><found>)`,
+  comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
+  (a directive chain joined by `>`, §18.16.4, WP-3961),
   `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
 
 #### 18.7.6 Cost
@@ -7933,18 +7934,86 @@ operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
 `routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
 and `RouteKind` is:
 
-- `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
-  the namespace, translation unit, or function owning the block scope in
-  which ordinary lookup stopped, and `udir` is the direct `UsingDirective`
-  that made `found` visible, if any. A single-hop direct `using namespace`
-  directive (including one declared in an inline namespace of the holding
-  namespace) produces a complete route; when a matching namespace was
-  reached transitively through a chain of `using namespace` directives
-  (length ≥ 2) or via more than one directive path (deduplicated during
-  the walk, or duplicate directives in the same namespace), route
-  collection fails closed (`ROUTES_COMPLETE` clear, empty `routes`);
+- `Ordinary { scope: DeclId, udir: Option<UdirPath> }`, where `udir` is
+  the path of using-directives that made `found` visible, if any, and
+  `scope` is the namespace, translation unit, or function owning the block
+  scope in which `found` appears to ordinary lookup (see "Directive
+  paths" below);
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`.
+
+**Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
+of one directive or `Chain(UdirChainId)` for two or more; the table
+interns chains (`WrittenRefs::intern_udir_path`, `udir_chain`), and
+`WrittenRefs::udir_path(&UdirPath)` / `route_udirs(&Route) -> &[DeclId]`
+give the directives as one slice either way (empty for a route without
+directives). A path lists its directives in order: the first is active in
+a scope of the lookup ([basic.lookup.unqual]/2: a block scope or a
+namespace scope the lookup point is in, the namespace's inline namespace
+set included), each later one inhabits the namespace (or one of its
+inline namespaces) that the one before it nominates
+([namespace.udir]/4), and the last nominates the namespace whose lookup
+table holds `found`. The rules:
+
+- **One route per path.** Every distinct path that makes `found` visible
+  where the lookup stopped gets its own route: two directives nominating
+  the same namespace (in one scope, as a source file and a file it
+  includes both write; in a block scope and an enclosing namespace; in a
+  namespace and one of its inline namespaces) give two routes, a diamond
+  (two paths into one namespace) gives one route per path, and a step
+  whose namespace holds several directives nominating the next
+  namespace multiplies the paths through it. Identical paths (the same
+  directives, as when an inline namespace's directive is seen from the
+  namespace itself and from the inline namespace) give one route.
+- **Simple paths.** A path visits each namespace at most once, so a cycle
+  of directives (`p` nominates `q`, `q` nominates `p`) ends the walk and
+  adds no route beyond the paths without the cycle.
+- **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
+  nearest namespace (or the translation unit) enclosing both the
+  nominated namespace holding `found` and the namespace that stands for
+  the first directive's scope (that namespace, or the innermost
+  namespace enclosing a block scope): for a chain, the first directive's
+  scope counts, not the scopes of the later directives (a directive
+  reached transitively is active in the scope of the first). A path
+  counts only when the namespace scope where lookup stopped encloses its
+  `scope`; one whose names appear farther out was never searched.
+- **Order.** Routes without directives come first, in lookup order;
+  then the directive routes, sorted by their paths compared directive by
+  directive in declaration order (the order the directives were
+  declared in the translation unit, a precompiled prefix's and an
+  imported unit's before the importer's own).
+- **Fail closed (C5).** Route collection clears `ROUTES_COMPLETE` when a
+  step's namespace holds no directive nominating the next namespace (a
+  directive the walk saw but whose declaration is not in the AST), and
+  when the paths exceed `MAX_UDIR_PATH_STEPS` (2^18 arrivals visited
+  plus directives written; a lattice of diamonds has exponentially many
+  paths).
+- **Cost.** The walk records the directive graph it explores (one edge
+  per directive table entry it pops) only when provenance is asked for,
+  and keeps it only when the scope it stopped in has a directive hit.
+  Route collection indexes that graph once, enumerates the simple paths
+  backwards from the hit's namespace, and maps each step to directive
+  declarations through a per-namespace index built by one scan of the
+  namespace's members and extended as directives are declared
+  (`note_udir_decl`): linear in the directives on the paths it reports.
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`udir_path_routes_scale_linearly`) checks a star of 1000 namespaces
+  each nominating one hub (1000 two-directive routes), 1000 directives
+  to one namespace in one scope (1000 one-directive routes) and a chain
+  of 1000 directives (one 1000-directive route), each whole compile under
+  one second in a debug build. The unqualified walk itself
+  (`visible_using_directives`) indexes the namespaces it has reached by
+  hash once there are more than 16 and takes the entries consumed at a
+  scope in one stable pass; both were linear per directive before, so a
+  scope with N directives cost O(N^2) per lookup. An unqualified lookup
+  still visits every directive in scope, so N unqualified namespace
+  names in N directives of one scope cost O(N^2) overall (the test's
+  file-scope directives are written `using namespace ::n;`).
+- **Dump.** A one-directive route prints `udir=<ns>@<l:c>` as before
+  WP-3961; a chain prints its directives joined by `>`:
+  `ord(<scope>,udir=<ns1>@<l:c>><ns2>@<l:c>->found)` (§18.7.5). A client
+  of the API tells them apart by the `UdirPath` variant or by the length
+  of `route_udirs`.
 
 `found` is the visible declaration as lookup returned it, **before
 shadows are stripped** and without collapsing redeclarations across
@@ -7970,21 +8039,27 @@ function declaration).
   namespace of the using-declaration; a function declared in an inline
   namespace `v1` gets no second route through its enclosing namespace).
   For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
-  `Ordinary { scope, udir }`, `udir` (when `Some`) is a `UsingDirective`
-  whose nominated namespace encloses `found` (up to inline namespaces)
-  and `scope` is a namespace or translation unit; when `udir` is `None`,
+  `Ordinary { scope, udir }`, when `udir` is `Some`, every directive of
+  the path is a `UsingDirective`, the last one's nominated namespace
+  encloses `found` (up to inline namespaces), each earlier one nominates
+  the namespace (up to inline namespaces) holding the next, and `scope`
+  is a namespace or translation unit enclosing the last nominated
+  namespace; when `udir` is `None`,
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
   `found`.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
-  **Fail closed:** if a route cannot be computed exactly (for example, a
-  dependent token-less operator whose definition-context ordinary walk
-  provenance was not stored, a matching namespace reached transitively
-  through a `using namespace` chain or via deduplicated/duplicate
-  directives, or a `UdirVia` that cannot be mapped to a unique directive),
-  `ROUTES_COMPLETE` is left clear and no partial list is marked complete.
+  **Fail closed:** if a route cannot be computed exactly, `ROUTES_COMPLETE`
+  is left clear and no partial list is marked complete. The cases that
+  remain (WP-3961 completed directive chains and several directives to
+  one namespace): a dependent token-less selection whose
+  definition-context ordinary walk provenance was not stored (some
+  `operator co_await` and defaulted-comparison rows),
+  an ordinary lookup that stopped in a class scope, a directive path step
+  that maps to no directive declaration, and directive paths past
+  `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
@@ -8006,9 +8081,15 @@ function declaration).
 - **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
   slices, `route_sets`, `route_names`, `route_items`, and
   `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
-  route flags, intern uniqueness, and id bounds). The module image `refs`
-  section carries `AdlSetRec` bringers, `route_strings`, `route_sets`,
-  `spec_ord_routes`, and per-row `routes` indices (`IMAGE_VERSION` 120).
+  route flags, intern uniqueness, and id bounds; since WP-3961
+  `FORMAT_VERSION` 221 also carries the directive chains `udir_chains` /
+  `udir_chain_items`, validated as in-range spans of two or more
+  directives interned once, every `UdirPath::Chain` of a route in range).
+  The module image `refs` section carries `AdlSetRec` bringers,
+  `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
+  indices (`IMAGE_VERSION` 120; since WP-3961, 122, `route_chains` after
+  `route_strings` and route tag 3 for an `Ordinary` route through a
+  chain, `b` its index).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):
@@ -8046,7 +8127,19 @@ function declaration).
   `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
   `adl_routes_and_bringers_round_trip_through_module_image`), and
-  `tests/conformance/written_refs/adl-routes.cpp`.
+  `tests/conformance/written_refs/adl-routes.cpp`. Directive paths
+  (WP-3961): `crates/kiln_ast/src/written_refs_carry.rs`
+  (`udir_chains_round_trip_and_validate`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`transitive_and_multi_path_using_directive_routes_are_complete`,
+  `udir_path_routes_scale_linearly`), the C4 path checks of
+  `routes_and_bringers_satisfy_invariants`, and
+  `tests/conformance/written_refs/udir-paths-*.cpp` (two directives, two-
+  and three-directive chains, a diamond, a cycle, block-scope, enclosing
+  and inline-namespace directives, and dependent calls in a function
+  template, a class template and a block scope, with one golden for a
+  textual include and a precompiled header and one for a module image
+  and its replay), `udir-chains.cpp` and `inst-udir.cpp`.
 
 ## 19. The declaration-extent table (WP-2090)
 

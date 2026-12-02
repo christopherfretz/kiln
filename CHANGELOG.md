@@ -156,6 +156,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   does. `SourceManager::loc_in_range_of` and
   `SourceManager::one_space_range`, `SourceManager::gap_range`, and
   `kiln_lex::is_unicode_whitespace`.
+
+### Added (WP-3961)
+
+- Written-reference lookup routes (spec/ast.md §18.16.4): an unqualified
+  call or operator found through using-directives gets one complete
+  `Ordinary` route per directive path instead of `routes=incomplete`:
+  several directives nominating the same namespace (in one scope, as a
+  source file and a file it includes both write, or in a block scope, an
+  enclosing namespace and an inline namespace) give one route each, and a
+  chain of directives (`b` nominates `c`, `c` nominates `a`) gives one
+  route naming the whole path, a diamond one route per path, a cycle no
+  extra route. `scope` follows [namespace.udir]/2 (the nearest namespace
+  enclosing the nominated namespace and the first directive's scope).
+  Routes through directives are ordered by their directives in
+  declaration order.
+- `RouteKind::Ordinary::udir` is now an `Option<UdirPath>`:
+  `UdirPath::One(DeclId)` for one directive, `UdirPath::Chain(UdirChainId)`
+  for two or more (interned; `WrittenRefs::udir_chain`), with
+  `WrittenRefs::udir_path` and `WrittenRefs::route_udirs` returning the
+  directives as a slice either way. The dump keeps `udir=X` for one
+  directive and prints a chain as `udir=X>Y`. Carried by precompiled
+  headers (snapshot format 221) and module images (image version 122).
+- Unqualified lookup with many using-directives in scope: the walk's
+  directive set is indexed by hash and the directives consumed at a scope
+  are taken in one pass (each was a linear scan per directive).
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
