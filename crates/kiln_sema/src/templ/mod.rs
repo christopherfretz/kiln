@@ -1754,7 +1754,7 @@ impl Sema<'_, '_> {
     pub(crate) fn spec_of_member_of_unspecialized(&mut self, loc: Loc) -> bool {
         // The declaration's own context, not its qualifier's that a
         // declarator scope entered.
-        let lexical = self.declarator_records.last().map_or(self.ctx, |r| r.2);
+        let lexical = self.declarator_records.last().map_or(self.ctx, |r| r.saved_ctx);
         if !matches!(self.kind_of(lexical), DeclKind::Namespace | DeclKind::TranslationUnit) {
             return false;
         }

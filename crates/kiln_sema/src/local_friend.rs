@@ -472,14 +472,18 @@ impl Sema<'_, '_> {
     /// [`Sema::is_hidden_local_friend`]). `None`: not a friend of a local
     /// class. GCC follows the rule; clang looks outside the block (an
     /// outer block's or a namespace's class is befriended).
+    /// Replaying a tag owned by the block preserves that scope even if
+    /// the instantiated class now has additional bases to search.
     pub(crate) fn act_on_local_friend_tag(
         &mut self,
         keyword: kiln_ast::types::TagKeyword,
         n: Symbol,
         loc: Loc,
         nloc: Loc,
+        reintroducing_block_tag: bool,
     ) -> Option<DeclId> {
-        use kiln_ast::friend_form::FriendBindingRule::InnermostNamespace;
+        use crate::lookup::LookupKind;
+        use kiln_ast::friend_form::FriendBindingRule::{EnclosingClass, InnermostNamespace};
 
         let c = self.current_class()?.record;
         if !self.is_local_class(c) {
@@ -497,15 +501,30 @@ impl Sema<'_, '_> {
                 prev = s.find(n, Ns::Tag);
                 break;
             }
-            if s.kind == ScopeKind::Record
-                && let Some(e) = s.entity
+            if !reintroducing_block_tag
+                && s.kind == ScopeKind::Record
+                && let Some(record) = s.entity
             {
-                let found: Vec<DeclId> =
-                    self.ast.lookup_local(e, DeclName::ident(n)).iter().collect();
-                prev =
-                    found.into_iter().rev().find(|&d| crate::lookup::is_tag_kind(self.kind_of(d)));
-                if prev.is_some() {
-                    break;
+                let name = DeclName::ident(n);
+                let found = self.lookup_in_class_unqual(record, name, LookupKind::Tag);
+                if let Some(&tag) = found.decls.first() {
+                    let ambiguous = self.diagnose_member_ambiguity(&found, name, nloc);
+                    if !ambiguous {
+                        if self.tag_matches(tag, keyword) {
+                            self.check_found_access(&found, nloc);
+                        } else {
+                            self.diag_wrong_tag(sym_str(self, n), loc, tag);
+                        }
+                    }
+                    let via = found.shadow(0).and_then(|shadow| self.ast.shadow_using(shadow));
+                    self.mark_type_referenced(tag);
+                    self.prepare_friend_tag_binding(
+                        EnclosingClass,
+                        (!ambiguous).then_some(tag),
+                        via.filter(|_| !ambiguous),
+                        false,
+                    );
+                    return Some(tag);
                 }
             }
         }

@@ -599,6 +599,74 @@ pub enum UdirPath {
     Chain(UdirChainId),
 }
 
+/// Provenance of the first using-directive path for a written reference
+/// (spec/ast.md §18.16.4, WP-4004).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
+pub enum RefUdirPath {
+    /// The row has no selected path through a using-directive.
+    #[default]
+    Absent,
+    /// One complete path, in lookup discovery order.
+    Complete(UdirPath),
+    /// Lookup reached the declaration through a directive, but its full
+    /// path could not be verified. No partial path is exposed.
+    FailClosed,
+}
+
+impl crate::Ast {
+    /// The first verified using-directive path of a written reference
+    /// (WP-4004), starting with the directive active at the lookup site.
+    /// An empty slice represents an absent or fail-closed path.
+    pub fn udir_path(&self, id: WrittenRefId) -> &[DeclId] {
+        self.written_refs.ref_udir_path(id)
+    }
+
+    /// The written reference's directive path status. Exhaustive route
+    /// enumeration and the first verified path have separate statuses.
+    pub fn udir_path_status(&self, id: WrittenRefId) -> RefUdirPath {
+        self.written_refs.ref_udir_path_status(id)
+    }
+
+    /// The definition-time path of the candidate this specialization selected.
+    pub fn spec_udir_path(&self, row: &SpecRef) -> &[DeclId] {
+        self.udir_candidate(row.how, row.entity, row.found)
+            .map_or(&[], |d| self.written_refs.pattern_udir_path(row.entry, d))
+    }
+
+    /// The directive path status of a per-specialization row.
+    pub fn spec_udir_path_status(&self, row: &SpecRef) -> RefUdirPath {
+        self.udir_candidate(row.how, row.entity, row.found).map_or(RefUdirPath::Absent, |d| {
+            self.written_refs.pattern_udir_path_status(row.entry, d)
+        })
+    }
+
+    /// The definition-time path of the candidate this substitution selected.
+    pub fn subst_udir_path(&self, row: &SubstRef) -> &[DeclId] {
+        self.udir_candidate(row.how, row.entity, row.found)
+            .map_or(&[], |d| self.written_refs.pattern_udir_path(row.entry, d))
+    }
+
+    /// The directive path status of a substitution-key row.
+    pub fn subst_udir_path_status(&self, row: &SubstRef) -> RefUdirPath {
+        self.udir_candidate(row.how, row.entity, row.found).map_or(RefUdirPath::Absent, |d| {
+            self.written_refs.pattern_udir_path_status(row.entry, d)
+        })
+    }
+
+    fn udir_candidate(
+        &self,
+        how: RefLookup,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+    ) -> Option<DeclId> {
+        if matches!(how, RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified) {
+            entity.map(|d| self.first(self.strip_shadow(found.unwrap_or(d))))
+        } else {
+            None
+        }
+    }
+}
+
 /// The id of an interned chain of two or more using-directives (index + 1;
 /// spec/ast.md §18.16.4, WP-3961): equal ids hold identical chains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
@@ -791,6 +859,7 @@ type FoundKey = (RefLookup, u8, Box<[FoundDecl]>);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 struct RefExtra {
     udir: Option<DeclId>,
+    path: RefUdirPath,
     adl: Option<AdlSetId>,
     routes: Option<RouteSetId>,
 }
@@ -1183,6 +1252,10 @@ pub struct WrittenRefs {
     /// declaration's first declaration), for the rows of the
     /// specializations that select it (§18.9.1).
     spec_udirs: HashMap<(WrittenRefId, DeclId), DeclId>,
+    /// The first complete path, or fail-closed state, for each nominated
+    /// dependent candidate. Specialization and substitution rows select it
+    /// with the same key as `spec_udirs` (WP-4004).
+    pattern_udir_paths: HashMap<(WrittenRefId, DeclId), RefUdirPath>,
     /// The found set of each dependent entry whose definition lookup ran
     /// (§18.12), by entry: sorted by construction (the row is made with
     /// its entry).
@@ -2339,7 +2412,8 @@ impl WrittenRefs {
             None => {
                 if let Some(x) = self.extra.get_mut(&id) {
                     x.udir = None;
-                    if x.adl.is_none() && x.routes.is_none() {
+                    x.path = RefUdirPath::Absent;
+                    if *x == RefExtra::default() {
                         self.extra.remove(&id);
                     }
                 }
@@ -2429,6 +2503,35 @@ impl WrittenRefs {
         match p {
             UdirPath::One(d) => std::slice::from_ref(d),
             UdirPath::Chain(c) => self.udir_chain(*c),
+        }
+    }
+
+    /// The first verified using-directive path of entry `id`.
+    pub fn ref_udir_path(&self, id: WrittenRefId) -> &[DeclId] {
+        self.extra.get(&id).map_or(&[], |extra| self.resolve_ref_udir_path(&extra.path))
+    }
+
+    /// Entry `id`'s path status, independent of the status of all its routes.
+    pub fn ref_udir_path_status(&self, id: WrittenRefId) -> RefUdirPath {
+        self.extra.get(&id).map_or(RefUdirPath::Absent, |extra| extra.path)
+    }
+
+    /// Records the path status for an entry with a selected declaration.
+    pub fn set_ref_udir_path(&mut self, id: WrittenRefId, path: RefUdirPath) {
+        if path != RefUdirPath::Absent {
+            self.extra.entry(id).or_default().path = path;
+        } else if let Some(extra) = self.extra.get_mut(&id) {
+            extra.path = path;
+            if *extra == RefExtra::default() {
+                self.extra.remove(&id);
+            }
+        }
+    }
+
+    fn resolve_ref_udir_path<'a>(&'a self, status: &'a RefUdirPath) -> &'a [DeclId] {
+        match status {
+            RefUdirPath::Complete(path) => self.udir_path(path),
+            RefUdirPath::Absent | RefUdirPath::FailClosed => &[],
         }
     }
 
@@ -2598,6 +2701,31 @@ impl WrittenRefs {
     /// particular order.
     pub fn pattern_udirs(&self) -> impl Iterator<Item = ((WrittenRefId, DeclId), DeclId)> + '_ {
         self.spec_udirs.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// Remembers the path for a nominated candidate from a pattern's
+    /// definition-time lookup. `decl` is its canonical first declaration.
+    pub fn note_pattern_udir_path(&mut self, id: WrittenRefId, decl: DeclId, path: RefUdirPath) {
+        if self.on && !self.no_nodes && path != RefUdirPath::Absent {
+            self.pattern_udir_paths.insert((id, decl), path);
+        }
+    }
+
+    /// The first verified path of a definition-time candidate `decl`.
+    pub fn pattern_udir_path(&self, id: WrittenRefId, decl: DeclId) -> &[DeclId] {
+        self.pattern_udir_paths.get(&(id, decl)).map_or(&[], |p| self.resolve_ref_udir_path(p))
+    }
+
+    /// The status of a definition-time candidate's path.
+    pub fn pattern_udir_path_status(&self, id: WrittenRefId, decl: DeclId) -> RefUdirPath {
+        self.pattern_udir_paths.get(&(id, decl)).copied().unwrap_or_default()
+    }
+
+    /// All recorded candidate paths for the image writers, in unspecified order.
+    pub fn pattern_udir_paths(
+        &self,
+    ) -> impl Iterator<Item = ((WrittenRefId, DeclId), RefUdirPath)> + '_ {
+        self.pattern_udir_paths.iter().map(|(&k, &v)| (k, v))
     }
 
     /// The dependent entry made from the pattern node `n`.
@@ -3493,6 +3621,7 @@ impl WrittenRefs {
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
+        self.pattern_udir_paths.retain(|(id, _), _| id.index() < n);
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
@@ -3717,11 +3846,13 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
+        let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
         // A miss in the list and in its index.
         let miss = (size_of::<SpecMiss>() as u64) * 3;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let live = self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
+            + self.pattern_udir_paths.len() as u64 * path
             + self.spec_ord_routes.len() as u64 * ord
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
@@ -3729,6 +3860,7 @@ impl WrittenRefs {
             + self.spec_misses.len() as u64 * miss;
         let reserved = self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
+            + self.pattern_udir_paths.capacity() as u64 * path
             + self.spec_ord_routes.capacity() as u64 * ord
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
