@@ -99,6 +99,9 @@ const CLASSIFY_MEMO_MAX: usize = 4096;
 pub(crate) struct ClassifyMemo {
     stamp: u64,
     map: kiln_source::fx::FxHashMap<(Symbol, Option<DeclId>, bool), NameClass>,
+    /// Namespace declarations are indexed as the AST grows, independent of
+    /// the stamp for the currently visible bindings.
+    pub(crate) namespaces: crate::lookup::NamespaceNameIndex,
     /// Memo for [`Sema::subobjects_have_constexpr_dtor`] in C++20 (WP-3948),
     /// keyed by completed class definition `DeclId`, so deep multi-field
     /// class DAGs stay linear instead of exponential. Kept inside this

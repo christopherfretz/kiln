@@ -762,13 +762,14 @@ impl Parser<'_, '_> {
             };
             let nl = self.bump().span.lo;
             let n_hi = self.prev_end();
+            let found = self.s.lookup_namespace_candidates(qual, n);
+            let named = found.decls.first().copied();
             if self.s.records_written_refs() {
                 // The nominated namespace as written: a namespace alias
                 // names the alias (spec/ast.md §18.4).
-                let ns = self.s.lookup_namespace_name(qual, n);
                 self.s.note_written_decl_name(
                     Span::new(nl, n_hi),
-                    ns,
+                    named,
                     RefRole::UsingDirective,
                     link,
                     false,
@@ -776,17 +777,11 @@ impl Parser<'_, '_> {
             }
             // Two namespaces found (an inline namespace's and its
             // parent's): ambiguous, the directive dropped (WP-3856).
-            if self.s.diagnose_ambiguous_namespace_name(qual, n, nl) {
+            if self.s.diagnose_ambiguous_namespace_name(qual, n, nl, &found) {
                 self.skip_to_semi();
                 return Vec::new();
             }
-            // [namespace.udir]/1: only namespace names are considered, so
-            // a function of the same name does not hide the namespace.
-            let ns = match self.s.classify_name(n, qual) {
-                NameClass::Namespace(ns) => Some(ns),
-                _ => self.s.lookup_namespace_name(qual, n).map(|d| self.s.ast.resolve_alias(d)),
-            };
-            let Some(ns) = ns else {
+            let Some(ns) = named.map(|d| self.s.ast.resolve_alias(d)) else {
                 self.s.error(DiagId::parse_expected_namespace_name, nl);
                 self.skip_to_semi();
                 return Vec::new();

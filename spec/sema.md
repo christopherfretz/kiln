@@ -726,6 +726,17 @@ translation unit that fails costs about what it costs clang:
   - A context scope searches its entity's table, then the namespaces
     nominated by its `using namespace` directives, transitively, as
     [namespace.udir]/2 requires.
+  - **Namespace names** ([namespace.udir]/1, WP-3982). Namespace-only
+    lookup can use a direct binding when the spelling has one canonical
+    namespace declaration or alias and its declaring namespace is open.
+    A directive can contribute that binding at the declaring scope or
+    an enclosing namespace. The declaration arena supplies the name
+    index incrementally. Names with multiple candidates or without a
+    visible direct binding search the full using-directive graph.
+    Parsing a using-directive shares the result for its target,
+    ambiguity diagnostic, and written name. The structural scaling test
+    `parse_scaling::namespace_directive_names` counts the directive walk
+    and the index work for both a single scope and a dense graph.
   - If several *different* entities are found at one level, lookup
     reports `reference to 'x' is ambiguous`, with candidate notes.
     The notes follow clang's order (`ambiguity_order`, WP-179): for an

@@ -12,6 +12,8 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::many_single_char_names, reason = "d(ir), o(utput), r(eplay), s(napshot)")]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -20,9 +22,8 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh scratch directory with `files` (parents created).
-fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pchsearch-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+fn tree(name: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     for (f, t) in files {
         let p = d.join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

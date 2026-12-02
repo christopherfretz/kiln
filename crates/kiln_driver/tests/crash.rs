@@ -4,6 +4,8 @@
 //! binary crashing on purpose (`-fkiln-crash-for-testing=<phase>`).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -14,12 +16,8 @@ fn kilnpp() -> PathBuf {
 }
 
 /// A fresh directory for one test, holding `a.cpp`.
-fn workdir(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("crash-tests").join(name);
-    if d.exists() {
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-    std::fs::create_dir_all(&d).unwrap();
+fn workdir(name: &str) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     std::fs::write(d.join("a.cpp"), "#define N 1\nint first = N;\nconstexpr int two = 2;\n")
         .unwrap();
     d
