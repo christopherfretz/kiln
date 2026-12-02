@@ -164,6 +164,97 @@ static_assert(integer(0) == 1 && floating(0.0) == 2);
 }
 
 #[test]
+fn directive_path_follows_the_raw_declaration_selected_by_lookup() {
+    let src = r"namespace T {
+int tf(int);
+int tf(long);
+int tx;
+}
+namespace UD {
+using T::tf;
+using T::tx;
+}
+namespace Z6 {
+using namespace ::T;
+using namespace ::UD;
+int g() { return tf(1) + tx; }
+int (*p)(int) = tf;
+int (*q)(long) = &tf;
+}
+namespace Z7 {
+using namespace ::UD;
+using namespace ::T;
+int g() { return tf(1) + tx; }
+int (*p)(int) = tf;
+int (*q)(long) = &tf;
+}
+";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        for (line, directive, via_shadow) in [(13, 12, true), (20, 19, false)] {
+            for (at, entity_line) in [
+                ((line, 18), 2),     // call selects tf(int)
+                ((line, 26), 4),     // variable
+                ((line + 1, 17), 2), // pointer conversion selects tf(int)
+                ((line + 2, 19), 3), // address selects tf(long)
+            ] {
+                let id = entry_at(refs, sm, at);
+                let row = refs.get(id);
+                let entity = row.entity.expect("a resolved declaration");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, entity_line);
+                let found = row.found.unwrap_or(entity);
+                assert_eq!(
+                    ast.decls.get(found).kind() == DeclKind::UsingShadow,
+                    via_shadow,
+                    "raw declaration at {at:?}"
+                );
+                let dirs = complete_path(ast, id);
+                assert_eq!(path_locations(ast, sm, dirs), [(directive, 1)], "reference at {at:?}");
+                assert_eq!(refs.using_directive(id), dirs.last().copied(), "terminal at {at:?}");
+                assert_eq!(
+                    ast.using_target(dirs[0]),
+                    ast.decls.get(found).ctx(),
+                    "holder at {at:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn first_path_capture_scales_with_namespace_overload_candidates() {
+    // Count search work for one overload set at N and 4N. Qualifying
+    // the directives keeps their own lookup out of the provenance walk.
+    let cost = |n: usize| {
+        let mut src = String::from("template<int> struct Tag;\n");
+        for i in 0..n {
+            writeln!(src, "namespace N{i} {{ int pick(::Tag<{i}>*); }}").unwrap();
+        }
+        src.push_str("namespace Overloads {\n");
+        for i in 0..n {
+            writeln!(src, "using namespace ::N{i};").unwrap();
+        }
+        src.push_str("}\nint (*result)(::Tag<0>*) = ::Overloads::pick;\n");
+        let before = kiln_ast::expr::search_steps();
+        with_ast(&src, |ast, sm| {
+            let refs = &ast.written_refs;
+            let id = entry_at(refs, sm, (u32::try_from(2 * n + 4).unwrap(), 41));
+            let dirs = complete_path(ast, id);
+            assert_eq!(path_locations(ast, sm, dirs), [(u32::try_from(n + 3).unwrap(), 1)]);
+        });
+        let after = kiln_ast::expr::search_steps();
+        before.zip(after).map(|(before, after)| after - before)
+    };
+    if let (Some(small), Some(large)) = (cost(64), cost(256)) {
+        assert!(small > 0, "search steps are counted in debug builds");
+        assert!(
+            large <= 5 * small,
+            "first-path capture for 4x the candidates grew from {small} to {large} search steps"
+        );
+    }
+}
+
+#[test]
 fn first_directive_path_survives_the_exhaustive_route_cap() {
     const N: usize = 23;
     let base = "namespace base { constexpr int pick(int x) { return x; } }\n";
