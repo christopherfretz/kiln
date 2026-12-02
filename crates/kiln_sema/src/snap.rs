@@ -196,7 +196,7 @@ macro_rules! sema_fields {
                 trailing_notes, omitted_inits, diag_capture, subst_ledger, delayed_typos, typo_delay, open_specs,
                 spec_failures, spec_exempt, nc_strict_only, pending_alias_vla,
                 reverse_using_shadows, declarator_int_recovery, declarator_declares_fn, declarator_field,
-                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag,
+                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag, pending_friend_tag_binding,
                 pending_qualified_friend, pending_unsupported_friend,
                 pending_friend_class_head, pending_friend_class_qual,
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,

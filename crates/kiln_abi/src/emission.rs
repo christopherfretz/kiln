@@ -398,9 +398,10 @@ impl<'a> Emit<'a> {
             && self.elsewhere_reason(first).is_none()
     }
 
-    /// Whether function `d` is kept although unused: GNU `used`, or
-    /// `constructor` / `destructor` with a priority that is not dependent
-    /// (clang `DeclMustBeEmitted`).
+    /// Whether function `d` is kept although unused: GNU `used`,
+    /// `constructor` / `destructor` with a priority that is not dependent,
+    /// or an out-of-class `inline` key function of a non-internal class
+    /// (clang `DeclMustBeEmitted`, WP-3951).
     pub fn retained(&self, d: DeclId) -> bool {
         use kiln_ast::attr::AttrNode;
         let ast = self.ast;
@@ -412,6 +413,23 @@ impl<'a> Emit<'a> {
                         && a.flags & AttrNode::PRIORITY_DEPENDENT == 0
                 })
             })
+            || self.is_emitted_inline_key_function(d)
+    }
+
+    /// Whether `d` is an out-of-class `inline` key function of its class
+    /// that must be emitted even when unused (Itanium C++ ABI §5.2.3, clang
+    /// `ASTContext::DeclMustBeEmitted`, WP-3951): its class's vtable is
+    /// emitted always (`Strong` or `Retained`), not `OnUse(Internal)`.
+    pub fn is_emitted_inline_key_function(&self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        if !self.ast.decls.function(first).is_some_and(|f| f.spec.is_virtual()) {
+            return false;
+        }
+        let Some(c) = self.ast.decls.get(first).ctx() else { return false };
+        let Some((k, Some(def))) = self.key_function(c) else { return false };
+        self.ast.first(k) == first
+            && self.fn_is_inline(def)
+            && matches!(self.vtable(c), Emission::Always(Always::Strong | Always::Retained))
     }
 
     /// Whether definition `d` is discardable (emitted only where used):
@@ -734,7 +752,8 @@ impl<'a> Emit<'a> {
 
     /// clang `getVTableLinkage` / `isVTableExternal` (at `-O0`) for
     /// dynamic class `rd`, as an answer: `OnUse(Internal)`,
-    /// `OnUse(ImplicitInstantiation | Inline)` (`linkonce_odr`),
+    /// `OnUse(ImplicitInstantiation | Inline | ModuleImplementation)`
+    /// (`linkonce_odr`), `Always(Retained)` (`linkonce_odr`, always emitted),
     /// `Always(WeakOdr)`, `Always(Strong)`, or
     /// `Elsewhere(ExplicitInstDeclaration | ImportedModuleUnit |
     /// KeyFunctionElsewhere)` (an `external` declaration). Code
@@ -789,7 +808,7 @@ impl<'a> Emit<'a> {
             }
             Some((_, Some(def))) => {
                 if self.fn_is_inline(def) {
-                    Emission::OnUse(OnUse::Inline)
+                    Emission::Always(Always::Retained)
                 } else {
                     Emission::Always(Always::Strong)
                 }

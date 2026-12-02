@@ -2655,7 +2655,6 @@ impl Cg<'_> {
                 if let Some(&a) = self.f.locals.get(&d) {
                     return Ok(LV { addr: a, q, bf: None, vidx: None, sel: None, tb: Tb::Type });
                 }
-                let ty = self.mty(q);
                 let st = ast.decls.var(d).map(|v| v.spec.storage());
                 let g = if is_static_local(ast, d) {
                     self.static_local(d)?
@@ -2664,6 +2663,12 @@ impl Cg<'_> {
                 } else {
                     self.get_gvar(d)?
                 };
+                // Lower `d`'s declared type rather than `e`'s `DeclRefExpr`
+                // type: when `InstantiateVariableDefinition` re-substituted a
+                // variable template specialization's type after `e` was built,
+                // lowering `q` would materialize an unused `%class.anon` struct
+                // type ahead of `g` (clang `EmitDeclRefLValue` uses `VD->getType()`).
+                let ty = self.mty(dq);
                 let align = self.var_align(d);
                 let mut v = V::C(gval(g));
                 if self.var_is_tls(d) {

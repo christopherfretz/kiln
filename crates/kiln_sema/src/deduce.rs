@@ -24,9 +24,15 @@ pub(crate) struct DeferredCall {
     pub at: Loc,
 }
 
+/// Marker bit on `Sema::decltype_calls` depth entries pushed by
+/// [`Sema::enter_noexcept_expr`] (WP-3956): clears clang's `LambdaContextDecl`
+/// without matching `decltype`'s `depth == self.unevaluated` checks.
+const NOEXCEPT_EXPR_BIT: u32 = 1 << 31;
+
 impl Sema<'_, '_> {
-    /// Enters the operand of `decltype(e)`: unevaluated, and calls of an
-    /// incomplete class result deferred ([dcl.type.decltype]/2).
+    /// Enters the operand of `decltype(e)`: unevaluated, calls of an
+    /// incomplete class result deferred ([dcl.type.decltype]/2), and clang's
+    /// `LambdaContextDecl` cleared (WP-3956).
     pub fn enter_decltype(&mut self) {
         self.enter_unevaluated();
         self.decltype_calls.push((self.unevaluated, Vec::new()));
@@ -53,6 +59,19 @@ impl Sema<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Enters the operand of `noexcept(e)`: unevaluated, with clang's
+    /// `LambdaContextDecl` cleared (WP-3956).
+    pub fn enter_noexcept_expr(&mut self) {
+        self.enter_unevaluated();
+        self.decltype_calls.push((self.unevaluated | NOEXCEPT_EXPR_BIT, Vec::new()));
+    }
+
+    /// Leaves the operand of `noexcept(e)`.
+    pub fn exit_noexcept_expr(&mut self) {
+        self.exit_unevaluated();
+        let _ = self.decltype_calls.pop();
     }
 
     /// The location of the call `e` denotes for [dcl.type.decltype]/2.

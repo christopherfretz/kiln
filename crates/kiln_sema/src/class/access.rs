@@ -708,9 +708,15 @@ impl Sema<'_, '_> {
         // instantiation, a default template argument): its checks are
         // made now, in the template's context, as substitution failures
         // ([temp.spec.general]/6 exempts only the names written,
-        // [temp.deduct.general]/8).
+        // [temp.deduct.general]/8). Inside a function body, a template
+        // instantiation that stays in the function's context (a file-context
+        // alias template or variable-template declared type, WP-3956) cannot
+        // gain friendship from the declaration and must run now so the
+        // instantiation note is not lost when its frame pops.
         if !self.inst.stack.is_sfinae()
-            && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| ctx == self.ctx)
+            && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| {
+                ctx == self.ctx && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
+            })
         {
             self.delayed_access.push(check);
             return true;

@@ -439,6 +439,7 @@ impl StdCache {
         a.dump_expr_extents = false;
         a.dump_stmt_extents = false;
         a.dump_friend_forms = false;
+        a.dump_friend_bindings = false;
         a.pp_record = false;
         a.pp_record_scope = kiln_pp::PpRecordScope::Full;
         a.pp_record_resolve_skipped = false;

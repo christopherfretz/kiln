@@ -657,6 +657,7 @@ impl SyntaxJob<'_> {
     /// file, no `-fconstexpr-report=` or `-fconstexpr-profile` /
     /// `-fconstexpr-stats`, no dumps.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines, reason = "keep parse finalization in output order")]
     fn after_parse<'sm>(
         &self,
         sm: &'sm SourceManager,
@@ -755,6 +756,9 @@ impl SyntaxJob<'_> {
         }
         if a.dump_friend_forms {
             result.output.push_str(&tu.ast.dump_friend_forms(sm, main_id));
+        }
+        if a.dump_friend_bindings {
+            result.output.push_str(&tu.ast.dump_friend_bindings(sm, main_id));
         }
         if let Some(d) = pp_record {
             result.output.push_str(&d);

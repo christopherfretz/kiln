@@ -25,6 +25,7 @@ pub(crate) mod udc;
 
 use std::ops::Range;
 
+use kiln_ast::decl::DeclFlags;
 use kiln_ast::types::RefQual;
 use kiln_ast::{AttrId, DeclId, QualType};
 use kiln_source::Loc;
@@ -775,6 +776,14 @@ impl Sema<'_, '_> {
         self.is_deleted_fn(f) || self.fn_spec(f).is_deleted()
     }
 
+    /// A rejected redefinition by `= delete` can still be the declaration
+    /// lookup finds for a deleted overload.
+    pub(crate) fn is_recovered_deleted_redeclaration(&self, f: DeclId) -> bool {
+        self.ast.decls.get(f).has(DeclFlags::INVALID)
+            && f != self.ast.first(f)
+            && self.is_deleted_fn(f)
+    }
+
     /// The declaration a note on the deleted function `f` points at, and
     /// whether the candidate note calls it "implicitly" deleted. For an
     /// explicit specialization of a function template, or of a member of
@@ -794,7 +803,11 @@ impl Sema<'_, '_> {
                     .ast
                     .member_spec_info(f)
                     .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization));
-        if spec { (self.ast.latest(f), true) } else { (f, false) }
+        if spec {
+            (self.ast.latest(f), true)
+        } else {
+            (f, self.is_recovered_deleted_redeclaration(f))
+        }
     }
 }
 
