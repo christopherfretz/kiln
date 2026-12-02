@@ -650,6 +650,18 @@ impl Sema<'_, '_> {
             None => (None, None, REF_UNRESOLVED),
         };
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        if self.ast.decl_extents.is_on()
+            && role == RefRole::Type
+            && q == RefQualifier::NONE
+            && range.lo.is_file()
+            && let Some(t) = ty
+            && let TypeView::Elaborated { keyword, nns: None, named } = self.ast.types.view(t.ty())
+            && matches!(self.ast.types.view(named.ty()), TypeView::Record(_) | TypeView::Enum(_))
+        {
+            self.ast
+                .decl_extents
+                .note_tag_name_spelling(range.lo, keyword == kiln_ast::types::TagKeyword::None);
+        }
         // A dependent typename-specifier or template-id is rebuilt from
         // its interned type, found again by where its name is written
         // (stage 4, spec/ast.md §18.9.4).

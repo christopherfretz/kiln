@@ -714,6 +714,9 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let (mut ast, oven) = s.into_parts();
+    if ast.decl_extents.is_on() && ast.written_refs.is_on() {
+        ast.decl_extents.index_macro_invocations(src.source_manager());
+    }
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling
     // can inspect `Reflectee::DataMemberSpec` without needing codegen first.

@@ -2265,11 +2265,10 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when a declaration pasted into `t` can introduce a namespace
     /// tag named `name` through an unqualified reference outside a function
     /// body ([basic.lookup.elab], [dcl.type.elab]/3). In an existing
-    /// namespace, the tag may travel with the moved declaration. Otherwise
-    /// its first declaration must stay before the first opening of `t`,
-    /// and lookup from `t` must search its namespace. A new namespace may
-    /// open before even a searched namespace's tag is declared
-    /// (`-layout:elaborated-tag`).
+    /// namespace, an ordinary declaration must precede the first opening,
+    /// in an enclosing namespace or its own inline set. A new namespace
+    /// has no known opening. Macro expansions can hide references outside
+    /// the extent's raw location interval (`-layout:elaborated-tag`).
     /// The written-reference table also represents plain type names this
     /// way, so they count conservatively. Without the table or a valid
     /// extent, any namespace tag with the name suffices. O(log n) in the
@@ -2277,8 +2276,14 @@ impl<'a, 'c> View<'a, 'c> {
     fn names_tag_from(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
         let ast = self.ast;
         let full = match ast.decl_extent(d) {
-            Some(e) if ast.written_refs.is_on() && e.full.is_valid() => e.full,
-            _ => return self.unit_has_tag(name),
+            Some(e) if ast.written_refs.is_on() && ast.decl_extents.is_macro_free(e.full) => e.full,
+            _ => {
+                let may_name_tag = self.unit_has_tag(name);
+                if may_name_tag {
+                    tally(rule::ELABORATED_TAG);
+                }
+                return may_name_tag;
+            }
         };
         let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
         let refs = &ast.written_refs;
@@ -2294,23 +2299,37 @@ impl<'a, 'c> View<'a, 'c> {
                 if r.enclosing.is_some_and(|enc| self.in_function_body(enc, l)) {
                     return false;
                 }
-                let may_precede_tag = match t {
-                    NsRef::Real(ns) => {
-                        if self.added_to(t, e) {
-                            return false;
-                        }
-                        let tag = ast.first(e);
-                        tag >= ast.first(ns) || self.in_remove(tag)
+                let proved = match t {
+                    // A proved plain name cannot declare a tag. Keep its
+                    // existing placement check.
+                    NsRef::Real(ns) if ast.decl_extents.is_plain_tag_name(r.range.lo) => {
+                        let first = ast.first(e);
+                        self.added_to(t, e)
+                            || (first < ast.first(ns)
+                                && !self.in_remove(first)
+                                && self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t))
                     }
-                    NsRef::New(_) => true,
+                    NsRef::Real(ns) => {
+                        let home = NsRef::Real(semantic_namespace(ast, e));
+                        self.tag_moves_with(d, e, t)
+                            || ((self.encloses_in_view(home, t) || self.holds(home, t).is_some())
+                                && self.visible(e, Some(ast.first(ns))))
+                    }
+                    NsRef::New(_) => false,
                 };
-                if may_precede_tag {
+                if !proved {
                     tally(rule::ELABORATED_TAG);
-                    return true;
                 }
-                !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
+                !proved
             })
         })
+    }
+
+    /// The moved declaration itself declares the tag, with that
+    /// declaration accounted for by the destination's additions.
+    fn tag_moves_with(&self, d: DeclId, tag: DeclId, t: NsRef) -> bool {
+        self.added_to(t, tag)
+            && self.tag_carriers(self.ast.first(tag)).is_some_and(|carriers| carriers.contains(&d))
     }
 
     /// True when unqualified lookup from namespace `t` searches namespace
@@ -2881,6 +2900,16 @@ impl<'a, 'c> View<'a, 'c> {
         } else {
             // An unqualified name read again at `place`.
             let Some(parent) = ast.semantic_parent(entity) else { return Err(rule::CHAIN) };
+            if elaborated {
+                // E1: no paste position makes the specifier declare a
+                // class. Check this before replaying lookup, which can
+                // itself refuse the tag query for the same early paste.
+                let first = ast.first(ast.strip_shadow(entity));
+                let frozen = first.index() < self.edit_front() && !self.is_moved(first);
+                if !frozen && self.place_of(first) != Some(place) {
+                    return Err(rule::E1);
+                }
+            }
             let pk = ast.decls.get(parent).kind();
             if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
                 && !ast.is_transparent(parent)
@@ -2899,14 +2928,6 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(rule::CHAIN);
             }
             if elaborated {
-                // E1: no paste position makes the specifier declare a
-                // class: a declaration of it precedes every one, or it
-                // goes to `place` too (a later one redeclares it there).
-                let first = ast.first(ast.strip_shadow(entity));
-                let frozen = first.index() < self.edit_front() && !self.is_moved(first);
-                if !frozen && self.place_of(first) != Some(place) {
-                    return Err(rule::E1);
-                }
                 tally(arm::E1);
             }
         }
@@ -3651,7 +3672,9 @@ impl<'a, 'c> View<'a, 'c> {
                     names.push(ast.decls.get(d).name());
                 }
                 None => {
-                    if !self.carried_names(d, &mut names, Carry::Lookup) {
+                    if !ast.decl_extent(d).is_some_and(|e| ast.decl_extents.is_macro_free(e.full))
+                        || !self.carried_names(d, &mut names, Carry::Lookup)
+                    {
                         h.every.push(pos);
                         continue;
                     }

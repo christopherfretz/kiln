@@ -1049,17 +1049,29 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     a namespace of the same name in its lookup table. That ancestor's
     namespace opening could extend the new namespace. The refusal names
     the colliding declaration.
-  - A lookup of an unqualified namespace tag name read by a pasted
-    declaration outside a function body is refused when the first paste
-    can precede the tag's declaration (`-layout:elaborated-tag`). In an
-    existing destination, the tag can travel with the declaration, or
-    must have a retained first declaration before the first namespace
-    opening and belong to a namespace searched from the destination.
-    For a created destination the first placement is treated as unknown.
-    An elaborated type specifier can introduce a tag in either kind of
-    destination, including an extra declaration of a tag later pasted
-    there. The written-reference table also records plain type names
-    this way, so the check conservatively includes them.
+  - An elaborated type specifier outside a function body can declare a
+    tag in the paste's namespace (`-layout:elaborated-tag`), including
+    another declaration of a tag pasted there. The view accounts for a
+    tag declared by the pasted text when the tag is added with it.
+    Otherwise an existing destination needs a retained, ordinary
+    declaration of the tag before its first opening, in the destination,
+    its inline set, or an enclosing namespace. A hidden friend alone
+    does not provide that declaration. A route requiring a using-directive
+    or using-declaration is insufficient.
+    The finished parser indexes macro invocation spans when both
+    declaration extents and written references are on. A pasted extent
+    touched by a macro invocation, or without a known spelling range,
+    is conservatively treated as able to introduce any namespace tag
+    of the queried name in the unit. Type names proved to omit the tag
+    keyword keep the existing placement check in a real destination.
+    This spelling proof is transient. Names whose spelling proof was
+    not retained are treated as potentially elaborated.
+  - Stage 0 uses position-independent L1 and treats a created
+    destination's earliest opening as unknown. L1 can refuse a separate
+    same-name namespace in a sibling inline namespace, and a created
+    destination can refuse tags declared before its parent opens.
+    These layout refinements and proof of earlier using-directive chains
+    are deferred.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as
