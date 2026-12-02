@@ -1392,6 +1392,18 @@ impl Ast {
         }
     }
 
+    /// The pattern of a class-scope explicit specialization redeclared
+    /// by instantiating its enclosing class ([temp.expl.spec]/2, CWG 727).
+    /// A written explicit specialization points to itself.
+    pub fn class_scope_specialization_pattern(&self, class: DeclId) -> Option<DeclId> {
+        let first = self.first(class);
+        let (_, info) = self.spec_info(first)?;
+        (info.kind == SpecKind::ExplicitSpecialization
+            && self.decls.get(first).kind() == DeclKind::CXXRecord
+            && info.from != first)
+            .then_some(info.from)
+    }
+
     /// Whether `d`, or the pattern it was instantiated from (through
     /// enclosing instantiations), is declared with clang's
     /// `exclude_from_explicit_instantiation` on any of its declarations:
@@ -1467,12 +1479,19 @@ impl Ast {
                     {
                         return None;
                     }
-                    // A class template specialization governs its members
-                    // whatever its kind: an implicit specialization of a
-                    // member template of an explicitly instantiated class
-                    // is not instantiated by it ([temp.explicit]/10; WP-812).
+                    // An ordinary specialization of a member template
+                    // governs its own members ([temp.explicit]/10; WP-812).
+                    // A class-scope explicit specialization redeclared
+                    // with its enclosing class inherits that class's kind.
                     if let Some((_, s)) = self.spec_info(c) {
-                        return with(self.first(c), explicit(s.kind).flatten());
+                        if s.kind != SpecKind::ExplicitSpecialization
+                            || self.class_scope_specialization_pattern(c).is_none()
+                        {
+                            return with(self.first(c), explicit(s.kind).flatten());
+                        }
+                        if self.excluded_from_explicit_instantiation(c) {
+                            return None;
+                        }
                     }
                     if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
                         return with(self.first(c), k);

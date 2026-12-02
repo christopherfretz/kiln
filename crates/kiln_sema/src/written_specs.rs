@@ -114,6 +114,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            self.maybe_note_expr_spec_miss(pattern, Some(rebuilt));
             return;
         };
         let r = *self.ast.written_refs.get(w);
@@ -204,11 +205,7 @@ impl Sema<'_, '_> {
     /// (`None`, after one branch, when not).
     #[inline]
     pub(crate) fn written_spec_errors(&self) -> Option<u32> {
-        if self.ast.written_refs.has_pattern_nodes() {
-            Some(self.diags.error_count())
-        } else {
-            None
-        }
+        if self.ast.written_refs.is_on() { Some(self.diags.error_count()) } else { None }
     }
 
     /// The substituter failed to rebuild the pattern expression
@@ -220,6 +217,9 @@ impl Sema<'_, '_> {
     /// substitution), records nothing.
     pub(crate) fn note_written_spec_failed(&mut self, pattern: ExprId, errors: u32) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            if !self.inst.stack.is_sfinae() && self.diags.error_count() > errors {
+                self.maybe_note_expr_spec_miss(pattern, None);
+            }
             return;
         };
         if self.inst.stack.is_sfinae() || self.diags.error_count() <= errors {
@@ -232,6 +232,55 @@ impl Sema<'_, '_> {
             return;
         };
         self.push_written_spec(w, keys, None, None, None);
+    }
+
+    /// Fail-closed backstop for expression recording sites (spec/ast.md
+    /// §18.9.4 "Misses", WP-3933): when a substituted dependent-lookup name
+    /// expression (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
+    /// `UnresolvedLookupExpr`, `UnresolvedMemberExpr`, or overloaded
+    /// `MemberExpr`) has no pattern entry in `spec_nodes`, notes a
+    /// [`kiln_ast::written_refs::SpecMiss`] instead of silently dropping the
+    /// row. Definition-resolved entries (`DeclRefExpr`, non-overloaded
+    /// `MemberExpr`, variable templates resolved at definition) and
+    /// Sema-synthesized non-written lookup nodes (UDL suffixes, multi-arg
+    /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
+    /// context (§18.9.3).
+    fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
+        if !self.ast.written_refs.records_pattern_nodes() {
+            return;
+        }
+        let n = *self.ast.exprs.get(pattern);
+        let is_dep_name = match n.kind() {
+            ExprKind::DependentScopeDeclRefExpr
+            | ExprKind::CXXDependentScopeMemberExpr
+            | ExprKind::UnresolvedMemberExpr => true,
+            ExprKind::UnresolvedLookupExpr => {
+                let dn = self.ast.unresolved_name(pattern);
+                let synthesized = matches!(
+                    self.ast.names.view(dn),
+                    kiln_ast::names::DeclNameView::LiteralOperator(_)
+                        | kiln_ast::names::DeclNameView::Operator(
+                            kiln_ast::names::OverloadedOperator::Subscript
+                        )
+                );
+                !synthesized && self.written_var_template(pattern).is_none()
+            }
+            ExprKind::MemberExpr => {
+                n.ty() == kiln_ast::QualType::OVERLOAD && self.ovl.members.contains_key(&pattern)
+            }
+            _ => false,
+        };
+        if !is_dep_name {
+            return;
+        }
+        if self.inst.stack.is_sfinae() {
+            match rebuilt {
+                None => return,
+                Some(r) if matches!(self.written_target(r), Target::Unresolved) => return,
+                Some(_) => {}
+            }
+        }
+        self.note_written_spec_miss(n.loc());
     }
 
     /// A recording site could not find the pattern node of the dependent
@@ -770,7 +819,7 @@ impl Sema<'_, '_> {
     }
 
     /// The nested-name-specifier of a rebuilt name expression `e`.
-    fn written_expr_qualifier(&self, mut e: ExprId) -> Option<NnsId> {
+    pub(crate) fn written_expr_qualifier(&self, mut e: ExprId) -> Option<NnsId> {
         let exprs = &self.ast.exprs;
         for _ in 0..16 {
             match exprs.get(e).kind() {
