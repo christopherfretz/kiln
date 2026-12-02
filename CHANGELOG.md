@@ -83,6 +83,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (A2), covered by WP-3921 and WP-3922, verified with AST redeclaration
   chain tests and clang-19 `nm` parity.
 
+### Fixed (WP-3949)
+
+- `cargo xtask release-gate run` deleted `oss-llvm_clang`'s build tree as
+  soon as the row finished, so `oss-llvm_selfhost`, which builds with that
+  tree's clang, failed at once with "which is not built". A row's build
+  tree is now kept while a pending row (one this run has not started, or
+  any row without a done record for this commit and `kiln++`) is staged on
+  it (`stage_of`), and deleted after the last such row has run; a run that
+  ends with a kept tree prints its path and size. A staged row whose
+  parent's tree is gone, or whose parent is not done for this commit and
+  `kiln++`, fails before building and names the `--step <parent>,<row>
+  --redo` command to run (spec/harness.md "Release gate").
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
