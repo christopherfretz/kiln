@@ -275,7 +275,8 @@ impl Parser<'_, '_> {
             {
                 return;
             }
-            self.s.act_explicit_spec_start(loc);
+            let spec_loc = empty_heads.last().copied().unwrap_or(loc);
+            self.s.act_explicit_spec_start(spec_loc);
             self.s.act_explicit_spec_headers(&empty_heads);
             self.template_decl_kind = Some(TemplateDeclKind::ExplicitSpecialization);
             self.parse_spec_declaration(ctx);

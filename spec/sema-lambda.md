@@ -558,9 +558,38 @@ capture-default" at the `=` or `&`. So it is rejected at namespace scope,
 in a default argument, a template argument, a requires-clause, a static
 data member's initializer and a member's declared type, and accepted in a
 lambda nested in another lambda's body and in a (local or template)
-class's default member initializer. A simple-capture there fails as a
-capture of a variable without automatic storage duration; an init-capture
-alone is allowed (tests `expr.prim.lambda.capture/capture-default-*.cpp`).
+class's default member initializer. Post-parameter lambda declarator
+clauses (`noexcept`, trailing return type, trailing requires-clause) are
+parsed in the call operator's function context (`act_on_lambda_post_params`,
+WP-3953), so a capture-default directly inside them is accepted even on a
+namespace-scope lambda. Inside a `requires`-expression
+(`RequiresExprBody`), compat 19 unwraps `RequiresExprBody` to its
+enclosing function (as clang 19 does), while compat 22 treats
+`RequiresExprBody` as non-function scope so a capture-default is accepted
+only when `this` is capturable (`this_capturable` also checks open
+post-introducer lambdas whose `call_op` is not yet in `Sema.ctx`). A
+simple-capture there fails as a capture of a variable without automatic
+storage duration; an init-capture alone is allowed (tests
+`expr.prim.lambda.capture/capture-default-*.cpp`).
+
+**Enclosing locals in deferred requires-clauses** (WP-3953). When a
+constrained lambda or local class member inside a template function,
+generic lambda, or class template member function has its deferred
+constraints checked (`Substituter::seed_enclosing_params`), enclosing
+`(pattern_fn, inst_fn, target_child)` triples are recorded lazily and
+expanded by `map_enclosing_locals` only when substitution actually looks
+up a local declaration belonging to one of those enclosing pattern
+functions (avoiding body walks when constraints name no enclosing locals).
+`map_enclosing_locals` maps pattern local declarations (`Var`, `Binding`,
+`Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`, `TypeAlias`,
+`Function`, `NamespaceAlias`) to their instantiated counterparts by
+`(kind, name, loc)` with ambiguity rejection (duplicate keys stay
+unmapped), reading `InstFrame::subst_locals` (scoped per `template for`
+expansion iteration) while the enclosing body is still being substituted
+and walking the attached body along the lexical scope path to
+`target_child` (`collect_locals_for_target`) once complete (tests
+`expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
+`stmt.expand/requires-enclosing-local{,-fail}.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

@@ -449,7 +449,7 @@ impl Sema<'_, '_> {
         let obj = self.ast.types.with_addr_space(obj, space);
         set.object = Some(ArgInfo::of_type(obj, vk));
         for (&d, &f) in m.decls.iter().zip(&m.found) {
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 continue;
             }
             if self.kind_of(d) == DeclKind::FunctionTemplate {

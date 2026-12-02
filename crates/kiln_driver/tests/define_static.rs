@@ -6,6 +6,8 @@
 //! clang, which has no reflection), so the IR is read here.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,9 +35,8 @@ constexpr const int* g = extract<const int*>(__kiln_reflect_constant_array(arr))
 const int* c() { return g; }
 "#;
 
-fn emit(name: &str) -> String {
-    let d = std::env::temp_dir().join(format!("kiln-define-static-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+fn emit(name: &str) -> (scratch::ScratchDir, String) {
+    let d = scratch::scratch(name);
     std::fs::write(d.join("t.cpp"), SRC).unwrap();
     let o = Command::new(kilnpp())
         .args(["-std=c++26", "-freflection", "-S", "-emit-llvm", "-o", "t.ll", "t.cpp"])
@@ -44,8 +45,7 @@ fn emit(name: &str) -> String {
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let ll = std::fs::read_to_string(d.join("t.ll")).unwrap();
-    let _ = std::fs::remove_dir_all(&d);
-    ll
+    (d, ll)
 }
 
 fn globals(ll: &str) -> Vec<&str> {
@@ -54,7 +54,7 @@ fn globals(ll: &str) -> Vec<&str> {
 
 #[test]
 fn static_objects_are_internal_unique_and_deterministic() {
-    let ll = emit("a");
+    let (_dir, ll) = emit("a");
     let g = globals(&ll);
     // One string-pool global, shared by the literal and the promoted string.
     let strs: Vec<_> = g.iter().filter(|l| l.contains("c\"hi there\\00\"")).collect();
@@ -74,5 +74,6 @@ fn static_objects_are_internal_unique_and_deterministic() {
         assert!(body.lines().take(4).any(|l| l.contains("ret ptr @.constant")), "{f}: {ll}");
     }
     // The names do not depend on the run.
-    assert_eq!(globals(&emit("b")), g);
+    let (_dir, again) = emit("b");
+    assert_eq!(globals(&again), g);
 }

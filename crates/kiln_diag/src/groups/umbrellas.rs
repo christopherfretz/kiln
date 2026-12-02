@@ -44,7 +44,7 @@ IntToPointerCast = "int-to-pointer-cast" [IntToVoidPointerCast];
 // WP-1645: clang LongLong (GCC's testsuite passes -Wno-long-long).
 LongLong = "long-long" [Cxx11LongLong];
 LoopAnalysis = "loop-analysis" [ForLoopAnalysis, RangeLoopAnalysis];
-Most = "most" [ArrayParameter, Comment, Format, FrameAddress, Implicit, InfiniteRecursion, IntInBoolContext, Multichar, RangeLoopConstruct, Reorder, ReturnType, SizeofArrayArgument, SizeofArrayDecay, TautologicalCompare, Trigraphs, Uninitialized, UnknownPragmas, Unused, OverloadedVirtual];
+Most = "most" [ArrayParameter, Comment, ExternCCompat, Format, FrameAddress, Implicit, InfiniteRecursion, IntInBoolContext, Multichar, RangeLoopConstruct, Reorder, ReturnType, SizeofArrayArgument, SizeofArrayDecay, TautologicalCompare, Trigraphs, Uninitialized, UnknownPragmas, Unused, OverloadedVirtual];
 Narrowing = "narrowing" [Cxx11Narrowing, FloatConversionRank];
 OverrideInit = "override-init" [InitializerOverrides];
 Pedantic = "pedantic" [];

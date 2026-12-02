@@ -1,0 +1,42 @@
+12:26-12:30  base  'Base' -> Base@11:8 in=n::S@12:22
+13:26-13:30  base  'Base' -> Base@11:8 in=m::T@13:22
+14:48-14:49  nns  'T' -> T@14:17 in=TA@14:69
+14:60-14:61  template  'Z' -> (dependent) q=14:48 in=TA@14:69
+14:60-14:61  template  'Z' -> Base::Z@11:39 spec=TA@14:69 naming=m::T@13:22
+14:60-14:61  template  'Z' -> n::S::Z@12:57 spec=TA@14:69
+15:4-15:5  nns  'n' -> n@12:11 in=u1@15:10
+15:7-15:8  type  'S' -> n::S@12:22 q=15:4 in=u1@15:10
+15:1-15:3  template  'TA' -> TA@14:69 in=u1@15:10
+16:4-16:5  nns  'm' -> m@13:11 in=u2@16:10
+16:7-16:8  type  'T' -> m::T@13:22 q=16:4 in=u2@16:10
+16:1-16:3  template  'TA' -> TA@14:69 in=u2@16:10
+17:48-17:49  nns  'T' -> T@17:17 in=TB@17:69
+17:60-17:61  template  'Z' -> (dependent) q=17:48 in=TB@17:69
+17:60-17:61  template  'Z' -> n::S::Z@12:57 spec=TB@17:69
+17:74-17:76  template  'TT' -> TT@17:43 in=TB@17:69
+18:4-18:5  nns  'n' -> n@12:11 in=v@18:10
+18:7-18:8  type  'S' -> n::S@12:22 q=18:4 in=v@18:10
+18:1-18:3  template  'TB' -> TB@17:69 in=v@18:10
+19:48-19:49  nns  'T' -> T@19:17 in=CC@19:71
+19:60-19:61  template  'Z' -> (dependent) q=19:48 in=CC@19:71
+19:60-19:61  template  'Z' -> n::S::Z@12:57 spec=CC@19:71
+20:18-20:19  nns  'n' -> n@12:11 in=static_assert@20:1
+20:21-20:22  type  'S' -> n::S@12:22 q=20:18 in=static_assert@20:1
+20:15-20:17  concept  'CC' -> CC@19:71 in=static_assert@20:1
+21:39-21:40  nns  'T' -> T@21:17 in=CX@21:53
+21:42-21:43  type  'X' -> (dependent) q=21:39 in=CX@21:53
+21:42-21:43  type  'X' -> Base::X@11:60 spec=CX@21:53 naming=m::T@13:22
+21:65-21:66  type  'U' -> U@21:26 in=CX@21:53
+22:18-22:19  nns  'm' -> m@13:11 in=static_assert@22:1
+22:21-22:22  type  'T' -> m::T@13:22 q=22:18 in=static_assert@22:1
+22:15-22:17  concept  'CX' -> CX@21:53 in=static_assert@22:1
+23:39-23:40  nns  'T' -> T@23:17 in=AX@23:51
+23:42-23:43  type  'X' -> (dependent) q=23:39 in=AX@23:51
+23:42-23:43  type  'X' -> n::S::X@12:78 spec=AX@23:51
+23:56-23:57  type  'U' -> U@23:26 in=AX@23:51
+24:4-24:5  nns  'n' -> n@12:11 in=ax@24:10
+24:7-24:8  type  'S' -> n::S@12:22 q=24:4 in=ax@24:10
+24:1-24:3  template  'AX' -> AX@23:51 in=ax@24:10
+25:48-25:49  nns  'T' -> T@25:17 in=TU@25:69
+25:60-25:61  template  'Z' -> (dependent) q=25:48 in=TU@25:69
+token-less  21:70  builtin-conversion -> (builtin) in=CX@21:53 how=builtin

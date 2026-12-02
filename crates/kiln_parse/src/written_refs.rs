@@ -110,6 +110,14 @@ impl Parser<'_, '_> {
         if !self.s.records_written_refs() {
             return;
         }
+        // The entry takes the redeclaration lookup's mark (spec/ast.md
+        // §18.17.1).
+        self.s.begin_declarator_ref(d.name_loc());
+        self.note_declarator_ref_entry(decl, d);
+        self.s.end_declarator_ref();
+    }
+
+    fn note_declarator_ref_entry(&mut self, decl: Option<DeclId>, d: &Declarator) {
         if d.id_recorded {
             // A template-id's template name, recorded with lookup's first
             // template: an explicit specialization or instantiation names

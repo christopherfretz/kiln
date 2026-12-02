@@ -1,0 +1,11 @@
+10:39-10:40  nns  'C' -> C@10:17 in=TP@10:58
+10:42-10:50  type  'duration' -> (dependent) q=10:39 in=TP@10:58
+10:42-10:50  type  'duration' -> Clk::duration@9:20 spec=TP@10:58
+11:40-11:41  nns  'C' -> C@11:17 in=U::x@11:52
+11:43-11:51  type  'duration' -> (dependent) q=11:40 in=U::x@11:52
+11:43-11:51  type  'duration' -> Clk::duration@9:20 spec=U<Clk>@11:27
+12:40-12:41  type  'D' -> D@12:26 in=TP::d@12:42
+13:4-13:7  type  'Clk' -> Clk@9:8 in=t@13:9
+13:1-13:3  template  'TP' -> TP@12:35 in=t@13:9
+14:3-14:6  type  'Clk' -> Clk@9:8 in=u@14:8
+14:1-14:2  template  'U' -> U@11:27 in=u@14:8
