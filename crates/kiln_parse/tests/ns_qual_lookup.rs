@@ -269,11 +269,12 @@ impl Unit {
     /// The text of declaration `d`'s whole extent (spec/ast.md §19),
     /// whitespace collapsed; its name and kind when it has none.
     fn decl_text(&self, d: DeclId) -> String {
-        let text = self
-            .ast
-            .decl_extent(d)
-            .filter(|e| e.full.is_valid())
-            .and_then(|e| self.sm.span_text(e.full));
+        let text = self.ast.decl_extent(d).and_then(|e| {
+            let lo = self.sm.file_loc_at_macro_start(e.full.lo)?;
+            let hi = self.sm.file_loc_at_macro_end(e.full.hi)?;
+            self.sm.same_entry_distance(lo, hi)?;
+            self.sm.span_text(kiln_source::Span::new(lo, hi))
+        });
         match text {
             Some(t) => t.split_whitespace().collect::<Vec<_>>().join(" "),
             None => format!("{}#{:?}", self.name(d), self.ast.decls.get(d).kind()),
@@ -1639,13 +1640,11 @@ fn counterfactual_written_names() {
     let unrelated =
         [NewNs { parent: NsRef::Real(bare.ns("acme")), name: bare.sym("other"), inline: false }];
     let cf = NsCounterfactual { new_ns: &unrelated, ..Default::default() };
-    let bare_dir = bare.member("acme", DeclKind::UsingDirective);
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(bare_dir));
-    assert_eq!(bare.qc("acme2", "f", &cf), "f@1 using@3:acme2+");
-    // A change no nested-name-specifier sees (a function moved): answered
-    // with the table; without it, the moved function's parameter types
-    // are not known to read the same in `detail`, so it may conflict with
-    // `detail::f`.
+    let no_evidence = NsViewError::NotPlainText(bare.ns("acme"));
+    assert_eq!(bare.qe("acme", "f", &cf), no_evidence);
+    assert_eq!(bare.qe("acme2", "f", &cf), no_evidence);
+    // A change no nested-name-specifier sees is answerable with source
+    // evidence. The same move without the tables refuses before lookup.
     let cf_of = |u: &Unit| {
         let g = u.decl("", "f");
         ([(NsRef::Real(u.ns("detail")), g)], [(NsRef::Real(u.ast.tu), g)])
@@ -1655,7 +1654,7 @@ fn counterfactual_written_names() {
     assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
     let (add, remove) = cf_of(&bare);
     let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(add[0].1));
+    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::NotPlainText(add[0].1));
 }
 
 /// A re-homing changes an unqualified written name only when the

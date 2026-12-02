@@ -143,6 +143,7 @@ impl Preprocessor<'_, '_> {
         let depth = self.frames.len();
         let saved = (self.in_directive, self.dir_eod.take());
         self.in_directive = true;
+        self.note_directive_site(at.lo);
         self.do_pragma(PragmaIntroducer::Operator, at, at.lo);
         self.rec_pragma = old_pragma;
         while !self.lex_unexpanded().is_eod_or_eof() {}

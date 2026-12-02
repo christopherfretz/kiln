@@ -878,7 +878,7 @@ fn absent_elaborated_evidence_refuses_kept_tag_queries_after_a_cut() {
     let unit = parse_with("struct Plain; namespace N { void f(struct Plain*); }", false);
     let remove = [(NsRef::Real(unit.ast.tu), unit.decl("", "Plain"))];
     let cf = NsCounterfactual { remove: &remove, ..Default::default() };
-    assert!(matches!(unit.qe("N", "Plain", &cf), NsViewError::Unanswerable(_)));
+    assert_eq!(unit.qe("N", "Plain", &cf), NsViewError::NotPlainText(remove[0].1));
 }
 
 #[test]

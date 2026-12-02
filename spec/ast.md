@@ -1052,11 +1052,16 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     the colliding declaration.
   - A cut or paste needs a plain run of file text (L-pp, PP1).
     Both ends must be in one file instance. A complete outermost macro
-    invocation can be part of the run. A preprocessing directive,
-    inclusion, or macro invocation crossing an extent boundary causes
+    invocation can be part of the run. A directive (including an
+    executed `_Pragma`), inclusion, or macro invocation crossing an extent
+    boundary causes
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
+    A nonempty view without complete source evidence also returns
+    `NotPlainText`. This includes a continued or restored PCH prefix and
+    a unit with an imported declaration image. Empty views still read
+    the finished AST.
     Macro definitions and position-dependent builtins across paste locations
     are the separate PP2 and PP3 rules.
   - Tag-set invariant (L-tag and L-kept). For every name a query reads,
@@ -1070,8 +1075,10 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     its site (the outermost invocation for macro text), lookup name,
     namespace and found or declared entity. Block-scope occurrences do
     not affect namespace tags. The parser records this transient evidence
-    with the written-reference and declaration-extent tables on. Carried
-    ASTs without the evidence use the coarse lookup refusal.
+    with the written-reference and declaration-extent tables on.
+    - A kept declaration made by a qualified out-of-line use is refused
+      when its possible lookup changes and its lookup namespace differs
+      from the recorded namespace of the tag.
     - **Moved text.** F requires a surviving ordinary declaration before
       the existing destination's first opening. It must come directly
       from the destination, an enclosing namespace or an inline namespace

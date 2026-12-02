@@ -509,9 +509,9 @@ pub enum NsViewError {
     },
     /// The view's namespace tree has a cycle through this namespace.
     ParentCycle(NsRef),
-    /// The declaration being cut or pasted is not one plain file-text
-    /// run. A preprocessing directive, inclusion or partial macro
-    /// invocation crosses its extent.
+    /// The declaration being cut or pasted lacks a verified plain
+    /// file-text run. The source evidence is absent, or a directive,
+    /// inclusion or partial macro invocation crosses its extent.
     NotPlainText(DeclId),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
@@ -558,7 +558,7 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::ParentCycle(r) => write!(f, "namespace parent cycle through {r:?}"),
             NsViewError::NotPlainText(d) => {
-                write!(f, "declaration {} is not one plain file-text run", d.index())
+                write!(f, "no verified plain file-text run for declaration {}", d.index())
             }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
@@ -1009,8 +1009,6 @@ pub(crate) struct View<'a, 'c> {
     tag_stability: RefCell<HashMap<DeclName, Option<DeclId>>>,
     /// Names whose stability proof is in progress.
     tag_busy: RefCell<HashSet<DeclName>>,
-    /// [`View::unit_has_tag`]'s answers, by name.
-    unit_tags: RefCell<HashMap<DeclName, bool>>,
     /// [`View::stable_result`]'s answers, by `(declaration, namespace, opts)`.
     stable_memo: StableMemo,
     /// The questions [`View::stable_result`] is answering (a nested question
@@ -1426,7 +1424,6 @@ impl<'a, 'c> View<'a, 'c> {
             extentless: OnceCell::new(),
             visible: RefCell::default(),
             visible_busy: RefCell::default(),
-            unit_tags: RefCell::default(),
             ref_index: RefCell::default(),
         };
         if cf.is_empty() {
@@ -2378,10 +2375,20 @@ impl<'a, 'c> View<'a, 'c> {
         self.ast.written_refs.ns_layout.as_deref().filter(|t| t.ready)
     }
 
-    /// PP1 applies to the text of the edit, before any lookup can
-    /// certify it. Locations from a carried AST use the older fallback.
+    /// PP1 requires complete source evidence before certifying an edit.
     fn check_plain_runs(&self) -> Result<(), NsViewError> {
-        let Some(table) = self.layout_evidence() else { return Ok(()) };
+        let Some(table) = self.layout_evidence() else {
+            let d = self
+                .cf
+                .add
+                .first()
+                .or_else(|| self.cf.remove.first())
+                .map(|&(_, d)| self.using_of(d).unwrap_or(d))
+                .or_else(|| self.cf.rehome_ns.first().map(|&(d, _)| d))
+                .unwrap_or_else(|| self.real_above(NsRef::New(0)));
+            tally(rule::NOT_PLAIN_TEXT);
+            return Err(NsViewError::NotPlainText(d));
+        };
         let ast = self.ast;
         for &(_, d) in self.cf.add.iter().chain(self.cf.remove) {
             let d = self.using_of(d).unwrap_or(d);
@@ -2476,20 +2483,7 @@ impl<'a, 'c> View<'a, 'c> {
         if let Some(&why) = self.tag_stability.borrow().get(&name) {
             return why.map_or(Ok(()), Err);
         }
-        let Some(table) = self.layout_evidence() else {
-            let edited = self
-                .cf
-                .add
-                .first()
-                .or_else(|| self.cf.remove.first())
-                .map(|&(_, d)| d)
-                .or_else(|| self.cf.rehome_ns.first().map(|&(d, _)| d))
-                .or_else(|| (!self.cf.new_ns.is_empty()).then(|| self.real_above(NsRef::New(0))));
-            return match edited {
-                Some(d) if self.unit_has_tag(name) => Err(d),
-                _ => Ok(()),
-            };
-        };
+        let table = self.layout_evidence().expect("a nonempty view has source evidence");
         let Some(rows) = table.by_name.get(&name) else { return Ok(()) };
         if !self.tag_busy.borrow_mut().insert(name) {
             return Err(self.ast.tu);
@@ -2640,6 +2634,7 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     RefUdirPath::FailClosed => false,
                 };
+                // `before` is the last allocated DeclId's index.
                 routed
                     && self.rehomed_around(use_.context).is_empty()
                     && ast
@@ -2653,6 +2648,13 @@ impl<'a, 'c> View<'a, 'c> {
                 let added = edits.added_types.get(&use_.name);
                 if added.is_none() && !edits.changes_routes && !edits.changes_types {
                     return true;
+                }
+                // A qualified out-of-line declarator can look up the
+                // name in a different namespace from the tag's home.
+                // WP-4055 fixes the recorded home. Until then, refuse
+                // when a change can affect lookup in the other scope.
+                if self.ast.enclosing_namespace(use_.context) != use_.namespace {
+                    return false;
                 }
                 // Even with no new edges or tag additions, an enclosing
                 // directive can now read a different namespace alias.
@@ -2794,28 +2796,6 @@ impl<'a, 'c> View<'a, 'c> {
             cur = ast.decls.get(c).ctx();
         }
         false
-    }
-
-    /// True when a namespace of the unit declares a class or
-    /// enumeration named `name`, for the carried-AST fallback in
-    /// [`View::tag_name_stable`].
-    fn unit_has_tag(&self, name: DeclName) -> bool {
-        if let Some(&b) = self.unit_tags.borrow().get(&name) {
-            return b;
-        }
-        let ast = self.ast;
-        let b = ast.lookup.keys().any(|(c, n)| {
-            n == name
-                && matches!(
-                    ast.decls.get(c).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                )
-                && ast.lookup.lookup_local(c, n).iter().any(|x| {
-                    matches!(ast.decls.get(x).kind(), DeclKind::CXXRecord | DeclKind::Enum)
-                })
-        });
-        self.unit_tags.borrow_mut().insert(name, b);
-        b
     }
 
     /// The names the view adds or removes anywhere ([`View::stable`]):

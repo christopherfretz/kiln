@@ -172,3 +172,68 @@ fn image_keeps_repeated_shadow_marks() {
     assert_eq!(hidden(&replay).as_deref(), Some(want), "{replay}");
     assert_eq!(hidden(&image), hidden(&replay), "the image's marks are the replay's");
 }
+
+#[test]
+fn namespace_view_refuses_edits_after_a_declaration_image_import() {
+    use kiln_ast::names::DeclName;
+    use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, NsViewError, lookup_in_namespace};
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("namespace-view-source-evidence");
+    std::fs::write(
+        dir.join("evidence.cppm"),
+        "export module evidence;\nexport namespace Unrelated { struct C; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("consumer.cpp"),
+        "import evidence;\nnamespace T {} namespace S { void f(); }\n",
+    )
+    .unwrap();
+    let v = ok(
+        &dir,
+        &["-v", "-fkiln-bmi-image", "--precompile", "evidence.cppm", "-o", "evidence.pcm"],
+    );
+    assert!(v.contains("with a declaration image of "), "{v}");
+    for image in [false, true] {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.decl_extents = true;
+        opts.pp_record = true;
+        opts.working_directory = Some(dir.to_path_buf());
+        let image_flag = if image { "-fkiln-bmi-image" } else { "-fno-kiln-bmi-image" };
+        let args = [
+            "-std=c++20",
+            image_flag,
+            "-fmodule-file=evidence=evidence.pcm",
+            "-fsyntax-only",
+            "consumer.cpp",
+        ]
+        .map(str::to_owned);
+        let result = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            assert_eq!(!fe.pp.record().unwrap().images().is_empty(), image);
+            let name = |s: &str| DeclName::ident(fe.interner.intern(s));
+            let decl = |at, s| ast.lookup_local(at, name(s)).iter().next().unwrap();
+            let from = decl(ast.tu, "S");
+            let to = NsRef::Real(decl(ast.tu, "T"));
+            let f = decl(from, "f");
+            let cf = NsCounterfactual {
+                add: &[(to, f)],
+                remove: &[(NsRef::Real(from), f)],
+                ..Default::default()
+            };
+            let answer = lookup_in_namespace(ast, to, name("f"), &cf);
+            if image {
+                assert_eq!(answer, Err(NsViewError::NotPlainText(f)));
+            } else {
+                assert_eq!(answer.unwrap().found.len(), 1);
+            }
+            let unit =
+                lookup_in_namespace(ast, NsRef::Real(from), name("f"), &NsCounterfactual::NONE);
+            assert_eq!(unit.unwrap().found.len(), 1);
+        })
+        .unwrap();
+        assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    }
+}

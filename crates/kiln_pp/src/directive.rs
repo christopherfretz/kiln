@@ -1528,9 +1528,9 @@ impl Preprocessor<'_, '_> {
         Some(enter)
     }
 
-    fn note_directive_site(&mut self, at: Loc) {
+    pub(crate) fn note_directive_site(&mut self, at: Loc) {
         if let Some(sites) = &mut self.directive_sites {
-            sites.push(at);
+            sites.push(self.sm.expansion_loc(at));
         }
     }
 

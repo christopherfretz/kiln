@@ -81,6 +81,13 @@ impl WrittenRefs {
         self.ns_layout = Some(Box::default());
     }
 
+    /// Discards source evidence when part of the unit came from an
+    /// image that did not carry it.
+    #[doc(hidden)]
+    pub fn abandon_ns_layout(&mut self) {
+        self.ns_layout = None;
+    }
+
     /// Whether the namespace-view index is being recorded.
     #[doc(hidden)]
     pub fn records_ns_layout(&self) -> bool {

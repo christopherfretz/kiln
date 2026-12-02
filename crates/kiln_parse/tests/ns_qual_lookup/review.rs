@@ -850,3 +850,19 @@ fn snapshot_does_not_restore_plain_run_evidence() {
     assert!(lookup_in_namespace(&ast, at, name, &NsCounterfactual::NONE).is_ok());
     assert_eq!(lookup_in_namespace(&ast, at, name, &cf), Err(NsViewError::NotPlainText(add[0].1)));
 }
+
+#[test]
+fn round_four_repeated_kept_tag_query() {
+    let unit = parse("struct Plain; namespace T {} namespace N { void h(struct Plain*); }");
+    let (add, remove) = move_view(&unit, "", "T", &["Plain"]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let n = NsRef::Real(unit.ns("N"));
+    let t = NsRef::Real(unit.ns("T"));
+    let name = unit.id("Plain");
+    let refusal = lookup_in_namespace(&unit.ast, n, name, &cf).unwrap_err();
+    assert!(matches!(refusal, NsViewError::Unanswerable(_)));
+    assert!(lookup_in_namespace(&unit.ast, t, unit.id("h"), &cf).is_ok());
+    assert_eq!(lookup_in_namespace(&unit.ast, n, name, &cf), Err(refusal));
+    assert!(lookup_in_namespace(&unit.ast, n, name, &NsCounterfactual::NONE).is_ok());
+    assert_eq!(lookup_in_namespace(&unit.ast, n, name, &cf), Err(refusal));
+}

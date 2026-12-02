@@ -6252,7 +6252,12 @@ impl Sema<'_, '_> {
             }
         });
         match checked {
-            Ok((img, m)) => self.build_image(&img, &m, files),
+            Ok((img, m)) => {
+                // Images carry declarations, not the source's pragma
+                // sites or elaborated-tag decisions.
+                self.ast.written_refs.abandon_ns_layout();
+                self.build_image(&img, &m, files);
+            }
             Err(ImageError(why)) => {
                 kiln_diag::Diag::new(
                     kiln_diag::DiagId::pp_module_file_corrupt,
