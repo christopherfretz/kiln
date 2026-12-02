@@ -441,6 +441,9 @@ pub struct Preprocessor<'a, 'd> {
     /// The preprocessing record ([`PpOptions::pp_record`], spec/pp.md
     /// "Preprocessing record").
     pub(crate) record: Option<Box<crate::record::PpRecord>>,
+    /// Directive starts for namespace-view text checks, enabled before
+    /// parsing a fresh unit. This index is transient.
+    pub(crate) directive_sites: Option<Vec<Loc>>,
     /// While recording: the expansion whose tokens are being made (pasted,
     /// stringized, a builtin's result), `u32::MAX` for none.
     pub(crate) rec_cur: u32,
@@ -566,6 +569,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             predef_file: None,
             state_hooks: None,
             record: None,
+            directive_sites: None,
             rec_cur: u32::MAX,
             rec_builtin: None,
             rec_pragma: u32::MAX,
@@ -601,6 +605,19 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// (default: [`NoIncludes`]).
     pub fn set_include_resolver(&mut self, r: Box<dyn IncludeResolver + 'd>) {
         self.resolver = r;
+    }
+
+    /// Collects preprocessing directive sites for namespace-view text
+    /// checks, including skipped directives and executed pragma operators.
+    #[doc(hidden)]
+    pub fn record_directive_sites(&mut self) {
+        self.directive_sites = Some(Vec::new());
+    }
+
+    /// Takes the recorded directive sites. They are not snapshot data.
+    #[doc(hidden)]
+    pub fn take_directive_sites(&mut self) -> Option<Vec<Loc>> {
+        self.directive_sites.take()
     }
 
     /// The lookups the resolver recorded so far, if it records them

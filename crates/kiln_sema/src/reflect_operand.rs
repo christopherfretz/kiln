@@ -366,19 +366,19 @@ impl Sema<'_, '_> {
             // template's needs no object.
             TemplateIdRef::Overload(e) => match self.single_template_spec(e) {
                 // A specialization of a member template of a class
-                // template whose type depends on the class's parameters
-                // (`template<int I> static int f(T)` in `S<T>`): its
-                // template-id is resolved again in each instantiation, as
-                // `^^ns::f<T>` is, so that it reflects that
-                // instantiation's specialization.
+                // template (`template<int I> static int f(...)` in `S<T>`,
+                // whether its type mentions `T` or not): its template-id is
+                // resolved again in each instantiation, as `^^ns::f<T>` is,
+                // so that it reflects that instantiation's specialization.
                 Some((d, _))
                     if self.ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr
-                        && self
-                            .ast
-                            .decls
-                            .get(d)
-                            .ty()
-                            .is_some_and(|t| self.ast.types.is_dependent(t)) =>
+                        && (self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                            || self
+                                .ast
+                                .decls
+                                .get(d)
+                                .ty()
+                                .is_some_and(|t| self.ast.types.is_dependent(t))) =>
                 {
                     let r = self.builder().dependent_reflect_expr(e, info, loc, end);
                     self.note_consteval_only(r);
