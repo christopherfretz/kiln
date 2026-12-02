@@ -189,6 +189,20 @@ pub struct PrototypeFrame {
     pub(crate) enumerators: Vec<(Symbol, DeclId)>,
 }
 
+/// An active qualified declarator scope entered by
+/// [`Sema::act_on_enter_declarator_scope`].
+#[derive(Clone, Debug)]
+pub(crate) struct DeclaratorScope {
+    /// The qualifier context entered (`self.ctx` while active).
+    pub(crate) ctx: DeclId,
+    /// `self.scopes.len()` when this scope was pushed.
+    pub(crate) depth: usize,
+    /// The `self.ctx` saved on entry and restored on exit.
+    pub(crate) saved_ctx: DeclId,
+    /// Prototype `ParmVar`s created while this scope was active (WP-4018).
+    pub(crate) params: Vec<DeclId>,
+}
+
 pub(crate) fn sym_str(s: &Sema<'_, '_>, sym: Symbol) -> String {
     s.ast.symbols().as_str(sym).to_string()
 }
@@ -673,6 +687,11 @@ impl Sema<'_, '_> {
             self.invalidate(pd);
         }
         self.unowned_params.insert(pd);
+        if let Some(scope) = self.declarator_records.last_mut()
+            && scope.ctx == ctx
+        {
+            scope.params.push(pd);
+        }
         p.decl = Some(pd);
         if let Some(frame) = self.prototype_params.last_mut() {
             frame.index += 1;
@@ -701,13 +720,13 @@ impl Sema<'_, '_> {
     pub fn act_on_start_this_scope(&mut self, member: bool, quals: Quals) -> bool {
         let class = if member && self.kind_of(self.ctx) == DeclKind::CXXRecord {
             self.ctx
-        } else if let Some(&(c, depth, _)) = self.declarator_records.last()
-            && depth == self.scopes.len()
-            && self.kind_of(c) == DeclKind::CXXRecord
+        } else if let Some(s) = self.declarator_records.last()
+            && s.depth == self.scopes.len()
+            && self.kind_of(s.ctx) == DeclKind::CXXRecord
         {
             // After the declarator-id of an out-of-line member
             // (`auto S::f() -> decltype(this->v)`).
-            c
+            s.ctx
         } else {
             return false;
         };
@@ -749,7 +768,12 @@ impl Sema<'_, '_> {
             // (clang's `EnterDeclaratorContext`): `X<P...>::` names the
             // current instantiation there ([temp.dep.type]/1).
             let c = self.ast.definition(qual).unwrap_or(qual);
-            self.declarator_records.push((c, self.scopes.len(), self.ctx));
+            self.declarator_records.push(DeclaratorScope {
+                ctx: c,
+                depth: self.scopes.len(),
+                saved_ctx: self.ctx,
+                params: Vec::new(),
+            });
             self.ctx = c;
         }
         n
@@ -1274,18 +1298,48 @@ impl Sema<'_, '_> {
 
     /// Leaves the scopes [`Sema::act_on_enter_declarator_scope`] entered.
     pub fn act_on_exit_declarator_scope(&mut self, entered: usize) {
-        if entered == 0 {
-            return;
+        let _ = self.exit_declarator_scope(entered);
+    }
+
+    /// Leaves the scopes [`Sema::act_on_enter_declarator_scope`] entered for
+    /// declarator `d`, recording any prototype parameters created while the
+    /// declarator scope was active so a friend declaration can adopt them
+    /// (WP-4018).
+    pub fn act_on_exit_declarator_scope_for(&mut self, entered: usize, d: &mut Declarator) {
+        let params = self.exit_declarator_scope(entered);
+        if !params.is_empty() {
+            d.scope_params.extend(params);
         }
-        if let Some(&(_, d, ctx)) = self.declarator_records.last()
-            && d == self.scopes.len()
+    }
+
+    fn exit_declarator_scope(&mut self, entered: usize) -> Vec<DeclId> {
+        if entered == 0 {
+            return Vec::new();
+        }
+        let mut params = Vec::new();
+        if let Some(s) = self.declarator_records.last()
+            && s.depth == self.scopes.len()
         {
-            self.declarator_records.pop();
-            self.ctx = ctx;
+            let scope = self.declarator_records.pop().expect("checked last");
+            self.ctx = scope.saved_ctx;
+            // Inside a class body (a qualified friend or ill-formed qualified
+            // member), provisionally re-home unowned prototype parameters to
+            // the enclosing class so even syntax-error recovery or a trailing
+            // requires-clause never leaves them owned by a non-enclosing
+            // qualifier scope (WP-4018).
+            if kiln_ast::assoc::is_class_kind(self.kind_of(scope.saved_ctx)) {
+                for &pd in &scope.params {
+                    if self.unowned_params.contains(&pd) {
+                        self.ast.decls.set_param_owner(pd, scope.saved_ctx);
+                    }
+                }
+            }
+            params = scope.params;
         }
         for _ in 0..entered {
             self.scopes.pop();
         }
+        params
     }
 
     /// The trailing requires-clause of function declarator `d`: its
@@ -10927,10 +10981,10 @@ impl Sema<'_, '_> {
             // smallest namespace or block scope enclosing the declaration itself.
             if use_ == TagUse::Reference
                 && decl_rec > 0
-                && self.declarator_records[decl_rec - 1].0 == ctx
+                && self.declarator_records[decl_rec - 1].ctx == ctx
             {
                 decl_rec -= 1;
-                ctx = self.declarator_records[decl_rec].2;
+                ctx = self.declarator_records[decl_rec].saved_ctx;
                 continue;
             }
             let k = self.ast.decls.get(ctx).kind();
@@ -12062,7 +12116,7 @@ impl Sema<'_, '_> {
         // `friend class Ts...;` expands no pack. Tag lookup does not find
         // a non-type parameter: `friend struct T;` then declares `::T`.
         self.check_template_param_shadow_in(n, nloc, true);
-        if let Some(d) = self.act_on_local_friend_tag(keyword, n, loc, nloc) {
+        if let Some(d) = self.act_on_local_friend_tag(keyword, n, loc, nloc, false) {
             return d;
         }
         let (selected, ambiguous) = self.lookup_friend_tag(ns, n, nloc);

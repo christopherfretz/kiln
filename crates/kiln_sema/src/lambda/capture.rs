@@ -929,22 +929,32 @@ impl Sema<'_, '_> {
         &mut self,
         full: ExprId,
         constant: &crate::expr::ConstantCandidates,
+        deferred_l2r: Option<&crate::expr::ConstantCandidates>,
         by_call: &mut crate::expr::CallOperands,
     ) {
         let dependent = self.ast.exprs.get(full).deps().intersects(ExprDeps::TYPE_VALUE_INST);
         let caps = std::mem::take(&mut self.potential_caps);
-        self.resolve_potential_capture_list(caps, dependent, constant, Some((full, by_call)));
+        self.resolve_potential_capture_list(
+            caps,
+            dependent,
+            constant,
+            deferred_l2r,
+            Some((full, by_call)),
+        );
     }
 
     /// [`Sema::resolve_potential_captures`] of the potential captures
     /// `caps`, as those of a full-expression that is `dependent` and
-    /// whose lvalue-to-rvalue operands are `constant`; `full` the
+    /// whose lvalue-to-rvalue operands are `constant`; `deferred_l2r`
+    /// names potential results whose lvalue-to-rvalue conversion awaits a
+    /// dependent non-reference return type (WP-4011); `full` is the
     /// full-expression, when known.
     pub(crate) fn resolve_potential_capture_list(
         &mut self,
         caps: Vec<ExprId>,
         dependent: bool,
         constant: &crate::expr::ConstantCandidates,
+        deferred_l2r: Option<&crate::expr::ConstantCandidates>,
         mut full: Option<(ExprId, &mut crate::expr::CallOperands)>,
     ) {
         for r in caps {
@@ -952,9 +962,10 @@ impl Sema<'_, '_> {
             if !dependent && constant.contains(r) && self.usable_in_constant_expressions(d) {
                 continue;
             }
+            let dep = dependent || deferred_l2r.is_some_and(|c| c.contains(r));
             // An odr-use in a template definition, as at the end of a
             // full-expression outside one (`act_on_full_expr_at`).
-            if !dependent
+            if !dep
                 && !self.capture_reads_variable
                 && self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr
                 && self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
@@ -968,7 +979,7 @@ impl Sema<'_, '_> {
             let loc = self.eloc(r);
             let probe =
                 self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, false);
-            if matches!(probe, Captured::Yes(_)) || !dependent || self.never_constant(d) {
+            if matches!(probe, Captured::Yes(_)) || !dep || self.never_constant(d) {
                 let _ =
                     self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, true);
             }

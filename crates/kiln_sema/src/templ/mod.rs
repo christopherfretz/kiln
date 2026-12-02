@@ -290,6 +290,16 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
+    /// The instantiation-stack depth of the innermost alias template frame
+    /// whose arguments (or template name) are dependent: the aliased type
+    /// it substitutes is still a template pattern, so a lambda-expression
+    /// substituted directly under that frame gets a dependent closure
+    /// type ([temp.dep.type]/9, [expr.prim.lambda.closure]/2; clang's
+    /// `ComputeLambdaDependency`; WP-3860). Read by
+    /// [`Sema::substituted_lambda_always_dependent`]. Not in a snapshot:
+    /// transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) dependent_subst_frame: Option<usize>,
     /// The head consumed by the declaration being built: its pattern is
     /// wrapped in a template decl by [`Sema::finish_template_pattern`].
     pub(crate) cur: Option<TemplateParamListId>,
@@ -1744,7 +1754,7 @@ impl Sema<'_, '_> {
     pub(crate) fn spec_of_member_of_unspecialized(&mut self, loc: Loc) -> bool {
         // The declaration's own context, not its qualifier's that a
         // declarator scope entered.
-        let lexical = self.declarator_records.last().map_or(self.ctx, |r| r.2);
+        let lexical = self.declarator_records.last().map_or(self.ctx, |r| r.saved_ctx);
         if !matches!(self.kind_of(lexical), DeclKind::Namespace | DeclKind::TranslationUnit) {
             return false;
         }

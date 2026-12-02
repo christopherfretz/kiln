@@ -10016,6 +10016,18 @@ clang 19's C99/GNU complex support in C++:
   is called without an object argument. It is diagnosed with clang's
   `diagnoseInstanceReference` wording ("call to non-static member
   function without an object argument").
+- A lambda call in an alias template's template argument, substituted
+  with dependent arguments (`AT<T>` in a template definition), is
+  value-dependent ([temp.dep.type]/9, [temp.dep.constexpr]/2,
+  [expr.prim.lambda.closure]/2): its closure type is dependent, so the
+  template argument is kept as an expression and evaluated at the
+  instantiation (WP-3860; spec/sema-lambda.md "Always-dependent
+  closures"). A lambda in a default template argument is not covered
+  (clang parity).
+  Tests: `tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp`,
+  `lambda-in-alias-template-dependent-args-neg.cpp`,
+  `lambda-default-template-arg-redeclaration.cpp`,
+  `never-dependent-lambda-default-arg.cpp`.
 
 ### 5.18 `-Wabsolute-value` (`absolute_value.rs`, WP-310)
 clang's `CheckAbsoluteValueFunction`, unsigned-argument case, run on every

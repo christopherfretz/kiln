@@ -12,7 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::{LookupFlags, LookupKind, is_tag_kind, is_type_kind};
 use kiln_ast::names::DeclName;
-use kiln_ast::written_refs::RouteSetId;
+use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -116,9 +116,9 @@ pub(crate) struct WalkProvenance {
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
     /// Every edge of the using-directive graph the walk explored, in
-    /// discovery order, when `udirs` is not empty and the walk was an
-    /// unqualified one (spec/ast.md §18.16.4, WP-3961): the routes read
-    /// every directive path to a hit's namespace from it.
+    /// discovery order, when `udirs` is not empty (spec/ast.md §18.16.4).
+    /// The unqualified walk includes duplicate arrivals for route sets
+    /// (WP-3961). Both walks keep first arrivals for the row path (WP-4004).
     pub udir_graph: Vec<UdirArrival>,
     /// For a block-scope lookup that found a function or function template:
     /// the raw visible declarations directly in that block scope (before
@@ -139,6 +139,21 @@ pub(crate) struct WalkProvenance {
 /// Cached ordinary-lookup candidates and walk provenance for one operator name.
 pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance);
 
+/// The recorded lookup for a candidate of a pending overload set.
+#[derive(Debug)]
+pub(crate) struct WrittenNameCandidate {
+    pub decl: DeclId,
+    pub routes: Option<RouteSetId>,
+    pub udir: WrittenUdir,
+}
+
+/// The recorded terminal directive and independently verified path.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WrittenUdir {
+    pub terminal: Option<DeclId>,
+    pub path: RefUdirPath,
+}
+
 /// Transient ordinary-lookup provenance carried from the original lookup to
 /// written-reference route recording (WP-3885), populated only when
 /// `Sema::records_written_refs()` is on and never serialized.
@@ -147,9 +162,9 @@ pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
     /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
-    /// Complete ordinary routes for each candidate of a pending non-dependent
-    /// name, captured at lookup and consumed when overload resolution binds it.
-    pub name_routes: FxHashMap<kiln_ast::ExprId, Vec<(DeclId, RouteSetId)>>,
+    /// Candidate provenance captured before a pending non-dependent name's
+    /// scope can change and consumed when overload resolution binds it.
+    pub name_candidates: FxHashMap<kiln_ast::ExprId, Vec<WrittenNameCandidate>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
     /// `udl_template_call`), keyed by the built UDL expression and consumed
     /// by `note_written_udl`.
@@ -318,6 +333,7 @@ impl Sema<'_, '_> {
             p.scope = Some(ctx);
         }
         self.note_lookup_mark();
+        let holder = self.ast.primary_context(ctx);
         let filtered = self.ast.walk_ns_qualified(
             &self.ast,
             ctx,
@@ -325,13 +341,25 @@ impl Sema<'_, '_> {
             kind,
             &mut |d| self.accept(d, kind),
             &mut |raw| self.module_visible_redecl(raw),
-            &mut |_, _| {},
+            &mut |n, via| {
+                if prov {
+                    let from = if via == holder {
+                        UdirFrom::Root { via: UdirVia::Namespace(holder), eff: holder }
+                    } else {
+                        UdirFrom::Ns(self.ast.first(via))
+                    };
+                    p.udir_graph.push(UdirArrival { to: self.ast.first(n), from });
+                }
+            },
             &mut |decl, nominated, via| {
                 if prov {
                     p.udirs.push(UdirHit { decl, nominated, via: UdirVia::Namespace(via) });
                 }
             },
         );
+        if p.udirs.is_empty() {
+            p.udir_graph.clear();
+        }
         (Found { decls: filtered.decls, found: filtered.found, ..Found::default() }, p)
     }
 
@@ -1137,7 +1165,12 @@ impl Sema<'_, '_> {
     /// `lookupInBases` skips such a base). The names it declares are
     /// found by a qualified name (`this->m`, `A::m`) only
     /// (spec/sema-templates.md §3.1.1, WP-1084).
-    fn lookup_in_class_unqual(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+    pub(crate) fn lookup_in_class_unqual(
+        &self,
+        c: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Found {
         self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty())
     }
 

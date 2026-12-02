@@ -739,8 +739,14 @@ impl Sema<'_, '_> {
         if p == n {
             return false;
         }
-        while let (Some(pc), Some(nc)) = (self.ast.decls.get(p).ctx(), self.ast.decls.get(n).ctx())
-        {
+        let parent_skip_req = |d: DeclId| -> Option<DeclId> {
+            let mut c = self.ast.decls.get(d).ctx()?;
+            while self.kind_of(c) == kiln_ast::decl::DeclKind::RequiresExprBody {
+                c = self.ast.decls.get(c).ctx()?;
+            }
+            Some(c)
+        };
+        while let (Some(pc), Some(nc)) = (parent_skip_req(p), parent_skip_req(n)) {
             (p, n) = (pc, nc);
             if self.kind_of(p) != self.kind_of(n) {
                 return false;
