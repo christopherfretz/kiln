@@ -8,6 +8,40 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3972, WP-3975, WP-3981)
+
+- **WP-3972:** Explicit instantiation of in-class `= default` special members
+  (default/copy/move constructor, copy/move assignment, destructor),
+  in-class and out-of-line defaulted comparisons (`operator==`,
+  `operator<=>`), and defaulted members of nested class templates
+  (`Outer<int>::Inner`, `Outer<int>::InnerT<long>`) now succeeds without
+  requiring a prior enclosing class explicit instantiation and without
+  falsely reporting them as undefined member functions. Special-member
+  explicit instantiations also allow omitting `noexcept` per
+  `[except.spec]/4` while diagnosing mismatched exception specifications,
+  and match `clang++-19`/`clang++-22` IR linkage (`linkonce_odr` on use for
+  in-class `= default`, `weak_odr` eagerly for out-of-line `= default`) on
+  both `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`.
+- **WP-3975, WP-3981:** `Substituter::record_member_constraints` now captures
+  and composes enclosing local-declaration mappings into a transient
+  `FnState::member_constraint_locals` table on the outermost open function (seeded
+  during `constraint_subst` and propagated to lambda function-pointer
+  conversion thunks and implicit `operator==`). Deferred lambda and
+  local-class requires-clauses inside `template for` now resolve expansion
+  variables (`I`) and iteration locals (`K`) cleanly in both template and
+  non-template functions (including before the enclosing non-template
+  function's body finishes parsing, inside `requires { ... }` checks, and
+  across nested `template for` and nested generic lambdas), with zero
+  PCH/BMI schema changes.
+- **Constraint hard-error diagnostics:** `act_on_requires_clause` now drops
+  parse-time invalid requires-clauses (e.g. non-`bool` non-dependent atomic
+  constraints or unexpanded parameter packs) instead of attaching an error
+  expression that caused a redundant follow-on `"no matching function"`
+  diagnostic at call sites, and `ensure_template_constraints` returns early
+  on `sat_hard_error` (suppressing redundant `"constraints not satisfied for
+  class/variable/alias template"` diagnostics), matching `clang++-19` and
+  `clang++-22`.
+
 ### Fixed (WP-3953, WP-3954)
 
 - **WP-3953:**

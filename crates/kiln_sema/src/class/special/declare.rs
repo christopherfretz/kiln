@@ -604,18 +604,23 @@ impl Sema<'_, '_> {
                     prev_ok = Some(p);
                     let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
                     ty = self.merge_cc(ty, pty, p, sloc);
-                    // [except.spec]/5, the implicit specification of a
-                    // destructor, [except.spec]/8; an unwritten one is
-                    // inherited.
-                    let fname = self.decl_name_str(name);
-                    let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
-                    ty = self
-                        .check_special_redecl_exc(
-                            (p, pty, ty),
-                            shape == Shape::Dtor,
-                            (sloc, &fname, fix_at),
-                        )
-                        .0;
+                    let is_explicit_inst = self.at_explicit_head()
+                        && self.templ.explicit_inst.is_some()
+                        && self.ast.member_spec_info(p).is_some();
+                    if !is_explicit_inst {
+                        // [except.spec]/5, the implicit specification of a
+                        // destructor, [except.spec]/8; an unwritten one is
+                        // inherited.
+                        let fname = self.decl_name_str(name);
+                        let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
+                        ty = self
+                            .check_special_redecl_exc(
+                                (p, pty, ty),
+                                shape == Shape::Dtor,
+                                (sloc, &fname, fix_at),
+                            )
+                            .0;
+                    }
                 }
                 // A declarator with an invalid parameter (a type defined in
                 // the parameter clause, [dcl.fct]/17) was diagnosed already
@@ -646,17 +651,17 @@ impl Sema<'_, '_> {
             && self.ast.member_spec_info(p).is_some()
         {
             let inst_loc = ext.unwrap_or(template_loc);
+            let first = self.ast.first(p);
             self.templ.explicit_inst = None;
             self.templ.cur = None;
+            let exc_loc = if ds.loc.is_valid() { ds.loc } else { sloc };
+            if !self.check_inst_exc_spec(first, ty, exc_loc) {
+                self.builder().push_explicit_inst_qualifier(first, inst_loc, d.qualifier_nns);
+                return None;
+            }
             self.note_explicit_inst_named(p);
-            self.note_written_inst_target(sloc, self.ast.first(p));
-            self.act_on_explicit_member_inst(
-                self.ast.first(p),
-                ext.is_some(),
-                inst_loc,
-                d.qualifier_nns,
-                sloc,
-            );
+            self.note_written_inst_target(sloc, first);
+            self.act_on_explicit_member_inst(first, ext.is_some(), inst_loc, d.qualifier_nns, sloc);
             return None;
         }
         if let Some(p) = prev_ok

@@ -10,7 +10,7 @@
 use kiln_ast::ExprId;
 use kiln_ast::decl::{ConstexprKind, DeclKind, FnStorage, InitStyle};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::ids::LambdaId;
+use kiln_ast::ids::{LambdaId, RawId};
 use kiln_ast::lambda::LambdaCapture;
 use kiln_ast::names::OverloadedOperator;
 use kiln_ast::types::{ArgView, Quals, RefQual, TemplateArg, TypeView};
@@ -806,12 +806,70 @@ impl Substituter<'_, '_, '_> {
         args: MultiLevelArgs,
         loc: Loc,
     ) -> SubstResult<()> {
+        let prev_locals = self.sema.open_fn_constraint_locals(pat);
         let (pat, args) = match self.sema.inst.concepts.member_constraints.get(&pat).cloned() {
             Some((p0, a0)) if p0 != pat => (p0, self.compose_levels(a0, args, loc)?),
             _ => (pat, args),
         };
         self.sema.inst.concepts.member_constraints.insert(new, (pat, args));
+        if self.sema.constraint_has_enclosing_fn(new)
+            && (!self.locals.is_empty() || prev_locals.is_some())
+        {
+            let captured = self.capture_member_constraint_locals(prev_locals.as_deref());
+            if !captured.is_empty() {
+                self.sema.insert_open_fn_constraint_locals(new, captured);
+            }
+        }
         Ok(())
+    }
+
+    /// Captures and composes enclosing local-declaration mappings from
+    /// `prev` (if this pattern was already rebuilt by an outer substitution)
+    /// and `self.locals`, for deferred constraint satisfaction of a local
+    /// entity (WP-3975, WP-3981).
+    fn capture_member_constraint_locals(
+        &mut self,
+        prev: Option<&[(kiln_ast::DeclId, DeclOrPack)]>,
+    ) -> Vec<(kiln_ast::DeclId, DeclOrPack)> {
+        let mut map: kiln_source::fx::FxHashMap<kiln_ast::DeclId, DeclOrPack> =
+            kiln_source::fx::FxHashMap::default();
+        if let Some(prev) = prev {
+            for &(k, v) in prev {
+                let mapped = match v {
+                    DeclOrPack::Decl(d) => self.locals.get(&d).copied().unwrap_or(v),
+                    DeclOrPack::Pack(l) => {
+                        let ds: Vec<kiln_ast::DeclId> = self.sema.ast.lists.iter(l).collect();
+                        let mut changed = false;
+                        let mut out = Vec::with_capacity(ds.len());
+                        for d in ds {
+                            match self.locals.get(&d).copied() {
+                                Some(DeclOrPack::Decl(x)) => {
+                                    changed |= x != d;
+                                    out.push(x);
+                                }
+                                Some(DeclOrPack::Pack(l2)) => {
+                                    changed = true;
+                                    out.extend(self.sema.ast.lists.iter::<kiln_ast::DeclId>(l2));
+                                }
+                                None => out.push(d),
+                            }
+                        }
+                        if changed { DeclOrPack::Pack(self.sema.ast.lists.push(&out)) } else { v }
+                    }
+                };
+                if !matches!(mapped, DeclOrPack::Decl(d) if d == k) {
+                    map.insert(k, mapped);
+                }
+            }
+        }
+        for (&k, &v) in &self.locals {
+            if !matches!(v, DeclOrPack::Decl(d) if d == k) {
+                map.entry(k).or_insert(v);
+            }
+        }
+        let mut out: Vec<_> = map.into_iter().collect();
+        out.sort_unstable_by_key(|&(k, _)| k.raw());
+        out
     }
 
     /// `outer`, levels recorded against an original pattern whose

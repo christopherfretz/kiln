@@ -2461,7 +2461,7 @@ impl Parser<'_, '_> {
             let rhs = self.parse_constraint_and()?;
             lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
         }
-        Some(self.s.act_on_requires_clause(lhs))
+        self.s.act_on_requires_clause(lhs)
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {

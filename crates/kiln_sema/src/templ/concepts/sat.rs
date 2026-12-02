@@ -305,6 +305,9 @@ impl Sema<'_, '_> {
         if self.sat_ok(sat) {
             return Ok(());
         }
+        if self.sat_hard_error(sat) {
+            return Err(());
+        }
         let d = self
             .diag(DiagId::sema_template_constraints_not_satisfied, loc)
             .arg(sel)
@@ -656,13 +659,43 @@ impl Sema<'_, '_> {
         self.ast.exprs.lambdas.get(l).captures.iter().any(|c| c.init).then_some((p, n))
     }
 
+    /// Returns the captured enclosing-local mappings for constrained local
+    /// entity `entity` stored on the outermost open function (`FnState`), if
+    /// any (WP-3975, WP-3981).
+    pub(crate) fn open_fn_constraint_locals(
+        &self,
+        entity: DeclId,
+    ) -> Option<Vec<(DeclId, crate::templ::subst::DeclOrPack)>> {
+        self.fn_saved
+            .iter()
+            .find_map(|s| s.func.as_ref())
+            .or(self.func.as_ref())
+            .and_then(|f| f.member_constraint_locals.get(&entity).cloned())
+    }
+
+    /// Records captured enclosing-local mappings for constrained local entity
+    /// `entity` on the outermost open function (`FnState`), so they remain
+    /// live across nested lambdas until the enclosing function completes
+    /// (WP-3975, WP-3981).
+    pub(crate) fn insert_open_fn_constraint_locals(
+        &mut self,
+        entity: DeclId,
+        locals: Vec<(DeclId, crate::templ::subst::DeclOrPack)>,
+    ) {
+        if let Some(f) =
+            self.fn_saved.iter_mut().find_map(|s| s.func.as_mut()).or(self.func.as_mut())
+        {
+            f.member_constraint_locals.insert(entity, locals);
+        }
+    }
+
     /// Whether `entity` is a constrained local entity (a lambda call operator
     /// or member of a local class) substituted inside an enclosing function
     /// whose parameters or locals (e.g. `template for` iteration variables or
     /// local `constexpr` variables) its constraints may name. When true, the
     /// pattern atom and template arguments alone do not determine the atom's
     /// value, so [`Self::sat_atom`] bypasses `atom_cache` (WP-3953).
-    fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
+    pub(crate) fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
         let Some(&(pat, _)) = self.inst.concepts.member_constraints.get(&entity) else {
             return false;
         };
@@ -1116,8 +1149,12 @@ impl Sema<'_, '_> {
             let saved = s.access_ctx;
             s.access_ctx = access.or(saved);
             let r = s.in_sfinae(FrameKind::ConstraintSubstitution, entity, None, loc, |s| {
+                let captured = s.open_fn_constraint_locals(entity);
                 let mut sub = Substituter::new(s, levels);
                 sub.map_contexts(&pairs);
+                if let Some(captured) = captured {
+                    sub.locals.extend(captured);
+                }
                 if let Some(f) = params_of {
                     sub.seed_function_params(f).ok()?;
                 }

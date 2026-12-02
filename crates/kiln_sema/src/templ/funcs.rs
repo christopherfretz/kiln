@@ -1061,7 +1061,7 @@ impl Sema<'_, '_> {
     /// `begin` (the decl-specifiers) with `explicit instantiation refers
     /// here` at the specialization's latest declaration, and false: the
     /// explicit instantiation has no effect.
-    fn check_inst_exc_spec(&mut self, s: DeclId, ty: QualType, begin: Loc) -> bool {
+    pub(crate) fn check_inst_exc_spec(&mut self, s: DeclId, ty: QualType, begin: Loc) -> bool {
         if self.written_exc_spec(ty) == ExcSpec::None
             || self.spec_exc_conflict(s, ty, begin, true).is_none()
         {
@@ -1926,9 +1926,16 @@ impl Sema<'_, '_> {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
             self.instantiate_function_definition(m, name_loc);
-            if self.ast.definition(m).is_none() {
+            // [temp.explicit]/10, [dcl.fct.def.default]/5: an in-class
+            // explicitly defaulted or deleted member is already defined on
+            // its first declaration (not awaiting a late out-of-line
+            // definition; WP-3972).
+            let first = self.ast.first(m);
+            let in_class_defined = self.ast.decls.function(first).is_some_and(|x| {
+                x.spec.defaulted() != kiln_ast::decl::Defaulted::No || x.spec.is_deleted()
+            });
+            if !in_class_defined && self.ast.definition(m).is_none() {
                 self.queue_instantiation(m, name_loc);
-                let first = self.ast.first(m);
                 self.ast.templates.add_late_explicit_inst(first);
             }
         }
