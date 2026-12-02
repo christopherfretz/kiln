@@ -165,7 +165,7 @@ token-less  18:53  builtin-conversion -> (builtin) in=C@18:37 how=builtin
 token-less  24:53  builtin-conversion -> (builtin) in=<deduction guide for DE>@24:56 how=builtin
 token-less  28:43  builtin-conversion -> (builtin) in=np@28:56 spec=np<E, nullptr>@28:56 how=builtin
 token-less  31:28  builtin-conversion -> (builtin) in=np_exp@30:42 spec=np_exp<n::S, nullptr>@30:42 how=builtin
-token-less  37:76  builtin-conversion -> (builtin) in=KN@37:45 spec=KN<n::S, nullptr>@37:45 how=builtin
+token-less  37:76  builtin-conversion -> (builtin) in=KN::p@37:72 spec=KN<n::S, nullptr>@37:45 how=builtin
 token-less  38:21  builtin-conversion -> (builtin) in=kn_@38:6 how=builtin
 token-less  44:20  builtin-conversion -> (builtin) in=vn_@44:5 how=builtin
 token-less  47:84  builtin-conversion -> (builtin) in=CE::CE<T>@47:87 how=builtin

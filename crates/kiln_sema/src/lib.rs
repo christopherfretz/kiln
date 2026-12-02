@@ -773,6 +773,17 @@ pub struct Sema<'a, 'sm> {
     /// decomposition declared in a template, which instantiation
     /// deduces anew (the pattern's own may be deduced, spec/sema.md).
     pub(crate) decomp_written: kiln_source::fx::FxHashMap<DeclId, QualType>,
+    /// Instantiated local declarations and closures (their classes and
+    /// call operators) by the pattern declaration each was substituted
+    /// from, which `Ast::instantiated_from` does not record: the holders
+    /// of per-specialization token-less rows (spec/ast.md §18.15.1,
+    /// WP-3957). Empty unless written references are recorded.
+    pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// The instantiated variable whose initializer is being substituted
+    /// and the context around it then: a per-specialization token-less row
+    /// recorded in that context is held by the variable, as the pattern's
+    /// names in the initializer are (spec/ast.md §18.15.1).
+    pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).
     pub(crate) binding_packs: kiln_source::fx::FxHashSet<DeclId>,
@@ -1767,6 +1778,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             requires_param_scopes: 0,
             concept_uses: None,
             decomp_written: kiln_source::fx::FxHashMap::default(),
+            written_tl_patterns: kiln_source::fx::FxHashMap::default(),
+            written_tl_claimant: None,
             binding_packs: kiln_source::fx::FxHashSet::default(),
             shadow_ctor: Vec::new(),
             binding_pack_elems: kiln_source::fx::FxHashMap::default(),

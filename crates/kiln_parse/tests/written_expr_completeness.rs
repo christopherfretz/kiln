@@ -901,11 +901,11 @@ fn is_standalone_written_refs_tu(src: &str) -> bool {
 fn regression_gate_written_refs_corpus_orphans() {
     // Baseline excludes Category-1 synthetic `template_param_arg` nodes
     // (synthesized at a NonTypeTemplateParm's own declaration location for
-    // partial-spec/injected-class-name checks; never written as expressions).
-    // WP-3957 adds 13 (`token-less-holders`: the unreachable synthesized
-    // range-for `begin`/`end` lookups and structured-binding `get`
-    // references of its range-fors and decompositions).
-    const MAX_EXTENT_ORPHANS: usize = 62;
+    // partial-spec/injected-class-name checks; never written as expressions)
+    // and the synthesized range-for `begin`/`end` lookups at the `:` and
+    // structured-binding lookups and references at the `[` (token-less
+    // rows, §18.15; `is_synth_protocol_node`).
+    const MAX_EXTENT_ORPHANS: usize = 41;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
@@ -933,6 +933,7 @@ fn regression_gate_written_refs_corpus_orphans() {
         let reached = walk_reachable(&p.ast);
         let unreachable_set: HashSet<ExprId> = p.ast.unreachable_exprs().into_iter().collect();
         let extents = WrittenExtents::new(&p.ast);
+        let protocol = protocol_locs(&p.ast);
         let mut reached_extents: HashSet<(Loc, Loc)> = HashSet::new();
         for &e in &reached {
             if let Some(ext) = extents.get(e) {
@@ -942,7 +943,7 @@ fn regression_gate_written_refs_corpus_orphans() {
         for raw in 1..=p.ast.exprs.len() as u32 {
             let e = ExprId::new(raw);
             let Some(ext) = extents.get(e) else { continue };
-            if is_nttp_param_arg(&p.ast, e) {
+            if is_nttp_param_arg(&p.ast, e) || is_synth_protocol_node(&p.ast, e, &protocol) {
                 continue;
             }
             if !reached.contains(&e) && !reached_extents.contains(&ext) {
@@ -1121,6 +1122,31 @@ fn is_nttp_param_arg(ast: &Ast, e: ExprId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Where the compiler puts the token-less protocol lookups (spec/ast.md
+/// §18.15): the `:` of every range-based `for` (its `begin`/`end`
+/// lookups) and the `[` of every decomposition (`std::tuple_size<E>::value`,
+/// and the `e` of `get<i>(e)` / `e.member`).
+fn protocol_locs(ast: &Ast) -> HashSet<Loc> {
+    let colons = (1..=ast.stmts.len() as u32)
+        .map(StmtId::new)
+        .filter(|&s| ast.stmts.get(s).kind() == kiln_ast::stmt::StmtKind::CXXForRangeStmt)
+        .map(|s| ast.stmts.range_for_data(s).colon);
+    let brackets = (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .filter(|&d| ast.decls.is_decomposition(d))
+        .map(|d| ast.decls.get(d).loc());
+    colons.chain(brackets).collect()
+}
+
+/// A node the compiler synthesizes for a token-less protocol lookup,
+/// never written: a name lookup or reference at a range-based `for`'s `:`
+/// or a decomposition's `[` (`locs`, [`protocol_locs`]), where nothing
+/// written is one.
+fn is_synth_protocol_node(ast: &Ast, e: ExprId, locs: &HashSet<Loc>) -> bool {
+    matches!(ast.exprs.get(e).kind(), ExprKind::UnresolvedLookupExpr | ExprKind::DeclRefExpr)
+        && locs.contains(&ast.exprs.get(e).loc())
 }
 
 #[allow(clippy::too_many_lines, reason = "exhaustive 10-category orphan audit classifier")]

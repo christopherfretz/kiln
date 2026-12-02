@@ -216,6 +216,7 @@ impl Substituter<'_, '_, '_> {
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         if ctx == DeclaratorContext::Member {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
@@ -299,6 +300,7 @@ impl Substituter<'_, '_, '_> {
             self.locals.insert(b, DeclOrPack::Decl(nb));
         }
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         Ok((ds, v))
     }
 
@@ -459,17 +461,22 @@ impl Substituter<'_, '_, '_> {
         let outer = self.sema.note_var_init_subst(Some(v));
         let recovery = self.sema.call_recovery.take();
         let last = self.recovered_call.take();
+        let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
+        self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
         let recovered = std::mem::replace(&mut self.sema.call_recovery, recovery);
         let top = std::mem::replace(&mut self.recovered_call, last);
         self.sema.note_var_init_subst(outer);
         self.sema.lambda_mangle.var = saved;
         if let Ok(i) = i {
+            // The initialization's conversions are the initializer's too.
+            let claimant = self.sema.enter_written_tl_claimant(v);
             match i {
                 Some(i) => self.sema.act_on_init(v, i),
                 None => self.sema.act_on_uninit(v),
             }
+            self.sema.written_tl_claimant = claimant;
             Ok(())
         } else if let Some((d, ty)) = recovered
             && d == depth

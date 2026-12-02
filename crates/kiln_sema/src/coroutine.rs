@@ -859,11 +859,18 @@ impl Sema<'_, '_> {
 
     /// The initial and final suspend points, and the final one's
     /// non-throwing check ([dcl.fct.def.coroutine]/5, /15).
+    /// Their token-less rows are held by the coroutine, not by the
+    /// construct whose `co_await` built them (spec/ast.md §18.15.1).
     fn build_suspends(&mut self, promise: DeclId) -> Option<(ExprId, ExprId)> {
         let f = self.func.as_ref()?.decl;
         let floc = self.ast.decls.get(f).loc();
-        let init = self.build_suspend(promise, "initial_suspend", 0, floc)?;
-        let fin = self.build_suspend(promise, "final_suspend", 1, floc)?;
+        let tl = self.ast.written_refs.token_less_mark();
+        let init = self.build_suspend(promise, "initial_suspend", 0, floc);
+        let fin = init.and_then(|_| self.build_suspend(promise, "final_suspend", 1, floc));
+        if self.records_written_refs() {
+            self.ast.written_refs.pin_token_less_since(tl, f);
+        }
+        let (init, fin) = (init?, fin?);
         if !self.check_final_suspend_nothrow(fin, floc) {
             return None;
         }

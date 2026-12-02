@@ -218,7 +218,11 @@ impl Sema<'_, '_> {
         let h = match cause {
             TokenLessCause::Decl(d) => d,
             TokenLessCause::Expr(_) | TokenLessCause::Stmt(_) | TokenLessCause::None => {
-                self.written_holder_ctx()
+                let h = self.written_holder_ctx();
+                match self.written_tl_claimant {
+                    Some((v, around)) if spec.is_some() && around == h => v,
+                    _ => h,
+                }
             }
         };
         match spec {
@@ -227,10 +231,38 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Instantiated declaration `inst` was substituted from pattern
+    /// declaration `pattern` (a local variable, a decomposition, a
+    /// closure or its call operator; spec/ast.md §18.15.1).
+    pub(crate) fn note_written_tl_pattern(&mut self, inst: DeclId, pattern: DeclId) {
+        if self.records_written_refs() && inst != pattern {
+            self.written_tl_patterns.insert(inst, pattern);
+        }
+    }
+
+    /// The initializer of instantiated variable `v` is substituted next:
+    /// a per-specialization row recorded in the context around it is held
+    /// by `v`. Returns the claimant it replaces.
+    pub(crate) fn enter_written_tl_claimant(&mut self, v: DeclId) -> Option<(DeclId, DeclId)> {
+        let outer = self.written_tl_claimant;
+        let next = self.records_written_refs().then(|| (v, self.written_holder_ctx()));
+        self.written_tl_claimant = next.or(outer);
+        outer
+    }
+
+    /// The declaration instantiated declaration `d` was substituted from
+    /// (one step).
+    fn token_less_pattern_step(&self, d: DeclId) -> Option<DeclId> {
+        self.written_tl_patterns.get(&d).copied().or_else(|| self.ast.instantiated_from(d))
+    }
+
     /// The pattern's holder of a row of specialization `s` whose holder in
-    /// the instantiation is `h` (spec/ast.md §18.15.1): the declaration
-    /// `h`, or the nearest declaration around it inside `s`, was
-    /// instantiated from. Where `h` is outside `s` (a default template
+    /// the instantiation is `h` (spec/ast.md §18.15.1): the declaration of
+    /// the template definition as written that `h`, or the nearest
+    /// declaration around it inside `s` that has one, was substituted from
+    /// (through every enclosing instantiation: a local variable, a
+    /// decomposition, a closure's call operator, a member, the
+    /// specialization). Where `h` is outside `s` (a default template
     /// argument substituted while deducing at the call) the templated
     /// declaration holds it, as it holds its template-head's names (§18.3);
     /// so does a specialization not instantiated yet (its template's
@@ -252,7 +284,13 @@ impl Sema<'_, '_> {
         let mut cur = if self.token_less_within(h, s) { Some(h) } else { Some(s) };
         for _ in 0..64 {
             let Some(d) = cur else { break };
-            if let Some(p) = self.ast.instantiated_from(d) {
+            if let Some(mut p) = self.token_less_pattern_step(d) {
+                for _ in 0..16 {
+                    match self.token_less_pattern_step(p) {
+                        Some(q) if q != p => p = q,
+                        _ => break,
+                    }
+                }
                 return p;
             }
             if self.ast.first(d) == first_s {

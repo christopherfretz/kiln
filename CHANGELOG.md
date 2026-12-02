@@ -19,8 +19,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   claims; a per-specialization row is held by the pattern's holder (as
   its expression rows are), `spec=` naming the specialization.
   `-fkiln-dump-written-refs` prints it as `in=`. Carried through PCH
-  snapshots (`FORMAT_VERSION` 221) and module declaration images
-  (`IMAGE_VERSION` 122).
+  snapshots (`FORMAT_VERSION` 221; 222 adds `Sema::written_tl_patterns`,
+  the pattern declarations of instantiated locals and closures) and
+  module declaration images (`IMAGE_VERSION` 122). A coroutine's implicit
+  initial and final suspend rows are held by the coroutine even when its
+  first `co_await` is in a variable's initializer.
 
 ### Fixed (WP-3957)
 

@@ -7553,6 +7553,13 @@ the selection happens:
 - `TupleSize`, `TupleElement`, `Get`: the decomposition declaration (it
   holds its initializer's names, [dcl.struct.bind]/1), at namespace or
   block scope alike.
+- A coroutine's implicit initial and final suspend points
+  (`promise-initial-suspend`, `promise-final-suspend` and the
+  `operator-co-await`, await-hook and conversion rows of those two
+  awaits): the coroutine. They are built at its first `co_await` or
+  `co_yield`, which may be inside a variable's initializer; their rows
+  are pinned (`WrittenRefs::pin_token_less_since`) and no claim moves
+  them.
 - Every other role: the context a name written at the causing construct
   gets when recorded (`Sema::ctx`, a requires-expression's parameter scope
   giving way to the context around it): the function, lambda call
@@ -7571,9 +7578,18 @@ the selection happens:
   the pattern declaration that holds the construct (`Box::sum`, not
   `Box<int>::sum`, for a range-for in a member function of `Box<int>`;
   the pattern's `operator==` for a defaulted comparison of a class
-  template specialization). It is the declaration the holder in the
-  instantiation, or the nearest declaration around it inside the
-  specialization, was instantiated from (`Ast::instantiated_from`).
+  template specialization). It is the declaration of the definition as
+  written that the holder in the instantiation, or the nearest
+  declaration around it inside the specialization, was substituted from,
+  through every enclosing instantiation: a member or the specialization
+  (`Ast::instantiated_from`), a block-scope variable or decomposition, a
+  closure or its call operator (`Sema::written_tl_patterns`, recorded as
+  the substitution makes them). A row recorded while a variable's
+  initializer is substituted, in the context around that variable, is
+  held by the variable, as the pattern's claim gives its initializer's
+  names (`in=Box::@109:10` for a dependent structured binding,
+  `in=f(type-parameter-0-0 &)::(lambda)::operator()` for a range-for in a
+  lambda of `f`).
   Where the construct lies outside the specialization (a default
   template argument substituted while deducing at the call) the
   templated declaration holds it, as it holds its template-head's names
@@ -7628,6 +7644,16 @@ can query `Ast::token_less_for(cause)` directly:
 | `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
 | `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
 | `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+
+No other implicit call has a row: a copy or move constructor that
+initializes an object from one of its own class (or a derived one; a
+written expression or declaration names the class there), a destructor
+run at the end of a scope or full-expression, a temporary's or
+member's, and an implicitly declared or defaulted copy or move
+assignment operator's member-wise calls. These have no lookup a
+refactoring client could redirect apart from the class itself, which
+the written type names (WP-3957 states the boundary; nothing is
+recorded for them).
 
 #### 18.15.3 Templates
 
@@ -7687,7 +7713,7 @@ entity)` so instantiation order does not affect the dump.
 #### 18.15.5 Carriage and cost
 
 - **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
-  rows (`FORMAT_VERSION` 203; with `holder` since 221, WP-3957), validated
+  rows (`FORMAT_VERSION` 203; with `holder` since 221, WP-3957; the instantiation map `Sema::written_tl_patterns` that pattern holders are found through, since 222), validated
   on restore (every `adl` id in range; live rows indexed in
   `token_less_seen`).
 - **Module images.** The `refs` section (spec/modules.md §11.11)

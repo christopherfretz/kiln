@@ -239,7 +239,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
 /// version 221 (WP-3957) `TokenLessSelection::holder` and the defaulted
 /// comparisons' definition-context ordinary routes (`CompareState::ord_routes`).
-pub(crate) const FORMAT_VERSION: u32 = 221;
+/// version 222 (WP-3957) `Sema::written_tl_patterns`, the pattern
+/// declarations of instantiated locals and closures (token-less holders).
+pub(crate) const FORMAT_VERSION: u32 = 222;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

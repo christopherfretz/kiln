@@ -4,6 +4,9 @@
 // return_value/return_void, promise get_return_object, initial_suspend,
 // final_suspend, unhandled_exception, get_return_object_on_allocation_failure,
 // frame operator new/delete, and coroutine template per-specialization rows.
+// The implicit initial and final suspend points are built at the first
+// `co_await`, here inside `first`'s initializer: their rows are held by the
+// coroutine, not claimed by `first` (§18.15.1, WP-3957).
 //@ std: c++20
 //@ written-refs: token-less-coroutines.refs
 using size_t = decltype(sizeof 0);
@@ -64,6 +67,8 @@ struct TransTask {
 };
 
 Task direct_coro() {
+  auto first = co_await Ready{};
+  (void)first;
   co_await Ready{};
   co_await MemAw{};
   co_await aw_ns::AdlAw{};

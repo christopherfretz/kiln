@@ -6,8 +6,10 @@
 // a defaulted `<=>` by that `==`); a structured binding's protocol
 // lookups by its decomposition declaration ([dcl.struct.bind]/1), at
 // namespace or block scope; a range-for's by the function, lambda or
-// variable whose text holds the statement ([stmt.ranged]/1), and in a
-// specialization by the specialization's declaration, as `spec=` names it.
+// variable whose text holds the statement ([stmt.ranged]/1). A
+// per-specialization row (`spec=` naming the specialization) is held by
+// the pattern's holder, as the pattern's names there are: the pattern's
+// decomposition, lambda call operator or local variable.
 //@ std: c++20
 //@ written-refs: token-less-holders.refs
 namespace std {
@@ -122,4 +124,27 @@ int twice() {
   Box<HasR1> a;
   Box<HasR2> b;
   return a.sum() + b.sum();
+}
+
+// In a function template: a range-for in a lambda, a conversion in a
+// local variable's initializer and one in a lambda inside it.
+struct Wide {
+  operator long() const;
+};
+template <class T> int in_lambda(T &t) {
+  return [&] {
+    int s = 0;
+    for (int x : t)
+      s += x;
+    return s;
+  }();
+}
+template <class T> long local_init(T w) {
+  long v = w;
+  long l = [&] { long in = w; return in; }();
+  return v + l;
+}
+int templ_uses() {
+  n::R r;
+  return in_lambda(r) + (int)local_init(Wide{});
 }

@@ -77,13 +77,13 @@
 34:53-34:54  type  'A' -> A@11:8 in=run@34:5
 token-less  17:12  builtin-conversion -> (builtin) in=Box::conv@15:48 spec=Box<A>::conv<B>@15:48 how=builtin
 token-less  17:29  builtin-conversion -> (builtin) in=Box::conv@15:48 spec=Box<A>::conv<B>@15:48 how=builtin
-token-less  22:26  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-token-less  23:35  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-token-less  25:17  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-token-less  25:20  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-token-less  28:36  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
-token-less  30:17  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<A>@27:12 how=builtin
-token-less  30:17  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
-token-less  30:18  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<A>@27:12 how=builtin
-token-less  30:18  builtin-conversion -> (builtin) in=lam(const A &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
+token-less  22:26  builtin-conversion -> (builtin) in=(lambda at inst-rebuilt.cpp:21:12)::v@22:22 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
+token-less  23:35  builtin-conversion -> (builtin) in=(lambda at inst-rebuilt.cpp:21:12)::w@23:31 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
+token-less  25:17  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
+token-less  25:20  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12 spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
+token-less  28:36  builtin-conversion -> (builtin) in=(lambda at inst-rebuilt.cpp:27:12)::y@28:32 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
+token-less  30:17  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<A>@27:12 how=builtin
+token-less  30:17  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
+token-less  30:18  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<A>@27:12 how=builtin
+token-less  30:18  builtin-conversion -> (builtin) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12 spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin
 token-less  34:41  builtin-conversion -> (builtin) in=run@34:5 how=builtin
