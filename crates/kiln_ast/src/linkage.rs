@@ -986,10 +986,14 @@ impl<'a> LinkageWalk<'a> {
                 return self.entity_ref_linkage(c);
             }
             // Numbered closure without a context decl (e.g. default template
-            // arg at file scope, or inside a function/class).
+            // arg at file scope, or inside a namespace/function/class).
+            if ast.in_anonymous_namespace(d) {
+                return Linkage::Internal;
+            }
             return match ast.semantic_parent(d) {
                 Some(f) if is_function_kind(ast.decls.get(f).kind()) => self.local_owner_linkage(f),
                 Some(r) if is_record_kind(ast.decls.get(r).kind()) => self.tag_arg_linkage(r),
+                Some(ns) if ast.decls.get(ns).kind() == DeclKind::Namespace => Linkage::External,
                 _ => Linkage::Internal,
             };
         }

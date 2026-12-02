@@ -437,6 +437,9 @@ fn expected_linkage(
         Emission::Always(Always::WeakOdr) => Linkage::WeakOdr,
         Emission::Always(Always::Weak) => Linkage::Weak,
         Emission::Always(Always::Retained) => {
+            if vtable {
+                return Some(Linkage::LinkOnceOdr);
+            }
             let def = ast
                 .redecls_of(d)
                 .find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()))?;

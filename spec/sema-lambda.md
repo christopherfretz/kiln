@@ -365,6 +365,20 @@ or class default argument numbers it, so `inline auto f = [](int x = []
 inline member's and a default member initializer's lambda
 (`Sema::in_lambda_declarator`; WP-2627,
 `tests/mangle/lambda_in_lambda_default_argument.cpp`).
+Inside `decltype(...)` and `noexcept(...)`, clang clears `LambdaContextDecl`
+(tracked via `Sema::decltype_calls` with a marker bit for `noexcept(...)`,
+saved and cleared across lambda bodies; WP-3956): a lambda in a variable initializer, default member initializer or
+default argument does not inherit that declaration as its mangling context
+and falls back to its enclosing `DeclContext`, numbered with no context
+declaration only in a template instantiation or dependent context (or in an
+inline/templated function). Thus `template<class T> auto dv = decltype([]{
+return 7; }){};` mangles its closure as `_ZNKUlvE_clEv` (`internal`),
+`inline auto di = decltype([]{}){};` as `"_ZNK3$_0clEv"` (`internal`),
+`S<int>::ds` as `_ZNK1SIiEUlvE_clEv` (`linkonce_odr`), and `ns::ndv<int>` as
+`_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`, `typeid(...)`,
+direct lambdas, function-template signatures and default template arguments
+keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
+`tests/mangle/lambda_decltype_var_init.cpp`).
 A default template argument ([temp.param]/10) is substituted at each use
 with `ManglingState.template_default` set (`templ/args.rs`
 `default_template_arg_in`; `templ/member.rs` when a class template

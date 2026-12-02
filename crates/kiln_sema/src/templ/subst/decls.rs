@@ -1101,6 +1101,24 @@ impl Substituter<'_, '_, '_> {
         // redeclaring a function keeps that function's own as well, on
         // its earlier declarations.
         self.class_attrs(f, d);
+        // A `weak` attribute written on an out-of-line redeclaration or
+        // definition of the pattern already seen when the class
+        // specialization is instantiated makes the instantiated member
+        // declaration weak too (`extern_weak` under `extern template`,
+        // WP-3952), as clang's `mergeDeclAttributes` + `InstantiateAttrs`.
+        if !self.sema.ast.is_weak_decl(f) {
+            let ast = &self.sema.ast;
+            let weak = ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(r))
+                    .map(|a| *ast.attrs.get(a))
+                    .find(|n| n.kind == AttrKind::WEAK)
+            });
+            if let Some(n) = weak {
+                let a = self.sema.ast.attrs.push(n);
+                self.sema.builder().append_attrs(f, &[a]);
+            }
+        }
         // The pattern's GNU `noreturn` function type (spec/types.md §5.4;
         // clang's `TransformFunctionProtoType` keeps the `ExtInfo`): the
         // rebuilt declarator carries no attributes, so the bit is set on

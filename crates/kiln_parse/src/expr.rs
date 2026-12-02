@@ -1221,9 +1221,9 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        self.s.enter_unevaluated();
+        self.s.enter_noexcept_expr();
         let e = self.parse_expression();
-        self.s.exit_unevaluated();
+        self.s.exit_noexcept_expr();
         let Some(e) = e else {
             self.skip_until(&[Punct::RParen], false, true);
             return Some(self.s.act_on_error_expr(&[], loc));

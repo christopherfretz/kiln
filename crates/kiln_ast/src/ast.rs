@@ -2331,8 +2331,10 @@ impl Ast {
     /// initialization ([dcl.init.general]/7, [class.default.ctor]/3).
     /// Codegen and the Oven leave the object uninitialized.
     pub fn is_trivial_default_construction(&self, e: ExprId) -> bool {
-        self.exprs.get(e).kind() == ExprKind::CXXConstructExpr
-            && self.lists.is_empty(self.exprs.construct_args(e))
+        matches!(
+            self.exprs.get(e).kind(),
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+        ) && self.lists.is_empty(self.exprs.construct_args(e))
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
     }
 

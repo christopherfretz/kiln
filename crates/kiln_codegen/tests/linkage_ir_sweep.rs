@@ -433,3 +433,11 @@ fn tu_local_specialization_conformance_ir_sweep() {
     check_ir_agreement(src, false);
     check_ir_vs_clang(src);
 }
+
+#[test]
+fn lambda_decltype_var_init_linkage_sweep() {
+    let src =
+        include_str!("../../../tests/conformance/expr.prim.lambda/decltype-var-init-mangle-ir.cpp");
+    check_ir_agreement(src, false);
+    check_ir_vs_clang(src);
+}

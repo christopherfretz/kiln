@@ -219,6 +219,7 @@ pub(crate) struct LambdaScope {
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
     saved_unevaluated: u32,
+    saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
     saved_extend: Option<Vec<ExprId>>,
@@ -361,6 +362,7 @@ impl Sema<'_, '_> {
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
             saved_unevaluated: 0,
+            saved_decltype_calls: Vec::new(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
             saved_extend: None,
@@ -902,7 +904,9 @@ impl Sema<'_, '_> {
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then_some((ctx, None));
         }
-        if is_function(kind)
+        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
+        if !no_context_decl
+            && is_function(kind)
             && let Some(p) = self.lambda_mangle.default_arg
             && self.ast.decls.get(p).ctx() == Some(ctx)
         {
@@ -926,7 +930,7 @@ impl Sema<'_, '_> {
                 self.inst.stack.depth() > 0 || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (templated || self.in_inline_function(ctx)).then_some((ctx, None));
         }
-        if kind == DeclKind::CXXRecord {
+        if !no_context_decl && kind == DeclKind::CXXRecord {
             if let Some(p) = self.lambda_mangle.default_arg {
                 return Some((p, Some(p)));
             }
@@ -957,9 +961,20 @@ impl Sema<'_, '_> {
         // the template's pattern, its context declaration.
         if let Some((p, c)) = self.lambda_mangle.signature
             && c == ctx
-            && self.lambda_mangle.var.is_none()
+            && (no_context_decl || self.lambda_mangle.var.is_none())
         {
             return Some((p, Some(p)));
+        }
+        // Inside `decltype(...)` or `noexcept(...)`, clang clears
+        // `LambdaContextDecl` (no enclosing variable, field or default-arg
+        // mangling context; WP-3956): the lambda falls back to `ctx`, which
+        // is numbered only in a template instantiation or dependent context.
+        if no_context_decl {
+            return (matches!(
+                kind,
+                DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
+            ) && (self.inst.stack.depth() > 0 || self.is_dependent_decl_context(ctx)))
+            .then_some((ctx, None));
         }
         // A member's signature substituted while its class template is
         // instantiated (clang `getCurrentMangleNumberContext`, `Normal`
@@ -1090,6 +1105,7 @@ impl Sema<'_, '_> {
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
         let unevaluated = std::mem::take(&mut self.unevaluated);
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
         let extend = self.extend_collector.take();
@@ -1106,6 +1122,7 @@ impl Sema<'_, '_> {
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
             top.saved_unevaluated = unevaluated;
+            top.saved_decltype_calls = decltype_calls;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
             top.saved_extend = extend;
@@ -1243,6 +1260,7 @@ impl Sema<'_, '_> {
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
         self.unevaluated = top.saved_unevaluated;
+        self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
         self.extend_collector = top.saved_extend.take();
