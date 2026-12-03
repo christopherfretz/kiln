@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4124, WP-4125)
+
+- Overlays and header search identify files and directories by canonical
+  path when a filesystem reports unstable inode numbers. Headers reuse
+  canonical parent directories, and dependency files retain distinct
+  paths with interior dots and separators. Module cache identity checks
+  can verify a still-named Linux descriptor after inode drift.
+
 ### Fixed (WP-4114)
 
 - Repeated includes share a source buffer when a filesystem reports

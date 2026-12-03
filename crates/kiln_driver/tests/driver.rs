@@ -929,14 +929,15 @@ fn file_aliases_preserve_pragma_once_guards_and_include_spelling() {
 #[test]
 fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
     let d = scratch("include-dir-aliases");
-    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
     std::fs::create_dir(d.join("next")).unwrap();
     std::os::unix::fs::symlink("inc", d.join("alias")).unwrap();
     std::fs::write(d.join("inc/x.h"), "#pragma once\n#include_next <x.h>\nLOCAL\n").unwrap();
     std::fs::write(d.join("next/x.h"), "NEXT\n").unwrap();
     std::fs::write(
         d.join("probe.cpp"),
-        "#include <x.h>\n#include <./x.h>\n#include \"inc/./x.h\"\n#include \"inc/x.h\"\n",
+        "#include <x.h>\n#include <./x.h>\n#include \"inc/./x.h\"\n#include \"inc/x.h\"\n\
+         #include \"inc//x.h\"\n#include \"inc/sub/../.././inc/x.h\"\n",
     )
     .unwrap();
     let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
@@ -944,7 +945,7 @@ fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
         std::process::Command::new(program)
             .args(["-std=c++26", "-Iinc", "-Ialias", "-isystem", "./inc", "-isystem", "next"])
             .args(flags)
-            .arg("probe.cpp")
+            .arg(".//./probe.cpp")
             .current_dir(&d)
             .output()
     };
@@ -956,9 +957,12 @@ fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
     assert_eq!(pp.split_whitespace().collect::<Vec<_>>(), ["NEXT", "LOCAL"]);
     assert_eq!(
         output(run(&kiln, &["-M"]).unwrap()),
-        "probe.o: probe.cpp inc/x.h next/x.h inc/./x.h\n",
+        "probe.o: probe.cpp inc/x.h next/x.h inc/./x.h inc//x.h \\\n  inc/sub/../.././inc/x.h\n",
     );
-    assert_eq!(output(run(&kiln, &["-MM"]).unwrap()), "probe.o: probe.cpp inc/./x.h inc/x.h\n",);
+    assert_eq!(
+        output(run(&kiln, &["-MM"]).unwrap()),
+        "probe.o: probe.cpp inc/./x.h inc/x.h inc//x.h inc/sub/../.././inc/x.h\n",
+    );
 
     for (oracle, compat) in
         [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
@@ -976,6 +980,47 @@ fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
                 output(want),
                 "{oracle} {flags:?}"
             );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn search_and_once_verify_case_variant_headers() {
+    let d = scratch::scratch_in(&std::env::temp_dir(), "include-dir-case");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::create_dir(d.join("next")).unwrap();
+    std::fs::write(d.join("inc/x.h"), "#pragma once\nLOWER\n#include_next <x.h>\n").unwrap();
+    std::fs::write(d.join("next/x.h"), "NEXT\n").unwrap();
+    let is_alias = d.join("INC").exists();
+    if !is_alias {
+        std::fs::create_dir(d.join("INC")).unwrap();
+        std::fs::write(d.join("INC/x.h"), "#pragma once\nUPPER\n").unwrap();
+    }
+    std::fs::write(d.join("case.cpp"), "#include <x.h>\n#include \"INC/x.h\"\n").unwrap();
+
+    let run = |compiler: &Path| {
+        std::process::Command::new(compiler)
+            .args(["-std=c++26", "-Iinc", "-IINC", "-Inext", "-E", "-P", "case.cpp"])
+            .current_dir(&d)
+            .output()
+    };
+    let tokens = |out: std::process::Output| {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let got = tokens(run(&kiln).unwrap());
+    assert_eq!(got, ["LOWER", if is_alias { "NEXT" } else { "UPPER" }]);
+    for oracle in ["clang++-19", "clang++-22"] {
+        match run(Path::new(oracle)) {
+            Ok(want) => assert_eq!(tokens(want), got, "{oracle}"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("{oracle}: {e}"),
         }
     }
 }

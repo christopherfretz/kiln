@@ -52,7 +52,7 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 
 use super::{
     Alloc, Body, Entry, FILE_SPACE_END, FileEntry, FileKind, FileRange, LazyOutcome, LineDirective,
-    LoadedEntry, MACRO_SPACE_END, Origin, SourceManager, file_key, lock,
+    LoadedEntry, MACRO_SPACE_END, Origin, SourceManager, lock,
 };
 use crate::fx::FxHashMap;
 use crate::hash::content_hash;
@@ -482,8 +482,7 @@ impl SourceManager {
             let Some(path) = f.disk_path() else { continue };
             let disk = wd.join(path);
             let Ok(meta) = fs::metadata(&disk) else { continue };
-            if let Ok(key) = file_key(&disk, &meta) {
-                let identity = by_path.disk_identity(&disk, key);
+            if let Ok(identity) = by_path.disk_identity(&disk, &meta) {
                 by_path.insert(identity, FileId(i));
             }
         }

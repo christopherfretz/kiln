@@ -74,22 +74,32 @@ Buffers:
 - `load_file(&Path) -> Result<FileId, LoadError>`: the canonical path is
   the primary identity (WP-4114). It joins `..`, `.`, and symlinks and
   stays stable when a filesystem reports different inodes for one path.
-  On Unix, the opened file's device and inode also identify aliases with
-  distinct canonical paths, such as hard links, and provide a fallback
-  if canonicalization fails. Canonical-path matches take precedence.
-  When the same device and inode are reported for two independently
-  identified paths, that key stops serving as an alias for the run.
-  Two distinct hard-link spellings require a shared device/inode
-  observation to discover their alias; their paths alone are insufficient.
+  On Unix, device and inode provide secondary identity for a regular
+  file with more than one hard link (WP-4125). If an opened file gains
+  a hard link, a current metadata check of the original path can confirm
+  the new alias. A canonical-path match takes precedence. When the same
+  device and inode are reported for two independently known groups, that
+  key stops serving as an alias for the run. Distinct hard-link spellings
+  require a shared device/inode observation to discover their alias.
+  When canonicalization preserves case variants, both spellings must
+  exist, and each differing ASCII-case component must resolve to one
+  listed entry in its parent. Case-sensitive directories may contain
+  distinct entries whose names differ only in case.
   Known aliases share the current `FileId`. Replacing an invalidated lazy
   buffer updates these aliases together and preserves the old buffer's
   locations.
   `file_name` is the path as given on first load. A fresh file is opened,
   identified with one `fstat`, and read from the descriptor with one sized
   read (`read_open_file`). An already loaded file reuses its buffer.
-  The source manager caches successful canonicalization of an absolute
-  spelling while its device and inode remain stable. Header search
-  caches its result for each spelling and skips later opens and stats.
+  The source manager caches successful Unix canonicalization of an
+  absolute spelling while its device and inode remain stable. The inode
+  observation in this cache only validates that same spelling. It also
+  caches canonical parent directories for the run. Once the parent is
+  cached, an ordinary file spelling needs one `readlink` through the
+  canonical parent. A symbolic link in the last component is resolved
+  fully. Relative process paths resolve against the current working
+  directory. Header search caches its result for each spelling and
+  skips later opens and stats.
   Each include that enters the file still has its own location range.
   Invalid UTF-8 is replaced at load (below). A directory is
   `LoadError::Io` (`IsADirectory`).
@@ -614,18 +624,15 @@ in place: a run with the overlay sees exactly what that run sees.
     dropped); a replaced file becomes removed. `NotFound` when no
     regular file is there (none, or already removed); `InvalidInput`
     for the other refusals.
-- **Identity.** A replaced or removed file is keyed by the identity of
-  the file its path names when the entry is added, using device and inode
-  on Unix. Overlay resolution uses this key before source-buffer indexing.
-  A file reached through another spelling, a `..` path, a symbolic link or
-  a hard link shares the overlay entry when it reports the same key.
-  Where the platform has no inode number the key is the
-  canonical path (best-effort: two paths the platform does not
-  canonicalize alike are two files). A created file is keyed by the
-  identity of its deepest existing ancestor directory (the anchor) and
-  the path below it (`FileKey::Created`): two spellings of one created
-  path are one file, so `#pragma once` and include guards work by
-  identity as on disk. The directories below the anchor are the
+- **Identity.** A replaced or removed file is keyed by its canonical
+  path when the entry is added (WP-4124). On Unix, replacements of a
+  regular file with multiple hard links also record its device and
+  inode for alias lookup. Canonical-path matches take precedence.
+  A created file is keyed by the canonical path of its deepest existing
+  ancestor directory (the anchor) and the path below it
+  (`FileKey::Created`). Verified case variants and symlinks to the
+  anchor lead to the same created entry, so `#pragma once` and include
+  guards work by identity as on disk. The directories below the anchor are the
   overlay's, implied by its created files: there are no empty created
   directories, and a created directory's identity is distinct from every
   directory on disk's. The entry's own path is kept for `paths()`,
@@ -634,8 +641,9 @@ in place: a run with the overlay sees exactly what that run sees.
   `Missing`; a replaced one: the overlay's content). A path the disk does
   not have is resolved against the created entries: no system call
   unless some created path has the path's last component (or the path
-  has a `..`), then one `stat` per missing ancestor up to the anchor,
-  each directory once per `DirCache`. A `..` after a created directory
+  has a `..`), then one `stat` per missing ancestor up to the anchor.
+  The anchor is canonicalized, and directory probes and their results
+  are cached in `DirCache`. A `..` after a created directory
   leaves it lexically (a created directory holds no symbolic link) and
   the result is resolved again from the start (at most 64 times); a
   file on disk reached that way is `Disk { redirected: Some(path) }`,
@@ -657,8 +665,8 @@ in place: a run with the overlay sees exactly what that run sees.
   those of the same bytes on disk. `file_origin` is `FileOrigin::Overlay`
   for replaced and created files (`Overlay::state` tells them apart);
   `original_bytes` is the overlay's bytes. A file the overlay does not
-  name is `Disk`, as without an overlay. Cost: with no overlay one branch
-  per load; with one, one map lookup per load that the disk answers.
+  name is `Disk`, as without an overlay. Loads reuse the source
+  manager's canonical path and hard-link identity for the overlay lookup.
 - `load_regular_file_expecting`: for a replaced identity the caller's
   expected text (a module file's copy of the disk's) is not used; the
   overlay's bytes are loaded and the text handed back; a created path

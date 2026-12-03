@@ -152,8 +152,10 @@ WP-3275).
   3. `System`, `ExternCSystem` and the language's `-c-isystem` /
      `-cxx-isystem`, in their order of appearance;
   4. `-idirafter`.
-- Duplicates (same directory identity) are dropped within the quote group
-  and within the rest. A user directory duplicated by a later system
+- Duplicates (same canonical directory path, a case variant verified
+  against the directory's entries, or the same created directory in an
+  overlay) are dropped within the quote group and within the rest
+  (WP-4125). A user directory duplicated by a later system
   directory is the one dropped (`as it is a non-system directory that
   duplicates a system directory`).
 - `verbose_text()` is clang's `-v` block, byte for byte.
@@ -2166,13 +2168,11 @@ Driver:
 resolved against the working directory, `-working-directory` included; a
 file is volatile when its spelling lies under a prefix at a
 path-component boundary, resolved lexically or with symbolic links
-resolved (each side both ways), or when the file or a directory above its
-canonical path is the file or directory a prefix names, by device and
-inode: a hard link to a prefix that names a file, a prefix spelled in
-another case on a case-insensitive file system; the prefixes are resolved
-once, when the run starts: a prefix that does not exist then matches only
-lexically, and the answer for each directory above a file is kept for the
-whole run), `-fkiln-pp-shadow-havoc=f1|all`,
+resolved (each side both ways). Verified case variants of a canonical
+prefix also match (spec/source.md "`SourceManager` API"). A prefix naming
+a regular file with multiple hard links also matches a hard-link alias
+through device and inode (WP-4125). Prefixes are resolved at the start
+of the run. A missing prefix matches lexically), `-fkiln-pp-shadow-havoc=f1|all`,
 `-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
 `-fkiln-dump-pp-record` (spec/driver.md).
 

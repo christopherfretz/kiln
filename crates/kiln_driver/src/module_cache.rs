@@ -919,6 +919,12 @@ impl EntryLock {
             if same_file(&file, path) {
                 return Ok(Some(EntryLock { file, path: path.to_owned() }));
             }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            drop(file);
+            std::thread::sleep(remaining.min(Duration::from_millis(1)));
         }
     }
 }
@@ -938,14 +944,31 @@ impl Drop for EntryLock {
 fn same_file(file: &std::fs::File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(path)) {
-        (Ok(a), Ok(b)) => {
+        (Ok(a), Ok(b)) if a.nlink() > 0 && a.is_file() && b.is_file() => {
             let same = a.dev() == b.dev() && a.ino() == b.ino();
             #[cfg(all(test, target_os = "linux"))]
             let same = same && !DRIFTED_LOCK_INODE.get();
-            same
+            same || same_named_descriptor(file, path)
         }
         _ => false,
     }
+}
+
+// Inspect the held descriptor after canonicalizing the current path.
+// When the filesystem changes the reported inode, the descriptor must
+// still have its live name. A renamed stamp or replaced lock fails.
+#[cfg(target_os = "linux")]
+fn same_named_descriptor(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let Ok(current) = std::fs::canonicalize(path) else { return false };
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).is_ok_and(|open_name| {
+        !open_name.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") && open_name == current
+    })
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn same_named_descriptor(_file: &std::fs::File, _path: &Path) -> bool {
+    false
 }
 
 #[cfg(all(test, target_os = "linux"))]

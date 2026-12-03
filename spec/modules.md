@@ -6447,11 +6447,16 @@ many compiles that miss the same entry at once. The rules:
   else is in it.
 - **The lock file does not outlive its holder.** The holder removes
   `<name>.lock` while it still holds the lock, then releases it. A
-  waiter that then gets the lock checks that the file it locked is still
-  the one at the path (device and inode); if not, it opens the path
-  again. A lock file left by a killed holder is removed by the next
-  compile that takes it, or by the next hit when no one holds it. A
-  settled entry holds exactly `<name>.pcm` and `<name>.stamp`.
+  waiter that then gets the lock checks that its descriptor still names
+  the file at the path. On Unix, a live regular descriptor with matching
+  device and inode establishes identity. On Linux, an inode mismatch can
+  also be resolved by checking the descriptor's live name in
+  `/proc/self/fd` after canonicalizing the candidate path (WP-4125).
+  Deleted descriptors and ones held under a different name fail that
+  check. When identity is unresolved, the waiter reopens the path within
+  its original deadline. A lock file left by a killed holder is removed
+  by the next compile that takes it, or by the next hit when no one holds
+  it. A settled entry holds exactly `<name>.pcm` and `<name>.stamp`.
 - **Waiting is bounded.** A waiter gives up after 120 seconds
   (`KILN_MODULE_CACHE_WAIT_MS` replaces the limit, in milliseconds; for
   kiln's tests) and builds the module from its source (part A), leaving
