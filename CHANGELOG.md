@@ -55,6 +55,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   BMI declaration-image decoding all preserve the visible redeclaration without
   changing PCH or BMI schemas.
 
+### Fixed (WP-4075)
+
+- `PpRecord::onces()` now records the raw `#` or `_Pragma` token location
+  (matching `StackEvent::at`) instead of collapsing `_Pragma("once")` through
+  `SourceManager::expansion_loc`, so macro-produced `_Pragma("once")` (from a
+  macro body or a macro argument) preserves its macro location, spelling
+  location (`sm.spelling_loc`), expansion location (`sm.expansion_loc`), and
+  macro origin (`PpRecord::origin`) in both `Full` and `Structure` scopes
+  without changing the PCH snapshot schema. `-fkiln-dump-pp-record` prints
+  `once <exp> spelling <sp> [at <origin>]` for macro-produced `_Pragma("once")`
+  while keeping `once <key>` unchanged for literal `#pragma once` and literal
+  `_Pragma("once")`.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
@@ -66,11 +79,87 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   early use of an explicit specialization's out-of-class default keeps
   an internal name so it links with a definition-first translation unit.
 
+### Fixed (WP-4070)
+
+- Diagnose missing `template<>` heads on out-of-line specializations of
+  member class and variable templates. The qualifier's implicit class
+  specializations and the member template each require a head.
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier
   lookup preserves the template heads of the out-of-line specialization
   being declared.
+
+### Fixed (WP-4055)
+
+- Elaborated-type-specifiers introducing a new tag inside a non-friend
+  qualified out-of-line definition or declarator (e.g.
+  `struct N::C { struct Fresh* p; };`,
+  `void N::f(int = sizeof(struct Fresh*)) {}`,
+  `int N::C::x = sizeof(struct Fresh*);`, and template/nested-class
+  equivalents) now declare the tag in the qualifier's enclosing namespace
+  (`N`) rather than unwinding to the lexical namespace (`::`), matching
+  Clang 19 & 22 (`DeclaratorScope::friend` in `Sema::tag_decl_context`).
+  Qualified friend declarators (`friend int ::O::fs<>(struct MB *);`,
+  `friend int ::O::X::f<>(struct MB *);`, including inside out-of-line
+  classes) continue to unwind their friend qualifier back to the
+  befriending class's enclosing namespace or block scope (preserving
+  WP-3868). Namespace-view tag stability now answers unrelated moves past
+  out-of-line elaborated declarations while still refusing moves into a
+  qualified friend's qualifier namespace.
+
+### Fixed (WP-4056)
+
+- Named-module linkage for class-scope explicit specializations (CWG 727) and
+  non-template class-scope member function explicit specializations:
+  - Members of an instantiated class-scope explicit specialization inside a
+    class template (`O<char>::I<int>::k()`, nested `J<double>::nested_k()`,
+    `O<char>::mt<int>()`, `Q<char>::v<int>`, and dynamic `V<char>::I<int>`
+    vtables without a key function) are now classified as implicit
+    instantiations (`linkonce_odr` / weak `W`) rather than strong `external`
+    definitions, fixing duplicate-symbol link failures when multiple
+    translation units import the module (and undefined-symbol failures when the
+    enclosing class was already instantiated in the interface unit). Under an
+    explicit instantiation definition (`template struct O<char>;`), members of
+    `O<char>::I<int>` emit `weak_odr` in the defining unit and `declare` in
+    importers while class-scope member function explicit specializations
+    follow `-fclang-compat` (omitted from the enclosing explicit instantiation
+    at default clang 22 compat; governed at `-fclang-compat=19`) and vtables
+    preserve the class-scope specialization boundary (matching clang 19 and
+    22).
+  - Out-of-class member definitions of an instantiated class-scope explicit
+    specialization (`int O<char>::I<int>::nf() {}`, `int O<char>::I<int>::sd = 4;`,
+    and out-of-class key function definitions `int O<char>::I<int>::kf() {}`,
+    `[temp.expl.spec]/5`) remain ordinary non-template strong definitions and
+    preserve key-function vtable/RTTI emission (matching clang 19 and 22).
+  - Non-inline class-scope explicit specializations of member function
+    templates inside a non-template class attached to a named module
+    (`export struct A { template<class U> int mt(); template<> int mt<int>() { ... } };`)
+    are now emitted strongly (`external`) by the owning module interface unit
+    whether or not the interface unit calls them, matching clang 19 and 22.
+
+### Fixed (WP-4062)
+
+- Annotation-token pragmas (`#pragma pack`, `#pragma options align` /
+  `#pragma align`, `#pragma ms_struct`, `#pragma GCC visibility`, `#pragma
+  clang attribute`, `#pragma weak`, `#pragma redefine_extname`, loop-hint
+  pragmas, and floating-point pragmas) appearing inside complete-class
+  buffered token regions (inline member function bodies, constructors and
+  ctor-initializers, destructors, conversion operators, in-class friend
+  definitions, default arguments, default member initializers,
+  `noexcept`-specifiers, contract specifiers, thread-safety attribute
+  arguments, nested classes, local classes in member bodies, and class
+  templates) are now captured in `LateToks` and replayed through
+  `Parser::on_event` at late-parse time in clang's three complete-class
+  phases instead of taking effect immediately during token buffering;
+  pragmas between an outermost class's closing `}` (or trailing GNU
+  attributes) and `;` are likewise deferred until after late-parse replay,
+  local classes inside lambdas in non-late-parsed member contexts (`static
+  constexpr` initializers, `decltype` aliases, base clauses) replay their
+  bodies and pragmas at their own `}` rather than deferring to the enclosing
+  class, and `#pragma clang section` remains eager as in Clang 19/22 (zero
+  PCH/BMI schema change).
 
 ### Added (WP-4046)
 

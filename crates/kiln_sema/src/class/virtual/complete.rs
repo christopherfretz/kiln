@@ -417,6 +417,7 @@ impl Sema<'_, '_> {
             && !s.is_deleted()
             && s.defaulted() == kiln_ast::decl::Defaulted::No
             && self.ast.definition(m).is_none_or(|d| d != m)
+            && self.ast.instantiated_from(m).is_none_or(|p| self.ast.definition(p) != Some(p))
     }
 
     /// clang `CheckCompletedCXXClass`: a non-aggregate class with no

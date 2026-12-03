@@ -5523,3 +5523,401 @@ fn wp3963_low3_live_and_skipped_undef_of_undefined_consistent() {
         ]
     );
 }
+
+/// WP-4075 (repro `vh`): macro-produced `_Pragma("once")` keeps its macro
+/// location in `PpRecord::onces()` (matching `StackEvent::at`) in both `Full`
+/// and `Structure` scopes, so `sm.is_macro_loc`, `sm.spelling_loc`,
+/// `sm.expansion_loc`, `origin`, `inclusion_of`, and `dump` all distinguish it
+/// from a literal `#pragma once`.
+#[test]
+fn wp4075_once_macro_body_vh() {
+    let owned_h = "#define ONCE_HERE _Pragma(\"once\")\n";
+    let dep_h = "ONCE_HERE\nint dep_f();\n";
+    let main = "#include \"owned.h\"\n#include \"dep.h\"\n#include \"dep.h\"\n";
+    let resolver =
+        || MemoryResolver::new().with_header("owned.h", owned_h).with_header("dep.h", dep_h);
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        with_record_scope(main, resolver(), scope, |sm, interner, rec, toks| {
+            if scope.is_full() {
+                check_complete(sm, rec, &locs(toks));
+            }
+            assert!(rec.is_complete());
+            assert_eq!(rec.onces().len(), 1);
+            let at = rec.onces()[0];
+            assert!(sm.is_macro_loc(at), "macro-produced _Pragma(\"once\") must keep macro Loc");
+
+            let sp = sm.spelling_loc(at);
+            let exp = sm.expansion_loc(at);
+            let (sp_file, sp_off) = sm.offset_of(sp).expect("spelling file loc");
+            let (exp_file, exp_off) = sm.offset_of(exp).expect("expansion file loc");
+            assert_eq!(sm.file_name(sp_file), "owned.h");
+            assert_eq!(sp_off, 18);
+            assert!(sm.text(sp_file)[sp_off as usize..].starts_with("_Pragma(\"once\")"));
+            assert_eq!(sm.file_name(exp_file), "dep.h");
+            assert_eq!(exp_off, 0);
+            assert!(sm.text(exp_file)[exp_off as usize..].starts_with("ONCE_HERE"));
+
+            // `inclusion_of(at)` resolves through expansion_loc -> dep.h; spelling is in owned.h.
+            let IncContext::Inclusion(dep_inc) = rec.inclusion_of(sm, at) else {
+                panic!("expected dep.h inclusion context");
+            };
+            assert_eq!(rec.inc(dep_inc).file, Some(exp_file));
+            let IncContext::Inclusion(owned_inc) = rec.inclusion_of(sm, sp) else {
+                panic!("expected owned.h inclusion context for spelling");
+            };
+            assert_eq!(rec.inc(owned_inc).file, Some(sp_file));
+
+            // Second `#include "dep.h"` was skipped by once.
+            let dep_incs: Vec<_> = rec.incs().iter().filter(|i| i.file == Some(exp_file)).collect();
+            assert_eq!(dep_incs.len(), 2);
+            assert!(matches!(dep_incs[0].outcome, IncOutcome::Entered { .. }));
+            assert_eq!(dep_incs[1].outcome, IncOutcome::SkippedOnce);
+
+            let dump = rec.dump(sm, interner, toks);
+            let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+            if scope.is_full() {
+                match rec.origin(sm, at) {
+                    Origin::Body { exp: e, tok } => {
+                        assert_eq!(tok, 0);
+                        assert_eq!(
+                            interner.as_str(rec.def(rec.exp(e).def).def.name()),
+                            "ONCE_HERE"
+                        );
+                    }
+                    other => panic!("expected Origin::Body, got {other:?}"),
+                }
+                assert_eq!(once_lines, ["once dep.h:0 spelling owned.h:18 at dep.h:0:b0 in i2"]);
+            } else {
+                assert_eq!(once_lines, ["once dep.h:0 spelling owned.h:18 in i2"]);
+            }
+        });
+    }
+}
+
+/// Asserts a macro-produced `_Pragma("once")` entry's spelling and expansion
+/// locations (by file suffix and byte offset).
+fn assert_macro_once_loc(sm: &SourceManager, at: Loc, want_sp: (&str, u32), want_exp: (&str, u32)) {
+    assert!(sm.is_macro_loc(at), "expected macro Loc");
+    let (sp_file, sp_off) = sm.offset_of(sm.spelling_loc(at)).unwrap();
+    let (exp_file, exp_off) = sm.offset_of(sm.expansion_loc(at)).unwrap();
+    assert!(
+        sm.file_name(sp_file).ends_with(want_sp.0) && sp_off == want_sp.1,
+        "spelling got ({}, {sp_off}), want {want_sp:?}",
+        sm.file_name(sp_file)
+    );
+    assert!(
+        sm.file_name(exp_file).ends_with(want_exp.0) && exp_off == want_exp.1,
+        "expansion got ({}, {exp_off}), want {want_exp:?}",
+        sm.file_name(exp_file)
+    );
+}
+
+/// WP-4075 (repro `vj`): `_Pragma("once")` passed as a macro argument under
+/// `#if` (direct argument, nested forwarding macro, and macro-in-argument) keeps
+/// its macro location and spelling location in `PpRecord::onces()` and dump,
+/// while skipped `#if 0` and dropped arguments record nothing.
+#[test]
+fn wp4075_once_macro_arg_under_if_vj() {
+    let owned_h = "#define PASS(x) x\n#define CALL(x) PASS(x)\n#define DROP(x)\n\
+                   #define ONCE_HERE _Pragma(\"once\")\n";
+    let dep_direct_h =
+        "#define LOCAL_PASS(x) x\n#if 1\nLOCAL_PASS(_Pragma(\"once\"))\n#endif\nint d1();\n";
+    let dep_nested_h = "#if 1\nCALL(_Pragma(\"once\"))\n#endif\nint d2();\n";
+    let dep_both_h = "#if 1\nCALL(ONCE_HERE)\n#endif\nint d3();\n";
+    let dep_none_h = "#if 0\nPASS(_Pragma(\"once\"))\n#endif\nDROP(_Pragma(\"once\"))\nint d4();\n";
+    let main = "#include \"owned.h\"\n#include \"dep_direct.h\"\n#include \"dep_direct.h\"\n\
+                #include \"dep_nested.h\"\n#include \"dep_nested.h\"\n\
+                #include \"dep_both.h\"\n#include \"dep_both.h\"\n\
+                #include \"dep_none.h\"\n#include \"dep_none.h\"\n";
+    let resolver = || {
+        MemoryResolver::new()
+            .with_header("owned.h", owned_h)
+            .with_header("dep_direct.h", dep_direct_h)
+            .with_header("dep_nested.h", dep_nested_h)
+            .with_header("dep_both.h", dep_both_h)
+            .with_header("dep_none.h", dep_none_h)
+    };
+    let dc = dep_direct_h.find("LOCAL_PASS(_Pragma").unwrap() as u32;
+    let dp = dep_direct_h.find("_Pragma(\"once\")").unwrap() as u32;
+    let nc = dep_nested_h.find("CALL(_Pragma").unwrap() as u32;
+    let np = dep_nested_h.find("_Pragma(\"once\")").unwrap() as u32;
+    let bc = dep_both_h.find("CALL(ONCE_HERE)").unwrap() as u32;
+    let ba = dep_both_h.find("ONCE_HERE").unwrap() as u32;
+    let op = owned_h.find("_Pragma(\"once\")").unwrap() as u32;
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        with_record_scope(main, resolver(), scope, |sm, interner, rec, toks| {
+            if scope.is_full() {
+                check_complete(sm, rec, &locs(toks));
+            }
+            assert!(rec.is_complete());
+            assert_eq!(rec.onces().len(), 3);
+            let none_entered = rec
+                .incs()
+                .iter()
+                .filter(|i| {
+                    i.file.is_some_and(|f| sm.file_name(f) == "dep_none.h")
+                        && matches!(i.outcome, IncOutcome::Entered { .. })
+                })
+                .count();
+            assert_eq!(none_entered, 2);
+
+            let want = [
+                (("dep_direct.h", dp), ("dep_direct.h", dc)),
+                (("dep_nested.h", np), ("dep_nested.h", nc)),
+                (("owned.h", op), ("dep_both.h", bc)),
+            ];
+            for (&at, (sp, ex)) in rec.onces().iter().zip(want) {
+                assert_macro_once_loc(sm, at, sp, ex);
+                assert!(rec.cond_at(sm, at).is_some(), "vj once must sit inside #if 1");
+                if scope.is_full() {
+                    assert!(matches!(
+                        rec.origin(sm, at),
+                        Origin::Arg { arg: 0, index: Some(0), .. }
+                    ));
+                }
+            }
+
+            let dump = rec.dump(sm, interner, toks);
+            let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+            let expected = if scope.is_full() {
+                [
+                    format!(
+                        "once dep_direct.h:{dc} spelling dep_direct.h:{dp} \
+                         at dep_direct.h:{dc}:a0@b0[0]<dep_direct.h:{dp} in i2"
+                    ),
+                    format!(
+                        "once dep_nested.h:{nc} spelling dep_nested.h:{np} \
+                         at dep_nested.h:{nc}/1:a0@b0[0]<dep_nested.h:{nc}:a0@b2[0]<dep_nested.h:{np} in i3"
+                    ),
+                    format!(
+                        "once dep_both.h:{bc} spelling owned.h:{op} \
+                         at dep_both.h:{bc}/1:a0@b0[0]<dep_both.h:{bc}:a0@b2<dep_both.h:{ba}:b0 in i4"
+                    ),
+                ]
+            } else {
+                [
+                    format!("once dep_direct.h:{dc} spelling dep_direct.h:{dp} in i2"),
+                    format!("once dep_nested.h:{nc} spelling dep_nested.h:{np} in i3"),
+                    format!("once dep_both.h:{bc} spelling owned.h:{op} in i4"),
+                ]
+            };
+            assert_eq!(once_lines, expected);
+        });
+    }
+}
+
+/// WP-4075: literal `#pragma once` and literal `_Pragma("once")` outside any
+/// macro stay file locations (`!sm.is_macro_loc`), while a command-line
+/// `-DONCE_CMD=_Pragma("once")` records a macro location whose dump uses
+/// `<built-in>` without an unstable predefines byte offset.
+#[test]
+fn wp4075_once_literal_controls_and_cmdline_macro() {
+    let lit_hash_h = "#pragma once\nint a;\n";
+    let lit_op_h = "_Pragma(\"once\")\nint b;\n";
+    let cmd_h = "ONCE_CMD\nint c;\n";
+    let main = "\
+#include \"lit_hash.h\"
+#include \"lit_hash.h\"
+#include \"lit_op.h\"
+#include \"lit_op.h\"
+#include \"cmd.h\"
+#include \"cmd.h\"
+";
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main_id = sm.add_virtual("main.cpp", main.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.predefines = kiln_pp::build_predefines(
+            "",
+            &kiln_pp::PredefConfig::new(true),
+            &[kiln_pp::CmdMacro::Define("ONCE_CMD=_Pragma(\"once\")".into())],
+        );
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(
+            MemoryResolver::new()
+                .with_header("lit_hash.h", lit_hash_h)
+                .with_header("lit_op.h", lit_op_h)
+                .with_header("cmd.h", cmd_h),
+        ));
+        pp.enter_main_file(main_id);
+        while !pp.next().is_eof() {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        assert!(rec.is_complete());
+        assert_eq!(rec.onces().len(), 3);
+
+        // 0: literal `#pragma once`
+        let at_hash = rec.onces()[0];
+        assert!(!sm.is_macro_loc(at_hash));
+        assert_eq!(sm.spelling_loc(at_hash), at_hash);
+        assert_eq!(sm.expansion_loc(at_hash), at_hash);
+        assert_eq!(rec.origin(&sm, at_hash), Origin::File(at_hash));
+        let (f0, o0) = sm.offset_of(at_hash).unwrap();
+        assert_eq!((sm.file_name(f0), o0), ("lit_hash.h", 0));
+        assert!(sm.text(f0)[o0 as usize..].starts_with("#pragma once"));
+
+        // 1: literal `_Pragma("once")` outside any macro
+        let at_op = rec.onces()[1];
+        assert!(!sm.is_macro_loc(at_op));
+        assert_eq!(sm.spelling_loc(at_op), at_op);
+        assert_eq!(sm.expansion_loc(at_op), at_op);
+        assert_eq!(rec.origin(&sm, at_op), Origin::File(at_op));
+        let (f1, o1) = sm.offset_of(at_op).unwrap();
+        assert_eq!((sm.file_name(f1), o1), ("lit_op.h", 0));
+        assert!(sm.text(f1)[o1 as usize..].starts_with("_Pragma(\"once\")"));
+        if scope.is_full() {
+            // In Full scope, literal `_Pragma("once")` has a top-level `_Pragma` expansion.
+            let op_exp = rec
+                .exps()
+                .iter()
+                .enumerate()
+                .find(|(_, x)| x.name == at_op)
+                .map(|(i, _)| ExpIx::from_index(i))
+                .expect("literal _Pragma(\"once\") has a builtin _Pragma expansion");
+            assert_eq!(interner.as_str(rec.def(rec.exp(op_exp).def).def.name()), "_Pragma");
+            assert_eq!(rec.parent(op_exp), None);
+        }
+
+        // 2: command-line `-DONCE_CMD=_Pragma("once")`
+        let at_cmd = rec.onces()[2];
+        assert!(sm.is_macro_loc(at_cmd));
+        assert_eq!(rec.inclusion_of(&sm, sm.spelling_loc(at_cmd)), IncContext::Builtin);
+        let (f2, o2) = sm.offset_of(sm.expansion_loc(at_cmd)).unwrap();
+        assert_eq!((sm.file_name(f2), o2), ("cmd.h", 0));
+
+        let dump = rec.dump(&sm, &interner, &[]);
+        let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+        if scope.is_full() {
+            assert_eq!(
+                once_lines,
+                [
+                    "once lit_hash.h:0 in i1",
+                    "once lit_op.h:0 in i2",
+                    "once cmd.h:0 spelling <built-in> at cmd.h:0:b0 in i3",
+                ]
+            );
+        } else {
+            assert_eq!(
+                once_lines,
+                [
+                    "once lit_hash.h:0 in i1",
+                    "once lit_op.h:0 in i2",
+                    "once cmd.h:0 spelling <built-in> in i3",
+                ]
+            );
+        }
+    }
+}
+
+/// WP-4075: macro-produced `_Pragma("once")` locations in `PpRecord::onces()`
+/// survive a `kiln_pp` snapshot round-trip in `Full`, `Structure`, and
+/// `Full -> Structure` narrowing modes with identical Rust API answers and dump.
+#[test]
+fn wp4075_once_macro_locs_survive_snapshot_roundtrip() {
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp4075-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = Cleanup(dir.clone());
+    for (name, body) in [
+        ("owned.h", "#define ONCE_HERE _Pragma(\"once\")\n#define PASS(x) x\n"),
+        ("vh.h", "ONCE_HERE\nint vh_f();\n"),
+        ("vj.h", "#if 1\nPASS(_Pragma(\"once\"))\n#endif\nint vj_f();\n"),
+        ("lit.h", "#pragma once\nint lit_f();\n"),
+        ("op.h", "_Pragma(\"once\")\nint op_f();\n"),
+    ] {
+        std::fs::write(dir.join(name), body).unwrap();
+    }
+    let prefix = "#include \"owned.h\"\n#include \"vh.h\"\n#include \"vj.h\"\n#include \"lit.h\"\n#include \"op.h\"\n";
+    let tail = "#include \"vh.h\"\n#include \"vj.h\"\n#include \"lit.h\"\n#include \"op.h\"\nint ok = 1;\n";
+    let dir_str = dir.to_string_lossy().into_owned();
+    let resolver = || {
+        let mut fs = RealFs::new();
+        let list = SearchList::build(
+            &[SearchDirSpec::new(dir_str.clone(), DirGroup::Angled)],
+            true,
+            &mut fs,
+        );
+        HeaderSearch::new(fs, list)
+    };
+
+    for (prod_scope, cons_scope) in [
+        (PpRecordScope::Full, PpRecordScope::Full),
+        (PpRecordScope::Structure, PpRecordScope::Structure),
+        (PpRecordScope::Full, PpRecordScope::Structure),
+    ] {
+        let (sm, interner) = (SourceManager::new(), Interner::new());
+        let pre = sm.add_virtual("pre.h", prefix.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_scope = prod_scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(resolver()));
+        pp.enter_main_file(pre);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = cons_scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.set_include_resolver(Box::new(resolver()));
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+        let main2 = sm2.add_virtual("t.cpp", tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(main2).unwrap();
+        while !pp2.next().is_eof() {}
+
+        let rec = pp2.record().unwrap();
+        assert!(rec.is_complete() && rec.scope() == cons_scope && rec.onces().len() == 4);
+        assert_macro_once_loc(&sm2, rec.onces()[0], ("owned.h", 18), ("vh.h", 0));
+        assert_macro_once_loc(&sm2, rec.onces()[1], ("vj.h", 11), ("vj.h", 6));
+        assert!(!sm2.is_macro_loc(rec.onces()[2]) && !sm2.is_macro_loc(rec.onces()[3]));
+        let skipped = rec.incs().iter().filter(|i| i.outcome == IncOutcome::SkippedOnce).count();
+        assert_eq!(skipped, 4);
+
+        let dump = rec.dump(&sm2, &interner2, &[]);
+        let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+        let expected = if cons_scope.is_full() {
+            [
+                "once vh.h:0 spelling owned.h:18 at vh.h:0:b0 in i2",
+                "once vj.h:6 spelling vj.h:11 at vj.h:6:a0@b0[0]<vj.h:11 in i3",
+                "once lit.h:0 in i4",
+                "once op.h:0 in i5",
+            ]
+        } else {
+            [
+                "once vh.h:0 spelling owned.h:18 in i2",
+                "once vj.h:6 spelling vj.h:11 in i3",
+                "once lit.h:0 in i4",
+                "once op.h:0 in i5",
+            ]
+        };
+        assert_eq!(once_lines, expected);
+    }
+}
