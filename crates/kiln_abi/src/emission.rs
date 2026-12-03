@@ -28,12 +28,20 @@ use crate::mangle;
 
 /// The command-line inputs of the emission rules. Optimization does not
 /// count: an `available_externally` copy is still `Elsewhere`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EmissionOpts {
     /// The unit is C (C99 inline semantics), not C++.
     pub c: bool,
     /// `-fgnu89-inline` (or a C standard before C99): GNU `extern inline`.
     pub gnu89_inline: bool,
+    /// `-fclang-compat` major version (defaults to 22).
+    pub clang_compat: u32,
+}
+
+impl Default for EmissionOpts {
+    fn default() -> Self {
+        Self { c: false, gnu89_inline: false, clang_compat: 22 }
+    }
 }
 
 /// The answer of the emission query.
@@ -471,7 +479,7 @@ impl<'a> Emit<'a> {
             .function(first)
             .is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit);
         if !defaulted
-            && self.ast.governing_explicit_inst_kind(first)
+            && self.ast.governing_explicit_inst_kind_compat(first, self.o.clang_compat)
                 == Some(SpecKind::ExplicitInstantiationDeclaration)
         {
             Some(Elsewhere::ExplicitInstDeclaration)
@@ -501,12 +509,17 @@ impl<'a> Emit<'a> {
     fn is_instantiation(&self, first: DeclId) -> bool {
         let ast = self.ast;
         match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => ast
-                .templates
-                .member_spec(i)
-                .is_none_or(|m| m.kind != SpecKind::ExplicitSpecialization),
+            Some((TemplLinkKind::MemberOfSpecialization, i)) => {
+                ast.templates
+                    .member_spec(i)
+                    .is_none_or(|m| m.kind != SpecKind::ExplicitSpecialization)
+                    && !ast.has_written_out_of_class_member_def(first)
+            }
             Some((TemplLinkKind::Specialization, _)) => {
-                ast.spec_info(first).is_none_or(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
+                ast.spec_info(first).is_none_or(|(_, s)| {
+                    s.kind != SpecKind::ExplicitSpecialization
+                        || ast.class_scope_specialization_pattern(first).is_some()
+                })
             }
             _ => false,
         }
@@ -568,6 +581,7 @@ impl<'a> Emit<'a> {
                     .templates
                     .member_spec(i)
                     .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
+                    || ast.has_written_out_of_class_member_def(first)
                 {
                     return false;
                 }
@@ -586,18 +600,58 @@ impl<'a> Emit<'a> {
                 // A member excluded from its class's explicit
                 // instantiation stays implicitly instantiated (clang
                 // `InstantiateClassMembers` leaves its kind).
-                let ctx = ast.decls.get(first).ctx();
                 ast.excluded_from_explicit_instantiation(first)
-                    || ctx.is_none_or(|c| match ast.spec_info(c) {
-                        Some((_, s)) => s.kind == SpecKind::ImplicitInstantiation,
-                        None => true,
-                    })
+                    || self.enclosing_is_implicit_instantiation(ast.decls.get(first).ctx())
             }
             Some((TemplLinkKind::Specialization, _)) => {
-                ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+                if ast.class_scope_specialization_pattern(first).is_some() {
+                    // A class-scope explicit specialization instantiated
+                    // with its enclosing class template (CWG 727) has vague
+                    // linkage whenever it is not governed by an enclosing
+                    // explicit instantiation: always for variables and
+                    // (at clang-compat >= 22) for functions, or when the
+                    // enclosing class is an implicit instantiation.
+                    let governed_by_enclosing =
+                        self.o.clang_compat < 22 && ast.decls.function(first).is_some();
+                    !governed_by_enclosing
+                        || ast.excluded_from_explicit_instantiation(first)
+                        || self.enclosing_is_implicit_instantiation(ast.decls.get(first).ctx())
+                } else {
+                    ast.spec_info(first)
+                        .is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+                }
             }
             _ => false,
         }
+    }
+
+    /// Whether the enclosing class `ctx` of an instantiated member (or
+    /// instantiated class-scope explicit specialization) is an implicit
+    /// instantiation: walks up through nested instantiated class-scope
+    /// explicit specializations (e.g. `O<char>::I<int>::J<double>`) and
+    /// implicitly instantiated member classes (`O<char>::Inner`) to the
+    /// governing enclosing specialization (`O<char>`).
+    fn enclosing_is_implicit_instantiation(&self, mut ctx: Option<DeclId>) -> bool {
+        let ast = self.ast;
+        while let Some(c) = ctx {
+            if let Some((_, s)) = ast.spec_info(c) {
+                if ast.class_scope_specialization_pattern(c).is_some() {
+                    if ast.excluded_from_explicit_instantiation(c) {
+                        return true;
+                    }
+                    ctx = ast.decls.get(c).ctx();
+                    continue;
+                }
+                return s.kind == SpecKind::ImplicitInstantiation;
+            }
+            if let Some((_, m)) = ast.member_spec_info(c)
+                && m.kind != SpecKind::ImplicitInstantiation
+            {
+                return false;
+            }
+            ctx = ast.decls.get(c).ctx();
+        }
+        true
     }
 
     /// Whether function `d` is inline for emission: in C++ an implicit
@@ -642,7 +696,7 @@ impl<'a> Emit<'a> {
     /// specialization ([temp.explicit]/10; clang `GVA_StrongODR`: the
     /// definition is emitted `weak_odr` in a comdat, even when unused).
     pub fn is_explicit_inst_definition(&self, first: DeclId) -> bool {
-        self.ast.governing_explicit_inst_kind(first)
+        self.ast.governing_explicit_inst_kind_compat(first, self.o.clang_compat)
             == Some(SpecKind::ExplicitInstantiationDefinition)
     }
 
@@ -662,7 +716,7 @@ impl<'a> Emit<'a> {
         if !m.active {
             return None;
         }
-        let (gov, kind) = self.ast.governing_explicit_inst(first)?;
+        let (gov, kind) = self.ast.governing_explicit_inst_compat(first, self.o.clang_compat)?;
         if kind != SpecKind::ExplicitInstantiationDefinition {
             return None;
         }
@@ -768,6 +822,7 @@ impl<'a> Emit<'a> {
         // A member class completed before an enclosing extern template can
         // keep its implicit kind even when that declaration reaches it.
         if self.is_implicit_instantiation(first)
+            && self.ast.class_scope_specialization_pattern(first).is_none()
             && !self.ast.member_spec_info(first).is_some_and(|(_, m)| Some(m.kind) == explicit)
         {
             return Emission::OnUse(OnUse::ImplicitInstantiation);
@@ -824,11 +879,15 @@ impl<'a> Emit<'a> {
 
     /// The key function of `rd` and its definition in this translation
     /// unit, if any. Template patterns and instantiations have none
-    /// (Itanium C++ ABI 5.2.6; clang `computeKeyFunction`).
+    /// (Itanium C++ ABI 5.2.6; clang `computeKeyFunction`); an instantiated
+    /// class-scope explicit specialization (`O<char>::I<int>`) keeps its
+    /// key function as an explicit specialization.
     pub fn key_function(&self, rd: DeclId) -> Option<(DeclId, Option<DeclId>)> {
         let ast = self.ast;
         let def = ast.definition(rd)?;
-        if self.class_is_templated_or_instantiated(def) {
+        if self.class_is_templated_or_instantiated(def)
+            && ast.class_scope_specialization_pattern(def).is_none()
+        {
             return None;
         }
         let &k = ast.decls.cold.key_function.get(def)?;
@@ -847,10 +906,13 @@ impl<'a> Emit<'a> {
             return true;
         }
         let first = ast.first(def);
-        ast.spec_info(first).is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
-            || ast
-                .member_spec_info(first)
-                .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+        ast.spec_info(first).is_some_and(|(_, s)| {
+            s.kind != SpecKind::ExplicitSpecialization
+                || ast.class_scope_specialization_pattern(first).is_some()
+        }) || ast.member_spec_info(first).is_some_and(|(_, m)| {
+            m.kind != SpecKind::ExplicitSpecialization
+                && !ast.has_written_out_of_class_member_def(first)
+        })
     }
 
     /// [`Self::class_explicit_inst_kind`] for the vtable and RTTI: a member
@@ -897,6 +959,9 @@ impl<'a> Emit<'a> {
                 ast.decls.get(d).kind(),
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
             ) {
+                return None;
+            }
+            if ast.has_written_out_of_class_member_def(d) {
                 return None;
             }
             let kind = ast

@@ -1961,7 +1961,7 @@ impl Sema<'_, '_> {
     /// `isInlined()` or its return type contains `auto`). A constexpr or
     /// consteval function is inline ([dcl.constexpr]/1).
     fn suppressed_by_explicit_inst_declaration(&self, f: DeclId, pattern: DeclId) -> bool {
-        if self.ast.governing_explicit_inst_kind(f)
+        if self.ast.governing_explicit_inst_kind_compat(f, self.clang_compat)
             != Some(SpecKind::ExplicitInstantiationDeclaration)
         {
             return false;

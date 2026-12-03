@@ -688,7 +688,17 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        let vspec = self.var_spec(ds, d);
+        let mut vspec = self.var_spec(ds, d);
+        // [dcl.constexpr]/1 (C++17, P0386): an in-class constexpr static data
+        // member (including a class-scope specialization of a member variable
+        // template) is implicitly inline.
+        if vspec.is_constexpr()
+            && !vspec.is_inline()
+            && self.implies_inline_static()
+            && self.kind_of(self.ctx) == DeclKind::CXXRecord
+        {
+            vspec = vspec.with_inline(true).with_inline_implied(true);
+        }
         let r = if let Some(head) = head {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
