@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4097)
+
+- Local classes inside generic lambdas (and function or member function
+  templates) now resolve unevaluated uses of enclosing parameters,
+  parameter packs, init-captures, local variables, and enclosing local
+  classes cleanly during on-demand member instantiation (later
+  `constexpr` or `auto`-return methods, default arguments, NSDMIs,
+  exception specifications, and contracts) instead of hitting the
+  `member '...' of 'operator()' was not instantiated` internal error.
+- Parsing a lambda expression (or consteval block) inside a class body
+  (such as a `static constexpr` member initializer or `decltype([...])`
+  field) now isolates the parser's delayed class-member queue so local
+  classes inside the lambda replay their complete-class contexts while
+  the lambda's parameters are still in scope.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

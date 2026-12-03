@@ -1936,6 +1936,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pdef, f);
             sub.function_def(f, pdef, body);
         });
         self.replay_dependent_access(pdef, f);
@@ -2570,6 +2571,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.pairs = pairs;
+            sub.seed_enclosing_from(pattern, f);
             sub.nsdmi(f, init);
             s.act_on_finish_delayed_class(spec, prev);
         });
