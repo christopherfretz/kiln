@@ -80,6 +80,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     definition and `explicit instantiation of undefined member class`
     before it (with `note: non-templated declaration is here` pointing to
     the latest declaration).
+### Added (WP-4157)
+
+- The driver toolchain API exposes the selected libc++ include base and the
+  ordered C++ standard library include paths for either library.
+- `Toolchain::try_llvm_dir` returns a typed LLVM discovery error with display
+  text when no installation is selected.
 
 ### Fixed (WP-4100, WP-4101)
 
