@@ -93,11 +93,12 @@ Buffers:
   read (`read_open_file`). An already loaded file reuses its buffer.
   The source manager caches successful Unix canonicalization of an
   absolute spelling while its device and inode remain stable. The inode
-  observation in this cache only validates that same spelling. It also
-  caches canonical parent directories for the run. Once the parent is
-  cached, an ordinary file spelling needs one `readlink` through the
-  canonical parent. A symbolic link in the last component is resolved
-  fully. Relative process paths resolve against the current working
+  observation in this cache only validates that same spelling. On Linux
+  a load can get a new canonical spelling in one `readlink` of the
+  open regular file's `/proc/self/fd` entry. Path-only lookups and
+  descriptors without a usable path use ordinary canonicalization.
+  Resolving a new spelling does not reuse an earlier directory symlink
+  target. Relative process paths resolve against the current working
   directory. Header search caches its result for each spelling and
   skips later opens and stats.
   Each include that enters the file still has its own location range.

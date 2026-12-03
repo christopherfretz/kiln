@@ -1627,7 +1627,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4114 | source: keep one physical file identity for a canonical header path across unstable inode results | WP-4076 | done (#1117) |
 | WP-4124 | source: identify overlay replacements, removals and created-file anchors by canonical paths | WP-4114 | done |
-| WP-4125 | driver/pp/source: stabilize directory and shadow identity, verify cache descriptors, cache canonical parents and retain dependency spellings | WP-4114 | done |
+| WP-4125 | driver/pp/source: stabilize directory and shadow identity, verify cache descriptors, resolve held header names and retain dependency spellings | WP-4114 | done |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |

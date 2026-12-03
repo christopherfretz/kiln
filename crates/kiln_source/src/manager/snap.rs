@@ -482,8 +482,8 @@ impl SourceManager {
             let Some(path) = f.disk_path() else { continue };
             let disk = wd.join(path);
             let Ok(meta) = fs::metadata(&disk) else { continue };
-            if let Ok(identity) = by_path.disk_identity(&disk, &meta) {
-                by_path.insert(identity, FileId(i));
+            if let Ok(identity) = by_path.disk_identity(&disk, &meta, None) {
+                by_path.insert(&identity, FileId(i));
             }
         }
     }

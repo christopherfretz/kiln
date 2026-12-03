@@ -533,6 +533,7 @@ impl RealFs {
         self.work_dir.join_str(path)
     }
     /// The canonical path or an already verified spelling of it.
+    #[allow(clippy::unnecessary_debug_formatting)] // preserve non-UTF-8 path bytes
     fn dir_key(&mut self, path: &Path) -> Option<String> {
         let canonical = std::fs::canonicalize(path).ok()?;
         if let Some(prior) = self.directories.get(&canonical) {
