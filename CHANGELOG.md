@@ -31,11 +31,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   configuration equivalence (expanded `argv`, working directory, resolved
   header-search list, sysroot, `-fmodule-file` map, environment variables,
   predefines, language/target, and semantic parser options;
-  `ExactPathError::ConfigMismatch`), strictly validates moved declarations
-  (`ExactPathError::InvalidMove`), refuses PCH flags via structured `DiagId`
-  checks (`ExactPathError::PchRefused`), is parallel-safe, bounded,
-  deterministic, and introduces zero PCH/BMI schema changes (spec/ast.md
-  §4.3.2–§4.3.3, spec/driver.md "Exact-path edited re-run").
+  `ExactPathError::ConfigMismatch`), enforces position-state equivalence
+  (`Ambient` funnel, Rules A-sample/A-equal/A-inert/A-chain, C-pp/C-sema/C-lint,
+  S-state, and Rule T with closed `InvalidMoveReason`, `MovedLineFileNote`,
+  `KeptLineShift`, and `coordinate_read_count`), refuses PCH flags via
+  structured `DiagId` checks (`ExactPathError::PchRefused`), is parallel-safe,
+  bounded, and deterministic; bumps PCH snapshot `FORMAT_VERSION` (`236 -> 237`)
+  for `Sema::ambient` with zero BMI schema changes (spec/ast.md §4.3.2–§4.3.3,
+  spec/driver.md "Exact-path edited re-run", spec/sema.md §8b).
+
+### Fixed (WP-4050)
+
+- Lambdas in instantiated default arguments of inline function templates
+  use the enclosing specialization's Itanium closure numbering. The
+  numbered callbacks can be shared across translation units. An explicit
+  member specialization and its inherited defaults share one numbering
+  stream. In-class friend template defaults retain per-parameter names.
+  Internal names also share the function's redeclaration counter. An
+  early use of an explicit specialization's out-of-class default keeps
+  an internal name so it links with a definition-first translation unit.
+
+### Fixed (WP-4061)
+
+- Replaying a class-scope variable template specialization during qualifier
+  lookup preserves the template heads of the out-of-line specialization
+  being declared.
 
 ### Added (WP-4046)
 
@@ -64,6 +84,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   both ends of every opening, including moves of a tag with its carrier.
 - Report `NotPlainText` when a declaration's text crosses a file or macro
   boundary or contains a preprocessing directive.
+
+### Fixed (WP-4057)
+
+- `#pragma pack(...)` and `_Pragma("pack(...)")` now macro-expand their
+  operands (parentheses, action, push/pop label identifiers, and alignment
+  value) under `PpOptions::parser_pragmas` while keeping `-E` output
+  unexpanded, matching Clang's `PragmaPackHandler`. Missing-token diagnostics
+  at the end of a pragma line now use the `Eod` token location so truncated
+  macro-expanded pragmas report the exact column without spurious macro notes
+  (zero PCH/BMI schema change).
 
 ### Fixed (WP-4049)
 
@@ -129,6 +159,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-bmi-image`. An out-of-class `template<> template<>
   W<int>::W(short) {}` redefines that specialization; with a single
   `template<>` the definition matches no declaration, as in clang.
+
+### Added (WP-4001, stage 1b)
+
+- Narrowed rule K (`K′`, accept arm `+C:K-bases`, spec/ast.md §4.3.1 Table C
+  row K) in `View::classes_around_k` for both `FriendView` and namespace
+  counterfactual stability (`lookup_in_namespace`): classes with closed, bound
+  base hierarchies (including CRTP class-template facades) now answer when no
+  checked unqualified declarator name or non-global `as_if` head is held by any
+  base, primary pattern, partial specialization, explicit specialization,
+  injected-class-name, or enclosing class `using`-shadow. Splits the former
+  `-C:K-bases` refusal into `-C:K-base-name`, `-C:K-base-open`,
+  `-C:K-base-found`, and `-C:K-using`.
 
 ### Added (WP-4001, stage 1a)
 
