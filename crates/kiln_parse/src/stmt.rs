@@ -46,6 +46,7 @@ impl Parser<'_, '_> {
         let fp_outer = self.s.fp_pragma_state();
         let eval_outer = self.fp_eval_pragma();
         self.take_fp_pragmas(FpAt::Compound);
+        self.take_unused_pragmas();
         let mut stmts = Vec::new();
         self.parse_local_labels(&mut stmts);
         while !self.at(Punct::RBrace) && !self.at_eof() {
@@ -61,6 +62,7 @@ impl Parser<'_, '_> {
             self.expected_here("statement");
         }
         self.take_fp_pragmas(FpAt::Statement);
+        self.take_unused_pragmas();
         let rbrace = self.expect_closing(Punct::RBrace, Punct::LBrace, lbrace);
         if new_scope {
             self.s.pop_scope();
@@ -147,6 +149,7 @@ impl Parser<'_, '_> {
             return None;
         }
         self.take_fp_pragmas(FpAt::Statement);
+        self.take_unused_pragmas();
         // Loop-hint pragmas before the statement (clang
         // `ParsePragmaLoopHint`): attributes of it, before any `[[...]]`.
         let (mut hints, hints_at) = match self.take_loop_hints() {

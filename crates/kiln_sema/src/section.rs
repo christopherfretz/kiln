@@ -182,10 +182,12 @@ impl Sema<'_, '_> {
     }
 
     /// clang `ActOnFunctionDeclarator` on a function definition `f`
-    /// (`{`, `= default` or `= delete` follows the declarator): it takes
-    /// the current `#pragma clang section text` section unless it has a
+    /// (`{`, `= default` or `= delete` follows the declarator): applies
+    /// active `#pragma clang optimize off` (clang `AddRangeBasedOptnone`,
+    /// WP-4111) and `#pragma clang section text` unless `f` already has a
     /// `section` attribute.
     pub fn act_on_function_definition_declarator(&mut self, f: DeclId) {
+        self.add_range_based_optnone(f);
         let Some((lit, loc)) = self.clang_sections.0[ClangSectionKind::Text as usize] else {
             return;
         };
@@ -197,6 +199,96 @@ impl Sema<'_, '_> {
         }
         let a = self.ast.attrs.push(clang_section_attr(ClangSectionKind::Text, lit, loc));
         self.builder().append_attrs(f, &[a]);
+    }
+
+    /// `#pragma clang optimize off` / `on` (clang `ActOnPragmaOptimize`,
+    /// WP-4111): toggles range-based `optnone` for subsequent function
+    /// definitions (`loc` is the `optimize` token).
+    pub fn act_on_pragma_optimize(&mut self, loc: Loc, off: bool) {
+        self.optimize_off = off.then_some(loc);
+    }
+
+    /// clang `AddRangeBasedOptnone` (WP-4111): when `#pragma clang optimize
+    /// off` is active outside template instantiation, attaches an implicit
+    /// `AttrKind::OPTNONE` (at the `optimize` pragma token) to function
+    /// definition `f` unless any redeclaration of `f` already carries
+    /// `optnone`, `always_inline`, or `minsize` (silently skipped, matching
+    /// clang).
+    pub(crate) fn add_range_based_optnone(&mut self, f: DeclId) {
+        let Some(loc) = self.optimize_off else { return };
+        if self.inst.stack.in_instantiation_record() || !self.ast.decls.get(f).kind().is_function()
+        {
+            return;
+        }
+        let has_blocking = self.ast.redecls_of(f).any(|r| {
+            self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(r)).any(|a| {
+                matches!(
+                    self.ast.attrs.get(a).kind,
+                    AttrKind::OPTNONE | AttrKind::ALWAYS_INLINE | AttrKind::MINSIZE
+                )
+            })
+        });
+        if has_blocking {
+            return;
+        }
+        let a = self.ast.attrs.push(AttrNode {
+            kind: AttrKind::OPTNONE,
+            syntax: AttrSyntax::Gnu,
+            loc,
+            a: 0,
+            b: 0,
+            flags: AttrNode::IMPLICIT,
+        });
+        self.builder().append_attrs(f, &[a]);
+    }
+
+    /// `#pragma comment(lib, "...")` (ELF; clang `ActOnPragmaDetectMismatch`
+    /// / `ActOnPragmaComment`, WP-4111): records the library for
+    /// `!llvm.dependent-libraries`.
+    pub fn act_on_pragma_comment_lib(&mut self, lib: &[u8]) {
+        let lit = self.ast.strings.intern(kiln_ast::strings::StringEncoding::Ordinary, lib);
+        self.ast.dependent_libraries.push(lit);
+    }
+
+    /// `#pragma unused(id1, id2, ...)` (clang `ActOnPragmaUnused`, WP-4111):
+    /// looks up each identifier in the current scope and marks `Var` /
+    /// `ParmVar` declarations with an implicit `AttrKind::UNUSED`, warning on
+    /// undeclared or non-variable arguments.
+    pub fn act_on_pragma_unused(
+        &mut self,
+        pragma_loc: Loc,
+        idents: &[(kiln_source::symbol::Symbol, Loc)],
+    ) {
+        for &(sym, id_loc) in idents {
+            let found = self.lookup_name(sym, crate::lookup::LookupKind::Ordinary);
+            if found.decls.is_empty() {
+                let name = format!("'{}'", self.ast.symbols().as_str(sym));
+                let d = self.diag(DiagId::sema_pragma_unused_undeclared, pragma_loc).arg(name);
+                self.emit(d);
+                continue;
+            }
+            if found.decls.len() == 1 {
+                let decl = found.decls[0];
+                let kind = self.ast.decls.get(decl).kind();
+                if matches!(kind, kiln_ast::decl::DeclKind::Var | kiln_ast::decl::DeclKind::ParmVar)
+                {
+                    if self.find_attr(decl, AttrKind::UNUSED).is_none() {
+                        let a = self.ast.attrs.push(AttrNode {
+                            kind: AttrKind::UNUSED,
+                            syntax: AttrSyntax::Gnu,
+                            loc: id_loc,
+                            a: 0,
+                            b: 0,
+                            flags: AttrNode::IMPLICIT,
+                        });
+                        self.builder().append_attrs(decl, &[a]);
+                    }
+                    continue;
+                }
+            }
+            let d = self.diag(DiagId::sema_pragma_unused_not_var, pragma_loc);
+            self.emit(d);
+        }
     }
 
     /// The `#pragma clang section` attributes of `from` on `to`, an

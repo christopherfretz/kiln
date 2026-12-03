@@ -1775,6 +1775,7 @@ impl Sema<'_, '_> {
         self.add_pragma_attrs(f, &mut attrs);
         if !attrs.is_empty() {
             self.check_decl_attrs(f, &mut attrs);
+            self.check_optnone_conflicts(f, &mut attrs);
         }
         if !attrs.is_empty() {
             self.builder().prepend_attrs(f, &attrs);

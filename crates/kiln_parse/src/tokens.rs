@@ -85,6 +85,26 @@ pub enum Event {
     /// token and name (empty: `""`, which clears it), up to the first
     /// error.
     PragmaClangSection(Vec<(kiln_sema::section::ClangSectionKind, Loc, Box<[u8]>)>),
+    /// `#pragma clang optimize off` / `on` (clang's `PragmaOptimizeHandler`,
+    /// WP-4111).
+    PragmaClangOptimize {
+        /// The `optimize` token.
+        loc: Loc,
+        /// `true` for `off`, `false` for `on`.
+        off: bool,
+    },
+    /// `#pragma comment(lib, "...")` (ELF; WP-4111).
+    PragmaCommentLib(Box<[u8]>),
+    /// `#pragma unused(id1, id2, ...)` (clang's `PragmaUnusedHandler`,
+    /// WP-4111), applied at the token `before`.
+    PragmaUnused {
+        /// The token the pragma precedes (filled in when it is read).
+        before: Loc,
+        /// The `unused` token.
+        loc: Loc,
+        /// The identifier arguments and their token locations.
+        idents: Vec<(Symbol, Loc)>,
+    },
     /// A module directive the preprocessor parsed (modules enabled,
     /// spec/modules.md §3); its tokens never reach the parser.
     ModuleDirective(kiln_pp::ModuleDirective),
@@ -464,7 +484,9 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                         if *at != next {
                             break;
                         }
-                        if let Event::LoopHints { before, .. } | Event::FpPragma { before, .. } = e
+                        if let Event::LoopHints { before, .. }
+                        | Event::FpPragma { before, .. }
+                        | Event::PragmaUnused { before, .. } = e
                             && *before == Loc::INVALID
                         {
                             *before = t.span.lo;

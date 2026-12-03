@@ -348,6 +348,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - GNU `__extension__` preserves default-on extension diagnostics and
   substitution failures, matching Clang's overload selection and
   warning controls.
+### Added (WP-4111)
+
+- `#pragma clang optimize off` / `on` (and `_Pragma("clang optimize ...")`)
+  now macro-expands its operand during compilation, validates arguments with
+  Clang's diagnostics, and applies implicit `optnone` (`noinline optnone` in
+  LLVM IR) to subsequent function definitions — free functions, in-class and
+  out-of-line member functions, explicitly defaulted members, lambdas, and
+  template patterns at point of definition (inherited by specializations on
+  instantiation) — silently skipping functions with `always_inline`,
+  `minsize`, or existing `optnone`. Open `optimize off` state carries across
+  PCH boundaries (both snapshot and replay PCH; `FORMAT_VERSION` 237).
+- `#pragma comment` (ELF) and `#pragma unused` (and their `_Pragma(...)`
+  forms) now macro-expand their operands during compilation while keeping
+  standalone `-E` output unexpanded: `#pragma comment(lib, ...)` emits
+  `!llvm.dependent-libraries` (carried across PCH), `#pragma comment` with
+  `linker`/`compiler`/`user`/`exestr` warns ignored without expanding further
+  operands, and `#pragma unused(...)` attaches implicit `unused` to in-scope
+  variables/parameters (including in delayed member function bodies) to
+  suppress `-Wunused-*`.
+- `#pragma omp` and `_Pragma("omp ...")` no longer macro-expand during
+  compilation without `-fopenmp` (matching Clang's `__COUNTER__` and macro
+  side-effect behavior), while continuing to expand under standalone `-E`.
 
 ### Fixed (WP-4100, WP-4101)
 

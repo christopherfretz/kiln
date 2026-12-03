@@ -158,6 +158,8 @@ impl Parser<'_, '_> {
     pub(crate) fn end_translation_unit(&mut self) {
         self.take_fp_pragmas(FpAt::File);
         self.flush_fp_pragmas();
+        self.take_unused_pragmas();
+        self.flush_unused_pragmas();
         self.module_flush();
         // [temp.point]/7: the end of the translation unit is a point of
         // instantiation of every pending definition.
@@ -271,6 +273,7 @@ impl Parser<'_, '_> {
             self.leave_extension(true);
             return;
         }
+        self.take_unused_pragmas();
         if self.take_fp_pragmas(FpAt::File) && (self.at(Punct::RBrace) || self.at_eof()) {
             return;
         }
@@ -507,6 +510,7 @@ impl Parser<'_, '_> {
             self.parse_external_declaration();
         }
         self.take_fp_pragmas(FpAt::File);
+        self.take_unused_pragmas();
         // The namespace's visibility scope ends at its `}`, before a
         // `#pragma GCC visibility` right after it is lexed.
         let end = self.loc();
@@ -651,6 +655,7 @@ impl Parser<'_, '_> {
                 self.parse_external_declaration();
             }
             self.take_fp_pragmas(FpAt::File);
+            self.take_unused_pragmas();
             self.expect_closing(Punct::RBrace, Punct::LBrace, open);
             self.ext_body(ls, open);
         } else {
