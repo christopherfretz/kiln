@@ -3980,6 +3980,22 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   `tests/codegen/trivially_recursive.cpp`,
   `tests/codegen/trivially_recursive_always_inline.cpp`,
   `tests/codegen/trivially_recursive_lib.cpp`.
+  An explicit instantiation declaration (`extern template`) suppresses
+  definition emission for static data members and variable template
+  specializations as well (`[temp.explicit]/12,14`; WP-4180): a `const` (no
+  `mutable` member, no non-trivial destructor) or reference variable whose
+  defining (or sole in-class) declaration carries a constant initializer is
+  emitted `available_externally constant` (with its `_ZGR` temporary also
+  `available_externally`; non-weak), while a non-`constinit`, non-`constexpr`
+  `thread_local` member or variable template without a constant initializer
+  instantiated here is accessed through a `linkonce_odr hidden` `_ZTW` wrapper
+  calling an `extern_weak` `_ZTH` declaration (paired with the definition TU's
+  `weak_odr` global, `weak_odr hidden` `_ZTW` wrapper, and `weak_odr` `_ZTH`
+  alias). Tests:
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-def-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-cxx14-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-two-tu-run.cpp`.
 - **GNU inline functions** (GNU extension, WP-585; clang
   `basicGVALinkageForFunction` -> `isInlineDefinitionExternallyVisible`,
   which is false in C++ for every `gnu_inline` function; sema rule in
