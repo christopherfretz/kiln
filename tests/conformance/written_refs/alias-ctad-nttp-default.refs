@@ -1,0 +1,15 @@
+6:26-6:30  base  'Base' -> Base@5:8 in=n::S@6:22
+7:35-7:36  type  'T' -> T@7:17 in=(anonymous)@7:36
+8:44-8:45  nns  'T' -> T@8:17 in=GA3@8:57
+8:47-8:48  type  'X' -> (dependent) q=8:44 in=GA3@8:57
+8:47-8:48  type  'X' -> n::S::X@6:40 spec=<deduction guide for GA3><n::S>@8:51
+8:66-8:67  type  'T' -> T@8:17 in=GA3@8:57
+8:63-8:65  template  'G3' -> G3@7:27 in=GA3@8:57
+9:1-9:4  template  'GA3' -> GA3@8:57 in=ga@9:5
+9:8-9:9  nns  'n' -> n@6:11 in=ga@9:5 routes=ord(::->n@6:11)
+9:11-9:12  type  'S' -> n::S@6:22 q=9:8 in=ga@9:5 routes=qual(n@6:11->n::S@6:22)
+10:34-10:36  expr  'ga' -> ga@9:5 in=static_assert@10:1
+10:42-10:43  nns  'n' -> n@6:11 in=static_assert@10:1 routes=ord(::->n@6:11)
+10:45-10:46  type  'S' -> n::S@6:22 q=10:42 in=static_assert@10:1 routes=qual(n@6:11->n::S@6:22)
+10:39-10:41  template  'G3' -> G3@7:27 in=static_assert@10:1
+token-less  8:28  builtin-conversion -> (builtin) in=G3::G3<T>@7:32 spec=<deduction guide for GA3><n::S>@8:51 how=builtin

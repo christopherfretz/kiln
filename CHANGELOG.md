@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4189)
+
+- Alias template deduction guides check the alias's defaults, associated
+  constraints and defining type. Successful substitutions contribute
+  written-reference rows for the guide specialization.
+
 ### Fixed (WP-4182)
 
 - A `new` expression whose value-dependent initializer deduces a fixed

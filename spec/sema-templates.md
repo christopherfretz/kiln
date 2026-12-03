@@ -6891,6 +6891,13 @@ initializer-list guides first, with the whole list as the argument.
 Without user guides, an aggregate class template adds the aggregate
 deduction candidate (P1816). An alias template deduces through the
 transformed guides of the template its defining-type-id names (P1814).
+The associated deducibility constraint matches that type against the
+candidate return type, fills missing alias arguments from defaults,
+and substitutes the resulting alias template-id, including its
+associated constraints and any aliases in its defining type. A
+substitution failure removes the candidate. Successful guide lookups
+are recorded under the guide specialization (spec/ast.md §18.9.2,
+WP-4189).
 A constant template argument of class type there (a lambda-expression,
 `template<class T> using AT = A<T, []{}>`) is substituted into each guide
 and evaluated as a prvalue of class type; the Oven's `init_inner` takes
