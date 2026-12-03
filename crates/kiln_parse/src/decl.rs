@@ -1163,7 +1163,8 @@ impl Parser<'_, '_> {
         // decl-specifier: (its position, the token index after it, its
         // attributes).
         let mut trailing: Option<(Loc, usize, Vec<AttrId>)> = None;
-        let record_type_refs = ctx == DeclaratorContext::File && self.s.records_written_refs();
+        let record_type_refs = matches!(ctx, DeclaratorContext::File | DeclaratorContext::Member)
+            && self.s.records_written_refs();
         let mut before_specifier = (None, self.s.ast.written_refs.len());
         loop {
             if record_type_refs {

@@ -6651,17 +6651,59 @@ int read() { return C<int>::value; }\n";
 }
 
 #[test]
-fn repeated_rebuilt_leading_types_keep_a_miss_at_substitution() {
-    let pattern = concat!(
-        "template<class A, class B> struct Pair {};\n",
-        "template<class T> struct C {\n",
-        "  template<class U> struct In { using Z = int; };\n",
-        "  static Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> f();\n",
-        "};\n",
-        "template<class T>\n",
-        "Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> C<T>::f() { return {}; }\n",
+fn repeated_leading_types_resolve_at_each_occurrence() {
+    let pattern = "template<class A, class B, class C> struct P {};
+struct Input { using Z = int; };
+template<class T> struct Traits { using Z = T; };
+template<class T>
+P<typename T::Z, typename T::Z, typename T::Z> free_fn() { return {}; }
+template<class T> struct C {
+  static P<typename T::Z, typename T::Z, typename T::Z> inside() { return {}; }
+  using Alias = Traits<T>;
+  static P<typename Alias::Z, typename Alias::Z, typename Alias::Z> by_alias();
+  template<class U> struct In { using Z = int; };
+  static P<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> by_member();
+};
+template<class T>
+P<typename C<T>::Alias::Z, typename C<T>::Alias::Z, typename C<T>::Alias::Z> C<T>::by_alias() { return {}; }
+template<class T>
+P<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> C<T>::by_member() { return {}; }
+template<class T>
+P<P<typename T::Z, typename T::Z, typename T::Z>, typename T::Z, int> nested() { return {}; }
+#define DEP typename T::Z
+template<class T>
+P<DEP, DEP, DEP> macro_fn() { return {}; }
+template<class A, decltype(sizeof 0) Size, class B> struct WithSize {};
+struct MacroInput { using Type = int; };
+#define TYPE(T) typename T::Type
+template<class T>
+WithSize<typename T::Type, sizeof(TYPE(T)), typename T::Type> macro_size() { return {}; }
+template<class T> T get();
+template<class T>
+P<typename T::Type, decltype(get<TYPE(T)>()), typename T::Type> macro_arg() { return {}; }
+";
+    let used = format!(
+        "{pattern}auto a = free_fn<Input>();\n\
+         auto b = C<Input>::inside();\n\
+         auto c = C<Input>::by_alias();\n\
+         auto d = C<Input>::by_member();\n\
+         auto e = nested<Input>();\n\
+         auto f = macro_fn<Input>();\n\
+         auto g = macro_size<MacroInput>();\n\
+         auto h = macro_arg<MacroInput>();\n"
     );
-    let used = format!("{pattern}auto x = C<int>::f();\n");
+    let cases = [
+        (5, &[15, 30, 45][..], "Z", (2, 22), (5, 48)),
+        (7, &[24, 39, 54], "Z", (2, 22), (6, 26)),
+        (9, &[28, 47, 66], "Z", (3, 41), (6, 26)),
+        (11, &[43, 77, 111], "Z", (10, 39), (6, 26)),
+        (14, &[25, 50, 75], "Z", (3, 41), (14, 84)),
+        (16, &[34, 68, 102], "Z", (10, 39), (16, 111)),
+        (18, &[17, 32, 47, 63], "Z", (2, 22), (18, 71)),
+        (21, &[3, 8, 13], "Z", (2, 22), (21, 18)),
+        (26, &[22, 35, 57], "Type", (23, 27), (26, 63)),
+        (29, &[15, 34, 59], "Type", (23, 27), (29, 65)),
+    ];
     for keys in [false, true] {
         let opts =
             ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
@@ -6670,14 +6712,111 @@ fn repeated_rebuilt_leading_types_keep_a_miss_at_substitution() {
         });
         with_ast_options(&used, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
-            let [miss] = refs.spec_misses() else {
-                panic!("expected one substitution miss: {:?}", refs.spec_misses())
-            };
-            assert_eq!(line_col(sm, miss.at), (7, 71));
-            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (7, 80));
-            let mut hits = refs.specs().filter(|(_, row)| row.spec == miss.spec);
-            assert!(!hits.any(|(_, row)| { sm.span_text(refs.get(row.entry).range) == Some("Z") }));
+            for (line, columns, name, target, owner) in cases {
+                for &col in columns {
+                    let at = (line, col);
+                    let (id, _) = refs
+                        .iter()
+                        .find(|(id, row)| {
+                            row.role == RefRole::Type
+                                && sm.span_text(row.range) == Some(name)
+                                && line_col(sm, sm.expansion_loc(refs.name_lo(*id))) == at
+                        })
+                        .unwrap_or_else(|| panic!("no written {name} at {at:?}"));
+                    let rows: Vec<_> = refs.specs_of(id).map(|(_, row)| row).collect();
+                    let [row] = rows.as_slice() else {
+                        panic!("expected one substitution row at {at:?}, got {rows:?}");
+                    };
+                    let entity = row.entity.expect("the resolved type alias");
+                    assert_eq!(line_col(sm, ast.decls.get(entity).loc()), target, "{at:?}");
+                    assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), owner, "{at:?}");
+                }
+            }
+            assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
         });
+    }
+}
+
+/// A missing pattern link accounts for its own occurrence without
+/// borrowing a surviving link from another spelling of the same type.
+#[test]
+fn repeated_leading_types_report_each_missing_link() {
+    use kiln_ast::written_refs::PatternNode;
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let pattern = "\
+template<class A, class B, class C> struct P {};
+struct Input { using Z = int; };
+template<class T> P<typename T::Z, typename T::Z, typename T::Z> f() { return {}; }
+";
+    let pp_opts = |header| {
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.parser_pragmas = true;
+        opts.main_is_header = header;
+        opts
+    };
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        let file = sm.add_virtual("def.h", pattern.to_owned()).expect("location space");
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(true));
+        pp.enter_main_file(file);
+        let mut prefix = parse_prefix(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        prefix.ready.expect("prefix at rest");
+        let refs = &mut prefix.sema.ast.written_refs;
+        let missing = [(3, 33), (3, 63)];
+        for at in missing {
+            let id = entry_at(refs, &sm, at);
+            let (node, _) = refs
+                .pattern_nodes()
+                .find(|(node, entry)| matches!(node, PatternNode::Type(..)) && *entry == id)
+                .expect("the original type link");
+            refs.forget_pattern_node(node, id);
+        }
+        let file = sm
+            .add_virtual("inst.cpp", "auto value = f<Input>();\n".to_owned())
+            .expect("location space");
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(false));
+        pp.enter_main_file(file);
+        let (tu, _) = continue_preprocessed(prefix.sema, pp, &target, &opts);
+        assert_eq!(engine.error_count(), 0);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let surviving = entry_at(refs, &sm, (3, 48));
+        let rows: Vec<_> = refs.specs_of(surviving).map(|(_, row)| row).collect();
+        let [row] = rows.as_slice() else { panic!("expected one surviving row, got {rows:?}") };
+        let entity = row.entity.expect("the resolved Input::Z");
+        assert_eq!(line_col(&sm, ast.decls.get(entity).loc()), (2, 22));
+        assert_eq!(line_col(&sm, ast.decls.get(row.spec).loc()), (3, 66));
+        // Explicit argument substitution has the written template as its
+        // owner. The final substitution has the formed specialization.
+        let (_, spec) = ast.spec_info(row.spec).expect("the formed specialization");
+        let mut expected: Vec<_> = [spec.template, row.spec]
+            .into_iter()
+            .flat_map(|owner| missing.map(|at| (owner, at)))
+            .collect();
+        expected.sort_unstable();
+        let mut misses: Vec<_> =
+            refs.spec_misses().iter().map(|miss| (miss.spec, line_col(&sm, miss.at))).collect();
+        misses.sort_unstable();
+        assert_eq!(misses, expected);
+        for at in missing {
+            let id = entry_at(refs, &sm, at);
+            assert!(refs.specs_of(id).next().is_none(), "misattributed row at {at:?}");
+        }
     }
 }
 

@@ -9,7 +9,8 @@
 //! `TypeLoc` per occurrence and reports at the name).
 
 use kiln_ast::ids::{DeclId, NnsId, QualType, TemplateNameId};
-use kiln_source::{Loc, Span};
+use kiln_ast::written_refs::RefRole;
+use kiln_source::{Loc, Span, fx::FxHashSet};
 
 use crate::Sema;
 
@@ -23,6 +24,8 @@ use crate::Sema;
 pub(crate) enum WrittenSide {
     /// The nearest occurrence at or before the bound.
     Before,
+    /// The next occurrence in the function's base type specifier.
+    Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
 }
@@ -85,6 +88,41 @@ pub(crate) enum WrittenKey {
 }
 
 impl Sema<'_, '_> {
+    pub(crate) fn note_leading_type_locs(
+        &mut self,
+        function: DeclId,
+        range: std::ops::Range<usize>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let mut seen = FxHashSet::default();
+        let locs = refs
+            .iter_range(range)
+            .filter(|(_, r)| matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Nns))
+            .map(|(id, _)| refs.name_lo(id))
+            .filter(|&loc| loc.is_valid() && seen.insert(loc))
+            .collect::<Vec<_>>();
+        if !locs.is_empty() {
+            self.templ.leading_type_locs.insert(function, locs);
+        }
+    }
+
+    /// The written function that supplied this pattern's leading type.
+    pub(crate) fn leading_type_source(&self, mut function: DeclId) -> Option<DeclId> {
+        if self.templ.leading_type_locs.is_empty() {
+            return None;
+        }
+        for _ in 0..64 {
+            if self.templ.leading_type_locs.contains_key(&function) {
+                return Some(function);
+            }
+            function = self.ast.instantiated_from(function)?;
+        }
+        None
+    }
+
     /// Keeps the partial's written template-id separate from its body.
     pub(crate) fn note_partial_arg_range(&mut self, partial: DeclId, range: Span) {
         if !self.records_written_refs() || range.hi <= range.lo {
@@ -248,7 +286,7 @@ impl Sema<'_, '_> {
             && let Some(v) = self.templ.written_locs.get(&key)
         {
             let found = match sc.side {
-                WrittenSide::Before => {
+                WrittenSide::Before | WrittenSide::Leading(_) => {
                     v.partition_point(|&l| l <= sc.bound).checked_sub(1).and_then(|i| v.get(i))
                 }
                 WrittenSide::After => v

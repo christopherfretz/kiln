@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4231)
+
+- Substitution records repeated dependent names in a leading return type
+  at each written occurrence, including macro expansions.
+  A missing pattern link reports a miss at the corresponding token.
+
 ### Fixed (WP-4212)
 
 - Leading return types and variable types in out-of-line member

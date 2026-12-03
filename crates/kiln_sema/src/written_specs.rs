@@ -65,6 +65,7 @@ pub(crate) struct CurrentInstantiationRefs {
     depth: usize,
     class: DeclId,
     entries: std::ops::Range<usize>,
+    leading_return: bool,
     next_type: FxHashMap<QualType, usize>,
     /// The link for a type rewritten once, or None once that type repeats.
     relinked_types: FxHashMap<QualType, Option<(Loc, WrittenRefId)>>,
@@ -113,6 +114,7 @@ impl Sema<'_, '_> {
         &mut self,
         class: DeclId,
         entries: std::ops::Range<usize>,
+        leading_return: bool,
         rebuild: impl FnOnce(&mut Self) -> T,
     ) -> T {
         if !self.records_written_refs() {
@@ -124,6 +126,7 @@ impl Sema<'_, '_> {
                 depth,
                 class,
                 entries,
+                leading_return,
                 next_type: FxHashMap::default(),
                 relinked_types: FxHashMap::default(),
                 calls: FxHashMap::default(),
@@ -193,6 +196,10 @@ impl Sema<'_, '_> {
         self.note_written_loc(WrittenKey::Type(rebuilt), at);
         let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
         let refs = &mut self.ast.written_refs;
+        if scope.leading_return {
+            refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
+            return;
+        }
         match scope.relinked_types.entry(rebuilt) {
             Entry::Vacant(link) => {
                 link.insert(Some((at, id)));

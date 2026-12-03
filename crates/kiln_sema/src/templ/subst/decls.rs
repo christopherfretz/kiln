@@ -770,15 +770,9 @@ impl Substituter<'_, '_, '_> {
         let ast = &self.sema.ast;
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
-            return (
-                WrittenScope {
-                    anchor: loc,
-                    side: WrittenSide::Before,
-                    bound: loc,
-                    limit: Loc::INVALID,
-                },
-                true,
-            );
+            let side =
+                self.sema.leading_type_source(d).map_or(WrittenSide::Before, WrittenSide::Leading);
+            return (WrittenScope { anchor: loc, side, bound: loc, limit: Loc::INVALID }, true);
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.

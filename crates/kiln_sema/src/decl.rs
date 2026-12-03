@@ -967,7 +967,9 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.view(base.ty()), TypeView::PackIndexing { .. }) {
             return base;
         }
-        self.with_written_current_instantiation_rebuild(qual, specifier_refs, |s| {
+        let leading_return =
+            matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }));
+        self.with_written_current_instantiation_rebuild(qual, specifier_refs, leading_return, |s| {
             s.rebuild_ci_type(base, qual, d.loc, 0)
         })
     }
@@ -7048,6 +7050,16 @@ impl Sema<'_, '_> {
         }
         let f = self.builder().function(h, fkind, ty, spec, prev_ok);
         self.note_written_ns(f, d.qualifier);
+        if !ds.type_specifier_refs.is_empty()
+            && matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
+            && self
+                .ast
+                .types
+                .proto(ty)
+                .is_some_and(|p| self.is_instantiation_dependent_type(p.ret()))
+        {
+            self.note_leading_type_locs(f, ds.type_specifier_refs.clone());
+        }
         if let Some(p) = attr_prev {
             self.after_def_prev = Some((f, p));
         }
