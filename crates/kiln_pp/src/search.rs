@@ -946,6 +946,33 @@ mod tests {
     }
 
     #[test]
+    fn realized_directory_spelling_trims_one_separator() {
+        let mut fs = MemoryFs::new().with_dir("dir").with_dir("/");
+        let specs = [
+            SearchDirSpec::new("dir///", DirGroup::Angled),
+            SearchDirSpec::new("dir//", DirGroup::Angled),
+            SearchDirSpec::new("absent//", DirGroup::Angled),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        assert_eq!(list.dirs()[0].path, "dir//");
+        assert_eq!(
+            list.messages(),
+            [
+                "ignoring nonexistent directory \"absent//\"",
+                "ignoring duplicate directory \"dir/\"",
+            ]
+        );
+        assert_eq!(list.dropped()[0].path, "absent//");
+        assert_eq!(list.dropped()[1].path, "dir//");
+
+        for (path, joined) in [("/", "/x.h"), ("//", "/x.h"), ("///", "//x.h")] {
+            let specs = [SearchDirSpec::new(path, DirGroup::Angled)];
+            let list = SearchList::build(&specs, true, &mut fs);
+            assert_eq!(join_path(&list.dirs()[0].path, "x.h"), joined);
+        }
+    }
+
+    #[test]
     fn normalization() {
         assert_eq!(normalize("./a/../b/./c.h"), "b/c.h");
         assert_eq!(normalize("/usr/lib/../include"), "/usr/include");
