@@ -15,6 +15,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   stack and use one glibc allocation arena by default for Kiln
   compiler and oracle invocations. Explicit stack sizes still take precedence.
 
+### Fixed (WP-4095)
+
+- Emit non-inline constructor, destructor, and conversion specializations
+  even when the defining translation unit has no calls. Preserve inline
+  destructor linkage when a runtime use leaves its body deferred.
+  Diagnose conversion functions explicitly specialized after an
+  instantiating use.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
