@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kiln_ast::written_refs::{RefRole, RefUdirPath, RouteState};
+use kiln_ast::written_refs::{QualLink, QualStep, RefRole, RefUdirPath, RouteKind, RouteState};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use scratch::scratch;
 
@@ -2624,8 +2624,6 @@ export namespace api {
 #[test]
 #[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips of FoundDecl.found")]
 fn found_decl_redecl_round_trips_through_pch_and_module_image() {
-    use kiln_ast::written_refs::RouteKind;
-
     let check_ast = |ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager, shift: u32| {
         let refs = &ast.written_refs;
         let line_of = |d: kiln_ast::DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
@@ -2812,4 +2810,155 @@ template <class T> int run_op(T a, T b) {
     .unwrap();
     assert_eq!(r_bmi.errors, 0, "{:?}", r_bmi.first_error);
     assert!(r_bmi.value.is_some());
+}
+
+const QUAL_PATH_SOURCE: &str = "\
+namespace RouteRoot {
+  inline namespace v1 {
+    namespace Impl {
+      inline namespace v2 {
+        struct Word {};
+        constexpr int pick(int x) { return x; }
+      }
+    }
+    using namespace Impl;
+  }
+}
+namespace RouteAlias = RouteRoot;
+inline RouteAlias::Word word{};
+inline int call_pick() { return RouteAlias::pick(3); }
+namespace RouteRoot { inline int call_ordinary() { return pick(4); } }
+";
+
+#[test]
+fn namespace_lookup_paths_round_trip_through_pch() {
+    let dir = scratch("namespace-paths-pch");
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{QUAL_PATH_SOURCE}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let parsed =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(parsed.code, 0, "{}", parsed.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, parsed.stdout);
+    for (token, route) in [
+        ("'Word' ->", "routes=qual(RouteRoot@"),
+        ("'pick' ->", "routes=qual(RouteRoot@"),
+        ("'pick' ->", "routes=ord(RouteRoot@"),
+    ] {
+        let line = restored
+            .stdout
+            .lines()
+            .find(|line| line.contains(token) && line.contains(route))
+            .unwrap();
+        let (_, steps) = line.split_once(",steps=").unwrap();
+        let (steps, _) = steps.split_once("->").unwrap();
+        let names =
+            steps.split('>').map(|step| step.split_once('@').unwrap().0).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["inline:RouteRoot::v1", "udir:RouteRoot::Impl", "inline:RouteRoot::Impl::v2",]
+        );
+    }
+}
+
+#[test]
+fn namespace_lookup_paths_round_trip_through_module_image() {
+    let dir = scratch("namespace-paths-bmi");
+    let module = "wp4142_paths";
+    let source = format!("export module {module};\nexport {{\n{QUAL_PATH_SOURCE}}}\n");
+    std::fs::write(dir.join("wp4142_paths.cppm"), source).unwrap();
+    let consumer = dir.join("main.cpp");
+    std::fs::write(&consumer, format!("import {module};\n")).unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4142_paths.cppm",
+            "-o",
+            "wp4142_paths.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file={module}={}", dir.join("wp4142_paths.pcm").display()),
+        consumer.to_str().unwrap().to_owned(),
+    ];
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    let imported = kiln(&dir, &words);
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'wp4142_paths' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+
+    let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let name = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap());
+        for (role, text, qualified) in [
+            (RefRole::Type, "Word", true),
+            (RefRole::Expr, "pick", true),
+            (RefRole::Expr, "pick", false),
+        ] {
+            let (id, row) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == role
+                        && fe.sm.span_text(r.range) == Some(text)
+                        && qualified == (r.qualifier.link() != QualLink::None)
+                })
+                .unwrap();
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let [route] = refs.routes(id) else { panic!("routes: {:?}", refs.routes(id)) };
+            let ns = match route.kind {
+                RouteKind::Qualified { ns, .. } if qualified => ns,
+                RouteKind::Ordinary { scope, .. } if !qualified => scope,
+                _ => panic!("route: {route:?}"),
+            };
+            assert_eq!(name(ns), "RouteRoot");
+            assert_eq!(Some(route.found), row.found.or(row.entity));
+            let [QualStep::Inline(v1), QualStep::Udir(via), QualStep::Inline(v2)] =
+                ast.qual_steps(route)
+            else {
+                panic!("steps: {:?}", ast.qual_steps(route));
+            };
+            let (holder, target) = ast.using_directive_scopes(*via).unwrap();
+            assert_eq!((*v1, name(*v1), name(target), name(*v2)), (holder, "v1", "Impl", "v2"));
+            if !qualified {
+                assert_eq!(refs.route_udirs(route), &[*via]);
+            }
+        }
+    })
+    .unwrap();
+    assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    assert!(result.value.is_some());
 }
