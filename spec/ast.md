@@ -5982,8 +5982,8 @@ a separate table: the main table keeps one entry per written name.
   `spec_misses()` is empty and `unrecorded()` names no source of the
   entry (§18.10.3). The exceptions, by design: a substitution failure, a
   check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) ordinarily record nothing; the first is
-  benign, since a resolution dropped with a failed substitution cannot
+  alias specialization reused (§18.9.3) ordinarily record nothing.
+  The first is benign, since a resolution dropped with a failed substitution cannot
   change that failure (the specialization is not formed), and the
   last records nothing new (the reused specialization's rows are
   already there, keyed by the alias template). A partial specialization
@@ -8166,8 +8166,8 @@ post-`await_transform` associated ADL set when none applies. A discarded
   `explicit(expr)` succeed, and are dropped on SFINAE failure). A
   condition that becomes non-dependent during alias-guide synthesis
   itself (for example, `explicit(V{} == V{})` on `G2(U, V) -> G2<U, V>`
-  under `template <class U> using GA2 = G2<U, lib::A>`) records a
-  `SpecMiss` for each resolved operator token during the transform
+  under `template <class U> using GA2 = G2<U, lib::A>`) records the
+  resolved lookups under the alias template `GA2` during the transform
   (§18.9.2).
   Tests: `inst-explicit-bool`, `explicit_bool_spec_refs_and_alias_guide_link`,
   `alias_guide_explicit_bool_inside_fn_template_spec`,
