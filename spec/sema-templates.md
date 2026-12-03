@@ -1577,7 +1577,11 @@ asks exactly one of:
     `default_param_is_dependent`), including deduced non-type parameters
     and trailing empty non-type parameter packs during function template
     deduction (`deduce_call.rs`, skipping pack-expansion parameter types
-    carrying `UNEXPANDED_PACK`);
+    carrying `UNEXPANDED_PACK`) and class/variable template
+    partial-specialization matching (`order.rs`
+    `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
+    `PartialMatch` key scope for non-pack, empty/non-empty pack, and
+    pack-expansion NTTP parameter types, WP-4210);
   - `noexcept(expr)` specifiers whose operand is instantiation-dependent
     (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
     `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
@@ -1604,7 +1608,9 @@ asks exactly one of:
     `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
   Written-reference rows for dependent names inside these constructs
   arrive through the ordinary substitution path
-  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`).
+  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`,
+  and `written_refs::cwg1558_partial_spec_head_rows_from_substitution`
+  for `PartialMatch` keyed rows in partial-specialization heads).
 - *value-dependent* (`Sema::expr_is_value_dependent`, [temp.dep.constexpr]):
   an expression's value is unknown; constant evaluation, narrowing and
   `static_assert` wait for it. A value-dependent template argument makes

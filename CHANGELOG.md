@@ -98,6 +98,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Imports rebuild a header unit from source when its primary header
   differs from a supplied module file, including same-size edits.
+### Fixed (WP-4210)
+
+- Instantiation-dependent non-type template parameter types in class and
+  variable template partial-specialization heads (CWG 1558, `[temp.alias]`,
+  `[temp.spec.partial.match]`, such as `void_t<typename T::Nope> *P`, empty and
+  non-empty NTTP packs `void_t<typename T::Nope> *...Ps`, pack-expansion NTTPs,
+  and member partial specializations) are now substituted during partial
+  specialization matching (`deduce_partial`). Failing substitutions SFINAE-reject
+  the partial specialization and fall back to the primary template matching
+  clang 19/22 and GCC 16.1, and valid matches record keyed `PartialMatch`
+  written-reference rows through the ordinary substitution path.
+
 ### Fixed (WP-4191)
 
 - Instantiation-dependent but non-dependent alias specializations (CWG 1558,
