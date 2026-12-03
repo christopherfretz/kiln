@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4086)
+
+- `FriendView::binding` now answers for non-macro declaring
+  elaborated-type-specifiers in friend signatures (such as `friend void
+  f(struct Tag3*);` with no bases or K′-cleared bases) when the declared
+  name is not in ΔNames, no enclosing class directly holds the name, and
+  no other namespace-scope declaration, redeclaration, or elaborated use
+  of the tag exists in the edited unit; other declaring cases keep
+  refusing `-A:E2` (and base-held tags keep refusing `-C:K-base-found`).
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
