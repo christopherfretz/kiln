@@ -248,12 +248,56 @@ int main() {
 "#,
     )
     .unwrap();
-    let compilers = [("kiln", kilnpp()), ("clang", PathBuf::from("clang++-19"))];
+    check_mixed_specialization_links(&d, "clang++-19");
+}
+
+/// An inline destructor already used before its specialization can be
+/// shared by two translation units with either compiler's linkage.
+#[test]
+fn used_destructor_specializations_link_across_compilers() {
+    let d = scratch("used-dtor-spec-link");
+    std::fs::create_dir(d.join("Inputs")).unwrap();
+    std::fs::write(
+        d.join("Inputs/destructor-specialization-after-use.h"),
+        include_str!("../../../tests/codegen/Inputs/destructor-specialization-after-use.h"),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("definitions.cpp"),
+        r#"#include "Inputs/destructor-specialization-after-use.h"
+void from_another_tu() { use_scoped(); use_virtual(); use_out_of_line(); }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("caller.cpp"),
+        r#"#include "Inputs/destructor-specialization-after-use.h"
+int destroyed;
+void from_another_tu();
+int main() {
+  use_scoped();
+  use_virtual();
+  use_out_of_line();
+  from_another_tu();
+  return destroyed == 6 ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+    for (clang, llc) in [("clang++-19", "llc-19"), ("clang++-22", "llc-22")] {
+        if have(clang) && have(llc) {
+            check_mixed_specialization_links(&d, clang);
+        }
+    }
+}
+
+fn check_mixed_specialization_links(d: &Path, clang: &str) {
+    let compilers = [("kiln", kilnpp()), ("clang", PathBuf::from(clang))];
     for (name, compiler) in &compilers {
         for file in ["definitions", "caller"] {
             let object = format!("{file}-{name}.o");
             let out = Command::new(compiler)
-                .current_dir(&d)
+                .current_dir(d)
                 .args(["-std=c++26", "-c", &format!("{file}.cpp"), "-o", &object])
                 .output()
                 .unwrap();
@@ -264,8 +308,8 @@ int main() {
         for (caller, _) in &compilers {
             let definition_object = format!("definitions-{definitions}.o");
             let caller_object = format!("caller-{caller}.o");
-            let out = Command::new("clang++-19")
-                .current_dir(&d)
+            let out = Command::new(clang)
+                .current_dir(d)
                 .args([&definition_object, &caller_object, "-o", "prog"])
                 .output()
                 .unwrap();
