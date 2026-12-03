@@ -261,6 +261,9 @@ impl Sema<'_, '_> {
     /// (clang merges no namespace attributes), so `[[deprecated]]` warns
     /// only while that definition is the latest. On an unnamed namespace
     /// `[[deprecated]]` is ignored with a warning, as clang does.
+    /// Attributes whose subject excludes namespaces (such as
+    /// `maybe_unused`, `unused`, `nodiscard`, `weak`) are diagnosed with
+    /// clang's wording and dropped (WP-4169).
     pub fn act_on_namespace_attrs(&mut self, ns: DeclId, attrs: &[AttrId]) {
         let mut attrs = attrs.to_vec();
         self.add_pragma_attrs(ns, &mut attrs);
@@ -269,6 +272,9 @@ impl Sema<'_, '_> {
         }
         self.take_annotations(ns, &mut attrs);
         self.check_alignas_subject(ns, &mut attrs);
+        self.check_init_priority(ns, &mut attrs);
+        self.check_ctor_dtor_attrs(ns, &mut attrs);
+        self.check_cleanup_attrs(ns, &mut attrs);
         self.check_internal_linkage_attrs(ns, &mut attrs);
         self.check_tls_model_attrs(ns, &mut attrs);
         self.check_code_model_attrs(ns, &mut attrs);
@@ -276,16 +282,13 @@ impl Sema<'_, '_> {
         if attrs.iter().any(|&a| self.ast.attrs.get(a).kind == AttrKind::VISIBILITY) {
             self.push_namespace_visibility(ns);
         }
+        self.check_fmv_attrs(ns, &mut attrs);
         let mut kept = Vec::with_capacity(attrs.len());
         for &a in &attrs {
             let attr = *self.ast.attrs.get(a);
             if attr.kind == AttrKind::DEPRECATED && self.ast.decls.get(ns).name().is_empty() {
                 let d = self.diag(DiagId::sema_deprecated_anonymous_namespace, attr.loc);
                 self.emit(d);
-                continue;
-            }
-            // Not a variable or function (WP-1745).
-            if attr.kind == AttrKind::WEAK_IMPORT && !self.check_weak_import(ns, attr) {
                 continue;
             }
             // `abi_tag` applies to an inline, named namespace (an inline
@@ -313,8 +316,12 @@ impl Sema<'_, '_> {
                     kept.push(self.ast.attrs.push(tagged));
                     continue;
                 }
+                kept.push(a);
+                continue;
             }
-            kept.push(a);
+            if self.check_namespace_attr(ns, a, attr) {
+                kept.push(a);
+            }
         }
         if !kept.is_empty() {
             self.ast.attrs.mark_checked(&kept);

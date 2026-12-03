@@ -482,12 +482,13 @@ impl FileEntry {
     /// True if this is a loaded buffer usable as a disk load (false for an
     /// identify-only entry or a lazy buffer whose file on disk changed).
     fn available_as_disk(&self, work_dir: &WorkDir) -> bool {
-        match self.loaded.get() {
+        match self.origin() {
             None => false,
-            Some(l) => {
-                !matches!(l.origin, Origin::Lazy { .. })
-                    || self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
+            Some(Origin::ExpectedDisk { verified, .. }) => verified.get() != Some(&false),
+            Some(Origin::Lazy { .. }) => {
+                self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
             }
+            Some(_) => true,
         }
     }
 
@@ -1393,6 +1394,21 @@ impl SourceManager {
         self.load(path, true)
     }
 
+    /// Verifies a buffer admitted from recorded text by size alone.
+    /// Keeps its existing locations when the file needs a live buffer.
+    ///
+    /// # Errors
+    /// As for loading the live file.
+    #[doc(hidden)]
+    pub fn refresh_expected_file(&self, file: FileId, name: &Path) -> Result<FileId, LoadError> {
+        let entry = self.file(file);
+        let Some(Origin::ExpectedDisk { path, .. }) = entry.origin() else { return Ok(file) };
+        if self.file_matches_disk(file) {
+            return Ok(file);
+        }
+        self.load_from(name, path, true)
+    }
+
     /// Identifies the regular file at `path` by canonical path and
     /// metadata without opening, reading, or UTF-8-decoding it,
     /// and without consuming file location space (WP-3862, WP-3865).
@@ -1947,6 +1963,20 @@ impl SourceManager {
                     })
             }),
         }
+    }
+
+    /// Whether a file location has source text from this run or a
+    /// recorded buffer that matches its disk file. A provisional
+    /// buffer is verified through [`Self::file_matches_disk`].
+    #[doc(hidden)]
+    pub fn file_loc_has_current_text(&self, loc: Loc) -> bool {
+        let Some((file, _)) = self.offset_of(loc) else { return false };
+        if self.is_snapshot_prefix_loc(loc)
+            && matches!(self.file(file).origin(), Some(Origin::Virtual | Origin::Overlay))
+        {
+            return false;
+        }
+        self.file_matches_disk(file)
     }
 
     /// Records the base [`Loc`]s of file ranges and expansion entries recreated
@@ -3346,6 +3376,8 @@ mod tests {
         ) else {
             panic!("expected LazyFile::Added");
         };
+        assert_eq!(sm_b.text(h_b), text_h, "the recorded path has the expected bytes");
+        assert!(!sm_b.file_loc_has_current_text(sm_b.loc(h_b, 0)));
         assert!(!sm_b.file_matches_disk(p_b), "ExpectedDisk with relative name in dir b");
         assert!(!sm_b.file_matches_disk(h_b), "Lazy with relative name in dir b");
 
@@ -3369,6 +3401,7 @@ mod tests {
         ) else {
             panic!("expected LazyFile::Added");
         };
+        assert!(sm_b2.file_loc_has_current_text(sm_b2.loc(h_abs2, 0)));
         assert!(sm_b2.file_matches_disk(p_abs2), "ExpectedDisk with absolute name");
         assert!(sm_b2.file_matches_disk(h_abs2), "Lazy with absolute name");
 

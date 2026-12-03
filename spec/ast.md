@@ -1083,18 +1083,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
-  - Every identifier used by pasted text needs the same macro state as
-    in the original extent at every placement (L-pp, PP2). This includes
-    identifiers spelled in the text, macro names and replacement-list
-    identifiers at every expansion depth, and the identifiers produced
-    by expansion, including `##` results. Two active definitions match
-    by parameter and replacement-token identity ([cpp.replace]/2),
-    including inter-token whitespace separation. A definition may be
-    repeated or restored without changing the state checked. Macro
-    events come from actual preprocessing in translation order,
-    including entering and returning from headers, `#undef` and
-    `pop_macro`. A state entered only in a header while its includer
-    is suspended does not apply to member gaps in that includer.
+  - Every identifier subject to macro lookup in pasted text needs the same
+    macro state as in the original extent at every placement (L-pp, PP2).
+    This includes identifiers evaluated for expansion in the text, macro names
+    and non-parameter replacement-list identifiers at every expansion depth,
+    pre-expanded macro arguments (including when currently undefined, as in
+    `XSTR(T)`), and identifiers produced by expansion, including `##` results.
+    Identifiers consumed solely as unexpanded `#x` stringize operands or `##`
+    paste operands (and macro parameter placeholders in replacement lists) are
+    excluded because their macro state cannot change the resulting tokens. Two
+    active definitions match by parameter and replacement-token identity
+    ([cpp.replace]/2), including inter-token whitespace separation. A
+    definition may be repeated or restored without changing the state checked.
+    Macro events come from actual preprocessing in translation order,
+    including entering and returning from headers, header-unit imports,
+    `#undef` and `pop_macro`. A state entered only in a header while its
+    includer is suspended does not apply to member gaps in that includer.
     A new namespace is spelled as `namespace name { … }` or
     `inline namespace name { … }`. Each generated identifier and
     keyword, including every name in nested generated openings, must be
@@ -1102,22 +1106,28 @@ pub enum MacroState { Undefined, Defined(u32) }
     the two forms produced by the current view. The refusal is
     `MacroStateDiffers(name)` (`-layout:macro-state`).
   - Position-dependent macro expansions (PP3) refuse a cut or paste with
-    `__COUNTER__`. A paste also refuses expansions of `__LINE__`,
-    `__FILE__` and related macros outside verified function bodies.
-    Inside such a body the resulting literal may vary, including when
-    forwarded through a macro. Position-dependent tokens that reach
-    directives, token pastes or an executed `_Pragma` can change
-    preprocessing. The view refuses an edit that moves one of these
-    uses or can shift or delete a kept use in its file, including
-    uses reached through another inclusion of that file. It uses the
-    whole outermost invocation range: `__LINE__` takes its end line,
-    so an edit inside the invocation can shift the expansion even when
-    its start precedes the edit. A cut refuses if it overlaps a counter
-    invocation in any inclusion. Deleting such an expansion affects the
-    entire translation order, including later headers. A position-sensitive
-    invocation spanning file instances leaves the physical-range proof
-    unavailable. The refusal for an affected expansion is `PositionBuiltin`
-    (`-layout:position-builtin`).
+    `__COUNTER__`. A paste also refuses expansions of `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__` and `__TIMESTAMP__` outside verified
+    function bodies (`__BASE_FILE__` names the translation unit's main file
+    and is position-invariant across edits within the unit). Inside a moved
+    function body the resulting literal may vary, including when forwarded
+    through a macro. Position-dependent tokens that reach directives, token
+    pastes or an executed `_Pragma` can change preprocessing, and any kept
+    (stationary) `__LINE__` expansion whose end lies strictly after a cut,
+    paste or generated opening in its physical file can change line number
+    (altering signatures, `constexpr` values, or diagnostics). The view
+    refuses an edit that moves one of the preprocessing-sensitive uses or can
+    shift or delete a kept use in its file, including uses reached through
+    another inclusion of that file or across multiple destination openings; a
+    stationary `__LINE__` strictly before all edits in its file (or in an
+    unedited file) is unaffected. It uses the whole outermost invocation
+    range: `__LINE__` takes its end line, so an edit inside the invocation
+    can shift the expansion even when its start precedes the edit. A cut
+    refuses if it overlaps a counter invocation in any inclusion. Deleting
+    such an expansion affects the entire translation order, including later
+    headers. A position-sensitive invocation spanning file instances leaves
+    the physical-range proof unavailable. The refusal for an affected
+    expansion is `PositionBuiltin` (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
     views from continued or restored PCH prefixes and units with an
@@ -9616,8 +9626,9 @@ namespace whose lookup table holds `Route::found`, including its
 found in `ns` itself. Each declaration retained by lookup in an overload
 or ambiguous set has its own route. Qualifier components and terminal
 names each record the lookup of that component. A component looked up
-in a class is outside this rule. A lookup miss, including a failed
-qualified redeclaration lookup, has a complete empty route set.
+in a class is outside this rule. A lookup miss, including one in a
+qualified redeclaration or a namespace-qualified friend function
+declarator (WP-4156), has a complete empty route set.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
@@ -12847,6 +12858,18 @@ Internal linkage and inactive queries return default visibility with
 gets `Default` with `explicit = false`. Codegen follows clang and
 uses the latest declaration here. Query the declaration of interest.
 
+`VisibilityQuery::namespace_explicit(d, VisKind) -> Option<Visibility>`
+(WP-4168) exposes the explicit visibility declaration `d` inherits from
+its enclosing namespace openings, sharing the exact same namespace walk as
+`lv` / `value_lv` / `class_lv`. `VisKind::Value` consults `visibility`
+attributes; `VisKind::Type` prefers `type_visibility` over `visibility`
+on each opening. The innermost enclosing namespace opening carrying an
+attribute of the requested kind wins, reopenings without an attribute do
+not inherit an earlier opening's attribute, and `#pragma GCC visibility`
+is suspended inside an opening with `visibility(...)` (and is never
+attached to the namespace itself). Tooling clients can query this directly
+without reimplementing the namespace context walk.
+
 Code generation holds a query per module (`Cg::vis`). For a declaration
 without a definition, it applies the computed visibility only when
 `explicit` is true (`Cg::decl_visibility`). A client can use
@@ -12891,6 +12914,9 @@ results.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
+`visibility_namespace_explicit` (`VisibilityQuery::namespace_explicit`
+across value/type visibility, reopenings, nested namespaces, and
+`#pragma GCC visibility`),
 `visibility_template_arguments`, `visibility_inlines_hidden`,
 `linkage_specialization_tu_local_args`, `is_tu_local_queries`,
 `is_tu_local_basic_link_15`, `linkage_reflection_args`;
