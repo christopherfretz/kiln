@@ -1949,6 +1949,20 @@ impl SourceManager {
         }
     }
 
+    /// Whether a file location has source text from this run or a
+    /// recorded buffer that matches its disk file. A provisional
+    /// buffer is verified through [`Self::file_matches_disk`].
+    #[doc(hidden)]
+    pub fn file_loc_has_current_text(&self, loc: Loc) -> bool {
+        let Some((file, _)) = self.offset_of(loc) else { return false };
+        if self.is_snapshot_prefix_loc(loc)
+            && matches!(self.file(file).origin(), Some(Origin::Virtual | Origin::Overlay))
+        {
+            return false;
+        }
+        self.file_matches_disk(file)
+    }
+
     /// Records the base [`Loc`]s of file ranges and expansion entries recreated
     /// from a partial location table (e.g. a BMI declaration image).
     pub fn mark_partial_entries(&self, bases: &[Loc]) {
@@ -3346,6 +3360,8 @@ mod tests {
         ) else {
             panic!("expected LazyFile::Added");
         };
+        assert_eq!(sm_b.text(h_b), text_h, "the recorded path has the expected bytes");
+        assert!(!sm_b.file_loc_has_current_text(sm_b.loc(h_b, 0)));
         assert!(!sm_b.file_matches_disk(p_b), "ExpectedDisk with relative name in dir b");
         assert!(!sm_b.file_matches_disk(h_b), "Lazy with relative name in dir b");
 
@@ -3369,6 +3385,7 @@ mod tests {
         ) else {
             panic!("expected LazyFile::Added");
         };
+        assert!(sm_b2.file_loc_has_current_text(sm_b2.loc(h_abs2, 0)));
         assert!(sm_b2.file_matches_disk(p_abs2), "ExpectedDisk with absolute name");
         assert!(sm_b2.file_matches_disk(h_abs2), "Lazy with absolute name");
 

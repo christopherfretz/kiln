@@ -509,6 +509,151 @@ fn visibility_inlines_hidden() {
     assert_eq!(vis("inl", &VisibilityOptions::default()), Visibility::Default);
 }
 
+/// WP-4168: `VisibilityQuery::namespace_explicit` answers the explicit
+/// visibility a declaration inherits from its enclosing namespace openings
+/// for both value and type visibility, using the same walk as `lv`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single TU exercising all namespace_explicit forms together"
+)]
+fn visibility_namespace_explicit() {
+    use kiln_ast::visibility::{Lv, VisKind, VisibilityQuery};
+    let unit = parse(
+        r#"
+        int at_tu();
+        namespace a __attribute__((visibility("hidden"))) {
+          int f();
+          struct S {
+            int mem();
+            struct Inner {};
+          };
+          extern "C" { int ext_c(); }
+          inline namespace inl { int in_inl(); }
+          namespace { int in_anon(); }
+          void holder() { static int st = 0; }
+        }
+        namespace a {
+          int g();
+        }
+        namespace a __attribute__((visibility("default"))) {
+          namespace b __attribute__((visibility("hidden"))) {
+            int h();
+          }
+          inline namespace bi __attribute__((visibility("protected"))) {
+            int hi();
+          }
+        }
+        #pragma GCC visibility push(hidden)
+        namespace c __attribute__((visibility("default"))) {
+          int k();
+        }
+        namespace p {
+          int m();
+        }
+        #pragma GCC visibility pop
+        namespace e __attribute__((visibility("default"))) {
+          #pragma GCC visibility push(hidden)
+          int inner_pragma();
+          #pragma GCC visibility pop
+        }
+        namespace tv __attribute__((type_visibility("protected"))) {
+          int tv_val();
+          struct TvType {};
+        }
+        namespace both __attribute__((visibility("hidden"), type_visibility("default"))) {
+          int both_val();
+          struct BothType {};
+        }
+        namespace outer __attribute__((visibility("hidden"))) {
+          namespace inner_tv __attribute__((type_visibility("default"))) {
+            int mix_val();
+            struct MixType {};
+          }
+        }
+        "#,
+    );
+    let ast = &unit.ast;
+    let query = VisibilityQuery::new(ast, VisibilityOptions::default());
+    let ne = |d: DeclId, kind: VisKind| query.namespace_explicit(d, kind);
+
+    let at_tu = unit.one(DeclKind::Function, "at_tu");
+    assert_eq!(ne(at_tu, VisKind::Value), None);
+    assert_eq!(ne(at_tu, VisKind::Type), None);
+
+    // First opening of `a` (`visibility("hidden")`) vs plain reopening of `a`.
+    let fn_f = unit.one(DeclKind::Function, "f");
+    let fn_g = unit.one(DeclKind::Function, "g");
+    assert_eq!(ne(fn_f, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(fn_f, VisKind::Type), Some(Visibility::Hidden));
+    assert_eq!(ne(fn_g, VisKind::Value), None);
+    assert_eq!(ne(fn_g, VisKind::Type), None);
+
+    // Members, nested classes, `extern "C"`, inline & anon namespaces, static locals inside `a`.
+    for decl in [
+        unit.one(DeclKind::CXXRecord, "S"),
+        unit.one(DeclKind::CXXMethod, "mem"),
+        unit.one(DeclKind::CXXRecord, "Inner"),
+        unit.one(DeclKind::Function, "ext_c"),
+        unit.one(DeclKind::Function, "in_inl"),
+        unit.one(DeclKind::Function, "in_anon"),
+        unit.one(DeclKind::Var, "st"),
+    ] {
+        assert_eq!(ne(decl, VisKind::Value), Some(Visibility::Hidden), "{decl:?}");
+        assert_eq!(ne(decl, VisKind::Type), Some(Visibility::Hidden), "{decl:?}");
+    }
+
+    // Innermost attributed namespace wins.
+    let fn_h = unit.one(DeclKind::Function, "h");
+    let fn_hi = unit.one(DeclKind::Function, "hi");
+    let ns_b = unit.one(DeclKind::Namespace, "b");
+    let ns_a_first = unit.all("a", |k| k == DeclKind::Namespace)[0];
+    assert_eq!(ne(fn_h, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(fn_hi, VisKind::Value), Some(Visibility::Protected));
+    // Namespace declarations themselves inherit from enclosing namespaces, not themselves.
+    assert_eq!(ne(ns_a_first, VisKind::Value), None);
+    assert_eq!(ne(ns_b, VisKind::Value), Some(Visibility::Default));
+
+    // `#pragma GCC visibility` suspended by `c`'s attribute vs active on `p`'s decls.
+    let fn_k = unit.one(DeclKind::Function, "k");
+    let fn_m = unit.one(DeclKind::Function, "m");
+    let inner_p = unit.one(DeclKind::Function, "inner_pragma");
+    assert_eq!(ne(fn_k, VisKind::Value), Some(Visibility::Default));
+    assert_eq!(query.lv(fn_k), Lv { vis: Visibility::Default, explicit: true });
+    assert_eq!(ne(fn_m, VisKind::Value), None);
+    assert_eq!(query.lv(fn_m), Lv { vis: Visibility::Hidden, explicit: true });
+    assert_eq!(ne(inner_p, VisKind::Value), Some(Visibility::Default));
+    assert_eq!(query.lv(inner_p), Lv { vis: Visibility::Hidden, explicit: true });
+
+    // `type_visibility` vs `visibility`.
+    let tv_val = unit.one(DeclKind::Function, "tv_val");
+    let tv_type = unit.one(DeclKind::CXXRecord, "TvType");
+    assert_eq!(ne(tv_val, VisKind::Value), None);
+    assert_eq!(ne(tv_val, VisKind::Type), Some(Visibility::Protected));
+    assert_eq!(ne(tv_type, VisKind::Value), None);
+    assert_eq!(ne(tv_type, VisKind::Type), Some(Visibility::Protected));
+
+    let both_val = unit.one(DeclKind::Function, "both_val");
+    let both_type = unit.one(DeclKind::CXXRecord, "BothType");
+    assert_eq!(ne(both_val, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(both_val, VisKind::Type), Some(Visibility::Default));
+    assert_eq!(ne(both_type, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(both_type, VisKind::Type), Some(Visibility::Default));
+
+    // Nested `type_visibility("default")` inside `visibility("hidden")`.
+    let mix_val = unit.one(DeclKind::Function, "mix_val");
+    let mix_type = unit.one(DeclKind::CXXRecord, "MixType");
+    assert_eq!(ne(mix_val, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(mix_val, VisKind::Type), Some(Visibility::Default));
+    assert_eq!(ne(mix_type, VisKind::Value), Some(Visibility::Hidden));
+    assert_eq!(ne(mix_type, VisKind::Type), Some(Visibility::Default));
+
+    // Independent of `-fvisibility=hidden` command-line flag.
+    let q_hidden = VisibilityQuery::new(ast, opts(Visibility::Hidden, false));
+    assert_eq!(q_hidden.namespace_explicit(fn_g, VisKind::Value), None);
+    assert_eq!(q_hidden.namespace_explicit(fn_k, VisKind::Value), Some(Visibility::Default));
+}
+
 /// WP-3899: `Ast::linkage` on specializations with TU-local template arguments
 /// takes the weaker of the template's linkage and its template arguments'
 /// linkages (recursively through compound types, packs, nested specializations,

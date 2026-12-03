@@ -22,7 +22,10 @@ use kiln_ast::friend_view::{
     AsIf, BeforeFriend, FRIEND_ARMS_1A, FriendAnswer, FriendRefusal, FriendView,
 };
 use kiln_ast::names::DeclName;
-use kiln_ast::ns_lookup::{NewNs, NsCounterfactual, NsRef, NsViewError, view_steps, view_tally};
+use kiln_ast::ns_lookup::{
+    NewNs, NsCounterfactual, NsRef, NsViewError, lookup_in_namespace, ns_closure, resolve_ns_path,
+    view_steps, view_tally,
+};
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
@@ -2115,8 +2118,7 @@ fn friend_view_wp4086_declaring_elaborated_answers_and_refusals() {
             ..Default::default()
         };
         view_tally();
-        let err = kiln_ast::ns_lookup::lookup_in_namespace(&u.ast, NsRef::Real(b), u.id("f"), &cf)
-            .unwrap_err();
+        let err = lookup_in_namespace(&u.ast, NsRef::Real(b), u.id("f"), &cf).unwrap_err();
         let t = view_tally();
         assert!(matches!(err, NsViewError::Unanswerable(_)));
         assert!(t.iter().any(|&(k, _)| k == "-A:E2"), "non-FriendView tally: {t:?}");
@@ -3330,6 +3332,938 @@ fn friend_view_crtp_k_bases_scaling_is_linear() {
     assert!(
         s2000 * 10 <= s500.max(1) * 55,
         "CRTP +C:K-bases scaling appears superlinear: 500={s500}, 2000={s2000}"
+    );
+}
+
+// =========================================================================
+// WP-4131: PP2 (macro state) & PP3 (position builtins) probes + clang 19
+// AST differential + stationary __LINE__ shift + __BASE_FILE__/#x + header
+// unit import + fresh-seed macro-redefinition soak
+// =========================================================================
+
+type ClangFnRow = (String, Option<String>, String, String);
+
+/// Parses `src` with `clang++-19 -Xclang -ast-dump` and returns the
+/// `(friend_decl_ptr, prev_ptr, fn_name, fn_type)` for the first `FriendDecl`'s
+/// `FunctionDecl` together with all namespace-level `FunctionDecl` `(ptr, prev, name, type)` rows.
+fn clang19_friend_and_ns_fns(src: &str) -> (Option<ClangFnRow>, Vec<ClangFnRow>) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("clang++-19")
+        .args([
+            "-x",
+            "c++",
+            "-std=c++20",
+            "-fsyntax-only",
+            "-Xclang",
+            "-ast-dump",
+            "-fno-color-diagnostics",
+            "-Wno-everything",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run clang++-19");
+    child.stdin.as_mut().unwrap().write_all(src.as_bytes()).expect("write stdin");
+    let out = child.wait_with_output().expect("wait clang++-19");
+    assert!(
+        out.status.success(),
+        "clang++-19 failed on:\n{src}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dump = String::from_utf8_lossy(&out.stdout);
+    let parse_fn_line = |line: &str| -> Option<(String, Option<String>, String, String)> {
+        let after = line.split_once("FunctionDecl ")?.1;
+        let ptr = after.split_whitespace().next()?.to_owned();
+        let prev = after
+            .split_once(" prev ")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .map(ToOwned::to_owned);
+        let q1 = after.find('\'')?;
+        let q2 = after[q1 + 1..].find('\'')? + q1 + 1;
+        let sig = after[q1 + 1..q2].to_owned();
+        let name = after[..q1].split_whitespace().last()?.to_owned();
+        Some((ptr, prev, name, sig))
+    };
+    let mut friend_fn = None;
+    let mut ns_fns = Vec::new();
+    let mut expect_friend_fn = false;
+    for line in dump.lines() {
+        if line.contains("FriendDecl ") {
+            expect_friend_fn = true;
+            continue;
+        }
+        if expect_friend_fn && line.contains("FunctionDecl ") {
+            if friend_fn.is_none() {
+                friend_fn = parse_fn_line(line);
+            }
+            expect_friend_fn = false;
+            continue;
+        }
+        if line.contains("FunctionDecl ")
+            && !line.contains(" implicit ")
+            && !line.contains(" friend ")
+            && let Some(row) = parse_fn_line(line)
+        {
+            ns_fns.push(row);
+        }
+    }
+    (friend_fn, ns_fns)
+}
+
+/// Checks whether clang 19's AST links the friend `FunctionDecl` to an ordinary
+/// namespace `FunctionDecl` (either friend redeclares `ns_fn` via `prev`, or `ns_fn`
+/// redeclares friend via `prev`), and returns the friend's `(name, type)`.
+fn clang19_friend_binds_existing(src: &str) -> (bool, String, String) {
+    let (friend_fn, ns_fns) = clang19_friend_and_ns_fns(src);
+    let (fptr, fprev, fname, fsig) =
+        friend_fn.unwrap_or_else(|| panic!("no FriendDecl FunctionDecl in clang 19 AST:\n{src}"));
+    let binds_existing = fprev.as_deref().is_some_and(|p| ns_fns.iter().any(|n| n.0 == p))
+        || ns_fns.iter().any(|n| n.1.as_deref() == Some(fptr.as_str()));
+    (binds_existing, fname, fsig)
+}
+
+fn parse_with_header_units(src: &str, headers: &[(&str, &str)]) -> Unit {
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: Std::Cxx20,
+        written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let mut ppo = kiln_pp::PpOptions::new(opts.std);
+    ppo.parser_pragmas = true;
+    ppo.modules = Some(kiln_pp::ModuleOptions::default());
+    let mut resolver = kiln_pp::MemoryResolver::new();
+    for &(name, text) in headers {
+        resolver = resolver.with_header(name, text);
+    }
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &i, ppo);
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(file);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&i),
+        &engine,
+        target,
+        &opts,
+        kiln_parse::ConstexprLimits::default(),
+    );
+    let errors: Vec<(Option<usize>, String)> = sink
+        .take()
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .map(|d| (sm.offset_of(d.span.lo).map(|(_, o)| o as usize), d.message.clone()))
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors in module unit:\n{src}\n{errors:?}");
+    drop(engine);
+    Unit { ast: tu.ast, i, sm, src: src.to_owned(), errors }
+}
+
+fn assert_all_four_views_refuse(
+    u: &Unit,
+    dest_name: &str,
+    dest: DeclId,
+    cf: &NsCounterfactual<'_>,
+    expected_err: NsViewError,
+    expected_rule: &str,
+    label: &str,
+) {
+    view_tally();
+    assert_eq!(FriendView::new(&u.ast, cf).unwrap_err(), expected_err, "{label}: FriendView::new");
+    let tally = view_tally();
+    assert!(
+        tally.iter().any(|&(r, _)| r == expected_rule),
+        "{label}: missing {expected_rule} tally: {tally:?}"
+    );
+    assert_eq!(
+        lookup_in_namespace(&u.ast, NsRef::Real(dest), u.id("D"), cf),
+        Err(expected_err),
+        "{label}: lookup_in_namespace"
+    );
+    assert_eq!(
+        resolve_ns_path(&u.ast, cf, NsRef::Real(u.ast.tu), &[u.i.intern(dest_name)]),
+        Err(expected_err),
+        "{label}: resolve_ns_path"
+    );
+    assert_eq!(ns_closure(&u.ast, NsRef::Real(dest), cf), Err(expected_err), "{label}: ns_closure");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp_4131_macro_state_and_dynamic_builtin_probes_with_clang19_differential() {
+    // 1. Exact WP-4131 repro: move A::D into B where T changed from int to long.
+    //    All four views must refuse with MacroStateDiffers(T), while both clang 19
+    //    and kiln's reparse of P' bind existing B::f(long).
+    {
+        let src = "\
+#define T int
+namespace A { struct D { friend void f(T); }; }
+#undef T
+#define T long
+namespace B { void f(long); }
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let a = u.ns("A");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(a), d)],
+            ..Default::default()
+        };
+
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::MacroStateDiffers(u.i.intern("T")),
+            "-layout:macro-state",
+            "wp_4131_repro",
+        );
+
+        // Differential verification on P' (both start and end paste in B):
+        // both clang 19 AST and kiln's reparse bind existing B::f(long).
+        let fr = u.friends()[0];
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        for p_prime in &sources {
+            let (clang_bound, fname, fsig) = clang19_friend_binds_existing(p_prime);
+            assert!(clang_bound, "clang 19 should bind existing B::f(long) in:\n{p_prime}");
+            assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (long)"));
+
+            let moved = parse(p_prime);
+            let m_fr = moved.friends()[0];
+            let fb = moved.ast.friend_binding(m_fr);
+            let bound = fb.bound.expect("friend binds entity");
+            assert_eq!(
+                moved.ast.first(bound),
+                moved.ast.first(moved.decl("B", "f")),
+                "kiln reparse should bind existing B::f(long) in:\n{p_prime}"
+            );
+            assert_eq!(moved.ast.redecls_of(moved.ast.first(bound)).count(), 2);
+        }
+    }
+
+    // 2. Comprehensive PP2 negative probes (every one MUST refuse with MacroStateDiffers).
+    let pp2_refuse_cases: &[(&str, &str, &str)] = &[
+        (
+            "object_like_undef",
+            "T",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\n#undef T\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "unexpanded_ident_becomes_macro_at_paste",
+            "f",
+            "namespace A { struct D { friend void f(int); }; }\n#define f g\nnamespace B { void g(int); }\n",
+        ),
+        (
+            "keyword_becomes_macro_at_paste",
+            "int",
+            "namespace A { struct D { friend void f(int); }; }\n#define int long\nnamespace B { void f(long); }\n",
+        ),
+        (
+            "unexpanded_ident_was_macro_at_early_opening",
+            "f",
+            "#define f g\nnamespace B { void g(int); }\n#undef f\nnamespace A { struct D { friend void f(int); }; }\nnamespace B {}\n",
+        ),
+        (
+            "fn_like_arity_change",
+            "F",
+            "#define F(x) x\nnamespace A { struct D { friend void f(F(int)); }; }\n#undef F\n#define F(x, y) x\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "fn_like_variadic_change",
+            "F",
+            "#define F(x) x\nnamespace A { struct D { friend void f(F(int)); }; }\n#undef F\n#define F(x, ...) x\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "fn_like_body_change",
+            "F",
+            "#define F(x) int\nnamespace A { struct D { friend void f(F(0)); }; }\n#undef F\n#define F(x) long\nnamespace B { void f(long); }\n",
+        ),
+        (
+            "fn_like_unused_becomes_object_like",
+            "T",
+            "#define T(x) x\nnamespace A { struct T {}; struct D { friend void f(T); }; }\n#undef T\n#define T long\nnamespace B { void f(long); }\n",
+        ),
+        (
+            "nested_macro_inner_redefined",
+            "INNER",
+            "#define INNER int\n#define OUTER(n) friend void n(INNER);\nnamespace A { struct D { OUTER(f) }; }\n#undef INNER\n#define INNER long\nnamespace B { void f(long); }\n",
+        ),
+        (
+            "unexpanded_ident_inside_macro_body_becomes_macro",
+            "f",
+            "#define DECL friend void f(int);\nnamespace A { struct D { DECL }; }\n#define f g\nnamespace B { void g(int); }\n",
+        ),
+        (
+            "trivial_single_token_macro_result_becomes_macro",
+            "int",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\n#define int long\nnamespace B { void f(long); }\n",
+        ),
+        (
+            "token_pasted_ident_becomes_macro",
+            "f1",
+            "#define CAT(a, b) a##b\nnamespace A { struct D { friend void CAT(f, 1)(int); }; }\n#define f1 g1\nnamespace B { void g1(int); }\n",
+        ),
+        (
+            "macro_in_default_arg",
+            "DEF",
+            "#define DEF 1\nnamespace A { struct D { friend void f(int = DEF) {} }; }\n#undef DEF\n#define DEF 2\nnamespace B { void g(); }\n",
+        ),
+        (
+            "macro_in_noexcept",
+            "NOEX",
+            "#define NOEX true\nnamespace A { struct D { friend void f(int) noexcept(NOEX); }; }\n#undef NOEX\n#define NOEX false\nnamespace B { void f(int) noexcept(false); }\n",
+        ),
+        (
+            "empty_macro_becomes_nonempty",
+            "E",
+            "#define E\nnamespace A { struct D { friend void f(E int); }; }\n#undef E\n#define E long\nnamespace B { void f(long int); }\n",
+        ),
+        (
+            "pragma_push_pop_wraps_dest_with_different_def",
+            "T",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\n#pragma push_macro(\"T\")\n#undef T\n#define T long\nnamespace B { void f(long); }\n#pragma pop_macro(\"T\")\n",
+        ),
+        (
+            "pragma_pop_restores_undef_before_dest",
+            "T",
+            "#pragma push_macro(\"T\")\n#define T int\nnamespace A { struct D { friend void f(T); }; }\n#pragma pop_macro(\"T\")\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "pragma_push_pop_inside_dest_opening",
+            "T",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\nnamespace B {\nvoid f(int);\n#pragma push_macro(\"T\")\n#undef T\n#define T long\nvoid f(long);\n#pragma pop_macro(\"T\")\n}\n",
+        ),
+        (
+            "underscore_pragma_pop_macro_before_dest",
+            "T",
+            "#define T long\n#pragma push_macro(\"T\")\n#undef T\n#define T int\nnamespace A { struct D { friend void f(T); }; }\n_Pragma(\"pop_macro(\\\"T\\\")\")\nnamespace B { void f(long); }\n",
+        ),
+    ];
+    for &(label, sym, src) in pp2_refuse_cases {
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        view_tally();
+        assert_eq!(
+            FriendView::new(&u.ast, &cf).unwrap_err(),
+            NsViewError::MacroStateDiffers(u.i.intern(sym)),
+            "PP2 case {label} should refuse with MacroStateDiffers({sym})"
+        );
+        let tally = view_tally();
+        assert!(
+            tally.iter().any(|&(r, _)| r == "-layout:macro-state"),
+            "PP2 case {label} missing -layout:macro-state tally: {tally:?}"
+        );
+    }
+
+    // 3. PP2 positive controls (MUST still answer, and match both kiln reparse and clang 19!).
+    let pp2_accept_cases: &[(&str, &str)] = &[
+        (
+            "identical_object_redef",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\n#undef T\n#define T int\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "identical_object_redef_leading_space",
+            "#define T   int\nnamespace A { struct D { friend void f(T); }; }\n#undef T\n#define T int\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "identical_fn_like_redef",
+            "#define F(x) x\nnamespace A { struct D { friend void f(F(int)); }; }\n#undef F\n#define F(x) x\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "pragma_push_pop_restores_same_before_dest",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\n#pragma push_macro(\"T\")\n#undef T\n#define T long\n#pragma pop_macro(\"T\")\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "macro_changed_only_after_dest_closes",
+            "#define T int\nnamespace A { struct D { friend void f(T); }; }\nnamespace B { void f(int); }\n#undef T\n#define T long\n",
+        ),
+        (
+            "unrelated_macro_changes_between_a_and_b",
+            "#define UNRELATED 1\n#define T int\nnamespace A { struct D { friend void f(T); }; }\n#undef UNRELATED\n#define UNRELATED 2\nnamespace B { void f(int); }\n",
+        ),
+    ];
+    for &(label, src) in pp2_accept_cases {
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf)
+            .unwrap_or_else(|e| panic!("PP2 positive control {label} refused unexpectedly: {e}"));
+        let fr = u.friends()[0];
+        let ans = fv
+            .binding(fr, None)
+            .unwrap_or_else(|e| panic!("PP2 positive control {label} binding refused: {e}"));
+        assert!(
+            matches!(ans, FriendAnswer::Bound { ns, .. } if ns == NsRef::Real(b)),
+            "PP2 positive control {label} expected Bound in B, got {ans:?}"
+        );
+        // Verify against both kiln reparse and clang 19 AST of P'.
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        for p_prime in &sources {
+            let (clang_bound, fname, fsig) = clang19_friend_binds_existing(p_prime);
+            assert!(clang_bound, "clang 19 mismatch on {label}:\n{p_prime}");
+            assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (int)"), "{label}");
+
+            let m = parse(p_prime);
+            let m_fr = m.friends()[0];
+            let bound = m.ast.friend_binding(m_fr).bound.expect("bound in P'");
+            assert_eq!(
+                m.ast.first(bound),
+                m.ast.first(m.decl("B", "f")),
+                "kiln reparse mismatch on {label}"
+            );
+            assert_eq!(m.ast.redecls_of(m.ast.first(bound)).count(), 2, "{label}");
+        }
+    }
+
+    // 4. PP3 position builtin probes (__LINE__, __COUNTER__, indirect, __FILE__, __FILE_NAME__).
+    let pp3_cases: &[(&str, &str)] = &[
+        (
+            "direct_line",
+            "namespace A { struct D { friend void f(int (*)[__LINE__]); }; }\nnamespace B { void f(int (*)[1]); }\n",
+        ),
+        (
+            "direct_counter",
+            "namespace A { struct D { friend void f(int (*)[__COUNTER__ + 1]); }; }\nnamespace B { void f(int (*)[1]); }\n",
+        ),
+        (
+            "indirect_counter_in_macro",
+            "#define CNT (__COUNTER__ + 1)\nnamespace A { struct D { friend void f(int (*)[CNT]); }; }\nnamespace B { void f(int (*)[1]); }\n",
+        ),
+        (
+            "indirect_line_in_macro",
+            "#define LN __LINE__\nnamespace A { struct D { friend void f(int (*)[LN]); }; }\nnamespace B { void f(int (*)[1]); }\n",
+        ),
+        (
+            "direct_file",
+            "namespace A { struct D { static constexpr const char* p = __FILE__; friend void f(int); }; }\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "direct_file_name",
+            "namespace A { struct D { static constexpr const char* p = __FILE_NAME__; friend void f(int); }; }\nnamespace B { void f(int); }\n",
+        ),
+    ];
+    for &(label, src) in pp3_cases {
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::PositionBuiltin,
+            "-layout:position-builtin",
+            label,
+        );
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp_4131_p18_line_stationary_dest_and_p19_line_stationary_paste() {
+    // p18_line_stationary_dest: cutting a multi-line decl in A (above B) shifts
+    // B's stationary `void f(char (*)[__LINE__]);` so its signature changes in P'.
+    {
+        let src = "\
+namespace A {
+struct D {
+    friend void f(char (*)[6]);
+};
+}
+namespace B { void f(char (*)[__LINE__]); }
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let a = u.ns("A");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(a), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::PositionBuiltin,
+            "-layout:position-builtin",
+            "p18_line_stationary_dest",
+        );
+        // Pure removal without add also shifts B's stationary __LINE__.
+        let cut_only = NsCounterfactual { remove: &[(NsRef::Real(a), d)], ..Default::default() };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cut_only,
+            NsViewError::PositionBuiltin,
+            "-layout:position-builtin",
+            "p18_line_stationary_dest_cut_only",
+        );
+        // Differential against clang++-19: in P', B::f shifts off line 6, so the
+        // friend introduces a new function instead of binding B::f.
+        let fr = u.friends()[0];
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        let (clang_bound, fname, fsig) = clang19_friend_binds_existing(&sources[0]);
+        assert!(!clang_bound, "clang 19 should NOT bind shifted B::f in:\n{}", sources[0]);
+        assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (char (*)[6])"));
+    }
+
+    // p19_line_stationary_paste: pasting a multi-line decl into B (above B's
+    // existing `void f(char (*)[__LINE__]);`) shifts B::f's line number in P'.
+    {
+        let src = "\
+namespace B {
+void f(char (*)[__LINE__]);
+}
+namespace A {
+struct D {
+    friend void f(char (*)[2]);
+};
+}
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let a = u.ns("A");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(a), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::PositionBuiltin,
+            "-layout:position-builtin",
+            "p19_line_stationary_paste",
+        );
+        // Differential against clang++-19 on start-of-B paste P': B::f shifts from
+        // line 2 to line 5, so the friend introduces instead of binding B::f.
+        let fr = u.friends()[0];
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        let (clang_bound, fname, fsig) = clang19_friend_binds_existing(&sources[0]);
+        assert!(!clang_bound, "clang 19 should NOT bind shifted B::f in:\n{}", sources[0]);
+        assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (char (*)[2])"));
+    }
+
+    // Multiple openings of B: a paste into B's first opening shifts stationary __LINE__
+    // in B's second opening, even when A comes after both openings.
+    {
+        let src = "\
+namespace B { int early; }
+namespace B { void f(char (*)[__LINE__]); }
+namespace A {
+struct D {
+    friend void f(char (*)[2]);
+};
+}
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::PositionBuiltin,
+            "-layout:position-builtin",
+            "p19_line_stationary_multi_opening",
+        );
+    }
+
+    // Positive control: stationary __LINE__ strictly BEFORE both cut and paste does
+    // NOT shift and MUST NOT over-refuse.
+    {
+        let src = "\
+namespace B { void f(char (*)[__LINE__]); }
+namespace A {
+struct D {
+    friend void f(char (*)[1]);
+};
+}
+namespace C { void f(char (*)[1]); }
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let c = u.ns("C");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(c), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).expect("stationary __LINE__ before edit must answer");
+        let fr = u.friends()[0];
+        let ans = fv.binding(fr, None).expect("binding should succeed");
+        assert!(matches!(ans, FriendAnswer::Bound { ns, .. } if ns == NsRef::Real(c)));
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        for p_prime in &sources {
+            let (clang_bound, fname, fsig) = clang19_friend_binds_existing(p_prime);
+            assert!(clang_bound, "clang 19 mismatch:\n{p_prime}");
+            assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (char (*)[1])"));
+        }
+    }
+}
+
+#[test]
+fn wp_4131_p17_base_file_and_p25_stringize_operand_accepted() {
+    // p17: __BASE_FILE__ is a TU-wide constant and never changes on move.
+    {
+        let src = "\
+namespace A { struct D { static constexpr const char* base = __BASE_FILE__; friend void f(int); }; }
+namespace B { void f(int); }
+";
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).expect("p17 __BASE_FILE__ must not over-refuse");
+        let fr = u.friends()[0];
+        let ans = fv.binding(fr, None).expect("p17 binding");
+        assert!(matches!(ans, FriendAnswer::Bound { ns, .. } if ns == NsRef::Real(b)));
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        for p_prime in &sources {
+            let (clang_bound, fname, fsig) = clang19_friend_binds_existing(p_prime);
+            assert!(clang_bound, "p17 clang 19 mismatch:\n{p_prime}");
+            assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (int)"));
+        }
+    }
+
+    // p25: identifier used ONLY as a `#x` stringize operand is never macro-expanded
+    // (including when the macro's own parameter name shadows `T`), so redefining `T`
+    // between A and B must NOT over-refuse.
+    for (label, macro_def) in
+        [("p25_str_x", "#define STR(x) #x"), ("p25_str_shadow_param", "#define STR(T) #T")]
+    {
+        let src = format!(
+            "{macro_def}\n\
+             #define T int\n\
+             namespace A {{ struct D {{ static constexpr const char* s = STR(T); static_assert(s[0] == 'T' && s[1] == '\\0'); friend void f(int); }}; }}\n\
+             #undef T\n\
+             #define T long\n\
+             namespace B {{ void f(int); }}\n"
+        );
+        let u = parse(&src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf)
+            .unwrap_or_else(|e| panic!("{label} must not over-refuse: {e}"));
+        let fr = u.friends()[0];
+        let ans = fv.binding(fr, None).expect("p25 binding");
+        assert!(matches!(ans, FriendAnswer::Bound { ns, .. } if ns == NsRef::Real(b)), "{label}");
+        let sources = moved_sources_for_friend(&u, &cf, fr, None).expect("spellable P'");
+        for p_prime in &sources {
+            let (clang_bound, fname, fsig) = clang19_friend_binds_existing(p_prime);
+            assert!(clang_bound, "{label} clang 19 mismatch:\n{p_prime}");
+            assert_eq!((fname.as_str(), fsig.as_str()), ("f", "void (int)"), "{label}");
+        }
+    }
+
+    // Negative twins for p25: `XSTR(T)` DOES pre-expand `T` before passing it to `STR`,
+    // both when `T` is initially defined and when `T` is initially undefined!
+    for (label, src) in [
+        (
+            "p25_xstr_defined_redef",
+            "#define STR(x) #x\n#define XSTR(x) STR(x)\n#define T int\nnamespace A { struct D { static constexpr const char* s = XSTR(T); friend void f(int); }; }\n#undef T\n#define T long\nnamespace B { void f(int); }\n",
+        ),
+        (
+            "p25_xstr_undef_then_defined",
+            "#define STR(x) #x\n#define XSTR(x) STR(x)\nnamespace A { struct D { static constexpr const char* s = XSTR(T); friend void f(int); }; }\n#define T long\nnamespace B { void f(int); }\n",
+        ),
+    ] {
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::MacroStateDiffers(u.i.intern("T")),
+            "-layout:macro-state",
+            label,
+        );
+    }
+}
+
+#[test]
+fn wp_4131_p30_header_unit_import() {
+    // Header unit `import "t.h";` redefining T from int to long must refuse across all 4 views.
+    {
+        let src = "\
+#define T int
+namespace A { struct D { friend void f(T); }; }
+import \"t.h\";
+namespace B { void f(long); }
+";
+        let u = parse_with_header_units(src, &[("t.h", "#define T long\n")]);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse(
+            &u,
+            "B",
+            b,
+            &cf,
+            NsViewError::MacroStateDiffers(u.i.intern("T")),
+            "-layout:macro-state",
+            "p30_header_unit_import",
+        );
+    }
+
+    // Positive control: header unit importing an identical definition of T still answers.
+    {
+        let src = "\
+#define T int
+namespace A { struct D { friend void f(T); }; }
+import \"t.h\";
+namespace B { void f(int); }
+";
+        let u = parse_with_header_units(src, &[("t.h", "#define T int\n")]);
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf)
+            .expect("identical header-unit macro definition must still answer");
+        let fr = u.friends()[0];
+        let ans = fv.binding(fr, None).expect("binding");
+        assert!(matches!(ans, FriendAnswer::Bound { ns, .. } if ns == NsRef::Real(b)));
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp_4131_fresh_seed_macro_redefinition_soak() {
+    let mut r = Rng(0x4131_F00D);
+    let mut stats = FriendHarnessStats::default();
+    let (mut arms, mut refusals) = (Tally::new(), Tally::new());
+    let mut macro_state_hits = 0u64;
+    let mut position_builtin_hits = 0u64;
+    let mut cases = 0u32;
+
+    for i in 0..250u32 {
+        let variant = r.below(8);
+        let mut src = String::new();
+        let ftok = format!("/*f{i}*/");
+        let dtok = format!("/*d{i}*/");
+        match variant {
+            // Differing object-like redefinition between A and B.
+            0 => {
+                let t1 = *r.pick(&["int", "short", "char"]);
+                let t2 = if t1 == "int" { "long" } else { "int" };
+                let _ = write!(
+                    src,
+                    "#define MT {t1}\n\
+                     namespace A {{ struct {dtok} D {{ friend {ftok} void f(MT); }}; }}\n\
+                     #undef MT\n\
+                     #define MT {t2}\n\
+                     namespace B {{ void f({t2}); }}\n"
+                );
+            }
+            // Identical object-like redefinition between A and B (must answer!).
+            1 => {
+                let t1 = *r.pick(&["int", "long", "char"]);
+                let b_has = r.below(2) == 0;
+                let b_decl = if b_has { format!("void f({t1});") } else { "void g();".to_owned() };
+                let _ = write!(
+                    src,
+                    "#define MT {t1}\n\
+                     namespace A {{ struct {dtok} D {{ friend {ftok} void f(MT); }}; }}\n\
+                     #undef MT\n\
+                     #define MT {t1}\n\
+                     namespace B {{ {b_decl} }}\n"
+                );
+            }
+            // Function-like macro: arity or body change vs identical.
+            2 => {
+                let same = r.below(2) == 0;
+                let def2 = if same { "#define MF(x) x" } else { "#define MF(x) long" };
+                let _ = write!(
+                    src,
+                    "#define MF(x) x\n\
+                     namespace A {{ struct {dtok} D {{ friend {ftok} void f(MF(int)); }}; }}\n\
+                     #undef MF\n\
+                     {def2}\n\
+                     namespace B {{ void f(int); void f(long); }}\n"
+                );
+            }
+            // #pragma push_macro / pop_macro restoring same vs wrapping B with different.
+            3 => {
+                let wraps_b = r.below(2) == 0;
+                if wraps_b {
+                    let _ = write!(
+                        src,
+                        "#define MT int\n\
+                         namespace A {{ struct {dtok} D {{ friend {ftok} void f(MT); }}; }}\n\
+                         #pragma push_macro(\"MT\")\n\
+                         #undef MT\n\
+                         #define MT long\n\
+                         namespace B {{ void f(long); }}\n\
+                         #pragma pop_macro(\"MT\")\n"
+                    );
+                } else {
+                    let _ = write!(
+                        src,
+                        "#define MT int\n\
+                         namespace A {{ struct {dtok} D {{ friend {ftok} void f(MT); }}; }}\n\
+                         #pragma push_macro(\"MT\")\n\
+                         #undef MT\n\
+                         #define MT long\n\
+                         #pragma pop_macro(\"MT\")\n\
+                         namespace B {{ void f(int); }}\n"
+                    );
+                }
+            }
+            // Unexpanded identifier in A becomes macro at B.
+            4 => {
+                let _ = write!(
+                    src,
+                    "namespace A {{ struct {dtok} D {{ friend {ftok} void f(int); }}; }}\n\
+                     #define f g\n\
+                     namespace B {{ void g(int); }}\n"
+                );
+            }
+            // Two openings of B with macro changing between them.
+            5 => {
+                let _ = write!(
+                    src,
+                    "#define MT int\n\
+                     namespace B {{ void f(int); }}\n\
+                     #undef MT\n\
+                     #define MT long\n\
+                     namespace A {{ struct {dtok} D {{ friend {ftok} void f(MT); }}; }}\n\
+                     namespace B {{ void f(long); }}\n"
+                );
+            }
+            // Position builtin (__LINE__ or __COUNTER__).
+            6 => {
+                let dyn_expr = *r.pick(&["__LINE__", "__COUNTER__ + 1"]);
+                let _ = write!(
+                    src,
+                    "namespace A {{ struct {dtok} D {{ friend {ftok} void f(int (*)[]); static constexpr int k = {dyn_expr}; }}; }}\n\
+                     namespace B {{ void f(int (*)[]); }}\n"
+                );
+            }
+            // Nested macro where inner changes vs stays identical.
+            _ => {
+                let same = r.below(2) == 0;
+                let t2 = if same { "int" } else { "long" };
+                let _ = write!(
+                    src,
+                    "#define IN int\n\
+                     #define OUT(x) friend {ftok} void x(IN);\n\
+                     namespace A {{ struct {dtok} D {{ OUT(f) }}; }}\n\
+                     #undef IN\n\
+                     #define IN {t2}\n\
+                     namespace B {{ void f(int); void f(long); }}\n"
+                );
+            }
+        }
+
+        let u = parse(&src);
+        cases += 1;
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        view_tally();
+        match FriendView::new(&u.ast, &cf) {
+            Ok(_) => {
+                for fr in u.friends() {
+                    assert_friend_view_matches_move(
+                        &u,
+                        &cf,
+                        fr,
+                        None,
+                        &mut stats,
+                        &mut arms,
+                        &mut refusals,
+                    );
+                }
+            }
+            Err(NsViewError::MacroStateDiffers(_)) => {
+                let used = view_tally();
+                assert!(used.iter().any(|&(k, _)| k == "-layout:macro-state"));
+                macro_state_hits += 1;
+            }
+            Err(NsViewError::PositionBuiltin) => {
+                let used = view_tally();
+                assert!(used.iter().any(|&(k, _)| k == "-layout:position-builtin"));
+                position_builtin_hits += 1;
+            }
+            Err(other) => panic!("unexpected view error on case {i}: {other}\n{src}"),
+        }
+    }
+
+    println!(
+        "wp_4131 soak: {cases} units, matched={}, macro_state_refused={macro_state_hits}, position_builtin_refused={position_builtin_hits}",
+        stats.matched
+    );
+    assert!(stats.matched > 20, "expected positive macro controls to match: {stats:?}");
+    assert!(macro_state_hits > 50, "expected -layout:macro-state refusals: {macro_state_hits}");
+    assert!(
+        position_builtin_hits > 10,
+        "expected -layout:position-builtin refusals: {position_builtin_hits}"
     );
 }
 
