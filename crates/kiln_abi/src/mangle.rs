@@ -22,7 +22,7 @@ use kiln_ast::types::{
     ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, RefQual, TemplateName,
     TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
@@ -3693,60 +3693,101 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let canonical = types.canonical(q);
         if q != canonical
             && !types.is_dependent(canonical)
-            && let Some(written) = self.written_dependent_exception_type(q, 0)
+            && self.has_written_dependent_exception(q)
         {
-            return written;
+            let mut written = q;
+            loop {
+                let inner = self.desugar_exception_mangling_once(written);
+                if inner == written {
+                    return written;
+                }
+                written = inner;
+            }
         }
         canonical
     }
 
-    /// The written type stripped of top-level sugar. A non-alias
-    /// specialization keeps its arguments as written, even when its
-    /// canonical type is an ordinary record.
-    fn written_dependent_exception_type(&self, mut q: QualType, depth: u32) -> Option<QualType> {
+    /// Strip only pure sugar. Clang keeps written arguments in non-alias
+    /// specializations even when the canonical type is an ordinary record.
+    fn desugar_exception_mangling_once(&self, q: QualType) -> QualType {
         let types = &self.ast.types;
-        if types.is_canonical(q.ty()) || depth >= 256 {
-            return None;
+        if matches!(types.view(q.ty()), TypeView::TemplateSpecialization { alias: false, .. }) {
+            q
+        } else {
+            types.desugar_once(q)
         }
-        while !matches!(types.view(q.ty()), TypeView::TemplateSpecialization { alias: false, .. }) {
-            let inner = types.desugar_once(q);
-            if inner == q {
-                break;
-            }
-            q = inner;
-        }
-        let child = |t| self.written_dependent_exception_type(t, depth + 1).is_some();
-        let keep = match types.view(q.ty()) {
-            TypeView::Function(p) => {
-                let spec = types.exc_spec(&p);
-                (self.dependent_exception(spec)
-                    && !matches!(types.canonical_exc(spec), ExcSpec::DependentNoexcept(_)))
-                    || child(p.ret())
-                    || types.params(&p).iter().copied().any(child)
-            }
-            TypeView::TemplateSpecialization { args, .. } => {
-                self.args_have_written_dependent_exception(args, depth + 1)
-            }
-            TypeView::Pointer(t)
-            | TypeView::LValueRef(t)
-            | TypeView::RValueRef(t)
-            | TypeView::IncompleteArray(t)
-            | TypeView::MemberPointer { pointee: t, .. }
-            | TypeView::ExtQual { base: t, .. }
-            | TypeView::PackExpansion { pattern: t, .. } => child(t),
-            TypeView::ConstantArray(a) => child(a.elem),
-            _ => false,
-        };
-        keep.then_some(q)
     }
 
-    fn args_have_written_dependent_exception(&self, args: ArgListId, depth: u32) -> bool {
-        depth < 256
-            && self.ast.types.args(args).iter().any(|a| match a.view() {
-                ArgView::Type(t) => self.written_dependent_exception_type(t, depth + 1).is_some(),
-                ArgView::Pack(list) => self.args_have_written_dependent_exception(list, depth + 1),
-                _ => false,
-            })
+    /// Visit the DAG of written types and argument lists once per query.
+    /// A type's dependence flags can omit an instantiation-dependent
+    /// exception expression whose value is already known.
+    fn has_written_dependent_exception(&self, written: QualType) -> bool {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Part {
+            Type(QualType),
+            Args(ArgListId),
+        }
+
+        let types = &self.ast.types;
+        if types.is_canonical(written.ty()) {
+            return false;
+        }
+        let mut pending = vec![Part::Type(written)];
+        let mut seen = FxHashSet::default();
+        while let Some(part) = pending.pop() {
+            if !seen.insert(part) {
+                continue;
+            }
+            match part {
+                Part::Type(q) => {
+                    if types.is_canonical(q.ty()) {
+                        continue;
+                    }
+                    let inner = self.desugar_exception_mangling_once(q);
+                    if inner != q {
+                        pending.push(Part::Type(inner));
+                        continue;
+                    }
+                    match types.view(q.ty()) {
+                        TypeView::Function(p) => {
+                            let spec = types.exc_spec(&p);
+                            if self.dependent_exception(spec)
+                                && !matches!(
+                                    types.canonical_exc(spec),
+                                    ExcSpec::DependentNoexcept(_)
+                                )
+                            {
+                                return true;
+                            }
+                            pending.push(Part::Type(p.ret()));
+                            pending.extend(types.params(&p).iter().copied().map(Part::Type));
+                        }
+                        TypeView::TemplateSpecialization { args, .. } => {
+                            pending.push(Part::Args(args));
+                        }
+                        TypeView::Pointer(t)
+                        | TypeView::LValueRef(t)
+                        | TypeView::RValueRef(t)
+                        | TypeView::IncompleteArray(t)
+                        | TypeView::MemberPointer { pointee: t, .. }
+                        | TypeView::ExtQual { base: t, .. }
+                        | TypeView::PackExpansion { pattern: t, .. } => {
+                            pending.push(Part::Type(t));
+                        }
+                        TypeView::ConstantArray(a) => pending.push(Part::Type(a.elem)),
+                        _ => {}
+                    }
+                }
+                Part::Args(args) => {
+                    pending.extend(types.args(args).iter().filter_map(|arg| match arg.view() {
+                        ArgView::Type(t) => Some(Part::Type(t)),
+                        ArgView::Pack(list) => Some(Part::Args(list)),
+                        _ => None,
+                    }));
+                }
+            }
+        }
+        false
     }
 
     fn dependent_exception(&self, spec: ExcSpec) -> bool {
