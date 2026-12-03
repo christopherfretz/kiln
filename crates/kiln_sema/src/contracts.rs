@@ -215,11 +215,9 @@ impl Sema<'_, '_> {
         ctx: DeclId,
         text: Option<kiln_source::Span>,
     ) {
+        let (file, line, column) =
+            self.pos_read_presumed(loc, &[crate::ambient::PosChannel::SourceLoc]);
         let sm = self.diags.sm();
-        let (file, line, column) = match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
-            None => (String::new(), 0, 0),
-        };
         let comment = text.and_then(|t| predicate_text(sm, t)).unwrap_or_default().to_owned();
         let (_, pretty) = self.predefined_function_names(ctx);
         // The function's name has its record under `(lit, ctx)`

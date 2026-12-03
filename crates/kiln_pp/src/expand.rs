@@ -1438,21 +1438,16 @@ impl Preprocessor<'_, '_> {
         {
             r.query_begin();
         }
+        // Rule C-pp: classify every builtin exhaustively before entering the
+        // per-builtin arm; every non-`Constant` builtin is recorded centrally
+        // with its expanded-value digest once `text` is produced.
+        let pos_kind = crate::ObservedBuiltinMacroKind::from_position_class(b.position_class());
         match b {
             Builtin::Pragma => return self.handle_pragma_op(t, pending),
             Builtin::Line => {
-                self.record_builtin_use(t.tok.span.lo, crate::ObservedBuiltinMacroKind::Line);
                 let _ = write!(text, "{}", self.line_of(t.tok.span.lo));
             }
             Builtin::File | Builtin::BaseFile | Builtin::FileName => {
-                self.record_builtin_use(
-                    t.tok.span.lo,
-                    if b == Builtin::BaseFile {
-                        crate::ObservedBuiltinMacroKind::BaseFile
-                    } else {
-                        crate::ObservedBuiltinMacroKind::File
-                    },
-                );
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let name: Option<String> = if b == Builtin::BaseFile {
                     self.main_file.map(|f| self.sm.remap_macro_path(self.sm.file_name(f)))
@@ -1496,7 +1491,6 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.include_depth);
             }
             Builtin::Counter => {
-                self.record_builtin_use(t.tok.span.lo, crate::ObservedBuiltinMacroKind::Counter);
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
                 self.shadow_counter();
@@ -1550,6 +1544,10 @@ impl Preprocessor<'_, '_> {
                     Err(r) => return Some(r),
                 }
             }
+        }
+        if let Some(pk) = pos_kind {
+            let digest = crate::preprocessor::fnv1a_64(text.as_bytes());
+            self.record_builtin_use(t.tok.span.lo, pk, digest);
         }
         let old = self.rec_cur;
         if let Some((def, parent)) = pending {

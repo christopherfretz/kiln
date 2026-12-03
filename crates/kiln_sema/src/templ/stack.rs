@@ -766,6 +766,7 @@ impl Sema<'_, '_> {
                     return Vec::new();
                 }
                 let loc = self.ast.decls.get(f.entity).loc();
+                #[expect(clippy::disallowed_methods, reason = "position: time-trace metadata")]
                 let Some(p) = self.diags.sm().presumed_line_col(loc) else { return Vec::new() };
                 vec![
                     ("file".into(), Arg::Str(p.file_name.to_owned())),

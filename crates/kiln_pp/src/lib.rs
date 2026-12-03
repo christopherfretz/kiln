@@ -50,7 +50,10 @@ mod snap;
 pub mod state;
 mod tok;
 
-pub use builtin::{Builtin, FeatureQueries, NoFeatures, TargetQuery};
+pub use builtin::{
+    Builtin, BuiltinPositionClass, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
+    StatefulBuiltinKind, TargetQuery,
+};
 pub use callbacks::{
     FileChange, ModuleFileRead, NoCallbacks, PpCallbacks, PragmaInfo, PragmaIntroducer,
     PragmaMessageKind,

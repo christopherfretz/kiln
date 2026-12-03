@@ -32,9 +32,9 @@ use kiln_ast::types::{
 };
 use kiln_driver::exact_path::{
     AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
-    FileEdit, FloorViolation, InvalidMoveReason, LexicalContextComponent, LineFileMacroKind,
-    MacroBindingState, MovedDecl, MovedLineFileNote, TextReplacement, UnmappedReason,
-    run_exact_path,
+    FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift, LexicalContextComponent,
+    LineFileMacroKind, MacroBindingState, MovedDecl, MovedLineFileNote, PositionBuiltin,
+    TextReplacement, UnmappedReason, run_exact_path,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_source::SourceManager;
@@ -6908,31 +6908,34 @@ fn stage2_r4_counter_and_line_file_notes() {
             let cfg = ExactPathConfig::from_front_end(fe);
             let f = named(p_ast, DeclKind::Function, "f")[0];
             let edit = move_into_ns_edit(p_ast, p_sm, &main, f, "N", 0);
-            let expected = vec![
-                MovedLineFileNote { decl: f, kind: LineFileMacroKind::Line, count: 2 },
-                MovedLineFileNote { decl: f, kind: LineFileMacroKind::File, count: 1 },
-                MovedLineFileNote { decl: f, kind: LineFileMacroKind::BaseFile, count: 1 },
-            ];
+            // Same-file move: only `__LINE__` actually changes value (2 uses);
+            // `__FILE__` and `__BASE_FILE__` stay identical so emit 0 notes, while
+            // `coordinate_read_count` records all 4 coordinate reads in P.
+            let expected =
+                vec![MovedLineFileNote { decl: f, kind: LineFileMacroKind::Line, count: 2 }];
             let rep =
                 run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
                     assert!(u.decl_map.get(f).is_some(), "f should map cleanly");
                     assert_eq!(u.line_file_notes, expected.as_slice());
+                    assert_eq!(u.coordinate_read_count, 4);
                 })
                 .expect("__LINE__/__FILE__/__BASE_FILE__ MUST NOT cause refusal");
             assert_eq!(rep.report.errors, 0);
             assert_eq!(rep.line_file_notes, expected);
+            assert_eq!(rep.coordinate_read_count, 4);
         })
         .unwrap();
         assert_eq!(r.errors, 0);
     }
 
     // (e) Transitive `#define MY_ASSERT(x) ... __LINE__ ... __FILE__` inside
-    //     moved decl -> NOT refused, attaches exact closed counted notes!
+    //     moved decl -> NOT refused, attaches exact changed-only note!
     {
         let dir = Scratch::new("s2-r4-line-file-transitive");
         let code = concat!(
             "#define MY_ASSERT(cond) ((cond) ? 0 : (__LINE__ + (int)(__FILE__[0])))\n",
             "namespace N { }\n",
+            "\n",
             "namespace N { int check(int v) { return MY_ASSERT(v > 0); } }\n",
         );
         let main = dir.write("t.cpp", code);
@@ -6945,18 +6948,18 @@ fn stage2_r4_counter_and_line_file_notes() {
             let cfg = ExactPathConfig::from_front_end(fe);
             let check = named(p_ast, DeclKind::Function, "check")[0];
             let edit = move_into_ns_edit(p_ast, p_sm, &main, check, "N", 0);
-            let expected = vec![
-                MovedLineFileNote { decl: check, kind: LineFileMacroKind::Line, count: 1 },
-                MovedLineFileNote { decl: check, kind: LineFileMacroKind::File, count: 1 },
-            ];
+            let expected =
+                vec![MovedLineFileNote { decl: check, kind: LineFileMacroKind::Line, count: 1 }];
             let rep =
                 run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
                     assert!(u.decl_map.get(check).is_some());
                     assert_eq!(u.line_file_notes, expected.as_slice());
+                    assert_eq!(u.coordinate_read_count, 2);
                 })
                 .expect("transitive MY_ASSERT(__LINE__, __FILE__) MUST NOT cause refusal");
             assert_eq!(rep.report.errors, 0);
             assert_eq!(rep.line_file_notes, expected);
+            assert_eq!(rep.coordinate_read_count, 2);
         })
         .unwrap();
         assert_eq!(r.errors, 0);
@@ -7018,19 +7021,18 @@ fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
         assert_eq!(r.errors, 0);
     }
 
-    // 2. LOW-1 symmetric error multiset: `-Werror` error present in P vanishes in P'.
+    // 2. LOW-1 symmetric error multiset: an error present in P vanishes in P'
+    //    (without any diagnostic pragma difference, so the symmetric error
+    //    gate itself catches it).
     {
         let dir = Scratch::new("s2-r4-low1-sym-errors");
         let code = concat!(
-            "[[deprecated]] void old();\n",
-            "#pragma clang diagnostic push\n",
-            "#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"\n",
+            "namespace N { int user() { return late_val; } }\n",
+            "namespace N { int late_val = 42; }\n",
             "namespace N { }\n",
-            "#pragma clang diagnostic pop\n",
-            "namespace N { void user() { old(); } }\n",
         );
         let main = dir.write("t.cpp", code);
-        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", "-Werror", main.to_str().unwrap()]
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
@@ -7038,7 +7040,7 @@ fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
             let (p_ast, p_sm) = (fe.ast, fe.sm);
             let cfg = ExactPathConfig::from_front_end(fe);
             let user = named(p_ast, DeclKind::Function, "user")[0];
-            let edit = move_into_ns_edit(p_ast, p_sm, &main, user, "N", 0);
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, user, "N", 2);
             let err = run_exact_path(
                 p_ast,
                 p_sm,
@@ -7049,7 +7051,7 @@ fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
                 &edit,
                 |_| (),
             )
-            .expect_err("vanishing P error under -Werror MUST be refused symmetrically");
+            .expect_err("vanishing P error MUST be refused symmetrically");
             assert!(
                 matches!(
                     err,
@@ -7403,4 +7405,905 @@ fn stage2_r5_a_inert_glibc_float128_alias() {
     })
     .unwrap();
     assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 r5 Rule C (C-pp + C-sema + `KeptLineShift` + `Column` + changed-only
+/// notes + `coordinate_read_count`): permanent tests for L1-L7, R12, T1, T2,
+/// C5, same-depth `__INCLUDE_LEVEL__`, and function-name string controls.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stage2_r5_rule_c_probes_l1_to_l7_and_t1_t2_c5() {
+    const MINIMAL_SRCLOC: &str = concat!(
+        "namespace std {\n",
+        "struct source_location {\n",
+        "  struct __impl {\n",
+        "    const char *_M_file_name;\n",
+        "    const char *_M_function_name;\n",
+        "    unsigned _M_line;\n",
+        "    unsigned _M_column;\n",
+        "  };\n",
+        "  const __impl *_M_impl = nullptr;\n",
+        "  static consteval source_location current(\n",
+        "      const void *p = __builtin_source_location()) noexcept {\n",
+        "    return source_location{static_cast<const __impl *>(p)};\n",
+        "  }\n",
+        "  constexpr unsigned line() const noexcept { return _M_impl ? _M_impl->_M_line : 0; }\n",
+        "  constexpr unsigned column() const noexcept { return _M_impl ? _M_impl->_M_column : 0; }\n",
+        "  constexpr const char *file_name() const noexcept { return _M_impl ? _M_impl->_M_file_name : \"\"; }\n",
+        "  constexpr const char *function_name() const noexcept { return _M_impl ? _M_impl->_M_function_name : \"\"; }\n",
+        "};\n",
+        "}\n",
+    );
+
+    // Helper: move a declaration from `src_file` into the `dst_idx`-th block of
+    // `namespace N` in `dst_file`.
+    let move_cross_file = |p_ast: &Ast,
+                           p_sm: &SourceManager,
+                           src_file: &Path,
+                           dst_file: &Path,
+                           decl: DeclId,
+                           dst_ns_name: &str,
+                           dst_idx: usize|
+     -> ExactPathEdit {
+        let fr = p_ast.decl_extents.decl_file_range(decl, p_sm).unwrap();
+        let src_text = std::fs::read_to_string(src_file).unwrap();
+        let snippet = src_text[fr.start as usize..fr.end as usize].to_owned();
+        let dst_text = std::fs::read_to_string(dst_file).unwrap();
+        let needle = format!("namespace {dst_ns_name} {{");
+        let mut search_from = 0usize;
+        let mut insert_pos = None;
+        for _ in 0..=dst_idx {
+            let rel = dst_text[search_from..].find(&needle).unwrap();
+            let open_brace = search_from + rel + needle.len();
+            insert_pos = Some(open_brace as u32);
+            search_from = open_brace;
+        }
+        let ins = insert_pos.unwrap();
+        let pasted = format!(" {snippet} ");
+        let target_start = ins + 1;
+        let target_end = target_start + snippet.len() as u32;
+        ExactPathEdit {
+            file_edits: vec![
+                FileEdit {
+                    path: src_file.to_path_buf(),
+                    replacements: vec![TextReplacement {
+                        start: fr.start,
+                        end: fr.end,
+                        text: String::new(),
+                    }],
+                },
+                FileEdit {
+                    path: dst_file.to_path_buf(),
+                    replacements: vec![TextReplacement { start: ins, end: ins, text: pasted }],
+                },
+            ],
+            moves: vec![MovedDecl {
+                decl,
+                target_file: dst_file.to_path_buf(),
+                target_start,
+                target_end,
+            }],
+            paste_floor: None,
+        }
+    };
+
+    // L1: kept `__LINE__` shifts line -> Ok, per-file KeptLineShift(uses=1, decls=1).
+    {
+        let dir = Scratch::new("s2-r5-l1");
+        let code = concat!(
+            "namespace N { constexpr int x =\n1; }\n",
+            "constexpr int k = __LINE__;\n",
+            "namespace N { }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(fe.ast, DeclKind::Var, "x")[0];
+            let k = named(fe.ast, DeclKind::Var, "k")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, x, "N", 1);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.decl_map.get(x).is_some());
+                    assert!(u.decl_map.get(k).is_some());
+                    assert!(u.line_file_notes.is_empty());
+                    assert_eq!(u.coordinate_read_count, 1);
+                    assert_eq!(u.kept_line_shifts.len(), 1);
+                    assert_eq!(u.kept_line_shifts[0].uses, 1);
+                    assert_eq!(u.kept_line_shifts[0].declarations, 1);
+                    assert_eq!(u.kept_line_shifts[0].sample_locations.len(), 1);
+                    assert_eq!(u.kept_line_shifts[0].sample_locations[0].0, 3);
+                },
+            )
+            .expect("L1 must succeed with KeptLineShift");
+            assert_eq!(rep.report.errors, 0);
+            assert_eq!(rep.kept_line_shifts.len(), 1);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L2: kept `__builtin_LINE()` shifts line -> Ok, KeptLineShift(uses=1, decls=1).
+    {
+        let dir = Scratch::new("s2-r5-l2");
+        let code = concat!(
+            "namespace N { constexpr int x =\n1; }\n",
+            "constexpr unsigned k = __builtin_LINE();\n",
+            "namespace N { }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(fe.ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, x, "N", 1);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.line_file_notes.is_empty());
+                    assert_eq!(u.kept_line_shifts.len(), 1);
+                    assert_eq!(u.kept_line_shifts[0].uses, 1);
+                    assert_eq!(u.kept_line_shifts[0].declarations, 1);
+                    assert_eq!(u.coordinate_read_count, 1);
+                },
+            )
+            .expect("L2 must succeed with KeptLineShift");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L3: kept call of `f(unsigned l = __builtin_LINE())` whose line shifts -> KeptLineShift.
+    {
+        let dir = Scratch::new("s2-r5-l3");
+        let code = concat!(
+            "constexpr unsigned f(unsigned l = __builtin_LINE()) { return l; }\n",
+            "namespace N { constexpr int x =\n1; }\n",
+            "constexpr unsigned k = f();\n",
+            "namespace N { }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(fe.ast, DeclKind::Var, "x")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, x, "N", 1);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.line_file_notes.is_empty());
+                    assert_eq!(u.kept_line_shifts.len(), 1);
+                    assert_eq!(u.kept_line_shifts[0].uses, 1);
+                    assert_eq!(u.kept_line_shifts[0].declarations, 1);
+                    assert_eq!(u.kept_line_shifts[0].sample_locations[0].0, 4);
+                },
+            )
+            .expect("L3 must succeed with KeptLineShift");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L4: `__builtin_FILE()` (and `__FILE__` macro form) moved from header to main file -> File note.
+    {
+        let dir = Scratch::new("s2-r5-l4");
+        let hdr = dir.write(
+            "h.h",
+            "namespace N { constexpr const char *f() { return __builtin_FILE(); } constexpr const char *m() { return __FILE__; } }\n",
+        );
+        let main = dir.write("t.cpp", "#include \"h.h\"\nnamespace N { }\n");
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let m = named(fe.ast, DeclKind::Function, "m")[0];
+            let edit_f = move_cross_file(fe.ast, fe.sm, &hdr, &main, f, "N", 0);
+            let rep_f = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_f,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote { decl: f, kind: LineFileMacroKind::File, count: 1 }]
+                    );
+                },
+            )
+            .expect("L4 __builtin_FILE() cross-file move must succeed with File note");
+            assert_eq!(rep_f.report.errors, 0);
+
+            let edit_m = move_cross_file(fe.ast, fe.sm, &hdr, &main, m, "N", 0);
+            let rep_m = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_m,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote { decl: m, kind: LineFileMacroKind::File, count: 1 }]
+                    );
+                },
+            )
+            .expect("L4 __FILE__ cross-file move must succeed with File note");
+            assert_eq!(rep_m.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L5: `std::source_location::current().line()` moved to a different line -> Line note.
+    {
+        let dir = Scratch::new("s2-r5-l5");
+        let code = format!(
+            "{MINIMAL_SRCLOC}\nnamespace N {{ }}\n\nnamespace N {{ constexpr unsigned f() {{ return std::source_location::current().line(); }} }}\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.line_file_notes.contains(&MovedLineFileNote {
+                            decl: f,
+                            kind: LineFileMacroKind::Line,
+                            count: 1
+                        }),
+                        "L5 must attach Line note on f, got {:?}",
+                        u.line_file_notes
+                    );
+                },
+            )
+            .expect("L5 must succeed with Line note");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L6: kept `std::meta::source_location_of(^^N::a).line()`, `a` moved -> note goes on `a`.
+    {
+        let dir = Scratch::new("s2-r5-l6");
+        let code = format!(
+            "{MINIMAL_SRCLOC}\n\
+             namespace std::meta {{ using info = decltype(^^int); consteval std::source_location source_location_of(info r); }}\n\
+             namespace N {{ }}\n\
+             \n\
+             namespace N {{ int a = 1; }}\n\
+             constexpr unsigned ln = std::meta::source_location_of(^^N::a).line();\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> =
+            ["-fsyntax-only", "-std=c++26", "-freflection", main.to_str().unwrap()]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let a = named(fe.ast, DeclKind::Var, "a")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, a, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.line_file_notes.contains(&MovedLineFileNote {
+                            decl: a,
+                            kind: LineFileMacroKind::Line,
+                            count: 1
+                        }),
+                        "L6 must attach Line note on moved decl a, got {:?}",
+                        u.line_file_notes
+                    );
+                },
+            )
+            .expect("L6 must succeed with Line note on a");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // L7 & R12: `__INCLUDE_LEVEL__` (macro-wrapped and direct) moved from header
+    // (depth 1) to main file (depth 0) -> refuse BuiltinValueChanged(IncludeLevel).
+    // Same-depth move -> Ok!
+    {
+        let dir = Scratch::new("s2-r5-l7-r12");
+        let hdr = dir.write(
+            "h.h",
+            concat!(
+                "#define LVL __INCLUDE_LEVEL__\n",
+                "namespace N { }\n",
+                "namespace N {\n",
+                "constexpr int x_macro = LVL;\n",
+                "constexpr int x_direct = __INCLUDE_LEVEL__;\n",
+                "}\n",
+            ),
+        );
+        let main = dir.write("t.cpp", "#include \"h.h\"\nnamespace N { }\n");
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x_macro = named(fe.ast, DeclKind::Var, "x_macro")[0];
+            let x_direct = named(fe.ast, DeclKind::Var, "x_direct")[0];
+
+            // L7: macro-wrapped cross-depth -> BuiltinValueChanged(IncludeLevel).
+            let edit_l7 = move_cross_file(fe.ast, fe.sm, &hdr, &main, x_macro, "N", 0);
+            let err_l7 = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_l7,
+                |_| (),
+            )
+            .expect_err("L7 must refuse with BuiltinValueChanged(IncludeLevel)");
+            assert!(
+                matches!(
+                    err_l7,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::BuiltinValueChanged {
+                            builtin: PositionBuiltin::IncludeLevel
+                        },
+                        ..
+                    } if decl == x_macro
+                ),
+                "expected BuiltinValueChanged(IncludeLevel) for L7, got {err_l7:?}"
+            );
+
+            // R12: direct cross-depth -> BuiltinValueChanged(IncludeLevel).
+            let edit_r12 = move_cross_file(fe.ast, fe.sm, &hdr, &main, x_direct, "N", 0);
+            let err_r12 = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_r12,
+                |_| (),
+            )
+            .expect_err("R12 must refuse with BuiltinValueChanged(IncludeLevel)");
+            assert!(
+                matches!(
+                    err_r12,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::BuiltinValueChanged {
+                            builtin: PositionBuiltin::IncludeLevel
+                        },
+                        ..
+                    } if decl == x_direct
+                ),
+                "expected BuiltinValueChanged(IncludeLevel) for R12, got {err_r12:?}"
+            );
+
+            // Control: same-depth move inside h.h -> Ok!
+            let edit_same = move_into_ns_edit(fe.ast, fe.sm, &hdr, x_direct, "N", 0);
+            let rep_same = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_same,
+                |u| {
+                    assert!(u.decl_map.get(x_direct).is_some());
+                    assert!(u.line_file_notes.is_empty());
+                },
+            )
+            .expect("same-depth __INCLUDE_LEVEL__ move MUST stay Ok");
+            assert_eq!(rep_same.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // T1: `__builtin_COLUMN()` (column changes) & `__builtin_FILE_NAME()` (cross-file)
+    //     + T2: `[[gnu::annotate("tag")]]` + function-name string control.
+    {
+        let dir = Scratch::new("s2-r5-t1-t2-fnname");
+        let hdr = dir.write(
+            "h.h",
+            concat!(
+                "namespace N { }\n",
+                "namespace N {\n",
+                "    constexpr unsigned col_fn() { return __builtin_COLUMN(); }\n",
+                "constexpr const char *fname_fn() { return __builtin_FILE_NAME(); }\n",
+                "[[clang::annotate(\"tag\")]] int ann_var = 1;\n",
+                "const char *fn_name() { return __func__; }\n",
+                "const char *bfn_name() { return __builtin_FUNCTION(); }\n",
+                "}\n",
+            ),
+        );
+        let main = dir.write("t.cpp", "#include \"h.h\"\nnamespace N { }\n");
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let col_fn = named(fe.ast, DeclKind::Function, "col_fn")[0];
+            let fname_fn = named(fe.ast, DeclKind::Function, "fname_fn")[0];
+            let ann_var = named(fe.ast, DeclKind::Var, "ann_var")[0];
+            let fn_name = named(fe.ast, DeclKind::Function, "fn_name")[0];
+            let bfn_name = named(fe.ast, DeclKind::Function, "bfn_name")[0];
+
+            // T1a: __builtin_COLUMN() moved to a different column -> Column note.
+            let edit_col = move_into_ns_edit(fe.ast, fe.sm, &hdr, col_fn, "N", 0);
+            let rep_col = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_col,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote {
+                            decl: col_fn,
+                            kind: LineFileMacroKind::Column,
+                            count: 1
+                        }]
+                    );
+                },
+            )
+            .expect("T1 __builtin_COLUMN() must succeed with Column note");
+            assert_eq!(rep_col.report.errors, 0);
+
+            // T1b: __builtin_FILE_NAME() moved across files -> File note.
+            let edit_fn = move_cross_file(fe.ast, fe.sm, &hdr, &main, fname_fn, "N", 0);
+            let rep_fn = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_fn,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote {
+                            decl: fname_fn,
+                            kind: LineFileMacroKind::File,
+                            count: 1
+                        }]
+                    );
+                },
+            )
+            .expect("T1 __builtin_FILE_NAME() must succeed with File note");
+            assert_eq!(rep_fn.report.errors, 0);
+
+            // T2: [[clang::annotate("tag")]] moved to a different line -> Line note.
+            let edit_ann = move_into_ns_edit(fe.ast, fe.sm, &hdr, ann_var, "N", 0);
+            let rep_ann = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_ann,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote {
+                            decl: ann_var,
+                            kind: LineFileMacroKind::Line,
+                            count: 1
+                        }]
+                    );
+                },
+            )
+            .expect("T2 [[clang::annotate]] must succeed with Line note");
+            assert_eq!(rep_ann.report.errors, 0);
+
+            // Function-name string controls: `__func__` and `__builtin_FUNCTION()`
+            // MUST NOT emit coordinate notes.
+            for d in [fn_name, bfn_name] {
+                let edit = move_into_ns_edit(fe.ast, fe.sm, &hdr, d, "N", 0);
+                let rep = run_exact_path(
+                    fe.ast,
+                    fe.sm,
+                    &cfg,
+                    "kiln++",
+                    &cl,
+                    opts_with_extents(),
+                    &edit,
+                    |u| {
+                        assert!(u.decl_map.get(d).is_some());
+                        assert!(
+                            u.line_file_notes.is_empty(),
+                            "function-name strings must emit no note, got {:?}",
+                            u.line_file_notes
+                        );
+                    },
+                )
+                .expect("function-name string move must succeed");
+                assert_eq!(rep.report.errors, 0);
+            }
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // C5: kept `int k[__builtin_LINE()];` whose line shifts -> SignatureChanged + KeptLineShift.
+    {
+        let dir = Scratch::new("s2-r5-c5");
+        let code = concat!(
+            "namespace N { constexpr int x =\n1; }\n",
+            "int k[__builtin_LINE()];\n",
+            "namespace N { }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(fe.ast, DeclKind::Var, "x")[0];
+            let k = named(fe.ast, DeclKind::Var, "k")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, x, "N", 1);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert_eq!(
+                        u.decl_map.unmapped_reason(k),
+                        Some(UnmappedReason::SignatureChanged)
+                    );
+                    assert_eq!(u.kept_line_shifts.len(), 1);
+                    assert_eq!(
+                        u.kept_line_shifts[0],
+                        KeptLineShift {
+                            file: u.kept_line_shifts[0].file.clone(),
+                            uses: 1,
+                            declarations: 1,
+                            sample_locations: u.kept_line_shifts[0].sample_locations.clone(),
+                        }
+                    );
+                },
+            )
+            .expect("C5 must succeed with SignatureChanged + KeptLineShift");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r5 Rule S-state: Q1 refuses with `DiagnosticStateMismatch`, while a
+/// move between two regions with identical `#pragma clang diagnostic` mappings
+/// stays `Ok`.
+#[test]
+fn stage2_r5_rule_s_state_q1_and_control() {
+    // Q1: moving out of `#pragma clang diagnostic ignored "-Wincrement-bool"` -> refuses.
+    {
+        let dir = Scratch::new("s2-r5-q1");
+        let code = concat!(
+            "namespace N { }\n",
+            "#pragma clang diagnostic push\n",
+            "#pragma clang diagnostic ignored \"-Wincrement-bool\"\n",
+            "namespace N {\n",
+            "template <class T> auto probe(T x) -> decltype(++x, int{}) { return 1; }\n",
+            "}\n",
+            "#pragma clang diagnostic pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++17", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let probe = named(fe.ast, DeclKind::FunctionTemplate, "probe")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, probe, "N", 0);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("Q1 must refuse with DiagnosticStateMismatch");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::DiagnosticStateMismatch,
+                        ..
+                    } if decl == probe
+                ),
+                "expected DiagnosticStateMismatch, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Control: two separate pragma regions with identical diagnostic mapping -> Ok!
+    {
+        let dir = Scratch::new("s2-r5-s-state-ok");
+        let code = concat!(
+            "#pragma clang diagnostic push\n",
+            "#pragma clang diagnostic ignored \"-Wunused-variable\"\n",
+            "namespace N { }\n",
+            "#pragma clang diagnostic pop\n",
+            "#pragma clang diagnostic push\n",
+            "#pragma clang diagnostic ignored \"-Wunused-variable\"\n",
+            "namespace N { int f() { int u = 1; return 0; } }\n",
+            "#pragma clang diagnostic pop\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.decl_map.get(f).is_some());
+                },
+            )
+            .expect("identical diagnostic pragma mapping must stay Ok");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r5 Item 12 (in-place-edit property):
+/// - In-place rename of an opening containing `__COUNTER__`, `__LINE__`,
+///   `__INCLUDE_LEVEL__`, and `#pragma clang diagnostic` is `Ok` with no refusal.
+/// - Respelled qualifier changing only columns on its line gives at most a
+///   `Column` note (never a `Line` or `File` note).
+#[test]
+fn stage2_r5_item12_in_place_edits() {
+    // (a) In-place rename of a namespace opening containing __COUNTER__, __LINE__,
+    //     __INCLUDE_LEVEL__, and #pragma clang diagnostic -> Ok, zero refusals,
+    //     zero notes, zero KeptLineShift!
+    {
+        let dir = Scratch::new("s2-r5-item12-rename");
+        let code = concat!(
+            "namespace Old {\n",
+            "#pragma clang diagnostic push\n",
+            "#pragma clang diagnostic ignored \"-Wunused-variable\"\n",
+            "constexpr int a = __COUNTER__;\n",
+            "constexpr int b = __LINE__;\n",
+            "constexpr int c = __INCLUDE_LEVEL__;\n",
+            "int f() { int unused = 0; return a + b + c; }\n",
+            "#pragma clang diagnostic pop\n",
+            "}\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let old_pos = code.find("Old").unwrap() as u32;
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement {
+                        start: old_pos,
+                        end: old_pos + 3,
+                        text: "RenamedNamespace".to_owned(),
+                    }],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.line_file_notes.is_empty());
+                    assert!(u.kept_line_shifts.is_empty());
+                    assert_eq!(u.coordinate_read_count, 2);
+                },
+            )
+            .expect("in-place opening rename MUST stay Ok with zero refusals");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (b) Respelled qualifier changing only columns on its line:
+    //     - with __builtin_LINE() + __builtin_COLUMN() in a moved decl on the SAME
+    //       line -> ONLY a Column note (no Line or File note)!
+    //     - with __builtin_LINE() only in a kept in-place edit -> zero shifts!
+    {
+        let dir = Scratch::new("s2-r5-item12-col-only");
+        let code = concat!(
+            "namespace A { constexpr unsigned v = 1; }\n",
+            "namespace N { constexpr unsigned f() { return A::v + __builtin_LINE() + __builtin_COLUMN(); } } namespace M { }\n",
+            "constexpr unsigned g() { return A::v + __builtin_LINE(); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+
+            // Move `f` on the SAME line into `namespace M { }` with `A::v` respelled
+            // to `::A::v`: line & file are identical, only column changes -> Column note only!
+            let fr = fe.ast.decl_extents.decl_file_range(f, fe.sm).unwrap();
+            let orig_snippet = &code[fr.start as usize..fr.end as usize];
+            let respelled = orig_snippet.replace("A::v", "::A::v");
+            let m_open = (code.find("namespace M {").unwrap() + "namespace M {".len()) as u32;
+            let pasted = format!(" {respelled} ");
+            // After removing [fr.start, fr.end), `m_open` shifts left by `fr.end - fr.start`.
+            let shift = fr.end - fr.start;
+            let target_start = m_open - shift + 1;
+            let target_end = target_start + respelled.len() as u32;
+            let edit_move = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![
+                        TextReplacement { start: fr.start, end: fr.end, text: String::new() },
+                        TextReplacement { start: m_open, end: m_open, text: pasted },
+                    ],
+                }],
+                moves: vec![MovedDecl {
+                    decl: f,
+                    target_file: main.clone(),
+                    target_start,
+                    target_end,
+                }],
+                paste_floor: None,
+            };
+            let rep_move = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_move,
+                |u| {
+                    assert_eq!(
+                        u.line_file_notes,
+                        &[MovedLineFileNote { decl: f, kind: LineFileMacroKind::Column, count: 1 }],
+                        "column-only respell on same line must give ONLY a Column note"
+                    );
+                    assert!(u.kept_line_shifts.is_empty());
+                },
+            )
+            .expect("column-only respell must succeed");
+            assert_eq!(rep_move.report.errors, 0);
+
+            // Kept in-place qualifier respell on `g()` line (which only reads __builtin_LINE()):
+            // column shifts, line unchanged -> ZERO notes, ZERO KeptLineShift!
+            let g_av = code.rfind("A::v").unwrap() as u32;
+            let edit_kept = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement {
+                        start: g_av,
+                        end: g_av + 4,
+                        text: "::A::v".to_owned(),
+                    }],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            let rep_kept = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_kept,
+                |u| {
+                    assert!(u.line_file_notes.is_empty());
+                    assert!(u.kept_line_shifts.is_empty());
+                },
+            )
+            .expect("column-only respell before __builtin_LINE() must stay Ok with zero shifts");
+            assert_eq!(rep_kept.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
 }

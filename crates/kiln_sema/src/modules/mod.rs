@@ -428,6 +428,7 @@ impl Sema<'_, '_> {
     /// at the start of a namespace-scope declaration.
     /// `loc` is the directive's first token, `export` whether it starts
     /// with `export`.
+    #[allow(clippy::too_many_lines)]
     pub fn act_on_module_directive(&mut self, loc: Loc, export: bool, d: Directive<'_>) {
         self.module_activate();
         let cur = usize::from(self.ambient().module_ambient.cur());
@@ -993,6 +994,7 @@ impl Sema<'_, '_> {
     ///
     /// [`SourceManager::include_guarded_suggestion`]:
     ///     kiln_source::SourceManager::include_guarded_suggestion
+    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
     fn module_header_hint(&self, decl: Loc) -> Option<Box<str>> {
         let sm = self.diags.sm();
         let mut loc = sm.expansion_loc(decl);

@@ -38,10 +38,13 @@ use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
 use kiln_lex::{Interner, LexOptions, Lexer, TokKind};
 use kiln_parse::ParseOptions;
-use kiln_pp::{LookupLog, MacroDefDigest, ObservedBuiltinMacroKind, ObservedDirectiveKind};
+use kiln_pp::{
+    CoordinateBuiltinKind, LookupLog, MacroDefDigest, ObservedBuiltinMacroKind,
+    ObservedDirectiveKind,
+};
 pub use kiln_sema::AmbientField;
 use kiln_sema::target::Target;
-use kiln_sema::{AmbientLog, ModulePhase, OrderedPragmaEvent};
+use kiln_sema::{AmbientLog, ModulePhase, OrderedPragmaEvent, PosChannel};
 use kiln_source::symbol::Symbol;
 use kiln_source::{DirCache, FileId, Loc, Overlay, Resolved, SourceManager, SourcePathStyle};
 
@@ -159,10 +162,17 @@ pub struct ExactPathConfig {
     macro_use_names: Vec<String>,
     /// `__COUNTER__` expansions recorded in execution order during `P`.
     counter_uses: Vec<PortableCounterUse>,
-    /// `__LINE__`, `__FILE__` (incl. `__FILE_NAME__`), and `__BASE_FILE__`
-    /// expansions recorded during `P`, grouped by physical [`FileIdentity`] as
-    /// sorted `(offset, exp_loc, kind)` tuples.
-    line_file_uses: BTreeMap<FileIdentity, Vec<(u32, Loc, LineFileMacroKind)>>,
+    /// Preprocessor coordinate builtin expansions (`__LINE__`, `__FILE__`,
+    /// `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__`) recorded during
+    /// `P` with their exact expanded-spelling digests (Rule C-pp).
+    pp_coord_uses: Vec<PortableCoordUse>,
+    /// Semantic coordinate reads (`__builtin_LINE`/`COLUMN`/`FILE`/`FILE_NAME`,
+    /// `std::source_location`, contracts, `std::meta::source_location_of`,
+    /// `[[gnu::annotate]]`) recorded during `P` (Rule C-sema).
+    sema_pos_reads: Vec<PortablePosRead>,
+    /// Ordered `#pragma clang diagnostic` / `#pragma GCC diagnostic` state
+    /// transition points recorded during `P` (Rule S-state).
+    diag_pragma_points: Vec<(Loc, u128)>,
     /// Error count emitted while parsing `P`.
     p_error_count: u32,
     /// Multiset of `(DiagId, message)` error diagnostics emitted while parsing
@@ -199,6 +209,28 @@ struct PortableCounterUse {
     file: FileIdentity,
     display_path: PathBuf,
     offset: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PortableCoordUse {
+    exp_loc: Loc,
+    file: FileIdentity,
+    display_path: PathBuf,
+    offset: u32,
+    kind: CoordinateBuiltinKind,
+    value_digest: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PortablePosRead {
+    exp_loc: Loc,
+    file: FileIdentity,
+    display_path: PathBuf,
+    offset: u32,
+    channel: PosChannel,
+    presumed_file: String,
+    presumed_line: u32,
+    presumed_col: u32,
 }
 
 /// One preprocessor-observed `#` directive (active or inside a skipped
@@ -310,7 +342,9 @@ impl ExactPathConfig {
         let (loaded_bmis, loaded_bmi_path_identities) = collect_loaded_bmis(fe);
         let macro_events = collect_macro_events(fe);
         let (macro_uses, macro_use_names) = collect_macro_uses(fe);
-        let (counter_uses, line_file_uses) = collect_builtin_macro_uses(fe);
+        let (counter_uses, pp_coord_uses) = collect_builtin_macro_uses(fe);
+        let sema_pos_reads = collect_sema_pos_reads(fe);
+        let diag_pragma_points = fe.diags.pragma_state_digest_points();
         Self {
             driver_mode: a.mode,
             expanded_argv: a.argv.clone(),
@@ -354,7 +388,9 @@ impl ExactPathConfig {
             macro_uses,
             macro_use_names,
             counter_uses,
-            line_file_uses,
+            pp_coord_uses,
+            sema_pos_reads,
+            diag_pragma_points,
             p_error_count: fe.diags.error_count(),
             p_error_diags: collect_error_multiset(fe.error_diags),
         }
@@ -571,7 +607,6 @@ fn collect_macro_events(fe: &FrontEnd<'_, '_>) -> BTreeMap<String, Vec<CompactMa
 }
 
 type MacroUsesMap = BTreeMap<FileIdentity, Vec<(u32, u32)>>;
-type LineFileUsesMap = BTreeMap<FileIdentity, Vec<(u32, Loc, LineFileMacroKind)>>;
 
 fn collect_macro_uses(fe: &FrontEnd<'_, '_>) -> (MacroUsesMap, Vec<String>) {
     let id_map = build_file_id_map(fe.sm);
@@ -596,18 +631,20 @@ fn collect_macro_uses(fe: &FrontEnd<'_, '_>) -> (MacroUsesMap, Vec<String>) {
     (by_file, names)
 }
 
-fn collect_builtin_macro_uses(fe: &FrontEnd<'_, '_>) -> (Vec<PortableCounterUse>, LineFileUsesMap) {
+fn collect_builtin_macro_uses(
+    fe: &FrontEnd<'_, '_>,
+) -> (Vec<PortableCounterUse>, Vec<PortableCoordUse>) {
     let id_map = build_file_id_map(fe.sm);
     let mut counters: Vec<PortableCounterUse> = Vec::new();
-    let mut line_file: LineFileUsesMap = BTreeMap::new();
+    let mut coords: Vec<PortableCoordUse> = Vec::new();
     for u in fe.pp.observed_builtin_uses() {
         let Some(ident) = id_map.get(&u.file) else {
             continue;
         };
+        let display_path = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, u.file)
+            .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(u.file)));
         match u.kind {
             ObservedBuiltinMacroKind::Counter => {
-                let display_path = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, u.file)
-                    .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(u.file)));
                 counters.push(PortableCounterUse {
                     exp_loc: u.exp_loc,
                     file: ident.clone(),
@@ -616,32 +653,98 @@ fn collect_builtin_macro_uses(fe: &FrontEnd<'_, '_>) -> (Vec<PortableCounterUse>
                 });
             }
             ObservedBuiltinMacroKind::Line => {
-                line_file.entry(ident.clone()).or_default().push((
-                    u.offset,
-                    u.exp_loc,
-                    LineFileMacroKind::Line,
-                ));
+                coords.push(PortableCoordUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                    kind: CoordinateBuiltinKind::Line,
+                    value_digest: u.value_digest,
+                });
             }
             ObservedBuiltinMacroKind::File => {
-                line_file.entry(ident.clone()).or_default().push((
-                    u.offset,
-                    u.exp_loc,
-                    LineFileMacroKind::File,
-                ));
+                coords.push(PortableCoordUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                    kind: CoordinateBuiltinKind::File,
+                    value_digest: u.value_digest,
+                });
+            }
+            ObservedBuiltinMacroKind::FileName => {
+                coords.push(PortableCoordUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                    kind: CoordinateBuiltinKind::FileName,
+                    value_digest: u.value_digest,
+                });
             }
             ObservedBuiltinMacroKind::BaseFile => {
-                line_file.entry(ident.clone()).or_default().push((
-                    u.offset,
-                    u.exp_loc,
-                    LineFileMacroKind::BaseFile,
-                ));
+                coords.push(PortableCoordUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                    kind: CoordinateBuiltinKind::BaseFile,
+                    value_digest: u.value_digest,
+                });
             }
+            ObservedBuiltinMacroKind::IncludeLevel => {
+                coords.push(PortableCoordUse {
+                    exp_loc: u.exp_loc,
+                    file: ident.clone(),
+                    display_path,
+                    offset: u.offset,
+                    kind: CoordinateBuiltinKind::IncludeLevel,
+                    value_digest: u.value_digest,
+                });
+            }
+            // `__TIMESTAMP__`, `__DATE__`, `__TIME__` are enforced by D5.
+            ObservedBuiltinMacroKind::Timestamp
+            | ObservedBuiltinMacroKind::Date
+            | ObservedBuiltinMacroKind::Time => {}
         }
     }
-    for v in line_file.values_mut() {
-        v.sort_by_key(|&(off, loc, kind)| (off, loc.to_raw(), kind));
+    (counters, coords)
+}
+
+fn collect_sema_pos_reads(fe: &FrontEnd<'_, '_>) -> Vec<PortablePosRead> {
+    if fe.pos_reads.is_empty() {
+        return Vec::new();
     }
-    (counters, line_file)
+    let id_map = build_file_id_map(fe.sm);
+    let mut out = Vec::with_capacity(fe.pos_reads.len());
+    for &r in fe.pos_reads {
+        let exp_loc = fe.sm.expansion_loc(r.loc);
+        let Some((fid, offset)) = fe.sm.offset_of(exp_loc) else {
+            continue;
+        };
+        let Some(ident) = id_map.get(&fid) else {
+            continue;
+        };
+        let display_path = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, fid)
+            .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(fid)));
+        let (presumed_file, presumed_line, presumed_col) = match fe.sm.presumed_line_col(r.loc) {
+            Some(p) => {
+                (fe.sm.remap_macro_path(&fe.sm.presumed_file_name(&p, r.loc)), p.line, p.col)
+            }
+            None => (String::new(), 0, 0),
+        };
+        out.push(PortablePosRead {
+            exp_loc,
+            file: ident.clone(),
+            display_path,
+            offset,
+            channel: r.channel,
+            presumed_file,
+            presumed_line,
+            presumed_col,
+        });
+    }
+    out
 }
 
 /// The text edits and moved declarations describing the transformation from
@@ -764,6 +867,30 @@ impl fmt::Display for LexicalContextComponent {
     }
 }
 
+/// Closed position-dependent builtin macro whose changed value refuses an
+/// exact-path edit (spec/ast.md §4.3.3, Rule C-pp).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PositionBuiltin {
+    /// `__INCLUDE_LEVEL__` changed between `P` and `P'`.
+    IncludeLevel,
+}
+
+impl PositionBuiltin {
+    /// Stable lowercase identifier for structured diagnostics and reports.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::IncludeLevel => "include_level",
+        }
+    }
+}
+
+impl fmt::Display for PositionBuiltin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Closed, structured reason why an edit or moved declaration was refused with
 /// [`ExactPathError::InvalidMove`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -776,6 +903,10 @@ pub enum InvalidMoveReason {
     /// The `P'` error diagnostic multiset differed from `P`'s in either
     /// direction.
     DiagnosticErrorMismatch,
+    /// Active `#pragma clang diagnostic` / `#pragma GCC diagnostic` severity
+    /// mapping differed between a moved declaration's source in `P` and
+    /// destination in `P'` (Rule S-state).
+    DiagnosticStateMismatch,
     /// Active ambient state (including pragma stacks, module visibility, or
     /// system-header status) differed at an entry of a moved declaration
     /// between `P` and `P'` (Rule A-equal).
@@ -796,6 +927,13 @@ pub enum InvalidMoveReason {
         /// Closed lexical-context component that differed.
         component: LexicalContextComponent,
     },
+    /// A position-dependent builtin macro whose changed value is not admitted
+    /// as a note (e.g. `__INCLUDE_LEVEL__`) evaluated differently between `P`
+    /// and `P'` (Rule C-pp).
+    BuiltinValueChanged {
+        /// Closed builtin identifier whose expanded value changed.
+        builtin: PositionBuiltin,
+    },
     /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) either
     /// lies between the moved declaration's source and destination in TU order
     /// or names an identifier the moved declaration declares.
@@ -809,7 +947,8 @@ pub enum InvalidMoveReason {
     /// declaration has a different active macro binding (definedness or
     /// definition) at its source in `P` vs its destination in `P'`.
     MacroBindingMismatch(Box<MacroBindingMismatch>),
-    /// A `__COUNTER__` expansion conflicts with the moved declaration.
+    /// A `__COUNTER__` expansion conflicts with the moved declaration or
+    /// changed count/order across an in-place edit.
     CounterConflict {
         /// File containing the conflicting `__COUNTER__` expansion site.
         use_file: PathBuf,
@@ -821,29 +960,53 @@ pub enum InvalidMoveReason {
     },
 }
 
-/// Which source-position-dependent builtin macro expanded inside a moved
-/// declaration (directly or transitively, e.g. through `assert`).
+/// Which source-coordinate channel changed inside a moved declaration
+/// (directly or transitively, via preprocessor macros or semantic builtins).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LineFileMacroKind {
-    /// `__LINE__`.
+    /// Line coordinate (`__LINE__`, `__builtin_LINE()`, `source_location::line`,
+    /// contract site, `std::meta::source_location_of`, `[[gnu::annotate]]`).
     Line,
-    /// `__FILE__` (or `__FILE_NAME__`).
+    /// Column coordinate (`__builtin_COLUMN()`, `source_location::column`,
+    /// contract site, `std::meta::source_location_of`).
+    Column,
+    /// File coordinate (`__FILE__`, `__FILE_NAME__`, `__builtin_FILE()`,
+    /// `__builtin_FILE_NAME()`, `source_location::file_name`, contract site,
+    /// `std::meta::source_location_of`, `[[gnu::annotate]]`).
     File,
     /// `__BASE_FILE__`.
     BaseFile,
 }
 
-/// Closed, counted note attached to a moved declaration that directly or
-/// transitively expands `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+/// Closed, counted note attached to a moved declaration for coordinate reads
+/// whose evaluated value actually changed between `P` and `P'` (spec/ast.md
+/// §4.3.3, Rule C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MovedLineFileNote {
     /// The moved declaration in `P`.
     pub decl: DeclId,
-    /// Which line/file builtin macro expanded inside the moved declaration.
+    /// Which coordinate channel changed value for `decl`.
     pub kind: LineFileMacroKind,
-    /// Number of expansions of `kind` inside `decl` during `P` (direct +
-    /// transitive).
+    /// Number of coordinate reads of `kind` for `decl` whose value actually
+    /// changed between `P` and `P'`.
     pub count: u32,
+}
+
+/// Per-file aggregate for kept declarations whose observed source coordinates
+/// actually changed between `P` and `P'` (spec/ast.md §4.3.3, Rule C).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptLineShift {
+    /// Source file containing the kept declarations whose coordinates changed.
+    pub file: PathBuf,
+    /// Number of coordinate reads in kept declarations in `file` whose value
+    /// actually changed between `P` and `P'`.
+    pub uses: u32,
+    /// Number of distinct kept declarations in `file` with at least one changed
+    /// coordinate read.
+    pub declarations: u32,
+    /// Up to 5 sample `(line, col)` source locations (in `P`) of changed
+    /// coordinate reads in kept declarations in `file`.
+    pub sample_locations: Vec<(u32, u32)>,
 }
 
 /// Why [`run_exact_path`] refused to run or failed before producing `P'`.
@@ -1000,9 +1163,16 @@ pub struct ExactPathUnit<'r, 'sm> {
     pub front_end: &'r FrontEnd<'r, 'sm>,
     /// The total 1-to-1 old-to-new declaration map from `P` to `P'`.
     pub decl_map: &'r DeclMap,
-    /// Closed, counted notes for moved declarations that directly or
-    /// transitively expand `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+    /// Closed, counted notes for moved declarations whose coordinate reads
+    /// actually changed value between `P` and `P'` (Rule C).
     pub line_file_notes: &'r [MovedLineFileNote],
+    /// Per-file aggregates for kept declarations whose observed coordinates
+    /// actually changed value between `P` and `P'` (Rule C).
+    pub kept_line_shifts: &'r [KeptLineShift],
+    /// Plain audit count of all coordinate reads observed in `P` (preprocessor
+    /// coordinate builtins + semantic coordinate reads, whether or not their
+    /// value changed).
+    pub coordinate_read_count: u64,
 }
 
 impl ExactPathUnit<'_, '_> {
@@ -1063,9 +1233,16 @@ pub struct ExactPathReport<R> {
     /// The total 1-to-1 old-to-new declaration map (`None` if `P'` did not
     /// parse, e.g. because of a driver error).
     pub decl_map: Option<DeclMap>,
-    /// Closed, counted notes for moved declarations that directly or
-    /// transitively expand `__LINE__`, `__FILE__`, or `__BASE_FILE__`.
+    /// Closed, counted notes for moved declarations whose coordinate reads
+    /// actually changed value between `P` and `P'` (Rule C).
     pub line_file_notes: Vec<MovedLineFileNote>,
+    /// Per-file aggregates for kept declarations whose observed coordinates
+    /// actually changed value between `P` and `P'` (Rule C).
+    pub kept_line_shifts: Vec<KeptLineShift>,
+    /// Plain audit count of all coordinate reads observed in `P` (preprocessor
+    /// coordinate builtins + semantic coordinate reads, whether or not their
+    /// value changed).
+    pub coordinate_read_count: u64,
 }
 
 /// Re-parses the edited program `P'` under the exact same TU configuration as
@@ -1246,10 +1423,22 @@ pub fn run_exact_path<R: Send>(
                 &edited_meta,
                 &resolved_moves,
             )?;
-            // Deny-by-default macro-environment and `__COUNTER__` check, plus
-            // closed counted notes for `__LINE__`/`__FILE__`/`__BASE_FILE__`.
-            let line_file_notes =
-                check_moved_macro_env_and_notes(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Rule S-state: active `#pragma clang diagnostic` / `#pragma GCC
+            // diagnostic` severity mapping must match between source and
+            // destination for every moved declaration.
+            check_moved_diag_state(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Deny-by-default macro-environment, `__COUNTER__`, and Rule C
+            // (C-pp + C-sema) coordinate verification across moved and kept
+            // declarations.
+            let (line_file_notes, kept_line_shifts, coordinate_read_count) =
+                check_moved_macro_env_and_coords(
+                    p_ast,
+                    p_sm,
+                    p_config,
+                    fe_prime,
+                    &resolved_edits,
+                    &resolved_moves,
+                )?;
             // Deny by default (symmetric multiset): refuse if P's error
             // diagnostic multiset differs from P's in either direction.
             check_p_prime_error_multiset(p_ast, p_config, fe_prime)?;
@@ -1278,12 +1467,16 @@ pub fn run_exact_path<R: Send>(
                 front_end: fe_prime,
                 decl_map: &decl_map,
                 line_file_notes: &line_file_notes,
+                kept_line_shifts: &kept_line_shifts,
+                coordinate_read_count,
             };
             let value = f(&unit);
-            Ok::<(R, DeclMap, Vec<MovedLineFileNote>), ExactPathError>((
+            Ok::<(R, DeclMap, Vec<MovedLineFileNote>, Vec<KeptLineShift>, u64), ExactPathError>((
                 value,
                 decl_map,
                 line_file_notes,
+                kept_line_shifts,
+                coordinate_read_count,
             ))
         },
     )
@@ -1308,11 +1501,14 @@ pub fn run_exact_path<R: Send>(
         });
     }
 
-    let (value, decl_map, line_file_notes) = match raw.value {
-        Some(Ok((v, m, notes))) => (Some(v), Some(m), notes),
-        Some(Err(e)) => return Err(e),
-        None => (None, None, Vec::new()),
-    };
+    let (value, decl_map, line_file_notes, kept_line_shifts, coordinate_read_count) =
+        match raw.value {
+            Some(Ok((v, m, notes, shifts, coord_reads))) => {
+                (Some(v), Some(m), notes, shifts, coord_reads)
+            }
+            Some(Err(e)) => return Err(e),
+            None => (None, None, Vec::new(), Vec::new(), 0),
+        };
     let report = FrontEndReport {
         value,
         errors: raw.errors,
@@ -1322,7 +1518,13 @@ pub fn run_exact_path<R: Send>(
         first_error: raw.first_error,
         overlay_failures: raw.overlay_failures,
     };
-    Ok(ExactPathReport { report, decl_map, line_file_notes })
+    Ok(ExactPathReport {
+        report,
+        decl_map,
+        line_file_notes,
+        kept_line_shifts,
+        coordinate_read_count,
+    })
 }
 
 struct EditedFileMeta {
@@ -1594,6 +1796,8 @@ fn check_p_prime_error_multiset(
     Ok(())
 }
 
+type PortableAttrEntry = (u16, u32, u32, Option<Vec<u8>>);
+
 /// One semantically active enclosing lexical block frame along a declaration's
 /// lexical chain (plain named namespaces with no attributes/`inline` are erased
 /// so moves across namespaces of any nesting depth remain `Ok`; spec/ast.md
@@ -1601,7 +1805,7 @@ fn check_p_prime_error_multiset(
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LexicalFrame {
     /// Non-plain namespace block (carries `inline`, unnamed, or attributes).
-    Namespace { inline: bool, unnamed: bool, attrs: Vec<(u16, u32, u32, Option<Vec<u8>>)> },
+    Namespace { inline: bool, unnamed: bool, attrs: Vec<PortableAttrEntry> },
     /// `extern "C"` / `extern "C++"` linkage specification.
     LinkageSpec { lang: Option<kiln_ast::decl::LinkageLang> },
     /// `export { ... }` / `export <decl>`.
@@ -1629,7 +1833,7 @@ enum ModuleRegion {
 
 /// Portable digest of all semantic attributes attached to namespace `ns`
 /// (zero `Loc`/`AttrId` values).
-fn portable_namespace_attrs(ast: &Ast, ns: DeclId) -> Vec<(u16, u32, u32, Option<Vec<u8>>)> {
+fn portable_namespace_attrs(ast: &Ast, ns: DeclId) -> Vec<PortableAttrEntry> {
     let mut out = Vec::new();
     for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(ns)) {
         let n = ast.attrs.get(a);
@@ -1764,6 +1968,15 @@ fn build_lexical_chain(
     (region, frames)
 }
 
+fn ns_attrs_of_chain(v: &[LexicalFrame]) -> Vec<&[PortableAttrEntry]> {
+    v.iter()
+        .filter_map(|f| match f {
+            LexicalFrame::Namespace { attrs, .. } if !attrs.is_empty() => Some(attrs.as_slice()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Identifies the first [`LexicalContextComponent`] where two lexical chains
 /// differ, or `None` if identical.
 fn first_lexical_diff(
@@ -1803,17 +2016,7 @@ fn first_lexical_diff(
     if unnamed_count(&src.1) != unnamed_count(&dst.1) {
         return Some(LexicalContextComponent::UnnamedNamespace);
     }
-    fn ns_attrs(v: &[LexicalFrame]) -> Vec<&[(u16, u32, u32, Option<Vec<u8>>)]> {
-        v.iter()
-            .filter_map(|f| match f {
-                LexicalFrame::Namespace { attrs, .. } if !attrs.is_empty() => {
-                    Some(attrs.as_slice())
-                }
-                _ => None,
-            })
-            .collect()
-    }
-    if ns_attrs(&src.1) != ns_attrs(&dst.1) {
+    if ns_attrs_of_chain(&src.1) != ns_attrs_of_chain(&dst.1) {
         return Some(LexicalContextComponent::NamespaceAttributes);
     }
     // Same counts in different nesting order (e.g. `export` inside vs outside
@@ -1837,10 +2040,17 @@ fn first_lexical_diff(
     Some(LexicalContextComponent::EnclosingScope)
 }
 
-/// Enumerates every file-range base `Loc` in `sm` grouped by [`FileIdentity`].
-fn file_range_bases_in_sm(sm: &SourceManager) -> BTreeMap<FileIdentity, Vec<Loc>> {
+/// Enumerates every active (lexed) file-range base `Loc` in `sm` grouped by
+/// [`FileIdentity`]. For included headers, skips the unlexed buffer-own range
+/// (`!sm.include_loc(lo).is_valid()`) so only real inclusion instances (plus
+/// the main file's own range) are returned.
+fn file_range_bases_in_sm(
+    sm: &SourceManager,
+    main_file: Option<FileId>,
+) -> BTreeMap<FileIdentity, Vec<Loc>> {
     let id_map = build_file_id_map(sm);
-    let mut out: BTreeMap<FileIdentity, Vec<Loc>> = BTreeMap::new();
+    let mut active: BTreeMap<FileIdentity, Vec<Loc>> = BTreeMap::new();
+    let mut fallback: BTreeMap<FileIdentity, Vec<Loc>> = BTreeMap::new();
     let limit = sm.file_loc_space_used();
     let mut cur: u64 = 1;
     while cur < limit {
@@ -1855,11 +2065,18 @@ fn file_range_bases_in_sm(sm: &SourceManager) -> BTreeMap<FileIdentity, Vec<Loc>
         if let Some((fid, _)) = sm.offset_of(lo)
             && let Some(ident) = id_map.get(&fid)
         {
-            out.entry(ident.clone()).or_default().push(lo);
+            if Some(fid) == main_file || sm.include_loc(lo).is_valid() {
+                active.entry(ident.clone()).or_default().push(lo);
+            } else {
+                fallback.entry(ident.clone()).or_default().push(lo);
+            }
         }
         cur = u64::from(hi.to_raw()) + 1;
     }
-    out
+    for (ident, locs) in fallback {
+        active.entry(ident).or_insert(locs);
+    }
+    active
 }
 
 /// Collects declarations with an extent falling inside `(file, [start, end])`,
@@ -1894,7 +2111,8 @@ fn decls_in_file_span(
 /// (spec/ast.md §4.3.3).
 #[allow(
     clippy::too_many_lines,
-    reason = "cohesive A-chain + A-inert + A-equal certification over moved declarations"
+    clippy::similar_names,
+    reason = "cohesive A-chain + A-inert + A-equal certification over moved declarations (P vs P')"
 )]
 fn check_moved_ambient_and_lexical(
     p_ast: &Ast,
@@ -1950,7 +2168,7 @@ fn check_moved_ambient_and_lexical(
         return Ok(());
     }
 
-    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm, fe_prime.main_file);
     for m in moves {
         let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm) else {
             continue;
@@ -2112,6 +2330,7 @@ fn check_moved_ambient_and_lexical(
     Ok(())
 }
 
+#[allow(clippy::similar_names, reason = "paired P (src) and P' (dst) ambient logs")]
 fn compare_ambient_sequences(
     moved_decl: DeclId,
     p_decl: DeclId,
@@ -2186,7 +2405,7 @@ fn check_moved_ordered_pragmas(
     {
         return Ok(());
     }
-    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm, fe_prime.main_file);
     for m in moves {
         let declared = declared_ident_names_in_subtree(p_ast, m.decl);
         for ev in p_config.ordered_pragmas.iter().chain(fe_prime.ordered_pragmas.iter()) {
@@ -2345,31 +2564,282 @@ fn collect_macro_uses_in_range(
     }
 }
 
-/// Deny-by-default macro-environment and `__COUNTER__` verification for every
-/// [`MovedDecl`], plus closed counted [`MovedLineFileNote`] collection for
-/// `__LINE__`, `__FILE__`, and `__BASE_FILE__` (direct and transitive).
-#[allow(
-    clippy::too_many_lines,
-    reason = "cohesive macro-env, __COUNTER__, and __LINE__/__FILE__/__BASE_FILE__ pass"
-)]
-fn check_moved_macro_env_and_notes(
+/// Rule S-state: active `#pragma clang diagnostic` / `#pragma GCC diagnostic`
+/// severity mapping must match between source in `P` and destination in `P'`
+/// for every moved declaration (spec/ast.md §4.3.3).
+fn check_moved_diag_state(
     p_ast: &Ast,
     p_sm: &SourceManager,
     p_config: &ExactPathConfig,
     fe_prime: &FrontEnd<'_, '_>,
     moves: &[ResolvedMove],
-) -> Result<Vec<MovedLineFileNote>, ExactPathError> {
-    if moves.is_empty() {
-        return Ok(Vec::new());
+) -> Result<(), ExactPathError> {
+    if moves.is_empty()
+        || (p_config.diag_pragma_points.is_empty()
+            && fe_prime.diags.pragma_state_digest_points().is_empty())
+    {
+        return Ok(());
     }
-    let pp_macro_events = collect_macro_events(fe_prime);
-    let (pp_macro_uses, pp_macro_use_names) = collect_macro_uses(fe_prime);
-    let (pp_counter_uses, _) = collect_builtin_macro_uses(fe_prime);
-    let pp_bases = file_range_bases_in_sm(fe_prime.sm);
-    let lex_opts = lex_options_from_config(p_config);
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm, fe_prime.main_file);
+    for m in moves {
+        let Some(ext) = p_ast.decl_extents.get(m.decl) else {
+            continue;
+        };
+        let orig_loc = p_sm.expansion_loc(ext.full.lo);
+        if !orig_loc.is_file() {
+            continue;
+        }
+        let src_digest =
+            kiln_diag::pragma_state_digest_at_in(p_sm, &p_config.diag_pragma_points, orig_loc);
+        let Some(bases) = pp_bases.get(&m.target_file) else {
+            continue;
+        };
+        for &base in bases {
+            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+                continue;
+            };
+            let dst_digest = fe_prime.diags.pragma_state_digest_at(target_loc);
+            if src_digest != dst_digest {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::DiagnosticStateMismatch,
+                    detail: "active #pragma diagnostic severity mapping differs between moved declaration's source and destination (Rule S-state)".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
-    let mut notes_map: BTreeMap<(DeclId, LineFileMacroKind), u32> = BTreeMap::new();
+fn coord_kind_to_note_kind(kind: CoordinateBuiltinKind) -> Option<LineFileMacroKind> {
+    match kind {
+        CoordinateBuiltinKind::Line => Some(LineFileMacroKind::Line),
+        CoordinateBuiltinKind::File | CoordinateBuiltinKind::FileName => {
+            Some(LineFileMacroKind::File)
+        }
+        CoordinateBuiltinKind::BaseFile => Some(LineFileMacroKind::BaseFile),
+        CoordinateBuiltinKind::IncludeLevel => None,
+    }
+}
 
+fn file_basename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn mapped_replacement_span(reps: &[TextReplacement], rep_idx: usize) -> (u32, u32) {
+    let mut delta: i64 = 0;
+    for (idx, r) in reps.iter().enumerate() {
+        let new_start = u32::try_from(i64::from(r.start) + delta).unwrap_or(u32::MAX);
+        let ins_len = u32::try_from(r.text.len()).unwrap_or(u32::MAX);
+        let new_end = new_start.saturating_add(ins_len);
+        if idx == rep_idx {
+            return (new_start, new_end);
+        }
+        delta += (r.text.len() as i64) - i64::from(r.end - r.start);
+    }
+    (0, 0)
+}
+
+fn include_depth_of(sm: &SourceManager, mut loc: Loc) -> u32 {
+    let mut depth = 0u32;
+    loop {
+        let inc = sm.include_loc(loc);
+        if !inc.is_valid() {
+            return depth;
+        }
+        depth += 1;
+        loc = inc;
+    }
+}
+
+fn inclusion_index_of(
+    bases: &BTreeMap<FileIdentity, Vec<Loc>>,
+    sm: &SourceManager,
+    file: &FileIdentity,
+    exp_loc: Loc,
+) -> usize {
+    let Some((lo, _)) = sm.entry_bounds(exp_loc) else {
+        return 0;
+    };
+    bases.get(file).and_then(|v| v.iter().position(|&b| b == lo)).unwrap_or(0)
+}
+
+fn enclosing_kept_decl_in_p(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_id_map: &BTreeMap<FileId, FileIdentity>,
+    cache: &mut BTreeMap<FileIdentity, Vec<(u32, u32, DeclId, bool)>>,
+    file: &FileIdentity,
+    offset: u32,
+) -> DeclId {
+    let entries = cache.entry(file.clone()).or_insert_with(|| {
+        let mut v = Vec::new();
+        for d in p_ast.decls.ids() {
+            let kind = p_ast.decls.get(d).kind();
+            if matches!(
+                kind,
+                DeclKind::TranslationUnit
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            ) {
+                continue;
+            }
+            let Ok(fr) = p_ast.decl_extents.decl_file_range(d, p_sm) else {
+                continue;
+            };
+            if p_id_map.get(&fr.file) != Some(file) {
+                continue;
+            }
+            let is_top_level = p_ast.decls.lexical_ctx(d).is_none_or(|parent| {
+                matches!(
+                    p_ast.decls.get(parent).kind(),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+            });
+            v.push((fr.start, fr.end, d, is_top_level));
+        }
+        v
+    });
+    // Prefer the innermost namespace-scope (top-level) declaration containing
+    // `offset`, falling back to any innermost non-namespace declaration, then TU.
+    let mut best_top: Option<(u32, DeclId)> = None;
+    let mut best_any: Option<(u32, DeclId)> = None;
+    for &(s, e, d, top) in entries.iter() {
+        if s <= offset && offset < e {
+            let len = e - s;
+            if top && best_top.is_none_or(|(bl, _)| len < bl) {
+                best_top = Some((len, d));
+            }
+            if best_any.is_none_or(|(bl, _)| len < bl) {
+                best_any = Some((len, d));
+            }
+        }
+    }
+    best_top.or(best_any).map_or(p_ast.tu, |(_, d)| d)
+}
+
+#[derive(Default)]
+struct KeptShiftAcc {
+    display_path: PathBuf,
+    uses: u32,
+    decls: BTreeSet<DeclId>,
+    samples: Vec<(u32, u32)>,
+}
+
+impl KeptShiftAcc {
+    fn record(&mut self, decl: DeclId, line: u32, col: u32) {
+        self.uses = self.uses.saturating_add(1);
+        self.decls.insert(decl);
+        if self.samples.len() < 5 {
+            self.samples.push((line, col));
+        }
+    }
+}
+
+struct MoveInfo {
+    decl: DeclId,
+    orig_file: FileIdentity,
+    orig_start: u32,
+    orig_end: u32,
+    orig_loc: Loc,
+    orig_bounds: Option<(Loc, Loc)>,
+    orig_fid: FileId,
+    target_file: FileIdentity,
+    target_start: u32,
+    target_end: u32,
+}
+
+/// Deny-by-default macro-environment, `__COUNTER__`, and Rule C (C-pp + C-sema)
+/// coordinate verification across moved and kept declarations.
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "cohesive macro-env, __COUNTER__, and Rule C coordinate pass (P vs P')"
+)]
+fn check_moved_macro_env_and_coords(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    resolved_edits: &[ResolvedFileEdit],
+    moves: &[ResolvedMove],
+) -> Result<(Vec<MovedLineFileNote>, Vec<KeptLineShift>, u64), ExactPathError> {
+    let coordinate_read_count =
+        (p_config.pp_coord_uses.len() as u64).saturating_add(p_config.sema_pos_reads.len() as u64);
+    let (pp_counter_uses, pp_coord_uses) = collect_builtin_macro_uses(fe_prime);
+    let pp_pos_reads = collect_sema_pos_reads(fe_prime);
+
+    let edit_reps: BTreeMap<&FileIdentity, &[TextReplacement]> =
+        resolved_edits.iter().map(|re| (&re.file, re.replacements.as_slice())).collect();
+
+    // Pure in-place edit `__COUNTER__` check (even when `moves` is empty):
+    // refuse ONLY when count or mapped order changes (in-place opening rename
+    // stays `Ok`).
+    if moves.is_empty() && (!p_config.counter_uses.is_empty() || !pp_counter_uses.is_empty()) {
+        if p_config.counter_uses.len() != pp_counter_uses.len() {
+            let u = p_config
+                .counter_uses
+                .first()
+                .or_else(|| pp_counter_uses.first())
+                .expect("differing lengths implies non-empty");
+            return Err(ExactPathError::InvalidMove {
+                decl: p_ast.tu,
+                reason: InvalidMoveReason::CounterConflict {
+                    use_file: u.display_path.clone(),
+                    use_offset: u.offset,
+                    kind: CounterConflictKind::CrossedKeptUse,
+                },
+                detail: format!(
+                    "__COUNTER__ expansion count differed between P ({}) and P' ({})",
+                    p_config.counter_uses.len(),
+                    pp_counter_uses.len()
+                ),
+            });
+        }
+        for (pu, ppu) in p_config.counter_uses.iter().zip(pp_counter_uses.iter()) {
+            let same_file = pu.file == ppu.file;
+            let mapped_ok = same_file
+                && match edit_reps.get(&pu.file) {
+                    None => pu.offset == ppu.offset,
+                    Some(&reps) => {
+                        let in_rep = reps.iter().any(|r| r.start <= pu.offset && pu.offset < r.end);
+                        in_rep || shift_directive_start(pu.offset, reps) == ppu.offset
+                    }
+                };
+            if !mapped_ok {
+                return Err(ExactPathError::InvalidMove {
+                    decl: p_ast.tu,
+                    reason: InvalidMoveReason::CounterConflict {
+                        use_file: pu.display_path.clone(),
+                        use_offset: pu.offset,
+                        kind: CounterConflictKind::CrossedKeptUse,
+                    },
+                    detail: format!(
+                        "__COUNTER__ expansion order or site changed at '{}':{}",
+                        pu.display_path.display(),
+                        pu.offset
+                    ),
+                });
+            }
+        }
+    }
+
+    let p_main_file = p_sm.file_ids().find(|&fid| {
+        fe_prime
+            .main_file
+            .and_then(|mf| file_identity_in_sm(fe_prime.sm, mf))
+            .is_some_and(|m_id| file_identity_in_sm(p_sm, fid).as_ref() == Some(&m_id))
+    });
+    let p_bases = file_range_bases_in_sm(p_sm, p_main_file);
+    let pp_bases = file_range_bases_in_sm(fe_prime.sm, fe_prime.main_file);
+
+    // Precompute moved declaration source extents in P so both moved and kept
+    // coordinate attribution share exact membership.
+    let mut move_infos: Vec<MoveInfo> = Vec::with_capacity(moves.len());
     for m in moves {
         let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm) else {
             continue;
@@ -2384,226 +2854,664 @@ fn check_moved_macro_env_and_notes(
         if !orig_loc.is_file() {
             continue;
         }
-        let orig_display = raw_loaded_abs_path(p_sm, &fe_prime.args.work_dir, orig_fr.file)
-            .unwrap_or_else(|| PathBuf::from(p_sm.file_name(orig_fr.file)));
-        let orig_base = p_sm.entry_bounds(orig_loc).map_or(Loc::INVALID, |(lo, _)| lo);
+        move_infos.push(MoveInfo {
+            decl: m.decl,
+            orig_file,
+            orig_start: orig_fr.start,
+            orig_end: orig_fr.end,
+            orig_loc,
+            orig_bounds: p_sm.entry_bounds(orig_loc),
+            orig_fid: orig_fr.file,
+            target_file: m.target_file.clone(),
+            target_start: m.target_start,
+            target_end: m.target_end,
+        });
+    }
 
-        // 1. Refuse `__COUNTER__` expanded (directly or transitively) inside
-        //    the moved declaration's original span in P or target span in P'.
-        if let Some(u) = p_config
-            .counter_uses
-            .iter()
-            .find(|u| u.file == orig_file && orig_fr.start <= u.offset && u.offset < orig_fr.end)
-        {
-            return Err(ExactPathError::InvalidMove {
-                decl: m.decl,
-                reason: InvalidMoveReason::CounterConflict {
-                    use_file: u.display_path.clone(),
-                    use_offset: u.offset,
-                    kind: CounterConflictKind::InMovedSpan,
-                },
-                detail: format!(
-                    "moved declaration expands __COUNTER__ at '{}':{}",
-                    u.display_path.display(),
-                    u.offset
-                ),
-            });
-        }
-        if let Some(u) = pp_counter_uses.iter().find(|u| {
-            u.file == m.target_file && m.target_start <= u.offset && u.offset < m.target_end
-        }) {
-            return Err(ExactPathError::InvalidMove {
-                decl: m.decl,
-                reason: InvalidMoveReason::CounterConflict {
-                    use_file: u.display_path.clone(),
-                    use_offset: u.offset,
-                    kind: CounterConflictKind::InMovedSpan,
-                },
-                detail: format!(
-                    "moved declaration expands __COUNTER__ in P' at '{}':{}",
-                    u.display_path.display(),
-                    u.offset
-                ),
-            });
-        }
+    if !move_infos.is_empty() {
+        let pp_macro_events = collect_macro_events(fe_prime);
+        let (pp_macro_uses, pp_macro_use_names) = collect_macro_uses(fe_prime);
+        let lex_opts = lex_options_from_config(p_config);
 
-        // 2. Collect every identifier written in the moved declaration (real
-        //    lexer, skipping comments & string/char literals) AND every macro
-        //    expanded directly or transitively inside its source span in P or
-        //    target span in P'.
-        let mut idents: BTreeSet<String> = BTreeSet::new();
-        for (id, off) in lex_identifiers_in_slice(
-            p_sm,
-            orig_fr.file,
-            orig_base,
-            orig_fr.start,
-            orig_fr.end,
-            lex_opts,
-        ) {
-            if id == "__COUNTER__" {
+        for mi in &move_infos {
+            let orig_display = raw_loaded_abs_path(p_sm, &fe_prime.args.work_dir, mi.orig_fid)
+                .unwrap_or_else(|| PathBuf::from(p_sm.file_name(mi.orig_fid)));
+            let orig_base = mi.orig_bounds.map_or(Loc::INVALID, |(lo, _)| lo);
+
+            // 1. Refuse `__COUNTER__` expanded (directly or transitively) inside
+            //    the moved declaration's original span in P or target span in P'.
+            if let Some(u) = p_config.counter_uses.iter().find(|u| {
+                u.file == mi.orig_file && mi.orig_start <= u.offset && u.offset < mi.orig_end
+            }) {
                 return Err(ExactPathError::InvalidMove {
-                    decl: m.decl,
-                    reason: InvalidMoveReason::CounterConflict {
-                        use_file: orig_display.clone(),
-                        use_offset: off,
-                        kind: CounterConflictKind::InMovedSpan,
-                    },
-                    detail: format!(
-                        "moved declaration names __COUNTER__ at '{}':{off}",
-                        orig_display.display()
-                    ),
-                });
-            }
-            idents.insert(id);
-        }
-        collect_macro_uses_in_range(
-            &p_config.macro_uses,
-            &p_config.macro_use_names,
-            &orig_file,
-            orig_fr.start,
-            orig_fr.end,
-            &mut idents,
-        );
-        collect_macro_uses_in_range(
-            &pp_macro_uses,
-            &pp_macro_use_names,
-            &m.target_file,
-            m.target_start,
-            m.target_end,
-            &mut idents,
-        );
-
-        let Some(bases) = pp_bases.get(&m.target_file) else {
-            continue;
-        };
-        for &base in bases {
-            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
-                continue;
-            };
-            if let Some((target_fid, _)) = fe_prime.sm.offset_of(base) {
-                for (id, off) in lex_identifiers_in_slice(
-                    fe_prime.sm,
-                    target_fid,
-                    base,
-                    m.target_start,
-                    m.target_end,
-                    lex_opts,
-                ) {
-                    if id == "__COUNTER__" {
-                        let tdisp =
-                            raw_loaded_abs_path(fe_prime.sm, &fe_prime.args.work_dir, target_fid)
-                                .unwrap_or_else(|| {
-                                    PathBuf::from(fe_prime.sm.file_name(target_fid))
-                                });
-                        return Err(ExactPathError::InvalidMove {
-                            decl: m.decl,
-                            reason: InvalidMoveReason::CounterConflict {
-                                use_file: tdisp.clone(),
-                                use_offset: off,
-                                kind: CounterConflictKind::InMovedSpan,
-                            },
-                            detail: format!(
-                                "moved declaration target names __COUNTER__ at '{}':{off}",
-                                tdisp.display()
-                            ),
-                        });
-                    }
-                    idents.insert(id);
-                }
-            }
-
-            // 3. Refuse if any kept `__COUNTER__` expansion lies strictly
-            //    between source and destination in TU translation order.
-            if p_config.counter_uses.len() != pp_counter_uses.len() {
-                let u = p_config
-                    .counter_uses
-                    .first()
-                    .or_else(|| pp_counter_uses.first())
-                    .expect("differing lengths implies at least one is non-empty");
-                return Err(ExactPathError::InvalidMove {
-                    decl: m.decl,
+                    decl: mi.decl,
                     reason: InvalidMoveReason::CounterConflict {
                         use_file: u.display_path.clone(),
                         use_offset: u.offset,
-                        kind: CounterConflictKind::CrossedKeptUse,
+                        kind: CounterConflictKind::InMovedSpan,
                     },
                     detail: format!(
-                        "__COUNTER__ expansion count differed between P ({}) and P' ({})",
-                        p_config.counter_uses.len(),
-                        pp_counter_uses.len()
+                        "moved declaration expands __COUNTER__ at '{}':{}",
+                        u.display_path.display(),
+                        u.offset
                     ),
                 });
             }
-            for (pu, ppu) in p_config.counter_uses.iter().zip(pp_counter_uses.iter()) {
-                let was_before = is_before_in_tu(p_sm, pu.exp_loc, orig_loc);
-                let now_before = is_before_in_tu(fe_prime.sm, ppu.exp_loc, target_loc);
-                if was_before != now_before {
+            if let Some(u) = pp_counter_uses.iter().find(|u| {
+                u.file == mi.target_file && mi.target_start <= u.offset && u.offset < mi.target_end
+            }) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: mi.decl,
+                    reason: InvalidMoveReason::CounterConflict {
+                        use_file: u.display_path.clone(),
+                        use_offset: u.offset,
+                        kind: CounterConflictKind::InMovedSpan,
+                    },
+                    detail: format!(
+                        "moved declaration expands __COUNTER__ in P' at '{}':{}",
+                        u.display_path.display(),
+                        u.offset
+                    ),
+                });
+            }
+
+            // 2. Collect every identifier written in the moved declaration (real
+            //    lexer, skipping comments & string/char literals) AND every macro
+            //    expanded directly or transitively inside its source span in P or
+            //    target span in P'.
+            let mut idents: BTreeSet<String> = BTreeSet::new();
+            for (id, off) in lex_identifiers_in_slice(
+                p_sm,
+                mi.orig_fid,
+                orig_base,
+                mi.orig_start,
+                mi.orig_end,
+                lex_opts,
+            ) {
+                if id == "__COUNTER__" {
                     return Err(ExactPathError::InvalidMove {
-                        decl: m.decl,
+                        decl: mi.decl,
                         reason: InvalidMoveReason::CounterConflict {
-                            use_file: pu.display_path.clone(),
-                            use_offset: pu.offset,
+                            use_file: orig_display.clone(),
+                            use_offset: off,
+                            kind: CounterConflictKind::InMovedSpan,
+                        },
+                        detail: format!(
+                            "moved declaration names __COUNTER__ at '{}':{off}",
+                            orig_display.display()
+                        ),
+                    });
+                }
+                idents.insert(id);
+            }
+            collect_macro_uses_in_range(
+                &p_config.macro_uses,
+                &p_config.macro_use_names,
+                &mi.orig_file,
+                mi.orig_start,
+                mi.orig_end,
+                &mut idents,
+            );
+            collect_macro_uses_in_range(
+                &pp_macro_uses,
+                &pp_macro_use_names,
+                &mi.target_file,
+                mi.target_start,
+                mi.target_end,
+                &mut idents,
+            );
+
+            let Some(bases) = pp_bases.get(&mi.target_file) else {
+                continue;
+            };
+            for &base in bases {
+                let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, mi.target_start) else {
+                    continue;
+                };
+                if let Some((target_fid, _)) = fe_prime.sm.offset_of(base) {
+                    for (id, off) in lex_identifiers_in_slice(
+                        fe_prime.sm,
+                        target_fid,
+                        base,
+                        mi.target_start,
+                        mi.target_end,
+                        lex_opts,
+                    ) {
+                        if id == "__COUNTER__" {
+                            let tdisp = raw_loaded_abs_path(
+                                fe_prime.sm,
+                                &fe_prime.args.work_dir,
+                                target_fid,
+                            )
+                            .unwrap_or_else(|| PathBuf::from(fe_prime.sm.file_name(target_fid)));
+                            return Err(ExactPathError::InvalidMove {
+                                decl: mi.decl,
+                                reason: InvalidMoveReason::CounterConflict {
+                                    use_file: tdisp.clone(),
+                                    use_offset: off,
+                                    kind: CounterConflictKind::InMovedSpan,
+                                },
+                                detail: format!(
+                                    "moved declaration target names __COUNTER__ at '{}':{off}",
+                                    tdisp.display()
+                                ),
+                            });
+                        }
+                        idents.insert(id);
+                    }
+                }
+
+                // 3. Refuse if any kept `__COUNTER__` expansion lies strictly
+                //    between source and destination in TU translation order.
+                if p_config.counter_uses.len() != pp_counter_uses.len() {
+                    let u = p_config
+                        .counter_uses
+                        .first()
+                        .or_else(|| pp_counter_uses.first())
+                        .expect("differing lengths implies at least one is non-empty");
+                    return Err(ExactPathError::InvalidMove {
+                        decl: mi.decl,
+                        reason: InvalidMoveReason::CounterConflict {
+                            use_file: u.display_path.clone(),
+                            use_offset: u.offset,
                             kind: CounterConflictKind::CrossedKeptUse,
                         },
                         detail: format!(
-                            "moved declaration crossed kept __COUNTER__ expansion at '{}':{}",
-                            pu.display_path.display(),
-                            pu.offset
+                            "__COUNTER__ expansion count differed between P ({}) and P' ({})",
+                            p_config.counter_uses.len(),
+                            pp_counter_uses.len()
                         ),
                     });
                 }
-            }
-
-            // 4. For every identifier (direct OR transitively expanded,
-            //    including function-like macros without `(`), verify identical
-            //    active macro binding at source in P vs destination in P'.
-            for id in &idents {
-                let old_events = p_config.macro_events.get(id).map(Vec::as_slice);
-                let new_events = pp_macro_events.get(id).map(Vec::as_slice);
-                if old_events.is_none() && new_events.is_none() {
-                    continue;
-                }
-                let src_binding = macro_binding_at(p_sm, old_events, orig_loc);
-                let dst_binding = macro_binding_at(fe_prime.sm, new_events, target_loc);
-                if !src_binding.same_binding(&dst_binding) {
-                    return Err(ExactPathError::InvalidMove {
-                        decl: m.decl,
-                        reason: InvalidMoveReason::MacroBindingMismatch(Box::new(
-                            MacroBindingMismatch {
-                                ident: id.clone(),
-                                source: src_binding.clone(),
-                                target: dst_binding.clone(),
+                for (pu, ppu) in p_config.counter_uses.iter().zip(pp_counter_uses.iter()) {
+                    let was_before = is_before_in_tu(p_sm, pu.exp_loc, mi.orig_loc);
+                    let now_before = is_before_in_tu(fe_prime.sm, ppu.exp_loc, target_loc);
+                    if was_before != now_before {
+                        return Err(ExactPathError::InvalidMove {
+                            decl: mi.decl,
+                            reason: InvalidMoveReason::CounterConflict {
+                                use_file: pu.display_path.clone(),
+                                use_offset: pu.offset,
+                                kind: CounterConflictKind::CrossedKeptUse,
                             },
-                        )),
-                        detail: format!(
-                            "macro binding for '{id}' differs between moved declaration's source ({src_binding:?}) and destination ({dst_binding:?})"
-                        ),
-                    });
+                            detail: format!(
+                                "moved declaration crossed kept __COUNTER__ expansion at '{}':{}",
+                                pu.display_path.display(),
+                                pu.offset
+                            ),
+                        });
+                    }
                 }
-            }
-        }
 
-        // 5. Count direct + transitive `__LINE__`, `__FILE__`, `__BASE_FILE__`
-        //    expansions inside this moved declaration's specific inclusion
-        //    instance in P (closed counted notes, NOT a refusal).
-        if let Some(uses) = p_config.line_file_uses.get(&orig_file) {
-            let orig_bounds = p_sm.entry_bounds(orig_loc);
-            let lo = uses.partition_point(|&(off, _, _)| off < orig_fr.start);
-            for &(off, exp_loc, kind) in &uses[lo..] {
-                if off >= orig_fr.end {
-                    break;
-                }
-                if p_sm.entry_bounds(exp_loc) == orig_bounds {
-                    *notes_map.entry((m.decl, kind)).or_insert(0) += 1;
+                // 4. For every identifier (direct OR transitively expanded,
+                //    including function-like macros without `(`), verify identical
+                //    active macro binding at source in P vs destination in P'.
+                for id in &idents {
+                    let old_events = p_config.macro_events.get(id).map(Vec::as_slice);
+                    let new_events = pp_macro_events.get(id).map(Vec::as_slice);
+                    if old_events.is_none() && new_events.is_none() {
+                        continue;
+                    }
+                    let src_binding = macro_binding_at(p_sm, old_events, mi.orig_loc);
+                    let dst_binding = macro_binding_at(fe_prime.sm, new_events, target_loc);
+                    if !src_binding.same_binding(&dst_binding) {
+                        return Err(ExactPathError::InvalidMove {
+                            decl: mi.decl,
+                            reason: InvalidMoveReason::MacroBindingMismatch(Box::new(
+                                MacroBindingMismatch {
+                                    ident: id.clone(),
+                                    source: src_binding.clone(),
+                                    target: dst_binding.clone(),
+                                },
+                            )),
+                            detail: format!(
+                                "macro binding for '{id}' differs between moved declaration's source ({src_binding:?}) and destination ({dst_binding:?})"
+                            ),
+                        });
+                    }
                 }
             }
         }
     }
 
-    Ok(notes_map
+    // 5. Rule C (C-pp + C-sema): evaluate all coordinate reads on P and P'.
+    //    - Changed `__INCLUDE_LEVEL__` -> refuse `BuiltinValueChanged { IncludeLevel }`.
+    //    - Changed moved-decl coordinate reads -> closed counted `MovedLineFileNote`.
+    //    - Changed kept-decl coordinate reads -> per-file `KeptLineShift`.
+    if coordinate_read_count == 0 && pp_coord_uses.is_empty() && pp_pos_reads.is_empty() {
+        return Ok((Vec::new(), Vec::new(), 0));
+    }
+
+    let mut notes_map: BTreeMap<(DeclId, LineFileMacroKind), u32> = BTreeMap::new();
+    let mut kept_acc: BTreeMap<FileIdentity, KeptShiftAcc> = BTreeMap::new();
+    let p_id_map = build_file_id_map(p_sm);
+    let mut kept_decl_cache: BTreeMap<FileIdentity, Vec<(u32, u32, DeclId, bool)>> =
+        BTreeMap::new();
+
+    // 5a. Moved declarations: PP coordinate builtins + Sema coordinate reads.
+    for mi in &move_infos {
+        let p_pp: Vec<&PortableCoordUse> = p_config
+            .pp_coord_uses
+            .iter()
+            .filter(|u| {
+                u.file == mi.orig_file
+                    && mi.orig_start <= u.offset
+                    && u.offset < mi.orig_end
+                    && p_sm.entry_bounds(u.exp_loc) == mi.orig_bounds
+            })
+            .collect();
+        let p_sema: Vec<&PortablePosRead> = p_config
+            .sema_pos_reads
+            .iter()
+            .filter(|r| {
+                r.file == mi.orig_file
+                    && mi.orig_start <= r.offset
+                    && r.offset < mi.orig_end
+                    && p_sm.entry_bounds(r.exp_loc) == mi.orig_bounds
+            })
+            .collect();
+        if p_pp.is_empty() && p_sema.is_empty() {
+            continue;
+        }
+        let Some(bases) = pp_bases.get(&mi.target_file) else {
+            continue;
+        };
+        // Check all target inclusion instances for `__INCLUDE_LEVEL__` refusal,
+        // and count changed notes against the primary (first) target instance
+        // so repeated header inclusions don't double-count the same move.
+        for (inst_idx, &base) in bases.iter().enumerate() {
+            let target_bounds = fe_prime.sm.entry_bounds(base);
+            let target_loc = fe_prime.sm.loc_in_range_of(base, mi.target_start);
+
+            // PP coordinate builtins inside this moved declaration.
+            let pp_pp: Vec<&PortableCoordUse> = pp_coord_uses
+                .iter()
+                .filter(|u| {
+                    u.file == mi.target_file
+                        && mi.target_start <= u.offset
+                        && u.offset < mi.target_end
+                        && fe_prime.sm.entry_bounds(u.exp_loc) == target_bounds
+                })
+                .collect();
+            let mut p_by_kind: BTreeMap<CoordinateBuiltinKind, Vec<&PortableCoordUse>> =
+                BTreeMap::new();
+            for &u in &p_pp {
+                p_by_kind.entry(u.kind).or_default().push(u);
+            }
+            let mut pp_by_kind: BTreeMap<CoordinateBuiltinKind, Vec<&PortableCoordUse>> =
+                BTreeMap::new();
+            for &u in &pp_pp {
+                pp_by_kind.entry(u.kind).or_default().push(u);
+            }
+            for (kind, p_list) in &p_by_kind {
+                let pp_list = pp_by_kind.get(kind).map_or(&[][..], Vec::as_slice);
+                for (i, pu) in p_list.iter().enumerate() {
+                    let changed = match pp_list.get(i) {
+                        Some(ppu) => pu.value_digest != ppu.value_digest,
+                        None => match kind {
+                            CoordinateBuiltinKind::IncludeLevel => target_loc.is_some_and(|tloc| {
+                                include_depth_of(p_sm, pu.exp_loc)
+                                    != include_depth_of(fe_prime.sm, tloc)
+                            }),
+                            _ => true,
+                        },
+                    };
+                    if !changed {
+                        continue;
+                    }
+                    if *kind == CoordinateBuiltinKind::IncludeLevel {
+                        return Err(ExactPathError::InvalidMove {
+                            decl: mi.decl,
+                            reason: InvalidMoveReason::BuiltinValueChanged {
+                                builtin: PositionBuiltin::IncludeLevel,
+                            },
+                            detail: format!(
+                                "__INCLUDE_LEVEL__ changed for moved declaration at '{}':{} (p_digest={:#x}, pp={:?}, p_depth={}, pp_depth={:?}) (Rule C-pp)",
+                                pu.display_path.display(),
+                                pu.offset,
+                                pu.value_digest,
+                                pp_list.get(i).map(|u| (u.offset, u.value_digest)),
+                                include_depth_of(p_sm, pu.exp_loc),
+                                target_loc.map(|tloc| include_depth_of(fe_prime.sm, tloc))
+                            ),
+                        });
+                    }
+                    if inst_idx == 0
+                        && let Some(nk) = coord_kind_to_note_kind(*kind)
+                    {
+                        *notes_map.entry((mi.decl, nk)).or_insert(0) += 1;
+                    }
+                }
+            }
+
+            // Sema coordinate reads inside this moved declaration (counted on
+            // first target instance).
+            if inst_idx == 0 && !p_sema.is_empty() {
+                let pp_sema: Vec<&PortablePosRead> = pp_pos_reads
+                    .iter()
+                    .filter(|r| {
+                        r.file == mi.target_file
+                            && mi.target_start <= r.offset
+                            && r.offset < mi.target_end
+                            && fe_prime.sm.entry_bounds(r.exp_loc) == target_bounds
+                    })
+                    .collect();
+                let mut p_by_ch: BTreeMap<PosChannel, Vec<&PortablePosRead>> = BTreeMap::new();
+                for &r in &p_sema {
+                    p_by_ch.entry(r.channel).or_default().push(r);
+                }
+                let mut pp_by_ch: BTreeMap<PosChannel, Vec<&PortablePosRead>> = BTreeMap::new();
+                for &r in &pp_sema {
+                    pp_by_ch.entry(r.channel).or_default().push(r);
+                }
+                for (ch, p_list) in &p_by_ch {
+                    let pp_list = pp_by_ch.get(ch).map_or(&[][..], Vec::as_slice);
+                    for (i, pr) in p_list.iter().enumerate() {
+                        let (pp_file, pp_line, pp_col) = if let Some(ppr) = pp_list.get(i) {
+                            (ppr.presumed_file.as_str(), ppr.presumed_line, ppr.presumed_col)
+                        } else {
+                            let rel = pr.offset.saturating_sub(mi.orig_start);
+                            let tlen = mi.target_end.saturating_sub(mi.target_start);
+                            let mapped_off =
+                                mi.target_start.saturating_add(rel.min(tlen.saturating_sub(1)));
+                            let fallback = fe_prime
+                                .sm
+                                .loc_in_range_of(base, mapped_off)
+                                .and_then(|loc| {
+                                    fe_prime.sm.presumed_line_col(loc).map(|p| {
+                                        (
+                                            fe_prime.sm.remap_macro_path(
+                                                &fe_prime.sm.presumed_file_name(&p, loc),
+                                            ),
+                                            p.line,
+                                            p.col,
+                                        )
+                                    })
+                                })
+                                .unwrap_or_else(|| (String::new(), 0, 0));
+                            record_sema_moved_diff(
+                                mi.decl,
+                                *ch,
+                                pr,
+                                &fallback.0,
+                                fallback.1,
+                                fallback.2,
+                                &mut notes_map,
+                            );
+                            continue;
+                        };
+                        record_sema_moved_diff(
+                            mi.decl,
+                            *ch,
+                            pr,
+                            pp_file,
+                            pp_line,
+                            pp_col,
+                            &mut notes_map,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 5b. Kept PP coordinate builtins.
+    let is_in_any_move = |file: &FileIdentity, offset: u32, bounds: Option<(Loc, Loc)>| -> bool {
+        move_infos.iter().any(|mi| {
+            mi.orig_file == *file
+                && mi.orig_start <= offset
+                && offset < mi.orig_end
+                && mi.orig_bounds == bounds
+        })
+    };
+
+    // Index P' PP coord uses by `(file, inclusion_idx, offset, kind)` -> queue of digests.
+    let mut pp_coord_idx: BTreeMap<(FileIdentity, usize, u32, CoordinateBuiltinKind), Vec<u64>> =
+        BTreeMap::new();
+    for u in &pp_coord_uses {
+        let k = inclusion_index_of(&pp_bases, fe_prime.sm, &u.file, u.exp_loc);
+        pp_coord_idx.entry((u.file.clone(), k, u.offset, u.kind)).or_default().push(u.value_digest);
+    }
+    let mut pp_coord_cursor: BTreeMap<(FileIdentity, usize, u32, CoordinateBuiltinKind), usize> =
+        BTreeMap::new();
+
+    for pu in &p_config.pp_coord_uses {
+        if is_in_any_move(&pu.file, pu.offset, p_sm.entry_bounds(pu.exp_loc)) {
+            continue;
+        }
+        let k = inclusion_index_of(&p_bases, p_sm, &pu.file, pu.exp_loc);
+        let mapped_digest: Option<u64> = match edit_reps.get(&pu.file) {
+            None => {
+                let key = (pu.file.clone(), k, pu.offset, pu.kind);
+                let cur = pp_coord_cursor.entry(key.clone()).or_insert(0);
+                let d = pp_coord_idx.get(&key).and_then(|v| v.get(*cur).copied());
+                *cur += 1;
+                d
+            }
+            Some(&reps) => {
+                if let Some(rep_idx) =
+                    reps.iter().position(|r| r.start <= pu.offset && pu.offset < r.end)
+                {
+                    // Inside a non-move in-place replacement: match against P' uses inside
+                    // the corresponding inserted span, if any.
+                    let (is, ie) = mapped_replacement_span(reps, rep_idx);
+                    pp_coord_uses
+                        .iter()
+                        .find(|u| {
+                            u.file == pu.file
+                                && u.kind == pu.kind
+                                && is <= u.offset
+                                && u.offset < ie
+                                && inclusion_index_of(&pp_bases, fe_prime.sm, &u.file, u.exp_loc)
+                                    == k
+                        })
+                        .map(|u| u.value_digest)
+                } else {
+                    let pp_off = shift_directive_start(pu.offset, reps);
+                    let key = (pu.file.clone(), k, pp_off, pu.kind);
+                    let cur = pp_coord_cursor.entry(key.clone()).or_insert(0);
+                    let d = pp_coord_idx.get(&key).and_then(|v| v.get(*cur).copied());
+                    *cur += 1;
+                    d
+                }
+            }
+        };
+        let changed = mapped_digest.is_some_and(|d| d != pu.value_digest);
+        if !changed {
+            continue;
+        }
+        if pu.kind == CoordinateBuiltinKind::IncludeLevel {
+            let decl = enclosing_kept_decl_in_p(
+                p_ast,
+                p_sm,
+                &p_id_map,
+                &mut kept_decl_cache,
+                &pu.file,
+                pu.offset,
+            );
+            return Err(ExactPathError::InvalidMove {
+                decl,
+                reason: InvalidMoveReason::BuiltinValueChanged {
+                    builtin: PositionBuiltin::IncludeLevel,
+                },
+                detail: format!(
+                    "kept __INCLUDE_LEVEL__ changed at '{}':{} (Rule C-pp)",
+                    pu.display_path.display(),
+                    pu.offset
+                ),
+            });
+        }
+        let decl = enclosing_kept_decl_in_p(
+            p_ast,
+            p_sm,
+            &p_id_map,
+            &mut kept_decl_cache,
+            &pu.file,
+            pu.offset,
+        );
+        let (line, col) = p_sm.presumed_line_col(pu.exp_loc).map_or((0, 0), |p| (p.line, p.col));
+        let entry = kept_acc.entry(pu.file.clone()).or_insert_with(|| KeptShiftAcc {
+            display_path: pu.display_path.clone(),
+            ..KeptShiftAcc::default()
+        });
+        entry.record(decl, line, col);
+    }
+
+    // 5c. Kept Sema coordinate reads.
+    let mut pp_pos_idx: BTreeMap<(FileIdentity, usize, u32, PosChannel), Vec<&PortablePosRead>> =
+        BTreeMap::new();
+    for r in &pp_pos_reads {
+        let k = inclusion_index_of(&pp_bases, fe_prime.sm, &r.file, r.exp_loc);
+        pp_pos_idx.entry((r.file.clone(), k, r.offset, r.channel)).or_default().push(r);
+    }
+    let mut pp_pos_cursor: BTreeMap<(FileIdentity, usize, u32, PosChannel), usize> =
+        BTreeMap::new();
+
+    for pr in &p_config.sema_pos_reads {
+        if is_in_any_move(&pr.file, pr.offset, p_sm.entry_bounds(pr.exp_loc)) {
+            continue;
+        }
+        let k = inclusion_index_of(&p_bases, p_sm, &pr.file, pr.exp_loc);
+        let mapped: Option<(String, u32, u32)> = match edit_reps.get(&pr.file) {
+            None => {
+                let key = (pr.file.clone(), k, pr.offset, pr.channel);
+                let cur = pp_pos_cursor.entry(key.clone()).or_insert(0);
+                let r = pp_pos_idx
+                    .get(&key)
+                    .and_then(|v| v.get(*cur).copied())
+                    .map(|ppr| (ppr.presumed_file.clone(), ppr.presumed_line, ppr.presumed_col));
+                *cur += 1;
+                r
+            }
+            Some(&reps) => {
+                if let Some(rep_idx) =
+                    reps.iter().position(|r| r.start <= pr.offset && pr.offset < r.end)
+                {
+                    let (is, ie) = mapped_replacement_span(reps, rep_idx);
+                    pp_pos_reads
+                        .iter()
+                        .find(|r| {
+                            r.file == pr.file
+                                && r.channel == pr.channel
+                                && is <= r.offset
+                                && r.offset < ie
+                                && inclusion_index_of(&pp_bases, fe_prime.sm, &r.file, r.exp_loc)
+                                    == k
+                        })
+                        .map(|ppr| (ppr.presumed_file.clone(), ppr.presumed_line, ppr.presumed_col))
+                } else {
+                    let pp_off = shift_directive_start(pr.offset, reps);
+                    let key = (pr.file.clone(), k, pp_off, pr.channel);
+                    let cur = pp_pos_cursor.entry(key.clone()).or_insert(0);
+                    let found =
+                        pp_pos_idx.get(&key).and_then(|v| v.get(*cur).copied()).map(|ppr| {
+                            (ppr.presumed_file.clone(), ppr.presumed_line, ppr.presumed_col)
+                        });
+                    *cur += 1;
+                    found.or_else(|| {
+                        let base = pp_bases.get(&pr.file).and_then(|v| v.get(k).copied())?;
+                        let loc = fe_prime.sm.loc_in_range_of(base, pp_off)?;
+                        let p = fe_prime.sm.presumed_line_col(loc)?;
+                        Some((
+                            fe_prime.sm.remap_macro_path(&fe_prime.sm.presumed_file_name(&p, loc)),
+                            p.line,
+                            p.col,
+                        ))
+                    })
+                }
+            }
+        };
+        let Some((pp_file, pp_line, pp_col)) = mapped else {
+            continue;
+        };
+        let changed = match pr.channel {
+            PosChannel::Line => pr.presumed_line != pp_line,
+            PosChannel::Column => pr.presumed_col != pp_col,
+            PosChannel::File => pr.presumed_file != pp_file,
+            PosChannel::FileName => file_basename(&pr.presumed_file) != file_basename(&pp_file),
+            PosChannel::SourceLoc => {
+                pr.presumed_line != pp_line
+                    || pr.presumed_col != pp_col
+                    || pr.presumed_file != pp_file
+            }
+        };
+        if !changed {
+            continue;
+        }
+        let decl = enclosing_kept_decl_in_p(
+            p_ast,
+            p_sm,
+            &p_id_map,
+            &mut kept_decl_cache,
+            &pr.file,
+            pr.offset,
+        );
+        let entry = kept_acc.entry(pr.file.clone()).or_insert_with(|| KeptShiftAcc {
+            display_path: pr.display_path.clone(),
+            ..KeptShiftAcc::default()
+        });
+        entry.record(decl, pr.presumed_line, pr.presumed_col);
+    }
+
+    let notes = notes_map
         .into_iter()
         .map(|((decl, kind), count)| MovedLineFileNote { decl, kind, count })
-        .collect())
+        .collect();
+    let kept_shifts = kept_acc
+        .into_values()
+        .map(|a| KeptLineShift {
+            file: a.display_path,
+            uses: a.uses,
+            declarations: u32::try_from(a.decls.len()).unwrap_or(u32::MAX),
+            sample_locations: a.samples,
+        })
+        .collect();
+
+    Ok((notes, kept_shifts, coordinate_read_count))
+}
+
+fn record_sema_moved_diff(
+    decl: DeclId,
+    channel: PosChannel,
+    pr: &PortablePosRead,
+    pp_file: &str,
+    pp_line: u32,
+    pp_col: u32,
+    notes_map: &mut BTreeMap<(DeclId, LineFileMacroKind), u32>,
+) {
+    match channel {
+        PosChannel::Line => {
+            if pr.presumed_line != pp_line {
+                *notes_map.entry((decl, LineFileMacroKind::Line)).or_insert(0) += 1;
+            }
+        }
+        PosChannel::Column => {
+            if pr.presumed_col != pp_col {
+                *notes_map.entry((decl, LineFileMacroKind::Column)).or_insert(0) += 1;
+            }
+        }
+        PosChannel::File => {
+            if pr.presumed_file != pp_file {
+                *notes_map.entry((decl, LineFileMacroKind::File)).or_insert(0) += 1;
+            }
+        }
+        PosChannel::FileName => {
+            if file_basename(&pr.presumed_file) != file_basename(pp_file) {
+                *notes_map.entry((decl, LineFileMacroKind::File)).or_insert(0) += 1;
+            }
+        }
+        PosChannel::SourceLoc => {
+            if pr.presumed_line != pp_line {
+                *notes_map.entry((decl, LineFileMacroKind::Line)).or_insert(0) += 1;
+            }
+            if pr.presumed_col != pp_col {
+                *notes_map.entry((decl, LineFileMacroKind::Column)).or_insert(0) += 1;
+            }
+            if pr.presumed_file != pp_file {
+                *notes_map.entry((decl, LineFileMacroKind::File)).or_insert(0) += 1;
+            }
+        }
+    }
 }
 
 fn compute_inserted_spans(sorted_reps: &[TextReplacement]) -> Vec<(u32, u32)> {
@@ -3066,7 +3974,9 @@ fn check_exact_path_config(
         macro_uses: _,
         macro_use_names: _,
         counter_uses: _,
-        line_file_uses: _,
+        pp_coord_uses: _,
+        sema_pos_reads: _,
+        diag_pragma_points: _,
         p_error_count: _,
         p_error_diags: _,
     } = expected;

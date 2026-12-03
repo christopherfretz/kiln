@@ -1,0 +1,13 @@
+# Rule C-lint (spec/ast.md §4.3.3, WP-3994):
+# Semantic reads of source coordinates must flow through
+# `Sema::pos_read_presumed` / `Sema::note_pos_read`. Sites that only render
+# diagnostic text or module metadata carry
+# `#[expect(clippy::disallowed_methods, reason = "position: ...")]` and are
+# pinned in `xtask/position-disallowed-expects.txt`.
+disallowed-methods = [
+    { path = "kiln_source::SourceManager::presumed_line_col", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+    { path = "kiln_source::SourceManager::line_col", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+    { path = "kiln_source::SourceManager::presumed_file_name", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+    { path = "kiln_source::SourceManager::file_name", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+    { path = "kiln_source::SourceManager::include_loc", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+]

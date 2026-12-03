@@ -271,6 +271,9 @@ pub struct FrontEnd<'r, 'sm> {
     /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
     /// instantiation frame was active.
     pub ambient_in_inst_reads: u64,
+    /// Rule C-sema semantic coordinate reads logged when §19 declaration
+    /// extents are enabled (empty otherwise; WP-3994).
+    pub pos_reads: &'r [kiln_sema::PosRead],
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
@@ -643,6 +646,7 @@ impl Hooks<'_> {
             lookups: lookups.as_ref(),
             ambient_log: &unit.tu.ambient_log,
             ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
+            pos_reads: &unit.tu.pos_reads,
             ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,

@@ -238,6 +238,27 @@ impl<'sm> DiagEngine<'sm> {
         self.pragmas.read().unwrap_or_else(PoisonError::into_inner).snapshot()
     }
 
+    /// Canonical 128-bit digest of the active `#pragma GCC/clang diagnostic`
+    /// severity mapping at `loc` (`0` when no pragma overrides are active;
+    /// spec/ast.md §4.3.3, Rule S-state).
+    #[must_use]
+    pub fn pragma_state_digest_at(&self, loc: Loc) -> u128 {
+        if !self.has_pragmas.load(Ordering::Acquire) {
+            return 0;
+        }
+        self.pragmas.read().unwrap_or_else(PoisonError::into_inner).digest_at(self.sm, loc)
+    }
+
+    /// Sorted `(Loc, digest_u128)` transition table for all `#pragma GCC/clang
+    /// diagnostic` transitions recorded in the TU (empty when none; Rule S-state).
+    #[must_use]
+    pub fn pragma_state_digest_points(&self) -> Vec<(Loc, u128)> {
+        if !self.has_pragmas.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        self.pragmas.read().unwrap_or_else(PoisonError::into_inner).digest_points()
+    }
+
     /// Installs a [`pragma_snapshot`](Self::pragma_snapshot): its current
     /// state takes effect at `at`, its stack is pushed.
     pub fn pragma_install(&self, at: Loc, snap: &PragmaSnapshot) {

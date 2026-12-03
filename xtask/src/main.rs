@@ -28,6 +28,7 @@ mod libstdcxx;
 mod local_paths;
 mod oracle;
 mod pgo;
+mod position_lint;
 mod release_gate;
 mod static_gaps;
 mod test;

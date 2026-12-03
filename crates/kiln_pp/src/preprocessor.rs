@@ -186,22 +186,57 @@ pub struct ObservedMacroUse {
     pub name: Symbol,
 }
 
-/// Which position- or counter-dependent builtin macro expanded.
+/// Which position- or state-dependent builtin macro expanded: the exact range
+/// of [`crate::Builtin::position_class`] excluding `Constant` (Rule C-pp).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum ObservedBuiltinMacroKind {
-    /// `__COUNTER__`.
-    Counter,
     /// `__LINE__`.
     Line,
-    /// `__FILE__` or `__FILE_NAME__`.
+    /// `__FILE__`.
     File,
+    /// `__FILE_NAME__`.
+    FileName,
     /// `__BASE_FILE__`.
     BaseFile,
+    /// `__INCLUDE_LEVEL__`.
+    IncludeLevel,
+    /// `__COUNTER__`.
+    Counter,
+    /// `__TIMESTAMP__`.
+    Timestamp,
+    /// `__DATE__`.
+    Date,
+    /// `__TIME__`.
+    Time,
 }
 
-/// One expansion of `__COUNTER__`, `__LINE__`, `__FILE__`, or `__BASE_FILE__`
-/// recorded in execution order when [`PpOptions::record_directives`] is
-/// enabled, mapped to its outermost file-level expansion site.
+impl ObservedBuiltinMacroKind {
+    /// Converts a non-constant [`crate::BuiltinPositionClass`] into its
+    /// observed-use kind (`None` for `Constant`).
+    #[must_use]
+    pub const fn from_position_class(c: crate::BuiltinPositionClass) -> Option<Self> {
+        use crate::{
+            BuiltinPositionClass as C, CoordinateBuiltinKind as K, StatefulBuiltinKind as S,
+        };
+        match c {
+            C::Constant => None,
+            C::Coordinate(K::Line) => Some(Self::Line),
+            C::Coordinate(K::File) => Some(Self::File),
+            C::Coordinate(K::FileName) => Some(Self::FileName),
+            C::Coordinate(K::BaseFile) => Some(Self::BaseFile),
+            C::Coordinate(K::IncludeLevel) => Some(Self::IncludeLevel),
+            C::Stateful(S::Counter) => Some(Self::Counter),
+            C::Stateful(S::Timestamp) => Some(Self::Timestamp),
+            C::Stateful(S::Date) => Some(Self::Date),
+            C::Stateful(S::Time) => Some(Self::Time),
+        }
+    }
+}
+
+/// One expansion of a non-`Constant` builtin macro recorded centrally in the
+/// dispatcher when [`PpOptions::record_directives`] is enabled, mapped to its
+/// outermost file-level expansion site alongside a 64-bit value digest
+/// (spec/ast.md §4.3.3, Rule C-pp).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ObservedBuiltinMacroUse {
     /// Outermost file-level expansion location (`sm.expansion_loc`).
@@ -212,6 +247,19 @@ pub struct ObservedBuiltinMacroUse {
     pub offset: u32,
     /// Which builtin macro expanded.
     pub kind: ObservedBuiltinMacroKind,
+    /// 64-bit FNV-1a digest of the expanded token spelling produced by the builtin.
+    pub value_digest: u64,
+}
+
+pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut h = OFFSET;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
 }
 
 fn fnv1a_128(bytes: &[u8]) -> u128 {
@@ -1119,7 +1167,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
     }
 
-    pub(crate) fn record_builtin_use(&mut self, at: Loc, kind: ObservedBuiltinMacroKind) {
+    pub(crate) fn record_builtin_use(
+        &mut self,
+        at: Loc,
+        kind: ObservedBuiltinMacroKind,
+        value_digest: u64,
+    ) {
         if !self.opts.record_directives || !at.is_valid() {
             return;
         }
@@ -1134,6 +1187,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 file,
                 offset,
                 kind,
+                value_digest,
             });
         }
     }

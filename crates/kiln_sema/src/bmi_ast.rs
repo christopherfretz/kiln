@@ -227,6 +227,7 @@ fn loc_key(
 /// The section path index of file `f` (the table's when `table` is set,
 /// else the recorder's, which adds it), or `None` for a file whose
 /// positions a replay does not reproduce.
+#[expect(clippy::disallowed_methods, reason = "position: BMI file table metadata")]
 fn file_index(
     bmi: &mut BmiState,
     table: Option<usize>,

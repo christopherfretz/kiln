@@ -131,6 +131,35 @@ impl Default for AmbientState {
     }
 }
 
+/// Closed coordinate channel read semantically by [`Sema`] (spec/ast.md
+/// §4.3.3, Rule C-sema).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum PosChannel {
+    /// Presumed line number (`__builtin_LINE()`, etc.).
+    Line = 0,
+    /// Presumed column number (`__builtin_COLUMN()`, etc.).
+    Column = 1,
+    /// Presumed remapped file path (`__builtin_FILE()`, etc.).
+    File = 2,
+    /// Presumed remapped file basename (`__builtin_FILE_NAME()`).
+    FileName = 3,
+    /// Combined `(file, line, column)` read (`std::source_location::current()`,
+    /// contract-violation site, `std::meta::source_location_of`).
+    SourceLoc = 4,
+}
+
+/// One semantic coordinate read logged by [`Sema::pos_read`] (8 bytes total).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosRead {
+    /// Source location whose coordinates were decoded.
+    pub loc: Loc,
+    /// Which coordinate channel(s) were read at `loc`.
+    pub channel: PosChannel,
+}
+
+const _: () = assert!(size_of::<PosRead>() == 8);
+
 /// Encapsulated ambient state of a translation unit (`Sema::ambient`).
 ///
 /// All fields are private to this module: reads go through [`Sema::ambient`]
@@ -146,6 +175,9 @@ pub(crate) struct Ambient {
     /// Rule A-pattern debug counter: number of [`Sema::ambient`] reads while
     /// `Sema::inst.stack` is non-empty (counted, not asserted, in Stage 2 r5).
     in_inst_reads: Cell<u64>,
+    /// Rule C-sema semantic coordinate read log (8 bytes per entry; only
+    /// populated when `Ast::decl_extents` is enabled; transient/not snapshotted).
+    pos_reads: Vec<PosRead>,
 }
 
 impl Snap for Ambient {
@@ -166,7 +198,7 @@ impl Snap for Ambient {
 
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
         let inner = AmbientState::get(r)?;
-        Ok(Self { inner, epoch: 0, in_inst_reads: Cell::new(0) })
+        Ok(Self { inner, epoch: 0, in_inst_reads: Cell::new(0), pos_reads: Vec::new() })
     }
 }
 
@@ -517,5 +549,43 @@ impl Sema<'_, '_> {
     #[must_use]
     pub fn reverted_traits(&self) -> &[Symbol] {
         &self.ambient.inner.reverted_traits
+    }
+
+    /// Logs a semantic coordinate read of `channel` at `loc` when declaration
+    /// extents are enabled (spec/ast.md §4.3.3, Rule C-sema).
+    #[inline]
+    pub(crate) fn note_pos_read(&mut self, loc: Loc, channel: PosChannel) {
+        if self.ast.decl_extents.is_on() && loc.is_valid() {
+            self.ambient.pos_reads.push(PosRead { loc, channel });
+        }
+    }
+
+    /// Decodes the presumed `(remapped_file, line, column)` of `loc` through
+    /// the single Rule C-sema funnel, logging each channel in `channels` when
+    /// declaration extents are enabled.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: logged through Sema::pos_read_presumed"
+    )]
+    pub(crate) fn pos_read_presumed(
+        &mut self,
+        loc: Loc,
+        channels: &[PosChannel],
+    ) -> (String, u32, u32) {
+        if self.ast.decl_extents.is_on() && loc.is_valid() {
+            for &channel in channels {
+                self.ambient.pos_reads.push(PosRead { loc, channel });
+            }
+        }
+        let sm = self.diags.sm();
+        match sm.presumed_line_col(loc) {
+            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
+            None => (String::new(), 0, 0),
+        }
+    }
+
+    /// Takes the semantic coordinate reads logged during this translation unit.
+    pub fn take_pos_reads(&mut self) -> Vec<PosRead> {
+        std::mem::take(&mut self.ambient.pos_reads)
     }
 }

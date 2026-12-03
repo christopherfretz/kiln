@@ -514,6 +514,7 @@ fn local_class_member(ast: &Ast, def: DeclId) -> bool {
 /// marked as part of the implementation (`-fmason-metadata-system-unit`,
 /// WP-1619): a kind 2 or kind 3 row's `file`, `line` and `SYSTEM`. The
 /// one place either kind computes `SYSTEM`; no hash input reads it.
+#[expect(clippy::disallowed_methods, reason = "position: mason metadata")]
 pub(crate) fn mason_place(
     sm: Option<&kiln_source::SourceManager>,
     opts: &crate::CodegenOptions,

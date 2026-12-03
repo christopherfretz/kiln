@@ -3507,7 +3507,7 @@ impl Sema<'_, '_> {
         };
         let ctx = self.srcloc_ctx();
         let e = self.builder().source_loc_expr(kind, ty, ctx, loc, rparen);
-        self.record_source_loc(e, loc, ctx, kind == SourceLocKind::SourceLocStruct);
+        self.record_source_loc(e, loc, ctx, 1u8 << (kind as u8));
         if matches!(kind, SourceLocKind::Function | SourceLocKind::SourceLocStruct) {
             self.mark_function_name_dependent(e, ctx);
         }
@@ -3543,7 +3543,15 @@ impl Sema<'_, '_> {
                 _ => return,
             }
         }
-        self.record_source_loc(e, loc, ctx, location);
+        let mask = if location {
+            SRC_LOC_STRUCT_BIT
+        } else {
+            (1u8 << SourceLocKind::File as u8)
+                | (1u8 << SourceLocKind::FileName as u8)
+                | (1u8 << SourceLocKind::Line as u8)
+                | (1u8 << SourceLocKind::Column as u8)
+        };
+        self.record_source_loc(e, loc, ctx, mask);
     }
 
     /// The type `std::source_location::__impl`, spelled with its scope as
@@ -3639,16 +3647,37 @@ impl Sema<'_, '_> {
     /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`
     /// with `getExpansionRange(Loc).getEnd()`, kiln's expansion location);
     /// `location` builds the `__impl` object too.
-    fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, location: bool) {
+    fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, kinds_mask: u8) {
+        use crate::ambient::PosChannel;
+        let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
+        let mut channels = [PosChannel::Line; 4];
+        let mut nch = 0usize;
+        if location {
+            channels[nch] = PosChannel::SourceLoc;
+            nch += 1;
+        } else {
+            if kinds_mask & (1u8 << SourceLocKind::Line as u8) != 0 {
+                channels[nch] = PosChannel::Line;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::Column as u8) != 0 {
+                channels[nch] = PosChannel::Column;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
+                channels[nch] = PosChannel::File;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
+                channels[nch] = PosChannel::FileName;
+                nch += 1;
+            }
+        }
         // The file as `-fkiln-source-path-style=` spells it (clang's as
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let sm = self.diags.sm();
-        let (file, line, column) = match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
-            None => (String::new(), 0, 0),
-        };
+        let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
         let (plain, pretty) = self.predefined_function_names(ctx);
         let Some(file_p) = self.srcloc_string(&file, SrcLocRole::File, ctx) else { return };
@@ -3841,11 +3870,8 @@ impl Sema<'_, '_> {
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let sm = self.diags.sm();
-        let (file, line, column) = match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
-            None => (String::new(), 0, 0),
-        };
+        let (file, line, column) =
+            self.pos_read_presumed(loc, &[crate::ambient::PosChannel::SourceLoc]);
         let file = self.reflection_string(&file, false)?;
         let function = self.reflection_string(function, false)?;
         self.source_location_object(file, function, line, column)
@@ -3957,7 +3983,7 @@ impl Sema<'_, '_> {
         let kinds = self.default_arg_srcloc_kinds(param);
         if kinds != 0 {
             let ctx = self.srcloc_ctx();
-            self.record_source_loc(e, call_begin, ctx, kinds & SRC_LOC_STRUCT_BIT != 0);
+            self.record_source_loc(e, call_begin, ctx, kinds);
             // An immediate invocation in the argument is evaluated where
             // the call is built (clang's rewritten default argument), so
             // it sees the function name as it is now.
@@ -3987,7 +4013,7 @@ impl Sema<'_, '_> {
     ) {
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {
-            self.record_source_loc(e, loc, ctx, kinds & SRC_LOC_STRUCT_BIT != 0);
+            self.record_source_loc(e, loc, ctx, kinds);
             if self.default_arg_has_immediate(field, 0) {
                 self.srcloc.deferred.retain(|&(x, _)| x != e);
             }

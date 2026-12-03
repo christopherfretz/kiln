@@ -183,7 +183,9 @@ use kiln_ast::{Ast, AstBuilder, DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_source::{Loc, Span};
 
-pub use ambient::{AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot};
+pub use ambient::{
+    AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
+};
 pub use bmi_ast::CarriedSection as CarriedConstants;
 pub use bmi_image::{CensusRow, ImageCensus, ModuleImage};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
