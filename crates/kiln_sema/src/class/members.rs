@@ -181,6 +181,7 @@ impl Sema<'_, '_> {
         let ctx = self.ast.definition(ctx).unwrap_or(ctx);
         let loc = d.name_loc();
         let mut prev_ok = None;
+        let mut explicit_member_spec = false;
         // The member an invalid redeclaration's attributes are still
         // checked against (`after_def_prev`).
         let mut attr_prev = None;
@@ -270,8 +271,10 @@ impl Sema<'_, '_> {
                 Some(_) if ds.type_error || !ds.has_type_specifier() => invalid = true,
                 Some(p) if self.kind_of(p) == DeclKind::Var => {
                     let p = self.ast.latest(p);
+                    let first_p = self.ast.first(p);
                     let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
                     let compatible = self.redecl_var_types_compatible(pty, ty);
+                    explicit_member_spec = self.is_explicit_member_var_spec_decl(ctx, p);
                     let prev_def = self.ast.redecls_of(p).find(|&x| self.ast.is_var_definition(x));
                     // [depr.static.constexpr]: an out-of-class declaration
                     // without an initializer of an inline (constexpr)
@@ -279,10 +282,12 @@ impl Sema<'_, '_> {
                     let redundant = d.init_style.is_none()
                         && prev_def.is_some_and(|x| self.ast.is_in_class_static(x));
                     // [temp.expl.spec]/14: `template<> int C<char>::n;`
-                    // after the definition only redeclares it.
+                    // (and an out-of-class declaration of a static data member
+                    // of a nested member class inside a class-scope explicit
+                    // specialization) after the definition only redeclares it.
                     let spec_decl = d.init_style.is_none()
-                        && self.has_explicit_spec_head()
-                        && self.ast.member_spec_info(self.ast.first(p)).is_some();
+                        && explicit_member_spec
+                        && self.ast.member_spec_info(first_p).is_some();
                     let prev_def = prev_def.filter(|_| !redundant);
                     // The errors follow the attributes' warnings when the
                     // attributes are still checked (WP-1848).
@@ -300,7 +305,7 @@ impl Sema<'_, '_> {
                         }
                     }
                     if compatible {
-                        let replaced_deferred = if self.has_explicit_spec_head() {
+                        let replaced_deferred = if explicit_member_spec {
                             let r = self.act_on_explicit_member_var_spec(p, loc);
                             if r.is_none() {
                                 invalid = true;
@@ -334,8 +339,7 @@ impl Sema<'_, '_> {
                                 // explicit specialization still inherit from
                                 // earlier ones ([temp.expl.spec]).
                                 let inherit_prev = !(replaced_deferred
-                                    || (self.has_explicit_spec_head()
-                                        && self.ast.is_in_class_static(p)));
+                                    || (explicit_member_spec && self.ast.is_in_class_static(p)));
                                 if inherit_prev && pspec.is_constexpr() {
                                     spec = spec.with_constexpr(true);
                                 }
@@ -379,7 +383,7 @@ impl Sema<'_, '_> {
         // [dcl.constinit]/1 (WP-1834); an explicit specialization declares
         // another variable.
         if let Some(p) = prev_ok
-            && !self.has_explicit_spec_head()
+            && !explicit_member_spec
             && self.constinit_added_too_late(p, ds)
         {
             spec = spec.with_constinit(false);
@@ -416,6 +420,31 @@ impl Sema<'_, '_> {
             self.initializing = Some(v);
         }
         v
+    }
+
+    /// Whether an out-of-line declaration of static data member `p` in class
+    /// `ctx` is an explicit member specialization ([temp.expl.spec]/1, /5, /14;
+    /// WP-4159): either headed by `template<>`, or naming a member of an
+    /// implicitly instantiated member class (such as `O<char>::I<int>::Nn::x`,
+    /// where the enclosing class-scope explicit specialization `I<int>` takes
+    /// no `template<>` header, yet `Nn` itself is an instantiated member class).
+    fn is_explicit_member_var_spec_decl(&self, ctx: DeclId, p: DeclId) -> bool {
+        if self.has_explicit_spec_head() {
+            return true;
+        }
+        if self.templ.cur.is_some()
+            || !self.inst.stack.is_empty()
+            || self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        let cfirst = self.ast.first(ctx);
+        let pfirst = self.ast.first(p);
+        self.ast.member_spec_info(pfirst).is_some()
+            && self.ast.member_spec_info(cfirst).is_some_and(|(_, m)| {
+                m.kind != SpecKind::ExplicitSpecialization
+                    && !self.ast.has_written_out_of_class_member_def(cfirst)
+            })
     }
 
     /// Whether `constexpr` makes a static data member inline here

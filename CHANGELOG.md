@@ -28,6 +28,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and out-of-line specializations while preserving exact mangling and linkage
   for matching templates.
 
+### Fixed (WP-4159)
+
+- Out-of-line declarations of static data members of implicitly instantiated
+  nested member classes inside class-scope explicit specializations (such as
+  `constexpr int O<char>::I<int>::Nn::x;` and
+  `const int O<char>::I<int>::Nn::x;`) are now recognized as explicit member
+  specializations (`Sema::is_explicit_member_var_spec_decl`):
+  - C++17+ declaration-only `constexpr` declarations without an initializer are
+    accepted rather than rejected as uninitialized `constexpr` definitions
+    (while pre-C++17 mode rejects uninitialized `constexpr` explicit member
+    specialization declarations, and odr-using an undefined inline variable or
+    specializing after an instantiating use is diagnosed, matching Clang 19
+    and 22).
+  - Out-of-line `const` declarations without an initializer are declaration-only
+    (`external constant`) rather than emitting duplicate strong definitions
+    across translation units, and non-`constexpr` out-of-line definitions do
+    not inherit `constexpr`/`inline` from the primary pattern.
+  - `Ast::has_written_out_of_class_member_def` now requires `is_var_definition`
+    for variable redeclarations so non-defining out-of-line redeclarations do
+    not suppress instantiation linkage.
+  - Added IR linkage and two-TU linking regression coverage across C++14–C++26
+    for nested member static data members and `constexpr` static member
+    variable-template explicit specializations inside class-scope explicit
+    specializations (`O<char>::I<int>::vt<long>`, `O<char>::I<int>::Nn::nvt<long>`).
+  Zero PCH/BMI schema change.
+
 ### Fixed (WP-4086)
 
 - `FriendView::binding` now answers for non-macro declaring

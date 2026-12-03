@@ -1873,7 +1873,10 @@ impl Sema<'_, '_> {
             return Some(false);
         };
         let after_inst = match info.kind {
-            SpecKind::ImplicitInstantiation => self.ast.decls.get(first).has(DeclFlags::USED),
+            SpecKind::ImplicitInstantiation => {
+                self.ast.decls.get(first).has(DeclFlags::USED)
+                    || info.point_of_instantiation != Loc::INVALID
+            }
             SpecKind::ExplicitInstantiationDeclaration
             | SpecKind::ExplicitInstantiationDefinition => true,
             SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,

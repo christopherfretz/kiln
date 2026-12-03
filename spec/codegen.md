@@ -231,7 +231,11 @@ clang's `CodeGenModule` pipeline:
    and replays them through `emit_global_*` in that order, which is
    clang's `HandleTopLevelDecl` of each instantiation (a static data
    member's replayed definition is its instantiated out-of-line
-   redeclaration, initializer or not: `template<class T> T A<T>::s;`; a
+   redeclaration, initializer or not: `template<class T> T A<T>::s;`;
+   `instantiated_var_def` selects a redeclaration that is either a
+   variable definition (`is_var_definition`) or a variable-template
+   specialization (`TemplLinkKind::Specialization`) and has either an
+   initializer or an in-class `static inline` definition (WP-4113); a
    variable template specialization used before its template was
    defined has no redeclaration and is replayed itself, WP-238).
 
@@ -5011,7 +5015,7 @@ enclosing class (`Cg::explicit_inst_kind`):
 | implicit instantiation (function, variable, member) | `GVA_DiscardableODR` | `linkonce_odr` in its own COMDAT, deferred until used |
 | explicit specialization (`template<>`), non-inline | `GVA_StrongExternal` | strong `external` (`dso_local`); structors use C1/D1 aliases |
 | explicit specialization, inline / constexpr | `GVA_DiscardableODR` | `linkonce_odr` |
-| explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`) |
+| explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572, WP-4159) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`; also applies to static data members of nested member classes inside class-scope explicit specializations, `O<char>::I<int>::Nn::x`, and `Ast::has_written_out_of_class_member_def` counts only defining variable redeclarations) |
 | under an explicit instantiation definition | `GVA_StrongODR` | `weak_odr` in its own COMDAT, never deferred; vtable/RTTI `weak_odr`; C2/D2 in a C5/D5 COMDAT with `weak_odr` C1/D1 aliases |
 | under an explicit instantiation declaration | `GVA_AvailableExternally` (only defined when optimizing) | no definition; references name the external symbol; vtable an `external` declaration |
 | GNU `weak`, with a body, under an explicit instantiation declaration (or GNU inline) | `GVA_AvailableExternally`, but `weak` is tested first | `weak`, deferred until used (emitted unused when also GNU `used`: the emission query's `Always(Retained)`, spec/landed/abi/WP-3867.md rules 3 and 7), at every `-O` level; no COMDAT (a destructor keeps its D5 COMDAT, D1 an alias); `tests/codegen/weak_extern_template.cpp` (WP-3867) |
