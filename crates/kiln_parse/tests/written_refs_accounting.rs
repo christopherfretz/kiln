@@ -1554,11 +1554,7 @@ fn expected_ule_found(
         .map(|(d, shadow)| {
             let target = ast.strip_shadow(d);
             let decl = ast.first(target);
-            let found = match shadow {
-                Some(s) if s != d && s != target => s,
-                _ if d != target => d,
-                _ => decl,
-            };
+            let found = shadow.unwrap_or(d);
             FoundDecl { decl, found }
         })
         .collect()
@@ -1575,8 +1571,7 @@ fn expected_oper_found(
         .map(|c| {
             let target = ast.strip_shadow(c.decl);
             let decl = ast.first(target);
-            let found = if c.found != c.decl && c.found != target { c.found } else { decl };
-            FoundDecl { decl, found }
+            FoundDecl { decl, found: c.found }
         })
         .collect()
 }
@@ -2109,6 +2104,7 @@ struct RouteCheck {
     adl: usize,
     routes: usize,
     presence: usize,
+    found_decl: usize,
     bad: Vec<String>,
 }
 
@@ -2550,7 +2546,156 @@ fn verify_routes_and_bringers_in(
         );
     }
 
-    Some(RouteCheck { adl: adl_checked, routes: route_checked, presence: presence_checked, bad })
+    let mut found_decl_checked = 0usize;
+    // WP-4083 invariant (spec/ast.md §18.12.3, §18.16.4): every FoundDecl
+    // records `decl == first(strip_shadow(found))`, and whenever both a
+    // definition-time FoundDecl and an Ordinary Route exist (either on the
+    // pattern's cached ordinary routes or on a specialization/substitution
+    // row), `FoundDecl.found` agrees with `Route.found` (exact equality when
+    // one visible declaration is reached, membership when multiple scopes
+    // expose distinct redeclarations of the same entity).
+    for &(id, _) in refs.found_rows() {
+        let Some(set) = refs.found_at_definition(id) else { continue };
+        for fd in set.decls {
+            let want_decl = ast.first(ast.strip_shadow(fd.found));
+            if fd.decl != want_decl {
+                bad.push(format!(
+                    "entry#{id:?}: FoundDecl.decl {:?} != first(strip_shadow(found {:?})) = {want_decl:?}",
+                    fd.decl, fd.found
+                ));
+            }
+            if let Some(ord_routes) = refs.pattern_ord_routes(id, fd.decl) {
+                found_decl_checked += 1;
+                let ord_founds: Vec<_> = ord_routes
+                    .iter()
+                    .filter(|rt| matches!(rt.kind, RouteKind::Ordinary { .. }))
+                    .map(|rt| rt.found)
+                    .collect();
+                if ord_founds.is_empty() || !ord_founds.contains(&fd.found) {
+                    bad.push(format!(
+                        "entry#{id:?}: FoundDecl.found {:?} disagrees with pattern_ord_routes {ord_founds:?} (decl={:?})",
+                        fd.found, fd.decl
+                    ));
+                }
+            }
+        }
+    }
+    let mut check_row_found_agrees =
+        |label: &str,
+         entry: kiln_ast::written_refs::WrittenRefId,
+         routes: &[Route],
+         search: Option<&kiln_ast::written_refs::OperSearch>| {
+            if let Some(set) = refs.found_at_definition(entry)
+                && !set.dependent_base()
+                && !set.unresolved_using()
+            {
+                let mut ord_keys: Vec<kiln_ast::DeclId> = Vec::new();
+                for rt in routes {
+                    if matches!(rt.kind, RouteKind::Ordinary { .. }) {
+                        let key = ast.first(ast.strip_shadow(rt.found));
+                        if !ord_keys.contains(&key) {
+                            ord_keys.push(key);
+                        }
+                    }
+                }
+                for key in ord_keys {
+                    let ord_founds: Vec<_> = routes
+                        .iter()
+                        .filter(|rt| {
+                            matches!(rt.kind, RouteKind::Ordinary { .. })
+                                && ast.first(ast.strip_shadow(rt.found)) == key
+                        })
+                        .map(|rt| rt.found)
+                        .collect();
+                    let matching: Vec<_> = set.decls.iter().filter(|fd| fd.decl == key).collect();
+                    found_decl_checked += 1;
+                    if matching.is_empty() {
+                        bad.push(format!(
+                        "{label}: Ordinary route for {key:?} ({ord_founds:?}) has no matching FoundDecl in found_at_definition"
+                    ));
+                    } else {
+                        for fd in matching {
+                            if !ord_founds.contains(&fd.found) {
+                                bad.push(format!(
+                                "{label}: FoundDecl.found {:?} != Ordinary Route.found {ord_founds:?} (decl={key:?})",
+                                fd.found
+                            ));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(s) = search {
+                let mut adl_keys: Vec<kiln_ast::DeclId> = Vec::new();
+                for rt in routes {
+                    if matches!(
+                        rt.kind,
+                        RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. }
+                    ) {
+                        let key = ast.first(ast.strip_shadow(rt.found));
+                        if !adl_keys.contains(&key) {
+                            adl_keys.push(key);
+                        }
+                    }
+                }
+                for key in adl_keys {
+                    let adl_founds: Vec<_> = routes
+                        .iter()
+                        .filter(|rt| {
+                            matches!(
+                                rt.kind,
+                                RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. }
+                            ) && ast.first(ast.strip_shadow(rt.found)) == key
+                        })
+                        .map(|rt| rt.found)
+                        .collect();
+                    for fs in s.adl.into_iter().flatten() {
+                        for fd in refs.found_set(fs).decls {
+                            if fd.decl == key {
+                                found_decl_checked += 1;
+                                if !adl_founds.contains(&fd.found) {
+                                    bad.push(format!(
+                                    "{label}: OperSearch ADL FoundDecl.found {:?} != ADL Route.found {adl_founds:?} (decl={key:?})",
+                                    fd.found
+                                ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    for (id, _) in refs.iter() {
+        check_row_found_agrees(&format!("entry#{id:?}"), id, refs.routes(id), refs.search(id));
+    }
+    for (id, r) in refs.specs() {
+        check_row_found_agrees(
+            &format!("spec#{id:?}"),
+            r.entry,
+            refs.spec_routes(r),
+            refs.spec_search(id),
+        );
+    }
+    for (kid, _) in refs.subst_keys() {
+        for (i, r) in refs.subst_rows(kid).iter().enumerate() {
+            if r.flags & SUBST_DEPENDENT == 0 {
+                check_row_found_agrees(
+                    &format!("subst#{kid:?}[{i}]"),
+                    r.entry,
+                    refs.subst_routes(r),
+                    None,
+                );
+            }
+        }
+    }
+
+    Some(RouteCheck {
+        adl: adl_checked,
+        routes: route_checked,
+        presence: presence_checked,
+        found_decl: found_decl_checked,
+        bad,
+    })
 }
 
 /// WP-3885 invariant check (A1, A2, C1, C3, C4) over the written-reference
@@ -2563,15 +2708,16 @@ fn routes_and_bringers_satisfy_invariants() {
     let mut total_adl = 0usize;
     let mut total_routes = 0usize;
     let mut total_presence = 0usize;
+    let mut total_found_decl = 0usize;
     let mut bad = Vec::new();
     for d in dirs {
         let dir = conformance().join(d);
         let files = cpp_files(&dir);
         let base = dir.clone();
-        let (tus, adl, rts, presence, b) = std::thread::Builder::new()
+        let (tus, adl, rts, presence, fd, b) = std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn(move || {
-                let (mut tus, mut adl, mut rts, mut presence) = (0, 0, 0, 0);
+                let (mut tus, mut adl, mut rts, mut presence, mut fd) = (0, 0, 0, 0, 0);
                 let mut b = Vec::new();
                 for f in &files {
                     let Ok(src) = std::fs::read_to_string(f) else { continue };
@@ -2587,11 +2733,12 @@ fn routes_and_bringers_satisfy_invariants() {
                     adl += c.adl;
                     rts += c.routes;
                     presence += c.presence;
+                    fd += c.found_decl;
                     for e in c.bad {
                         b.push(format!("{shown}: {e}"));
                     }
                 }
-                (tus, adl, rts, presence, b)
+                (tus, adl, rts, presence, fd, b)
             })
             .expect("spawn")
             .join()
@@ -2600,19 +2747,25 @@ fn routes_and_bringers_satisfy_invariants() {
         total_adl += adl;
         total_routes += rts;
         total_presence += presence;
+        total_found_decl += fd;
         for e in b {
             bad.push(format!("{d}/{e}"));
         }
     }
     eprintln!(
-        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {} violations",
+        "WP-3885/WP-4083 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {total_found_decl} FoundDecl/Route pairs | {} violations",
         bad.len()
     );
     assert!(
-        total_adl > 500 && total_routes > 1000 && total_presence > 1000,
-        "too few rows checked ({total_adl}, {total_routes}, {total_presence})"
+        total_adl > 500 && total_routes > 1000 && total_presence > 1000 && total_found_decl > 500,
+        "too few rows checked ({total_adl}, {total_routes}, {total_presence}, {total_found_decl})"
     );
-    assert!(bad.is_empty(), "{} WP-3885 invariant violations:\n{}", bad.len(), bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "{} WP-3885/WP-4083 invariant violations:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
 }
 
 /// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
@@ -2628,10 +2781,11 @@ fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
         .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
     let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
     eprintln!(
-        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} violations",
+        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} FoundDecl/Route pairs | {} violations",
         c.adl,
         c.routes,
         c.presence,
+        c.found_decl,
         c.bad.len()
     );
     assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
@@ -2706,4 +2860,86 @@ int extc_x = cf(A::T{});
         .expect("source must compile without errors");
     assert!(adl >= 1 && rts >= 15, "too few rows checked ({adl}, {rts})");
     assert!(bad.is_empty(), "invariant violations:\n{}", bad.join("\n"));
+}
+
+/// WP-4083 invariant (`FoundDecl.found == Route.found` where both exist) on a
+/// self-contained TU exercising reopened namespaces, overload sets, function
+/// templates, template-ids, operators (including `OperSearch::adl`), non-call
+/// `&f`, block-scope `extern`, cross-namespace `extern "C"`, using-shadows, and
+/// templates defined between namespace openings.
+#[test]
+fn found_decl_matches_route_found_on_redeclarations() {
+    let src = "\
+namespace N {
+  void f(int);
+  void f(double);
+  void solo(int);
+  template <class U> void ft(U);
+  struct Box { int x; };
+  int operator+(Box, Box);
+  bool operator==(Box, Box);
+}
+namespace N {
+  void f(int) {}
+  void f(double) {}
+  void solo(int) {}
+  template <class U> void ft(U) {}
+  int operator+(Box a, Box b) { return a.x + b.x; }
+  bool operator==(Box a, Box b) { return a.x == b.x; }
+}
+namespace Mid {
+  struct Tag {};
+  void mf(Tag);
+}
+using namespace Mid;
+template <class T> void between(T x) { mf(x); }
+namespace Mid { void mf(Tag) {} }
+namespace Sh {
+  using N::f;
+  using N::ft;
+  template <class T> void via_shadow(T t) {
+    f(t);
+    ft(t);
+    ft<T>(t);
+  }
+}
+namespace ExtA { extern \"C\" void cf(int); }
+namespace ExtB {
+  extern \"C\" void cf(int);
+  template <class T> void call_cf(T x) { cf(x); }
+}
+void blk(int);
+void blk(double);
+template <class T> void call_blk(T x) {
+  void blk(int);
+  void blk(double);
+  blk(x);
+}
+using namespace N;
+template <class T> void use_redecl(T t) {
+  f(t);
+  (f)(t);
+  solo(t);
+  ft(t);
+  ft<T>(t);
+  void (*p)(T) = &f; (void)p;
+}
+template <class T> void use_ops(T t, Box b) {
+  (void)(t + b);
+  (void)(t == b);
+}
+void run() {
+  N::Box b{1};
+  use_redecl(1);
+  use_ops(b, b);
+  between(Mid::Tag{});
+  Sh::via_shadow(1);
+  ExtB::call_cf(1);
+  call_blk(1);
+}
+";
+    let c = verify_routes_and_bringers_in(Path::new("wp4083_redecl.cpp"), src, None)
+        .expect("source must compile without errors");
+    assert!(c.found_decl >= 20, "too few FoundDecl/Route pairs checked ({})", c.found_decl);
+    assert!(c.bad.is_empty(), "WP-4083 invariant violations:\n{}", c.bad.join("\n"));
 }

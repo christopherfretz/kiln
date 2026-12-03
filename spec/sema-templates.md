@@ -2938,13 +2938,23 @@ member templates):
    class instantiation and `spec_args`). Test:
    `temp.expl.spec/member-partial-spec-of-implicit-spec-run.cpp`.
 
-**Constructors and destructors of an implicit instantiation**
+**Constructors, destructors, and conversion functions of an implicit instantiation**
 (`template<> A<int>::A(int) {...}`, [temp.expl.spec]/1): the out-of-line
 redeclaration marks the member specialization explicit
 (`mark_member_explicit_spec`) and consumes the `template<>` head, so the
 block-scope declarations of its body are not under it (`int i(n);` there is
 a local, not an extraneous variable specialization; WP-803,
 `temp.expl.spec/special-member-spec-body-locals-run.cpp`).
+For a member without an instantiating use, the first explicit
+specialization clears the instantiated declaration's inline flags
+([temp.expl.spec]/12). Constructors and conversion functions specialized
+after a use that instantiates them receive the ordinary member
+diagnostic ([temp.expl.spec]/7). A runtime use can leave a destructor's
+body deferred. A later explicit specialization supplies that body and
+retains the used declaration's inline status, as in clang.
+Tests include `codegen/member_specialization_inline.cpp`,
+`codegen/destructor_specialization_after_use.cpp`, and
+`temp.expl.spec/member-conversion-specialization-after-use.cpp`.
 
 **Member classes and member enumerations of an implicit instantiation**
 ([temp.expl.spec]/1, /5, /7; WP-206), such as `template<> struct
@@ -4140,6 +4150,15 @@ and the §6.2 tests.
 with a `VarTemplateSpecialization` decl.
 - The type is substituted immediately: the expression needs it.
 - Partial specializations are selected as in §4.4.
+- A concrete class-scope explicit specialization can have a member
+  variable template redeclared out of line (WP-4100). An initialized
+  redeclaration on the concrete member's own chain supplies the
+  definition. Substitution uses the levels of its template head.
+  Specializations formed before that definition can find it when
+  their initializer is instantiated, including at an explicit
+  instantiation definition after an `extern template` declaration.
+  A redeclaration of that concrete member without an initializer
+  remains a declaration.
 - A template declared with a placeholder anywhere in its type (`auto`,
   `auto&`, `const auto*`; `contains_undeduced_auto`, not only a
   top-level `auto`) instantiates its initializer at the specialization
@@ -5284,10 +5303,9 @@ member is an error at its instantiation
 - Warnings and remarks are held back in `SfinaeState.warnings` (WP-392).
   What counts is the diagnostic's class, not its mapped severity: a
   warning that `-Werror` turns into an error is held back like any
-  warning and does not fail the substitution (clang's SFINAE response
-  is per diagnostic id; WP-418,
+  warning (WP-418,
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
-  A warning whose default mapping is an error still fails it.
+  A warning whose default mapping is an error follows the same rule.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
   (`is_sfinae_failure`): the designated-initializer order/override
   ExtWarns (spec/sema.md), the regular-vs-reversed rewritten-operator
@@ -5302,8 +5320,10 @@ member is an error at its instantiation
   `#pragma GCC diagnostic ignored "-Wnarrowing"` or `-Wno-narrowing`
   still sees the substitution fail (WP-685,
   `tests/conformance/temp.deduct.general/narrowing-ignored-still-substitution-failure.cpp`),
-  and `-Winjected-class-name` (the next row's injected-class-name taken
-  despite its keyword).
+  `-Winjected-class-name` (the next row's injected-class-name taken
+  despite its keyword), C++17 bool increment ([expr.pre.incr]/1,
+  `-Wincrement-bool`), and string literal conversion to `char*` since
+  C++11 (`-Wwritable-strings`, WP-4084).
   When function template deduction forms a specialization, the ones its
   signature substitution produced move to
   `TemplState.suppressed_diags: FxHashMap<DeclId, Vec<Diag>>`, keyed by
@@ -9538,22 +9558,24 @@ instantiation report has no row for what follows the fatal).
   frame. With less than 1 MiB remaining, the fatal error is "kiln:
   stack exhausted during template instantiation; reduce nesting or raise
   -fkiln-stack-size", followed by the instantiation stack.
-- The sema thread is spawned with `-fkiln-stack-size`, default 256 MiB.
-  This is reserved address space; pages are committed lazily.
-- `stress/template-depth-1024.cpp` asserts that depth 1024 of the worst
-  bench pattern uses less than ¼ of the default stack.
+- The sema thread uses the stack selected by the driver or
+  `-fkiln-stack-size`. This reserves address space and commits pages
+  lazily.
 
 *Landed (WP-086).*
 - `kiln_sema::stack_guard`: `StackGuard { base, size }` is installed per
   thread (`StackGuard::install(size)`, a thread-local) by the driver's
   `main` on the compiling thread; a thread without one (unit tests,
   library callers) never trips. The red zone is 1 MiB (`RED_ZONE`).
-- **Default 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below), not
-  256 MiB: one instantiation level of the `R<N>::v` chain costs up to
-  ~300 KiB in a debug build, so 256 MiB does not reach the default depth
-  1024 there. `-fkiln-stack-size=N[K|M|G]` (last valid one wins; values
-  below 4 MiB are raised to 4 MiB; a malformed value is
-  `drv_invalid_value`).
+- **Default up to 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below). On
+  Linux a finite soft address-space limit selects one quarter of the
+  limit, clamped to 4 MiB–1 GiB. An unlimited or unavailable limit uses
+  1 GiB. The last valid `-fkiln-stack-size=N[K|M|G]` overrides the default.
+  Values below 4 MiB are raised to 4 MiB and a malformed value is
+  `drv_invalid_value`. The `R<1023>::v` chain compiles with a 64 MiB stack
+  in a debug build. The driver test exercises 4,096 nested constexpr
+  calls under a 768 MiB cap with the default stack and
+  `-fconstexpr-depth=8192`.
 - The fatal is `sema_stack_exhausted`: "kiln: stack exhausted during
   {parsing|template instantiation|constant evaluation}; reduce nesting
   or raise -fkiln-stack-size", where the phase is the checking site:
@@ -9574,7 +9596,8 @@ instantiation report has no row for what follows the fatal).
   frame push or the Oven entry for `N - 1` trips first depends on frame
   sizes). Both are `skip(clang)`: clang stops at its
   bracket depth (256) and its own depth/stack handling instead.
-- With the default 1 GiB, 50,000 parentheses parse without a trip
+- With an unlimited address space and the default 1 GiB stack, 50,000
+  parentheses parse without a trip
   (debug 0.11 s); depth 100000 hits `-ftemplate-depth` in release and
   the guard (during constant evaluation, at depth ~22,500) in debug.
 - The native stack each depth limit costs per level (instantiation
@@ -10206,10 +10229,9 @@ first instead of emitting them (§5.7).
     (default 10, 0 = all) and `-fkiln-instantiation-report[=all|json|text]`
     (the report goes to stderr; timing only with the flag);
     `ArgError::InvalidFlagValue` maps to `drv_invalid_value`;
-  - `main` runs the compile on a thread with a 1 GiB reserved stack.
-    *WP-086:* this is now the Q4 sema thread, sized by
-    `-fkiln-stack-size` (default 1 GiB) with `StackGuard` installed
-    (§10.3).
+  - `main` runs the compile on the Q4 sema thread with `StackGuard`
+    installed. Its stack defaults to up to 1 GiB and
+    `-fkiln-stack-size` overrides it (§10.3).
 - `kiln_diag`: the instantiation notes, `sema_template_recursion_depth`
   (fatal), the undefined-template, arity, argument-kind, nested-name and
   `typename` errors, appended at the end of the tables.
@@ -12059,9 +12081,9 @@ Each question has a recommendation (R).
    256 MiB reserved stack, plus `StackGuard` with a 1 MiB red zone. The
    alternative is a `stacker`-style segmented stack, which needs `unsafe`
    in a dependency and conflicts with the unsafe policy.
-   **Decided (WP-086):** the dedicated thread and `StackGuard` as
-   recommended, with a **1 GiB** default: a debug build needs more than
-   256 MiB for depth 1024, and the reservation costs only address space.
+   **Decided (WP-086, WP-4077):** the dedicated thread and `StackGuard`
+   with a default of up to 1 GiB. A finite Linux address-space limit
+   reduces the reservation (§10.3).
 5. **Q5: Oven reentrancy (R-OVEN-1) and `EvalKind::Constraint`.** **R:**
    the Oven owner confirms that nested evaluation from bridge callbacks
    works (`ensure_body(…, &mut Oven)`). Otherwise fall back to "no
@@ -12123,7 +12145,7 @@ Each question has a recommendation (R).
 | Q1 | Concepts are M3. ROADMAP M3/M4 edited. |
 | Q2 | Pack indexing (P2662) is M3, in WP-072. ROADMAP edited. |
 | Q3 | Implement non-dependent subtree sharing in WP-070a behind `-fno-share-nondependent`; `ExprDeps::LOCAL` is added to ast.md §5 by that WP; keep it only if the report shows ≥15% `inst.bytes` saved on `libcxx_m3.cpp`, else remove the code (no dead flags). WP-070a could not measure it (§14 Q3), so it moves to WP-071 with the same rule; nothing landed. |
-| Q4 | Dedicated sema thread (1 GiB reserved stack by default — 256 MiB until WP-086 measured debug builds — `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
+| Q4 | Dedicated sema thread (up to 1 GiB by default, reduced under finite Linux address-space limits as described in §10.3, `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
 | Q5 | R-OVEN-1 accepted: the Oven supports nested `evaluate` from bridge callbacks (a stack of `EvalContext`s; the frame space uses marks per context and is reset only when the outermost context ends; budget shared, `depth` counts nested contexts). It lands in **WP-061b** (which already reworks `mem.rs` reset) with `EvalKind::Constraint`; `ensure_body(&mut self, f, oven: &mut Oven)` is the contract. No fallback. |
 | Q6 | R-OVEN-2 accepted: frozen values are hash-consed by content in `ConstStore` (WP-061b, `frozen_bytes` counts only new values). |
 | Q7 | Constexpr function templates are instantiated immediately at odr-use, as clang. |

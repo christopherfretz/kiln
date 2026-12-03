@@ -744,8 +744,8 @@ points, thunks and method indices are clang's.
   - `Thunk.this_class` is the class of `Thunk.method`.
 - **Bounds.** Every walk is bounded. The following answer `TooComplex`
   and never panic:
-  - a dynamic chain deeper than 4096 (`MAX_DYNAMIC_DEPTH`: the builders
-    recurse once per level, as clang's do, on kiln's 1 GiB stack);
+  - a dynamic chain deeper than 4096 (`MAX_DYNAMIC_DEPTH`). The builders
+    recurse once per level on the compiler worker's stack, as clang's do.
   - more than `MAX_SUBOBJECTS` base paths;
   - more than 2^26 builder steps in one query (a vtable group, a
     construction group or a VTT; `Classes::refuel`). Every recursive
@@ -2324,6 +2324,18 @@ answer type, the rule order, the
 vtable mapping, the closed `Unknown` list, the USED contract for pure
 virtual functions and the differential test are in
 `spec/landed/abi/WP-3867.md`.
+
+For an externally linked member class of an implicitly instantiated
+class template, an explicit instantiation that first completes the class
+sets its vtable emission kind (WP-4101). A definition gives the vtable,
+emitted RTTI and typeinfo name `weak_odr` linkage. A declaration expects
+the definitions elsewhere. If a prior use completed the class, its
+vtable and RTTI keep their implicit `linkonce_odr` linkage. A later
+explicit instantiation definition can request these tables even when the
+prior use only needed a complete type. If an earlier
+`extern template` completed it, its vtable remains external. In both
+cases, a later explicit instantiation definition still instantiates its
+members at that point.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
