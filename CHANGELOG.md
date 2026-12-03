@@ -18,6 +18,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images retain available candidates even when the set is
   incomplete (spec/ast.md §23).
 
+### Fixed (WP-4114)
+
+- Repeated includes share a source buffer when a filesystem reports
+  different inode numbers for the same canonical path. Symlinks and
+  hard links share include-guard and pragma-once state.
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template

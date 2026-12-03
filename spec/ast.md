@@ -10521,9 +10521,10 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     buffer's name (`sm.work_dir().join(sm.file_name(file))`) and the
     exporter's verified absolute disk path (`ImageFile::path` for
     declaration-image files, `CapsuleFile::disk_path` for replayed module
-    files) must both refer to the same regular on-disk file (identical
-    `FileKey` — `(dev, ino)` on Unix, canonical path elsewhere — and not
-    overlaid). If the importer runs in another working directory where an
+    files) must both refer to the same regular on-disk file through equal
+    canonical paths or an unambiguous device/inode identity. Both paths
+    must reach disk content without overlay replacement or removal.
+    If the importer runs in another working directory where an
     exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
     the exporter's verified file — including when a decoy or byte-identical
     copy exists at the importer-relative path — `file_matches_disk` fails
