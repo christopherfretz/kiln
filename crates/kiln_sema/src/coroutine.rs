@@ -245,14 +245,6 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Whether `stash` holds an error.
-    pub(crate) fn stash_has_error(&self, stash: &[Diag]) -> bool {
-        stash.iter().any(|d| {
-            d.id()
-                .is_some_and(|id| self.diags.severity_at(id, d.loc()) >= kiln_diag::Severity::Error)
-        })
-    }
-
     // -- parameter copies and the promise ------------------------------------------
 
     /// An implicit local variable `name` of type `ty` (clang
@@ -485,7 +477,7 @@ impl Sema<'_, '_> {
                 s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
             });
             self.rollback_token_less(tl);
-            if !self.is_err_expr(x) && !self.stash_has_error(&stash) {
+            if !self.is_err_expr(x) && !stash.has_error() {
                 let v = self.coro_var("__promise", ty, floc, InitStyle::Call);
                 self.act_on_init(v, Initializer::Paren(args, floc, floc));
                 return Some(v);
@@ -1458,7 +1450,7 @@ impl Sema<'_, '_> {
         } else {
             let v = self.coro_var("__coro_gro", gro_ty, floc, InitStyle::C);
             let ((), stash) = self.capturing(|s| s.act_on_init(v, Initializer::Expr(gro)));
-            let failed = self.stash_has_error(&stash);
+            let failed = stash.has_error();
             self.release(stash, Vec::new());
             if failed || self.ast.decls.get(v).has(DeclFlags::INVALID) {
                 return None;

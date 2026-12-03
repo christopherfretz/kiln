@@ -34,6 +34,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references and declaration extents enabled, `Ast::macro_state_at`
   exposes the original translation's macro state at a file location.
 
+### Fixed (WP-4084)
+
+- C++17 bool increments and the extension converting string literals
+  to `char*` reject the candidate during substitution under any warning
+  mapping. Warning promotions no longer change
+  coroutine promise construction, expansion statement analysis or
+  `_Generic` association checking.
+- A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
+  while the AST error bit follows the command-line warning options.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

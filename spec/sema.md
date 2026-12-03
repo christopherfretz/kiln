@@ -9782,7 +9782,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   reference-binding / conversion error). The type must be complete
   (`sema_va_arg_incomplete`, with the forward-declaration note),
   non-abstract (`sema_va_arg_abstract`, with the pure-virtual notes) and
-  POD (`sema_va_arg_non_pod`, `-Wnon-pod-varargs`, an error by default;
+  POD (`sema_va_arg_not_pod`, `-Wnon-pod-varargs`, an error by default;
   a reference type is non-POD). A type that undergoes default argument
   promotion (`va_arg_promotion`: `float`, or a type whose integral
   promotion differs from it, an enum compared through its underlying
@@ -9791,11 +9791,10 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   Dependent operands build a dependent `VAArgExpr`; substitution rebuilds
   through `act_on_va_arg`. A non-POD type keeps the `VAArgExpr` (clang's
   node: the program is valid with the warning disabled, and is compiled)
-  and gives it `ExprDeps::ERROR` when `sema_va_arg_non_pod` is an error
-  at that location (`Severity::Error`, so `-Wno-non-pod-varargs` and
-  `-Wno-error=non-pod-varargs` leave it ordinary), so a consumer walking
-  the body sees the expression is erroneous; the diagnostics are
-  unchanged (WP-2362).
+  and gives it `ExprDeps::ERROR` when the command-line mapping makes
+  `sema_va_arg_not_pod` an error. `-Wno-non-pod-varargs` and
+  `-Wno-error=non-pod-varargs` leave the node ordinary. Pragmas affect
+  reporting at the diagnostic's location (WP-2362, WP-4084).
 - **Runtime-behavior diagnostics** (`stmt.rs`, clang
   `DiagRuntimeBehavior`): inside a function body they are queued on
   `FnState::runtime_diags` and flushed in `end_function_body`; outside a
