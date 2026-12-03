@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4074)
+
+- Memory-capped `xtask test` compiles with Kiln default to one glibc
+  allocation arena. This keeps unused arena reservations from exhausting
+  the address-space budget in the debug-linkage stress tests.
+
 ### Added (WP-4054)
 
 - `VisibilityQuery::lv` exposes a declaration's computed symbol
