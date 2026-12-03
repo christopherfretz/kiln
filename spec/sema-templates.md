@@ -5289,7 +5289,11 @@ member is an error at its instantiation
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
   A warning whose default mapping is an error still fails it.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
-  (`is_sfinae_failure`): the designated-initializer order/override
+  (`is_sfinae_failure`): `ext_pointer_to_const_ref_member_on_rvalue`
+  for a pre-C++20 pointer-to-member call on an rvalue and
+  `ext_bad_cxx_cast_qualifiers_away_incoherent` for a `reinterpret_cast`
+  across unlike levels (WP-4112, spec/sema-conv.md §3), the
+  designated-initializer order/override
   ExtWarns (spec/sema.md), the regular-vs-reversed rewritten-operator
   tie (`-Wambiguous-reversed-operator`, spec/sema-overload.md §5.3;
   WP-1322), a rewritten `operator==` not returning `bool`
