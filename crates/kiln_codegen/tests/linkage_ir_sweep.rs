@@ -805,3 +805,88 @@ template struct Q<short>;
     assert_eq!(dsyms19.get("_ZN1OIsE1IIiE1kEv").copied(), Some(IrSymKind::WeakOdrDef));
     assert!(!def19.contains("@_ZN1QIsE2ivIiEE"), "var spec must not emit unused at compat=19");
 }
+
+#[test]
+fn class_scope_spec_out_of_class_members_and_key_function() {
+    // Out-of-class non-virtual method and static data members (both initialized
+    // and zero-initialized) of an instantiated class-scope explicit
+    // specialization are ordinary strong definitions ([temp.expl.spec]/5).
+    let out_of_class_src = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    int nf();
+    static int sd;
+    static int sd0;
+  };
+};
+int O<char>::I<int>::nf() { return 3; }
+int O<char>::I<int>::sd = 4;
+int O<char>::I<int>::sd0;
+";
+    for compat in [19, 22] {
+        let ir = emit_cpp_ir_compat(out_of_class_src, compat);
+        let syms = parse_ir_sym_kinds(&ir);
+        assert_eq!(syms.get("_ZN1OIcE1IIiE2nfEv").copied(), Some(IrSymKind::ExternalDef));
+        assert!(
+            ir.contains("@_ZN1OIcE1IIiE2sdE = dso_local global i32 4"),
+            "expected strong initialized static data member at compat={compat}:\n{ir}"
+        );
+        assert!(
+            ir.contains("@_ZN1OIcE1IIiE3sd0E = dso_local global i32 0"),
+            "expected strong zero-initialized static data member at compat={compat}:\n{ir}"
+        );
+    }
+
+    // Key function of an instantiated class-scope explicit specialization:
+    // defining TU emits kf, vtable, and RTTI strongly; non-defining TU only
+    // references the vtable externally.
+    let kf_def_src = r"
+template <class T> struct O {
+  template <class U> struct I { virtual ~I() {} };
+  template <> struct I<int> {
+    virtual int kf();
+    virtual int inl() { return 2; }
+  };
+};
+int O<char>::I<int>::kf() { return 1; }
+int use() { O<char>::I<int> a; O<char>::I<int>* p = &a; return p->kf() + p->inl(); }
+";
+    let kf_use_src = r"
+template <class T> struct O {
+  template <class U> struct I { virtual ~I() {} };
+  template <> struct I<int> {
+    virtual int kf();
+    virtual int inl() { return 2; }
+  };
+};
+int use() { O<char>::I<int> a; O<char>::I<int>* p = &a; return p->kf() + p->inl(); }
+";
+    for compat in [19, 22] {
+        let def_ir = emit_cpp_ir_compat(kf_def_src, compat);
+        let def_syms = parse_ir_sym_kinds(&def_ir);
+        assert_eq!(def_syms.get("_ZN1OIcE1IIiE2kfEv").copied(), Some(IrSymKind::ExternalDef));
+        assert_eq!(def_syms.get("_ZN1OIcE1IIiE3inlEv").copied(), Some(IrSymKind::LinkOnceOdrDef));
+        assert!(
+            def_ir.contains("@_ZTVN1OIcE1IIiEE = dso_local unnamed_addr constant"),
+            "expected strong vtable at compat={compat}:\n{def_ir}"
+        );
+        assert!(
+            def_ir.contains("@_ZTIN1OIcE1IIiEE = dso_local constant"),
+            "expected strong typeinfo at compat={compat}:\n{def_ir}"
+        );
+        assert!(
+            def_ir.contains("@_ZTSN1OIcE1IIiEE = dso_local constant"),
+            "expected strong typeinfo name at compat={compat}:\n{def_ir}"
+        );
+
+        let use_ir = emit_cpp_ir_compat(kf_use_src, compat);
+        let use_syms = parse_ir_sym_kinds(&use_ir);
+        assert_eq!(use_syms.get("_ZN1OIcE1IIiE2kfEv").copied(), None);
+        assert_eq!(use_syms.get("_ZN1OIcE1IIiE3inlEv").copied(), None);
+        assert!(
+            use_ir.contains("@_ZTVN1OIcE1IIiEE = external unnamed_addr constant"),
+            "expected external vtable decl in non-defining TU at compat={compat}:\n{use_ir}"
+        );
+    }
+}

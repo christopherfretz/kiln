@@ -15,23 +15,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - Members of an instantiated class-scope explicit specialization inside a
     class template (`O<char>::I<int>::k()`, nested `J<double>::nested_k()`,
     `O<char>::mt<int>()`, `Q<char>::v<int>`, and dynamic `V<char>::I<int>`
-    vtables) are now classified as implicit instantiations (`linkonce_odr` /
-    weak `W`) rather than strong `external` definitions, fixing
-    duplicate-symbol link failures when multiple translation units import the
-    module (and undefined-symbol failures when the enclosing class was
-    already instantiated in the interface unit). Under an explicit
-    instantiation definition (`template struct O<char>;`), members of
+    vtables without a key function) are now classified as implicit
+    instantiations (`linkonce_odr` / weak `W`) rather than strong `external`
+    definitions, fixing duplicate-symbol link failures when multiple
+    translation units import the module (and undefined-symbol failures when the
+    enclosing class was already instantiated in the interface unit). Under an
+    explicit instantiation definition (`template struct O<char>;`), members of
     `O<char>::I<int>` emit `weak_odr` in the defining unit and `declare` in
     importers while class-scope member function explicit specializations
     follow `-fclang-compat` (omitted from the enclosing explicit instantiation
     at default clang 22 compat; governed at `-fclang-compat=19`) and vtables
     preserve the class-scope specialization boundary (matching clang 19 and
     22).
+  - Out-of-class member definitions of an instantiated class-scope explicit
+    specialization (`int O<char>::I<int>::nf() {}`, `int O<char>::I<int>::sd = 4;`,
+    and out-of-class key function definitions `int O<char>::I<int>::kf() {}`,
+    `[temp.expl.spec]/5`) remain ordinary non-template strong definitions and
+    preserve key-function vtable/RTTI emission (matching clang 19 and 22).
   - Non-inline class-scope explicit specializations of member function
     templates inside a non-template class attached to a named module
     (`export struct A { template<class U> int mt(); template<> int mt<int>() { ... } };`)
     are now emitted strongly (`external`) by the owning module interface unit
     whether or not the interface unit calls them, matching clang 19 and 22.
+
+### Added (WP-4054)
+
+- `VisibilityQuery::lv` exposes a declaration's computed symbol
+  visibility and whether an attribute or pragma supplied it.
+
+### Fixed (WP-4032 stage 0)
+
+- Namespace lookup views refuse a new namespace when an inline enclosing
+  namespace already finds the same name as a namespace. The differential
+  harness now checks views that create and populate namespaces.
+- Check moved and kept elaborated type specifiers before answering
+  lookups that depend on namespace tags. The differential harness checks
+  both ends of every opening, including moves of a tag with its carrier.
+- Report `NotPlainText` when a declaration's text crosses a file or macro
+  boundary or contains a preprocessing directive.
 
 ### Fixed (WP-4049)
 

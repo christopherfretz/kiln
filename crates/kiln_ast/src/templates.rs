@@ -1407,6 +1407,40 @@ impl Ast {
         .then_some(info.from)
     }
 
+    /// Whether `d` (`TemplLinkKind::MemberOfSpecialization`) has a
+    /// user-written out-of-class definition (e.g. `int O<char>::I<int>::nf() {}`,
+    /// `int O<char>::I<int>::sd = 4;`, `struct O<char>::I<int>::Inner { ... };`,
+    /// `[temp.expl.spec]/5`): a member of an instantiated class-scope explicit
+    /// specialization defined at namespace scope without `template<>`. Such a
+    /// definition is an ordinary non-template definition, not instantiated from
+    /// a pattern and not governed by an enclosing explicit instantiation.
+    pub fn has_written_out_of_class_member_def(&self, d: DeclId) -> bool {
+        use crate::decl::{Defaulted, PayloadClass};
+        let first = self.first(d);
+        if self.member_spec_info(first).is_none() {
+            return false;
+        }
+        let owner = self.decls.get(first).ctx();
+        self.redecls_of(first).any(|r| {
+            r != first
+                && self.decls.lexical_ctx(r) != owner
+                && self.decls.get(r).misc().friend() == FriendKind::None
+                && self.instantiated_from(r).is_none()
+                && match self.decls.get(r).kind() {
+                    DeclKind::Var => !self.is_in_class_static(r),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+                        self.definition(first) == Some(r)
+                    }
+                    k if k.payload() == PayloadClass::Function => {
+                        self.decls.function(r).is_some_and(|f| {
+                            f.body.is_some() || f.spec.defaulted() == Defaulted::Explicit
+                        })
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     /// Whether `d`, or the pattern it was instantiated from (through
     /// enclosing instantiations), is declared with clang's
     /// `exclude_from_explicit_instantiation` on any of its declarations:
@@ -1486,7 +1520,8 @@ impl Ast {
                     break;
                 }
                 if self.member_spec_info(c).is_some()
-                    && self.excluded_from_explicit_instantiation(c)
+                    && (self.excluded_from_explicit_instantiation(c)
+                        || self.has_written_out_of_class_member_def(c))
                 {
                     return None;
                 }
@@ -1513,6 +1548,14 @@ impl Ast {
         };
         match self.templ_link(first).get() {
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
+                if self
+                    .templates
+                    .member_spec(i)
+                    .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
+                    || self.has_written_out_of_class_member_def(first)
+                {
+                    return None;
+                }
                 if let Some(k) = self.templates.member_spec(i).and_then(|m| explicit(m.kind)) {
                     return with(first, k);
                 }

@@ -509,10 +509,12 @@ impl<'a> Emit<'a> {
     fn is_instantiation(&self, first: DeclId) -> bool {
         let ast = self.ast;
         match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => ast
-                .templates
-                .member_spec(i)
-                .is_none_or(|m| m.kind != SpecKind::ExplicitSpecialization),
+            Some((TemplLinkKind::MemberOfSpecialization, i)) => {
+                ast.templates
+                    .member_spec(i)
+                    .is_none_or(|m| m.kind != SpecKind::ExplicitSpecialization)
+                    && !ast.has_written_out_of_class_member_def(first)
+            }
             Some((TemplLinkKind::Specialization, _)) => {
                 ast.spec_info(first).is_none_or(|(_, s)| {
                     s.kind != SpecKind::ExplicitSpecialization
@@ -579,6 +581,7 @@ impl<'a> Emit<'a> {
                     .templates
                     .member_spec(i)
                     .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
+                    || ast.has_written_out_of_class_member_def(first)
                 {
                     return false;
                 }
@@ -814,7 +817,9 @@ impl<'a> Emit<'a> {
         if mangle::class_is_internal(self.ast, first) {
             return Emission::OnUse(OnUse::Internal);
         }
-        if self.is_implicit_instantiation(first) {
+        if self.is_implicit_instantiation(first)
+            && self.ast.class_scope_specialization_pattern(first).is_none()
+        {
             return Emission::OnUse(OnUse::ImplicitInstantiation);
         }
         // [temp.explicit]/14: `extern template` — the vtable is defined
@@ -869,11 +874,15 @@ impl<'a> Emit<'a> {
 
     /// The key function of `rd` and its definition in this translation
     /// unit, if any. Template patterns and instantiations have none
-    /// (Itanium C++ ABI 5.2.6; clang `computeKeyFunction`).
+    /// (Itanium C++ ABI 5.2.6; clang `computeKeyFunction`); an instantiated
+    /// class-scope explicit specialization (`O<char>::I<int>`) keeps its
+    /// key function as an explicit specialization.
     pub fn key_function(&self, rd: DeclId) -> Option<(DeclId, Option<DeclId>)> {
         let ast = self.ast;
         let def = ast.definition(rd)?;
-        if self.class_is_templated_or_instantiated(def) {
+        if self.class_is_templated_or_instantiated(def)
+            && ast.class_scope_specialization_pattern(def).is_none()
+        {
             return None;
         }
         let &k = ast.decls.cold.key_function.get(def)?;
@@ -895,9 +904,10 @@ impl<'a> Emit<'a> {
         ast.spec_info(first).is_some_and(|(_, s)| {
             s.kind != SpecKind::ExplicitSpecialization
                 || ast.class_scope_specialization_pattern(first).is_some()
-        }) || ast
-            .member_spec_info(first)
-            .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+        }) || ast.member_spec_info(first).is_some_and(|(_, m)| {
+            m.kind != SpecKind::ExplicitSpecialization
+                && !ast.has_written_out_of_class_member_def(first)
+        })
     }
 
     /// [`Self::class_explicit_inst_kind`] for the vtable and RTTI: a member
@@ -944,6 +954,9 @@ impl<'a> Emit<'a> {
                 ast.decls.get(d).kind(),
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
             ) {
+                return None;
+            }
+            if ast.has_written_out_of_class_member_def(d) {
                 return None;
             }
             let kind = ast

@@ -393,7 +393,6 @@ impl Sema<'_, '_> {
             Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _)) => false,
             Some((TemplLinkKind::Specialization, _)) => {
                 ast.spec_info(r).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-                    && ast.class_scope_specialization_pattern(r).is_none()
             }
             Some((TemplLinkKind::MemberOfSpecialization, _)) => ast
                 .member_spec_info(r)
@@ -418,6 +417,7 @@ impl Sema<'_, '_> {
             && !s.is_deleted()
             && s.defaulted() == kiln_ast::decl::Defaulted::No
             && self.ast.definition(m).is_none_or(|d| d != m)
+            && self.ast.instantiated_from(m).is_none_or(|p| self.ast.definition(p) != Some(p))
     }
 
     /// clang `CheckCompletedCXXClass`: a non-aggregate class with no

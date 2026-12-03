@@ -904,6 +904,7 @@ fn fn_is_template_instantiation(ast: &Ast, f: DeclId) -> bool {
     match ast.templ_link(first).get() {
         Some((TemplLinkKind::MemberOfSpecialization, i)) => {
             ast.templates.member_spec(i).is_some_and(|m| m.kind != SpecKind::ExplicitSpecialization)
+                && !ast.has_written_out_of_class_member_def(first)
         }
         Some((TemplLinkKind::Specialization, _)) => ast.spec_info(first).is_some_and(|(_, s)| {
             matches!(

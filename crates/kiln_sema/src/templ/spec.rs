@@ -1718,6 +1718,7 @@ impl Sema<'_, '_> {
                 .ast
                 .member_spec_info(first)
                 .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+                || self.ast.has_written_out_of_class_member_def(first)
                 || (n.kind() != DeclKind::CXXRecord
                     && self
                         .ast
