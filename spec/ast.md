@@ -2414,7 +2414,7 @@ architecture enforcing **Invariant I**:
          coincide.
       5. *Identity relation for edited declarations:* an edited class definition
          has no mapped redeclaration unless a separate untouched redeclaration
-         exists (tracked as follow-up gap row `WP-4163` in `docs/BACKLOG.md`).
+         exists (tracked as follow-up gap row `WP-4151` in `docs/BACKLOG.md`).
       6. *Pointer/reference mentions:* require a mapped redeclaration of the
          pointed-to class per the pointer-mention rule above.
       7. **Named non-promise — results never computed under `-fsyntax-only` (A3):**

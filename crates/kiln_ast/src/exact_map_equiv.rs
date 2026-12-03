@@ -193,10 +193,14 @@ pub(crate) fn certify_const_value_pair(
     eq.same_const_value(old_v, new_v, 0)
 }
 
-/// Certifies that optional types `(old_ty in P, new_ty in P')` are equivalent
-/// under the current correspondence `r_fwd`.
+/// Certifies that optional storage types `(old_ty in P, new_ty in P')` (such as
+/// an enum's underlying integer type, preserving layout-attributed typedef/alias
+/// sugar) are layout-stable under the current correspondence `r_fwd`.
+///
+/// Returns `Ok(())` when stable, or `Err(blame)` naming the first unstable
+/// declaration encountered.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn certify_opt_type_pair(
+pub(crate) fn certify_opt_storage_type_layout_stable(
     old_ast: &Ast,
     new_ast: &Ast,
     r_fwd: &[u32],
@@ -204,7 +208,7 @@ pub(crate) fn certify_opt_type_pair(
     memo_gen: u32,
     old_ty: Option<QualType>,
     new_ty: Option<QualType>,
-) -> SigCheck {
+) -> Result<(), Option<DeclId>> {
     let mut eq = SemEquiv {
         old_ast,
         new_ast,
@@ -217,7 +221,7 @@ pub(crate) fn certify_opt_type_pair(
         hit_depth_cap: false,
         first_unmapped_referent: None,
     };
-    eq.same_opt_type(old_ty, new_ty, 0)
+    eq.opt_storage_type_layout_stable(old_ty, new_ty, 0)
 }
 
 /// Certifies Rule `R-record` for a complete record definition pair
@@ -3197,11 +3201,17 @@ impl SemEquiv<'_> {
                     return Err(Some(o_def));
                 }
                 (TypeView::Enum(oe_id), TypeView::Enum(ne_id)) => {
-                    let o_edef = self.old_ast.definition(oe_id).unwrap_or(oe_id);
-                    let n_edef = self.new_ast.definition(ne_id).unwrap_or(ne_id);
-                    let o_int = self.old_ast.decls.enumeration(o_edef).and_then(|e| e.int_type);
-                    let n_int = self.new_ast.decls.enumeration(n_edef).and_then(|e| e.int_type);
-                    if self.same_opt_type(o_int, n_int, depth + 1) != SigCheck::Equal {
+                    let o_first = self.old_ast.first(oe_id);
+                    let n_first = self.new_ast.first(ne_id);
+                    let o_edef = self.old_ast.definition(o_first).unwrap_or(o_first);
+                    let n_edef = self.new_ast.definition(n_first).unwrap_or(n_first);
+                    let o_int = [o_edef, o_first]
+                        .into_iter()
+                        .find_map(|e| self.old_ast.decls.enumeration(e).and_then(|x| x.int_type));
+                    let n_int = [n_edef, n_first]
+                        .into_iter()
+                        .find_map(|e| self.new_ast.decls.enumeration(e).and_then(|x| x.int_type));
+                    if self.opt_storage_type_layout_stable(o_int, n_int, depth + 1).is_err() {
                         return Err(Some(o_edef));
                     }
                     if !self.same_layout_attrs(o_edef, n_edef, depth + 1) {
@@ -3227,6 +3237,21 @@ impl SemEquiv<'_> {
             }
         }
         Err(None)
+    }
+
+    /// Compares two optional storage types via [`Self::storage_type_layout_stable`].
+    fn opt_storage_type_layout_stable(
+        &mut self,
+        old_ty: Option<QualType>,
+        new_ty: Option<QualType>,
+        depth: u32,
+    ) -> Result<(), Option<DeclId>> {
+        match (old_ty, new_ty) {
+            (Some(ot), Some(nt)) => self.storage_type_layout_stable(ot, nt, depth),
+            (None, None) => Ok(()),
+            (Some(ot), None) => Err(self.blame_for_storage_type(ot)),
+            (None, Some(_)) => Err(None),
+        }
     }
 
     /// Best-effort attribution blame when a field/base fails `R-record`:

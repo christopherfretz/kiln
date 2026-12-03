@@ -832,13 +832,26 @@ fn emit_carrier(buf: &mut String, fix: &EditFixture, carrier: CarrierKind, id: u
         }
         CarrierKind::TypedefLayoutAttr => {
             // "typedef/alias with layout attributes": alignment carried through
-            // typedef sugar changes the enclosing record's size/alignment!
+            // typedef/using sugar directly on a field or via a fixed enum
+            // underlying type (scalar or array field) changes the enclosing
+            // record's size/alignment across all 8 edit kinds!
             let _ = writeln!(
                 buf,
-                "typedef int TdAlign_{id} __attribute__((aligned(({e}) >= 8UL ? 16 : 4)));"
+                "constexpr int TdAlignG_{id} = ((({e}) >= 7UL) && (({e}) != 12UL)) ? 16 : 4;"
             );
+            let _ =
+                writeln!(buf, "typedef int TdAlign_{id} __attribute__((aligned(TdAlignG_{id})));");
             let _ = writeln!(buf, "struct TdAlignRec_{id} {{ TdAlign_{id} x; char z; }};");
-            format!("sizeof(TdAlignRec_{id})")
+            let _ = writeln!(buf, "typedef int TdEnumAlign_{id} [[gnu::aligned(TdAlignG_{id})]];");
+            let _ = writeln!(buf, "enum TdEnum_{id} : TdEnumAlign_{id} {{ td_e0_{id} }};");
+            let _ = writeln!(buf, "struct TdEnumRec_{id} {{ TdEnum_{id} e; char z; }};");
+            let _ = writeln!(buf, "using TdUsingAlign_{id} [[gnu::aligned(TdAlignG_{id})]] = int;");
+            let _ = writeln!(buf, "enum TdUsingEnum_{id} : TdUsingAlign_{id} {{ td_ue0_{id} }};");
+            let _ = writeln!(buf, "struct TdUsingEnumRec_{id} {{ TdUsingEnum_{id} e; char z; }};");
+            let _ = writeln!(buf, "struct TdEnumArrRec_{id} {{ TdEnum_{id} e[1]; char z; }};");
+            format!(
+                "(sizeof(TdAlignRec_{id}) + sizeof(TdEnumRec_{id}) + sizeof(TdUsingEnumRec_{id}) + sizeof(TdEnumArrRec_{id}))"
+            )
         }
     }
 }
@@ -2321,37 +2334,46 @@ fn proc_status_kib(_key: &str) -> Option<u64> {
 /// and `unattributed_referent_count`.
 #[test]
 #[ignore = "§5.4 LLVM-19 lib/Support cost benchmark; run with --ignored --nocapture"]
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 fn stage2_r7_llvm19_support_cost_benchmark() {
-    let llvm_src = Path::new("/build/llvm-19/llvm");
-    let llvm_bld = Path::new("/build/llvm-19-build");
+    let llvm_src = std::env::var_os("KILN_LLVM19_SRC")
+        .map_or_else(|| PathBuf::from("/build/llvm-19/llvm"), PathBuf::from);
+    let llvm_bld = std::env::var_os("KILN_LLVM19_BUILD")
+        .map_or_else(|| PathBuf::from("/build/llvm-19-build"), PathBuf::from);
     if !llvm_src.exists() || !llvm_bld.exists() {
-        eprintln!("[§5.4 bench] /build/llvm-19 not present on disk; skipping");
+        assert!(
+            std::env::var("KILN_REQUIRE_LLVM19_TREE").as_deref() != Ok("1"),
+            "[§5.4 bench] LLVM-19 source ({}) or build ({}) tree not present and KILN_REQUIRE_LLVM19_TREE=1",
+            llvm_src.display(),
+            llvm_bld.display(),
+        );
+        eprintln!(
+            "[§5.4 bench] {} / {} not present on disk; skipping",
+            llvm_src.display(),
+            llvm_bld.display()
+        );
         return;
     }
 
     let units = ["StringRef.cpp", "CommandLine.cpp", "APInt.cpp"];
-    let base_flags: Vec<String> = [
-        "-fsyntax-only",
-        "-DGTEST_HAS_RTTI=0",
-        "-D_GNU_SOURCE",
-        "-D__STDC_CONSTANT_MACROS",
-        "-D__STDC_FORMAT_MACROS",
-        "-D__STDC_LIMIT_MACROS",
-        "-I/build/llvm-19-build/lib/Support",
-        "-I/build/llvm-19/llvm/lib/Support",
-        "-I/build/llvm-19-build/include",
-        "-I/build/llvm-19/llvm/include",
-        "-fPIC",
-        "-fno-semantic-interposition",
-        "-fvisibility-inlines-hidden",
-        "-std=c++17",
-        "-fno-exceptions",
-        "-fno-rtti",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
+    let base_flags: Vec<String> = vec![
+        "-fsyntax-only".to_owned(),
+        "-DGTEST_HAS_RTTI=0".to_owned(),
+        "-D_GNU_SOURCE".to_owned(),
+        "-D__STDC_CONSTANT_MACROS".to_owned(),
+        "-D__STDC_FORMAT_MACROS".to_owned(),
+        "-D__STDC_LIMIT_MACROS".to_owned(),
+        format!("-I{}", llvm_bld.join("lib/Support").display()),
+        format!("-I{}", llvm_src.join("lib/Support").display()),
+        format!("-I{}", llvm_bld.join("include").display()),
+        format!("-I{}", llvm_src.join("include").display()),
+        "-fPIC".to_owned(),
+        "-fno-semantic-interposition".to_owned(),
+        "-fvisibility-inlines-hidden".to_owned(),
+        "-std=c++17".to_owned(),
+        "-fno-exceptions".to_owned(),
+        "-fno-rtti".to_owned(),
+    ];
 
     for unit in units {
         let path = llvm_src.join("lib/Support").join(unit);
@@ -2662,6 +2684,219 @@ fn stage2_r7_med3_noop_record_stability() {
     })
     .unwrap();
     assert_eq!(r.errors, 0);
+}
+
+/// MED-3 positive controls: prove that a REAL layout/field/vtable edit in EACH
+/// relaxed record class (macro-expanded field decl, synthesized nested member
+/// record, `extern template` / explicitly instantiated member record both with
+/// and without a vtable, and direct body edit inside an `extern template`
+/// class) IS still caught with `escapes == 0`, evicting dependent records and
+/// layout watchers.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stage2_r7_med3_positive_edit_controls() {
+    struct Case {
+        label: &'static str,
+        code: &'static str,
+        find: &'static str,
+        replace: &'static str,
+    }
+
+    let cases = [
+        // 1a. Macro-expanded field declaration: change field type via macro invocation.
+        Case {
+            label: "med3_pos_macro_field_arg",
+            code: concat!(
+                "#define MY_FIELD(T, N) T N;\n",
+                "struct MbState { int count; union { MY_FIELD(unsigned int, wch) char wchb[4]; } val; };\n",
+                "struct Holder { MbState mb; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "MY_FIELD(unsigned int, wch)",
+            replace: "MY_FIELD(unsigned long long, wch)",
+        },
+        // 1b. Macro-expanded field declaration: add a macro-expanded field inside record.
+        Case {
+            label: "med3_pos_macro_field_add",
+            code: concat!(
+                "#define MY_FIELD(T, N) T N;\n",
+                "struct MacroRec { MY_FIELD(int, a) char tail; };\n",
+                "struct Holder { MacroRec r; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "MY_FIELD(int, a)",
+            replace: "MY_FIELD(int, a) MY_FIELD(double, b)",
+        },
+        // 1c. Untouched macro-expanded field decl whose by-value type changes layout
+        //     (MbState itself is kept and must be evicted purely via R-record).
+        Case {
+            label: "med3_pos_macro_field_kept_record",
+            code: concat!(
+                "struct Inner { int a; };\n",
+                "#define MY_INNER Inner\n",
+                "struct MbState { int count; union { MY_INNER wch; char wchb[4]; } val; };\n",
+                "struct Holder { MbState mb; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "struct Inner { int a; };",
+            replace: "struct Inner { int a; double b; };",
+        },
+        // 2. Synthesized nested member record inside an implicitly instantiated class template.
+        Case {
+            label: "med3_pos_synth_nested_member",
+            code: concat!(
+                "template<class T> struct VecBase {\n",
+                "    struct VecImpl { T* start; T* finish; };\n",
+                "    VecImpl impl;\n",
+                "};\n",
+                "template<class T> struct Vec : VecBase<T> {};\n",
+                "struct Tzdb { Vec<int> zones; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Tzdb);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "struct VecImpl { T* start; T* finish; };",
+            replace: "struct VecImpl { T* start; T* finish; T* cap; };",
+        },
+        // 3a. `extern template` member record WITHOUT a vtable (field edit).
+        Case {
+            label: "med3_pos_extern_templ_member_no_vtable",
+            code: concat!(
+                "template<class C> struct BasicIos {\n",
+                "    struct State { C* buf; };\n",
+                "    State st;\n",
+                "};\n",
+                "extern template struct BasicIos<char>;\n",
+                "struct Holder { BasicIos<char> ios; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "struct State { C* buf; };",
+            replace: "struct State { C* buf; long long extra; };",
+        },
+        // 3b. `extern template` member record WITH a vtable (field edit).
+        Case {
+            label: "med3_pos_extern_templ_member_with_vtable_field",
+            code: concat!(
+                "template<class C> struct BasicIosV {\n",
+                "    struct State {\n",
+                "        virtual ~State() {}\n",
+                "        C* buf;\n",
+                "    };\n",
+                "    State st;\n",
+                "};\n",
+                "extern template struct BasicIosV<char>;\n",
+                "struct Holder { BasicIosV<char> ios; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "C* buf;",
+            replace: "C* buf; long long extra;",
+        },
+        // 3c. `extern template` member record gaining a vtable (adding virtual method).
+        Case {
+            label: "med3_pos_extern_templ_member_add_vtable",
+            code: concat!(
+                "template<class C> struct BasicIosGainV {\n",
+                "    struct State {\n",
+                "        int tag;\n",
+                "        int ping() { return tag; }\n",
+                "    };\n",
+                "    State st;\n",
+                "};\n",
+                "extern template struct BasicIosGainV<char>;\n",
+                "struct Holder { BasicIosGainV<char> ios; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "int ping() { return tag; }",
+            replace: "virtual int ping() { return tag; }",
+        },
+        // 3d. Explicitly instantiated member record WITHOUT a vtable.
+        Case {
+            label: "med3_pos_expl_inst_member_no_vtable",
+            code: concat!(
+                "template<class C> struct ExplBox {\n",
+                "    struct Inner { C* p; };\n",
+                "    Inner in;\n",
+                "};\n",
+                "template struct ExplBox<char>;\n",
+                "struct Holder { ExplBox<char> box; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "struct Inner { C* p; };",
+            replace: "struct Inner { C* p; long long q; };",
+        },
+        // 3e. Explicitly instantiated member record WITH a vtable.
+        Case {
+            label: "med3_pos_expl_inst_member_with_vtable",
+            code: concat!(
+                "template<class C> struct ExplBoxV {\n",
+                "    struct Inner {\n",
+                "        virtual int kind() { return 1; }\n",
+                "        C* p;\n",
+                "    };\n",
+                "    Inner in;\n",
+                "};\n",
+                "template struct ExplBoxV<char>;\n",
+                "struct Holder { ExplBoxV<char> box; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "C* p;",
+            replace: "C* p; long long q;",
+        },
+        // 4a. Direct body edit inside an `extern template` class (without vtable).
+        Case {
+            label: "med3_pos_extern_templ_direct_body",
+            code: concat!(
+                "template<class C> struct DirectIos { C* buf; int flags; };\n",
+                "extern template struct DirectIos<char>;\n",
+                "struct Holder { DirectIos<char> ios; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "C* buf; int flags;",
+            replace: "C* buf; long long flags; int extra;",
+        },
+        // 4b. Direct body edit inside an `extern template` class (with vtable).
+        Case {
+            label: "med3_pos_extern_templ_direct_body_vtable",
+            code: concat!(
+                "template<class C> struct DirectIosV {\n",
+                "    virtual ~DirectIosV() {}\n",
+                "    C* buf;\n",
+                "};\n",
+                "extern template struct DirectIosV<char>;\n",
+                "struct Holder { DirectIosV<char> ios; char z; };\n",
+                "constexpr unsigned long sz = sizeof(Holder);\n",
+                "struct Unrelated { int a; };\n",
+            ),
+            find: "C* buf;",
+            replace: "C* buf; long long extra;",
+        },
+    ];
+
+    for case in &cases {
+        let stats =
+            run_oracle_case(case.label, case.code, case.find, case.replace, &["-std=c++20"], true);
+        assert!(
+            stats.escapes.is_empty(),
+            "MED-3 positive control `{}` escaped:\n{}",
+            case.label,
+            stats.escapes.join("\n")
+        );
+        assert!(
+            stats.changed_observed >= 2,
+            "MED-3 positive control `{}` expected at least 2 changed kept observables \
+             (dependent record + constexpr watcher), got {}",
+            case.label,
+            stats.changed_observed
+        );
+    }
 }
 
 /// MED-3 + LOW-5: No-op edit on `#include <bits/stdc++.h>` under debug builds

@@ -30,13 +30,13 @@ use std::path::{Component, Path, PathBuf};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, TemplLinkKind, VarEvalState};
+use crate::decl::{DeclFlags, DeclKind, EnumData, TemplLinkKind, VarEvalState};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
 use crate::exact_map_equiv::{
     SigCheck, TypeMemoSlot, certify_const_value_pair, certify_decl_pair,
-    certify_decl_pair_with_ref, certify_opt_type_pair, certify_record_layout_stable,
-    is_predeclared_abi_record,
+    certify_decl_pair_with_ref, certify_opt_storage_type_layout_stable,
+    certify_record_layout_stable, is_predeclared_abi_record,
 };
 use crate::expr::ExprKind;
 use crate::ids::{ConstValueId, DeclId, ExprId, RawId};
@@ -2046,7 +2046,8 @@ fn check_answers_mismatch(
 }
 
 /// Stored-value comparison for kept `Var`s with constant initializers, kept
-/// `EnumConstant`s, and complete `Enum` underlying integer types.
+/// `EnumConstant`s, and complete/fixed `Enum` underlying integer types
+/// (preserving layout-attributed typedef/alias sugar).
 #[allow(clippy::too_many_arguments)]
 fn check_stored_value_mismatch(
     old_ast: &Ast,
@@ -2056,7 +2057,7 @@ fn check_stored_value_mismatch(
     memo_gen: u32,
     old_d: DeclId,
     new_d: DeclId,
-) -> Option<ReferentReadKind> {
+) -> Option<(ReferentReadKind, Option<DeclId>)> {
     match old_ast.decls.get(old_d).kind() {
         DeclKind::Var
         | DeclKind::VarTemplateSpecialization
@@ -2069,11 +2070,11 @@ fn check_stored_value_mismatch(
                         old_ast, new_ast, r_fwd, type_memo, memo_gen, ov, nv,
                     ) != SigCheck::Equal
                     {
-                        return Some(ReferentReadKind::ConstantValue);
+                        return Some((ReferentReadKind::ConstantValue, None));
                     }
                 }
                 (Some(VarEvalState::Value(_)), _) | (_, Some(VarEvalState::Value(_))) => {
-                    return Some(ReferentReadKind::ConstantValue);
+                    return Some((ReferentReadKind::ConstantValue, None));
                 }
                 _ => {}
             }
@@ -2086,25 +2087,38 @@ fn check_stored_value_mismatch(
                     if certify_const_value_pair(old_ast, new_ast, r_fwd, type_memo, memo_gen, a, b)
                         != SigCheck::Equal
                     {
-                        return Some(ReferentReadKind::ConstantValue);
+                        return Some((ReferentReadKind::ConstantValue, None));
                     }
                 }
                 (Some(_), None) | (None, Some(_)) => {
-                    return Some(ReferentReadKind::ConstantValue);
+                    return Some((ReferentReadKind::ConstantValue, None));
                 }
                 (None, None) => {}
             }
         }
-        DeclKind::Enum
-            if old_ast.definition(old_d) == Some(old_d)
-                && new_ast.definition(new_d) == Some(new_d) =>
-        {
-            let oi = old_ast.decls.enumeration(old_d).and_then(|e| e.int_type);
-            let ni = new_ast.decls.enumeration(new_d).and_then(|e| e.int_type);
-            if certify_opt_type_pair(old_ast, new_ast, r_fwd, type_memo, memo_gen, oi, ni)
-                != SigCheck::Equal
-            {
-                return Some(ReferentReadKind::Layout);
+        DeclKind::Enum => {
+            let is_def = old_ast.definition(old_d) == Some(old_d)
+                && new_ast.definition(new_d) == Some(new_d);
+            let is_fixed =
+                old_ast.decls.enumeration(old_d).is_some_and(|e| (e.flags & EnumData::FIXED) != 0)
+                    || new_ast
+                        .decls
+                        .enumeration(new_d)
+                        .is_some_and(|e| (e.flags & EnumData::FIXED) != 0);
+            if is_def || is_fixed {
+                let enum_int = |ast: &Ast, d: DeclId| {
+                    let first = ast.first(d);
+                    [d, first]
+                        .into_iter()
+                        .find_map(|e| ast.decls.enumeration(e).and_then(|x| x.int_type))
+                };
+                let oi = enum_int(old_ast, old_d);
+                let ni = enum_int(new_ast, new_d);
+                if let Err(blame) = certify_opt_storage_type_layout_stable(
+                    old_ast, new_ast, r_fwd, type_memo, memo_gen, oi, ni,
+                ) {
+                    return Some((ReferentReadKind::Layout, blame));
+                }
             }
         }
         _ => {}
@@ -2410,7 +2424,7 @@ fn classify_evicted_reason(
                 );
                 return UnmappedReason::ReferentUnmapped { referent, read };
             }
-            if let Some(read) = check_stored_value_mismatch(
+            if let Some((read, blame)) = check_stored_value_mismatch(
                 old_ast,
                 new_ast,
                 final_r_fwd,
@@ -2425,7 +2439,7 @@ fn classify_evicted_reason(
                     stored_value_changed,
                     old_answers,
                     d,
-                    None,
+                    blame,
                 );
                 return UnmappedReason::ReferentUnmapped { referent, read };
             }
