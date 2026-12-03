@@ -106,7 +106,7 @@ use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
 /// Version 132 (WP-4142) carries qualified routes and namespace path steps.
-pub(crate) const IMAGE_VERSION: u32 = 132;
+pub(crate) const IMAGE_VERSION: u32 = 133;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4193)
+
+- Keyed partial-specialization matches record each resolved occurrence
+  in the written template-id, including repeated types that also
+  appear in the specialization's body.
+
 ### Fixed (WP-4192)
 
 - Covered concrete template substitutions record a written-reference row

@@ -580,6 +580,98 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
     }
 }
 
+/// WP-4193: save an unmatched partial specialization and form its first
+/// match after restoring the producer's written head occurrences.
+#[test]
+fn partial_type_occurrences_round_trip_through_pch_and_module_image() {
+    let dir = scratch("partial-occurrences-carry");
+    let pattern = "\
+template<class...> using Void = void;\n\
+template<class T, class = void, class = void> struct P {};\n\
+template<class T> struct P<T, Void<typename T::X>, Void<typename T::X>> {\n\
+\x20 using Result = typename T::X;\n\
+};\n";
+    let use_pattern = "\
+struct S { using X = int; };\n\
+static_assert(__is_same(P<S>::Result, int));\n";
+    // Keep the producer's head and the consumer's use on matching lines
+    // in the header and module variants.
+    std::fs::write(dir.join("pattern.h"), format!("\n\n{pattern}")).unwrap();
+    std::fs::write(dir.join("part.cppm"), format!("export module part;\nexport {{\n{pattern}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("\n{use_pattern}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import part;\n{use_pattern}")).unwrap();
+
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let keyed_lines = |out: &Out, source: &str| {
+        assert!(!out.stdout.lines().any(|l| l.starts_with("spec-miss")), "{}", out.stdout);
+        let key = format!("key=partial:P@{source}:5:26<S, void, void>");
+        let lines: Vec<_> = out.stdout.lines().filter(|l| l.contains(&key)).collect();
+        for (range, line) in ["5:48-5:49", "5:69-5:70"].into_iter().zip(lines.iter().copied()) {
+            let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
+            assert!(line.starts_with(&head), "expected {head}, got {line}");
+        }
+        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines[2], format!("keys  {key} rows=2"));
+        for (i, root) in ["S", "Void<typename S::X>", "Void<typename S::X>"].iter().enumerate() {
+            assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
+        }
+        lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
+    };
+
+    let direct = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "pattern.h",
+        "direct.cpp",
+    ]);
+    let expected = keyed_lines(&direct, "pattern.h");
+
+    compile(&["-x", "c++-header", "pattern.h", "-o", "pattern.pch"]);
+    let restored = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "pattern.pch",
+        "direct.cpp",
+    ]);
+    assert!(
+        restored.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        restored.stderr
+    );
+    assert_eq!(keyed_lines(&restored, "pattern.h"), expected);
+
+    compile(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "part.cppm",
+        "-o",
+        "part.pcm",
+    ]);
+    let imported = compile(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=part=part.pcm",
+        "import.cpp",
+    ]);
+    assert!(
+        imported.stderr.contains("imported 'part' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
+}
+
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
 /// without keys, imported from its image by a compile that records keys,
 /// is a `ModuleKeys` gap; one compiled with keys is none, and its names

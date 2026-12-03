@@ -6413,8 +6413,13 @@ fn concrete_guide_and_partial_match_outcomes() {
     const PARTIAL: &str =
         include_str!("../../../tests/conformance/written_refs/subst-partial-off.cpp");
 
-    const PARTIAL_MISSING: &str =
+    const PARTIAL_REPEATED: &str =
         include_str!("../../../tests/conformance/written_refs/spec-partial-missing-occurrence.cpp");
+    // Put the final angle in a different expansion range. The match
+    // still succeeds, but the enclosing file interval cannot identify
+    // the occurrence in the template-id.
+    let partial_without_bounds =
+        format!("#define CLOSE >\n{}", PARTIAL_REPEATED.replace("T::type>> {", "T::type> CLOSE {"));
 
     for keys in [false, true] {
         let opts =
@@ -6458,12 +6463,12 @@ fn concrete_guide_and_partial_match_outcomes() {
             assert_eq!(ast.decls.get(row.spec).kind(), DeclKind::TypeAliasTemplate);
             assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), (10, 26));
         });
-        with_ast_options(PARTIAL_MISSING, &opts, 0, |ast, sm| {
+        with_ast_options(&partial_without_bounds, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
             let [miss] = refs.spec_misses() else {
                 panic!("expected one completed partial match miss: {:?}", refs.spec_misses());
             };
-            assert_eq!(line_col(sm, miss.at), (8, 26));
+            assert_eq!(line_col(sm, miss.at), (9, 26));
             let owner = ast.decls.get(miss.spec);
             assert!(ast.partial_spec_info(miss.spec).is_some());
             assert_eq!(owner.loc(), miss.at);
