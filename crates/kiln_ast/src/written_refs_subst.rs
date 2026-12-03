@@ -184,7 +184,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a substitution-key entry.
     pub fn subst_route_selected(&self, r: &SubstRef, route: &Route) -> bool {
-        self.selects_route(r.routes, r.entity, r.found, route)
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when keyed row `r` has [`ROUTES_COMPLETE`] set (§18.16).

@@ -5033,7 +5033,7 @@ for written label uses.
 | `Nns` | `nns` | `[a]::[b]::f()` `[T]::x` `[Enum]::e` `[alias]::f()`; declarator-ids in stage 3 | 1 |
 | `Base` | `base` | `struct D : [B]` | 2 |
 | `MemInit` | `mem-init` | `D() : [B](1), [m](2) {}` | 2 |
-| `UsingDecl` | `using-decl` | `using a::[f];` `using typename T::[X];` `using B::[B];` `using Ts::[f]...;` | 3 |
+| `UsingDecl` | `using-decl` | `using a::[f];` `using typename T::[X];` `using B::[B];` `using Ts::[f]...;` `using enum lib::[Color];` | 3 |
 | `UsingDirective` | `using-directive` | `using namespace [n];` | 3 |
 | `NamespaceAlias` | `ns-alias` | `namespace x = a::[b];` | 3 |
 | `Elaborated` | `elaborated` | `friend class [Y];` `friend void [f](int);` `class [X];` `enum class [E] : int;` naming an existing entity, `friend struct N::[G];` (a declaration; `class [X]* p;` is `type`, stage 2) | 3 |
@@ -5145,7 +5145,6 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   (`parse_tag_specifier` with `TagUse::Reference`, a class or enum
   that existed before the specifier), role `type`; one that declares
   (`struct S;`, `friend class Y;`) is stage 3;
-- the operand of `using enum` (`parse_using_enum`), role `type`;
 - a pseudo-destructor's type name (`p->~T()` with `T` a scalar typedef
   or a template parameter; from the built `CXXPseudoDestructorExpr`),
   role `type`, entity the typedef or template parameter; in a qualified
@@ -5189,19 +5188,28 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
 `Sema::note_written_decl_name`, `note_written_using_declarator`,
 `note_written_designator` and `note_written_type_found`):
 
-- using-declarations (`parse_using_declaration`), role `using-decl`:
-  one entry per using-declarator, over its unqualified-id (an
-  operator-function-id is one entry; `using B::B` names the inherited
-  constructor), after the qualifier's `nns` entries, made once the
-  declarator's declaration exists ([namespace.udecl]/1). The entity is
-  the first declaration the using-declarator introduced (the target of
-  its first using-shadow; with no shadow, the first declaration a
-  qualified lookup of the name finds): `using N::f;` with two
-  overloads names the first declared. `found` is none. `typename`, a
-  pack (`using Ts::f...;`) and a dependent qualifier give no entity and
-  `DEPENDENT` (an unresolved using-declaration); a name the qualifier's
-  scope does not declare gives `UNRESOLVED`. `using enum E;` stays a
-  stage-2 `type` entry;
+- using-declarations (`parse_using_declaration`) and
+  using-enum-declarations (`parse_using_enum`), role `using-decl`
+  (WP-4236):
+  - `using a::f, b::g;` produces one `Using` declaration per
+    using-declarator. Each declarator gets one terminal `using-decl`
+    entry over its unqualified-id (an operator-function-id is one entry;
+    `using B::B` names the inherited constructor), after its qualifier's
+    `nns` entries, and all rows of that declarator (qualifier `nns` and
+    terminal `using-decl`) are claimed by (`enclosing`) the `Using`
+    declaration that `Ast::shadow_using(s)` returns for each of its
+    introduced shadows ([namespace.udecl]/1). The entity is the first
+    declaration the using-declarator introduced (the target of its first
+    using-shadow; with no shadow, the first declaration a qualified
+    lookup of the name finds): `using N::f;` with two overloads names
+    the first declared. `found` is none. `typename`, a pack
+    (`using Ts::f...;`) and a dependent qualifier give no entity and
+    `DEPENDENT` (an unresolved using-declaration); a name the
+    qualifier's scope does not declare gives `UNRESOLVED`.
+  - `using enum [qual::]E;` records `E`'s name with role `using-decl`
+    (after any qualifier `nns` entries), and claims its rows under the
+    `UsingEnum` declaration that `Ast::shadow_using(s)` returns for each
+    introduced enumerator shadow ([enum.udecl]/1).
 - using-directives (`parse_using_directive`), role `using-directive`:
   the nominated namespace name, after its qualifier's entries
   (`using namespace ::A::B;`). The entity is what a namespace-only
@@ -9742,9 +9750,13 @@ specialization or substitution retains those routes when the selected
 declaration is from that set.
 
 `WrittenRefs::route_selected(id, &Route)` is true when the route names
-the entity selected by the row. A route to the exact raw declaration
-takes precedence when available, including a selected using-shadow.
-Otherwise the query compares declaration identities across
+a declaration selected by the row. Because a using-declarator introduces
+every declaration its lookup found ([namespace.udecl]/1), a `using-decl`
+row with a complete, unambiguous route set and a resolved entity marks
+every route in its route set selected (WP-4236, for downstream
+refactoring tooling). For all other roles, a route to the exact raw
+declaration takes precedence when available, including a selected
+using-shadow; otherwise the query compares declaration identities across
 redeclarations, looking through shadows and relating a specialization
 to the template found by lookup. The row's existing `found` value stays
 as specified in §18.7. A dependent row without a selected entity and any

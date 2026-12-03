@@ -1,0 +1,11 @@
+29:7-29:8  nns  'a' -> legacy::a@13:11 in=legacy::f@29:10 routes=ord(legacy@12:11->legacy::a@19:11)
+29:10-29:11  using-decl  'f' -> legacy::a::f@14:12 q=29:7 in=legacy::f@29:10 routes=qual(legacy::a@13:11->legacy::a::f@14:12),qual(legacy::a@13:11->legacy::a::f@20:12)
+30:7-30:8  nns  'a' -> legacy::a@13:11 in=legacy::f@30:10 routes=ord(legacy@12:11->legacy::a@19:11)
+30:10-30:11  using-decl  'f' -> legacy::a::f@14:12 q=30:7 in=legacy::f@30:10 routes=qual(legacy::a@13:11->legacy::a::f@14:12),qual(legacy::a@13:11->legacy::a::f@20:12)
+30:13-30:14  nns  'b' -> legacy::b@22:11 in=legacy::g@30:16 routes=ord(legacy@12:11->legacy::b@22:11)
+30:16-30:17  using-decl  'g' -> legacy::b::g@23:12 q=30:13 in=legacy::g@30:16 routes=qual(legacy::b@22:11->legacy::b::g@23:12)
+31:12-31:13  nns  'b' -> legacy::b@22:11 in=legacy::Color@31:15 routes=ord(legacy@12:11->legacy::b@22:11)
+31:15-31:20  using-decl  'Color' -> legacy::b::Color@24:12 q=31:12 in=legacy::Color@31:15 routes=qual(legacy::b@22:11->legacy::b::Color@24:12)
+32:27-32:28  expr  'f' -> legacy::a::f@20:12 found=legacy::f@30:10 in=legacy::use@32:12 adl-ns= routes=ord(legacy@12:11->legacy::f@30:10)
+32:35-32:36  expr  'g' -> legacy::b::g@23:12 found=legacy::g@30:16 in=legacy::use@32:12 adl-ns= routes=ord(legacy@12:11->legacy::g@30:16)
+32:58-32:61  expr  'red' -> legacy::b::Color::red@24:20 found=legacy::red@31:15 in=legacy::use@32:12

@@ -2813,16 +2813,19 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
 
-    /// Whether `route` from [`Self::routes`] reaches the entity selected by
+    /// Whether `route` from [`Self::routes`] reaches a declaration selected by
     /// `id` in the finished unit. Ambiguity and unresolved names select
-    /// no route. An exact raw declaration takes precedence when available.
+    /// no route. A `using-decl` row selects every found declaration in its
+    /// complete, unambiguous route set (`[namespace.udecl]/1`, WP-4236).
+    /// Otherwise an exact raw declaration takes precedence when available.
     pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
         let r = self.get(id);
-        self.selects_route(self.route_set_id(id), r.entity, r.found, route)
+        self.selects_route(r.role, self.route_set_id(id), r.entity, r.found, route)
     }
 
     fn selects_route(
         &self,
+        role: RefRole,
         set: Option<RouteSetId>,
         entity: Option<DeclId>,
         found: Option<DeclId>,
@@ -2831,6 +2834,9 @@ impl WrittenRefs {
         let (Some(set), Some(entity)) = (set, entity) else { return false };
         if self.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
             return false;
+        }
+        if role == RefRole::UsingDecl {
+            return self.routes_of(set).contains(route);
         }
         let selected = found.unwrap_or(entity);
         if route.found == selected {
@@ -3467,7 +3473,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a per-specialization entry.
     pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
-        self.selects_route(r.routes, r.entity, r.found, route)
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.

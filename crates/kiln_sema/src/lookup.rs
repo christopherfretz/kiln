@@ -585,8 +585,37 @@ impl Sema<'_, '_> {
             LookupKind::Namespace | LookupKind::Nested => {
                 self.is_ambiguous_namespace_scope_lookup(found)
             }
-            // An All lookup can legitimately name a tag and a function together.
-            LookupKind::All => false,
+            // An All lookup can legitimately name one tag alongside one
+            // non-tag (or function overload set), but two distinct tags or two
+            // non-overloadable non-tags are ambiguous (WP-4236).
+            LookupKind::All => {
+                let mut tag_first: Option<DeclId> = None;
+                let mut nontag_first: Option<DeclId> = None;
+                let mut nontag_nonfn = false;
+                let mut distinct_nontags = false;
+                let mut ambig = false;
+                for &d in &found.decls {
+                    let s = self.ast.strip_shadow(d);
+                    let f = self.ast.first(s);
+                    let k = self.kind_of(s);
+                    if is_tag_kind(k) {
+                        if tag_first.is_some_and(|prev| prev != f) {
+                            ambig = true;
+                            break;
+                        }
+                        tag_first = Some(f);
+                    } else {
+                        if !k.is_function() && k != DeclKind::FunctionTemplate {
+                            nontag_nonfn = true;
+                        }
+                        if nontag_first.is_some_and(|prev| prev != f) {
+                            distinct_nontags = true;
+                        }
+                        nontag_first = Some(f);
+                    }
+                }
+                ambig || (distinct_nontags && nontag_nonfn)
+            }
             _ => {
                 found.decls.len() > 1
                     && found.decls.iter().any(|&d| {

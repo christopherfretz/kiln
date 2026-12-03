@@ -57,8 +57,8 @@
 47:37-47:38  expr  'b' -> app::b@40:17 in=app::sum@33:7
 47:39-47:40  member  'v' -> lib::Box<lib::Rec>::v@21:5 in=app::sum@33:7
 47:41-47:42  member  'n' -> lib::Rec::n@14:7 in=app::sum@33:7
-51:14-51:17  nns  'lib' -> lib@12:11 in=app::Probe@50:8 routes=ord(::->lib@12:11)
-51:19-51:23  type  'Mode' -> lib::Mode@18:12 q=51:14 in=app::Probe@50:8 routes=qual(lib@12:11->lib::Mode@18:12)
+51:14-51:17  nns  'lib' -> lib@12:11 in=app::Probe::Mode@51:19 routes=ord(::->lib@12:11)
+51:19-51:23  using-decl  'Mode' -> lib::Mode@18:12 q=51:14 in=app::Probe::Mode@51:19 routes=qual(lib@12:11->lib::Mode@18:12)
 52:3-52:6  nns  'lib' -> lib@12:11 in=app::Probe::m@52:13 routes=ord(::->lib@12:11)
 52:8-52:12  type  'Mode' -> lib::Mode@18:12 q=52:3 in=app::Probe::m@52:13 routes=qual(lib@12:11->lib::Mode@18:12)
 52:17-52:19  expr  'on' -> lib::Mode::on@18:19 found=app::Probe::on@51:19 in=app::Probe::m@52:13

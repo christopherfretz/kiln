@@ -899,6 +899,7 @@ impl Parser<'_, '_> {
 
     /// `using enum [qual] name;` after `enum` ([enum.udecl]).
     fn parse_using_enum(&mut self) -> Vec<DeclId> {
+        let wmark = self.s.written_ref_mark();
         // A splice-type-specifier ([enum.udecl]/1, P2996).
         if let Some(end) = self.splice_spec_end(self.pos())
             && Self::punct_of(self.tok_at(end)) != Some(Punct::ColonColon)
@@ -909,6 +910,9 @@ impl Parser<'_, '_> {
                 return Vec::new();
             };
             let d = self.s.act_on_using_enum_type(ty, loc);
+            if self.s.records_written_refs() {
+                self.s.claim_written_refs(wmark, d);
+            }
             self.expect_semi_after("using-enum declaration");
             return d.into_iter().collect();
         }
@@ -929,16 +933,21 @@ impl Parser<'_, '_> {
         let n_hi = self.prev_end();
         let class = self.s.classify_name(name, qual.map(|q| q.ctx));
         if self.s.records_written_refs() {
-            // The operand is a type name (spec/ast.md §18.4).
+            // The operand names the enumeration introduced by this
+            // using-enum-declaration (role `using-decl`, held by the
+            // `UsingEnum` decl; spec/ast.md §18.4, WP-4236).
             let ty = match class {
                 NameClass::Type(t, _) => Some(t),
                 NameClass::Dependent => Some(QualType::DEPENDENT),
                 _ => None,
             };
             let lookup = Some((name, qual.map(|q| q.ctx)));
-            self.s.note_written_type_found(name_span, ty, None, RefRole::Type, link, lookup);
+            self.s.note_written_type_found(name_span, ty, None, RefRole::UsingDecl, link, lookup);
         }
         let d = self.s.act_on_using_enum(qual, class, name, nl);
+        if self.s.records_written_refs() {
+            self.s.claim_written_refs(wmark, d);
+        }
         if let Some(d) = d {
             self.ext_name_span(d, q_lo, Span::new(nl, n_hi));
         }

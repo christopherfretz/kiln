@@ -8,6 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4236)
+
+- Written-reference `using-decl` rows (`spec/ast.md` §18.4, §18.16.4, for
+  downstream refactoring tooling):
+  - `WrittenRefs::route_selected` (and `spec_route_selected` /
+    `subst_route_selected`) now marks every found declaration in a complete,
+    unambiguous `using-decl` route set selected (`[namespace.udecl]/1`), so
+    overload sets split across multiple namespace openings have every
+    introduced declaration selected.
+  - `using enum [qual::]E;` now records `E`'s name with role `using-decl` and
+    claims its qualifier and terminal rows under the `UsingEnum` declaration
+    returned by `Ast::shadow_using` for its enumerator shadows.
+  - Confirmed and pinned with tests in both key modes that each declarator in
+    `using a::f, b::g;` produces its own `Using` declaration holding its
+    qualifier and `using-decl` rows, with `specs()` identical across key modes
+    and full PCH snapshot round-trip (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,
