@@ -310,10 +310,10 @@ impl Substituter<'_, '_, '_> {
 
     /// Whether pattern static data member `d` is declared without its
     /// initializer or inline definition ([temp.inst]/4): an inline one
-    /// (including C++17+ `constexpr`, which is implicitly inline) whose type
-    /// does not come from the initializer (`auto`, an array of unknown bound).
-    /// Before C++17 a `constexpr` static data member is not inline, so its
-    /// in-class initializer is instantiated with the class.
+    /// (including C++17+ implicitly-inline `constexpr`) whose type does not
+    /// come from the initializer (`auto`, an array of unknown bound). Before
+    /// C++17, a `constexpr` static data member is not inline, so its in-class
+    /// initializer is instantiated with the class definition (matching clang).
     pub(crate) fn defers_init(&self, d: DeclId) -> bool {
         let ast = &self.sema.ast;
         let Some(v) = ast.decls.var(d) else { return false };

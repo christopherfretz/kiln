@@ -7148,8 +7148,8 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
-(32 bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr, spec_namespace }`
+(36 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
@@ -7159,8 +7159,9 @@ of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 template specialization's name (WP-3008), and the location of the
 name's expression when `range` was mapped into one location space and
 starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
-absent. A cold side table, sorted by entry, holds a row only for the
-entries that have one:
+absent. `spec_namespace` also records the resolved namespace of a splice
+specifier (§18.16.4, WP-4142). A cold side table, sorted by entry,
+holds a row only for entries with this information.
 
 - `global_colon(id)`: the `::` of entry `id`, whose qualifier is
   `GLOBAL` (the first component of `::a::b`, or `f` of `::f`);
@@ -7170,6 +7171,8 @@ entries that have one:
   `id`, whose qualifier is `SPECIFIER`: the `decltype` keyword of
   `decltype(s)::m`, the `[:` of `[: r :]::m` and of
   `typename [: r :]<A>::m`, the `template` of `template [: r :]<A>::m`;
+- `specifier_namespace(id)`: the namespace named by a resolved splice
+  specifier before `id`;
 - `template_args(id)`: the `<` and `>` after entry `id`, a friend
   function template specialization's name (`friend void f<>(T);`), both
   or neither; a dependent friend's match waits for each specialization,
@@ -9394,7 +9397,7 @@ defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
-### 18.16 Lookup routes of the selected function (WP-3885)
+### 18.16 Lookup routes (WP-3885, WP-4142)
 
 Requested by a tooling client that moves `using detail::operator|;` or
 other namespace-scope declarations across namespaces: knowing only the
@@ -9420,17 +9423,24 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   member calls);
 - an unqualified non-call expression selecting a non-member function,
   such as `&f` or a function-to-pointer conversion;
+- an unqualified namespace or namespace-alias name at the head of a
+  nested-name-specifier or as the target of a using-directive or
+  namespace-alias definition (WP-4163);
+- a namespace-qualified name, including intermediate qualifier components
+  and the terminal name, also when a splice names the namespace
+  ([namespace.qual]/2, WP-4142);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
   `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
   `OperatorCoAwait`, `DefaultedCmpMember`).
 
-Bringers and routes are computed without adding new lookups: ordinary
-lookup provenance is carried directly out of the original lookup (with
-no re-walk), and ADL routes re-scan the associated namespaces for the
-selected winner only; the resulting route sets are interned in
-`WrittenRefs`.
+Ordinary lookup provenance comes directly from the original lookup.
+ADL routes re-scan the associated namespaces for the selected winner.
+Qualified expression lookup carries its raw candidates and path
+evidence from the original walk. Other written name recording sites
+verify provenance in the lookup context when recording the row.
+`WrittenRefs` interns the resulting route sets.
 
 For a non-call name, ordinary lookup supplies the candidates and
 `[over.over]` can select a function using the target type. The selected
@@ -9444,17 +9454,20 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959).** A route set is present on **every** row of the
-kinds above (once its lookup selected a function, or failed as a
-resolved row records) and **absent** on every other row. Absence is
-therefore information, never a hole: `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
+whose lookup found a declaration has a route set, including a component
+in an overload set or an ambiguous lookup. Every unqualified namespace
+or namespace-alias lookup in scope has a route set. The other in-scope
+rows have a route set once their lookup selected a function or recorded
+a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a qualified name or a non-call member access;
+  such as a class-qualified name or a non-call member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a member or built-in winner, C1);
+  of them (empty for a member or built-in winner, or for a namespace
+  lookup that found no declaration, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -9463,7 +9476,10 @@ and the `Ast::token_less_route_state` forwarder) answers
 (§18.16.5, **P**): every unqualified function name, operator, or literal
 operator row that selects a non-member function has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
-are outside this invariant. The per-specialization row of a dependent
+are outside this invariant. A leading `::` on those keywords is part of
+the allocation or deallocation expression. An explicit operator name
+such as `::operator new` is a namespace-qualified name. The
+per-specialization row of a dependent
 call keeps its route set (and `how`, and its ADL set) when building the call
 instantiates a constexpr winner's definition whose own overload
 resolutions run before the call's lookup is described (§18.9.4; the
@@ -9495,18 +9511,80 @@ by each rewritten name whose candidates were considered
 operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
 `[operator==]`).
 
-#### 18.16.4 Routes of the selected function (C1–C6)
+#### 18.16.4 Route records (C1–C6)
 
 `routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
 and `RouteKind` is:
 
-- `Ordinary { scope: DeclId, udir: Option<UdirPath> }`, where `udir` is
+- `Ordinary { scope: DeclId, udir: Option<UdirPath>, path: QualPath }`, where `udir` is
   the path of using-directives that made `found` visible, if any, and
   `scope` is the namespace, translation unit, or function owning the block
   scope in which `found` appears to ordinary lookup (see "Directive
   paths" below);
 - `AdlNamespace { ns: DeclId }`;
-- `AdlFriend { class: DeclId }`.
+- `AdlFriend { class: DeclId }`;
+- `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
+  under [namespace.qual]/2.
+
+**Namespace steps (WP-4142).** `WrittenRefs::qual_steps(&Route)` and
+`Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
+ordered slice of `QualStep`. `Udir(d)` follows a using-directive.
+`Ast::using_directive_scopes(d)` returns its inhabiting scope and
+nominated namespace, with namespace reopenings represented by their
+primary contexts. `Inline(n)` enters the inline namespace `n` from
+its enclosing namespace. The steps interleave in lookup order. For
+example, a directive to a namespace whose inline namespace contains
+the found name yields `Udir(d), Inline(n)`.
+
+A `Qualified` route starts with the actual namespace `ns` named by the
+qualifier. If the qualifier names an alias, the route starts at its
+target and the qualifier row still names the alias. The translation
+unit is the starting namespace of a component after a leading `::`,
+including when a file-scope using-directive made that component visible.
+For a component after a namespace splice such as `[:r:]::f`,
+`WrittenRefs::specifier_namespace(id)` records the namespace named by
+the splice independently of the lookup result. The path ends in the
+namespace whose lookup table holds `Route::found`, including its
+`UsingShadow` when present. An empty path means the declaration was
+found in `ns` itself. Each declaration retained by lookup in an overload
+or ambiguous set has its own route. Qualifier components and terminal
+names each record the lookup of that component. A component looked up
+in a class is outside this rule. A lookup miss, including a failed
+qualified redeclaration lookup, has a complete empty route set.
+Unknown paths for declarations that lookup found make the set incomplete.
+For a dependent name with a known namespace qualifier, the pattern has
+one route per declaration in its definition-time found set. A selected
+specialization or substitution retains those routes when the selected
+declaration is from that set.
+
+`WrittenRefs::route_selected(id, &Route)` is true when the route names
+the entity selected by the row. A route to the exact raw declaration
+takes precedence when available, including a selected using-shadow.
+Otherwise the query compares declaration identities across
+redeclarations, looking through shadows and relating a specialization
+to the template found by lookup. The row's existing `found` value stays
+as specified in §18.7. A dependent row without a selected entity and any
+ambiguous lookup report false for every route, even when parsing chose a
+recovery declaration. The corresponding queries for specialization and
+substitution rows are `spec_route_selected` and `subst_route_selected`.
+
+An `Ordinary` route retains its `scope` and `udir` description. Its
+`path` records the ordered namespace steps, including the directives
+in `udir` even when there are no inline steps. Unqualified namespace
+name lookup records every distinct route to each retained declaration,
+with the same scope and path rules as ordinary function lookup. A
+namespace alias retains its own identity even when another alias or
+a namespace declaration denotes the same namespace. Both ordinary and
+qualified route sets preserve those distinct candidates. Selection
+matches the declaration selected by the row, including an alias
+independently of its target. An unnamed namespace's
+implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
+set on `d`. The dump prints a qualified route as
+`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
+before the arrow for nonempty paths. Ordinary routes with inline steps
+append the same field after any existing `udir=` field. Directive-only
+ordinary routes show their steps in `udir=`. PCH and BMI
+carry the path steps and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
 of one directive or `Chain(UdirChainId)` for two or more; the table
@@ -9588,7 +9666,12 @@ as a qualified lookup that follows directives in the scope named by its
 qualifier ([namespace.qual]/2). Its first directive is active at the
 unqualified lookup site or in the namespace named by the qualifier.
 Later directives and the last nominated namespace follow `UdirPath`'s
-ordering above. Inline visibility alone adds no directive.
+ordering above. Inline visibility alone adds no directive. An unnamed
+namespace's implicit using-directive appears in the path when lookup
+follows it. For example, a lookup in `legacy` that uses a directive to
+`x` and finds a member of an unnamed namespace in `x` records the
+written directive followed by the implicit one. The terminal
+`using_directive(id)` can name that implicit directive.
 
 The row uses the first eligible directive chain in lookup discovery
 order to the declaration returned by lookup. The final nominated
@@ -9660,10 +9743,20 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** `routes` is non-empty iff a non-member function was selected.
+- **C1:** a complete set for qualified namespace lookup or for
+  unqualified lookup of a namespace or alias is non-empty when lookup
+  found a declaration, and empty for a miss.
+  For the other route sets, `routes` is
+  non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
   with `ROUTES_COMPLETE` set.
-- **C2:** all routes are listed; there is no first-wins. The same
+- **C2:** a qualified route set records one verified path to each raw
+  declaration that lookup retained. When lookup coalesces declarations
+  of the same entity from several nominated namespaces, it keeps the
+  declaration contributed by the last such directive in its walk.
+  The path is conservative: it certifies that declaration and makes
+  no claim about discarded paths. An ordinary or ADL route set
+  lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
   gets one `Route` per distinct route.
@@ -9676,7 +9769,7 @@ PCH/BMI round-trip tests in `written_refs.rs`
   namespace of the using-declaration; a function declared in an inline
   namespace `v1` gets no second route through its enclosing namespace).
   For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
-  `Ordinary { scope, udir }`, when `udir` is `Some`, every directive of
+  `Ordinary { scope, udir, path }`, when `udir` is `Some`, every directive of
   the path is a `UsingDirective`, the last one's nominated namespace
   encloses `found` (up to inline namespaces), each earlier one nominates
   the namespace (up to inline namespaces) holding the next, and `scope`
@@ -9684,7 +9777,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
   namespace; when `udir` is `None`,
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
-  `found`.
+  `found`. A `Qualified { ns, path }` follows the path from `ns` to the
+  actual namespace lookup table that contains `found`.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
@@ -9703,6 +9797,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   the row has no set, which by §18.16.1 is never a hole. Because every
   in-scope row has a set, C1–C4 apply to every complete in-scope row
   rather than to whichever rows happened to get one.
+  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous namespace lookup.
+  A complete ambiguous set records the candidates reached by lookup
+  and gives no selected route.
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
@@ -9832,6 +9929,15 @@ specializations.
   template, a class template and a block scope, with one golden for a
   textual include and a precompiled header and one for a module image
   and its replay), `udir-chains.cpp` and `inst-udir.cpp`.
+  Qualified routes (WP-4142) are covered by
+  `tests/conformance/written_refs/qualified-route-*.cpp`,
+  `tests/conformance/basic.splice/qualified-route-splice.cpp`, and
+  `route_presence_checks_reflected_namespace_specifiers` in
+  `written_refs_accounting.rs`.
+  Unqualified namespace routes and distinct qualified aliases
+  (WP-4163) are covered by `ordinary-namespace-alias-paths.cpp`,
+  `ordinary-namespace-routes.cpp`, `qualified-route-distinct-aliases.cpp`,
+  and the namespace presence checks in `written_refs_accounting.rs`.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -10629,7 +10735,7 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     exporter's verified absolute disk path (`ImageFile::path` for
     declaration-image files, `CapsuleFile::disk_path` for replayed module
     files) must both refer to the same regular on-disk file through equal
-    canonical paths or an unambiguous device/inode identity. Both paths
+    canonical paths or an unambiguous hard-link identity. Both paths
     must reach disk content without overlay replacement or removal.
     If the importer runs in another working directory where an
     exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
