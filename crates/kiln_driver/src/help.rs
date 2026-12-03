@@ -318,7 +318,7 @@ COMPILE-TIME EVALUATION:
   -ftemplate-backtrace-limit=<n>
                           Notes per instantiation backtrace (default 10)
   -fkiln-stack-size=<size>
-                          [kiln] Stack of the compiling thread (default 1g)
+                          [kiln] Stack of the compiling thread (default up to 1g)
   -fkiln-instantiation-report[=<format>]
                           [kiln] Report template instantiation costs: text
                           (default), json or all

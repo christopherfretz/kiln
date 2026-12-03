@@ -176,7 +176,7 @@ fn measure(
     let rss_file = scratch.join("rss.txt");
     let mut p = Point { n, wall_ms: f64::INFINITY, ..Point::default() };
     for _ in 0..runs.max(1) {
-        let m = process::run_measured(&cmd, probe, &rss_file, TIMEOUT, cap)
+        let m = process::run_measured(&cmd, probe, &rss_file, TIMEOUT, cap, kind)
             .map_err(|e| format!("cannot run {}: {e}", compiler.display()))?;
         let out = m.as_output();
         if !out.success() {

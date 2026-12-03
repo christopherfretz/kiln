@@ -2300,6 +2300,50 @@ fn compile_thread_spawn_failure_is_diagnosed() {
     assert!(err.ends_with("(lower it with -fkiln-stack-size=)\n"), "{err}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
+    use std::process::{Command, Stdio};
+
+    let dir = scratch("capped-constexpr-stack");
+    let src = dir.join("depth.cpp");
+    std::fs::write(
+        &src,
+        "constexpr int down(int n) { return n ? 1 + down(n - 1) : 0; }\n\
+         static_assert(down(4096) == 4096);\n",
+    )
+    .unwrap();
+    let compile = |stack: Option<&str>| {
+        Command::new("sh")
+            .args([
+                "-c",
+                r#"ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec "$@""#,
+                "kiln-mem-limit",
+                "786432",
+                env!("CARGO_BIN_EXE_kiln"),
+                "-std=c++26",
+                "-fsyntax-only",
+                "-fno-crash-diagnostics",
+                "-fconstexpr-depth=8192",
+            ])
+            .args(stack)
+            .arg(&src)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let default = compile(None);
+    let explicit = compile(Some("-fkiln-stack-size=1G"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(default.status.success(), "{}", String::from_utf8_lossy(&default.stderr));
+    assert_eq!(explicit.status.code(), Some(70), "{}", String::from_utf8_lossy(&explicit.stderr));
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("with a 1073741824-byte stack"),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+}
+
 /// The debug information flags end to end (spec/driver.md "Debug
 /// information flags"): the last level wins, `-gdwarf-N` enables `-g` and
 /// sets the version, `-fdebug-prefix-map=` rewrites the directory, and an

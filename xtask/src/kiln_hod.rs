@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use crate::test::directives::{self, Expect, Lang};
 use crate::util::json::Json;
-use crate::util::{self, process};
+use crate::util::{self, CompilerKind, process};
 
 const USAGE: &str = "\
 usage: cargo xtask kiln-hod build [--profile <dev|release|harness>]
@@ -635,7 +635,8 @@ impl Job<'_> {
         }
         util::isolate_caches(&mut cmd);
         let stack = process::kiln_stack_reservation_mib(&self.file.args);
-        let mut cmd = process::limited(&cmd, t.mem_limit.map(|l| l.plus(stack)));
+        let mut cmd =
+            process::limited_compiler(&cmd, t.mem_limit.map(|l| l.plus(stack)), CompilerKind::Kiln);
         let out = process::run(&mut cmd, Duration::from_secs(600));
         let ok = out.as_ref().is_ok_and(process::Output::success);
         let capped = out.as_ref().is_ok_and(process::Output::out_of_memory);

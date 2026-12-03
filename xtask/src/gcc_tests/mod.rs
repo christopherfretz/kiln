@@ -28,6 +28,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::util::CompilerKind;
 use crate::util::process::{self, MemLimit};
 use dg::Action;
 use outcome::{Class, Verdict};
@@ -208,7 +209,8 @@ impl Tool {
         if self.role == Role::Kiln {
             cap = cap.map(|m| m.plus(process::kiln_stack_reservation_mib(unit)));
         }
-        let mut limited = process::limited(&c, cap);
+        let mut limited =
+            process::limited_compiler(&c, cap, CompilerKind::from_version_line(&self.version));
         process::run(&mut limited, Duration::from_secs(60)).is_ok_and(|o| o.success())
     }
 
@@ -408,7 +410,8 @@ impl Tool {
             Role::Kiln => case.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(args))),
             _ => case.mem,
         };
-        let mut c = process::limited(&c, limit);
+        let mut c =
+            process::limited_compiler(&c, limit, CompilerKind::from_version_line(&self.version));
         // A spawn failure is retried twice: on the dev host's shared
         // filesystem a burst of spawns once failed with ENOENT for a few
         // seconds (93 cases of a 7572-case run, every compiler alike) and

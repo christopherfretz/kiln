@@ -440,7 +440,7 @@ fn memory_limits_with_a_fake_hog() {
         &results,
         "killed-compiler-hog.cpp",
         "the compiler ran out of memory under the 8192 MiB address-space cap + 1024 MiB kiln \
-         stack reservation",
+         stack allowance",
     );
     has(&results, "killed-compiler-hog.cpp", "MemoryError");
     has(&results, "killed-compiler-hog.cpp", "[mem<=9216 MiB]");
@@ -474,6 +474,55 @@ fn memory_limits_with_a_fake_hog() {
     let results = execute(&o).unwrap();
     assert_eq!(status(&results, "pass-run-binary-fits.cpp"), Some(Status::Killed));
     has(&results, "pass-run-binary-fits.cpp", "(memory limit 256 MiB)");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn capped_kiln_oracle_and_external_default_to_one_arena() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // An inherited setting is intentionally preserved by the harness.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("xtask-capped-arena-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kiln = dir.join("kiln++");
+    let clang = dir.join("clang++");
+    let source = dir.join("t.cpp");
+    std::fs::write(&source, "//@ verify\nint x;\n").unwrap();
+    for (path, version, check) in [
+        (&kiln, "kiln version test", r#"[ "${MALLOC_ARENA_MAX-}" = 1 ]"#),
+        (&clang, "clang version 22.0.0", r#"[ -z "${MALLOC_ARENA_MAX+x}" ]"#),
+    ] {
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n{check}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let opts = Options {
+        compiler: Some(clang),
+        oracle: Some(kiln.clone()),
+        no_gcc: true,
+        mem_limit_mib: 256,
+        jobs: Some(1),
+        paths: vec![source],
+        ..Options::default()
+    };
+    let results = execute(&opts).unwrap();
+    let cap = process::MemLimit::from_mib(256);
+    let probe = process::RssProbe::detect(&dir);
+    let measure = external::Measure { probe: &probe, scratch: &dir };
+    let summary = [None, Some(&measure)]
+        .map(|mode| external::run(&dir, &kiln, CompilerKind::Kiln, 1, cap, mode).unwrap().1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].status, Status::Pass, "{}", report(&results));
+    assert!(summary.iter().all(|s| s.counts == [1, 0, 0, 0, 0]), "{summary:?}");
 }
 
 /// The GCC oracle (`spec/harness.md` "GCC oracle") against the fake kiln

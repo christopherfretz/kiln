@@ -7,13 +7,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::libcxx::cluster;
+use crate::util::CompilerKind;
 use crate::util::process::{self, Measured, MemLimit, RssProbe};
 
 /// Everything a header run needs that does not vary per header.
 pub struct Config {
     pub kiln: PathBuf,
+    pub kiln_kind: CompilerKind,
     /// The reference compiler; `None` with `--no-clang` or when it cannot run.
     pub clang: Option<PathBuf>,
+    pub reference_kind: CompilerKind,
     pub resource_dir: PathBuf,
     /// The enumerated include directory (reported, and stripped from paths
     /// in first-error lines).
@@ -177,19 +180,25 @@ pub fn run_header(cfg: &Config, header: &str, index: usize) -> HeaderResult {
         .arg(&src);
     let kiln_args: Vec<_> = kiln.get_args().map(std::ffi::OsStr::to_os_string).collect();
     let kiln_limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&kiln_args)));
-    let k = compile(cfg, kiln, &dir, kiln_limit);
+    let k = compile(cfg, kiln, &dir, kiln_limit, cfg.kiln_kind);
     let c = cfg.clang.as_ref().map(|clang| {
         let mut cmd = Command::new(clang);
         cmd.args(cfg.common_flags()).arg(&src);
-        compile(cfg, cmd, &dir, cfg.mem)
+        compile(cfg, cmd, &dir, cfg.mem, cfg.reference_kind)
     });
     let _ = std::fs::remove_dir_all(&dir);
     HeaderResult { header: header.to_owned(), kiln: k, clang: c }
 }
 
-fn compile(cfg: &Config, mut cmd: Command, dir: &Path, limit: Option<MemLimit>) -> Compile {
+fn compile(
+    cfg: &Config,
+    mut cmd: Command,
+    dir: &Path,
+    limit: Option<MemLimit>,
+    kind: CompilerKind,
+) -> Compile {
     cmd.current_dir(dir).env("TMPDIR", dir);
-    match process::run_measured(&cmd, &cfg.probe, &dir.join("rss.txt"), cfg.timeout, limit) {
+    match process::run_measured(&cmd, &cfg.probe, &dir.join("rss.txt"), cfg.timeout, limit, kind) {
         Ok(m) => judge(&m, &[cfg.headers_dir.as_path(), dir]),
         Err(e) => Compile {
             status: Status::Error(format!("cannot run {}: {e}", cmd.get_program().display())),
@@ -275,7 +284,8 @@ pub fn libstdcxx_version(cfg: &Config) -> String {
         .args(cfg.gcc_toolchain_flag())
         .arg(&src)
         .env("TMPDIR", &dir);
-    let out = process::run(&mut process::limited(&cmd, cfg.mem), cfg.timeout);
+    let kind = if cfg.clang.is_some() { cfg.reference_kind } else { cfg.kiln_kind };
+    let out = process::run(&mut process::limited_compiler(&cmd, cfg.mem, kind), cfg.timeout);
     let _ = std::fs::remove_dir_all(&dir);
     let text = out.map(|o| o.stdout_str()).unwrap_or_default();
     let get = |name: &str| {

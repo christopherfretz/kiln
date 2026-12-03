@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4077)
+
+- On Linux, Kiln reduces its default compile-thread stack under a finite
+  address-space limit. Explicit stack sizes still take precedence.
+  Memory-capped harnesses use one glibc allocation arena by default for
+  Kiln compiler and oracle invocations.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

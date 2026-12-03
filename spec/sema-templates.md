@@ -9553,7 +9553,10 @@ instantiation report has no row for what follows the fatal).
   ~300 KiB in a debug build, so 256 MiB does not reach the default depth
   1024 there. `-fkiln-stack-size=N[K|M|G]` (last valid one wins; values
   below 4 MiB are raised to 4 MiB; a malformed value is
-  `drv_invalid_value`).
+  `drv_invalid_value`). On Linux a finite soft address-space limit reduces
+  the default to one quarter of the limit, clamped to 4 MiB–1 GiB. The
+  driver test exercises 4,096 nested constexpr calls under a 768 MiB cap
+  with the default stack and `-fconstexpr-depth=8192`.
 - The fatal is `sema_stack_exhausted`: "kiln: stack exhausted during
   {parsing|template instantiation|constant evaluation}; reduce nesting
   or raise -fkiln-stack-size", where the phase is the checking site:
@@ -12123,7 +12126,7 @@ Each question has a recommendation (R).
 | Q1 | Concepts are M3. ROADMAP M3/M4 edited. |
 | Q2 | Pack indexing (P2662) is M3, in WP-072. ROADMAP edited. |
 | Q3 | Implement non-dependent subtree sharing in WP-070a behind `-fno-share-nondependent`; `ExprDeps::LOCAL` is added to ast.md §5 by that WP; keep it only if the report shows ≥15% `inst.bytes` saved on `libcxx_m3.cpp`, else remove the code (no dead flags). WP-070a could not measure it (§14 Q3), so it moves to WP-071 with the same rule; nothing landed. |
-| Q4 | Dedicated sema thread (1 GiB reserved stack by default — 256 MiB until WP-086 measured debug builds — `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
+| Q4 | Dedicated sema thread (up to 1 GiB by default, reduced under finite Linux address-space limits as described in §10.3, `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
 | Q5 | R-OVEN-1 accepted: the Oven supports nested `evaluate` from bridge callbacks (a stack of `EvalContext`s; the frame space uses marks per context and is reset only when the outermost context ends; budget shared, `depth` counts nested contexts). It lands in **WP-061b** (which already reworks `mem.rs` reset) with `EvalKind::Constraint`; `ensure_body(&mut self, f, oven: &mut Oven)` is the contract. No fallback. |
 | Q6 | R-OVEN-2 accepted: frozen values are hash-consed by content in `ConstStore` (WP-061b, `frozen_bytes` counts only new values). |
 | Q7 | Constexpr function templates are instantiated immediately at odr-use, as clang. |

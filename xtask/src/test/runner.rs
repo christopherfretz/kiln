@@ -207,62 +207,6 @@ impl Problem {
 
 type Check = Result<(), Problem>;
 
-/// Wraps a test command without counting spare glibc arenas against a
-/// capped Kiln compile's address space (WP-4074).
-fn limited_test_command(cmd: &Command, cap: Option<MemLimit>, kiln_compiler: bool) -> Command {
-    let mut limited = process::limited(cmd, cap);
-    if cfg!(all(target_os = "linux", target_env = "gnu"))
-        && kiln_compiler
-        && cap.is_some()
-        && std::env::var_os("MALLOC_ARENA_MAX").is_none()
-        && !cmd.get_envs().any(|(key, _)| key == "MALLOC_ARENA_MAX")
-    {
-        // glibc's explicit arena_max tunable takes precedence over this default.
-        limited.env("MALLOC_ARENA_MAX", "1");
-    }
-    limited
-}
-
-#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
-mod command_tests {
-    use std::ffi::OsStr;
-
-    use super::*;
-
-    fn arena_max(cmd: &Command) -> Option<(&OsStr, Option<&OsStr>)> {
-        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX")
-    }
-
-    #[test]
-    fn only_a_capped_kiln_compiler_defaults_to_one_arena() {
-        let cmd = Command::new("kiln++");
-        let cap = MemLimit::from_mib(1280);
-        let limited = limited_test_command(&cmd, cap, true);
-        let inherited = std::env::var_os("MALLOC_ARENA_MAX");
-        let default =
-            inherited.is_none().then_some(("MALLOC_ARENA_MAX".as_ref(), Some("1".as_ref())));
-        assert_eq!(arena_max(&limited), default);
-        assert_eq!(limited.get_args().nth(3), Some(OsStr::new("1310720")));
-        assert_eq!(limited.get_args().nth(4), Some(OsStr::new("kiln++")));
-        assert_eq!(arena_max(&limited_test_command(&cmd, None, true)), None);
-        assert_eq!(arena_max(&limited_test_command(&cmd, cap, false)), None);
-    }
-
-    #[test]
-    fn a_capped_kiln_compiler_preserves_explicit_allocator_settings() {
-        let mut cmd = Command::new("kiln++");
-        let cap = MemLimit::from_mib(1280);
-        let key = OsStr::new("MALLOC_ARENA_MAX");
-        cmd.env(key, "4");
-        assert_eq!(
-            arena_max(&limited_test_command(&cmd, cap, true)),
-            Some((key, Some("4".as_ref())))
-        );
-        cmd.env_remove(key);
-        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some((key, None)));
-    }
-}
-
 /// Runs one test. `index` names its scratch subdirectory.
 pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {
     let start = Instant::now();
@@ -1307,9 +1251,12 @@ impl Test<'_> {
         cap: Option<MemLimit>,
         timeout: Duration,
     ) -> std::io::Result<Output> {
-        let kiln_compiler = self.cfg.compiler_kind == CompilerKind::Kiln
-            && cmd.get_program() == self.cfg.compiler.as_os_str();
-        let mut capped = limited_test_command(cmd, cap, kiln_compiler);
+        let kind = if self.is_kiln(Path::new(cmd.get_program())) {
+            CompilerKind::Kiln
+        } else {
+            CompilerKind::Other
+        };
+        let mut capped = process::limited_compiler(cmd, cap, kind);
         let r = process::run_with_input(&mut capped, stdin, timeout);
         let limit = cap.map_or_else(String::new, |c| format!(" [mem<={} MiB]", c.mib));
         match &r {
@@ -1338,7 +1285,7 @@ impl Test<'_> {
         }
         let mib = self.mem_limit.map_or(cap.mib, |l| l.mib);
         let allowance = if cap.mib > mib {
-            format!(" + {} MiB kiln stack reservation", cap.mib - mib)
+            format!(" + {} MiB kiln stack allowance", cap.mib - mib)
         } else {
             String::new()
         };

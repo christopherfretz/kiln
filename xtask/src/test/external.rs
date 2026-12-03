@@ -221,13 +221,18 @@ pub fn run(
                 while let Some(path) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let cmd = command(compiler, kind, path, &["-fsyntax-only"]);
                     let (v, wall, rss) = match measure {
-                        None => match process::run(&mut process::limited(&cmd, cap), TIMEOUT) {
+                        None => match process::run(
+                            &mut process::limited_compiler(&cmd, cap, kind),
+                            TIMEOUT,
+                        ) {
                             Ok(o) => (classify(&o), Duration::ZERO, None),
                             Err(_) => (Verdict::Crashed, Duration::ZERO, None),
                         },
                         Some(m) => {
                             let rss_file = m.scratch.join(format!("rss-{worker}.txt"));
-                            match process::run_measured(&cmd, m.probe, &rss_file, TIMEOUT, cap) {
+                            match process::run_measured(
+                                &cmd, m.probe, &rss_file, TIMEOUT, cap, kind,
+                            ) {
                                 Ok(r) => (classify(&r.as_output()), r.wall, r.max_rss_kb),
                                 Err(_) => (Verdict::Crashed, Duration::ZERO, None),
                             }

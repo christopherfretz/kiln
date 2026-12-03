@@ -20,6 +20,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::CompilerKind;
+
 /// The result of a finished (or killed) child.
 #[derive(Debug)]
 pub struct Output {
@@ -256,11 +258,72 @@ pub fn limited(cmd: &Command, limit: Option<MemLimit>) -> Command {
     }
 }
 
-/// The address space kiln reserves up front for its compiling thread's
-/// stack, in MiB: the last valid `-fkiln-stack-size=N[K|M|G]` in `args`,
-/// else 1 GiB (`kiln_sema::stack_guard`; spec/sema-templates.md Q4). The
-/// harness adds it to the cap of kiln invocations, so a budget measures
-/// what the compile allocates rather than the reservation.
+/// Whether a capped compiler gets the Linux GNU single-arena default.
+pub fn kiln_arena_default(limit: Option<MemLimit>, kind: CompilerKind) -> bool {
+    cfg!(all(target_os = "linux", target_env = "gnu"))
+        && limit.is_some()
+        && kind == CompilerKind::Kiln
+}
+
+/// A compiler under its existing cap, with Kiln's capped allocator
+/// default applied at exec. An inherited value, an explicit override or
+/// removal, and glibc's higher-priority tunable keep their meaning.
+pub fn limited_compiler(cmd: &Command, limit: Option<MemLimit>, kind: CompilerKind) -> Command {
+    let mut wrapped = limited(cmd, limit);
+    if kiln_arena_default(limit, kind)
+        && std::env::var_os("MALLOC_ARENA_MAX").is_none()
+        && !cmd.get_envs().any(|(key, _)| key == "MALLOC_ARENA_MAX")
+    {
+        wrapped.env("MALLOC_ARENA_MAX", "1");
+    }
+    wrapped
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod arena_tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    fn arena_max(cmd: &Command) -> Option<(&OsStr, Option<&OsStr>)> {
+        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX")
+    }
+
+    #[test]
+    fn only_a_capped_kiln_compiler_defaults_to_one_arena() {
+        let cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        let limited = limited_compiler(&cmd, cap, CompilerKind::Kiln);
+        let inherited = std::env::var_os("MALLOC_ARENA_MAX");
+        let default =
+            inherited.is_none().then_some(("MALLOC_ARENA_MAX".as_ref(), Some("1".as_ref())));
+        assert_eq!(arena_max(&limited), default);
+        assert_eq!(limited.get_args().nth(3), Some(OsStr::new("1310720")));
+        assert_eq!(limited.get_args().nth(4), Some(OsStr::new("kiln++")));
+        assert_eq!(arena_max(&limited_compiler(&cmd, None, CompilerKind::Kiln)), None);
+        for kind in [CompilerKind::Clang, CompilerKind::Gcc, CompilerKind::Other] {
+            assert_eq!(arena_max(&limited_compiler(&cmd, cap, kind)), None);
+        }
+    }
+
+    #[test]
+    fn a_capped_kiln_compiler_preserves_explicit_allocator_settings() {
+        let mut cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        let key = OsStr::new("MALLOC_ARENA_MAX");
+        cmd.env(key, "4");
+        assert_eq!(
+            arena_max(&limited_compiler(&cmd, cap, CompilerKind::Kiln)),
+            Some((key, Some("4".as_ref())))
+        );
+        cmd.env_remove(key);
+        assert_eq!(arena_max(&limited_compiler(&cmd, cap, CompilerKind::Kiln)), Some((key, None)));
+    }
+}
+
+/// The stack allowance added to the cap of Kiln compiles: the last valid
+/// `-fkiln-stack-size=N[K|M|G]` in `args`, else 1 GiB. Kiln can reserve a
+/// smaller default under a finite limit (spec/sema-templates.md Q4).
 pub fn kiln_stack_reservation_mib<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> u64 {
     const DEFAULT_MIB: u64 = 1024;
     const MIN_MIB: u64 = 4;
@@ -640,6 +703,7 @@ pub fn run_measured(
     rss_file: &Path,
     timeout: Duration,
     limit: Option<MemLimit>,
+    kind: CompilerKind,
 ) -> io::Result<Measured> {
     let probed = match probe {
         RssProbe::GnuTime(time) => {
@@ -652,7 +716,7 @@ pub fn run_measured(
     // The cap goes outside GNU time: `ulimit` then `exec`s time, which
     // forks the compiler with the limit inherited (time's own few hundred
     // KiB count against the cap; its RSS report is the compiler's alone).
-    let mut cmd = limited(&clone_command(inner, probed), limit);
+    let mut cmd = limited_compiler(&clone_command(inner, probed), limit, kind);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -959,7 +1023,15 @@ mod tests {
         let probe = RssProbe::detect(&dir);
         let mut c = Command::new("sh");
         c.args(["-c", "echo diag >&2; exit 2"]);
-        let m = run_measured(&c, &probe, &dir.join("rss"), Duration::from_secs(30), None).unwrap();
+        let m = run_measured(
+            &c,
+            &probe,
+            &dir.join("rss"),
+            Duration::from_secs(30),
+            None,
+            CompilerKind::Other,
+        )
+        .unwrap();
         assert_eq!(m.status.and_then(|s| s.code()), Some(2));
         assert_eq!(String::from_utf8_lossy(&m.stderr), "diag\n");
         assert!(m.wall > Duration::ZERO && m.wall < Duration::from_secs(20));
@@ -1095,8 +1167,15 @@ mod tests {
         let probe = RssProbe::detect(&dir);
         let mut c = Command::new("sleep");
         c.arg("30");
-        let m =
-            run_measured(&c, &probe, &dir.join("rss"), Duration::from_millis(200), None).unwrap();
+        let m = run_measured(
+            &c,
+            &probe,
+            &dir.join("rss"),
+            Duration::from_millis(200),
+            None,
+            CompilerKind::Other,
+        )
+        .unwrap();
         assert!(m.status.is_none());
         assert!(m.wall < Duration::from_secs(10), "{m:?}");
         assert_eq!(m.max_rss_kb, None);
@@ -1188,8 +1267,14 @@ mod tests {
                 assert!(o.success() && s.as_deref() == Some("x\n"));
             }
             6 => {
-                let m =
-                    run_measured(&Command::new("true"), &RssProbe::Unavailable, &rss_file, t, cap);
+                let m = run_measured(
+                    &Command::new("true"),
+                    &RssProbe::Unavailable,
+                    &rss_file,
+                    t,
+                    cap,
+                    CompilerKind::Other,
+                );
                 assert!(m.unwrap().status.is_some_and(|s| s.success()));
             }
             _ if i % 80 == 7 => {
@@ -1332,6 +1417,7 @@ mod tests {
             &dir.join("rss"),
             Duration::from_secs(30),
             MemLimit::from_mib(256),
+            CompilerKind::Other,
         )
         .unwrap();
         assert!(m.as_output().out_of_memory(), "{m:?}");
