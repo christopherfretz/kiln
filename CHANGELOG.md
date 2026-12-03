@@ -102,6 +102,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Named-module `_ZGIW` liveness propagation also accounts for header units
   imported by a named module so importers still invoke `_ZGIW` when the
   module's only dynamic initializers originate in an imported header unit.
+### Fixed (WP-4139)
+
+- GNU `__extension__` preserves default-on extension diagnostics and
+  substitution failures, matching Clang's overload selection and
+  warning controls.
 
 ### Fixed (WP-4100, WP-4101)
 
