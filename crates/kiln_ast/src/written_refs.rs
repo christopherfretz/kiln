@@ -550,9 +550,8 @@ impl AdlSet {
     }
 }
 
-/// Flag on a lookup route record: all lookup routes of the selected function
-/// were computed exactly (spec/ast.md §18.16, WP-3885). Never set when a route
-/// could not be computed exactly (fail-closed).
+/// Flag on a route set: the routes required by spec/ast.md §18.16 were
+/// computed exactly. Never set when a required route is unknown.
 pub const ROUTES_COMPLETE: u8 = 1;
 
 /// One lookup route by which a written name was found (spec/ast.md §18.16).
@@ -564,6 +563,12 @@ pub struct Route {
     pub found: DeclId,
     /// Which lookup mechanism found `found`.
     pub kind: RouteKind,
+}
+
+impl Route {
+    fn selects(&self, entity: Option<DeclId>, found: Option<DeclId>) -> bool {
+        entity.is_some_and(|entity| self.found == found.unwrap_or(entity))
+    }
 }
 
 /// How a [`Route`] found its declaration (spec/ast.md §18.16, WP-3885).
@@ -580,8 +585,7 @@ pub enum RouteKind {
         scope: DeclId,
         /// The using-directive path that made `found` visible, if any.
         udir: Option<UdirPath>,
-        /// Namespace steps recorded when ordinary lookup enters an inline
-        /// namespace. Directive-only routes continue to use `udir`.
+        /// The ordered namespace steps, including all directives in `udir`.
         path: QualPath,
     },
     /// Argument-dependent lookup in an associated namespace
@@ -611,7 +615,8 @@ pub enum RouteKind {
 /// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum QualStep {
-    /// Follow this using-directive to its nominated namespace.
+    /// Follow this using-directive to its nominated namespace. An unnamed
+    /// namespace uses a directive with `DeclFlags::IMPLICIT`.
     Udir(DeclId),
     /// Enter this inline namespace from its enclosing namespace.
     Inline(DeclId),
@@ -770,7 +775,7 @@ pub enum RouteState {
     /// No route set: the row's lookup is not one §18.16.1 covers (a
     /// qualified name, a member access, a non-call use of a name, ...).
     NotInScope,
-    /// The route set lists every route of the selected function
+    /// The route set lists every route required for this lookup
     /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
     Complete,
     /// The route set is present but a route could not be computed exactly
@@ -1670,7 +1675,7 @@ pub struct SpecRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1).
     pub naming_class: Option<DeclId>,
-    /// The interned lookup names and routes of the selected function (§18.16).
+    /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`REF_UNRESOLVED`], [`REF_MEMBER`] (the entry's),
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`SPEC_BUILTIN`] (this
@@ -1848,7 +1853,7 @@ pub struct SubstRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1, §18.14.2).
     pub naming_class: Option<DeclId>,
-    /// The interned lookup names and routes of the selected function (§18.16).
+    /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`SpecRef::flags`]'s bits, with [`SUBST_DEPENDENT`] and
     /// [`SUBST_EXPANDED`].
@@ -2400,6 +2405,14 @@ impl WrittenRefs {
         }
     }
 
+    /// Records the verified raw declaration of an already selected route.
+    pub fn set_route_found(&mut self, id: WrittenRefId, raw: DeclId) {
+        let r = &mut self.entries[id.index()];
+        if let Some(entity) = r.entity {
+            r.found = (raw != entity).then_some(raw);
+        }
+    }
+
     /// Overload resolution selected `entity` (found as `found`) for the
     /// overload set `e`: patches the entry naming `e`, once, and returns
     /// it.
@@ -2705,10 +2718,18 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.lookup_names_of(s))
     }
 
-    /// The lookup routes of the function selected by entry `id` (§18.16):
-    /// empty when not recorded, or when a member/built-in candidate won.
+    /// The lookup routes of entry `id` (§18.16), including all candidates
+    /// for a qualified namespace lookup.
     pub fn routes(&self, id: WrittenRefId) -> &[Route] {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// Whether `route` from [`Self::routes`] names the declaration selected
+    /// by `id`, before a using-shadow is stripped. A row with no selected
+    /// entity has no selected route.
+    pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
+        let r = self.get(id);
+        route.selects(r.entity, r.found)
     }
 
     /// The route flags of entry `id` ([`ROUTES_COMPLETE`], else 0).
@@ -3319,6 +3340,11 @@ impl WrittenRefs {
     /// A per-specialization entry's lookup routes (§18.16).
     pub fn spec_routes(&self, r: &SpecRef) -> &[Route] {
         r.routes.map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// [`Self::route_selected`] for a route of a per-specialization entry.
+    pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
+        route.selects(r.entity, r.found)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
@@ -4682,7 +4708,9 @@ impl WrittenRefs {
                             out.push_str(&pos(ast.decls.get(u).loc()));
                         }
                     }
-                    self.dump_qual_path(path, ast, names, pos, out);
+                    if self.qual_steps(r).iter().any(|step| matches!(step, QualStep::Inline(_))) {
+                        self.dump_qual_path(path, ast, names, pos, out);
+                    }
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
                     out.push(')');

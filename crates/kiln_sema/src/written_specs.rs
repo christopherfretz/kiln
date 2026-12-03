@@ -742,6 +742,11 @@ impl Sema<'_, '_> {
             let key = self.ast.first(self.ast.strip_shadow(row.found.unwrap_or(e)));
             row.udir = self.ast.written_refs.pattern_udir(w, key);
         }
+        if let (Some(e), Some(set)) = (row.entity, row.routes)
+            && let Some(raw) = self.qualified_route_found(set, e, row.found)
+        {
+            row.found = (raw != e).then_some(raw);
+        }
         let key = match keys.key {
             Some(k) if entity.is_none() && !builtin => {
                 self.key_scope_poison(k);

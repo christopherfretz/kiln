@@ -2279,30 +2279,47 @@ fn verify_routes_and_bringers_in(
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
+                              class_lookup: bool,
                               present: bool| {
         let r = refs.get(w);
         let Some(e) = entity else { return };
-        // An operator or a literal operator selecting a non-member
-        // function ([over.match.oper], [over.literal]).
-        // Allocation and deallocation functions ([expr.new], [expr.delete])
-        // are not looked up as operators.
-        let alloc = ast.decls.get(e).name().as_operator().is_some_and(|o| {
-            use kiln_ast::names::OverloadedOperator as OO;
-            matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
-        });
+        // Allocation and deallocation keywords select functions through
+        // [expr.new]/[expr.delete]. An explicit operator-function-id such
+        // as `::operator new` has the Expr role.
+        let allocation_syntax = r.role == RefRole::Operator
+            && ast.decls.get(e).name().as_operator().is_some_and(|o| {
+                use kiln_ast::names::OverloadedOperator as OO;
+                matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
+            });
         let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
-            && !alloc
+            && !allocation_syntax
             && is_nonmember_fn(entity);
         let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && is_nonmember_fn(entity);
-        if !oper && !name {
+        let qualified = !class_lookup
+            && !allocation_syntax
+            && r.flags & REF_MEMBER == 0
+            && match r.qualifier.link() {
+                QualLink::Global => true,
+                QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
+                    ast.decls.get(ast.resolve_alias(d)).kind() == DeclKind::Namespace
+                }),
+                QualLink::None | QualLink::Specifier => false,
+            };
+        if !oper && !name && !qualified {
             return;
         }
         presence_checked += 1;
         if !present {
-            let what = if name { "unqualified reference" } else { "operator" };
+            let what = if qualified {
+                "namespace-qualified reference"
+            } else if name {
+                "unqualified function reference"
+            } else {
+                "operator"
+            };
             let at = sm
                 .line_col(r.range.lo)
                 .map(|x| format!("{}:{}", x.line, x.col))
@@ -2310,16 +2327,28 @@ fn verify_routes_and_bringers_in(
             let mut nm = String::new();
             kiln_ast::types::TypeNames::write_decl_name(ast, e, true, &mut nm);
             bad.push(format!(
-                "{label}: P violated: {what} of non-member {nm} ({:?} {:?}) at {at} has no route set",
+                "{label}: P violated: {what} to {nm} ({:?} {:?}) at {at} has no route set",
                 r.role, r.how
             ));
         }
     };
     for (id, r) in refs.iter() {
-        check_presence(&format!("entry#{id:?}"), id, r.entity, refs.route_set_id(id).is_some());
+        check_presence(
+            &format!("entry#{id:?}"),
+            id,
+            r.entity,
+            false,
+            refs.route_set_id(id).is_some(),
+        );
     }
     for (id, r) in refs.specs() {
-        check_presence(&format!("spec#{id:?}"), r.entry, r.entity, r.routes.is_some());
+        check_presence(
+            &format!("spec#{id:?}"),
+            r.entry,
+            r.entity,
+            r.naming_class.is_some(),
+            r.routes.is_some(),
+        );
     }
     for (kid, _) in refs.subst_keys() {
         for (i, r) in refs.subst_rows(kid).iter().enumerate() {
@@ -2328,6 +2357,7 @@ fn verify_routes_and_bringers_in(
                     &format!("subst#{kid:?}[{i}]"),
                     r.entry,
                     r.entity,
+                    r.naming_class.is_some(),
                     r.routes.is_some(),
                 );
             }
@@ -2472,6 +2502,15 @@ fn verify_routes_and_bringers_in(
                         // next (up to inline namespaces), and the last
                         // nominates the namespace holding `found`.
                         let dirs = refs.route_udirs(rt);
+                        let steps = ast.qual_steps(rt).iter().filter_map(|s| match *s {
+                            QualStep::Udir(dir) => Some(dir),
+                            QualStep::Inline(_) => None,
+                        });
+                        if !dirs.iter().copied().eq(steps) {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary namespace steps do not preserve the directive path"
+                            ));
+                        }
                         for &u in dirs {
                             if ast.decls.get(u).kind() != DeclKind::UsingDirective {
                                 bad.push(format!(
@@ -2640,7 +2679,7 @@ fn routes_and_bringers_satisfy_invariants() {
         }
     }
     eprintln!(
-        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {} violations",
+        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} rows checked for route presence | {} violations",
         bad.len()
     );
     assert!(
@@ -2663,7 +2702,7 @@ fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
         .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
     let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
     eprintln!(
-        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} violations",
+        "route invariants: {} ADL sets | {} complete route sets | {} rows checked for route presence | {} violations",
         c.adl,
         c.routes,
         c.presence,

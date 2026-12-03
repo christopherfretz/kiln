@@ -5346,7 +5346,14 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         let chain = expr_on(58, "pickf");
         assert_eq!(refs.route_state(chain), RouteState::Complete);
         let [route] = refs.routes(chain) else { panic!("expected one transitive route") };
-        assert_eq!(refs.route_udirs(route).len(), 2);
+        let directives = refs.route_udirs(route);
+        assert_eq!(directives.len(), 2);
+        assert!(
+            ast.qual_steps(route)
+                .iter()
+                .copied()
+                .eq(directives.iter().copied().map(kiln_ast::written_refs::QualStep::Udir))
+        );
 
         let block_extern = expr_on(79, "local");
         let [route] = refs.routes(block_extern) else { panic!("expected one block extern route") };

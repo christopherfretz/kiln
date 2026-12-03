@@ -1934,11 +1934,7 @@ impl Sema<'_, '_> {
                         *ok = false;
                         return;
                     };
-                    let path = if steps.iter().any(|step| matches!(step, QualStep::Inline(_))) {
-                        self.ast.written_refs.intern_qual_steps(&steps)
-                    } else {
-                        QualPath::EMPTY
-                    };
+                    let path = self.ast.written_refs.intern_qual_steps(&steps);
                     let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir, path } };
                     if !routes.contains(&rt) && !found.iter().any(|(_, r)| *r == rt) {
                         found.push((dirs.clone(), rt));
@@ -2240,6 +2236,7 @@ impl Sema<'_, '_> {
             let set = self.ast.written_refs.intern_routes(&names, &[], 0);
             self.ast.written_refs.set_routes(id, set);
         }
+        self.note_qualified_route_found(id);
     }
 
     pub(crate) fn set_written_udir(&mut self, id: WrittenRefId, udir: WrittenUdir) {
@@ -2438,6 +2435,52 @@ impl Sema<'_, '_> {
         self.ast
             .described_template(d)
             .map_or_else(|| self.winner_lookup_key(d), |t| self.ast.first(t))
+    }
+
+    /// The raw candidate a resolved name selected from a qualified set.
+    /// Prefer known raw identity. A canonical entity alone proves the
+    /// selection only if its candidate has one distinct raw declaration.
+    pub(crate) fn qualified_route_found(
+        &self,
+        set: RouteSetId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<DeclId> {
+        let refs = &self.ast.written_refs;
+        if refs.route_flags_of(set) & ROUTES_COMPLETE == 0 {
+            return None;
+        }
+        let candidates = || {
+            refs.routes_of(set)
+                .iter()
+                .filter_map(|r| matches!(r.kind, RouteKind::Qualified { .. }).then_some(r.found))
+        };
+        let exact = found.unwrap_or(entity);
+        if candidates().any(|raw| raw == exact) {
+            return Some(exact);
+        }
+        // A shadow is direct evidence of the route lookup used. Preserve
+        // it when the recorded candidates cannot verify that exact ID.
+        if found.is_some_and(|d| {
+            matches!(self.kind_of(d), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
+        }) {
+            return None;
+        }
+        let key = self.qualified_route_key(entity);
+        let mut matching = candidates().filter(|&raw| self.qualified_route_key(raw) == key);
+        let raw = matching.next()?;
+        matching.all(|other| raw == other).then_some(raw)
+    }
+
+    fn note_qualified_route_found(&mut self, id: WrittenRefId) {
+        let refs = &self.ast.written_refs;
+        let r = refs.get(id);
+        if r.role != RefRole::UsingDecl
+            && let (Some(set), Some(entity)) = (refs.route_set_id(id), r.entity)
+            && let Some(raw) = self.qualified_route_found(set, entity, r.found)
+        {
+            self.ast.written_refs.set_route_found(id, raw);
+        }
     }
 
     /// A qualified specialization's candidate set is the definition's
@@ -2848,8 +2891,9 @@ impl Sema<'_, '_> {
             return;
         };
         let lo = self.ast.exprs.get(early).loc();
-        if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
-            && self.winner_lookup_key(old) != self.winner_lookup_key(new)
+        let Some(id) = self.ast.written_refs.repoint(lo, old, new, found) else { return };
+        self.note_qualified_route_found(id);
+        if self.winner_lookup_key(old) != self.winner_lookup_key(new)
             && let Some(name) = self.unqualified_function_name(self.ast.written_refs.get(id), new)
         {
             let set = self.ast.written_refs.intern_routes(&[name], &[], 0);

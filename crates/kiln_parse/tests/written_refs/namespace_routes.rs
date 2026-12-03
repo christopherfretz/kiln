@@ -2,13 +2,13 @@
 
 use std::fmt::Write as _;
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::types::TypeNames as _;
 use kiln_ast::written_refs::{QualStep, Route, RouteKind, RouteState, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 
-use super::{line_col, with_ast, with_ast_errors};
+use super::{line_col, with_ast, with_ast_errors, with_keys};
 
 fn name(ast: &Ast, decl: DeclId) -> String {
     let mut result = String::new();
@@ -72,6 +72,7 @@ fn namespace_qualified_overloads_keep_both_raw_routes() {
             for (candidate, path) in [("x::f", "udir:x"), ("y::f", "udir:y")] {
                 let route = routes.iter().find(|r| name(ast, r.found) == candidate).unwrap();
                 qualified(ast, route, "legacy", &[path]);
+                assert_eq!(refs.route_selected(id, route), candidate == selected);
             }
         }
 
@@ -80,6 +81,7 @@ fn namespace_qualified_overloads_keep_both_raw_routes() {
         let [route] = refs.routes(id) else { panic!("expected one using-shadow route") };
         qualified(ast, route, "imported", &[]);
         assert_eq!(ast.decls.get(route.found).kind(), DeclKind::UsingShadow);
+        assert!(refs.route_selected(id, route));
         assert_eq!(name(ast, refs.get(id).entity.expect("using-shadow target")), "x::f");
     });
 }
@@ -139,6 +141,7 @@ fn ambiguous_qualified_lookup_keeps_each_raw_route() {
                 let candidate = format!("{ns}::{spelling}");
                 let route = routes.iter().find(|r| name(ast, r.found) == candidate).unwrap();
                 qualified(ast, route, "both", &[step]);
+                assert!(!refs.route_selected(id, route));
             }
         }
     });
@@ -170,6 +173,15 @@ fn qualified_templates_and_inline_redeclarations_keep_raw_routes() {
                 let (_, spec) = refs.specs_of(id).next().expect("instantiation of the call");
                 assert_eq!(refs.spec_route_state(spec), RouteState::Complete);
                 assert_eq!(refs.spec_routes(spec), refs.routes(id));
+                assert!(!refs.route_selected(id, first));
+                assert!(!refs.route_selected(id, second));
+                assert_ne!(
+                    refs.spec_route_selected(spec, first),
+                    refs.spec_route_selected(spec, second),
+                    "line {line}: the specialization selects one raw using-shadow"
+                );
+            } else {
+                assert_ne!(refs.route_selected(id, first), refs.route_selected(id, second));
             }
         }
 
@@ -208,5 +220,134 @@ fn qualified_route_resolves_a_long_namespace_alias_chain() {
         assert_eq!(refs.route_state(id), RouteState::Complete);
         let [route] = refs.routes(id) else { panic!("expected one route through the alias chain") };
         qualified(ast, route, "source", &[]);
+    });
+}
+
+const CLIENT: &str =
+    include_str!("../../../../tests/conformance/written_refs/qualified-route-client.cpp");
+
+fn only_route(ast: &Ast, id: WrittenRefId) -> &Route {
+    let refs = &ast.written_refs;
+    assert_eq!(refs.route_state(id), RouteState::Complete);
+    let [route] = refs.routes(id) else { panic!("expected one route for {id:?}") };
+    route
+}
+
+#[test]
+fn global_qualifiers_and_namespace_components_keep_directive_paths() {
+    with_ast(CLIENT, |ast, sm| {
+        let refs = &ast.written_refs;
+        for (line, spelling) in [(12, "f"), (13, "a")] {
+            let id = row(ast, sm, line, spelling);
+            let route = only_route(ast, id);
+            assert!(matches!(route.kind, RouteKind::Qualified { ns, .. } if ns == ast.tu));
+            assert_eq!(steps(ast, route), ["udir:through", "udir:x"]);
+            assert!(refs.route_selected(id, route));
+        }
+
+        let id = row(ast, sm, 16, "a");
+        let route = only_route(ast, id);
+        qualified(ast, route, "legacy", &["udir:x"]);
+        let &[QualStep::Udir(dir)] = ast.qual_steps(route) else {
+            panic!("expected one directive introducing the namespace component")
+        };
+        assert_eq!(refs.using_directive(id), Some(dir));
+        assert_eq!(line_col(sm, ast.decls.get(dir).loc()).0, 15);
+        let id = row(ast, sm, 16, "f");
+        qualified(ast, only_route(ast, id), "x::a", &[]);
+        assert!(refs.using_directive(id).is_none());
+
+        let ordinary = only_route(ast, row(ast, sm, 14, "f"));
+        assert!(matches!(ordinary.kind, RouteKind::Ordinary { .. }));
+        let dirs = refs.route_udirs(ordinary);
+        assert_eq!(dirs.len(), 2);
+        assert!(
+            ast.qual_steps(ordinary).iter().copied().eq(dirs.iter().copied().map(QualStep::Udir))
+        );
+    });
+}
+
+#[test]
+fn anonymous_namespace_paths_keep_the_implicit_directive() {
+    with_ast(CLIENT, |ast, sm| {
+        let refs = &ast.written_refs;
+        for (line, spelling) in [(22, "hidden"), (23, "hidden_inner"), (24, "hidden")] {
+            let id = row(ast, sm, line, spelling);
+            let route = only_route(ast, id);
+            let &[QualStep::Udir(dir)] = ast.qual_steps(route) else {
+                panic!("expected the anonymous-namespace directive on line {line}")
+            };
+            let decl = ast.decls.get(dir);
+            assert_eq!(decl.kind(), DeclKind::UsingDirective);
+            assert!(decl.has(DeclFlags::IMPLICIT));
+            let (from, to) = ast.using_directive_scopes(dir).expect("an implicit directive");
+            assert_eq!(from, ast.tu);
+            assert_eq!(ast.decls.get(route.found).ctx(), Some(to));
+            assert_eq!(refs.using_directive(id), Some(dir));
+            if line == 24 {
+                assert!(matches!(route.kind, RouteKind::Ordinary { .. }));
+                assert_eq!(refs.route_udirs(route), [dir]);
+            } else {
+                assert!(matches!(route.kind, RouteKind::Qualified { ns, .. } if ns == ast.tu));
+            }
+        }
+    });
+}
+
+#[test]
+fn qualified_template_routes_select_the_raw_winner_per_resolution() {
+    with_keys(CLIENT, |ast, sm| {
+        let refs = &ast.written_refs;
+        let function = row(ast, sm, 32, "select");
+        let partial = row(ast, sm, 36, "select");
+        for id in [function, partial] {
+            let candidates = refs.routes(id);
+            assert_eq!(candidates.len(), 2);
+            assert!(candidates.iter().all(|rt| !refs.route_selected(id, rt)));
+        }
+
+        let selected = |routes: &[Route], is_selected: &dyn Fn(&Route) -> bool| -> Vec<String> {
+            routes.iter().filter(|rt| is_selected(rt)).map(|rt| name(ast, rt.found)).collect()
+        };
+
+        let mut spec_winners = Vec::new();
+        for (_, spec) in refs.specs_of(function) {
+            let routes = refs.spec_routes(spec);
+            assert_eq!(routes, refs.routes(function));
+            let names = selected(routes, &|route| refs.spec_route_selected(spec, route));
+            assert_eq!(names.len(), 1);
+            spec_winners.extend(names);
+        }
+        spec_winners.sort_unstable();
+        assert_eq!(spec_winners, ["l::select", "r::select"]);
+
+        let mut subst_winners = Vec::new();
+        for (key, _) in refs.subst_keys() {
+            for subst in refs.subst_rows(key).iter().filter(|r| r.entry == partial) {
+                let routes = refs.subst_routes(subst);
+                assert_eq!(routes, refs.routes(partial));
+                let names = selected(routes, &|route| refs.subst_route_selected(subst, route));
+                assert_eq!(names.len(), 1);
+                subst_winners.extend(names);
+            }
+        }
+        subst_winners.sort_unstable();
+        assert_eq!(subst_winners, ["l::select", "r::select"]);
+    });
+}
+
+#[test]
+fn qualified_redeclaration_reports_its_raw_selected_declaration() {
+    with_ast(CLIENT, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 46, "Tag");
+        let route = only_route(ast, id);
+        qualified(ast, route, "redeclared", &[]);
+        let entry = refs.get(id);
+        let entity = entry.entity.expect("the canonical tag");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, 43);
+        assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, 44);
+        assert_eq!(entry.found, Some(route.found));
+        assert!(refs.route_selected(id, route));
     });
 }

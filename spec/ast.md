@@ -9369,10 +9369,11 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959).** A route set is present on **every** row of the
-kinds above (once its lookup selected a function, or failed as a
-resolved row records) and **absent** on every other row. Absence is
-therefore information, never a hole: `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142).** Every namespace-qualified component
+whose lookup found a declaration has a route set, including a component
+in an overload set or an ambiguous lookup. The other in-scope rows
+have a route set once their lookup selected a function or recorded a
+failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -9388,7 +9389,10 @@ and the `Ast::token_less_route_state` forwarder) answers
 (§18.16.5, **P**): every unqualified function name, operator, or literal
 operator row that selects a non-member function has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
-are outside this invariant. The per-specialization row of a dependent
+are outside this invariant. A leading `::` on those keywords is part of
+the allocation or deallocation expression. An explicit operator name
+such as `::operator new` is a namespace-qualified name. The
+per-specialization row of a dependent
 call keeps its route set (and `how`, and its ADL set) when building the call
 instantiates a constexpr winner's definition whose own overload
 resolutions run before the call's lookup is described (§18.9.4; the
@@ -9447,21 +9451,37 @@ the found name yields `Udir(d), Inline(n)`.
 
 A `Qualified` route starts with the actual namespace `ns` named by the
 qualifier. If the qualifier names an alias, the route starts at its
-target and the qualifier row still names the alias. The path ends in
+target and the qualifier row still names the alias. The translation
+unit is the starting namespace of a component after a leading `::`,
+including when a file-scope using-directive made that component visible.
+The path ends in
 the namespace whose lookup table holds `found`, including its
 `UsingShadow` when present. An empty path means the declaration was
 found in `ns` itself. Every found declaration in an overload or
 ambiguous set has its own route. Qualifier components and terminal
 names each record the lookup of that component. A component looked up
 in a class is outside this rule. Unknown paths make the set incomplete.
+For a dependent name with a known namespace qualifier, the pattern has
+one route per declaration in its definition-time found set. A selected
+specialization or substitution retains those routes when the selected
+declaration is from that set.
 
-An `Ordinary` route retains its `scope` and `udir` description. When
-its lookup enters an inline namespace, `path` records the namespace
-steps, including any directive hops. Directive-only ordinary routes
-continue to use `udir`. The dump prints a qualified route as
+`WrittenRefs::route_selected(id, &Route)` is true when the route names
+the declaration selected by the row. It compares the raw `found` ID
+where present, including a using-shadow. A dependent or ambiguous row
+with no selected entity reports false for every route. The corresponding
+queries for specialization and substitution rows are
+`spec_route_selected` and `subst_route_selected`.
+
+An `Ordinary` route retains its `scope` and `udir` description. Its
+`path` records the ordered namespace steps, including the directives
+in `udir` even when there are no inline steps. An unnamed namespace's
+implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
+set on `d`. The dump prints a qualified route as
 `qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
 before the arrow for nonempty paths. Ordinary routes with inline steps
-append the same field after any existing `udir=` field. PCH and BMI
+append the same field after any existing `udir=` field. Directive-only
+ordinary routes show their steps in `udir=`. PCH and BMI
 carry the path steps and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path

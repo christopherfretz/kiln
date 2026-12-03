@@ -182,6 +182,11 @@ impl WrittenRefs {
         r.routes.map_or(&[], |s| self.routes_of(s))
     }
 
+    /// [`Self::route_selected`] for a route of a substitution-key entry.
+    pub fn subst_route_selected(&self, r: &SubstRef, route: &Route) -> bool {
+        route.selects(r.entity, r.found)
+    }
+
     /// True when keyed row `r` has [`ROUTES_COMPLETE`] set (§18.16).
     pub fn subst_routes_complete(&self, r: &SubstRef) -> bool {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
