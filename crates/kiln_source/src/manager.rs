@@ -1949,6 +1949,24 @@ impl SourceManager {
         }
     }
 
+    /// Whether a file location has source text from this run or a
+    /// recorded buffer whose text has been checked against the disk file.
+    /// Reads cached source state only.
+    #[doc(hidden)]
+    pub fn file_loc_has_current_text(&self, loc: Loc) -> bool {
+        let Some((file, _)) = self.offset_of(loc) else { return false };
+        let entry = self.file(file);
+        match entry.origin() {
+            Some(Origin::Disk) => true,
+            Some(Origin::Virtual | Origin::Overlay) => !self.is_snapshot_prefix_loc(loc),
+            Some(Origin::ExpectedDisk { verified, .. }) => verified.get() == Some(&true),
+            Some(Origin::Lazy { .. }) => {
+                entry.body.get().is_some_and(|body| body.outcome == LazyOutcome::Disk)
+            }
+            Some(Origin::RecordedCopy) | None => false,
+        }
+    }
+
     /// Records the base [`Loc`]s of file ranges and expansion entries recreated
     /// from a partial location table (e.g. a BMI declaration image).
     pub fn mark_partial_entries(&self, bases: &[Loc]) {

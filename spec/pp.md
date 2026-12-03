@@ -1223,6 +1223,8 @@ stored per token):
 **Source spelling (WP-4183).** `PpRecord::spelled_in(sm, loc) -> SpelledIn`
 classifies a location by where its characters were written. It follows
 every `Origin::Arg { from, .. }` to its source before classifying it.
+Each step uses the recorded argument's immediate spelling location.
+The lookup cost per step is independent of the argument's token count.
 
 - `File(loc)` is a direct location in the main file or an entered
   inclusion, including a forced include.
@@ -1239,9 +1241,22 @@ every `Origin::Arg { from, .. }` to its source before classifying it.
   `Outside`, including a glued header name and the bytes of `#embed`.
 
 `Body` and `Made` require `DefSource::File` or `DefSource::ForcedInclude`.
-Builtin, predefined, command-line, and restored or imported definitions
-that the record did not see being defined give `Outside` for both
-origins. The query uses the existing origin and inclusion tables and
+Builtin, predefined, command-line, and unrecorded restored or imported
+definitions give `Outside` for both origins. The rules cover a header
+unit imported from source and a precompiled header processed from
+source in this run.
+
+For a prebuilt module file or restored snapshot, source spelling also
+requires a buffer whose contents the source manager has verified
+against its disk file. File and argument results check the spelling
+buffer. Body and made results check the definition's buffer. Header
+unit import reads the file during include resolution, so the replay
+can reuse it when its contents match the capsule. Changed files and
+overlays matching a capsule have no verified disk spelling. A
+size-only capsule load could supply evidence by checking contents
+during load. A PCH metadata check alone provides no such evidence.
+A snapshot's lazy buffer can supply evidence once its load verifies
+the recorded content hash. The query performs no disk reads and
 stores no additional per-token data.
 
 **Conditionals** (`conds()`, `cond(c)`, dense `CondIx`; stage 2). One

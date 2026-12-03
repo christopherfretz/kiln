@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use kiln_lex::{Interner, Symbol};
 use kiln_source::fx::FxHashMap;
-use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, FileOrigin, Loc, SourceManager, Span};
 
 use kiln_snap::Snap;
 
@@ -2269,7 +2269,7 @@ impl PpRecord {
 
     /// Where the token at `loc` came from. O(log n).
     pub fn origin(&self, sm: &SourceManager, loc: Loc) -> Origin {
-        match self.origin_seen(sm, loc) {
+        match self.origin_seen::<true>(sm, loc) {
             Origin::Unknown if !self.images.is_empty() => {
                 let at = sm.expansion_loc(loc);
                 match sm.offset_of(at).and_then(|(f, _)| self.image_of_file(f)) {
@@ -2285,31 +2285,40 @@ impl PpRecord {
     /// Follows each argument substitution to its input, preserving the exact
     /// byte offset for spellings in source files and macro replacement lists.
     /// `Body` and `Made` require a definition seen in a source file.
+    /// A recorded file buffer requires existing evidence that its bytes
+    /// match the disk file. This query performs no file reads.
     /// Locations outside the record's source or unknown to `sm` are `Outside`.
     pub fn spelled_in(&self, sm: &SourceManager, loc: Loc) -> SpelledIn {
         let mut at = loc;
         loop {
-            match self.origin(sm, at) {
+            match self.origin_seen::<false>(sm, at) {
                 // Spelling entries always refer to earlier locations.
                 Origin::Arg { from, .. } => at = from,
                 Origin::File(file)
-                    if matches!(
-                        self.inclusion_of(sm, file),
-                        IncContext::Main | IncContext::Inclusion(_)
-                    ) =>
+                    if self.spelling_has_current_source(sm, file)
+                        && matches!(
+                            self.inclusion_of(sm, file),
+                            IncContext::Main | IncContext::Inclusion(_)
+                        ) =>
                 {
                     return if at == loc { SpelledIn::File(file) } else { SpelledIn::Arg(file) };
                 }
                 Origin::Body { exp, .. } => {
                     let def = self.exp(exp).def;
-                    if self.def(def).source.is_file() {
+                    let definition = self.def(def);
+                    if definition.source.is_file()
+                        && self.spelling_has_current_source(sm, definition.hash)
+                    {
                         return SpelledIn::Body(def, sm.spelling_loc(at));
                     }
                     return SpelledIn::Outside;
                 }
                 Origin::Made { exp: Some(exp), kind, .. } => {
                     let def = self.exp(exp).def;
-                    if self.def(def).source.is_file() {
+                    let definition = self.def(def);
+                    if definition.source.is_file()
+                        && self.spelling_has_current_source(sm, definition.hash)
+                    {
                         return SpelledIn::Made(def, kind);
                     }
                     return SpelledIn::Outside;
@@ -2319,8 +2328,23 @@ impl PpRecord {
         }
     }
 
-    /// [`Self::origin`] from the tables alone.
-    fn origin_seen(&self, sm: &SourceManager, loc: Loc) -> Origin {
+    fn spelling_has_current_source(&self, sm: &SourceManager, loc: Loc) -> bool {
+        if !sm.file_loc_has_current_text(loc) {
+            return false;
+        }
+        // Capsule replay needs disk evidence even if its text matches a
+        // source overlay.
+        if sm.offset_of(loc).is_some_and(|(file, _)| sm.file_origin(file) == FileOrigin::Overlay)
+            && let IncContext::Inclusion(i) = self.inclusion_of(sm, loc)
+        {
+            return self.context(i).all(|i| self.inc(i).outcome != IncOutcome::Imported);
+        }
+        true
+    }
+
+    /// Origin from the tables alone. Only the full query needs the
+    /// substituted token's index among the original argument tokens.
+    fn origin_seen<const ARG_INDEX: bool>(&self, sm: &SourceManager, loc: Loc) -> Origin {
         if !sm.is_macro_loc(loc) {
             return Origin::File(loc);
         }
@@ -2359,13 +2383,17 @@ impl PpRecord {
                     return Origin::Unknown;
                 };
                 let from = sm.immediate_spelling_loc(loc);
-                let index = self.args(e).nth(arg).and_then(|a| {
-                    let i = match a.toks.binary_search(&from) {
-                        Ok(i) => Some(i),
-                        Err(_) => a.toks.iter().position(|&t| t == from),
-                    };
-                    i.and_then(|i| u32::try_from(i).ok())
-                });
+                let index = if ARG_INDEX {
+                    self.args(e).nth(arg).and_then(|a| {
+                        let i = match a.toks.binary_search(&from) {
+                            Ok(i) => Some(i),
+                            Err(_) => a.toks.iter().position(|&t| t == from),
+                        };
+                        i.and_then(|i| u32::try_from(i).ok())
+                    })
+                } else {
+                    None
+                };
                 Origin::Arg {
                     exp: e,
                     arg: u32::try_from(arg).unwrap_or(u32::MAX),

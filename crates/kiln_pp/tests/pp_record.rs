@@ -134,6 +134,94 @@ CAT(past, ed) ID(CAT(forw, arded)) STR(words) ID(STR(other words))
 }
 
 #[test]
+fn spelled_in_preserves_utf8_byte_offsets_in_variadic_expansions() {
+    let src = "\
+#define ID(x) x
+#define VA(...) __VA_ARGS__ __VA_OPT__(字body __VA_ARGS__)
+VA()
+ID(VA(é字arg))
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert_eq!(
+            toks.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
+            ["é字arg", "字body", "é字arg"]
+        );
+        for (at, text) in toks {
+            let start = u32::try_from(src.find(text).unwrap()).unwrap();
+            let n = u32::try_from(text.len()).unwrap();
+            for byte in 0..n {
+                let loc = at.with_offset(byte);
+                let spelling = sm.spelling_loc(loc);
+                assert_eq!(sm.offset_of(spelling).unwrap().1, start + byte);
+                if text == "字body" {
+                    let SpelledIn::Body(d, exact) = rec.spelled_in(sm, loc) else {
+                        panic!("expected a body spelling for byte {byte}");
+                    };
+                    assert_eq!(rec.def(d).def.name(), interner.get("VA").unwrap());
+                    assert_eq!(exact, spelling);
+                } else {
+                    assert_eq!(rec.spelled_in(sm, loc), SpelledIn::Arg(spelling));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn spelled_in_leaves_made_pragma_text_outside() {
+    let src = r#"#define ID(x) x
+ID(_Pragma("push_macro(\"Q\")"))
+"#;
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, _| {
+        let mut pragmas = rec.mades().filter_map(|loc| match rec.origin(sm, loc) {
+            Origin::Made { exp: Some(exp), kind: MadeKind::PragmaText, .. } => Some((loc, exp)),
+            _ => None,
+        });
+        let (loc, exp) = pragmas.next().expect("made pragma text expansion");
+        assert!(pragmas.next().is_none());
+        let def = rec.def(rec.exp(exp).def);
+        assert_eq!(def.def.name(), interner.get("_Pragma").unwrap());
+        assert_eq!(def.source, DefSource::Builtin);
+        assert_eq!(rec.spelled_in(sm, loc), SpelledIn::Outside);
+    });
+}
+
+#[test]
+fn spelled_in_nested_arguments_scale_with_queried_locations() {
+    let bench = |count: usize| {
+        let src = format!("#define ID(x) x\nID(ID(ID({})))\n", "word ".repeat(count));
+        with_record(&src, MemoryResolver::new(), |sm, _, rec, toks| {
+            assert_eq!(toks.len(), count);
+            let queries: Vec<_> = toks
+                .iter()
+                .map(|&(loc, _)| {
+                    // Token interiors do not have an argument token index.
+                    let at = loc.with_offset(1);
+                    (at, SpelledIn::Arg(sm.spelling_loc(at)))
+                })
+                .collect();
+            (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    for &(at, expected) in &queries {
+                        assert_eq!(rec.spelled_in(sm, at), expected);
+                    }
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        })
+    };
+    let small = bench(5_000);
+    let large = bench(20_000);
+    let ratio = large.as_secs_f64() / small.as_secs_f64().max(0.001);
+    assert!(
+        ratio < 10.0,
+        "nested argument query scaled non-linearly: 5k={small:?}, 20k={large:?} ({ratio:.2}x)"
+    );
+}
+
+#[test]
 fn spelled_in_distinguishes_forced_includes_from_other_predefines() {
     use kiln_pp::{CmdMacro, PredefConfig, build_predefines};
 
@@ -1402,6 +1490,75 @@ fn snapshot_with_record(
     let pp_len = w.position();
     pp.snap_put_record(&mut w);
     Carried { bytes: [to_bytes(interner), to_bytes(sm), we.into_bytes(), w.into_bytes()], pp_len }
+}
+
+#[test]
+fn spelled_in_requires_verified_snapshot_spelling() {
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!("wp-4183-spelling-{}.h", std::process::id()));
+    let original = "#define V 7\n#define JOIN(a,b) a##b\n";
+    std::fs::write(&path, original).unwrap();
+    let setup = Setup {
+        predefines: PREDEFINES.to_owned(),
+        resolver: Box::new(|| Box::new(HeaderSearch::new(RealFs::new(), SearchList::default()))),
+        triple: None,
+        std_dir: None,
+    };
+    let prefix = format!("#include \"{}\"\n", path.display());
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut pp = setup.preprocessor(&sm, &engine, &interner, true);
+    let prefix = sm.add_virtual("prefix.h", prefix).unwrap();
+    pp.enter_main_file(prefix);
+    all_locs(&mut pp);
+    pp.end_main_file().unwrap();
+    assert_eq!(engine.error_count(), 0);
+    let snap = snapshot_with_record(&interner, &sm, &engine, &pp);
+
+    for disk in [original.to_owned(), original.replace('7', "8")] {
+        std::fs::write(&path, &disk).unwrap();
+        let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+        let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+        let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        engine.snap_restore(&mut Reader::new(&snap.bytes[2])).unwrap();
+        let mut pp = setup.preprocessor(&sm, &engine, &interner, true);
+        let mut r = Reader::new(&snap.bytes[3]);
+        pp.snap_restore(&mut r).unwrap();
+        assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+        let main = sm.add_virtual("main.cpp", "V JOIN(4, 2)\n".into()).unwrap();
+        pp.enter_next_main_file(main).unwrap();
+        let locs = all_locs(&mut pp);
+        let [body, made] = locs[..] else { panic!("expected both restored macro expansions") };
+        let rec = pp.record().unwrap();
+        let Origin::Body { exp, .. } = rec.origin(&sm, body) else { panic!("expected body") };
+        let def = rec.exp(exp).def;
+        let raw = rec.def(def).hash;
+        let Origin::Made { exp: Some(exp), kind, .. } = rec.origin(&sm, made) else {
+            panic!("expected a paste")
+        };
+        let checks = [
+            (raw, SpelledIn::File(raw)),
+            (body, SpelledIn::Body(def, sm.spelling_loc(body))),
+            (made, SpelledIn::Made(rec.exp(exp).def, kind)),
+        ];
+        for (loc, _) in checks {
+            assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Outside);
+        }
+        // The source manager verifies a lazy buffer when the compile reads it.
+        let (file, _) = sm.offset_of(raw).unwrap();
+        let _ = sm.text(file);
+        for (loc, known) in checks {
+            let want = if disk == original { known } else { SpelledIn::Outside };
+            assert_eq!(rec.spelled_in(&sm, loc), want);
+        }
+        assert_eq!(engine.error_count(), 0);
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 /// A prefix with every stage's tables, and a main file that goes on from
