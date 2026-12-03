@@ -317,7 +317,7 @@ mod product {
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4")].map(|policy| {
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
             with_section(&pch, |bytes| {
                 let (header, body) = bytes.split_at(12); // magic and format version
                 let mut reader = kiln_snap::Reader::new(body);
@@ -349,18 +349,26 @@ mod product {
         }
     }
 
-    /// WP-4107: a lambda declarator's exception spec shares its call
-    /// operator's numbering stream. Its body closure is stored as `UlvE0_`.
+    /// WP-4107: a delayed member exception spec and a lambda declarator's
+    /// exception spec share the corresponding body's numbering stream.
     #[test]
     fn noexcept_closure_numbering_survives_snapshot() {
         let d = scratch("noexcept-closure-numbering");
         std::fs::write(
             d.join("h.h"),
             "inline auto outer = []() noexcept(noexcept([]{}())) { return [] { return 47; }; };\n\
-             inline int consume(decltype(outer()) c) { return c(); }\n",
+             inline int consume(decltype(outer()) c) { return c(); }\n\
+             struct Header {\n\
+               auto make() noexcept(noexcept([]{}())) { return [] { return 53; }; }\n\
+             };\n\
+             inline int consume_member(decltype(Header{}.make()) c) { return c(); }\n",
         )
         .unwrap();
-        std::fs::write(d.join("t.cpp"), "int entry() { return consume(outer()); }\n").unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "int entry() { return consume(outer()) + consume_member(Header{}.make()); }\n",
+        )
+        .unwrap();
         for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
             let base = [target, "-std=c++26", "-fclang-compat=19"];
             let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
@@ -371,6 +379,7 @@ mod product {
             let replay = ok(&d, &[base.as_slice(), &["-fno-kiln-pch-snapshot"], emit].concat());
             assert_eq!(restored.stdout, replay.stdout);
             assert!(restored.stdout.contains("@_Z7consumeZNK5outerMUlvE_clEvEUlvE0_("));
+            assert!(restored.stdout.contains("@_Z14consume_memberZN6Header4makeEvEUlvE0_("));
         }
     }
 

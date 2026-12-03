@@ -216,7 +216,7 @@ fn compile_and_link() {
 }
 
 /// Both translation units must agree on the dependent exception type in
-/// `b` and on the exported parameter type of `consume`.
+/// `b` and on the exported parameter types of the two `consume` functions.
 #[test]
 fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
     if !tools() {
@@ -230,14 +230,19 @@ fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
              template<class T> auto make() noexcept(noexcept([]{return T{};}())) {\n\
                return [] { return 47; };\n\
              }\n\
-             int consume(decltype(make<int>()));\n",
+             int consume(decltype(make<int>()));\n\
+             struct Member {\n\
+               static auto make() noexcept(noexcept([]{}())) { return [] { return 53; }; }\n\
+             };\n\
+             int consume_member(decltype(Member::make()));\n",
         ),
         (
             "definitions.cpp",
             "#include \"mix.h\"\n\
              template<class T> int b(T v, void (*f)() noexcept(sizeof(T) > 1)) { f(); return v; }\n\
              template int b<int>(int, void (*)() noexcept);\n\
-             int consume(decltype(make<int>()) x) { return x(); }\n",
+             int consume(decltype(make<int>()) x) { return x(); }\n\
+             int consume_member(decltype(Member::make()) x) { return x(); }\n",
         ),
         (
             "caller.cpp",
@@ -245,7 +250,8 @@ fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
              int called;\n\
              void call() noexcept { ++called; }\n\
              int main() {\n\
-               return b(23, call) == 23 && called == 1 && consume(make<int>()) == 47 ? 0 : 1;\n\
+               return b(23, call) == 23 && called == 1 && consume(make<int>()) == 47\n\
+                   && consume_member(Member::make()) == 53 ? 0 : 1;\n\
              }\n",
         ),
     ] {

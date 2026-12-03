@@ -319,9 +319,14 @@ context before its body. A lambda's own *noexcept-specifier* shares
 the call operator's numbers with the same rule. Until the call operator
 is declared, nested lambdas take provisional numbers in the outer
 closure's context. Sema transfers them to the call operator before the
-body opens. A non-template ordinary function parses its own
-*noexcept-specifier* in its enclosing scope, so its operand does not
-take a body number. See `tests/codegen/noexcept_lambda_numbering.cpp`.
+body opens. Replaying an inline member's or a hidden friend's delayed
+*noexcept-specifier* enters the function's declaration context for the
+same numbering rule. The complete-class and parameter scopes remain
+available for lookup, along with `this` for members. A non-template free
+function's specifier parsed in place uses its enclosing scope. A specifier
+nested in a parameter's function type likewise uses the surrounding
+declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
+`tests/codegen/inline_member_noexcept_lambda_numbering.cpp`.
 
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a

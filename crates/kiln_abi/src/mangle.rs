@@ -3685,37 +3685,47 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
-    /// Clang mangles instantiation-dependent, non-dependent exception
-    /// types as written if canonicalization would erase the specification.
-    /// In particular an exception specification is absent from a canonical
-    /// C++14 function type. Preserve the spellings only on the paths to
-    /// these exception specifications.
+    /// Clang mangles an instantiation-dependent, non-dependent type as
+    /// written. A canonical C++14 type erases exception specifications,
+    /// so preserve the spelling on paths to a dependent exception spec.
     fn type_for_mangling(&self, q: QualType) -> QualType {
         let types = &self.ast.types;
         let canonical = types.canonical(q);
         if q != canonical
             && !types.is_dependent(canonical)
-            && self.has_written_dependent_exception(q, 0)
+            && let Some(written) = self.written_dependent_exception_type(q, 0)
         {
-            types.desugar_top(q)
-        } else {
-            canonical
+            return written;
         }
+        canonical
     }
 
-    fn has_written_dependent_exception(&self, q: QualType, depth: u32) -> bool {
+    /// The written type stripped of top-level sugar. A non-alias
+    /// specialization keeps its arguments as written, even when its
+    /// canonical type is an ordinary record.
+    fn written_dependent_exception_type(&self, mut q: QualType, depth: u32) -> Option<QualType> {
         let types = &self.ast.types;
-        if types.is_canonical(q.ty()) || depth == 256 {
-            return false;
+        if types.is_canonical(q.ty()) || depth >= 256 {
+            return None;
         }
-        let child = |t| self.has_written_dependent_exception(t, depth + 1);
-        match types.view(types.desugar_top(q).ty()) {
+        while !matches!(types.view(q.ty()), TypeView::TemplateSpecialization { alias: false, .. }) {
+            let inner = types.desugar_once(q);
+            if inner == q {
+                break;
+            }
+            q = inner;
+        }
+        let child = |t| self.written_dependent_exception_type(t, depth + 1).is_some();
+        let keep = match types.view(q.ty()) {
             TypeView::Function(p) => {
                 let spec = types.exc_spec(&p);
                 (self.dependent_exception(spec)
                     && !matches!(types.canonical_exc(spec), ExcSpec::DependentNoexcept(_)))
                     || child(p.ret())
                     || types.params(&p).iter().copied().any(child)
+            }
+            TypeView::TemplateSpecialization { args, .. } => {
+                self.args_have_written_dependent_exception(args, depth + 1)
             }
             TypeView::Pointer(t)
             | TypeView::LValueRef(t)
@@ -3726,7 +3736,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
             | TypeView::PackExpansion { pattern: t, .. } => child(t),
             TypeView::ConstantArray(a) => child(a.elem),
             _ => false,
-        }
+        };
+        keep.then_some(q)
+    }
+
+    fn args_have_written_dependent_exception(&self, args: ArgListId, depth: u32) -> bool {
+        depth < 256
+            && self.ast.types.args(args).iter().any(|a| match a.view() {
+                ArgView::Type(t) => self.written_dependent_exception_type(t, depth + 1).is_some(),
+                ArgView::Pack(list) => self.args_have_written_dependent_exception(list, depth + 1),
+                _ => false,
+            })
     }
 
     fn dependent_exception(&self, spec: ExcSpec) -> bool {
@@ -4170,7 +4190,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// `DO <expression> E` and `Dw <type>+ E` name dependent exception
     /// specifications before entering the nested prototype scope.
-    /// A non-dependent non-throwing type uses `Do` from C++17.
+    /// A non-dependent non-throwing type uses `Do` if the type passed
+    /// here still carries its specification. Canonical C++14 function
+    /// types have none, but a retained written prototype can have one.
     fn function_type_exception(&mut self, q: QualType, spec: ExcSpec) {
         let ast = self.ast;
         match spec {
@@ -4193,7 +4215,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 }
                 self.out.push('E');
             }
-            _ if ast.types.options().noexcept_in_type && spec.is_nothrow() => {
+            _ if spec.is_nothrow() => {
                 self.out.push_str("Do");
             }
             _ => {}

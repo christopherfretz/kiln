@@ -1242,7 +1242,8 @@ impl Sema<'_, '_> {
     }
 
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function
-    /// (up to the namespace) is inline.
+    /// (up to the namespace) is inline. Delayed exception specs run
+    /// before the body opens and marks its function implicitly inline.
     fn in_inline_function(&self, dc: DeclId) -> bool {
         let mut c = Some(dc);
         while let Some(d) = c {
@@ -1256,7 +1257,10 @@ impl Sema<'_, '_> {
                         x.spec.is_inline()
                             || x.spec.implicit_inline()
                             || x.spec.constexpr_kind() != ConstexprKind::None
-                    })
+                    }) || (self.delayed_bodies.contains(&r)
+                        && self.ast.decls.lexical_ctx(r).is_some_and(|lexical| {
+                            self.implicit_inline_member_definition(r, lexical)
+                        }))
                 })
             {
                 return true;

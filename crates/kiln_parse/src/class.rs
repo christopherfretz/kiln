@@ -882,9 +882,9 @@ impl Parser<'_, '_> {
             let wmark = self.s.written_ref_mark();
             // [expr.prim.this]/2: `this` may appear in a member
             // function's noexcept-specifier.
-            let this = self.s.act_on_start_delayed_exception_spec(f);
+            let scope = self.s.act_on_start_delayed_noexcept_replay(f);
             let spec = self.parse_exception_spec();
-            self.s.act_on_end_this_scope(this);
+            self.s.act_on_end_delayed_noexcept_replay(scope);
             if !self.at_eof() {
                 self.error_here(DiagId::parse_except_spec_unparsed);
             }
