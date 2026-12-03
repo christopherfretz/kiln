@@ -8060,7 +8060,10 @@ new-expression whose allocated type and array bound are non-dependent
 and whose placement arguments have no type-dependent or unexpanded-pack
 operands (even if the initializer is dependent or a placement argument
 is value-dependent) — is resolved at the definition and has no
-per-specialization rows.
+per-specialization rows. This includes class template argument deduction
+from a value-dependent argument of fixed type (`new H2(N)` with
+`template<int N>`) when deduction resolves the allocated type. The
+definition-time allocation row covers each instantiation (WP-4182).
 
 **Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
 `co_await` keyword of `co_await e` names the `operator co_await` applied

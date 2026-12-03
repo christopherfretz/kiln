@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4182)
+
+- A `new` expression whose value-dependent initializer deduces a fixed
+  class type uses the definition-time allocation written-reference row.
+
 ### Fixed (WP-4124, WP-4125)
 
 - Overlays and header search identify files and directories by canonical
