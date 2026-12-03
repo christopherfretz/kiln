@@ -2525,8 +2525,10 @@ impl Sema<'_, '_> {
         }
         let f = &t.found_sets[set as usize];
         let decls = f.decls.iter().map(|&[d, g]| {
-            let decl = self.ast.first(dec(d)?);
-            Some(FoundDecl { decl, found: if g == d { decl } else { dec(g)? } })
+            let raw_d = dec(d)?;
+            let decl = self.ast.first(raw_d);
+            let found = if g == d { raw_d } else { dec(g)? };
+            Some(FoundDecl { decl, found })
         });
         let decls = decls.collect::<Option<Vec<FoundDecl>>>()?;
         let how = RefLookup::from_u8(f.how).unwrap_or_default();

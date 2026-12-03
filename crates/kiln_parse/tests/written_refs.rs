@@ -7117,3 +7117,351 @@ fn qualified_friend_param_owner_linear_with_unowned_params() {
         elapsed.as_secs_f64()
     );
 }
+
+/// WP-4083: `found_at_definition` `FoundDecl.found` records the redeclaration
+/// lookup actually saw at that point (not `first(entity)`), agreeing with
+/// `Route.found` across reopened namespaces, overload sets, function templates,
+/// template-ids, operators (including `OperSearch::adl`), non-call `&f`, friend
+/// specializations, block-scope `extern`, cross-namespace `extern "C"`,
+/// using-shadows, and current-instantiation members.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers every dependent-row kind in one self-contained TU"
+)]
+fn found_at_definition_records_visible_redeclaration() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+
+    let src = "\
+namespace N {
+  struct S;
+  extern int v;
+  template <class U> struct CT;
+  template <class U> extern int vt;
+  void f(int);
+  void f(double);
+  void solo(int);
+  template <class U> void ft(U);
+  template <class U> void fr(U);
+  struct Box { int x; };
+  int operator+(Box, Box);
+  bool operator==(Box, Box);
+  bool operator!=(Box, Box);
+}
+namespace N {
+  struct S { int x; };
+  int v = 1;
+  template <class U> struct CT { U x; };
+  template <class U> int vt = 2;
+  void f(int) {}
+  void f(double) {}
+  void solo(int) {}
+  template <class U> void ft(U) {}
+  template <class U> void fr(U) {}
+  int operator+(Box a, Box b) { return a.x + b.x; }
+  bool operator==(Box a, Box b) { return a.x == b.x; }
+  bool operator!=(Box a, Box b) { return a.x != b.x; }
+}
+namespace Mid {
+  struct Tag {};
+  void mf(Tag);
+}
+using namespace Mid;
+template <class T> void call_between(T x) { mf(x); }
+namespace Mid {
+  void mf(Tag) {}
+}
+namespace Sh {
+  using N::f;
+  using N::ft;
+  using N::fr;
+  template <class T> struct FriendRecSh {
+    friend void fr<>(T);
+  };
+}
+namespace ExtA { extern \"C\" void cf(int); }
+namespace ExtB {
+  extern \"C\" void cf(int);
+  template <class T> void call_extc(T x) { cf(x); }
+}
+void blk_fn(int);
+void blk_fn(double);
+template <class T> void call_blk(T x) {
+  void blk_fn(int);
+  void blk_fn(double);
+  blk_fn(x);
+}
+struct Base {
+  static int bv;
+  void bm(int);
+  void bm(double);
+  template <class U> void bmt(U);
+};
+int Base::bv = 3;
+void Base::bm(int) {}
+void Base::bm(double) {}
+template <class U> void Base::bmt(U) {}
+struct ExtraBase { operator int() const { return 0; } };
+template <class T> struct Der : Base, T {
+  using Base::bm;
+  void run(T x) {
+    this->bm(x);
+    this->template bmt<T>(x);
+    (void)this->bv;
+  }
+};
+template <class T> struct FriendRec {
+  friend void N::fr<>(T);
+};
+using namespace N;
+template <class T> void use_names(T t) {
+  N::S* ps = nullptr; (void)ps;
+  (void)N::v;
+  N::CT<T> ct{t}; (void)ct;
+  (void)N::vt<T>;
+  f(t);
+  N::f(t);
+  (f)(t);
+  solo(t);
+  ft(t);
+  N::ft(t);
+  ft<T>(t);
+  N::ft<T>(t);
+  Sh::f(t);
+  Sh::ft<T>(t);
+  void (*p1)(T) = &f; (void)p1;
+  void (*p2)(T) = &N::f; (void)p2;
+}
+template <class T> void use_ops(T t, Box b) {
+  (void)(t + b);
+  (void)(t == b);
+  (void)(t != b);
+}
+template <class... Ts> int use_fold(Ts... ts) { return (ts + ...); }
+void trigger() {
+  N::Box b{1};
+  use_names(1);
+  use_ops(b, b);
+  use_fold(b, b);
+  call_between(Mid::Tag{});
+  ExtB::call_extc(1);
+  call_blk(1);
+  Der<ExtraBase> d;
+  d.run(ExtraBase{});
+  FriendRec<int> fr; (void)fr;
+  Sh::FriendRecSh<int> fr2; (void)fr2;
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4083.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(
+        engine.error_count(),
+        0,
+        "unexpected parse errors: {:?}",
+        sink.diagnostics().iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let line_of = |d: kiln_ast::DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+
+    // Helper: find the dependent entry with `spelling` on `line` (1-based).
+    let dep_on = |line: u32, role: RefRole, spelling: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == role
+                    && sm.line_col(r.range.lo).is_some_and(|lc| lc.line == line)
+                    && sm.span_text(r.range) == Some(spelling)
+            })
+            .unwrap_or_else(|| panic!("no {role:?} '{spelling}' on line {line}"))
+            .0
+    };
+    let found_lines = |id| -> Vec<(u32, u32)> {
+        let set = t.found_at_definition(id).expect("found_at_definition");
+        let mut pairs: Vec<(u32, u32)> =
+            set.decls.iter().map(|fd| (line_of(fd.decl), line_of(fd.found))).collect();
+        pairs.sort_unstable();
+        pairs
+    };
+    // Verify that every Ordinary route on the entry's cached pattern routes
+    // and SpecRef rows has `Route.found == FoundDecl.found`.
+    let check_routes_agree = |id| {
+        let set = t.found_at_definition(id).expect("found_at_definition");
+        for fd in set.decls {
+            if let Some(rts) = t.pattern_ord_routes(id, fd.decl) {
+                let ord: Vec<_> =
+                    rts.iter().filter(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })).collect();
+                assert!(!ord.is_empty());
+                for rt in ord {
+                    assert_eq!(fd.found, rt.found, "pattern_ord_routes disagree on {id:?}");
+                }
+            }
+        }
+        for (_, sr) in t.specs_of(id) {
+            for rt in t.spec_routes(sr) {
+                if matches!(rt.kind, RouteKind::Ordinary { .. }) {
+                    let key = ast.first(ast.strip_shadow(rt.found));
+                    let fd = set.decls.iter().find(|fd| fd.decl == key).expect("in found set");
+                    assert_eq!(
+                        fd.found, rt.found,
+                        "SpecRef Ordinary Route.found != FoundDecl.found"
+                    );
+                }
+            }
+        }
+    };
+
+    // Reopened namespace N: opening A is lines 6-14, opening B is lines 21-28.
+    // Unqualified `f(t)` (line 87): both overloads point to opening B (lines 21, 22).
+    let id_unq_f = dep_on(87, RefRole::Expr, "f");
+    assert_eq!(found_lines(id_unq_f), vec![(6, 21), (7, 22)]);
+    check_routes_agree(id_unq_f);
+
+    // Qualified `N::f(t)` (line 88): closed set, both overloads point to opening B.
+    let id_qual_f = dep_on(88, RefRole::Expr, "f");
+    assert_eq!(found_lines(id_qual_f), vec![(6, 21), (7, 22)]);
+
+    // Parenthesized `(f)(t)` (line 89): closed set, both overloads point to opening B.
+    let id_paren_f = dep_on(89, RefRole::Expr, "f");
+    assert_eq!(found_lines(id_paren_f), vec![(6, 21), (7, 22)]);
+    check_routes_agree(id_paren_f);
+
+    // Single non-template unqualified `solo(t)` (line 90): opening B (line 23).
+    let id_solo = dep_on(90, RefRole::Expr, "solo");
+    assert_eq!(found_lines(id_solo), vec![(8, 23)]);
+    check_routes_agree(id_solo);
+
+    // Function template `ft(t)` (line 91) & `N::ft(t)` (line 92): opening B (line 24).
+    let id_ft = dep_on(91, RefRole::Expr, "ft");
+    assert_eq!(found_lines(id_ft), vec![(9, 24)]);
+    check_routes_agree(id_ft);
+    let id_qual_ft = dep_on(92, RefRole::Expr, "ft");
+    assert_eq!(found_lines(id_qual_ft), vec![(9, 24)]);
+
+    // Function template-ids `ft<T>(t)` (line 93) & `N::ft<T>(t)` (line 94): opening B (line 24).
+    let id_ft_id = dep_on(93, RefRole::Expr, "ft");
+    assert_eq!(found_lines(id_ft_id), vec![(9, 24)]);
+    check_routes_agree(id_ft_id);
+    let id_qual_ft_id = dep_on(94, RefRole::Expr, "ft");
+    assert_eq!(found_lines(id_qual_ft_id), vec![(9, 24)]);
+
+    // Using-declarations `Sh::f(t)` (line 95) & `Sh::ft<T>(t)` (line 96): UsingShadows on lines 40, 41.
+    let id_sh_f = dep_on(95, RefRole::Expr, "f");
+    let sh_f_set = t.found_at_definition(id_sh_f).expect("Sh::f found set");
+    assert_eq!(sh_f_set.decls.len(), 2);
+    for fd in sh_f_set.decls {
+        assert_eq!(ast.decls.get(fd.found).kind(), DeclKind::UsingShadow);
+        assert_eq!(line_of(fd.found), 40);
+    }
+    let id_sh_ft = dep_on(96, RefRole::Expr, "ft");
+    let sh_ft_set = t.found_at_definition(id_sh_ft).expect("Sh::ft found set");
+    assert_eq!(sh_ft_set.decls.len(), 1);
+    assert_eq!(ast.decls.get(sh_ft_set.decls[0].found).kind(), DeclKind::UsingShadow);
+    assert_eq!(line_of(sh_ft_set.decls[0].found), 41);
+
+    // Non-call overloaded `&f` (line 97) & `&N::f` (line 98): opening B (lines 21, 22).
+    let id_addr_f = dep_on(97, RefRole::Expr, "f");
+    assert_eq!(found_lines(id_addr_f), vec![(6, 21), (7, 22)]);
+    check_routes_agree(id_addr_f);
+    let id_qual_addr = dep_on(98, RefRole::Expr, "f");
+    assert_eq!(found_lines(id_qual_addr), vec![(6, 21), (7, 22)]);
+
+    // Dependent operators `+` (line 101), `==` (line 102), `!=` (line 103), fold `+` (line 105).
+    let id_plus = dep_on(101, RefRole::Operator, "+");
+    assert_eq!(found_lines(id_plus), vec![(12, 26)]);
+    check_routes_agree(id_plus);
+    for (sid, sr) in t.specs_of(id_plus) {
+        if let Some(search) = t.spec_search(sid) {
+            for fs in search.adl.into_iter().flatten() {
+                let adl_pairs: Vec<_> = t
+                    .found_set(fs)
+                    .decls
+                    .iter()
+                    .map(|fd| (line_of(fd.decl), line_of(fd.found)))
+                    .collect();
+                assert_eq!(adl_pairs, vec![(12, 26)]);
+            }
+        }
+        for rt in t.spec_routes(sr) {
+            if matches!(rt.kind, RouteKind::AdlNamespace { .. }) {
+                assert_eq!(line_of(rt.found), 26);
+            }
+        }
+    }
+    let id_eq = dep_on(102, RefRole::Operator, "==");
+    assert_eq!(found_lines(id_eq), vec![(13, 27)]);
+    check_routes_agree(id_eq);
+    let id_ne = dep_on(103, RefRole::Operator, "!=");
+    assert_eq!(found_lines(id_ne), vec![(13, 27), (14, 28)]);
+    check_routes_agree(id_ne);
+    let id_fold = dep_on(105, RefRole::Operator, "+");
+    assert_eq!(found_lines(id_fold), vec![(12, 26)]);
+    check_routes_agree(id_fold);
+
+    // Template defined BETWEEN opening A (line 32) and opening B (line 37):
+    // definition lookup saw line 32, so FoundDecl.found == Ordinary Route.found == 32,
+    // while instantiation-time AdlNamespace Route.found == 37.
+    let id_between = dep_on(35, RefRole::Expr, "mf");
+    assert_eq!(found_lines(id_between), vec![(32, 32)]);
+    check_routes_agree(id_between);
+    let between_spec = t.specs_of(id_between).next().expect("call_between<Mid::Tag>").1;
+    let adl_lines: Vec<_> = t
+        .spec_routes(between_spec)
+        .iter()
+        .filter(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+        .map(|rt| line_of(rt.found))
+        .collect();
+    assert_eq!(adl_lines, vec![37]);
+
+    // Cross-namespace extern "C" redeclaration: ExtA::cf (line 47), ExtB::cf (line 49).
+    let id_extc = dep_on(50, RefRole::Expr, "cf");
+    assert_eq!(found_lines(id_extc), vec![(47, 49)]);
+    check_routes_agree(id_extc);
+
+    // Block-scope extern redeclarations: global blk_fn (lines 52, 53), block blk_fn (lines 55, 56).
+    let id_blk = dep_on(57, RefRole::Expr, "blk_fn");
+    assert_eq!(found_lines(id_blk), vec![(52, 55), (53, 56)]);
+    check_routes_agree(id_blk);
+
+    // Friend function template specializations: N::fr (redecl on line 25), Sh::FriendRecSh::fr (shadow on line 42).
+    let id_n_fr = dep_on(79, RefRole::Elaborated, "fr");
+    assert_eq!(found_lines(id_n_fr), vec![(10, 25)]);
+    let id_shadow_friend = dep_on(44, RefRole::Elaborated, "fr");
+    let sh_fr_set = t.found_at_definition(id_shadow_friend).expect("Sh::fr found set");
+    assert_eq!(sh_fr_set.decls.len(), 1);
+    assert_eq!(line_of(sh_fr_set.decls[0].decl), 10);
+    assert_eq!(ast.decls.get(sh_fr_set.decls[0].found).kind(), DeclKind::UsingShadow);
+    assert_eq!(line_of(sh_fr_set.decls[0].found), 42);
+
+    // Current instantiation with dependent base: member using-shadow (line 71) +
+    // non-dependent base members (bmt, bv) whose FoundDecl satisfies decl == first(strip_shadow(found)).
+    let id_bm = dep_on(73, RefRole::Member, "bm");
+    let bm_set = t.found_at_definition(id_bm).expect("this->bm found set");
+    assert_eq!(bm_set.decls.len(), 2);
+    for fd in bm_set.decls {
+        assert_eq!(ast.decls.get(fd.found).kind(), DeclKind::UsingShadow);
+        assert_eq!(line_of(fd.found), 71);
+    }
+    let id_bmt = dep_on(74, RefRole::Template, "bmt");
+    let bmt_set = t.found_at_definition(id_bmt).expect("this->bmt found set");
+    assert_eq!(bmt_set.decls.len(), 1);
+    assert_eq!(line_of(bmt_set.decls[0].decl), 63);
+    assert_eq!(line_of(bmt_set.decls[0].found), 68);
+    // `this->bv` is a single non-overloaded static data member resolved at definition time.
+    let id_static_member = dep_on(75, RefRole::Member, "bv");
+    assert!(t.found_at_definition(id_static_member).is_none());
+    let bv_ent = t.get(id_static_member).entity.expect("this->bv entity");
+    assert_eq!(line_of(ast.first(bv_ent)), 60);
+    assert_eq!(line_of(bv_ent), 65);
+}

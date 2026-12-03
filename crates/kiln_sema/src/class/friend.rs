@@ -1715,7 +1715,7 @@ impl Sema<'_, '_> {
         if let Some(id) = d.id_ref {
             match matched {
                 Some(m) => self.note_written_spec_template(id, m.template),
-                None => self.note_written_friend_spec(id, fd, &templates, d.qualifier),
+                None => self.note_written_friend_spec(id, fd, &templates, found, d.qualifier),
             }
         }
         if d.late_noexcept.is_some() {

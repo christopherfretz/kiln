@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4083)
+
+- `WrittenRefs::found_at_definition` (and `OperSearch` found sets) now record
+  the visible redeclaration lookup actually saw at that point in
+  `FoundDecl::found` — matching `Route::found` (`spec/ast.md` §18.12.3,
+  §18.16.4) instead of collapsing non-shadow entries to the entity's first
+  declaration. Single function template-ids (`widen_function_template_id_dn`),
+  dependent friend function template specializations, dependent operators, and
+  BMI declaration-image decoding all preserve the visible redeclaration without
+  changing PCH or BMI schemas.
+
 ### Added (WP-4046)
 
 - `kiln_driver::placement_admissible` checks whether a source offset is
