@@ -2938,6 +2938,7 @@ mod tests {
 
     #[test]
     fn namespace_lookup_paths_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
         let mut img = with_ref_paths();
         let dir = img.decls.len() as u32 - 1;
         let t = table(&mut img);
@@ -2946,7 +2947,6 @@ mod tests {
         t.route_sets[0].routes[0].path = 0;
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
-        type Corrupt = (&'static str, fn(&mut RefsRec));
         let corrupt: [Corrupt; 8] = [
             ("path index out of range", |t| t.route_sets[0].routes[0].path = 1),
             ("path on ADL", |t| t.route_sets[0].routes[1].path = 0),
