@@ -225,7 +225,10 @@ Imports are allowed at the start of the private module fragment
 ([module.import]/1, "and of the private-module-fragment"), as clang does.
 
 `export` declarations build `DeclKind::Export` contexts (transparent, like
-linkage specifications). `export import M;` re-exports `M`.
+linkage specifications). `export import M;` re-exports `M`. Inside a header
+unit, `export import` (re-exporting another header unit or module) is accepted
+as in clang 19 and 22 (WP-4165), while other `export` declarations remain
+diagnosed with `export declaration can only be used within a module interface`.
 
 `__cpp_modules` is defined as `1` from C++20 on: clang 22's value
 (verified with `clang++-22 -std=c++20 -dM -E`; it does not claim `201907L`
@@ -767,14 +770,30 @@ non-trivial destructor, `used`): their owning unit's object file runs
 their ordered/TLS initializer once (via `_ZGIW...` or `__tls_init`), and
 importers defer them to first use unless the main unit also parsed the
 same declaration through a shared header (`ModuleTable::is_merged_into_main`;
-WP-4143). Non-internal discardable variables (inline variables, inline
-static data members, implicit instantiations) keep their eager
-comdat-keyed guarded initializer so partially-ordered initialization
-precedes the importer's own (WP-1653). Direct imports of a header unit
-still emit and initialize the header unit's internal-linkage variables
-once per importing translation unit, as clang 22 does. Compiling the
-module unit itself emits everything, its global module fragment
-included.
+WP-4143). Header-unit reachability from unit 0 is precomputed once per
+translation unit via `ModuleTable::main_header_units` (WP-4165). Note that
+clang 19 and 22 re-run the dynamic initializer of a file-scope `static`
+variable such as `static int s = bump(); export int get() { return s; }`
+in every importer and module implementation unit (executing `bump()` once
+per translation unit rather than once in the module interface unit); kiln
+follows the C++ standard ([basic.start.dynamic], [basic.link]) and
+initializes `s` once in the owning interface unit (`module.interface/
+internal-var-init-static-getter-run.cpp`, oracle-exempt because clang 19
+and 22 are not valid once-only oracles for that shape; WP-4165). Non-internal
+discardable variables (inline variables, inline static data members,
+implicit instantiations) keep their eager comdat-keyed guarded initializer
+so partially-ordered initialization precedes the importer's own (WP-1653).
+Direct imports of a header unit still emit and initialize the header unit's
+internal-linkage variables once per importing translation unit, as clang 22
+does. GNU `alias` / `ifunc` target lookup (`deferred_visible_to_alias`)
+ignores deferred definitions owned solely by an imported named-module unit
+(not merged into unit 0) when attached to the named module
+(`Ast::module_attachment(d).is_some()`) or having internal linkage;
+global-module non-internal inline entities (from a module's global module
+fragment or `extern "C"` / `extern "C++"` linkage specifications) and
+header-unit statics remain visible to `alias` / `ifunc`, matching clang 19
+and 22 (WP-4165). Compiling the module unit itself emits everything, its
+global module fragment included.
 
 **Classes attached to a named module** ([class.mfct]/1,
 [class.friend]/7): a member or friend function defined in the class
@@ -1312,7 +1331,7 @@ magic      8 bytes   "KILNBMI\0"
 format     u32       3 (header-unit input evidence, WP-4188)
 kind       u8        1 = source capsule, 2 = capsule plus sections (§11.11)
 header     version string, sha string, module key, unit kind (u8)
-body       stable header inputs (u8), predefines, fingerprint, imports, files,
+body       optional header-input digest (u64), predefines, fingerprint, imports, files,
            include log, embed log
 sections   kind 2 only: u32 count (at least 1), then per section
            u32 tag and its bytes (u32 length), tags strictly increasing
@@ -1323,10 +1342,10 @@ A kind-1 file has no section list. Kind 2 adds that list. Tag 1 is the
 carried constant results (§11.11); tag 0 and
 unknown tags are "corrupt" (a newer kiln writes a newer kiln version,
 which is a version mismatch before any section is read).
-The input-evidence byte is 1 for a header unit with stable preprocessing
-inputs (§11.6), or 0 otherwise. A named module can only write 0. The
-reader also accepts format 2, whose body has no evidence byte. A format-2
-header unit has no evidence and recomputes constants on import.
+The header-input digest is present only for a header unit with stable
+preprocessing inputs (§11.6). A named module leaves it absent. The
+reader also accepts format 2, whose body has no optional digest field.
+A format-2 header unit has no evidence and recomputes constants on import.
 
 A string is a `u32` byte length and UTF-8; a list is a `u32` count and its
 elements; an optional value is a `u8` tag (0 absent, 1 present) and the
@@ -1495,9 +1514,18 @@ clang's spellings (spec/driver.md, "Modules"):
   results match that context, including the selected files, their text,
   and the lookup characteristics (WP-4188). The check uses the active
   search for a live importer and the recorded lookup log for a named
-  capsule. A changed or unverified input causes recomputation. A header
-  unit must also have the producer's stable-input evidence. The producer
-  clears the evidence on any expansion of `__DATE__`, `__TIME__`,
+  capsule. A changed or unverified input causes recomputation. Even with
+  no recorded lookups, reuse requires byte-identical predefines,
+  including the effective command-line `-D` and `-U` directives, and
+  equal header-input digests. The digest covers the resolved feature-test
+  flags (including sanitizer mode and coverage), per-function builtin
+  switches, target builtins and their enabled features, host-call
+  availability, floating-point evaluation method, condition evaluation,
+  and the lexer options, including trigraphs, dollars and digraphs.
+  Providers without comparable inputs do not certify reuse. A forced
+  inclusion from the predefines buffer (`-include` or `-imacros`)
+  also prevents reuse. The producer
+  omits the digest on any expansion of `__DATE__`, `__TIME__`,
   `__TIMESTAMP__`, `__BASE_FILE__`, `__FILE__`, `__FILE_NAME__`,
   `__LINE__`, `__INCLUDE_LEVEL__`, or `__COUNTER__`.
   This includes names affected by `-fmacro-prefix-map` through the file
@@ -1506,10 +1534,12 @@ clang's spellings (spec/driver.md, "Modules"):
   because their expansions can change which lookups execute. Both runs
   must also have `__FLT_EVAL_METHOD__` equal to zero, so the evidence
   covers the value used by floating-point configuration queries. A version-2
-  or unmarked header unit recomputes its constants. Embed
+  header unit or a unit without a digest recomputes its constants. Embed
   records lack file identities, and import records lack content
-  witnesses, so these dependencies also cause recomputation. A marked
-  capsule with no recorded lookups can supply carried results directly.
+  witnesses, so these dependencies also cause recomputation. Another
+  supplied, recorded, or built header unit causes recomputation when
+  its canonical disk path matches a capsule input file or recorded
+  lookup target. An unrelated header unit does not affect reuse.
   A named module that uses the header-unit capsule records it among
   its imports. Named capsule replay uses the inputs captured by the
   named module. Those inputs can differ from the header-unit capsule's
@@ -1518,7 +1548,9 @@ clang's spellings (spec/driver.md, "Modules"):
   A header unit has one build per translation unit. Reusing it across
   resolver contexts requires the same primary buffer, predefines and
   dependency lookup results. This includes inclusion and embed queries
-  and the inputs of nested header units. The check compares the
+  and the inputs of nested header units. A textual inclusion also
+  compares the realized path and its requested spelling, which can
+  affect GCC-style source-location builtins. The check compares the
   complete effective predefines for a build from source, so a different
   command-line macro may prevent reuse even when the header does not
   use it. If inputs conflict, either import order reports a fatal
@@ -2137,8 +2169,9 @@ only under the same `-std=`, target, exceptions, RTTI, `char`
 signedness, `char8_t`, sized deallocation, freestanding, reflection
 flags, `-fclang-compat=` and kiln build. Named capsule replay uses the
 writer's predefines and file texts (§11.2). Header units resolve
-dependencies in the enclosing unit's context, and their carried results
-apply only when those inputs can be verified (§11.6). The kiln version
+dependencies in the enclosing unit's context. Their carried results
+apply only with the format-3 preprocessing digest and verification of
+the other inputs described in §11.6. The kiln version
 check covers the Oven. A kiln that evaluates differently is a different
 version. Two inputs outside the fingerprint remain part of a reused
 result, as with clang's evaluated BMI values:

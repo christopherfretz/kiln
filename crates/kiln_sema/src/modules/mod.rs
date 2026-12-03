@@ -315,6 +315,9 @@ impl Sema<'_, '_> {
         }
         self.module_owner_changed();
         self.module_recompute();
+        let mut memo = self.classify_memo.borrow_mut();
+        memo.spec_lookahead.clear();
+        memo.pattern_members.by_template.clear();
     }
 
     /// The owner of the declarations made from now on.
@@ -480,7 +483,9 @@ impl Sema<'_, '_> {
                 if matches!(f.phase, Phase::Purview | Phase::Private) && f.decl_seen {
                     let m = self.diag(DiagId::sema_module_import_not_first, loc);
                     self.emit(m);
-                } else if export && !(f.phase == Phase::Purview && self.module_unit_is_interface())
+                } else if export
+                    && !(f.phase == Phase::Purview && self.module_unit_is_interface())
+                    && !self.in_header_unit()
                 {
                     let m = self.diag(DiagId::sema_module_export_not_interface, loc);
                     self.emit(m);

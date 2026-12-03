@@ -1,0 +1,9 @@
+spec-miss  8:30 spec=Outer::Inner@7:30
+8:15-8:16  type  'U' -> U@7:20 in=(anonymous)@8:16
+8:27-8:28  nns  'T' -> T@6:16 in=(anonymous)@8:31
+8:30-8:31  type  'X' -> (dependent) q=8:27 in=(anonymous)@8:31
+8:30-8:31  type  'X' -> n::S::X@5:32 spec=Outer<n::S>::Inner<int>@7:30
+11:7-11:8  nns  'n' -> n@5:11 in=i@11:20 routes=ord(::->n@5:11)
+11:10-11:11  type  'S' -> n::S@5:22 q=11:7 in=i@11:20 routes=qual(n@5:11->n::S@5:22)
+11:1-11:6  nns  'Outer' -> Outer@6:26 in=i@11:20
+11:14-11:19  template  'Inner' -> Outer<n::S>::Inner@7:30 q=11:1 in=i@11:20

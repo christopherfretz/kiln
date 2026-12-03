@@ -272,8 +272,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// definition-resolved template-pattern expression and mem-initializer entries.
 /// version 237 (WP-4142) qualified routes and interned namespace steps in
 /// `WrittenRefsSection`.
-/// version 238 (WP-4194) header-unit input conflict diagnostic.
-pub(crate) const FORMAT_VERSION: u32 = 238;
+/// version 239 (WP-4194) header-unit input conflict diagnostic.
+pub(crate) const FORMAT_VERSION: u32 = 239;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -505,7 +505,24 @@ fn identity_and_list(
         let _ = writeln!(maps, "{old}={new}");
     }
     add("prefix maps", maps);
-    add("source path style", format!("{:?}", args.source_path_style));
+    let mut source_path_style = format!("{:?}", args.source_path_style);
+    if args.source_path_style == kiln_source::SourcePathStyle::Gcc {
+        // GCC source-location constants can differ even when the realized
+        // search paths coincide. Keep this check independent of list order
+        // so another unused directory can still pass lookup validation.
+        let mut paths: Vec<_> = list
+            .dirs()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, dir)| Some((i < list.angled_start(), dir.requested_path()?)))
+            .collect();
+        paths.sort_unstable();
+        for (quoted, path) in paths {
+            let group = if quoted { "quoted" } else { "angled" };
+            let _ = write!(source_path_style, "\n{group}: {path:?}");
+        }
+    }
+    add("source path style", source_path_style);
     add(
         "reproducible time",
         format!("{:?}", crate::time::reproducible_epoch(args.reproducible_time, &args.env)),

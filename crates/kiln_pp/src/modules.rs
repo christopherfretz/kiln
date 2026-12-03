@@ -466,11 +466,16 @@ struct HeaderFile {
     id: FileId,
     system: bool,
     identity: String,
+    /// The identity came from a disk path, including an exporter's path
+    /// whose bytes now live in a recorded fallback buffer.
+    disk_backed: bool,
 }
+
+type IncludeResolution = (ResolvedInclude, Option<String>);
 
 #[derive(Debug)]
 enum HeaderLookup {
-    Include(IncludeRequest, Option<ResolvedInclude>),
+    Include(IncludeRequest, Option<IncludeResolution>),
     Embed(EmbedRequest, Option<Vec<u8>>),
     HeaderImport(String, HeaderFile),
     ModuleImport(String, Option<PathBuf>),
@@ -906,7 +911,7 @@ impl Preprocessor<'_, '_> {
             name_span: ft.tok.span,
             directive_span: ft.tok.span,
         };
-        let res = self.resolve_include(&req);
+        let res = self.resolve_include(&req).map(|(r, _)| r);
         self.callbacks.inclusion_directive(&req, res.as_ref());
         let Some(r) = res else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
@@ -917,18 +922,21 @@ impl Preprocessor<'_, '_> {
         let display = self.spelling(&ft.tok).into_owned();
         let key = format!("\"{}", self.sm.file_name(r.file));
         let ctx = self.unit_ctx();
-        let identity = self.header_identity(r.file, ctx);
+        let (identity, disk_backed) = self.header_identity(r.file, ctx);
         let m = self.modules.as_mut()?;
         let disk = m.recorded_disk_files.get(&r.file).copied().unwrap_or(r.file);
         let first = self.sm.original_file_id(disk);
         let key = m.header_keys.entry(first).or_insert(key).clone();
-        m.header_files.insert(key.clone(), HeaderFile { id: r.file, system: r.system, identity });
+        m.header_files.insert(
+            key.clone(),
+            HeaderFile { id: r.file, system: r.system, identity, disk_backed },
+        );
         Some(DirectiveKind::Import { key, display, header: true, name_span: ft.tok.span })
     }
 
     /// The canonical path used by the explicit header-unit PCM map.
     /// A recorded fallback gets the exporter path from its capsule.
-    fn header_identity(&self, file: FileId, ctx: Ctx) -> String {
+    fn header_identity(&self, file: FileId, ctx: Ctx) -> (String, bool) {
         let key_for = |path: &Path| {
             let canonical = self.sm.canonical_loaded_path(path);
             let path = canonical.as_deref().unwrap_or(path);
@@ -940,11 +948,11 @@ impl Preprocessor<'_, '_> {
             && let Some((_, disk_path, _)) = r.files.get(idx as usize)
             && !disk_path.is_empty()
         {
-            return key_for(Path::new(disk_path));
+            return (key_for(Path::new(disk_path)), true);
         }
         match self.sm.disk_path(file) {
-            Some(path) => key_for(&path),
-            None => format!("\"{}", self.sm.file_name(file)),
+            Some(path) => (key_for(&path), true),
+            None => (format!("\"{}", self.sm.file_name(file)), false),
         }
     }
 
@@ -1603,6 +1611,10 @@ impl Preprocessor<'_, '_> {
         let rec = m.record.take()?;
         let (module, Some(kind)) = m.main_unit.clone()? else { return None };
         let predefines = m.builtin_file.map(|b| self.sm.text(b).to_owned()).unwrap_or_default();
+        let fingerprint = m.opts.fingerprint.clone();
+        // Command-line forced includes use the predefines buffer, without
+        // a physical includer in the log.
+        let forced_inputs = rec.includes.iter().any(|e| e.key.includer == bmi::INCLUDER_NONE);
         let files = rec
             .files
             .iter()
@@ -1621,11 +1633,16 @@ impl Preprocessor<'_, '_> {
             sha: bmi::kiln_sha().to_owned(),
             module,
             kind,
-            stable_header_inputs: kind == UnitKind::HeaderUnit
+            header_input_digest: if kind == UnitKind::HeaderUnit
                 && !rec.varying_header_input
-                && self.features.flt_eval_method() == 0,
+                && !forced_inputs
+            {
+                self.header_input_digest()
+            } else {
+                None
+            },
             predefines,
-            fingerprint: m.opts.fingerprint.clone(),
+            fingerprint,
             imports: rec.imports,
             files,
             includes: rec.includes,
@@ -1687,10 +1704,10 @@ impl Preprocessor<'_, '_> {
         })
     }
 
-    /// Finds the header `req` names: from the module file whose unit is
-    /// being read, else through the header search (recorded for the main
-    /// unit's module file).
-    pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<ResolvedInclude> {
+    /// Finds the header `req` names and its requested path when the search
+    /// directory's spelling differs. A module replay reads its includes
+    /// from the producer's lookup log, without searching the consumer's path.
+    pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<IncludeResolution> {
         let res = self.resolve_include_in(self.unit_ctx(), req);
         if self.in_header_unit() {
             self.note_header_lookup(HeaderLookup::Include(req.clone(), res.clone()));
@@ -1698,11 +1715,12 @@ impl Preprocessor<'_, '_> {
         res
     }
 
-    fn resolve_include_in(&mut self, ctx: Ctx, req: &IncludeRequest) -> Option<ResolvedInclude> {
+    fn resolve_include_in(&mut self, ctx: Ctx, req: &IncludeRequest) -> Option<IncludeResolution> {
         match ctx {
             Ctx::Replay(i) => self.replay_include(i, req),
             ctx => {
                 let res = self.resolver.resolve(self.sm, req);
+                let requested = res.as_ref().and_then(|r| self.resolver.requested_path(req, r));
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                 {
@@ -1713,12 +1731,12 @@ impl Preprocessor<'_, '_> {
                             lookup_index: r.lookup_index,
                             system: r.system,
                             extern_c: r.extern_c,
-                            path: r.path.clone(),
+                            path: requested.clone().or_else(|| r.path.clone()),
                         });
                         rec.includes.push(IncludeEntry { key, hit });
                     }
                 }
-                res
+                res.map(|r| (r, requested))
             }
         }
     }
@@ -1758,18 +1776,28 @@ impl Preprocessor<'_, '_> {
         }
     }
 
-    fn replay_include(&mut self, i: usize, req: &IncludeRequest) -> Option<ResolvedInclude> {
+    fn replay_include(&mut self, i: usize, req: &IncludeRequest) -> Option<IncludeResolution> {
         let r = self.modules.as_ref()?.replays.get(i)?;
         let key = include_key(r.includer(req.includer), req);
         let hit = r.includes.get(&key)?.clone()?;
         let file = self.replay_file(i, hit.file)?;
-        Some(ResolvedInclude {
+        // The log keeps the original directory spelling. The header name
+        // can contain its own slashes, so remove a separator only from the
+        // prefix contributed by an indexed search directory.
+        let realized = hit.lookup_index.and_then(|_| {
+            let dir = hit.path.as_deref()?.strip_suffix(&req.name)?;
+            dir.ends_with("//").then(|| crate::search::join_path(&dir[..dir.len() - 1], &req.name))
+        });
+        let (path, requested) =
+            if realized.is_some() { (realized, hit.path) } else { (hit.path, None) };
+        let result = ResolvedInclude {
             file,
             lookup_index: hit.lookup_index,
             system: hit.system,
             extern_c: hit.extern_c,
-            path: hit.path,
-        })
+            path,
+        };
+        Some((result, requested))
     }
 
     fn in_header_unit(&self) -> bool {

@@ -1,0 +1,52 @@
+6:26-6:30  base  'Base' -> Base@5:8 in=n::S@6:22
+8:44-8:45  type  'T' -> T@8:17 in=(anonymous)@8:45
+8:47-8:48  type  'U' -> U@8:26 in=(anonymous)@8:48
+9:32-9:33  type  'T' -> T@9:17 in=(anonymous)@9:33
+9:35-9:36  type  'U' -> U@9:26 in=(anonymous)@9:36
+9:54-9:55  nns  'T' -> T@9:17 in=(anonymous)@9:60
+9:57-9:58  type  'X' -> (dependent) q=9:54 in=(anonymous)@9:60
+9:57-9:58  type  'X' -> n::S::X@6:40 spec=GA5@10:26
+9:38-9:44  template  'void_t' -> void_t@7:27 in=(anonymous)@9:60
+9:68-9:69  type  'T' -> T@9:17 in=<deduction guide for G5>@9:29
+9:71-9:72  type  'U' -> U@9:26 in=<deduction guide for G5>@9:29
+9:65-9:67  template  'G5' -> G5@8:36 in=<deduction guide for G5>@9:29
+9:29-9:31  template  'G5' -> G5@8:36 in=<deduction guide for G5>@9:29
+10:35-10:36  nns  'n' -> n@6:11 in=GA5@10:26 routes=ord(::->n@6:11)
+10:38-10:39  type  'S' -> n::S@6:22 q=10:35 in=GA5@10:26 routes=qual(n@6:11->n::S@6:22)
+10:41-10:42  type  'U' -> U@10:17 in=GA5@10:26
+10:32-10:34  template  'G5' -> G5@8:36 in=GA5@10:26
+11:1-11:4  template  'GA5' -> GA5@10:26 in=g@11:5
+11:7-11:8  nns  'n' -> n@6:11 in=g@11:5 routes=ord(::->n@6:11)
+11:10-11:11  type  'S' -> n::S@6:22 q=11:7 in=g@11:5 routes=qual(n@6:11->n::S@6:22)
+12:34-12:35  expr  'g' -> g@11:5 in=static_assert@12:1
+12:41-12:42  nns  'n' -> n@6:11 in=static_assert@12:1 routes=ord(::->n@6:11)
+12:44-12:45  type  'S' -> n::S@6:22 q=12:41 in=static_assert@12:1 routes=qual(n@6:11->n::S@6:22)
+12:38-12:40  template  'G5' -> G5@8:36 in=static_assert@12:1
+17:50-17:51  type  'T' -> T@17:16 in=Identity::type@17:43
+18:52-18:53  type  'T' -> T@18:16 in=(anonymous)@18:60
+18:43-18:51  nns  'Identity' -> Identity@17:26 in=(anonymous)@18:60
+18:56-18:60  type  'type' -> (dependent) q=18:43 in=(anonymous)@18:60
+18:56-18:60  type  'type' -> Identity<n::S>::type@17:43 spec=G6<n::S>@18:26
+18:62-18:65  type  'Tag' -> Tag@16:8 in=(anonymous)@18:65
+19:4-19:5  nns  'n' -> n@6:11 in=(anonymous)@19:8 routes=ord(::->n@6:11)
+19:7-19:8  type  'S' -> n::S@6:22 q=19:4 in=(anonymous)@19:8 routes=qual(n@6:11->n::S@6:22)
+19:10-19:13  type  'Tag' -> Tag@16:8 in=(anonymous)@19:13
+19:21-19:22  nns  'n' -> n@6:11 in=<deduction guide for G6>@19:1 routes=ord(::->n@6:11)
+19:24-19:25  type  'S' -> n::S@6:22 q=19:21 in=<deduction guide for G6>@19:1 routes=qual(n@6:11->n::S@6:22)
+19:18-19:20  template  'G6' -> G6@18:26 in=<deduction guide for G6>@19:1
+19:1-19:3  template  'G6' -> G6@18:26 in=<deduction guide for G6>@19:1
+20:43-20:44  nns  'T' -> T@20:16 in=GA6@20:56
+20:46-20:47  type  'X' -> (dependent) q=20:43 in=GA6@20:56
+20:46-20:47  type  'X' -> n::S::X@6:40 spec=GA6@20:56
+20:27-20:33  template  'void_t' -> void_t@7:27 in=GA6@20:56
+20:65-20:66  type  'T' -> T@20:16 in=GA6@20:56
+20:62-20:64  template  'G6' -> G6@18:26 in=GA6@20:56
+21:1-21:4  template  'GA6' -> GA6@20:56 in=non_template@21:5
+21:18-21:19  nns  'n' -> n@6:11 in=non_template@21:5 routes=ord(::->n@6:11)
+21:21-21:22  type  'S' -> n::S@6:22 q=21:18 in=non_template@21:5 routes=qual(n@6:11->n::S@6:22)
+21:26-21:29  type  'Tag' -> Tag@16:8 in=non_template@21:5
+22:34-22:46  expr  'non_template' -> non_template@21:5 in=static_assert@22:1
+22:52-22:53  nns  'n' -> n@6:11 in=static_assert@22:1 routes=ord(::->n@6:11)
+22:55-22:56  type  'S' -> n::S@6:22 q=22:52 in=static_assert@22:1 routes=qual(n@6:11->n::S@6:22)
+22:49-22:51  template  'G6' -> G6@18:26 in=static_assert@22:1
+token-less  11:18  builtin-conversion -> (builtin) in=g@11:5 how=builtin
