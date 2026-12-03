@@ -23,6 +23,7 @@ mod invalid_lint;
 mod jobs;
 mod kiln_hod;
 mod landed;
+mod layout_lint;
 mod libcxx;
 mod libstdcxx;
 mod local_paths;

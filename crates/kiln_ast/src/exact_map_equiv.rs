@@ -15,18 +15,20 @@
 #![warn(missing_docs)]
 
 use crate::Ast;
-use crate::attr::AttrKind;
+use crate::attr::{AttrKind, AttrNode};
 use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::{
     DeclFlags, DeclKind, DefinitionBits, EnumData, FieldData, FnStorage, FriendTarget,
     NamespaceData, ParamData, VarStorage,
 };
+use crate::exact_map::is_synthesized_decl;
 use crate::expr::{ExprFlags, ExprKind as EK, TypeidOperand};
 use crate::ids::{
-    ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType, RawId,
-    TemplateNameId, TemplateParamListId,
+    AnnId, ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType,
+    RawId, ReflectionId, TemplateNameId, TemplateParamListId,
 };
 use crate::names::DeclNameView;
+use crate::reflect::Reflectee;
 use crate::templates::{Requirement, SpecKind};
 use crate::types::{ArgView, ExprOperand, Nns, TemplateName, TypeOfOperand, TypeView};
 use kiln_source::symbol::Symbol;
@@ -303,13 +305,13 @@ fn is_synthesized_only_spec(ast: &Ast, d: DeclId) -> bool {
     if !matches!(sp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation) {
         return false;
     }
-    if !crate::exact_map::is_synthesized_decl(ast, d) {
+    if !is_synthesized_decl(ast, d) {
         return false;
     }
     !ast.redecls_of(d).any(|r| {
         ast.spec_info(r).is_some_and(|(_, i)| {
             !matches!(i.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
-        }) || !crate::exact_map::is_synthesized_decl(ast, r)
+        }) || !is_synthesized_decl(ast, r)
     })
 }
 
@@ -320,8 +322,8 @@ fn is_synthesized_only_member_spec(ast: &Ast, d: DeclId) -> bool {
         return false;
     };
     matches!(ms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
-        && crate::exact_map::is_synthesized_decl(ast, d)
-        && !ast.redecls_of(d).any(|r| !crate::exact_map::is_synthesized_decl(ast, r))
+        && is_synthesized_decl(ast, d)
+        && !ast.redecls_of(d).any(|r| !is_synthesized_decl(ast, r))
 }
 
 struct SemEquiv<'a> {
@@ -2089,11 +2091,13 @@ impl SemEquiv<'_> {
                     }
                     acc
                 }
-                (Scalar::Reflection { .. }, Scalar::Reflection { .. }) => {
-                    // C++26 `std::meta::info` constant values are not yet
-                    // projected across ASTs: refuse rather than guessing equal
-                    // or falsely reporting a signature change.
-                    SigCheck::ReferentUnmapped
+                (Scalar::Reflection { ty: ta, id: ia }, Scalar::Reflection { ty: tb, id: ib }) => {
+                    let mut acc = self.same_type(ta, tb, depth + 1);
+                    if acc == SigCheck::SignatureChanged {
+                        return SigCheck::SignatureChanged;
+                    }
+                    seq_check!(acc, self.same_reflection(ia, ib, depth + 1));
+                    acc
                 }
                 (
                     Scalar::Int { .. }
@@ -2145,6 +2149,178 @@ impl SemEquiv<'_> {
             (PtrBase::TypeInfo(ta), PtrBase::TypeInfo(tb)) => self.same_type(ta, tb, depth + 1),
             (PtrBase::Absolute, PtrBase::Absolute) => SigCheck::Equal,
             _ => SigCheck::SignatureChanged,
+        }
+    }
+
+    /// Projects a C++26 `std::meta::info` reflection pair `(ia, ib)` across
+    /// `P` and `P'` under the current correspondence `R` (MED-1,
+    /// spec/ast.md §4.3.3).
+    ///
+    /// Preserves top-level alias/typedef identity for `Reflectee::Type` per
+    /// `[expr.reflect]/6` (`Ast::reflection_type`), projects every entity,
+    /// template, value, object, base-specifier, function-parameter, and
+    /// declaration-attached annotation under `R`, and fails closed
+    /// (`ReferentUnmapped`) only for unpopulated Oven-only `DataMemberSpec`
+    /// handles (not yet mirrored into `ReflectionTable::dms`) and
+    /// base-specifier/unattached annotations.
+    #[allow(clippy::too_many_lines, reason = "exhaustive Reflectee comparator across all 12 kinds")]
+    fn same_reflection(&mut self, ia: ReflectionId, ib: ReflectionId, depth: u32) -> SigCheck {
+        if depth > MAX_DEPTH {
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
+        }
+        match (self.old_ast.reflections.get(ia), self.new_ast.reflections.get(ib)) {
+            (Reflectee::Null, Reflectee::Null) => SigCheck::Equal,
+            (Reflectee::Type(ta), Reflectee::Type(tb)) => {
+                if ta.quals() != tb.quals() {
+                    return SigCheck::SignatureChanged;
+                }
+                match (self.old_ast.types.view(ta.ty()), self.new_ast.types.view(tb.ty())) {
+                    (
+                        TypeView::Typedef { decl: da, underlying: ua },
+                        TypeView::Typedef { decl: db, underlying: ub },
+                    ) => {
+                        let mut acc = self.same_entity(da, db, depth + 1);
+                        if acc == SigCheck::SignatureChanged {
+                            return SigCheck::SignatureChanged;
+                        }
+                        seq_check!(acc, self.same_type(ua, ub, depth + 1));
+                        acc
+                    }
+                    (
+                        TypeView::TemplateSpecialization {
+                            name: na,
+                            args: aa,
+                            underlying: Some(ua),
+                            alias: true,
+                        },
+                        TypeView::TemplateSpecialization {
+                            name: nb,
+                            args: ab,
+                            underlying: Some(ub),
+                            alias: true,
+                        },
+                    ) => {
+                        let mut acc = self.same_template_name(na, nb, depth + 1);
+                        if acc == SigCheck::SignatureChanged {
+                            return SigCheck::SignatureChanged;
+                        }
+                        seq_check!(acc, self.same_arg_list(aa, ab, depth + 1));
+                        seq_check!(acc, self.same_type(ua, ub, depth + 1));
+                        acc
+                    }
+                    (
+                        TypeView::Typedef { .. }
+                        | TypeView::TemplateSpecialization { alias: true, .. },
+                        _,
+                    )
+                    | (
+                        _,
+                        TypeView::Typedef { .. }
+                        | TypeView::TemplateSpecialization { alias: true, .. },
+                    ) => SigCheck::SignatureChanged,
+                    _ => self.same_type(ta, tb, depth + 1),
+                }
+            }
+            (Reflectee::Decl(da), Reflectee::Decl(db))
+            | (Reflectee::Namespace(da), Reflectee::Namespace(db))
+            | (Reflectee::NamespaceAlias(da), Reflectee::NamespaceAlias(db)) => {
+                self.same_entity(da, db, depth + 1)
+            }
+            (Reflectee::Template(na), Reflectee::Template(nb)) => {
+                self.same_template_name(na, nb, depth + 1)
+            }
+            (Reflectee::Value(va), Reflectee::Value(vb))
+            | (Reflectee::Object(va), Reflectee::Object(vb)) => {
+                self.same_const_value(va, vb, depth + 1)
+            }
+            (Reflectee::BaseSpec(da, idx_a), Reflectee::BaseSpec(db, idx_b))
+            | (Reflectee::FnParam(da, idx_a), Reflectee::FnParam(db, idx_b)) => {
+                if idx_a != idx_b {
+                    return SigCheck::SignatureChanged;
+                }
+                self.same_entity(da, db, depth + 1)
+            }
+            (Reflectee::DataMemberSpec(da), Reflectee::DataMemberSpec(db)) => {
+                let (Some(a), Some(b)) = (
+                    self.old_ast.reflections.dms(da).cloned(),
+                    self.new_ast.reflections.dms(db).cloned(),
+                ) else {
+                    // Unpopulated Oven-only `DataMemberSpec` (not mirrored into
+                    // `ReflectionTable::dms` under `-fsyntax-only`): fail closed.
+                    return SigCheck::ReferentUnmapped;
+                };
+                if a.alignment != b.alignment
+                    || a.bit_width != b.bit_width
+                    || a.nua != b.nua
+                    || a.annotations.len() != b.annotations.len()
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                match (a.name, b.name) {
+                    (None, None) => {}
+                    (Some(sa), Some(sb))
+                        if self.old_ast.symbols().as_str(sa)
+                            == self.new_ast.symbols().as_str(sb) => {}
+                    _ => return SigCheck::SignatureChanged,
+                }
+                let mut acc = self.same_type(a.ty, b.ty, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                for (&ra, &rb) in a.annotations.iter().zip(&b.annotations) {
+                    seq_check!(acc, self.same_reflection(ra, rb, depth + 1));
+                }
+                acc
+            }
+            (Reflectee::Annotation(aa), Reflectee::Annotation(ab)) => {
+                let oa = *self.old_ast.annots.get(aa);
+                let na = *self.new_ast.annots.get(ab);
+                let oi = self
+                    .old_ast
+                    .lists
+                    .iter::<AnnId>(self.old_ast.annots.of_decl(oa.decl))
+                    .position(|id| id == aa);
+                let ni = self
+                    .new_ast
+                    .lists
+                    .iter::<AnnId>(self.new_ast.annots.of_decl(na.decl))
+                    .position(|id| id == ab);
+                let (Some(oi), Some(ni)) = (oi, ni) else {
+                    // Base-specifier or unattached annotation: fail closed.
+                    return SigCheck::ReferentUnmapped;
+                };
+                if oi != ni {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_entity(oa.decl, na.decl, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_type(oa.written_type, na.written_type, depth + 1));
+                match (oa.value, na.value) {
+                    (Some(va), Some(vb)) => {
+                        seq_check!(acc, self.same_const_value(va, vb, depth + 1));
+                    }
+                    _ => return SigCheck::ReferentUnmapped,
+                }
+                acc
+            }
+            (
+                Reflectee::Null
+                | Reflectee::Type(_)
+                | Reflectee::Decl(_)
+                | Reflectee::Namespace(_)
+                | Reflectee::NamespaceAlias(_)
+                | Reflectee::Template(_)
+                | Reflectee::Value(_)
+                | Reflectee::Object(_)
+                | Reflectee::BaseSpec(..)
+                | Reflectee::DataMemberSpec(_)
+                | Reflectee::Annotation(_)
+                | Reflectee::FnParam(..),
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
@@ -2852,6 +3028,8 @@ impl SemEquiv<'_> {
         };
         if or.tag != nr.tag
             || (or.defn.bits() & LAYOUT_DEFN_MASK) != (nr.defn.bits() & LAYOUT_DEFN_MASK)
+            || record_layout_pod_bits(self.old_ast, old_rec)
+                != record_layout_pod_bits(self.new_ast, new_rec)
             || self.old_ast.decls.cold.record_pack.get(old_rec)
                 != self.new_ast.decls.cold.record_pack.get(new_rec)
             || self.old_ast.is_ms_struct(old_rec) != self.new_ast.is_ms_struct(new_rec)
@@ -2878,7 +3056,16 @@ impl SemEquiv<'_> {
             }
         }
 
-        // Non-static data members (`Field`) must correspond 1-to-1 in order.
+        // Non-static data members (`Field`) must correspond 1-to-1 in order
+        // with identical layout-affecting properties (matching
+        // `kiln_abi::layout::props`: name presence, access, layout attrs,
+        // flags/DMI presence, bit-width, and storage-type layout stability).
+        // Checking layout properties directly (rather than requiring `r_get(of)`
+        // for every field) keeps `R-record` strictly about storage layout so
+        // macro-expanded fields (e.g. `__WINT_TYPE__ __wch` in `__mbstate_t`)
+        // and pointer fields to unmapped classes (e.g. `error_category*` in
+        // `std::error_code`) do not falsely evict an otherwise layout-stable
+        // record on a no-op edit (MED-3).
         let old_fields: Vec<DeclId> = self
             .old_ast
             .members(old_rec)
@@ -2892,20 +3079,19 @@ impl SemEquiv<'_> {
         if old_fields.len() != new_fields.len() {
             return Err(Some(old_rec));
         }
-        let synth_owner = is_synthesized_only_spec(self.old_ast, old_rec);
         for (&of, &nf) in old_fields.iter().zip(&new_fields) {
-            let Some(ot) = self.old_ast.decls.get(of).ty() else {
+            let on = self.old_ast.decls.get(of);
+            let nn = self.new_ast.decls.get(nf);
+            let Some(ot) = on.ty() else {
                 return Err(Some(of));
             };
-            let Some(nt) = self.new_ast.decls.get(nf).ty() else {
+            let Some(nt) = nn.ty() else {
                 return Err(Some(of));
             };
-            if !synth_owner {
-                if self.r_get(of) != Some(nf) {
-                    return Err(self.blame_for_storage_type(ot).or(Some(of)));
-                }
-            } else if self.decl_compatible(of, nf, depth + 1) != SigCheck::Equal {
-                return Err(self.blame_for_storage_type(ot).or(Some(old_rec)));
+            if on.name().is_empty() != nn.name().is_empty()
+                || on.misc().access() != nn.misc().access()
+            {
+                return Err(Some(of));
             }
             if !self.same_layout_attrs(of, nf, depth + 1) {
                 return Err(Some(of));
@@ -2913,28 +3099,14 @@ impl SemEquiv<'_> {
             if let (Some(ofd), Some(nfd)) =
                 (self.old_ast.decls.field(of), self.new_ast.decls.field(nf))
             {
-                if (ofd.flags & FieldData::NO_UNIQUE_ADDRESS)
-                    != (nfd.flags & FieldData::NO_UNIQUE_ADDRESS)
-                {
+                if ofd.flags != nfd.flags || ofd.init.is_some() != nfd.init.is_some() {
                     return Err(Some(of));
                 }
                 match (ofd.bit_width, nfd.bit_width) {
                     (None, None) => {}
                     (Some(ow), Some(nw)) => {
-                        let ov = (self.old_ast.exprs.get(ow).kind() == EK::ConstantExpr)
-                            .then(|| self.old_ast.exprs.constant_value(ow))
-                            .flatten();
-                        let nv = (self.new_ast.exprs.get(nw).kind() == EK::ConstantExpr)
-                            .then(|| self.new_ast.exprs.constant_value(nw))
-                            .flatten();
-                        match (ov, nv) {
-                            (Some(a), Some(b)) => {
-                                if self.same_const_value(a, b, depth + 1) != SigCheck::Equal {
-                                    return Err(Some(of));
-                                }
-                            }
-                            (None, None) => {}
-                            _ => return Err(Some(of)),
+                        if !self.same_align_expr(ow, nw, depth + 1) {
+                            return Err(Some(of));
                         }
                     }
                     _ => return Err(Some(of)),
@@ -2946,8 +3118,17 @@ impl SemEquiv<'_> {
     }
 
     /// Checks whether a storage-occupying type pair `(old_ty, new_ty)` (a
-    /// by-value field through arrays, a base class, or an `alignas(T)` type)
-    /// has stable layout under `R`. Never peels pointers or references.
+    /// by-value field through arrays/atomic/complex/vector, a base class, or
+    /// an `alignas(T)` type) has stable layout under `R`.
+    ///
+    /// Walks the layout-relevant sugar chain (`Ast::layout_desugar_once`,
+    /// matching `kiln_abi::Layouter::type_info`) at every structural level
+    /// BEFORE canonicalizing, comparing layout-affecting attributes on every
+    /// typedef/alias node along the chain structurally via `same_layout_attrs`
+    /// without requiring intermediate typedef `DeclId`s to be mapped. Never
+    /// peels pointers or references into pointee storage (though an aligned
+    /// typedef wrapping a pointer/reference IS checked at the outer level).
+    #[allow(clippy::too_many_lines, reason = "exhaustive layout-sugar and storage-type walker")]
     fn storage_type_layout_stable(
         &mut self,
         mut old_ty: QualType,
@@ -2958,9 +3139,17 @@ impl SemEquiv<'_> {
             return Err(None);
         }
         for _ in 0..64 {
-            let oc = self.old_ast.types.canonical(old_ty);
-            let nc = self.new_ast.types.canonical(new_ty);
-            match (self.old_ast.types.view(oc.ty()), self.new_ast.types.view(nc.ty())) {
+            let (o_base, o_tdefs) = peel_layout_sugar(self.old_ast, old_ty);
+            let (n_base, n_tdefs) = peel_layout_sugar(self.new_ast, new_ty);
+            if o_tdefs.len() != n_tdefs.len() {
+                return Err(o_tdefs.first().copied());
+            }
+            for (&od, &nd) in o_tdefs.iter().zip(&n_tdefs) {
+                if !self.same_layout_attrs(od, nd, depth + 1) {
+                    return Err(Some(od));
+                }
+            }
+            match (self.old_ast.types.view(o_base.ty()), self.new_ast.types.view(n_base.ty())) {
                 (TypeView::ConstantArray(oa), TypeView::ConstantArray(na)) => {
                     if oa.size != na.size {
                         return Err(self.blame_for_storage_type(oa.elem));
@@ -2975,21 +3164,37 @@ impl SemEquiv<'_> {
                     old_ty = QualType::unqual(ob);
                     new_ty = QualType::unqual(nb);
                 }
+                (TypeView::IncompleteArray(oe), TypeView::IncompleteArray(ne))
+                | (TypeView::Complex(oe), TypeView::Complex(ne))
+                | (TypeView::Atomic(oe), TypeView::Atomic(ne)) => {
+                    old_ty = oe;
+                    new_ty = ne;
+                }
+                (
+                    TypeView::Vector { elem: oe, count: oc, kind: ok, .. },
+                    TypeView::Vector { elem: ne, count: nc, kind: nk, .. },
+                ) => {
+                    if oc != nc || ok != nk {
+                        return Err(self.blame_for_storage_type(oe));
+                    }
+                    old_ty = oe;
+                    new_ty = ne;
+                }
                 (TypeView::Record(or_id), TypeView::Record(nr_id)) => {
                     let (Some(o_def), Some(n_def)) =
                         (self.old_ast.definition(or_id), self.new_ast.definition(nr_id))
                     else {
                         return Err(Some(or_id));
                     };
-                    if is_synthesized_only_spec(self.old_ast, o_def)
-                        && is_synthesized_only_spec(self.new_ast, n_def)
+                    if self.r_get(o_def) == Some(n_def) {
+                        return Ok(());
+                    }
+                    if is_synthesized_decl(self.old_ast, o_def)
+                        && is_synthesized_decl(self.new_ast, n_def)
                     {
                         return self.record_layout_stable(o_def, n_def, depth + 1);
                     }
-                    if self.r_get(o_def) != Some(n_def) {
-                        return Err(Some(o_def));
-                    }
-                    return Ok(());
+                    return Err(Some(o_def));
                 }
                 (TypeView::Enum(oe_id), TypeView::Enum(ne_id)) => {
                     let o_edef = self.old_ast.definition(oe_id).unwrap_or(oe_id);
@@ -2999,17 +3204,22 @@ impl SemEquiv<'_> {
                     if self.same_opt_type(o_int, n_int, depth + 1) != SigCheck::Equal {
                         return Err(Some(o_edef));
                     }
+                    if !self.same_layout_attrs(o_edef, n_edef, depth + 1) {
+                        return Err(Some(o_edef));
+                    }
                     return Ok(());
                 }
                 (TypeView::Pointer(_), TypeView::Pointer(_))
                 | (TypeView::LValueRef(_), TypeView::LValueRef(_))
                 | (TypeView::RValueRef(_), TypeView::RValueRef(_))
                 | (TypeView::MemberPointer { .. }, TypeView::MemberPointer { .. }) => {
-                    // Pointers and references do NOT occupy the pointee's storage.
+                    // Outer typedef sugar on the pointer/reference itself was
+                    // already checked above; pointers and references do NOT
+                    // occupy the pointee's storage.
                     return Ok(());
                 }
                 _ => {
-                    if self.same_type(oc, nc, depth + 1) != SigCheck::Equal {
+                    if self.same_type(o_base, n_base, depth + 1) != SigCheck::Equal {
                         return Err(None);
                     }
                     return Ok(());
@@ -3020,14 +3230,21 @@ impl SemEquiv<'_> {
     }
 
     /// Best-effort attribution blame when a field/base fails `R-record`:
-    /// peels arrays (never pointers/references) to find a record or enum
-    /// definition in `P`.
+    /// checks layout-attributed typedef sugar first, then peels arrays (never
+    /// pointers/references) to find a record or enum definition in `P`.
     fn blame_for_storage_type(&self, mut ty: QualType) -> Option<DeclId> {
         for _ in 0..64 {
-            let c = self.old_ast.types.canonical(ty);
-            match self.old_ast.types.view(c.ty()) {
+            let (base, tdefs) = peel_layout_sugar(self.old_ast, ty);
+            if let Some(&td) = tdefs.first() {
+                return Some(td);
+            }
+            match self.old_ast.types.view(base.ty()) {
                 TypeView::ConstantArray(a) => ty = a.elem,
                 TypeView::QualifiedArray { base, .. } => ty = QualType::unqual(base),
+                TypeView::IncompleteArray(e) | TypeView::Complex(e) | TypeView::Atomic(e) => {
+                    ty = e;
+                }
+                TypeView::Vector { elem, .. } => ty = elem,
                 TypeView::Record(r) => return Some(self.old_ast.definition(r).unwrap_or(r)),
                 TypeView::Enum(e) => return Some(self.old_ast.definition(e).unwrap_or(e)),
                 _ => return None,
@@ -3036,12 +3253,23 @@ impl SemEquiv<'_> {
         None
     }
 
-    /// Compares layout-affecting attributes on two declarations (`ALIGNED`,
+    /// Evaluates or structurally compares two alignment/bit-width expressions,
+    /// matching `kiln_abi::layout::props::eval_int` for constant integer
+    /// expressions and falling back to `same_expr` for dependent expressions.
+    fn same_align_expr(&mut self, oe: ExprId, ne: ExprId, depth: u32) -> bool {
+        match (eval_align_int(self.old_ast, oe), eval_align_int(self.new_ast, ne)) {
+            (Some(ov), Some(nv)) => ov == nv,
+            (None, None) => self.same_expr(oe, ne, depth + 1) == SigCheck::Equal,
+            _ => false,
+        }
+    }
+
+    /// Compares layout-affecting attributes on two declarations (`ALIGNED`
+    /// including `DeclArena::cold.alignment` across `self_and_prev`, plus
     /// `PACKED`, `MS_STRUCT`, `GCC_STRUCT`, `NO_UNIQUE_ADDRESS`, `TRIVIAL_ABI`,
-    /// `TRANSPARENT_UNION`).
+    /// `TRANSPARENT_UNION` matching `kiln_abi::layout::props`).
     fn same_layout_attrs(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
-        const LAYOUT_KINDS: [AttrKind; 7] = [
-            AttrKind::ALIGNED,
+        const FLAG_KINDS: [AttrKind; 6] = [
             AttrKind::PACKED,
             AttrKind::MS_STRUCT,
             AttrKind::GCC_STRUCT,
@@ -3049,64 +3277,238 @@ impl SemEquiv<'_> {
             AttrKind::TRIVIAL_ABI,
             AttrKind::TRANSPARENT_UNION,
         ];
-        let old_list: Vec<_> = self
-            .old_ast
-            .lists
-            .iter::<AttrId>(self.old_ast.attrs.of_decl(old_d))
-            .map(|id| *self.old_ast.attrs.get(id))
-            .filter(|a| LAYOUT_KINDS.contains(&a.kind))
-            .collect();
-        let new_list: Vec<_> = self
-            .new_ast
-            .lists
-            .iter::<AttrId>(self.new_ast.attrs.of_decl(new_d))
-            .map(|id| *self.new_ast.attrs.get(id))
-            .filter(|a| LAYOUT_KINDS.contains(&a.kind))
-            .collect();
-        if old_list.len() != new_list.len() {
+
+        // 1. `ALIGNED` attributes and `cold.alignment` across `self_and_prev`
+        //    (matching `kiln_abi::layout::props::max_align_attr`).
+        let old_aligned = collect_aligned_attrs(self.old_ast, old_d);
+        let new_aligned = collect_aligned_attrs(self.new_ast, new_d);
+        if old_aligned.len() != new_aligned.len() {
             return false;
         }
-        for (oa, na) in old_list.iter().zip(&new_list) {
-            if oa.kind != na.kind {
+        for (oa, na) in old_aligned.iter().zip(&new_aligned) {
+            match (QualType::from_raw(oa.b), QualType::from_raw(na.b)) {
+                (Some(ot), Some(nt)) => {
+                    if self.storage_type_layout_stable(ot, nt, depth + 1).is_err() {
+                        return false;
+                    }
+                }
+                (None, None) => {}
+                _ => return false,
+            }
+            match (ExprId::from_raw(oa.a), ExprId::from_raw(na.a)) {
+                (Some(oe), Some(ne)) => {
+                    if !self.same_align_expr(oe, ne, depth + 1) {
+                        return false;
+                    }
+                }
+                (None, None) => {}
+                _ => return false,
+            }
+        }
+        let old_cold: Vec<ExprId> = self
+            .old_ast
+            .self_and_prev(old_d)
+            .filter_map(|r| self.old_ast.decls.cold.alignment.get(r).copied())
+            .collect();
+        let new_cold: Vec<ExprId> = self
+            .new_ast
+            .self_and_prev(new_d)
+            .filter_map(|r| self.new_ast.decls.cold.alignment.get(r).copied())
+            .collect();
+        if old_cold.len() != new_cold.len() {
+            return false;
+        }
+        for (&oe, &ne) in old_cold.iter().zip(&new_cold) {
+            if !self.same_align_expr(oe, ne, depth + 1) {
                 return false;
             }
-            if oa.kind == AttrKind::ALIGNED {
-                match (QualType::from_raw(oa.b), QualType::from_raw(na.b)) {
-                    (Some(ot), Some(nt)) => {
-                        if self.storage_type_layout_stable(ot, nt, depth + 1).is_err() {
-                            return false;
-                        }
-                    }
-                    (None, None) => {}
-                    _ => return false,
-                }
-                match (ExprId::from_raw(oa.a), ExprId::from_raw(na.a)) {
-                    (Some(oe), Some(ne)) => {
-                        let ov = (self.old_ast.exprs.get(oe).kind() == EK::ConstantExpr)
-                            .then(|| self.old_ast.exprs.constant_value(oe))
-                            .flatten();
-                        let nv = (self.new_ast.exprs.get(ne).kind() == EK::ConstantExpr)
-                            .then(|| self.new_ast.exprs.constant_value(ne))
-                            .flatten();
-                        match (ov, nv) {
-                            (Some(a), Some(b)) => {
-                                if self.same_const_value(a, b, depth + 1) != SigCheck::Equal {
-                                    return false;
-                                }
-                            }
-                            (None, None) => {
-                                if self.same_expr(oe, ne, depth + 1) != SigCheck::Equal {
-                                    return false;
-                                }
-                            }
-                            _ => return false,
-                        }
-                    }
-                    (None, None) => {}
-                    _ => return false,
-                }
+        }
+
+        // 2. Boolean layout-affecting attribute flags (`PACKED`, etc.).
+        //    For records and enums, `kiln_abi::layout::props::has_attr` merges
+        //    across `redecls_of`; for fields/typedefs, `self_and_prev` suffices.
+        let is_tag = matches!(
+            self.old_ast.decls.get(old_d).kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        );
+        for kind in FLAG_KINDS {
+            let old_has = decl_has_attr_kind(self.old_ast, old_d, kind, is_tag);
+            let new_has = decl_has_attr_kind(self.new_ast, new_d, kind, is_tag);
+            if old_has != new_has {
+                return false;
             }
         }
         true
     }
+}
+
+const ALL_LAYOUT_ATTR_KINDS: [AttrKind; 7] = [
+    AttrKind::ALIGNED,
+    AttrKind::PACKED,
+    AttrKind::MS_STRUCT,
+    AttrKind::GCC_STRUCT,
+    AttrKind::NO_UNIQUE_ADDRESS,
+    AttrKind::TRIVIAL_ABI,
+    AttrKind::TRANSPARENT_UNION,
+];
+
+/// Summarizes member-level POD/dynamic bits read by `kiln_abi::layout::props`
+/// (`has_virtual_fn`, user-provided constructors/destructors/copy-assignment,
+/// and lambda closure status) so `R-record` catches any change to vptr or
+/// POD-for-layout tail-padding eligibility even on synthesized records.
+fn record_layout_pod_bits(ast: &Ast, def: DeclId) -> u8 {
+    use crate::decl::Defaulted;
+    let mut bits = u8::from(ast.closure_lambda(def).is_some());
+    for m in ast.members(def) {
+        let node = ast.decls.get(m);
+        if ast.decls.function(m).is_some_and(|f| f.spec.is_virtual() || f.spec.is_pure()) {
+            bits |= 1 << 1;
+        }
+        let user = !node.has(DeclFlags::IMPLICIT);
+        if user {
+            match node.kind() {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
+                    if ast.decls.function(m).is_some_and(|f| {
+                        !f.spec.is_deleted() && f.spec.defaulted() == Defaulted::No
+                    }) {
+                        bits |= 1 << 2;
+                    }
+                }
+                DeclKind::CXXMethod => {
+                    if ast.decls.function(m).is_some_and(|f| {
+                        !f.spec.is_deleted() && f.spec.defaulted() == Defaulted::No
+                    }) {
+                        bits |= 1 << 3;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    bits
+}
+
+fn collect_aligned_attrs(ast: &Ast, d: DeclId) -> Vec<AttrNode> {
+    let mut out = Vec::new();
+    for r in ast.self_and_prev(d) {
+        if !ast.decls.get(r).has(DeclFlags::HAS_ATTRS) {
+            continue;
+        }
+        for id in ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)) {
+            let node = *ast.attrs.get(id);
+            if node.kind == AttrKind::ALIGNED {
+                out.push(node);
+            }
+        }
+    }
+    out
+}
+
+fn decl_has_attr_kind(ast: &Ast, d: DeclId, kind: AttrKind, across_all_redecls: bool) -> bool {
+    let mut check = |r: DeclId| {
+        ast.decls.get(r).has(DeclFlags::HAS_ATTRS)
+            && ast
+                .lists
+                .iter::<AttrId>(ast.attrs.of_decl(r))
+                .any(|id| ast.attrs.get(id).kind == kind)
+    };
+    if across_all_redecls {
+        ast.redecls_of(d).any(&mut check)
+    } else {
+        ast.self_and_prev(d).any(&mut check)
+    }
+}
+
+fn decl_has_any_layout_attr(ast: &Ast, d: DeclId) -> bool {
+    ast.self_and_prev(d).any(|r| {
+        ast.decls.cold.alignment.get(r).is_some()
+            || (ast.decls.get(r).has(DeclFlags::HAS_ATTRS)
+                && ast
+                    .lists
+                    .iter::<AttrId>(ast.attrs.of_decl(r))
+                    .any(|id| ALL_LAYOUT_ATTR_KINDS.contains(&ast.attrs.get(id).kind)))
+    })
+}
+
+/// Peels layout-relevant top-level type sugar matching
+/// `kiln_abi::Layouter::type_info` (`Typedef`, `ExtQual`, and
+/// `Ast::layout_desugar_once`), collecting every `Typedef`/`TypeAlias`
+/// declaration along the sugar chain that carries any layout-affecting
+/// attribute. Stops at structural/leaf types without canonicalizing their
+/// inner element types.
+fn peel_layout_sugar(ast: &Ast, mut q: QualType) -> (QualType, Vec<DeclId>) {
+    let mut attributed_typedefs = Vec::new();
+    for _ in 0..64 {
+        match ast.types.view(q.ty()) {
+            TypeView::Typedef { decl, underlying } => {
+                if decl_has_any_layout_attr(ast, decl) {
+                    attributed_typedefs.push(decl);
+                }
+                q = QualType::new(underlying.ty(), underlying.quals_bits() | q.quals_bits());
+            }
+            TypeView::ExtQual { base, .. } => {
+                q = base;
+            }
+            TypeView::Builtin(_)
+            | TypeView::BitInt { .. }
+            | TypeView::Pointer(_)
+            | TypeView::LValueRef(_)
+            | TypeView::RValueRef(_)
+            | TypeView::MemberPointer { .. }
+            | TypeView::ConstantArray(_)
+            | TypeView::IncompleteArray(_)
+            | TypeView::VariableArray { .. }
+            | TypeView::DependentSizedArray { .. }
+            | TypeView::QualifiedArray { .. }
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::Complex(_)
+            | TypeView::Atomic(_)
+            | TypeView::Vector { .. }
+            | TypeView::Function(_)
+            | TypeView::Invalid => break,
+            _ => {
+                let next = ast.layout_desugar_once(q);
+                if next.ty() == q.ty() {
+                    break;
+                }
+                q = next;
+            }
+        }
+    }
+    (q, attributed_typedefs)
+}
+
+/// Evaluates a sema-checked constant integer expression (mirroring
+/// `kiln_abi::layout::props::eval_int`).
+fn eval_align_int(ast: &Ast, mut e: ExprId) -> Option<u128> {
+    let const_int = |v: ConstValueId| match ast.consts.scalar(v)? {
+        Scalar::Int { bits, .. } => bits.to_u128(),
+        Scalar::Bool { value, .. } => Some(u128::from(value)),
+        _ => None,
+    };
+    for _ in 0..64 {
+        let kind = ast.exprs.get(e).kind();
+        match kind {
+            EK::ConstantExpr => {
+                if let Some(v) = ast.exprs.constant_value(e) {
+                    return const_int(v);
+                }
+                e = ast.exprs.operand(e);
+            }
+            EK::IntegerLiteral => {
+                return match ast.exprs.int_value(e) {
+                    Some(v) => Some(u128::from(v)),
+                    None => ast.exprs.literal_const(e).and_then(const_int),
+                };
+            }
+            EK::ParenExpr => e = ast.exprs.operand(e),
+            k if k.is_cast() => e = ast.exprs.operand(e),
+            _ => return None,
+        }
+    }
+    None
 }

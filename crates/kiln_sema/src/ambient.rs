@@ -741,9 +741,10 @@ impl Sema<'_, '_> {
 
     /// Closes the parser declaration reader scope for `begin`, merging all
     /// answers recorded inside it into each declaration in `decls` (and its
-    /// described template, if any).
+    /// described template, if any). Always pops the matching frame (even when
+    /// `decls` is empty) so no frame can ever leak across declarations.
     pub fn finish_decl_read_scope(&self, decls: &[DeclId], begin: Loc) {
-        if !self.ast.decl_extents.is_on() || decls.is_empty() {
+        if !self.ast.decl_extents.is_on() {
             return;
         }
         let mut tr = self.ambient.answers.borrow_mut();
@@ -756,6 +757,9 @@ impl Sema<'_, '_> {
         };
         let frame = tr.frames.swap_remove(pos);
         tr.frames.truncate(pos);
+        if decls.is_empty() {
+            return;
+        }
         let ReaderFrame::DeclScope { buf, .. } = frame else {
             return;
         };

@@ -10,12 +10,38 @@
 //! into the current reader's 128-bit `layout_digest` on **every call, hit or
 //! miss**.
 
+use kiln_abi::Target;
 use kiln_ast::exact_map::DeclAnswers;
 use kiln_ast::types::RecordLayout;
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::{Ast, DeclId, QualType};
 use kiln_snap::{Reader, Schema, Snap, SnapError, Writer};
 
 use crate::Sema;
+
+/// `(sizeof, alignof)` of `ty` in bytes, or `None` for incomplete,
+/// function, `void` and dependent types (which `sizeof` rejects before
+/// asking).
+///
+/// Defined inside the sealed layout funnel module and re-exported as
+/// `kiln_sema::target::size_align` for external callers; inside `kiln_sema`
+/// itself, every semantic layout query MUST flow through
+/// [`Sema::query_type_size_align`] / [`Sema::query_type_size_align_ref`]
+/// (enforced by `xtask/src/layout_lint.rs`).
+pub fn size_align(ast: &Ast, ty: QualType, target: &Target) -> Option<(u64, u64)> {
+    if !crate::target::is_complete_object(ast, ty) {
+        return None;
+    }
+    let l = kiln_abi::type_size_align(ast, ty, target);
+    Some((l.size, l.align))
+}
+
+/// Read-only lookup of an already-computed [`RecordLayout`] for post-run
+/// evaluation-session value decoding (`crates/kiln_sema/src/session_value.rs`,
+/// outside semantic analysis). Kept inside the sealed layout module so no
+/// other file in `kiln_sema` reads `Ast::layouts` directly.
+pub(crate) fn cached_record_layout_for_decode(ast: &Ast, def: DeclId) -> Option<&RecordLayout> {
+    ast.layouts.get(ast.first(def))
+}
 
 /// Private wrapper around [`kiln_abi::LayoutCache`] so only this module can
 /// access the cached layouts.
@@ -135,7 +161,7 @@ impl Sema<'_, '_> {
     /// if `ty` names a complete record) and records the answer into the
     /// current reader's `layout_digest` on EVERY call (hit or miss).
     pub(crate) fn query_type_size_align(&mut self, ty: QualType) -> Option<(u64, u64)> {
-        let res = crate::target::size_align(&self.ast, ty, &self.abi);
+        let res = size_align(&self.ast, ty, &self.abi);
         if self.ast.decl_extents.is_on() {
             let rec_def = self.peel_record_for_layout(ty);
             if let Some(def) = rec_def {
@@ -167,7 +193,7 @@ impl Sema<'_, '_> {
     /// `&self` callers: records the exact same `(size, align)` + record layout
     /// digest into the current reader's `layout_digest` on EVERY call.
     pub(crate) fn query_type_size_align_ref(&self, ty: QualType) -> Option<(u64, u64)> {
-        let res = crate::target::size_align(&self.ast, ty, &self.abi);
+        let res = size_align(&self.ast, ty, &self.abi);
         if self.ast.decl_extents.is_on() {
             let rec_def = self.peel_record_for_layout(ty);
             let computed = rec_def.and_then(|def| {

@@ -197,7 +197,7 @@ fn fmt_const_value(ast: &Ast, id: ConstValueId) -> String {
                 path.iter().map(|&d| decl_qual_name(ast, d).unwrap_or_default()).collect();
             format!("MP({m},{kind:?},{derived},{p:?})")
         }
-        ConstValue::Scalar(Scalar::Reflection { id, .. }) => format!("Refl({id:?})"),
+        ConstValue::Scalar(Scalar::Reflection { id, .. }) => fmt_reflectee(ast, id),
         ConstValue::Aggregate(img) => {
             let rels: Vec<String> = img
                 .relocs
@@ -205,6 +205,73 @@ fn fmt_const_value(ast: &Ast, id: ConstValueId) -> String {
                 .map(|r| format!("@{}:{}", r.at, fmt_const_value(ast, r.value)))
                 .collect();
             format!("Agg(b={:?},r={rels:?},p={:?},u={:?})", img.bytes, img.padding, img.unions)
+        }
+    }
+}
+
+fn fmt_reflectee(ast: &Ast, id: kiln_ast::ids::ReflectionId) -> String {
+    use kiln_ast::reflect::Reflectee;
+    match ast.reflections.get(id) {
+        Reflectee::Null => "Refl(Null)".to_owned(),
+        Reflectee::Type(t) => {
+            let names = kiln_ast::dump::AstNames::new(ast);
+            let s = kiln_ast::types::print_type(
+                &ast.types,
+                &names,
+                t,
+                kiln_ast::types::PrintOptions::default(),
+            );
+            let c = kiln_ast::types::print_type(
+                &ast.types,
+                &names,
+                ast.types.canonical(t),
+                kiln_ast::types::PrintOptions::default(),
+            );
+            format!("Refl(Type({s}|canon={c}))")
+        }
+        Reflectee::Decl(d) => {
+            let ty_str = ast.decls.get(d).ty().map_or_else(String::new, |t| {
+                let names = kiln_ast::dump::AstNames::new(ast);
+                kiln_ast::types::print_type(
+                    &ast.types,
+                    &names,
+                    ast.types.canonical(t),
+                    kiln_ast::types::PrintOptions::default(),
+                )
+            });
+            format!("Refl(Decl({}|{ty_str}))", decl_qual_name(ast, d).unwrap_or_default())
+        }
+        Reflectee::Namespace(d) => {
+            format!("Refl(Ns({}))", decl_qual_name(ast, d).unwrap_or_default())
+        }
+        Reflectee::NamespaceAlias(d) => {
+            format!("Refl(NsAlias({}))", decl_qual_name(ast, d).unwrap_or_default())
+        }
+        Reflectee::Template(n) => {
+            let cn = ast.types.canonical_template_name(n);
+            match ast.types.template_name_view(cn) {
+                kiln_ast::types::TemplateName::Template(d) => {
+                    format!("Refl(Tmpl({}))", decl_qual_name(ast, d).unwrap_or_default())
+                }
+                other => format!("Refl(Tmpl({other:?}))"),
+            }
+        }
+        Reflectee::Value(v) => format!("Refl(Val({}))", fmt_const_value(ast, v)),
+        Reflectee::Object(v) => format!("Refl(Obj({}))", fmt_const_value(ast, v)),
+        Reflectee::BaseSpec(d, i) => {
+            format!("Refl(Base({}#{i}))", decl_qual_name(ast, d).unwrap_or_default())
+        }
+        Reflectee::FnParam(d, i) => {
+            format!("Refl(Param({}#{i}))", decl_qual_name(ast, d).unwrap_or_default())
+        }
+        Reflectee::DataMemberSpec(m) => format!("Refl(Dms({m:?}))"),
+        Reflectee::Annotation(a) => {
+            let ann = ast.annots.get(a);
+            format!(
+                "Refl(Ann({},{:?}))",
+                decl_qual_name(ast, ann.decl).unwrap_or_default(),
+                ann.value.map(|v| fmt_const_value(ast, v))
+            )
         }
     }
 }
@@ -486,6 +553,8 @@ enum CarrierKind {
     DefaultMemberInit,
     Concept,
     Trait,
+    /// "typedef/alias with layout attributes" (WP-3994 r7 HIGH).
+    TypedefLayoutAttr,
 }
 
 const CARRIERS: &[CarrierKind] = &[
@@ -508,6 +577,7 @@ const CARRIERS: &[CarrierKind] = &[
     CarrierKind::DefaultMemberInit,
     CarrierKind::Concept,
     CarrierKind::Trait,
+    CarrierKind::TypedefLayoutAttr,
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -759,6 +829,16 @@ fn emit_carrier(buf: &mut String, fix: &EditFixture, carrier: CarrierKind, id: u
                     "(__is_same(decltype(TrA_{id}{{}}.a), decltype(TrB_{id}{{}}.a)) ? 7UL : 3UL)"
                 )
             }
+        }
+        CarrierKind::TypedefLayoutAttr => {
+            // "typedef/alias with layout attributes": alignment carried through
+            // typedef sugar changes the enclosing record's size/alignment!
+            let _ = writeln!(
+                buf,
+                "typedef int TdAlign_{id} __attribute__((aligned(({e}) >= 8UL ? 16 : 4)));"
+            );
+            let _ = writeln!(buf, "struct TdAlignRec_{id} {{ TdAlign_{id} x; char z; }};");
+            format!("sizeof(TdAlignRec_{id})")
         }
     }
 }
@@ -1018,6 +1098,121 @@ fn stage2_r7_differential_matrix_gate() {
             &["-std=c++26", "-freflection", &inc],
             true,
         );
+        all_escapes.extend(s.escapes);
+    }
+
+    // 4. Explicit matrix cells for all 9 typedef/alias layout-attribute variants
+    //    (WP-3994 r7 HIGH: alignment carried by typedef/alias sugar).
+    let sugar_variants: &[(&str, &str)] = &[
+        (
+            "r7_high_td_v1_basic",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "typedef int A8 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "struct K { A8 x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v2_constexpr_var",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "constexpr int AL = sizeof(S) > 8 ? 16 : 4;\n",
+                "typedef int A8 __attribute__((aligned(AL)));\n",
+                "struct K { A8 x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v3a_using_before",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "using A8 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4))) = int;\n",
+                "struct K { A8 x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v3b_using_cxx11_attr",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "using A8 [[gnu::aligned(sizeof(S) > 8 ? 16 : 4)]] = int;\n",
+                "struct K { A8 x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v4_holder_chain",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "typedef int A8 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "typedef A8 B8;\n",
+                "struct K { B8 x; char z; };\n",
+                "struct Holder { K k; char tail; };\n",
+                "struct Pad16 { char b[16]; };\n",
+                "typedef Pad16 AP16 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "struct ArrHolder { AP16 arr[2]; char tail; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v5_aligned_struct_td",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "struct Inner { int a; };\n",
+                "typedef Inner AInner __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "struct K { AInner x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v6_anon_struct",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "typedef int A8 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "struct K { struct { A8 x; char z; }; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v7_union_and_anon_union",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "typedef int A8 __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "union UK { A8 x; char z; };\n",
+                "struct K { union { A8 x; char z; }; char tail; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v8_enum_typedef",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "enum E { e0 };\n",
+                "typedef E AE __attribute__((aligned(sizeof(S) > 8 ? 16 : 4)));\n",
+                "struct K { AE x; char z; };\n",
+            ),
+        ),
+        (
+            "r7_high_td_v9_lower_align_to_1",
+            concat!(
+                "struct S { char c; int i; char d; };\n",
+                "typedef int A1 __attribute__((aligned(sizeof(S) > 8 ? 1 : 4)));\n",
+                "struct K { char lead; A1 x; };\n",
+            ),
+        ),
+    ];
+    for &(label, code) in sugar_variants {
+        total_cells += 1;
+        let s = run_oracle_case(
+            label,
+            code,
+            "char c; int i; char d;",
+            "char c; char d; int i;",
+            &["-std=c++20"],
+            true,
+        );
+        assert!(
+            s.changed_observed >= 1,
+            "{label}: expected at least one changed record observable in oracle"
+        );
+        total_kept += s.kept_observed;
+        total_changed += s.changed_observed;
+        total_unchanged += s.unchanged_total;
+        total_unchanged_refused += s.unchanged_refused;
+        total_unattributed = total_unattributed.saturating_add(s.unattributed_referent_count);
         all_escapes.extend(s.escapes);
     }
 
@@ -2228,4 +2423,384 @@ fn stage2_r7_llvm19_support_cost_benchmark() {
         assert_eq!(r_ext.errors, 0, "{unit} extents parse failed: {:?}", r_ext.first_error);
         let _ = exact_ms;
     }
+}
+
+/// MED-1: C++26 reflection values (`Scalar::Reflection`) are projected across
+/// `P` and `P'` under `DeclMap`:
+/// - Positive: `^^int`, `^^S`, `^^f`, `^^Alias`, `^^NS`, `^^Box` stay MAPPED
+///   when unrelated code is edited.
+/// - Negative: editing the reflected entity (`S`, `f`, `Alias`) or changing the
+///   reflected type evicts the watcher (`escapes == 0`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stage2_r7_reflection_value_projection() {
+    let base_code = concat!(
+        "namespace NS { int ns_v = 1; }\n",
+        "template<class T> struct Box { T v; };\n",
+        "struct S { int a; };\n",
+        "using Alias = int;\n",
+        "int f(int x) { return x; }\n",
+        "constexpr int unrelated = 10;\n",
+        "constexpr auto kr = ^^int;\n",
+        "constexpr auto ks = ^^S;\n",
+        "constexpr auto kf = ^^f;\n",
+        "constexpr auto ka = ^^Alias;\n",
+        "constexpr auto kns = ^^NS;\n",
+        "constexpr auto kt = ^^Box;\n",
+    );
+
+    // 1. Positive: edit `unrelated`, verify ALL reflection watchers stay MAPPED!
+    {
+        let scratch = Scratch::new("refl_proj_pos");
+        let path = scratch.write("main.cpp", base_code);
+        let cl: Vec<String> = vec![
+            "-fsyntax-only".into(),
+            "-std=c++26".into(),
+            "-freflection".into(),
+            path.to_str().unwrap().into(),
+        ];
+        let pos = base_code.find("unrelated = 10").unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: path.clone(),
+                replacements: vec![TextReplacement::new(
+                    pos as u32,
+                    (pos + "unrelated = 10".len()) as u32,
+                    "unrelated = 99",
+                )],
+            }],
+            moves: Vec::new(),
+            paste_floor: None,
+        };
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let find_var = |name: &str| -> DeclId {
+                fe.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        fe.ast.decls.get(d).kind() == DeclKind::Var
+                            && decl_qual_name(fe.ast, d).as_deref() == Some(name)
+                    })
+                    .unwrap_or_else(|| panic!("missing var {name}"))
+            };
+            let watchers: Vec<(&str, DeclId)> = ["kr", "ks", "kf", "ka", "kns", "kt"]
+                .into_iter()
+                .map(|n| (n, find_var(n)))
+                .collect();
+            let cfg = ExactPathConfig::from_front_end(fe);
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                for &(name, d) in &watchers {
+                    assert!(
+                        u.decl_map.get(d).is_some(),
+                        "MED-1 positive: `{name}` MUST stay MAPPED on unrelated edit, got {:?}",
+                        u.decl_map.unmapped_reason(d)
+                    );
+                }
+            })
+            .expect("reflection positive exact_path must succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. Negative A: edit `S` -> `ks` MUST be evicted while `kr`/`kf`/`ka` stay MAPPED!
+    {
+        let scratch = Scratch::new("refl_proj_neg_s");
+        let path = scratch.write("main.cpp", base_code);
+        let cl: Vec<String> = vec![
+            "-fsyntax-only".into(),
+            "-std=c++26".into(),
+            "-freflection".into(),
+            path.to_str().unwrap().into(),
+        ];
+        let pos = base_code.find("struct S { int a; };").unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: path.clone(),
+                replacements: vec![TextReplacement::new(
+                    pos as u32,
+                    (pos + "struct S { int a; };".len()) as u32,
+                    "struct S { long a; };",
+                )],
+            }],
+            moves: Vec::new(),
+            paste_floor: None,
+        };
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let find_var = |name: &str| -> DeclId {
+                fe.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        fe.ast.decls.get(d).kind() == DeclKind::Var
+                            && decl_qual_name(fe.ast, d).as_deref() == Some(name)
+                    })
+                    .unwrap()
+            };
+            let kr = find_var("kr");
+            let ks = find_var("ks");
+            let kf = find_var("kf");
+            let ka = find_var("ka");
+            let cfg = ExactPathConfig::from_front_end(fe);
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                assert!(
+                    u.decl_map.get(ks).is_none(),
+                    "MED-1 negative: `ks` (^^S) MUST be evicted when S changes"
+                );
+                assert!(u.decl_map.get(kr).is_some(), "unrelated `kr` (^^int) should stay MAPPED");
+                assert!(u.decl_map.get(kf).is_some(), "unrelated `kf` (^^f) should stay MAPPED");
+                assert!(
+                    u.decl_map.get(ka).is_some(),
+                    "unrelated `ka` (^^Alias) should stay MAPPED"
+                );
+            })
+            .expect("reflection neg S exact_path must succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 3. Negative B: edit `Alias` underlying type -> `ka` MUST be evicted, `escapes == 0`!
+    {
+        let s = run_oracle_case(
+            "refl_proj_neg_alias",
+            base_code,
+            "using Alias = int;",
+            "using Alias = long;",
+            &["-std=c++26", "-freflection"],
+            true,
+        );
+        assert!(s.escapes.is_empty(), "MED-1 alias edit escaped: {:?}", s.escapes);
+    }
+
+    // 4. Negative C: edit `f` signature -> `kf` MUST be evicted, `escapes == 0`!
+    {
+        let s = run_oracle_case(
+            "refl_proj_neg_fn",
+            base_code,
+            "int f(int x) { return x; }",
+            "long f(int x) { return x; }",
+            &["-std=c++26", "-freflection"],
+            true,
+        );
+        assert!(s.escapes.is_empty(), "MED-1 fn edit escaped: {:?}", s.escapes);
+    }
+}
+
+/// Fast CI regression test for MED-3 patterns: no-op edit must produce ZERO
+/// `R-equal` / `R-record` evictions on records containing `extern template`
+/// specializations, synthesized nested member classes (e.g. `_Vector_impl`),
+/// macro-expanded fields, and pointer fields to macro-namespace classes.
+#[test]
+fn stage2_r7_med3_noop_record_stability() {
+    let code = concat!(
+        "#define BEGIN_NS namespace __v2 {\n",
+        "#define END_NS }\n",
+        "#define MY_UINT unsigned int\n",
+        "BEGIN_NS\n",
+        "class Category { public: virtual ~Category(); };\n",
+        "END_NS\n",
+        "template<class T> struct VecBase {\n",
+        "    struct VecImpl { T* start; T* finish; };\n",
+        "    VecImpl impl;\n",
+        "};\n",
+        "template<class T> struct Vec : VecBase<T> {};\n",
+        "template<class C> struct BasicIos { C* buf; };\n",
+        "extern template struct BasicIos<char>;\n",
+        "struct ErrCode { int val; const __v2::Category* cat; };\n",
+        "struct MbState { int count; union { MY_UINT wch; char wchb[4]; } val; };\n",
+        "struct Tzdb { Vec<int> zones; BasicIos<char> ios; ErrCode err; MbState mb; };\n",
+        "int sentinel_fn(int x) { return x + 1; }\n",
+    );
+    let scratch = Scratch::new("med3_noop_fast");
+    let path = scratch.write("main.cpp", code);
+    let eof = u32::try_from(code.len()).unwrap();
+    let cl: Vec<String> =
+        vec!["-fsyntax-only".into(), "-std=c++20".into(), path.to_str().unwrap().into()];
+    let edit = ExactPathEdit {
+        file_edits: vec![FileEdit {
+            path: path.clone(),
+            replacements: vec![TextReplacement::insert(eof, "\n// no-op\n")],
+        }],
+        moves: Vec::new(),
+        paste_floor: None,
+    };
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let find_rec = |name: &str| -> DeclId {
+            fe.ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    fe.ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && fe.ast.definition(d) == Some(d)
+                        && decl_qual_name(fe.ast, d).as_deref() == Some(name)
+                })
+                .unwrap_or_else(|| panic!("missing record {name}"))
+        };
+        let recs: Vec<(&str, DeclId)> =
+            ["ErrCode", "MbState", "Tzdb"].into_iter().map(|n| (n, find_rec(n))).collect();
+        run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+            for &(name, d) in &recs {
+                assert!(
+                    u.decl_map.get(d).is_some(),
+                    "MED-3 fast regression: `{name}` MUST stay MAPPED on no-op edit, got {:?}",
+                    u.decl_map.unmapped_reason(d)
+                );
+            }
+            for (&d, &reason) in u.decl_map.unmapped() {
+                if let kiln_ast::exact_map::UnmappedReason::ReferentUnmapped { read, .. } = reason {
+                    assert_eq!(
+                        read,
+                        kiln_ast::exact_map::ReferentReadKind::Signature,
+                        "MED-3 fast regression: unexpected non-Signature eviction on {d:?}: {reason:?}"
+                    );
+                }
+            }
+        })
+        .expect("MED-3 fast regression exact_path must succeed");
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// MED-3 + LOW-5: No-op edit on `#include <bits/stdc++.h>` under debug builds
+/// (with all `debug_assert!`s active, including the unframed-answer assertion)
+/// must produce ZERO `R-equal` / `R-record` evictions and never fire any debug
+/// assertion.
+#[test]
+#[ignore = "slow (~40s debug) <bits/stdc++.h> no-op + LOW-5 debug_assert check; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
+fn stage2_r7_bits_stdcpp_noop_zero_evictions() {
+    let code = "#include <bits/stdc++.h>\nint sentinel_fn(int x) { return x + 1; }\n";
+    let scratch = Scratch::new("bits_stdcpp_noop");
+    let path = scratch.write("main.cpp", code);
+    let eof = u32::try_from(code.len()).unwrap();
+    let cl: Vec<String> =
+        vec!["-fsyntax-only".into(), "-std=c++20".into(), path.to_str().unwrap().into()];
+    let edit = ExactPathEdit {
+        file_edits: vec![FileEdit {
+            path: path.clone(),
+            replacements: vec![TextReplacement::insert(eof, "\n// no-op comment\n")],
+        }],
+        moves: Vec::new(),
+        paste_floor: None,
+    };
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let rep = run_exact_path(
+            fe.ast,
+            fe.sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
+                let mut non_sig_evictions: Vec<String> = Vec::new();
+                let mut sig_unattr = 0usize;
+                let mut lay_count = 0usize;
+                let mut val_count = 0usize;
+                let mut sat_count = 0usize;
+                for (&d, &reason) in u.decl_map.unmapped() {
+                    if let kiln_ast::exact_map::UnmappedReason::ReferentUnmapped {
+                        referent,
+                        read,
+                    } = reason
+                    {
+                        match read {
+                            kiln_ast::exact_map::ReferentReadKind::Signature => {
+                                if matches!(
+                                    referent,
+                                    kiln_ast::exact_map::UnmappedReferent::Unattributed
+                                ) {
+                                    sig_unattr += 1;
+                                }
+                            }
+                            kiln_ast::exact_map::ReferentReadKind::Layout => {
+                                lay_count += 1;
+                                let qname =
+                                    decl_qual_name(fe.ast, d).unwrap_or_else(|| format!("{d:?}"));
+                                let kind = fe.ast.decls.get(d).kind();
+                                let o_ans = fe.answers.get(d);
+                                let blame_detail = match referent {
+                                    kiln_ast::exact_map::UnmappedReferent::Decl(b) => {
+                                        let bk = fe.ast.decls.get(b).kind();
+                                        let bn = decl_qual_name(fe.ast, b)
+                                            .unwrap_or_else(|| format!("{b:?}"));
+                                        let br = u.decl_map.unmapped_reason(b);
+                                        format!(" blame={b:?}({bk:?} `{bn}` => {br:?})")
+                                    }
+                                    kiln_ast::exact_map::UnmappedReferent::Unattributed => {
+                                        let fields_info: Vec<String> = fe
+                                            .ast
+                                            .members(d)
+                                            .filter(|&m| {
+                                                fe.ast.decls.get(m).kind() == DeclKind::Field
+                                            })
+                                            .map(|m| {
+                                                let mn = decl_qual_name(fe.ast, m)
+                                                    .unwrap_or_default();
+                                                let mr = u.decl_map.unmapped_reason(m);
+                                                let ty_str = fe.ast.decls.get(m).ty().map(|t| {
+                                                    let names =
+                                                        kiln_ast::dump::AstNames::new(fe.ast);
+                                                    kiln_ast::types::print_type(
+                                                        &fe.ast.types,
+                                                        &names,
+                                                        t,
+                                                        kiln_ast::types::PrintOptions::default(),
+                                                    )
+                                                });
+                                                format!("{m:?} `{mn}`:{ty_str:?}=>{mr:?}")
+                                            })
+                                            .collect();
+                                        format!(" fields=[{}]", fields_info.join(", "))
+                                    }
+                                };
+                                non_sig_evictions.push(format!(
+                                    "{d:?} ({kind:?} `{qname}`): {reason:?} (ans_lay={:#x}){blame_detail}",
+                                    o_ans.map_or(0, |a| a.layout_digest)
+                                ));
+                            }
+                            kiln_ast::exact_map::ReferentReadKind::ConstantValue => {
+                                val_count += 1;
+                                let qname =
+                                    decl_qual_name(fe.ast, d).unwrap_or_else(|| format!("{d:?}"));
+                                let kind = fe.ast.decls.get(d).kind();
+                                non_sig_evictions.push(format!(
+                                    "{d:?} ({kind:?} `{qname}`): {reason:?}"
+                                ));
+                            }
+                            kiln_ast::exact_map::ReferentReadKind::AccessOrSatisfaction => {
+                                sat_count += 1;
+                                let qname =
+                                    decl_qual_name(fe.ast, d).unwrap_or_else(|| format!("{d:?}"));
+                                let kind = fe.ast.decls.get(d).kind();
+                                non_sig_evictions.push(format!(
+                                    "{d:?} ({kind:?} `{qname}`): {reason:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                eprintln!(
+                    "[MED-3/LOW-5 <bits/stdc++.h> no-op] mapped={} unmapped_total={} lay={lay_count} val={val_count} sat={sat_count} sig_unattr={sig_unattr} unattributed={}",
+                    u.decl_map.mapped_len(),
+                    u.decl_map.unmapped_len(),
+                    u.decl_map.unattributed_referent_count()
+                );
+                assert!(
+                    non_sig_evictions.is_empty(),
+                    "MED-3: no-op edit on <bits/stdc++.h> had {} R-equal/R-record eviction(s):\n{}",
+                    non_sig_evictions.len(),
+                    non_sig_evictions.join("\n")
+                );
+            },
+        )
+        .expect("<bits/stdc++.h> no-op exact_path must succeed");
+        assert_eq!(rep.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "<bits/stdc++.h> parse failed: {:?}", r.first_error);
 }

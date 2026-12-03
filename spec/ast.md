@@ -2071,21 +2071,28 @@ architecture enforcing **Invariant I**:
   2. **Phase 2 — Single Certifier (`R := C` monotone greatest fixed point):**
      Stores `R` and its inverse in dense `u32` vectors indexed by `DeclId`
      with a fresh epoch-reset dense `TypeMemo` per sweep:
-     - *Inner loop:* sweeps `R` checking `I-owner` and `I-sig`, deleting any
-       failing pair immediately and repeating until a full sweep deletes
-       nothing. Because `I-owner` and `I-sig` are monotone in `R`, the inner
-       loop converges to the unique greatest local fixed point regardless of
-       sweep order.
+     - *Inner loop:* sweeps `R` checking `I-owner`, template/pattern coherence,
+       `I-sig`, `R-equal` (recorded `R-value`, `R-layout`, `R-sat` semantic
+       answers), stored-value equality (`Var` constant init, `EnumConstant`
+       value, complete `Enum` underlying integer type), and `R-record`
+       (structural class layout stability), deleting any failing pair
+       immediately and repeating until a full sweep deletes nothing. Because
+       every inner-loop predicate is monotone in `R`, the inner loop converges
+       to the unique greatest local fixed point regardless of sweep order.
      - *Outer loop (stratified `I-entity`):* at each local fixed point,
        checks redeclaration-group coherence across all mapped groups; poisons
        (deletes) EVERY pair of EVERY splitting or merging group and repeats
        the inner loop until a full inner+outer pass deletes nothing.
-     - *Reason classification:* every pair in `C \ R` is classified against
-       the final `R` (`OwnerUnmapped` when `I-owner` failed, `Ambiguous` when
-       poisoned by `I-entity`, `SignatureChanged` when `I-sig` differs, and
-       `ReferentUnmapped` when `I-sig` depends on an uncorresponded referent,
-       unmapped template pattern, or depth cap), guaranteeing byte-identical
-       `forward` AND `unmapped` regardless of proposer order or sweep order.
+     - *Reason classification (Stage D):* every pair in `C \ R` is classified
+       deterministically against the FINAL certified `R` (`OwnerUnmapped` when
+       `I-owner` failed, `Ambiguous` when poisoned by `I-entity`,
+       `SignatureChanged` when `I-sig` differs, and
+       `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+       when `I-sig` depends on an uncorresponded referent / unmapped template
+       pattern / depth cap or when `R-equal`, stored-value comparison, or
+       `R-record` detects a semantic-answer or class-layout mismatch),
+       guaranteeing byte-identical `forward` AND `unmapped` regardless of
+       proposer order or sweep order.
 - **Paste-floor validation (WP-4032 condition (d)):**
   `validate_paste_floor_in_p` and `validate_paste_floor_in_p_prime` certify an
   optional namespace-scope floor declaration `F` in `P` against `ExactPathEdit`
@@ -2271,38 +2278,60 @@ architecture enforcing **Invariant I**:
     `decl_extents` inside `Ambient`'s `AnswerTracker`):
     1. **`R-value` (`Sema::with_oven<R: EvalAnswer>`):** `Sema::with_oven` is
        the single private door to `Oven` (`crates/kiln_sema/src/oven_bridge.rs`).
-       Its closure return type carries the trait bound `R: EvalAnswer`
-       (enforced by compile-fail test
-       `crates/kiln_sema/tests/eval_answer_compile_fail.rs`), so any new caller
-       returning an unsealed result type fails to compile. On exit (and on
-       `carried_lookup` / `early_immediate_value` fast paths), numeric/bool/tag
-       answers fold into the active reader frame's 128-bit `val_digest` and
-       `ConstValueId` answers append to `val_ids` (compared in `R-equal` via
-       `same_const_value`).
-    2. **`R-layout` (`SealedLayoutCache` + trait evaluator):** `Sema`'s
-       `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs` behind one
-       private wrapper (`SealedLayoutCache`, transparent `Snap` impl preserving
-       PCH `FORMAT_VERSION == 237` / `SCHEMA_HASH == f17f585af78948ce`). Every
-       layout query—**hit or miss**—folds `(size, align, field/base offsets)`
-       into the current reader's 128-bit `layout_digest`. The type-trait
-       evaluator (`eval_type_trait`, `StructuredBindingSize`,
-       `build_array_type_trait`, `build_expression_trait`) and
-       `__builtin_offsetof` funnel their boolean/numeric answers into the same
-       `layout_digest`.
+       Its closure return type carries the trait bound `R: EvalAnswer`, where
+       `EvalAnswer` is sealed by a private supertrait (`sealed::Sealed`) inside
+       `crates/kiln_sema` (enforced against the real `libkiln_sema.rlib` by
+       `crates/kiln_sema/tests/eval_answer_compile_fail.rs`), so neither an
+       unsealed return type nor an external `impl EvalAnswer` can compile. On
+       exit (and on `carried_lookup` / `early_immediate_value` fast paths),
+       numeric/bool/tag answers fold into the active reader frame's 128-bit
+       `val_digest` and `ConstValueId` answers append to `val_ids` (compared in
+       `R-equal` via `same_const_value`).
+       *Invariant for `()` and stub answers (`PreparedStub`, `FrameObject`):*
+       these record **only that a call happened** (a fixed tag byte, never an
+       opaque compilation index or frame slot); every `with_oven` call
+       returning one of these MUST either be purely diagnostic/side-effect-free
+       with respect to declaration semantics (caught by the symmetric error
+       gate on error) or have its semantic outcome returned and recorded by a
+       subsequent `with_oven` / `EvalAnswer` call.
+       *Reflection values (`Scalar::Reflection`):* `same_const_value` projects
+       C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
+       `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
+       `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
+       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
+       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
+       unattached `Annotation` handles.
+    2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
+       `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
+       behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
+       preserving PCH `FORMAT_VERSION == 237` / `SCHEMA_HASH ==
+       f17f585af78948ce`). Every layout query—**hit or miss**—folds `(size,
+       align, field/base offsets)` into the current reader's 128-bit
+       `layout_digest`. `xtask/src/layout_lint.rs` enforces that zero files in
+       `crates/kiln_sema/src/` outside `crates/kiln_sema/src/layout.rs` call
+       `target::size_align`, `kiln_abi::{ensure_layout, type_size_align,
+       record_layout, array_layout, Layouter}`, `kiln_abi::layout::*`, or
+       `.layouts.get`. The type-trait evaluator (`eval_type_trait`,
+       `StructuredBindingSize`, `build_array_type_trait`,
+       `build_expression_trait`) and `__builtin_offsetof` funnel their
+       boolean/numeric answers into the same `layout_digest`.
     3. **`R-sat` (`SealedSatCache`):** `ConceptState::sat_cache` is sealed in
        `crates/kiln_sema/src/templ/concepts/sat_cache.rs` behind one private
        accessor (`query_sat_cached`, transparent `Snap` impl). Every
        satisfaction query—**hit or miss**—and every non-dependent `RequiresExpr`
        folds its `(ok, hard_err)` result into the current reader's 128-bit
        `sat_digest`.
-    4. **Strict reader frames & `SubEngine` isolation:** declaration scopes,
-       late-parsed class member parts, and template-instantiation frames
-       attribute answers to the owning declaration or specialization. Nested
-       engine executions (`with_oven`, `query_sat_cached` miss, trait
-       evaluation) run inside `ReaderFrame::SubEngine` so cache hits and cache
-       misses produce identical digests on the outer reader. Recording an answer
-       with no active reader frame triggers a `debug_assert!` failure (never a
-       silent drop).
+    4. **Strict reader frames & `SubEngine` isolation:** declaration scopes
+       (always popped on every exit path, including empty `decls`), late-parsed
+       class member parts, and template-instantiation frames attribute answers
+       to the owning declaration or specialization. Nested engine executions
+       (`with_oven`, `query_sat_cached` miss, trait evaluation) run inside
+       `ReaderFrame::SubEngine` so cache hits and cache misses produce
+       identical digests on the outer reader. Recording an answer with no
+       active reader frame triggers a `debug_assert!` failure (never a silent
+       drop).
     5. **`R-equal`, stored-value comparison, and `R-record`:** inside
        `DeclMap::build_with_answers`'s monotone certifier inner loop (joint with
        `I-owner`, `I-sig` including Itanium closure `mangling.number` +
@@ -2316,12 +2345,24 @@ architecture enforcing **Invariant I**:
        - `R-record` computes the greatest fixed point over complete class
          definitions: a complete record `r` is layout-stable iff it is
          forward-mapped, its base and field lists correspond 1-to-1 in order
-         with matching virtuality, bit-field widths, layout attributes,
-         `record_pack`, `is_ms_struct`, and layout-affecting `DefinitionBits`,
-         and every type occupying storage in it (by-value fields through
-         `ConstantArray`/`QualifiedArray`, bases, enum underlying types—never
-         peeling pointers or references) is stable. Unstable records are evicted
-         with `ReferentReadKind::Layout`.
+         with matching virtuality, bit-field widths, layout attributes (both
+         `ALIGNED` / `cold.alignment` across `self_and_prev` and boolean layout
+         flags across redeclarations), `record_pack`, `is_ms_struct`, and
+         layout-affecting `DefinitionBits`, and every type occupying storage in
+         it is stable. At every structural level (before canonicalizing
+         `ConstantArray`, `QualifiedArray`, `IncompleteArray`, `Complex`,
+         `Atomic`, or `Vector` elements), `R-record` walks the layout sugar
+         chain (`Ast::layout_desugar_once`, matching
+         `kiln_abi::Layouter::type_info`) and structurally compares layout
+         attributes on every typedef/alias along the chain (without requiring
+         intermediate typedef `DeclId`s to be mapped), as well as `Enum`
+         underlying types and alignment attributes; it never peels pointers or
+         references into pointee storage (while still checking outer aligned
+         typedefs wrapping them). Synthesized record definitions and fields
+         (implicit specializations, nested synthesized member classes such as
+         `_Vector_impl`, and synthesized bodies of `extern template`
+         specializations) are verified recursively without false no-op
+         evictions. Unstable records are evicted with `ReferentReadKind::Layout`.
     - **Closed `UnmappedReason::ReferentUnmapped` & `UnmappedReferent` (A2, Item 5):**
       `UnmappedReason::ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
       uses two closed enums:

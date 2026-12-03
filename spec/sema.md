@@ -14634,10 +14634,18 @@ table and the module docs give each non-state field its reason.
   restored on resume (with `Parser::ambient_last_epoch` initialized to a
   sentinel so the first resumed declaration samples the restored ambient
   state), whereas `Parser`'s per-declaration `AmbientLog` and `Ambient`'s
-  `AnswerTracker` (`R-value` via `Sema::with_oven<R: EvalAnswer>`, `R-layout`
-  via sealed `SealedLayoutCache` + type traits + `offsetof`, and `R-sat` via
-  sealed `SealedSatCache` + non-dependent `RequiresExpr`) are non-snapshotted
-  exact-path scratch. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
+  `AnswerTracker` (`R-value` via `Sema::with_oven<R: EvalAnswer>` sealed with
+  private `sealed::Sealed` supertrait, `R-layout` via sealed
+  `SealedLayoutCache` + type traits + `offsetof` enforced by
+  `xtask/src/layout_lint.rs`, and `R-sat` via sealed `SealedSatCache` +
+  non-dependent `RequiresExpr`) are non-snapshotted exact-path scratch.
+  **Invariant for `()` and stub `EvalAnswer` types (`PreparedStub`,
+  `FrameObject`):** these record *only that a call happened* (a fixed tag byte,
+  never an opaque compilation index or frame slot); every `Sema::with_oven`
+  call returning one of these MUST either be purely diagnostic/side-effect-free
+  with respect to declaration semantics (caught by the symmetric error gate on
+  error) or have its semantic outcome returned and recorded by a subsequent
+  `with_oven` / `EvalAnswer` call. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
   and `SealedSatCache` (`crates/kiln_sema/src/templ/concepts/sat_cache.rs`)
   implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 237`
   (`SCHEMA_HASH == f17f585af78948ce`) is unchanged. Prefix declarations

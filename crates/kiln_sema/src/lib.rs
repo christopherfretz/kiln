@@ -209,6 +209,8 @@ pub use kiln_oven::{
 pub use kiln_oven::{HostCalls, HostError, HostOut};
 pub use modules::{ModuleAmbientSnapshot, ModulePhase};
 pub use never_constant::BuiltinQuery;
+#[doc(hidden)]
+pub use oven_bridge::__eval_answer_with_oven_gate;
 pub use oven_bridge::EvalAnswer;
 pub use pragma_pack::{OrderedPragmaEvent, OrderedPragmaKind};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};

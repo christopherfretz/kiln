@@ -613,9 +613,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     }
 
     /// Completes Rule A-sample / Rule A-inert recording for `decls` whose
-    /// declaration began at `begin`.
+    /// declaration began at `begin`. Always closes the matching reader scope
+    /// (even when `decls` is empty) so no `DeclScope` frame leaks.
     pub(crate) fn finish_ambient_for_decls(&mut self, decls: &[DeclId], begin: Loc) {
-        if !self.ext_on() || decls.is_empty() {
+        if !self.ext_on() {
+            return;
+        }
+        if decls.is_empty() {
+            if let Some(pos) = self.ambient_lead_stack.iter().rposition(|e| e.0 == begin) {
+                self.ambient_lead_stack.truncate(pos);
+            }
+            self.s.finish_decl_read_scope(decls, begin);
             return;
         }
         let (end_ep, end_snap) = self.sample_ambient();

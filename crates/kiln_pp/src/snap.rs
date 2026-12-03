@@ -96,7 +96,7 @@ macro_rules! pp_fields {
                 rec_hu, pending_dir_obs, pending_dir_digest_override],
             scratch: [pool, arg_pool, paste_buf, timestamp_expansions, observed_directives,
                 observed_macro_events, observed_macro_uses, observed_builtin_uses,
-                directive_sites],
+                directive_sites, macro_history],
             rebuilt: [syms, dirs, date_time, time_zone, module_lines],
             carried_apart: [record],
         }

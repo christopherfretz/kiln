@@ -22,24 +22,47 @@ use kiln_source::{Loc, Span};
 
 use crate::Sema;
 
+mod sealed {
+    pub trait Sealed {}
+}
+
 /// Trait sealing every return type of `Sema::with_oven` so no new constant
 /// evaluator entry point can bypass exact-path answer recording
 /// (`R-value`, spec/ast.md §4.3.3, WP-3994 r7).
 ///
-/// Any type that does not implement `EvalAnswer` fails to compile if returned
-/// through a `with_oven`-style gate:
+/// Sealed via the private supertrait `sealed::Sealed`: external crates and
+/// unauthorized types cannot implement `EvalAnswer`, and any type that does
+/// not implement `EvalAnswer` fails to compile if returned through
+/// `Sema::with_oven`:
 ///
 /// ```compile_fail,E0277
 /// struct Unrecorded(u32);
-/// fn gate<R: kiln_sema::EvalAnswer>(r: R) -> R { r }
-/// let _ = gate(Unrecorded(1));
+/// fn bypass(s: &mut kiln_sema::Sema<'_, '_>) -> Unrecorded {
+///     kiln_sema::__eval_answer_with_oven_gate(s, || Unrecorded(1))
+/// }
 /// ```
-pub trait EvalAnswer {
+///
+/// ```compile_fail,E0277
+/// struct Unrecorded(u32);
+/// impl kiln_sema::EvalAnswer for Unrecorded {
+///     fn record_eval_answer(&self, _out: &mut kiln_ast::exact_map::DeclAnswers) {}
+/// }
+/// ```
+///
+/// **Invariant for `()` and stub answers (`PreparedStub`, `FrameObject`):**
+/// these record *only that a call happened* (a fixed tag byte, never an opaque
+/// compilation index or frame slot). Every `with_oven` call returning one of
+/// these MUST either be purely diagnostic/side-effect-free with respect to
+/// declaration semantics (caught by the symmetric error gate on error) or have
+/// its semantic outcome returned and recorded by a subsequent `with_oven` /
+/// `EvalAnswer` call.
+pub trait EvalAnswer: sealed::Sealed {
     /// Folds this constant-evaluation answer into the active reader's answer
     /// buffer (`val_digest` and/or `val_ids`).
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers);
 }
 
+impl sealed::Sealed for () {}
 impl EvalAnswer for () {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -47,6 +70,7 @@ impl EvalAnswer for () {
     }
 }
 
+impl sealed::Sealed for bool {}
 impl EvalAnswer for bool {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -54,6 +78,7 @@ impl EvalAnswer for bool {
     }
 }
 
+impl sealed::Sealed for u64 {}
 impl EvalAnswer for u64 {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -61,6 +86,7 @@ impl EvalAnswer for u64 {
     }
 }
 
+impl sealed::Sealed for i128 {}
 impl EvalAnswer for i128 {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -68,6 +94,7 @@ impl EvalAnswer for i128 {
     }
 }
 
+impl sealed::Sealed for ConstValueId {}
 impl EvalAnswer for ConstValueId {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -76,6 +103,7 @@ impl EvalAnswer for ConstValueId {
     }
 }
 
+impl sealed::Sealed for EvalFailure {}
 impl EvalAnswer for EvalFailure {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -83,6 +111,7 @@ impl EvalAnswer for EvalFailure {
     }
 }
 
+impl sealed::Sealed for FoldValue {}
 impl EvalAnswer for FoldValue {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -91,6 +120,7 @@ impl EvalAnswer for FoldValue {
     }
 }
 
+impl sealed::Sealed for kiln_oven::StaticInitEval {}
 impl EvalAnswer for kiln_oven::StaticInitEval {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -110,6 +140,7 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
     }
 }
 
+impl sealed::Sealed for kiln_oven::Overflow {}
 impl EvalAnswer for kiln_oven::Overflow {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -119,6 +150,7 @@ impl EvalAnswer for kiln_oven::Overflow {
     }
 }
 
+impl sealed::Sealed for kiln_oven::FrameObject {}
 impl EvalAnswer for kiln_oven::FrameObject {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -127,6 +159,7 @@ impl EvalAnswer for kiln_oven::FrameObject {
     }
 }
 
+impl sealed::Sealed for Vec<u8> {}
 impl EvalAnswer for Vec<u8> {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -134,6 +167,7 @@ impl EvalAnswer for Vec<u8> {
     }
 }
 
+impl sealed::Sealed for Vec<kiln_oven::Overflow> {}
 impl EvalAnswer for Vec<kiln_oven::Overflow> {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -144,6 +178,7 @@ impl EvalAnswer for Vec<kiln_oven::Overflow> {
     }
 }
 
+impl<T: sealed::Sealed> sealed::Sealed for Option<T> {}
 impl<T: EvalAnswer> EvalAnswer for Option<T> {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -157,6 +192,7 @@ impl<T: EvalAnswer> EvalAnswer for Option<T> {
     }
 }
 
+impl<T: sealed::Sealed, E: sealed::Sealed> sealed::Sealed for Result<T, E> {}
 impl<T: EvalAnswer, E: EvalAnswer> EvalAnswer for Result<T, E> {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -173,6 +209,7 @@ impl<T: EvalAnswer, E: EvalAnswer> EvalAnswer for Result<T, E> {
     }
 }
 
+impl<A: sealed::Sealed, B: sealed::Sealed> sealed::Sealed for (A, B) {}
 impl<A: EvalAnswer, B: EvalAnswer> EvalAnswer for (A, B) {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
@@ -186,11 +223,23 @@ impl<A: EvalAnswer, B: EvalAnswer> EvalAnswer for (A, B) {
 /// the TU) is never hashed into `val_digest`.
 struct PreparedStub(u32);
 
+impl sealed::Sealed for PreparedStub {}
 impl EvalAnswer for PreparedStub {
     #[inline]
     fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
         out.mix_val_tag(0x24);
     }
+}
+
+/// Hidden test-only gate forwarding directly to the real `Sema::with_oven`
+/// so `crates/kiln_sema/tests/eval_answer_compile_fail.rs` and doctests
+/// exercise the real `Sema::with_oven<R: EvalAnswer>` bound (LOW-1).
+#[doc(hidden)]
+pub fn __eval_answer_with_oven_gate<R: EvalAnswer>(
+    sema: &mut Sema<'_, '_>,
+    f: impl FnOnce() -> R,
+) -> R {
+    sema.with_oven(None, |_, _| f())
 }
 
 /// The bridge over a `Sema` (its `Oven` taken out) for the duration of

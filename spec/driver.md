@@ -2100,11 +2100,18 @@ lookup on the edited program `P'`:
   monotone fixed-point certifier enforcing **both** halves of `MAPPED(d)`
   (A1: identity AND value; spec/ast.md §4.3.3)—full Invariant I (`I-anchor`,
   `I-owner`, `I-sig`, stratified `I-entity`), result equality `R-equal` across
-  recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`), `R-layout` (sealed
-  `SealedLayoutCache` + type traits + `offsetof`), and `R-sat` (sealed
+  recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`, sealed via private
+  `sealed::Sealed` supertrait; `()` and stub answers `PreparedStub`/`FrameObject`
+  record only that a call happened, while `Scalar::Reflection` values project
+  under `R` with only unpopulated Oven-only `DataMemberSpec` and
+  base-specifier/unattached `Annotation` failing closed as `ReferentUnmapped`),
+  `R-layout` (sealed `SealedLayoutCache` + type traits + `offsetof`, enforced
+  with zero bypasses by `xtask/src/layout_lint.rs`), and `R-sat` (sealed
   `SealedSatCache`), stored-value equality (`Var` constant init, `EnumConstant`
   value, complete `Enum` `int_type`), and structural class layout stability
-  `R-record`—on EVERY kept, moved, interior, and implicit declaration. Rebound,
+  `R-record` (including layout-affecting attributes carried along typedef/alias
+  sugar chains and on `Enum` definitions)—on EVERY kept, moved, interior, and
+  implicit declaration. Rebound,
   swapped, or split/merged declarations yield `UnmappedReason::SignatureChanged`
   / `UnmappedReason::Ambiguous`; declarations whose signatures, semantic
   answers, stored values, or complete-class layouts differ or depend on an
