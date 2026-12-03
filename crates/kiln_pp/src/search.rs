@@ -106,18 +106,16 @@ pub struct SearchDirSpec {
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories (the standard library's,
-    /// the resource directory's, the sysroot's, the GCC installation's),
-    /// not one the command line gave (WP-3275: a [`DroppedDir`] says so).
-    pub toolchain: bool,
-    /// Where this directory came from (WP-4218).
+    /// Where this directory came from (WP-4218). Directories with any
+    /// non-[`SearchDirOrigin::User`] origin are toolchain directories
+    /// (`Self::is_toolchain`).
     pub origin: SearchDirOrigin,
 }
 
 impl SearchDirSpec {
     /// A spec of a directory the command line gave.
     pub fn new(path: impl Into<String>, group: DirGroup) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: false, origin: SearchDirOrigin::User }
+        SearchDirSpec { path: path.into(), group, origin: SearchDirOrigin::User }
     }
 
     /// A spec of one of the toolchain's own directories.
@@ -126,7 +124,14 @@ impl SearchDirSpec {
         group: DirGroup,
         origin: SearchDirOrigin,
     ) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: origin.is_toolchain(), origin }
+        debug_assert!(origin.is_toolchain(), "of_toolchain requires a non-User SearchDirOrigin");
+        SearchDirSpec { path: path.into(), group, origin }
+    }
+
+    /// Whether this spec is one of the toolchain's own directories
+    /// (derived from [`Self::origin`]).
+    pub fn is_toolchain(&self) -> bool {
+        self.origin.is_toolchain()
     }
 }
 
@@ -155,7 +160,7 @@ pub struct DroppedDir {
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories ([`SearchDirSpec::toolchain`]).
+    /// One of the toolchain's own directories ([`SearchDirSpec::is_toolchain`]).
     pub toolchain: bool,
     /// Its position among the requested directories (the specs
     /// [`SearchList::build`] was given, in the command's order: the
@@ -410,7 +415,7 @@ fn dropped_dirs(
             DroppedDir {
                 path: specs[i].path.clone(),
                 group: specs[i].group,
-                toolchain: specs[i].toolchain,
+                toolchain: specs[i].is_toolchain(),
                 spec: to_u32(i),
                 position: to_u32(position),
                 reason,

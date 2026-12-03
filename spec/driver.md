@@ -1697,14 +1697,21 @@ these intended classes:
 - GCC 14's P1467 extended-float limit macros (`__BFLT16_*`,
   `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), plus
   from C++23 under default libstdc++ the P1467 alias macros
-  (`__STDCPP_{FLOAT16,FLOAT32,FLOAT64,FLOAT128,BFLOAT16}_T__`);
-- `__cpp_*` set to clang 22's values at every compat level
-  (`docs/STANDARD_SUPPORT.md`), plus kiln's C++26-ahead macros (and
-  omitting P2786's removed `__cpp_trivial_relocatability`);
+  (`__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`, `__STDCPP_FLOAT64_T__`,
+  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`);
+- `__cpp_*` feature-test macros match `clang++-22`'s set at every compat
+  level (`docs/STANDARD_SUPPORT.md`), omitting P2786's removed
+  `__cpp_trivial_relocatability`, and in `-std=c++26` defining kiln's
+  C++26-ahead macros (`__cpp_consteval >= 202606L`,
+  `__cpp_constexpr_exceptions >= 202411L`, `__cpp_contracts >= 202502L`,
+  `__cpp_expansion_statements >= 202506L`, `__cpp_impl_reflection >= 202603L`,
+  `__cpp_template_parameters >= 202502L` (`-fclang-compat=22` only),
+  `__cpp_trivial_union >= 202603L`);
 - `__KILN__` / `__KILN_MAJOR__` / `__KILN_MINOR__` / `__KILN_PATCH__`;
-- `__VERSION__` (and host point-release or package-revision differences in
-  `__clang_version__`, `__clang_minor__`, or `__clang_patchlevel__` when
-  compared against another build of clang major `N`).
+- `__VERSION__`, plus host point-release or package-revision differences in
+  `__clang_version__`, `__clang_minor__`, and `__clang_patchlevel__` against
+  kiln's pinned values (`19.1.7 (3+b1)` for `-fclang-compat=19`,
+  `22.1.8 (1~deb13u4)` for `-fclang-compat=22`).
 
 Pinned by `predefines_match_clang_except_intended_classes` in
 `crates/kiln_driver/tests/driver.rs` across `-std=c++17`, `-std=c++20`,

@@ -16,7 +16,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `System`, `ExternCSystem`) on `SearchDirSpec`, `SearchDir`, and
   `LookupLog::list_origins` (recording the exact origin of each realized search
   directory, including `<resource>/include-clang22` and `<resource>/include` as
-  `ResourceDir`; bumps PCH snapshot `FORMAT_VERSION` `239 -> 240`, zero BMI
+  `ResourceDir`; bumps PCH snapshot `FORMAT_VERSION` `240 -> 241`, zero BMI
   schema change; WP-4218).
 - Exposed `kiln_driver::search_list(&Args) -> SearchList` sharing `toolchain_of`
   and `pp_cmd::build_search_list` with compile jobs (WP-4220).

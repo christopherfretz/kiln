@@ -3533,12 +3533,30 @@ fn parse_dm_defines(text: &str) -> std::collections::BTreeMap<String, String> {
     map
 }
 
+/// Minimum `YYYYMML` values for kiln's C++26-ahead `__cpp_*` macros (WP-4221).
+/// The third tuple element is `true` when the macro is enabled only under
+/// `-fclang-compat=22` (P2841R7 `__cpp_template_parameters`).
+const KILN_CXX26_AHEAD_MACROS: &[(&str, u64, bool)] = &[
+    ("__cpp_consteval", 202_606, false),
+    ("__cpp_constexpr_exceptions", 202_411, false),
+    ("__cpp_contracts", 202_502, false),
+    ("__cpp_expansion_statements", 202_506, false),
+    ("__cpp_impl_reflection", 202_603, false),
+    ("__cpp_template_parameters", 202_502, true),
+    ("__cpp_trivial_union", 202_603, false),
+];
+
+fn parse_cpp_feature_date(val: &str) -> Option<u64> {
+    val.strip_suffix('L').and_then(|digits| digits.parse::<u64>().ok())
+}
+
 fn is_intended_predef_diff(
     name: &str,
     compat: u32,
     std: &str,
     kv: Option<&str>,
     cv: Option<&str>,
+    c22v: Option<&str>,
 ) -> bool {
     if name == "__VERSION__" {
         return true;
@@ -3571,33 +3589,43 @@ fn is_intended_predef_diff(
     {
         return true;
     }
-    // `__cpp_*` feature-test macros (docs/STANDARD_SUPPORT.md): clang 22's values
-    // at every compat level, plus kiln's C++26-ahead macros.
+    // `__cpp_*` feature-test macros (docs/STANDARD_SUPPORT.md): compared against
+    // clang++-22's set at every compat level, omitting P2786's removed
+    // `__cpp_trivial_relocatability`, plus kiln's C++26-ahead macros (which must
+    // be present at or above their pinned values).
     if name.starts_with("__cpp_") {
-        return compat == 19
-            || (name == "__cpp_trivial_relocatability" && kv.is_none() && cv.is_some())
-            || (std == "c++26"
-                && matches!(
-                    name,
-                    "__cpp_consteval"
-                        | "__cpp_constexpr_exceptions"
-                        | "__cpp_contracts"
-                        | "__cpp_expansion_statements"
-                        | "__cpp_impl_reflection"
-                        | "__cpp_template_parameters"
-                        | "__cpp_trivial_union"
-                ));
+        if kv == c22v {
+            return true;
+        }
+        if name == "__cpp_trivial_relocatability" && kv.is_none() && c22v.is_some() {
+            return true;
+        }
+        if std == "c++26"
+            && let Some(&(_, min_date, compat22_only)) =
+                KILN_CXX26_AHEAD_MACROS.iter().find(|&&(n, _, _)| n == name)
+            && (!compat22_only || compat == 22)
+            && let Some(k) = kv
+            && let Some(date) = parse_cpp_feature_date(k)
+        {
+            return date >= min_date;
+        }
+        return false;
     }
-    // Host clang package revision or point-release differences for the same major.
+    // Host clang package revision or point-release differences for the same major;
+    // pin kiln's exact emulated minor/patchlevel/version string.
     if let (Some(k), Some(c)) = (kv, cv) {
+        let (want_minor, want_patch, want_ver) = match compat {
+            19 => ("1", "7", "\"19.1.7 (3+b1)\""),
+            22 => ("1", "8", "\"22.1.8 (1~deb13u4)\""),
+            _ => return false,
+        };
         return match name {
             "__clang_version__" => {
                 let prefix = format!("\"{compat}.");
-                k.starts_with(&prefix) && c.starts_with(&prefix)
+                k == want_ver && c.starts_with(&prefix)
             }
-            "__clang_minor__" | "__clang_patchlevel__" => {
-                k.parse::<u32>().is_ok() && c.parse::<u32>().is_ok()
-            }
+            "__clang_minor__" => k == want_minor && c.parse::<u32>().is_ok(),
+            "__clang_patchlevel__" => k == want_patch && c.parse::<u32>().is_ok(),
             _ => false,
         };
     }
@@ -3609,12 +3637,31 @@ fn is_intended_predef_diff(
 /// the documented intended classes (`spec/driver.md` "Predefines").
 #[test]
 fn predefines_match_clang_except_intended_classes() {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let stds = ["c++17", "c++20", "c++23", "c++26"];
+    let dump_clang = |clang_bin: &str, std: &str| -> BTreeMap<String, String> {
+        let std_flag = format!("-std={std}");
+        let co = std::process::Command::new(clang_bin)
+            .args(["-E", "-dM", &std_flag, "-x", "c++", "/dev/null"])
+            .output()
+            .unwrap();
+        assert!(
+            co.status.success(),
+            "{clang_bin} {std_flag} failed: {}",
+            String::from_utf8_lossy(&co.stderr)
+        );
+        parse_dm_defines(&String::from_utf8_lossy(&co.stdout))
+    };
+    let has_bin = |bin: &str| {
+        std::process::Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success())
+    };
+    let clang22_by_std: Option<BTreeMap<&str, BTreeMap<String, String>>> = has_bin("clang++-22")
+        .then(|| stds.iter().map(|&std| (std, dump_clang("clang++-22", std))).collect());
 
     let mut checked = 0;
     for (compat, clang_bin) in [(19u32, "clang++-19"), (22u32, "clang++-22")] {
-        let probe = std::process::Command::new(clang_bin).arg("--version").output();
-        if !probe.is_ok_and(|o| o.status.success()) {
+        if !has_bin(clang_bin) {
             eprintln!(
                 "skipping WP-4221 predefines diff for -fclang-compat={compat}: {clang_bin} not installed"
             );
@@ -3622,33 +3669,58 @@ fn predefines_match_clang_except_intended_classes() {
         }
         checked += 1;
         let compat_flag = format!("-fclang-compat={compat}");
-        for std in ["c++17", "c++20", "c++23", "c++26"] {
+        for std in stds {
             let std_flag = format!("-std={std}");
             let ko = kiln(&["-E", "-dM", &compat_flag, &std_flag, "-x", "c++", "/dev/null"], "");
             assert_eq!(ko.code, 0, "kiln++ {compat_flag} {std_flag}: {}", ko.stderr);
-            let co = std::process::Command::new(clang_bin)
-                .args(["-E", "-dM", &std_flag, "-x", "c++", "/dev/null"])
-                .output()
-                .unwrap();
-            assert!(
-                co.status.success(),
-                "{clang_bin} {std_flag} failed: {}",
-                String::from_utf8_lossy(&co.stderr)
-            );
             let km = parse_dm_defines(&ko.stdout);
-            let cm = parse_dm_defines(&String::from_utf8_lossy(&co.stdout));
+            let cm = match (compat, &clang22_by_std) {
+                (22, Some(m)) => m[std].clone(),
+                _ => dump_clang(clang_bin, std),
+            };
+            let map22 = clang22_by_std.as_ref().map(|m| &m[std]);
             assert_eq!(
                 km.get("__clang_major__").map(String::as_str),
                 Some(compat.to_string().as_str()),
                 "__clang_major__ mismatch at {compat_flag} {std_flag}"
             );
-            let keys: BTreeSet<&str> = km.keys().chain(cm.keys()).map(String::as_str).collect();
+            // At C++26, every kiln-ahead macro must be present at or above its pinned value
+            // (or absent when gated on `-fclang-compat=22`).
+            if std == "c++26" {
+                for &(name, min_date, compat22_only) in KILN_CXX26_AHEAD_MACROS {
+                    let got = km.get(name).map(String::as_str);
+                    if compat22_only && compat < 22 {
+                        assert!(
+                            got.is_none(),
+                            "{compat_flag} {std_flag}: expected {name} to be absent, got {got:?}"
+                        );
+                        continue;
+                    }
+                    let parsed = got.and_then(parse_cpp_feature_date);
+                    assert!(
+                        parsed.is_some_and(|d| d >= min_date),
+                        "{compat_flag} {std_flag}: expected {name} >= {min_date}L, got {got:?}"
+                    );
+                }
+            }
+            let mut keys: BTreeSet<&str> = km.keys().chain(cm.keys()).map(String::as_str).collect();
+            if let Some(m22) = map22 {
+                keys.extend(m22.keys().filter(|k| k.starts_with("__cpp_")).map(String::as_str));
+            }
             let unexpected: Vec<String> = keys
                 .into_iter()
                 .filter_map(|name| {
-                    let (kv, cv) =
-                        (km.get(name).map(String::as_str), cm.get(name).map(String::as_str));
-                    (kv != cv && !is_intended_predef_diff(name, compat, std, kv, cv))
+                    let kv = km.get(name).map(String::as_str);
+                    let cv = cm.get(name).map(String::as_str);
+                    let val22 = map22.and_then(|m| m.get(name).map(String::as_str));
+                    if name.starts_with("__cpp_") {
+                        let m22 = map22?;
+                        let val22 = m22.get(name).map(String::as_str);
+                        return (kv != val22
+                            && !is_intended_predef_diff(name, compat, std, kv, cv, val22))
+                        .then(|| format!("{name}: kiln={kv:?} clang++-22={val22:?}"));
+                    }
+                    (kv != cv && !is_intended_predef_diff(name, compat, std, kv, cv, val22))
                         .then(|| format!("{name}: kiln={kv:?} {clang_bin}={cv:?}"))
                 })
                 .collect();
