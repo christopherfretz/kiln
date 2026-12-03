@@ -15,6 +15,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Lambdas in instantiated exception specifications and lambda declarators
   reserve their numbers before the surrounding function's body lambdas.
 
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
