@@ -4214,6 +4214,13 @@ impl Sema<'_, '_> {
         {
             self.note_lookup_mark_at(d.name_loc(), true);
         }
+        if !d.id_recorded
+            && d.id_link != kiln_ast::written_refs::RefQualifier::NONE
+            && ds.friend.is_none()
+            && let (Some(q), Some((name, loc))) = (d.qualifier, d.name)
+        {
+            self.note_qualified_redecl_walk(q, d.fn_decl_name(name), LookupKind::Ordinary, loc);
+        }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;
         self.release_after_def_held();
@@ -11183,6 +11190,12 @@ impl Sema<'_, '_> {
                 return Vec::new();
             }
         }
+        if use_ != TagUse::Reference
+            && let Some(q) = qualifier
+        {
+            let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+            self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
+        }
         match (qualifier, use_) {
             (None, _) if templ => self
                 .lookup_current_scope(n)
@@ -11203,7 +11216,8 @@ impl Sema<'_, '_> {
             // using-directives ([namespace.udir]/6): ambiguous, recovering
             // with the last tag found (clang `err_ambiguous_reference`).
             (Some(q), TagUse::Reference) => {
-                let found = self.lookup_qualified(q, n, LookupKind::Tag);
+                let found =
+                    self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
                     // clang lists these candidates latest-nominated first.
                     let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
@@ -11664,7 +11678,10 @@ impl Sema<'_, '_> {
                 && !self.is_invalid_decl(p)
             {
                 let t = self.qualified_decl_name(p);
-                let n = self.diag(DiagId::note_nontemplate_decl_here, self.ast.decls.get(p).loc());
+                let n = self.diag(
+                    DiagId::note_nontemplate_decl_here,
+                    self.ast.decls.get(self.ast.latest(p)).loc(),
+                );
                 let d = self.diag(DiagId::sema_explicit_inst_nontemplate_type, template_loc).arg(t);
                 self.emit(d.with_note(n));
             }
@@ -12639,7 +12656,7 @@ impl Sema<'_, '_> {
         // never namespaces nominated by using-directives; a class qualifier
         // searches only that class itself, never base classes (WP-3806).
         let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            self.lookup_in(q, n, LookupKind::All)
+            self.lookup_in_written_namespace(q, DeclName::ident(n), LookupKind::All, nloc)
         } else if self.kind_of(q) == DeclKind::CXXRecord {
             let def = self.ast.definition(q).unwrap_or(q);
             self.lookup_in(def, n, LookupKind::All)
@@ -15594,6 +15611,15 @@ impl Sema<'_, '_> {
         };
         let ambiguous = self.is_ambiguous_lookup(&found);
         if ambiguous && !self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+            if let Some(q) = qualifier
+                && self.records_namespace_lookup(q, loc)
+            {
+                // A recovered type's normal re-walk filters out non-types,
+                // which can hide the candidates that caused this ambiguity.
+                self.lmarks.suspend(true);
+                self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Ordinary, loc);
+                self.lmarks.suspend(false);
+            }
             self.diagnose_ambiguous_reference(
                 DeclName::ident(name),
                 &found.decls,
@@ -15767,7 +15793,15 @@ impl Sema<'_, '_> {
             Some((q, _)) => self.lookup_qualified(q, name, LookupKind::Nested),
             None => self.lookup_name(name, LookupKind::Nested),
         };
-        self.nested_name_from_found_written(prefix, name, &found, loc, require_complete)
+        let resolved =
+            self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
+        if prefix.is_none()
+            && let Some((_, d)) = resolved
+            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        {
+            self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
+        }
+        resolved
     }
 
     /// [`Sema::act_on_nested_name_spelled`] once lookup of `name` (after
