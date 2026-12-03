@@ -2061,8 +2061,11 @@ impl PpRecord {
         }
     }
 
-    /// The `#` of every `#pragma once` that took effect (the expansion
-    /// location of a `_Pragma("once")`), in order.
+    /// The `#` of `#pragma once` or the `_Pragma` token of `_Pragma("once")`
+    /// that took effect, in order. For a macro-produced `_Pragma("once")`, this
+    /// is the `_Pragma` token's macro location (matching [`StackEvent::at`]),
+    /// preserving both [`SourceManager::spelling_loc`] and
+    /// [`SourceManager::expansion_loc`] (and [`Self::origin`] in `Full` scope).
     pub fn onces(&self) -> &[Loc] {
         &self.onces
     }
@@ -2762,7 +2765,18 @@ impl<'r, 's> Dumper<'r, 's> {
 
     fn write_onces(&self, out: &mut String) {
         for &at in &self.r.onces {
-            let _ = write!(out, "once {}", self.file_loc(at));
+            if self.sm.is_macro_loc(at) {
+                let exp = self.sm.expansion_loc(at);
+                let sp = self.sm.spelling_loc(at);
+                let sp_s =
+                    if self.rec_builtin(sp) { "<built-in>".to_string() } else { self.file_loc(sp) };
+                let _ = write!(out, "once {} spelling {sp_s}", self.file_loc(exp));
+                if self.r.scope.is_full() {
+                    let _ = write!(out, " at {}", self.loc(at));
+                }
+            } else {
+                let _ = write!(out, "once {}", self.file_loc(at));
+            }
             self.ctx(out, at);
             out.push('\n');
         }

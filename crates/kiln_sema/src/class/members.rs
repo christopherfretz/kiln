@@ -398,7 +398,7 @@ impl Sema<'_, '_> {
     /// ([dcl.constexpr]/1 from C++17); not while a template's member is
     /// declared with its initializer deferred (it becomes inline with
     /// the initializer, [`Self::instantiate_static_member_init`]).
-    fn implies_inline_static(&self) -> bool {
+    pub(crate) fn implies_inline_static(&self) -> bool {
         self.std >= kiln_lex::Std::Cxx17 && !self.inst.deferring_init
     }
 
@@ -938,7 +938,8 @@ impl Sema<'_, '_> {
         let first = self.ast.first(f);
         let explicit_spec = |k: SpecKind| k == SpecKind::ExplicitSpecialization;
         if self.ast.member_spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
-            || self.ast.spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
+            || (self.ast.spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
+                && self.ast.class_scope_specialization_pattern(first).is_none())
         {
             return None;
         }
