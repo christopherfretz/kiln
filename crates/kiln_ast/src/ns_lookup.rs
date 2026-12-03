@@ -1074,6 +1074,20 @@ pub(crate) struct View<'a, 'c> {
     /// `using`-declaration (`UnresolvedUsingValue`, `UnresolvedUsingTypename`,
     /// or `UsingEnum`), memoized once per definition.
     node_open_using: RefCell<HashMap<DeclId, bool>>,
+    /// Distinct canonical entities appearing in namespace-scope lookup tables
+    /// under each name, built lazily on first declaring elaborated-type-specifier
+    /// check under `Friends::Detached` (WP-4086).
+    ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+}
+
+/// How many distinct canonical entities (`ast.first(d)`) appear under a name
+/// across all namespace-scope lookup tables of the unit (WP-4086).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NsNamePresence {
+    /// Exactly one canonical entity appears under this name.
+    One(DeclId),
+    /// Two or more distinct canonical entities appear under this name.
+    Many,
 }
 
 /// A friend declaration an added class carries into its new namespace.
@@ -1500,6 +1514,7 @@ impl<'a, 'c> View<'a, 'c> {
             base_name_found: RefCell::default(),
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
+            ns_name_presence: OnceCell::new(),
         };
         if cf.is_empty() {
             return Ok(v);
@@ -3721,7 +3736,7 @@ impl<'a, 'c> View<'a, 'c> {
             let checked_names = self.collect_checked_names(d, me, &rows, &scan, opts.skip_span)?;
             self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
         }
-        self.declares_no_tag(d, lo, hi, opts.skip_span)?;
+        self.declares_no_tag(d, moved, lo, hi, &classes, opts)?;
         let delta = self.delta_names();
         self.macro_elaborated_signature(d, place, moved, delta)?;
         for (pos, id) in rows {
@@ -3889,34 +3904,47 @@ impl<'a, 'c> View<'a, 'c> {
     /// E2 (table A, `Elaborated`): an elaborated-type-specifier that
     /// declares its class (`void f(struct S*);`) has no written
     /// reference; written elsewhere it may name an existing class
-    /// instead ([basic.lookup.elab]): stable only by R0. A
+    /// instead ([basic.lookup.elab]): stable only by R0, except under
+    /// `Friends::Detached` (`FriendView`, WP-4086) when the declared name is
+    /// not in `ΔNames`, the enclosing classes have no bases or K′ already
+    /// cleared them, and the tag is not found anywhere in `P′`. A
     /// class-specifier inside the declaration (`typedef struct S {} X;`)
     /// always declares. A class of its namespace with no extent may be
     /// one.
     fn declares_no_tag(
         &self,
         d: DeclId,
+        moved: bool,
         lo: u32,
         hi: u32,
-        skip_span: Option<(u32, u32)>,
+        classes: &[DeclId],
+        opts: StableOpts,
     ) -> Result<(), &'static str> {
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         if self.extentless_tags().iter().any(|&(h, _)| h == home) {
             return Err(rule::E2);
         }
+        let mut allowed_tags: Vec<DeclId> = Vec::new();
         if let Some(table) = self.layout_evidence()
             && let Some((_, uses)) = self.elaborated_in(d, table)
         {
             for &use_ in uses {
-                if !matches!(use_.outcome, ElaboratedOutcome::Declared(_)) {
+                let ElaboratedOutcome::Declared(decl_tag) = use_.outcome else {
                     continue;
-                }
+                };
                 let pos = use_.site.to_raw();
-                if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
+                if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
                     || self.in_function_body(d, pos)
                     || self.in_decl_default_arg(d, pos)
                 {
+                    continue;
+                }
+                if opts.friends == Friends::Detached
+                    && self
+                        .allow_friend_declared_tag(d, moved, lo, hi, classes, table, use_, decl_tag)
+                {
+                    allowed_tags.push(decl_tag);
                     continue;
                 }
                 return Err(rule::E2);
@@ -3932,7 +3960,11 @@ impl<'a, 'c> View<'a, 'c> {
             let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
             for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
                 step(1);
-                if m != d && self.is_tag(m) && !ast.decls.get(m).misc().is_definition() {
+                if m != d
+                    && self.is_tag(m)
+                    && !ast.decls.get(m).misc().is_definition()
+                    && !allowed_tags.contains(&m)
+                {
                     return Err(rule::E2);
                 }
             }
@@ -3942,6 +3974,175 @@ impl<'a, 'c> View<'a, 'c> {
             cur = ast.decls.lexical_ctx(c);
         }
         Ok(())
+    }
+
+    /// Whether friend declaration `d` (under `Friends::Detached`) may pass E2
+    /// for its declaring elaborated-type-specifier `use_`
+    /// (`ElaboratedOutcome::Declared(decl_tag)`), WP-4086.
+    ///
+    /// Returns `true` only when all three hold:
+    /// (i) `use_.name` is not in `ΔNames` (excluding `d`'s own moved carrier
+    ///     carrying `decl_tag`),
+    /// (ii) `d`'s enclosing classes have no bases or K′ already cleared them
+    ///      (`check_classes_k_bases`), and no enclosing class directly holds
+    ///      `use_.name` or is named `use_.name`,
+    /// (iii) `use_.name` is not found anywhere in `P′` (no other
+    ///       namespace-scope declaration of `use_.name` exists in the unit,
+    ///       `decl_tag` has no other redeclaration, and no other
+    ///       `ElaboratedUse` outside `[lo, hi]` declares `use_.name` or
+    ///       resolves to `decl_tag`).
+    #[allow(clippy::too_many_arguments)]
+    fn allow_friend_declared_tag(
+        &self,
+        d: DeclId,
+        moved: bool,
+        lo: u32,
+        hi: u32,
+        classes: &[DeclId],
+        table: &crate::written_refs::NsLayout,
+        use_: ElaboratedUse,
+        decl_tag: DeclId,
+    ) -> bool {
+        let ast = self.ast;
+        if self.layout
+            || use_.token.is_macro()
+            || classes.is_empty()
+            || !is_friend_decl(ast, d)
+            || ast.decls.get(decl_tag).kind() != DeclKind::CXXRecord
+            || ast.decls.get(decl_tag).misc().is_definition()
+        {
+            return false;
+        }
+        let name = use_.name;
+        if !self.declared_tag_not_in_delta(d, moved, name) {
+            return false;
+        }
+        for &c in classes {
+            step(1);
+            if ast.decls.get(c).name() == name || !ast.lookup.lookup_local(c, name).is_empty() {
+                return false;
+            }
+        }
+        let first_tag = ast.first(decl_tag);
+        step(1);
+        match self.ns_name_presence().get(&name).copied() {
+            Some(NsNamePresence::One(only)) if only == first_tag => {}
+            _ => return false,
+        }
+        if ast.redecls_of(decl_tag).any(|r| r != decl_tag) {
+            return false;
+        }
+        if let Some(indices) = table.by_name.get(&name) {
+            for &idx in indices {
+                step(1);
+                let other = table.uses[idx as usize];
+                let pos = other.site.to_raw();
+                if pos >= lo && pos <= hi {
+                    continue;
+                }
+                match other.outcome {
+                    ElaboratedOutcome::Declared(_) => return false,
+                    ElaboratedOutcome::Found { found, .. } => {
+                        if ast.first(ast.strip_shadow(found)) == first_tag {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// True when `name` is not in `ΔNames` (excluding `d`'s own moved carrier
+    /// class carrying `d`'s declared tag when `moved` is true).
+    fn declared_tag_not_in_delta(&self, d: DeclId, moved: bool, name: DeclName) -> bool {
+        let Some(delta) = self.delta_names() else {
+            return false;
+        };
+        if !delta.contains(&name) {
+            return true;
+        }
+        if !moved {
+            return false;
+        }
+        let ast = self.ast;
+        let anchor = ast.first(self.anchor(d));
+        if ast.decls.get(anchor).name() == name {
+            return false;
+        }
+        let adds = self.cf.add.iter().map(|&(at, item)| (Carry::AddedTo(self.norm(at)), item));
+        let removes = self.cf.remove.iter().map(|&(_, item)| (Carry::Removed, item));
+        let mut usings_seen: HashSet<DeclId> = HashSet::new();
+        for (carry, item) in adds.chain(removes) {
+            step(1);
+            let raw = self.using_of(item).unwrap_or(item);
+            if ast.first(raw) == anchor {
+                continue;
+            }
+            if matches!(
+                ast.decls.get(item).kind(),
+                DeclKind::UsingDirective | DeclKind::NamespaceAlias
+            ) {
+                return false;
+            }
+            let mut names = Vec::new();
+            match self.using_of(item) {
+                Some(u) if !usings_seen.insert(u) => {}
+                Some(u) => {
+                    names.push(ast.decls.get(u).name());
+                    names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
+                }
+                None => {
+                    if !self.carried_names(item, &mut names, carry) {
+                        return false;
+                    }
+                }
+            }
+            for &n in &names {
+                if n == name {
+                    return false;
+                }
+                if let crate::names::DeclNameView::DeductionGuide(t) = ast.names.view(n)
+                    && ast.decls.get(t).name() == name
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Lazy map of distinct canonical entities appearing in namespace-scope
+    /// lookup tables of the unit, by `DeclName` (WP-4086).
+    fn ns_name_presence(&self) -> &HashMap<DeclName, NsNamePresence> {
+        let ast = self.ast;
+        self.ns_name_presence.get_or_init(|| {
+            let mut map: HashMap<DeclName, NsNamePresence> = HashMap::new();
+            for (ctx, name) in ast.lookup.keys() {
+                if !matches!(
+                    ast.decls.get(ctx).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::TranslationUnit
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                ) {
+                    continue;
+                }
+                for e in ast.lookup.lookup_local(ctx, name).iter() {
+                    let first = ast.first(e);
+                    map.entry(name)
+                        .and_modify(|slot| {
+                            if let NsNamePresence::One(prev) = *slot
+                                && prev != first
+                            {
+                                *slot = NsNamePresence::Many;
+                            }
+                        })
+                        .or_insert(NsNamePresence::One(first));
+                }
+            }
+            map
+        })
     }
 
     /// Table A for written reference `wref` of a signature, found entity
