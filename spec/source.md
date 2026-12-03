@@ -115,9 +115,13 @@ Buffers:
   Otherwise the file is loaded as `load_regular_file` does, and `text`
   is handed back (`(id, Some(text))`, or the error with `text`) so that
   the caller can compare it with the file's text.
-  A live header-unit import verifies a buffer admitted by size alone.
-  Failed verification requires a fresh load, while locations in the
-  replayed unit keep referring to the recorded bytes.
+  A subsequent live load verifies a buffer admitted by size alone
+  against the bytes from the open file. Matching bytes retain the
+  buffer's identity. Different bytes get a separate live buffer,
+  and locations in the replayed unit continue to refer to the
+  recorded bytes. A shared buffer keeps its display name, and
+  live searches for quoted headers and resources use the directory
+  of the first live path that reached it.
 - `read_open_file(&mut File, &Metadata) -> io::Result<Vec<u8>>`: reads an
   opened file whole in one sized read, the length from the metadata
   already fetched (no second `fstat` or probe read as `fs::read` makes).

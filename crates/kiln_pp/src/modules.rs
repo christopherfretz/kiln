@@ -12,7 +12,7 @@ use std::rc::Rc;
 use kiln_diag::{Diag, DiagId};
 use kiln_lex::{Punct, TokKind, Token};
 use kiln_source::symbol::Symbol;
-use kiln_source::{FileId, FileOrigin, Loc, Span};
+use kiln_source::{FileId, Loc, Span};
 
 use crate::bmi::{
     self, BmiError, Capsule, CapsuleFile, EmbedEntry, EmbedKey, IncludeEntry, IncludeHit,
@@ -264,12 +264,23 @@ pub(crate) struct ModState {
     module: Option<String>,
     /// The predefines buffer (`<built-in>`), re-entered by every unit.
     pub(crate) builtin_file: Option<FileId>,
-    /// Header units by key: the file and whether it is a system header.
-    header_files: HashMap<String, (FileId, bool)>,
+    /// The most recent resolution of each header-unit import.
+    header_files: HashMap<String, HeaderFile>,
+    /// Stable header identities and the first unit key assigned to each.
+    header_keys: HashMap<FileId, String>,
+    /// Inputs that must agree before a completed header unit can be shared
+    /// with another resolver context.
+    header_inputs: HashMap<String, HeaderInputs>,
     /// The main unit's inputs, recorded for a module file.
     pub(crate) record: Option<Box<Recorder>>,
     /// Module files being or having been replayed.
     replays: Vec<Replay>,
+    /// Identical fallback buffers shared by separate replays of the same
+    /// recorded path. None of these buffers is indexed as a live file.
+    recorded_copies: HashMap<(String, String), Vec<FileId>>,
+    /// A recorded fallback and a live buffer can stand for the same
+    /// header unit even though they cannot share locations.
+    recorded_disk_files: HashMap<FileId, FileId>,
     /// Parallel to `building`: the replay of each unit read from a module
     /// file.
     unit_replay: Vec<Option<usize>>,
@@ -308,8 +319,12 @@ impl ModState {
             module,
             builtin_file: _,
             header_files,
+            header_keys,
+            header_inputs,
             record,
             replays,
+            recorded_copies,
+            recorded_disk_files,
             unit_replay,
             main_replay,
             main_carried,
@@ -322,6 +337,8 @@ impl ModState {
         } else if !built.is_empty()
             || !header_files_state.is_empty()
             || !header_files.is_empty()
+            || !header_keys.is_empty()
+            || !header_inputs.is_empty()
             || !image_log.is_empty()
         {
             "built: a unit was imported"
@@ -329,7 +346,12 @@ impl ModState {
             "module: a module declaration was read"
         } else if record.is_some() {
             "record: a module file is being recorded"
-        } else if !replays.is_empty() || main_replay.is_some() || main_carried.is_some() {
+        } else if !replays.is_empty()
+            || !recorded_copies.is_empty()
+            || !recorded_disk_files.is_empty()
+            || main_replay.is_some()
+            || main_carried.is_some()
+        {
             "replays: a module file was replayed"
         } else if !scanned.is_empty() {
             "scanned: an import was scanned"
@@ -415,7 +437,7 @@ impl Replay {
 }
 
 /// Whose lookups a resolver request belongs to.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ctx {
     /// The main unit (or a header unit it imports): the header search,
     /// recorded when a module file is requested.
@@ -424,6 +446,31 @@ enum Ctx {
     Replay(usize),
     /// A named module built from its source (part A): the header search.
     Source,
+}
+
+#[derive(Debug)]
+struct HeaderInputs {
+    source: HeaderFile,
+    context: Ctx,
+    builtin: Option<FileId>,
+    /// The external header-unit capsule, when its primary text matched.
+    capsule: Option<String>,
+    lookups: Rc<Vec<HeaderLookup>>,
+}
+
+#[derive(Clone, Debug)]
+struct HeaderFile {
+    id: FileId,
+    system: bool,
+    identity: String,
+}
+
+#[derive(Debug)]
+enum HeaderLookup {
+    Include(IncludeRequest, Option<ResolvedInclude>),
+    Embed(EmbedRequest, Option<Vec<u8>>),
+    HeaderImport(String, HeaderFile),
+    ModuleImport(String, Option<PathBuf>),
 }
 
 fn is_pcm(path: &Path) -> bool {
@@ -553,16 +600,16 @@ impl Preprocessor<'_, '_> {
             }
             // A header unit is built from its source: its macros decide
             // what follows, and its files are dependencies (§11.9).
-            if let Some((key, _, span)) = header {
-                self.import_header(key, span);
+            if let Some((key, display, span)) = header {
+                self.import_header(key, &display, span);
             }
             return;
         }
         if let Some((key, span)) = perform {
             self.import_module(&key, span);
         }
-        if let Some((key, _, span)) = header {
-            self.import_header(key, span);
+        if let Some((key, display, span)) = header {
+            self.import_header(key, &display, span);
         }
     }
 
@@ -856,7 +903,7 @@ impl Preprocessor<'_, '_> {
             name_span: ft.tok.span,
             directive_span: ft.tok.span,
         };
-        let res = self.resolve_include_with(&req, true);
+        let res = self.resolve_include(&req);
         self.callbacks.inclusion_directive(&req, res.as_ref());
         let Some(r) = res else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
@@ -866,10 +913,36 @@ impl Preprocessor<'_, '_> {
         self.rec_inc_outcome(ri, IncOutcome::Imported, Some(r.file), r.lookup_index);
         let display = self.spelling(&ft.tok).into_owned();
         let key = format!("\"{}", self.sm.file_name(r.file));
-        if let Some(m) = &mut self.modules {
-            m.header_files.insert(key.clone(), (r.file, r.system));
-        }
+        let ctx = self.unit_ctx();
+        let identity = self.header_identity(r.file, ctx);
+        let m = self.modules.as_mut()?;
+        let disk = m.recorded_disk_files.get(&r.file).copied().unwrap_or(r.file);
+        let first = self.sm.original_file_id(disk);
+        let key = m.header_keys.entry(first).or_insert(key).clone();
+        m.header_files.insert(key.clone(), HeaderFile { id: r.file, system: r.system, identity });
         Some(DirectiveKind::Import { key, display, header: true, name_span: ft.tok.span })
+    }
+
+    /// The canonical path used by the explicit header-unit PCM map.
+    /// A recorded fallback gets the exporter path from its capsule.
+    fn header_identity(&self, file: FileId, ctx: Ctx) -> String {
+        let key_for = |path: &Path| {
+            let canonical = self.sm.canonical_loaded_path(path);
+            let path = canonical.as_deref().unwrap_or(path);
+            format!("\"{}", path.display())
+        };
+        if let Ctx::Replay(i) = ctx
+            && let Some(r) = self.modules.as_ref().and_then(|m| m.replays.get(i))
+            && let Some(&idx) = r.index.get(&file)
+            && let Some((_, disk_path, _)) = r.files.get(idx as usize)
+            && !disk_path.is_empty()
+        {
+            return key_for(Path::new(disk_path));
+        }
+        match self.sm.disk_path(file) {
+            Some(path) => key_for(&path),
+            None => format!("\"{}", self.sm.file_name(file)),
+        }
     }
 
     /// The module file or interface source of module `name`
@@ -965,6 +1038,10 @@ impl Preprocessor<'_, '_> {
     /// Imports named module (or partition) `key`: from a module file
     /// (spec/modules.md §11) or from its source (§1).
     fn import_module(&mut self, key: &str, span: Span) {
+        if self.in_header_unit() {
+            let path = self.module_buffer(key).is_none().then(|| self.find_module(key)).flatten();
+            self.note_header_lookup(HeaderLookup::ModuleImport(key.to_owned(), path));
+        }
         if self.already_built(key, span) {
             return;
         }
@@ -1144,7 +1221,7 @@ impl Preprocessor<'_, '_> {
     /// Starts reading unit `key` from the module file `path`.
     fn begin_capsule_unit(&mut self, key: String, path: String, c: Capsule, span: Span) {
         if let Some(c) = self.try_image_unit(&key, &path, c, span) {
-            self.replay_capsule_unit(key, false, path, c, span);
+            self.replay_capsule_unit(key, None, path, c, span);
         }
     }
 
@@ -1205,7 +1282,7 @@ impl Preprocessor<'_, '_> {
                     gated,
                     span,
                 };
-                self.replay_capsule_unit(key.to_owned(), false, path.to_owned(), c, span);
+                self.replay_capsule_unit(key.to_owned(), None, path.to_owned(), c, span);
                 self.set_image_stop(stop);
                 return None;
             }
@@ -1440,7 +1517,7 @@ impl Preprocessor<'_, '_> {
     fn replay_capsule_unit(
         &mut self,
         key: String,
-        header: bool,
+        header: Option<FileId>,
         path: String,
         mut c: Capsule,
         span: Span,
@@ -1450,11 +1527,11 @@ impl Preprocessor<'_, '_> {
         let Some(m) = &mut self.modules else { return };
         m.replays.push(Replay::new(path.clone(), c, builtin));
         let i = m.replays.len() - 1;
-        let Some(file) = self.replay_file(i, 0) else {
+        let Some(file) = header.or_else(|| self.replay_file(i, 0)) else {
             self.emit(Diag::new(DiagId::pp_module_file_not_found, span).arg(path));
             return;
         };
-        self.begin_unit(key, header, file, false, span, Some(i));
+        self.begin_unit(key, header.is_some(), file, false, span, Some(i));
         if let Some(c) = carried {
             self.set_unit_carried(c);
         }
@@ -1600,34 +1677,22 @@ impl Preprocessor<'_, '_> {
     /// being read, else through the header search (recorded for the main
     /// unit's module file).
     pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<ResolvedInclude> {
-        self.resolve_include_with(req, false)
+        let res = self.resolve_include_in(self.unit_ctx(), req);
+        if self.in_header_unit() {
+            self.note_header_lookup(HeaderLookup::Include(req.clone(), res.clone()));
+        }
+        res
     }
 
-    fn resolve_include_with(
-        &mut self,
-        req: &IncludeRequest,
-        verify_source: bool,
-    ) -> Option<ResolvedInclude> {
-        match self.unit_ctx() {
+    fn resolve_include_in(&mut self, ctx: Ctx, req: &IncludeRequest) -> Option<ResolvedInclude> {
+        match ctx {
             Ctx::Replay(i) => self.replay_include(i, req),
             ctx => {
-                let res = self.resolver.resolve(self.sm, req).and_then(|mut r| {
-                    if verify_source {
-                        let name = r.path.as_deref().unwrap_or_else(|| self.sm.file_name(r.file));
-                        r.file = self.sm.refresh_expected_file(r.file, Path::new(name)).ok()?;
-                    }
-                    Some(r)
-                });
+                let res = self.resolver.resolve(self.sm, req);
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                 {
-                    let key = IncludeKey {
-                        includer: rec.includer(req.includer),
-                        name: req.name.clone(),
-                        angled: req.angled,
-                        kind: req.kind,
-                        lookup_from: req.lookup_from,
-                    };
+                    let key = include_key(rec.includer(req.includer), req);
                     if rec.include_keys.insert(key.clone()) {
                         let hit = res.as_ref().map(|r| IncludeHit {
                             file: rec.file(r.file),
@@ -1647,7 +1712,16 @@ impl Preprocessor<'_, '_> {
     /// [`resolve_include`](Self::resolve_include) for `#embed` /
     /// `__has_embed`.
     pub(crate) fn resolve_embed_req(&mut self, req: &EmbedRequest) -> Option<EmbedData> {
-        match self.unit_ctx() {
+        let res = self.resolve_embed_in(self.unit_ctx(), req);
+        if self.in_header_unit() {
+            let bytes = res.as_ref().map(|r| r.bytes.clone());
+            self.note_header_lookup(HeaderLookup::Embed(req.clone(), bytes));
+        }
+        res
+    }
+
+    fn resolve_embed_in(&mut self, ctx: Ctx, req: &EmbedRequest) -> Option<EmbedData> {
+        match ctx {
             Ctx::Replay(i) => {
                 let r = self.modules.as_ref()?.replays.get(i)?;
                 let key = embed_key(r.includer(req.includer), req);
@@ -1672,13 +1746,7 @@ impl Preprocessor<'_, '_> {
 
     fn replay_include(&mut self, i: usize, req: &IncludeRequest) -> Option<ResolvedInclude> {
         let r = self.modules.as_ref()?.replays.get(i)?;
-        let key = IncludeKey {
-            includer: r.includer(req.includer),
-            name: req.name.clone(),
-            angled: req.angled,
-            kind: req.kind,
-            lookup_from: req.lookup_from,
-        };
+        let key = include_key(r.includer(req.includer), req);
         let hit = r.includes.get(&key)?.clone()?;
         let file = self.replay_file(i, hit.file)?;
         Some(ResolvedInclude {
@@ -1688,6 +1756,22 @@ impl Preprocessor<'_, '_> {
             extern_c: hit.extern_c,
             path: hit.path,
         })
+    }
+
+    fn in_header_unit(&self) -> bool {
+        self.modules
+            .as_ref()
+            .and_then(|m| m.building.last())
+            .is_some_and(|key| key.starts_with('"'))
+    }
+
+    fn note_header_lookup(&mut self, lookup: HeaderLookup) {
+        if let Some(inputs) = self.modules.as_mut().and_then(|m| {
+            let key = m.building.last()?;
+            m.header_inputs.get_mut(key)
+        }) {
+            Rc::get_mut(&mut inputs.lookups).expect("active header inputs are unique").push(lookup);
+        }
     }
 
     /// The `FileId` of file `idx` of replay `i`, loaded on first use: the
@@ -1722,24 +1806,46 @@ impl Preprocessor<'_, '_> {
     /// inclusion of it, §6); otherwise a recorded fallback copy under `name`
     /// (§11.3).
     fn load_recorded_at(&mut self, name: &str, disk_path: &str, text: String) -> Option<FileId> {
-        match self.sm.load_regular_file_expecting_as(name, Path::new(disk_path), text) {
-            Ok((id, None)) => Some(id),
-            Ok((id, Some(text))) if self.sm.text(id) == text => Some(id),
-            Ok((_, Some(text))) | Err((_, text)) => self.sm.add_recorded_copy(name, text).ok(),
+        let (text, disk) =
+            match self.sm.load_regular_file_expecting_as(name, Path::new(disk_path), text) {
+                Ok((id, None)) => return Some(id),
+                Ok((id, Some(text))) if self.sm.text(id) == text => return Some(id),
+                Ok((id, Some(text))) => (text, Some(id)),
+                Err((_, text)) => (text, None),
+            };
+        let m = self.modules.as_mut()?;
+        let copies = m.recorded_copies.entry((disk_path.to_owned(), name.to_owned())).or_default();
+        let id = if let Some(&id) = copies.iter().find(|&&id| self.sm.text(id) == text) {
+            id
+        } else {
+            let id = self.sm.add_recorded_copy(name, text).ok()?;
+            copies.push(id);
+            id
+        };
+        if let Some(disk) = disk {
+            m.recorded_disk_files.insert(id, disk);
         }
+        Some(id)
     }
 
     /// Imports the header unit `key` (resolved by `read_header_import`).
-    fn import_header(&mut self, key: String, span: Span) {
+    fn import_header(&mut self, key: String, display: &str, span: Span) {
         // While recording: this import's row (outcome `Imported` unless the
         // unit is read from source below).
         let hu = std::mem::replace(&mut self.rec_hu, u32::MAX);
-        let Some(&(file, system)) = self.modules.as_ref().and_then(|m| m.header_files.get(&key))
+        let Some(source) = self.modules.as_ref().and_then(|m| m.header_files.get(&key)).cloned()
         else {
             return;
         };
-        if let Some(defs) = self.modules.as_ref().and_then(|m| m.built.get(&key)) {
-            let defs = defs.clone();
+        let ctx = self.unit_ctx();
+        if self.in_header_unit() {
+            self.note_header_lookup(HeaderLookup::HeaderImport(key.clone(), source.clone()));
+        }
+        if let Some(defs) = self.modules.as_ref().and_then(|m| m.built.get(&key)).cloned() {
+            if !self.check_header_inputs(&key, &source, ctx, span, &mut HashSet::new()) {
+                self.emit(Diag::new(DiagId::pp_header_unit_conflicting_inputs, span).arg(display));
+                return;
+            }
             let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
             self.apply_header_macros(&defs);
             if let Some((entered, once)) = state {
@@ -1751,89 +1857,200 @@ impl Preprocessor<'_, '_> {
         if self.already_built(&key, span) {
             return;
         }
-        if let Some((unit, path)) = self.header_unit_file(file) {
-            self.callbacks.module_file_read(&ModuleFileRead {
-                path: &path,
-                module: &unit,
-                cache_inputs: None,
-            });
-            let read = bmi::read_file(&self.sm.work_dir().join_str(&path));
-            let Some(mut c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
-            if c.kind != UnitKind::HeaderUnit {
-                let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
-                    .arg(&path)
-                    .arg(&c.module)
-                    .arg(&unit);
-                self.emit(d);
-                return;
-            }
-            let ctx = self.unit_ctx();
-            // A source import already resolved the current header buffer.
-            // A recorded import keeps the enclosing capsule's input state.
-            if matches!(ctx, Ctx::Replay(_))
-                || c.files.first().is_none_or(|root| self.sm.text(file) == root.text)
-            {
-                // Header-unit replay uses the enclosing unit's dependency
-                // resolutions. Those can differ from the capsule's and
-                // change a constant at the same source location.
-                if !c.includes.is_empty() || !c.embeds.is_empty() || !c.imports.is_empty() {
-                    c.sections.retain(|s| s.tag != bmi::SECTION_CONSTS);
-                }
-                if ctx == Ctx::Main
-                    && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
-                    && !rec.imports.iter().any(|(k, _)| *k == unit)
-                {
-                    rec.imports.push((unit, path.clone()));
-                }
-                self.rec_hu = hu;
-                self.replay_capsule_unit(key, true, path, c, span);
-                self.rec_hu = u32::MAX;
-                return;
-            }
+
+        let Ok(capsule) = self.read_header_capsule(&source, span) else { return };
+        if let Some(m) = self.modules.as_mut() {
+            m.header_inputs.insert(
+                key.clone(),
+                HeaderInputs {
+                    source: source.clone(),
+                    context: ctx,
+                    builtin: None,
+                    capsule: capsule.as_ref().map(|(path, _)| path.clone()),
+                    lookups: Rc::default(),
+                },
+            );
         }
         self.rec_hu = hu;
-        self.begin_unit(key, true, file, system, span, None);
+        if let Some((path, mut c)) = capsule {
+            // The enclosing resolver may differ from the capsule's producer.
+            // Recompute constants which could depend on such resolutions.
+            if !c.includes.is_empty() || !c.embeds.is_empty() || !c.imports.is_empty() {
+                c.sections.retain(|s| s.tag != bmi::SECTION_CONSTS);
+            }
+            self.record_header_capsule(ctx, &source.identity, &path);
+            self.replay_capsule_unit(key, Some(source.id), path, c, span);
+        } else {
+            self.begin_unit(key, true, source.id, source.system, span, None);
+        }
         self.rec_hu = u32::MAX;
     }
 
-    /// The header-unit module file of the header `file`, when one was
-    /// given (`-fmodule-file=<path>`, whose module is `"` plus the
-    /// header's canonical path) or recorded by a module file read so far:
-    /// that module and the module file's path. Never when scanning or
-    /// preprocessing only, which build the unit from its source.
-    ///
-    /// WP-2621: when no module file names a header unit, `None` with no
-    /// key computed (no file-system call). An in-memory buffer
-    /// ([`FileOrigin::Virtual`]) is keyed by `"` plus its name as given,
-    /// never through the host's file system, so no host file of that
-    /// name stands for it.
-    fn header_unit_file(&self, file: FileId) -> Option<(String, String)> {
+    /// Reads a supplied module file only if its primary text is the input
+    /// selected for this import. The enclosing named capsule supplies
+    /// recorded text; otherwise header search supplies live text.
+    fn read_header_capsule(
+        &mut self,
+        source: &HeaderFile,
+        span: Span,
+    ) -> Result<Option<(String, Capsule)>, ()> {
+        let Some(path) = self.header_unit_file(&source.identity) else { return Ok(None) };
+        let unit = &source.identity;
+        self.callbacks.module_file_read(&ModuleFileRead {
+            path: &path,
+            module: unit,
+            cache_inputs: None,
+        });
+        let read = bmi::read_file(&self.sm.work_dir().join_str(&path));
+        let c = self.load_capsule(&path, read, Some(unit), span).ok_or(())?;
+        if c.kind != UnitKind::HeaderUnit {
+            let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
+                .arg(&path)
+                .arg(&c.module)
+                .arg(unit);
+            self.emit(d);
+            return Err(());
+        }
+        let Some(root) = c.files.first() else {
+            self.emit(Diag::new(DiagId::pp_module_file_not_found, span).arg(path));
+            return Err(());
+        };
+        Ok((self.sm.text(source.id) == root.text).then_some((path, c)))
+    }
+
+    fn record_header_capsule(&mut self, ctx: Ctx, unit: &str, path: &str) {
+        if ctx == Ctx::Main
+            && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
+            && !rec.imports.iter().any(|(k, _)| k == unit)
+        {
+            rec.imports.push((unit.to_owned(), path.to_owned()));
+        }
+    }
+
+    /// One unit per physical header. A second resolver context can reuse
+    /// the first build only if it supplies the same preprocessing inputs.
+    /// Lookups are replayed in order because nested requests name the
+    /// buffers found by earlier requests.
+    fn check_header_inputs(
+        &mut self,
+        key: &str,
+        source: &HeaderFile,
+        ctx: Ctx,
+        span: Span,
+        checked: &mut HashSet<String>,
+    ) -> bool {
+        let Some(m) = &self.modules else { return false };
+        let Some(inputs) = m.header_inputs.get(key) else { return false };
+        if source.id != inputs.source.id {
+            return false;
+        }
+        if inputs.context == ctx {
+            return true;
+        }
+        if source.system != inputs.source.system {
+            return false;
+        }
+        if !checked.insert(key.to_owned()) {
+            return true;
+        }
+
+        let lookups = Rc::clone(&inputs.lookups);
+        let old_builtin = inputs.builtin;
+        let old_capsule = inputs.capsule.clone();
+        if old_capsule.is_some() && self.header_unit_file(&source.identity) == old_capsule {
+            if let Some(path) = old_capsule.as_deref() {
+                self.record_header_capsule(ctx, &source.identity, path);
+            }
+        } else {
+            // Look up the predefines used by a build from source, or by
+            // a capsule that was not yet known when the first unit built.
+            let Ok(candidate) = self.read_header_capsule(source, span) else { return false };
+            let source_builtin = match ctx {
+                Ctx::Replay(i) => {
+                    self.modules.as_ref().and_then(|m| m.replays.get(i)).and_then(|r| r.builtin)
+                }
+                _ => self.modules.as_ref().and_then(|m| m.builtin_file),
+            };
+            let old_text = old_builtin.map_or("", |file| self.sm.text(file));
+            let (path, builtin) = match &candidate {
+                Some((p, c)) if c.imports.is_empty() => (Some(p.as_str()), c.predefines.as_str()),
+                Some(_) => return false,
+                None => (None, source_builtin.map_or("", |file| self.sm.text(file))),
+            };
+            if old_text != builtin {
+                return false;
+            }
+            if let Some(path) = path {
+                self.record_header_capsule(ctx, &source.identity, path);
+            }
+        }
+        self.check_header_lookups(&lookups, ctx, span, checked)
+    }
+
+    fn check_header_lookups(
+        &mut self,
+        lookups: &[HeaderLookup],
+        ctx: Ctx,
+        span: Span,
+        checked: &mut HashSet<String>,
+    ) -> bool {
+        for lookup in lookups {
+            let same = match lookup {
+                HeaderLookup::Include(req, was) => {
+                    if let Ctx::Replay(i) = ctx {
+                        let r = &self.modules.as_ref().expect("replay").replays[i];
+                        let key = include_key(r.includer(req.includer), req);
+                        if !r.includes.contains_key(&key) {
+                            return false;
+                        }
+                    }
+                    let now = self.resolve_include_in(ctx, req);
+                    if matches!(req.kind, IncludeKind::HasInclude | IncludeKind::HasIncludeNext) {
+                        now.is_some() == was.is_some()
+                    } else {
+                        now.as_ref() == was.as_ref()
+                    }
+                }
+                HeaderLookup::Embed(req, was) => {
+                    if let Ctx::Replay(i) = ctx {
+                        let r = &self.modules.as_ref().expect("replay").replays[i];
+                        if !r.embeds.contains_key(&embed_key(r.includer(req.includer), req)) {
+                            return false;
+                        }
+                    }
+                    self.resolve_embed_in(ctx, req).as_ref().map(|data| &data.bytes) == was.as_ref()
+                }
+                HeaderLookup::HeaderImport(key, source) => {
+                    self.check_header_inputs(key, source, ctx, span, checked)
+                }
+                HeaderLookup::ModuleImport(key, path) => {
+                    let now =
+                        self.module_buffer(key).is_none().then(|| self.find_module(key)).flatten();
+                    now.as_ref() == path.as_ref()
+                }
+            };
+            if !same {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The path of a supplied or recorded header-unit module file. Never
+    /// when scanning or preprocessing only, which build from source.
+    fn header_unit_file(&self, identity: &str) -> Option<String> {
         let m = self.modules.as_ref()?;
         if m.opts.scan || m.opts.text {
             return None;
         }
-        let names_unit = |n: &String| n.starts_with('"');
-        if !m.opts.module_files.iter().any(|(n, _)| names_unit(n))
-            && !m.replays.iter().any(|r| r.imports.iter().any(|(n, _)| names_unit(n)))
-        {
-            return None;
-        }
-        let name = self.sm.file_name(file);
-        let unit = if self.sm.file_origin(file) == FileOrigin::Virtual {
-            format!("\"{name}")
-        } else {
-            header_unit_key_in(name, self.sm.work_dir())
-        };
-        let given = m.opts.module_files.iter().rev().find(|(n, _)| *n == unit);
+        let given = m.opts.module_files.iter().rev().find(|(n, _)| n == identity);
         if let Some((_, p)) = given {
-            return Some((unit, p.display().to_string()));
+            return Some(p.display().to_string());
         }
-        let recorded = m
-            .replays
+        m.replays
             .iter()
             .rev()
-            .find_map(|r| r.imports.iter().find(|(n, _)| *n == unit).map(|(_, p)| p.clone()));
-        recorded.map(|p| (unit, p))
+            .find_map(|r| r.imports.iter().find(|(n, _)| n == identity).map(|(_, p)| p.clone()))
     }
 
     /// True if `key` is built (nothing to do) or being built (a cycle,
@@ -1874,6 +2091,9 @@ impl Preprocessor<'_, '_> {
             (None, Ctx::Replay(i)) if header => m.replays.get(i).and_then(|r| r.builtin),
             _ => m.builtin_file,
         };
+        if let Some(inputs) = m.header_inputs.get_mut(&key) {
+            inputs.builtin = builtin;
+        }
         m.building.push(key.clone());
         m.unit_replay.push(replay);
         let module = m.module.take();
@@ -2054,6 +2274,16 @@ pub fn header_unit_key_in(path: &str, work_dir: &kiln_source::WorkDir) -> String
         .or_else(|_| work_dir.absolute(p))
         .unwrap_or_else(|_| p.to_path_buf());
     format!("\"{}", full.display())
+}
+
+fn include_key(includer: u32, req: &IncludeRequest) -> IncludeKey {
+    IncludeKey {
+        includer,
+        name: req.name.clone(),
+        angled: req.angled,
+        kind: req.kind,
+        lookup_from: req.lookup_from,
+    }
 }
 
 fn embed_key(includer: u32, req: &EmbedRequest) -> EmbedKey {

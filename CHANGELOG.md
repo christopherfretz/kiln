@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4194, WP-4195)
+
+- A direct import and a named-module replay report conflicting inputs
+  when they cannot share one header unit, in either import order.
+- A textual include after named-module replay reads the live header.
+  The replay retains the recorded bytes for its own declarations.
+
 ### Fixed (WP-4188)
 
 - Replay of a prebuilt header unit recomputes constants when the capsule

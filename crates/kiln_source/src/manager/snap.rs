@@ -106,7 +106,7 @@ impl Snap for FileEntry {
                         content_hash(text().as_bytes()).put(w);
                         w.str(text());
                     }
-                    Origin::Lazy { path, hash, copy: _, path_verified: _ } => {
+                    Origin::Lazy { path, hash, .. } => {
                         let copied = body.get().filter(|b| b.outcome == LazyOutcome::Copy);
                         w.u8(if copied.is_some() { RECORDED } else { ON_DISK });
                         path.put(w);
@@ -155,7 +155,16 @@ impl Snap for FileEntry {
                     let hash = u64::get(r)?;
                     let body =
                         if tag == RECORDED { Some(text(r, LazyOutcome::Copy)?) } else { None };
-                    (Origin::Lazy { path, hash, copy: None, path_verified: OnceLock::new() }, body)
+                    (
+                        Origin::Lazy {
+                            path,
+                            hash,
+                            copy: None,
+                            path_verified: OnceLock::new(),
+                            live_name: OnceLock::new(),
+                        },
+                        body,
+                    )
                 }
                 t => return Err(r.bad_tag::<Self>(u64::from(t), 3)),
             };

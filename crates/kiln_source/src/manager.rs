@@ -366,9 +366,14 @@ enum Origin {
     Disk,
     /// Accepted from a module file's recorded text after matching only the
     /// on-disk file size ([`SourceManager::load_regular_file_expecting`]),
-    /// without reading the disk file. `verified` caches the on-demand check
-    /// comparing the disk bytes at `path` against this buffer's text.
-    ExpectedDisk { path: PathBuf, verified: OnceLock<bool> },
+    /// without reading the disk file. `matches` caches the on-demand byte
+    /// check, and `path_verified` confirms the buffer name resolves to `path`.
+    ExpectedDisk {
+        path: PathBuf,
+        matches: OnceLock<bool>,
+        path_verified: OnceLock<bool>,
+        live_name: OnceLock<Option<Box<str>>>,
+    },
     /// In memory ([`SourceManager::add_virtual`]).
     Virtual,
     /// In-memory fallback copy of a recorded module file whose on-disk file
@@ -378,7 +383,13 @@ enum Origin {
     /// recorded `hash`; `copy` is the fallback. `path_verified` caches the
     /// one-time path-identity check confirming that `work_dir().join(name)`
     /// resolves to the same on-disk file as `path`.
-    Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy>, path_verified: OnceLock<bool> },
+    Lazy {
+        path: PathBuf,
+        hash: u64,
+        copy: Option<LazyCopy>,
+        path_verified: OnceLock<bool>,
+        live_name: OnceLock<Option<Box<str>>>,
+    },
     /// A file on disk, its bytes the overlay's ([`SourceManager::set_overlay`]).
     Overlay,
 }
@@ -467,6 +478,23 @@ impl FileEntry {
         self.loaded.get().map(|l| &l.origin)
     }
 
+    /// Only module-file buffers can have an exporter-relative display
+    /// name that is unsuitable for live includes in this invocation.
+    fn recorded_live_name(&self) -> Option<&OnceLock<Option<Box<str>>>> {
+        match self.origin()? {
+            Origin::ExpectedDisk { live_name, .. }
+            | Origin::Lazy { live_name, copy: Some(_), .. } => Some(live_name),
+            _ => None,
+        }
+    }
+
+    fn note_live_name(&self, path: &Path) {
+        if let Some(live_name) = self.recorded_live_name() {
+            live_name
+                .get_or_init(|| path.to_str().filter(|name| *name != self.name()).map(Into::into));
+        }
+    }
+
     /// On-disk path used to index this entry in `by_path`, if any.
     fn disk_path(&self) -> Option<&Path> {
         match self.origin() {
@@ -484,7 +512,7 @@ impl FileEntry {
     fn available_as_disk(&self, work_dir: &WorkDir) -> bool {
         match self.origin() {
             None => false,
-            Some(Origin::ExpectedDisk { verified, .. }) => verified.get() != Some(&false),
+            Some(Origin::ExpectedDisk { matches, .. }) => matches.get() != Some(&false),
             Some(Origin::Lazy { .. }) => {
                 self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
             }
@@ -514,7 +542,7 @@ impl FileEntry {
     fn body_if_loaded(&self, work_dir: &WorkDir) -> Option<&Body> {
         let l = self.loaded.get()?;
         Some(self.body.get_or_init(|| match &l.origin {
-            Origin::Lazy { path, hash, copy, path_verified: _ } => {
+            Origin::Lazy { path, hash, copy, .. } => {
                 let disk = work_dir.join(path);
                 let body = resolve_lazy(&disk, l.len, *hash, copy.as_ref());
                 self.check_directives(body, l.len)
@@ -1075,6 +1103,9 @@ struct FileIndex {
     /// Every alias in a group sees the same current `FileId`, including after
     /// an outdated lazy buffer is replaced by a new disk buffer.
     groups: Vec<FileId>,
+    /// When a group needs a new live buffer, older locations still name
+    /// their own buffer. This maps new IDs to their group's original ID.
+    previous_buffers: HashMap<FileId, FileId>,
     canonical: CanonicalFiles,
     /// A file may gain its first hard link after it was loaded. A name
     /// observed with one link is only a candidate for a fresh check.
@@ -1130,7 +1161,11 @@ impl FileIndex {
             self.groups.push(id);
             group
         });
-        self.groups[group] = id;
+        let previous = std::mem::replace(&mut self.groups[group], id);
+        if previous != id {
+            let first = self.previous_buffers.get(&previous).copied().unwrap_or(previous);
+            self.previous_buffers.insert(id, first);
+        }
         self.aliases.record(identity, &group);
     }
 }
@@ -1394,21 +1429,6 @@ impl SourceManager {
         self.load(path, true)
     }
 
-    /// Verifies a buffer admitted from recorded text by size alone.
-    /// Keeps its existing locations when the file needs a live buffer.
-    ///
-    /// # Errors
-    /// As for loading the live file.
-    #[doc(hidden)]
-    pub fn refresh_expected_file(&self, file: FileId, name: &Path) -> Result<FileId, LoadError> {
-        let entry = self.file(file);
-        let Some(Origin::ExpectedDisk { path, .. }) = entry.origin() else { return Ok(file) };
-        if self.file_matches_disk(file) {
-            return Ok(file);
-        }
-        self.load_from(name, path, true)
-    }
-
     /// Identifies the regular file at `path` by canonical path and
     /// metadata without opening, reading, or UTF-8-decoding it,
     /// and without consuming file location space (WP-3862, WP-3865).
@@ -1560,7 +1580,12 @@ impl SourceManager {
             }
             _ => None,
         };
-        let origin = Origin::ExpectedDisk { path: disk.into_owned(), verified: OnceLock::new() };
+        let origin = Origin::ExpectedDisk {
+            path: disk.into_owned(),
+            matches: OnceLock::new(),
+            path_verified: OnceLock::new(),
+            live_name: OnceLock::new(),
+        };
         let name: Box<str> = name.into();
         if let Some(id) = existing_identified {
             return match self.promote_file(id, name, text, LoadReport::default(), origin) {
@@ -1607,9 +1632,34 @@ impl SourceManager {
             Some(Held::Replaced(c)) => Some(c),
             None => None,
         };
+        let mut bytes = None;
         let existing_identified = match by_path.get(&identity) {
             Some(id) if self.file(id).is_identified_only() => Some(id),
-            Some(id) if self.file(id).available_as_disk(self.work_dir()) => return Ok(id),
+            Some(id) if let Some(Origin::ExpectedDisk { matches, .. }) = self.file(id).origin() => {
+                // A replay can use recorded bytes without reading the file.
+                // A live load checks those bytes before sharing its buffer.
+                let same = if let Some(&same) = matches.get() {
+                    same
+                } else {
+                    if meta.len() >= FILE_SPACE_END {
+                        return Err(LoadError::LocSpaceExhausted);
+                    }
+                    let loaded = read_open_file(&mut file, &meta)?;
+                    let same = loaded == self.text(id).as_bytes();
+                    let _ = matches.set(same);
+                    bytes = Some(loaded);
+                    same
+                };
+                if same {
+                    self.file(id).note_live_name(path);
+                    return Ok(id);
+                }
+                None
+            }
+            Some(id) if self.file(id).available_as_disk(self.work_dir()) => {
+                self.file(id).note_live_name(path);
+                return Ok(id);
+            }
             _ => None,
         };
         let (text, report, original, origin) = if let Some(c) = replaced {
@@ -1626,7 +1676,7 @@ impl SourceManager {
             if meta.len() >= FILE_SPACE_END {
                 return Err(LoadError::LocSpaceExhausted);
             }
-            let bytes = read_open_file(&mut file, &meta)?;
+            let bytes = bytes.map_or_else(|| read_open_file(&mut file, &meta), Ok)?;
             drop(file);
             if bytes.len() as u64 >= FILE_SPACE_END {
                 return Err(LoadError::LocSpaceExhausted);
@@ -1774,8 +1824,13 @@ impl SourceManager {
         if meta.len() != u64::from(len) {
             return LazyFile::Changed;
         }
-        let origin =
-            Origin::Lazy { path: path.to_owned(), hash, copy, path_verified: OnceLock::new() };
+        let origin = Origin::Lazy {
+            path: path.to_owned(),
+            hash,
+            copy,
+            path_verified: OnceLock::new(),
+            live_name: OnceLock::new(),
+        };
         if let Some(id) = existing_identified {
             return match self.promote_entry(id, name.into(), len, None, origin) {
                 Ok(()) => LazyFile::Added(id),
@@ -1892,6 +1947,25 @@ impl SourceManager {
         self.work_dir().absolute(path).ok()
     }
 
+    /// Resolves an already-opened file's disk path, reusing its canonical
+    /// spelling when the load established one. Module replay can also use
+    /// the exporter path of a recorded fallback buffer.
+    #[doc(hidden)]
+    pub fn canonical_loaded_path(&self, path: &Path) -> io::Result<Arc<Path>> {
+        let path = self.work_dir().join(path);
+        if let Some(spelling) = lock(&self.by_path).canonical.files.get(path.as_os_str()) {
+            return Ok(Arc::clone(&spelling.path));
+        }
+        self.work_dir().canonicalize(&path).map(Arc::from)
+    }
+
+    /// The first buffer associated with this physical file group. The
+    /// ID stays stable across a stale replay buffer and its live successor.
+    #[doc(hidden)]
+    pub fn original_file_id(&self, file: FileId) -> FileId {
+        lock(&self.by_path).previous_buffers.get(&file).copied().unwrap_or(file)
+    }
+
     /// True when `self.work_dir().join(name)` and `self.work_dir().join(verified_path)`
     /// both refer to the same regular on-disk file by path or filesystem
     /// identity, with neither spelling overlaid.
@@ -1930,8 +2004,7 @@ impl SourceManager {
     ///   ([`Self::load_regular_file_expecting`]) verifies path identity and
     ///   reads the on-disk file once, caching whether `self.work_dir().join(file_name)`
     ///   identifies the same on-disk file as the verified path and whether its
-    ///   decoded UTF-8 text matches the buffer's length and 64-bit FNV-1a
-    ///   content hash;
+    ///   bytes match the recorded text;
     /// - a recorded fallback copy ([`Self::add_recorded_copy`]), an
     ///   identify-only entry, or an unknown [`FileId`] returns `false`.
     pub fn file_matches_disk(&self, file: FileId) -> bool {
@@ -1944,24 +2017,17 @@ impl SourceManager {
                 f.body_if_loaded(self.work_dir()).is_some_and(|b| b.outcome == LazyOutcome::Disk)
                     && *path_verified.get_or_init(|| self.same_disk_file(f.name(), path))
             }
-            Origin::ExpectedDisk { path, verified } => *verified.get_or_init(|| {
-                if !self.same_disk_file(f.name(), path) {
-                    return false;
-                }
-                let expected = f.text(self.work_dir());
-                let expected_hash = content_hash(expected.as_bytes());
-                let verified_path = self.work_dir().join(path);
-                fs::File::open(&verified_path)
-                    .and_then(|mut file| {
-                        file.metadata().and_then(|m| read_open_file(&mut file, &m))
+            Origin::ExpectedDisk { path, matches, path_verified, .. } => {
+                *path_verified.get_or_init(|| self.same_disk_file(f.name(), path))
+                    && *matches.get_or_init(|| {
+                        let verified_path = self.work_dir().join(path);
+                        fs::File::open(&verified_path)
+                            .and_then(|mut file| {
+                                file.metadata().and_then(|m| read_open_file(&mut file, &m))
+                            })
+                            .is_ok_and(|bytes| bytes == f.text(self.work_dir()).as_bytes())
                     })
-                    .ok()
-                    .map(decode_utf8)
-                    .is_some_and(|(disk_text, _)| {
-                        disk_text.len() == expected.len()
-                            && content_hash(disk_text.as_bytes()) == expected_hash
-                    })
-            }),
+            }
         }
     }
 
@@ -2378,6 +2444,18 @@ impl SourceManager {
     /// The buffer's name: the path as first loaded, or the virtual name.
     pub fn file_name(&self, file: FileId) -> &str {
         self.file(file).name()
+    }
+
+    /// The includer name for live header search. A buffer shared with a
+    /// module replay keeps its recorded display name for old locations,
+    /// while a live lookup uses the path that reached it in this run.
+    #[doc(hidden)]
+    pub fn include_search_name(&self, file: FileId) -> &str {
+        let f = self.file(file);
+        f.recorded_live_name()
+            .and_then(OnceLock::get)
+            .and_then(Option::as_deref)
+            .unwrap_or(f.name())
     }
 
     /// Decoding report for the buffer (empty for virtual and identify-only buffers).
@@ -3340,6 +3418,34 @@ mod tests {
         assert!(sm.has_cross_file_macro_in(m(15), m(16)), "hi is inclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(16), m(20)), "lo is exclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(8), m(15)));
+    }
+
+    #[test]
+    fn regular_load_checks_expected_text_and_keeps_recorded_locations() {
+        let root =
+            std::env::temp_dir().join(format!("kiln-sm-live-after-replay-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let disk = root.join("h.h");
+        let old = "constexpr int n = 7;\n";
+        let live = "constexpr int n = 8;\n";
+        for text in [old, live] {
+            fs::write(&disk, text).unwrap();
+            let sm = SourceManager::new();
+            sm.set_work_dir(WorkDir::at(&root).unwrap());
+            let (recorded, back) =
+                sm.load_regular_file_expecting(Path::new("h.h"), old.to_owned()).unwrap();
+            assert!(back.is_none());
+            let old_loc = sm.loc(recorded, 0);
+            let loaded = sm.load_regular_file(Path::new("h.h")).unwrap();
+            assert_eq!(recorded == loaded, old == text);
+            assert_eq!(sm.original_file_id(loaded), recorded);
+            assert_eq!(sm.text(loaded), text);
+            assert_eq!(sm.text(recorded), old);
+            assert_eq!(sm.offset_of(old_loc), Some((recorded, 0)));
+            assert_eq!(sm.file_matches_disk(recorded), old == text);
+            assert_eq!(sm.load_regular_file(Path::new("h.h")).unwrap(), loaded);
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

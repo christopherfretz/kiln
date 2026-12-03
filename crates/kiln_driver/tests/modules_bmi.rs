@@ -3038,6 +3038,144 @@ fn live_header_unit_refreshes_text_loaded_by_named_replay() {
     );
 }
 
+#[test]
+fn conflicting_header_unit_inputs_are_rejected_in_both_orders() {
+    for nested in [false, true] {
+        let d = scratch("header-unit-conflicting-inputs");
+        let changed = d.join(if nested { "dep.h" } else { "hu.h" });
+        let record = "struct Layout { char bytes[HU]; };\n";
+        if nested {
+            std::fs::write(d.join("hu.h"), format!("#include \"dep.h\"\n{record}")).unwrap();
+        }
+        let source = |value| format!("#define HU {value}\n{}", if nested { "" } else { record });
+        std::fs::write(&changed, source(7)).unwrap();
+        precompile_carried_header_unit(&d, &[]);
+        for (module, value) in [("m", "captured"), ("n", "other")] {
+            let cppm = format!("{module}.cppm");
+            let pcm = format!("{module}.pcm");
+            std::fs::write(
+                d.join(&cppm),
+                format!(
+                    "export module {module};\nimport \"hu.h\";\nexport constexpr int {value} = sizeof(Layout);\n",
+                ),
+            )
+            .unwrap();
+            ok(&d, &["--precompile", "-fmodule-file=hu.pcm", &cppm, "-o", &pcm]);
+        }
+        let args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
+        let check = "static_assert(captured == 7 && HU == 7 && sizeof(Layout) == 7);\n";
+        #[cfg(unix)]
+        let spellings = {
+            std::os::unix::fs::symlink("hu.h", d.join("symlink.h")).unwrap();
+            std::fs::hard_link(d.join("hu.h"), d.join("hardlink.h")).unwrap();
+            ["hu.h", "symlink.h", "hardlink.h"]
+        };
+        #[cfg(not(unix))]
+        let spellings = ["hu.h"];
+        let imports = |name| {
+            [
+                (format!("import m;\nimport \"{name}\";\n"), name),
+                (format!("import \"{name}\";\nimport m;\n"), "hu.h"),
+            ]
+        };
+        for name in spellings {
+            for (directives, _) in imports(name) {
+                std::fs::write(d.join("u.cpp"), format!("{directives}{check}")).unwrap();
+                ok(&d, &args);
+            }
+        }
+        std::fs::write(&changed, source(8)).unwrap();
+        for (import, check) in [
+            ("import m;", "static_assert(captured == 7);"),
+            ("import \"hu.h\";", "static_assert(HU == 8 && sizeof(Layout) == 8);"),
+        ] {
+            std::fs::write(d.join("u.cpp"), format!("{import}\n{check}\n")).unwrap();
+            ok(&d, &args);
+        }
+        for name in spellings {
+            for (directives, conflict) in imports(name) {
+                std::fs::write(d.join("u.cpp"), &directives).unwrap();
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 1, "nested={nested}, {directives:?}: {}", o.stderr);
+                let (_, message) = o.stderr.split_once("fatal error: ").unwrap();
+                let want =
+                    format!("header unit \"{conflict}\" has conflicting preprocessing inputs");
+                assert_eq!(message.lines().next(), Some(want.as_str()), "{}", o.stderr);
+            }
+        }
+        // A size change forces recorded fallback buffers. Identical captures
+        // of the old primary and nested file still agree with each other.
+        std::fs::write(&changed, source(11)).unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            "import m;\nimport n;\nstatic_assert(captured == 7 && other == 7);\n",
+        )
+        .unwrap();
+        ok(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-fmodule-file=n=n.pcm",
+                "-fmodule-file=hu.pcm",
+                "u.cpp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn textual_include_after_named_replay_uses_live_text() {
+    let d = scratch("textual-include-live-after-replay");
+    let producer = d.join("producer");
+    let consumer = d.join("consumer");
+    std::fs::create_dir(&producer).unwrap();
+    std::fs::create_dir(&consumer).unwrap();
+    std::fs::write(producer.join("wrapper.h"), "#include \"h.h\"\n").unwrap();
+    std::fs::write(consumer.join("h.h"), "#define HV 9\n").unwrap();
+    std::fs::write(
+        producer.join("m.cppm"),
+        "module;\n#include \"wrapper.h\"\nexport module m;\nexport constexpr int captured = HV;\n",
+    )
+    .unwrap();
+    for mode in ["-fkiln-bmi-kind=1", "-fkiln-bmi-image"] {
+        std::fs::write(producer.join("h.h"), "#pragma once\n#define HV 7\n").unwrap();
+        ok(&producer, &["--precompile", mode, "m.cppm", "-o", "m.pcm"]);
+        for live in [7, 8] {
+            std::fs::write(producer.join("h.h"), format!("#pragma once\n#define HV {live}\n"))
+                .unwrap();
+            for file in ["h.h", "wrapper.h"] {
+                let include = format!("#include \"../producer/{file}\"\n");
+                for prefix in [format!("import m;\n{include}"), format!("{include}import m;\n")] {
+                    std::fs::write(
+                        consumer.join("u.cpp"),
+                        format!("{prefix}static_assert(captured == 7 && HV == {live});\n"),
+                    )
+                    .unwrap();
+                    let o = kiln(
+                        &consumer,
+                        &[
+                            "-v",
+                            "-fsyntax-only",
+                            mode,
+                            "-fmodule-file=m=../producer/m.pcm",
+                            "u.cpp",
+                        ],
+                    );
+                    assert_eq!(o.code, 0, "{mode}, {prefix:?}: {}", o.stderr);
+                    if mode == "-fkiln-bmi-image" && prefix.starts_with("import") {
+                        assert!(
+                            o.stderr.contains("note: imported 'm' from its declaration image"),
+                            "{}",
+                            o.stderr
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// WP-1800, [module.import]/6 (spec/modules.md §3 "Header units"): a
 /// non-inline definition of a function or variable with external linkage
 /// is an error while a header unit is built, by `-fmodule-header` and at

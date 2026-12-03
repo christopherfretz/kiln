@@ -1643,6 +1643,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3890 | namespace view (placed, retarget, overlay) with `relookup`/`lookup_as` for names, design then packages; amends WP-3854's packages 3-4 and extends WP-3848; package A1 landed as WP-3918 | WP-3854 | open |
 | WP-4183 | pp record: classify file, argument, replacement-list, and macro-made spellings with `spelled_in` | WP-3890 | done |
 | WP-4187 | rebuild a header unit when its primary source differs from the supplied capsule | WP-4183 | done (#1144) |
+| WP-4194 | diagnose conflicting live and captured inputs when both import paths reach one header unit | WP-4187 | done |
+| WP-4195 | verify recorded buffers against live bytes before reusing them for a textual include | WP-4187 | done |
 | WP-4188 | recompute carried constants during header-unit replay when dependency lookups can differ | WP-4187 | done (#1147) |
 | WP-3891 | unqualified lookup at a written position under the namespace view, using WP-3854's frozen scope and watermark (design) | WP-3890 | open |
 | WP-3986 | suppress repeated template C-linkage errors and diagnose calls after rejected deleted redefinitions | WP-1930 | done: c115ec770 (nested template C-linkage errors), 852541512 (calls after a rejected deleted redefinition) |
