@@ -9905,6 +9905,11 @@ specializations.
   template, a class template and a block scope, with one golden for a
   textual include and a precompiled header and one for a module image
   and its replay), `udir-chains.cpp` and `inst-udir.cpp`.
+  Qualified routes (WP-4142) are covered by
+  `tests/conformance/written_refs/qualified-route-*.cpp`,
+  `tests/conformance/basic.splice/qualified-route-splice.cpp`, and
+  `route_presence_checks_reflected_namespace_specifiers` in
+  `written_refs_accounting.rs`.
 
 ### 18.17 Lookup-time marks (WP-3918)
 

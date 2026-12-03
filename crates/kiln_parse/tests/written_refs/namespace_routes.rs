@@ -355,7 +355,7 @@ fn qualified_redeclaration_reports_its_raw_selected_declaration() {
 
 #[test]
 fn namespace_splices_keep_distinct_routes_and_selection() {
-    let src = include_str!("../../../../tests/conformance/written_refs/qualified-route-splice.cpp");
+    let src = include_str!("../../../../tests/conformance/basic.splice/qualified-route-splice.cpp");
     let opts = ParseOptions { reflection: true, written_refs: true, ..ParseOptions::default() };
     with_ast_options(src, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;

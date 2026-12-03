@@ -2805,7 +2805,7 @@ fn verify_routes_and_bringers_in(
 /// corpus and the pinned conformance directories.
 #[test]
 fn routes_and_bringers_satisfy_invariants() {
-    let mut dirs = vec!["written_refs"];
+    let mut dirs = vec!["written_refs", "basic.splice"];
     dirs.extend_from_slice(PINNED);
     let mut total_tus = 0usize;
     let mut total_adl = 0usize;
@@ -2874,7 +2874,7 @@ fn routes_and_bringers_satisfy_invariants() {
 /// P checks the two namespace splices and the qualified using-directive.
 #[test]
 fn route_presence_checks_reflected_namespace_specifiers() {
-    let src = include_str!("../../../tests/conformance/written_refs/qualified-route-splice.cpp");
+    let src = include_str!("../../../tests/conformance/basic.splice/qualified-route-splice.cpp");
     let c = verify_routes_and_bringers_in(Path::new("qualified-route-splice.cpp"), src, None)
         .expect("the reflection fixture compiles");
     assert_eq!(c.presence, 3);
