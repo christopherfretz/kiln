@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kiln_ast::written_refs::{RefRole, RefUdirPath, RouteState};
+use kiln_ast::written_refs::{QualLink, QualStep, RefRole, RefUdirPath, RouteKind, RouteState};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use scratch::scratch;
 
@@ -2612,6 +2612,351 @@ export namespace api {
             .find(|(_, row)| row.entity.is_some_and(|d| fe.ast.first(d) == target))
             .unwrap();
         assert_eq!(lines(fe.ast.spec_udir_path(specialized)), [5, 4]);
+    })
+    .unwrap();
+    assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    assert!(result.value.is_some());
+}
+
+/// WP-4083: `FoundDecl.found` (visible redeclaration in a reopened namespace,
+/// agreeing with `Route.found`) survives both PCH snapshot restore and C++20
+/// module declaration-image import.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips of FoundDecl.found")]
+fn found_decl_redecl_round_trips_through_pch_and_module_image() {
+    let check_ast = |ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager, shift: u32| {
+        let refs = &ast.written_refs;
+        let line_of = |d: kiln_ast::DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        let check_entry = |name: &str, want: &[(u32, u32)]| {
+            let matches: Vec<_> = refs
+                .iter()
+                .filter(|(id, r)| {
+                    sm.span_text(r.range) == Some(name) && refs.found_at_definition(*id).is_some()
+                })
+                .map(|(id, _)| id)
+                .collect();
+            assert!(!matches.is_empty(), "missing dependent entry for '{name}'");
+            let mut saw_spec = false;
+            for id in matches {
+                let set = refs.found_at_definition(id).expect("found_at_definition");
+                let mut got: Vec<(u32, u32)> =
+                    set.decls.iter().map(|fd| (line_of(fd.decl), line_of(fd.found))).collect();
+                got.sort_unstable();
+                let shifted: Vec<(u32, u32)> =
+                    want.iter().map(|&(a, b)| (a + shift, b + shift)).collect();
+                assert_eq!(got, shifted, "FoundDecl mismatch for '{name}'");
+                for (_, sr) in refs.specs_of(id) {
+                    saw_spec = true;
+                    for rt in refs.spec_routes(sr) {
+                        if matches!(rt.kind, RouteKind::Ordinary { .. }) {
+                            let key = ast.first(ast.strip_shadow(rt.found));
+                            let fd = set.decls.iter().find(|fd| fd.decl == key).expect("in set");
+                            assert_eq!(
+                                fd.found, rt.found,
+                                "FoundDecl.found != Route.found for '{name}'"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(saw_spec, "expected at least one SpecRef for '{name}'");
+        };
+        check_entry("f", &[(2, 9), (3, 10)]);
+        check_entry("ft", &[(4, 11)]);
+        check_entry("+", &[(6, 12)]);
+    };
+
+    // 1. PCH round trip.
+    let dir_pch = scratch("wp4083_pch");
+    let hdr = "\
+namespace N {
+  int f(int);
+  int f(double);
+  template <class T> int ft(T);
+  struct Box { int x; };
+  int operator+(Box, Box);
+}
+namespace N {
+  int f(int x) { return x; }
+  int f(double x) { return (int)x; }
+  template <class T> int ft(T x) { return (int)x; }
+  int operator+(Box a, Box b) { return a.x + b.x; }
+}
+using namespace N;
+template <class T> int run_tpl(T t) {
+  return f(t) + ft<T>(t);
+}
+template <class T> int run_op(T a, T b) {
+  return a + b;
+}
+";
+    let hdr_path = dir_pch.join("wp4083.h");
+    std::fs::write(&hdr_path, format!("#pragma once\n{hdr}")).unwrap();
+    let pch_path = dir_pch.join("wp4083.pch");
+    let made_pch = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-header",
+            hdr_path.to_str().unwrap(),
+            "-o",
+            pch_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(made_pch.code, 0, "{}", made_pch.stderr);
+    let main_pch = dir_pch.join("use.cpp");
+    std::fs::write(
+        &main_pch,
+        "#include \"wp4083.h\"\nint entry() { return run_tpl(1) + run_op(N::Box{2}, N::Box{3}); }\n",
+    )
+    .unwrap();
+    let direct_dump =
+        kiln(&dir_pch, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "use.cpp"]);
+    assert_eq!(direct_dump.code, 0, "{}", direct_dump.stderr);
+    let pch_dump = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            pch_path.to_str().unwrap(),
+            "-fkiln-dump-written-refs",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(pch_dump.code, 0, "{}", pch_dump.stderr);
+    assert_eq!(pch_dump.stdout, direct_dump.stdout, "PCH dump must match direct include");
+    assert!(
+        pch_dump.stdout.contains("def=N::f@wp4083.h:3:7 found=N::f@wp4083.h:10:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::f@wp4083.h:4:7 found=N::f@wp4083.h:11:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::ft@wp4083.h:5:26 found=N::ft@wp4083.h:12:26"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::operator+@wp4083.h:7:7 found=N::operator+@wp4083.h:13:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    let direct_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        main_pch.to_str().unwrap().to_owned(),
+    ];
+    let r_direct = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, fe.sm, 1);
+    })
+    .unwrap();
+    assert_eq!(r_direct.errors, 0, "{:?}", r_direct.first_error);
+    assert!(r_direct.value.is_some());
+
+    // 2. C++20 module declaration-image round trip.
+    let dir_bmi = scratch("wp4083_bmi");
+    let mod_src = format!("export module wp4083_mod;\nexport {{\n{hdr}}}\n");
+    std::fs::write(dir_bmi.join("wp4083_mod.cppm"), mod_src).unwrap();
+    let made_bmi = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4083_mod.cppm",
+            "-o",
+            "wp4083_mod.pcm",
+        ],
+    );
+    assert_eq!(made_bmi.code, 0, "{}", made_bmi.stderr);
+    let consumer = dir_bmi.join("use.cpp");
+    std::fs::write(
+        &consumer,
+        "import wp4083_mod;\nint entry() { return run_tpl(1) + run_op(N::Box{2}, N::Box{3}); }\n",
+    )
+    .unwrap();
+    let bmi_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file=wp4083_mod={}", dir_bmi.join("wp4083_mod.pcm").display()),
+        consumer.to_str().unwrap().to_owned(),
+    ];
+    let bmi_refs: Vec<&str> = bmi_args.iter().map(String::as_str).collect();
+    let used_bmi = kiln(&dir_bmi, &bmi_refs);
+    assert_eq!(used_bmi.code, 0, "{}", used_bmi.stderr);
+    assert!(
+        used_bmi.stderr.contains("imported 'wp4083_mod' from its declaration image"),
+        "{}",
+        used_bmi.stderr
+    );
+    let r_bmi = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        // Lines shifted +2 by `export module wp4083_mod;\nexport {\n`.
+        check_ast(fe.ast, fe.sm, 2);
+    })
+    .unwrap();
+    assert_eq!(r_bmi.errors, 0, "{:?}", r_bmi.first_error);
+    assert!(r_bmi.value.is_some());
+}
+
+const QUAL_PATH_SOURCE: &str = "\
+namespace RouteRoot {
+  inline namespace v1 {
+    namespace Impl {
+      inline namespace v2 {
+        struct Word {};
+        constexpr int pick(int x) { return x; }
+      }
+    }
+    using namespace Impl;
+  }
+}
+namespace RouteAlias = RouteRoot;
+inline RouteAlias::Word word{};
+inline int call_pick() { return RouteAlias::pick(3); }
+namespace RouteRoot { inline int call_ordinary() { return pick(4); } }
+";
+
+#[test]
+fn namespace_lookup_paths_round_trip_through_pch() {
+    let dir = scratch("namespace-paths-pch");
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{QUAL_PATH_SOURCE}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let parsed =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(parsed.code, 0, "{}", parsed.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, parsed.stdout);
+    for (token, route) in [
+        ("'Word' ->", "routes=qual(RouteRoot@"),
+        ("'pick' ->", "routes=qual(RouteRoot@"),
+        ("'pick' ->", "routes=ord(RouteRoot@"),
+    ] {
+        let line = restored
+            .stdout
+            .lines()
+            .find(|line| line.contains(token) && line.contains(route))
+            .unwrap();
+        let (_, steps) = line.split_once(",steps=").unwrap();
+        let (steps, _) = steps.split_once("->").unwrap();
+        let names =
+            steps.split('>').map(|step| step.split_once('@').unwrap().0).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["inline:RouteRoot::v1", "udir:RouteRoot::Impl", "inline:RouteRoot::Impl::v2",]
+        );
+    }
+}
+
+#[test]
+fn namespace_lookup_paths_round_trip_through_module_image() {
+    let dir = scratch("namespace-paths-bmi");
+    let module = "wp4142_paths";
+    let source = format!("export module {module};\nexport {{\n{QUAL_PATH_SOURCE}}}\n");
+    std::fs::write(dir.join("wp4142_paths.cppm"), source).unwrap();
+    let consumer = dir.join("main.cpp");
+    std::fs::write(&consumer, format!("import {module};\n")).unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4142_paths.cppm",
+            "-o",
+            "wp4142_paths.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file={module}={}", dir.join("wp4142_paths.pcm").display()),
+        consumer.to_str().unwrap().to_owned(),
+    ];
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    let imported = kiln(&dir, &words);
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'wp4142_paths' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+
+    let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let name = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap());
+        for (role, text, qualified) in [
+            (RefRole::Type, "Word", true),
+            (RefRole::Expr, "pick", true),
+            (RefRole::Expr, "pick", false),
+        ] {
+            let (id, row) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == role
+                        && fe.sm.span_text(r.range) == Some(text)
+                        && qualified == (r.qualifier.link() != QualLink::None)
+                })
+                .unwrap();
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let [route] = refs.routes(id) else { panic!("routes: {:?}", refs.routes(id)) };
+            let ns = match route.kind {
+                RouteKind::Qualified { ns, .. } if qualified => ns,
+                RouteKind::Ordinary { scope, .. } if !qualified => scope,
+                _ => panic!("route: {route:?}"),
+            };
+            assert_eq!(name(ns), "RouteRoot");
+            assert_eq!(Some(route.found), row.found.or(row.entity));
+            let [QualStep::Inline(v1), QualStep::Udir(via), QualStep::Inline(v2)] =
+                ast.qual_steps(route)
+            else {
+                panic!("steps: {:?}", ast.qual_steps(route));
+            };
+            let (holder, target) = ast.using_directive_scopes(*via).unwrap();
+            assert_eq!((*v1, name(*v1), name(target), name(*v2)), (holder, "v1", "Impl", "v2"));
+            if !qualified {
+                assert_eq!(refs.route_udirs(route), &[*via]);
+            }
+        }
     })
     .unwrap();
     assert_eq!(result.errors, 0, "{:?}", result.first_error);

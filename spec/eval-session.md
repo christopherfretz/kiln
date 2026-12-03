@@ -1509,7 +1509,8 @@ diagnostic, at the depth the stack allows. To have the limit answer, a
 client gives the worker `cost x limit + 1 MiB` and more (for the
 default `-ftemplate-depth=1024`: about 25 MiB for the reflection chain
 in a release build, 55 MiB in a debug one; the driver's compiling
-thread has 1 GiB, `-fkiln-stack-size`), or lowers the limit
+thread defaults to up to 1 GiB, see spec/sema-templates.md §10.3 and
+`-fkiln-stack-size`), or lowers the limit
 (`-ftemplate-depth=` on the session's command line) to what the
 stack holds. A per-level cost depends on the pattern (the table's
 spread) and on the build, so a client sizes for its own deepest

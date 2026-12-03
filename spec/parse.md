@@ -1426,15 +1426,15 @@ the first lex in a skipped group and at a split `>>`).
     any, which then joins the `DeclStmt`.
 - **GNU `__extension__`** before a declaration at namespace, class or
   block scope (a member-declaration, or a block declaration whose
-  first token after the run starts one) is consumed and silences every
-  extension diagnostic (`DiagClass::Extension`: the Extension and
-  ExtWarn kinds, including under `-pedantic-errors`) for the whole
-  declaration, as clang's `ExtensionRAIIObject` does
-  (`Parser::enter_extension` / `leave_extension` count nesting in
-  `Sema::extensions_silenced`, a transient snapshot field; WP-1466).
-  The unary operator silences its operand the same way. Other
-  diagnostics are unaffected, and the silencing ends with the
-  declaration. Unlike clang, an extension diagnostic that kiln issues
+  first token after the run starts one) silences default-off extension
+  diagnostics for the whole declaration, including with
+  `-pedantic-errors` or an explicit warning flag. The unary operator
+  applies the same rule to its operand. Default-on extensions use
+  their normal warning mapping. A diagnostic marked as a substitution
+  failure reaches the SFINAE trap before suppression (WP-4139).
+  `Parser::enter_extension` and `leave_extension` count nesting in
+  `Sema::extensions_silenced`, a transient snapshot field (WP-1466).
+  Unlike clang, an extension diagnostic that kiln issues
   only when the declaration is first parsed is not re-issued at a
   template's instantiation. libc++ `__extension__ using`, libstdc++
   `__extension__ template<>` (WP-237). At namespace
@@ -1844,9 +1844,17 @@ the first lex in a skipped group and at a split `>>`).
      marked invalid).
   3. **Body:** the function definition as at namespace scope (§4).
   Then `act_on_finish_class_contexts(r)`. A nested class finishes its
-  definition at its own `}` but replays with the outermost class. The
-  exact call sequences are the `#[cfg(test)]` trace tests in `class.rs`
-  (§10).
+  definition at its own `}` but replays with the outermost class. A
+  lambda (`parse_lambda_expr`) or `consteval` block
+  (`parse_consteval_block`) written inside a class body (for example in
+  a `static constexpr` initializer or a `decltype([...])` field type)
+  saves and clears both `late` and `late_fn`, giving it its own
+  delayed-member queue: local classes inside it replay at their own
+  closing `}` before the lambda or block scope closes rather than with
+  the outermost class, and the lambda's declarator never delays default
+  arguments or `noexcept` onto an enclosing member declarator
+  (WP-4097). The exact call sequences are the `#[cfg(test)]` trace
+  tests in `class.rs` (§10).
 - **Ctor-initializers** (`parse_mem_initializer`, [class.base.init]):
   `mem-initializer-id ( expression-list ) | braced-init-list [...]`,
   separated by `,` (a missing one between two initializers is `missing

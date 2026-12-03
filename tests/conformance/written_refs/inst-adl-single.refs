@@ -17,16 +17,16 @@
 24:38-24:42  expr  'swap' -> n::swap@16:6 spec=body<n::S>@24:25 how=adl adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=adl-ns(n@13:11->n::swap@16:6)
 24:43-24:44  expr  'a' -> a@24:33 in=body@24:25
 24:46-24:47  expr  'a' -> a@24:33 in=body@24:25
-26:18-26:19  nns  'n' -> n@13:11 in=static_assert@26:1
-26:21-26:22  type  'S' -> n::S@14:8 q=26:18 in=static_assert@26:1
+26:18-26:19  nns  'n' -> n@13:11 in=static_assert@26:1 routes=ord(::->n@13:11)
+26:21-26:22  type  'S' -> n::S@14:8 q=26:18 in=static_assert@26:1 routes=qual(n@13:11->n::S@14:8)
 26:15-26:17  concept  'Sw' -> Sw@19:28 in=static_assert@26:1
-27:19-27:20  nns  'n' -> n@13:11 in=static_assert@27:1
-27:22-27:23  type  'U' -> n::U@15:8 q=27:19 in=static_assert@27:1
+27:19-27:20  nns  'n' -> n@13:11 in=static_assert@27:1 routes=ord(::->n@13:11)
+27:22-27:23  type  'U' -> n::U@15:8 q=27:19 in=static_assert@27:1 routes=qual(n@13:11->n::U@15:8)
 27:16-27:18  concept  'Sw' -> Sw@19:28 in=static_assert@27:1
-29:9-29:10  nns  'n' -> n@13:11 in=s@29:15
-29:12-29:13  type  'S' -> n::S@14:8 q=29:9 in=s@29:15
-29:18-29:19  nns  'n' -> n@13:11 in=u@29:24
-29:21-29:22  type  'U' -> n::U@15:8 q=29:18 in=u@29:24
+29:9-29:10  nns  'n' -> n@13:11 in=s@29:15 routes=ord(::->n@13:11)
+29:12-29:13  type  'S' -> n::S@14:8 q=29:9 in=s@29:15 routes=qual(n@13:11->n::S@14:8)
+29:18-29:19  nns  'n' -> n@13:11 in=u@29:24 routes=ord(::->n@13:11)
+29:21-29:22  type  'U' -> n::U@15:8 q=29:18 in=u@29:24 routes=qual(n@13:11->n::U@15:8)
 30:3-30:7  expr  'body' -> body<n::S>@24:25 found=body@24:25 in=use@29:5 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->body@24:25)
 30:8-30:9  expr  's' -> s@29:15 in=use@29:5
 31:10-31:15  expr  'twice' -> twice<n::S>@21:25 found=twice@21:25 in=use@29:5 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->twice@21:25)

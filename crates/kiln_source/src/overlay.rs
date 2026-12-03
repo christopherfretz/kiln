@@ -7,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::{fmt, fs, io};
 
-use crate::manager::{FileKey, file_key};
+use crate::filesystem::CanonicalPathAliases;
+use crate::manager::{AliasIndex, FileIdentity, FileKey, canonical_key, has_hard_links};
 
 /// The files of a run that differ from the disk, as final states: a file
 /// that exists with other contents (replaced), a file that does not exist
@@ -20,11 +21,9 @@ use crate::manager::{FileKey, file_key};
 /// is unlinked, its directory left in place.
 ///
 /// - A replaced or removed file is keyed by the identity of the file its
-///   path names when the entry is added (device and inode on Unix, as
-///   [`SourceManager::load_file`](crate::SourceManager::load_file)
-///   identifies files; the canonical path elsewhere, best-effort), never
-///   by the path's spelling: the same file reached through another
-///   spelling, a symbolic link or a hard link is the entry's file.
+///   path names when the entry is added, identified by canonical path.
+///   A regular file with multiple hard links can also be identified by
+///   device and inode on Unix.
 /// - A created file is keyed by the identity of its deepest ancestor
 ///   directory that exists on disk (the anchor) and the path below it:
 ///   two spellings of one created path are one file. The directories
@@ -39,6 +38,8 @@ use crate::manager::{FileKey, file_key};
 #[derive(Clone, Default)]
 pub struct Overlay {
     entries: HashMap<FileKey, Entry>,
+    disk_keys: AliasIndex<FileKey>,
+    anchors: CanonicalPathAliases,
     /// Per directory (an existing one by its identity, a created one by
     /// its created key), the names the overlay creates in it, each with
     /// the number of created files at or below it.
@@ -287,7 +288,7 @@ impl DirCache {
             return s.clone();
         }
         let s = match fs::metadata(p) {
-            Ok(m) if m.is_dir() => file_key(p, &m).map_or(Stat::Other, Stat::Dir),
+            Ok(m) if m.is_dir() => canonical_key(p).map_or(Stat::Other, Stat::Dir),
             Ok(_) => Stat::Other,
             Err(_) => Stat::Absent,
         };
@@ -357,9 +358,7 @@ impl Overlay {
         if !meta.is_file() {
             return Err(invalid("not a regular file"));
         }
-        let key = file_key(path, &meta)?;
-        let state = State::Replaced(content);
-        self.entries.insert(key, Entry { path: path.to_owned(), state });
+        self.set_disk_entry(&FileIdentity::on_disk(path, &meta)?, path, State::Replaced(content));
         Ok(())
     }
 
@@ -397,15 +396,12 @@ impl Overlay {
                 if !meta.is_file() {
                     return Err(invalid("not a regular file"));
                 }
-                let key = file_key(path, &meta)?;
-                return match self.entries.get_mut(&key) {
-                    Some(e) if matches!(e.state, State::Removed) => {
-                        e.state = State::Replaced(content);
-                        path.clone_into(&mut e.path);
-                        Ok(())
-                    }
-                    _ => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
-                };
+                let identity = FileIdentity::on_disk(path, &meta)?;
+                if matches!(self.lookup(&identity), Some(Held::Removed)) {
+                    self.set_disk_entry(&identity, path, State::Replaced(content));
+                    return Ok(());
+                }
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             Err(e) if e.kind() == io::ErrorKind::NotADirectory => {
                 return Err(invalid("an ancestor is not a directory"));
@@ -417,6 +413,7 @@ impl Overlay {
             return Err(invalid("a dangling symbolic link"));
         }
         let (anchor, rel) = anchor_of(path)?;
+        let anchor = self.known_anchor(anchor);
         let key = FileKey::created(&anchor, &rel);
         if self.entries.contains_key(&key) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
@@ -434,6 +431,9 @@ impl Overlay {
             *self.children.entry(dir).or_default().entry(rel[k].clone()).or_default() += 1;
         }
         self.names.extend(rel.iter().cloned());
+        if let FileKey::Canonical(path) = &anchor {
+            self.anchors.insert(Arc::clone(path));
+        }
         self.created += 1;
         let state = State::Created(content);
         self.entries.insert(key, Entry { path: path.to_owned(), state });
@@ -470,14 +470,14 @@ impl Overlay {
             Ok(m) if m.file_type().is_symlink() => Err(invalid("a symbolic link")),
             Ok(m) if !m.is_file() => Err(invalid("not a regular file")),
             Ok(m) => {
-                if hard_links(&m) > 1 {
+                if has_hard_links(&m) {
                     return Err(invalid("a file with other hard links"));
                 }
-                let key = file_key(path, &m)?;
-                if self.entries.get(&key).is_some_and(|e| matches!(e.state, State::Removed)) {
+                let identity = FileIdentity::on_disk(path, &m)?;
+                if matches!(self.lookup(&identity), Some(Held::Removed)) {
                     return Err(not_found());
                 }
-                self.entries.insert(key, Entry { path: path.to_owned(), state: State::Removed });
+                self.set_disk_entry(&identity, path, State::Removed);
                 Ok(())
             }
             Err(e)
@@ -533,14 +533,13 @@ impl Overlay {
 
     /// The replacement content of the file at `path`, whose metadata is
     /// `meta` (already fetched by the caller, symbolic links followed),
-    /// if the overlay replaces that file. One map lookup on Unix.
+    /// if the overlay replaces that file.
     ///
     /// The inner `Err` is a failed [`Loader`]'s error text.
     pub fn bytes_of(&self, path: &Path, meta: &fs::Metadata) -> Option<Result<Arc<[u8]>, String>> {
-        let key = file_key(path, meta).ok()?;
-        match self.entries.get(&key).map(|e| &e.state) {
-            Some(State::Replaced(c)) => Some(c.bytes()),
-            _ => None,
+        match self.lookup(&FileIdentity::on_disk(path, meta).ok()?)? {
+            Held::Replaced(c) => Some(c.bytes()),
+            Held::Removed => None,
         }
     }
 
@@ -566,10 +565,9 @@ impl Overlay {
     /// does), if anything.
     pub fn state(&self, path: &Path) -> Option<EntryState> {
         match fs::metadata(path) {
-            Ok(m) => match self.get(&file_key(path, &m).ok()?)? {
-                State::Replaced(_) => Some(EntryState::Replaced),
-                State::Removed => Some(EntryState::Removed),
-                State::Created(_) => None,
+            Ok(m) => match self.lookup(&FileIdentity::on_disk(path, &m).ok()?)? {
+                Held::Replaced(_) => Some(EntryState::Replaced),
+                Held::Removed => Some(EntryState::Removed),
             },
             Err(_) => match self.absent(path, &mut DirCache::default(), 0) {
                 Resolved::Created { .. } => Some(EntryState::Created),
@@ -623,18 +621,17 @@ impl Overlay {
 
     /// [`resolve`](Self::resolve) of `path`, which the operating system
     /// found with metadata `meta`: the disk's, or missing when the
-    /// overlay removes it. No system call on Unix.
+    /// overlay removes it. Regular file paths are canonicalized when the
+    /// overlay has any on-disk changes.
     pub fn on_disk(&self, path: &Path, meta: fs::Metadata) -> Resolved<'_> {
         let plain = |meta| Resolved::Disk { meta, replaced: None, redirected: None };
         if self.created == self.entries.len() || !meta.is_file() {
             return plain(meta);
         }
-        let Ok(key) = file_key(path, &meta) else { return plain(meta) };
-        match self.get(&key) {
-            Some(State::Removed) => Resolved::Missing,
-            Some(State::Replaced(c)) => {
-                Resolved::Disk { meta, replaced: Some(c), redirected: None }
-            }
+        let Ok(identity) = FileIdentity::on_disk(path, &meta) else { return plain(meta) };
+        match self.lookup(&identity) {
+            Some(Held::Removed) => Resolved::Missing,
+            Some(Held::Replaced(c)) => Resolved::Disk { meta, replaced: Some(c), redirected: None },
             _ => plain(meta),
         }
     }
@@ -674,7 +671,7 @@ impl Overlay {
             }
             let prefix: PathBuf = comps[..i].iter().collect();
             match cache.stat(&prefix) {
-                Stat::Dir(k) => break k,
+                Stat::Dir(k) => break self.known_anchor(k),
                 Stat::Other => return Resolved::Missing,
                 Stat::Absent => {}
             }
@@ -721,29 +718,41 @@ impl Overlay {
 
     /// The names the overlay creates in the directory on disk at `path`
     /// (none when it creates nothing there). No system call when the
-    /// overlay creates no file; else a `stat` of `path` (once per
-    /// `cache`).
+    /// overlay creates no file. The directory probe and canonical
+    /// anchor are kept in `cache`.
     pub fn created_in(&self, path: &Path, cache: &mut DirCache) -> Vec<&OsStr> {
         if self.created == 0 {
             return Vec::new();
         }
         match cache.stat(path) {
-            Stat::Dir(k) => self.names_in(&k).collect(),
+            Stat::Dir(k) => self.names_in(&self.known_anchor(k)).collect(),
             Stat::Other | Stat::Absent => Vec::new(),
         }
+    }
+
+    fn known_anchor(&self, key: FileKey) -> FileKey {
+        if let FileKey::Canonical(path) = &key
+            && let Some(prior) = self.anchors.get(path)
+        {
+            return FileKey::Canonical(Arc::clone(prior));
+        }
+        key
     }
 
     fn names_in<'o>(&'o self, dir: &FileKey) -> impl Iterator<Item = &'o OsStr> + 'o {
         self.children.get(dir).into_iter().flat_map(|m| m.keys().map(OsString::as_os_str))
     }
 
-    fn get(&self, key: &FileKey) -> Option<&State> {
-        self.entries.get(key).map(|e| &e.state)
+    fn set_disk_entry(&mut self, identity: &FileIdentity, path: &Path, state: State) {
+        let key = self.disk_keys.get(identity).unwrap_or(&identity.primary).clone();
+        self.disk_keys.record(identity, &key);
+        self.entries.insert(key, Entry { path: path.to_owned(), state });
     }
 
-    /// What the overlay holds for the file on disk identified by `key`.
-    pub(crate) fn lookup(&self, key: &FileKey) -> Option<Held<'_>> {
-        match self.get(key)? {
+    /// What the overlay holds for a file on disk.
+    pub(crate) fn lookup(&self, identity: &FileIdentity) -> Option<Held<'_>> {
+        let key = self.disk_keys.get(identity)?;
+        match &self.entries.get(key)?.state {
             State::Replaced(c) => Some(Held::Replaced(c)),
             State::Removed => Some(Held::Removed),
             State::Created(_) => None,
@@ -755,19 +764,6 @@ impl Overlay {
 pub(crate) enum Held<'o> {
     Replaced(&'o Content),
     Removed,
-}
-
-/// The number of hard links of the file whose metadata is `m` (1 where
-/// the platform does not say).
-#[cfg(unix)]
-fn hard_links(m: &fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    m.nlink()
-}
-
-#[cfg(not(unix))]
-fn hard_links(_m: &fs::Metadata) -> u64 {
-    1
 }
 
 /// The deepest existing ancestor directory of `path` (which does not
@@ -784,7 +780,7 @@ fn anchor_of(path: &Path) -> io::Result<(FileKey, Vec<OsString>)> {
         let prefix: PathBuf = comps[..i].iter().collect();
         let prefix = if prefix.as_os_str().is_empty() { PathBuf::from(".") } else { prefix };
         match fs::metadata(&prefix) {
-            Ok(m) if m.is_dir() => break file_key(&prefix, &m)?,
+            Ok(m) if m.is_dir() => break canonical_key(&prefix)?,
             Ok(_) => return Err(invalid("an ancestor is not a directory")),
             Err(e) if e.kind() == io::ErrorKind::NotADirectory => {
                 return Err(invalid("an ancestor is not a directory"));

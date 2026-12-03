@@ -4292,6 +4292,13 @@ impl Sema<'_, '_> {
         {
             self.note_lookup_mark_at(d.name_loc(), true);
         }
+        if !d.id_recorded
+            && d.id_link != kiln_ast::written_refs::RefQualifier::NONE
+            && ds.friend.is_none()
+            && let (Some(q), Some((name, loc))) = (d.qualifier, d.name)
+        {
+            self.note_qualified_redecl_walk(q, d.fn_decl_name(name), LookupKind::Ordinary, loc);
+        }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;
         self.release_after_def_held();
@@ -4579,16 +4586,16 @@ impl Sema<'_, '_> {
             return self.act_on_var_spec_declarator(ds, ty, d, sid, head);
         }
         if head.is_none()
-            && d.qualifier.is_none()
-            && !d.global_qualifier
+            && (self.templ.spec_own_header == Some(true)
+                || d.qualifier.is_none() && !d.global_qualifier)
             && !ds.is_typedef()
             && !self.ast.types.is_function(ty)
             && self.at_explicit_head()
             && let (Some(t), Some((n, _))) = (self.templ.explicit_spec, d.name)
         {
-            // `template<> int v;`: no template-id, so the head is
-            // extraneous and `v` a plain variable (clang's
-            // `err_template_variable_noparams`, [temp.expl.spec]/1).
+            // `template<> int v;` or an empty head left over after a
+            // qualifier: an ordinary variable has no head of its own
+            // (Clang's `err_template_variable_noparams`).
             self.templ.explicit_spec = None;
             let msg = self.diag(DiagId::sema_template_variable_noparams, t).arg(sym_str(self, n));
             self.emit(msg);
@@ -11261,6 +11268,12 @@ impl Sema<'_, '_> {
                 return Vec::new();
             }
         }
+        if use_ != TagUse::Reference
+            && let Some(q) = qualifier
+        {
+            let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+            self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
+        }
         match (qualifier, use_) {
             (None, _) if templ => self
                 .lookup_current_scope(n)
@@ -11281,7 +11294,8 @@ impl Sema<'_, '_> {
             // using-directives ([namespace.udir]/6): ambiguous, recovering
             // with the last tag found (clang `err_ambiguous_reference`).
             (Some(q), TagUse::Reference) => {
-                let found = self.lookup_qualified(q, n, LookupKind::Tag);
+                let found =
+                    self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
                     // clang lists these candidates latest-nominated first.
                     let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
@@ -11524,13 +11538,13 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         use_: TagUse,
         nested: bool,
-        kw: Loc,
+        (kw, name): (Loc, Loc),
     ) -> Option<kiln_ast::ids::TemplateParamListId> {
         if nested {
             return None;
         }
         if !is_enum && matches!(use_, TagUse::Definition | TagUse::Declaration) {
-            let head = self.take_template_head(qualifier);
+            let head = self.take_member_template_head(qualifier, name);
             let _ = self.check_template_in_local_class(false, Loc::INVALID);
             return head;
         }
@@ -11538,7 +11552,7 @@ impl Sema<'_, '_> {
             && qualifier.is_some()
             && matches!(use_, TagUse::Definition | TagUse::Declaration)
         {
-            if self.take_template_head(qualifier).is_some() {
+            if self.take_member_template_head(qualifier, name).is_some() {
                 self.error(DiagId::sema_enum_template, kw);
             }
             self.templ.cur = None;
@@ -11742,7 +11756,10 @@ impl Sema<'_, '_> {
                 && !self.is_invalid_decl(p)
             {
                 let t = self.qualified_decl_name(p);
-                let n = self.diag(DiagId::note_nontemplate_decl_here, self.ast.decls.get(p).loc());
+                let n = self.diag(
+                    DiagId::note_nontemplate_decl_here,
+                    self.ast.decls.get(self.ast.latest(p)).loc(),
+                );
                 let d = self.diag(DiagId::sema_explicit_inst_nontemplate_type, template_loc).arg(t);
                 self.emit(d.with_note(n));
             }
@@ -11757,7 +11774,8 @@ impl Sema<'_, '_> {
         let fixed = fixed.or(if is_enum && scoped != 0 { Some(QualType::INT) } else { None });
         let fixed = self.check_enum_fixed_type(fixed, loc);
         let member_class_spec = self.begin_member_class_spec(name, qualifier, use_, loc);
-        let head = self.tag_template_head(is_enum, qualifier, use_, nested, loc);
+        let name_loc = name.map_or(loc, |(_, at)| at);
+        let head = self.tag_template_head(is_enum, qualifier, use_, nested, (loc, name_loc));
         // [temp.pre]/5, [dcl.pre]/5: a class template is declared with no
         // declarator, so its class-specifier must introduce its name
         // (clang `CheckClassTemplate`'s `err_template_unnamed_class` at the
@@ -12716,7 +12734,7 @@ impl Sema<'_, '_> {
         // never namespaces nominated by using-directives; a class qualifier
         // searches only that class itself, never base classes (WP-3806).
         let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            self.lookup_in(q, n, LookupKind::All)
+            self.lookup_in_written_namespace(q, DeclName::ident(n), LookupKind::All, nloc)
         } else if self.kind_of(q) == DeclKind::CXXRecord {
             let def = self.ast.definition(q).unwrap_or(q);
             self.lookup_in(def, n, LookupKind::All)
@@ -16158,6 +16176,15 @@ impl Sema<'_, '_> {
         };
         let ambiguous = self.is_ambiguous_lookup(&found);
         if ambiguous && !self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+            if let Some(q) = qualifier
+                && self.records_namespace_lookup(q, loc)
+            {
+                // A recovered type's normal re-walk filters out non-types,
+                // which can hide the candidates that caused this ambiguity.
+                self.lmarks.suspend(true);
+                self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Ordinary, loc);
+                self.lmarks.suspend(false);
+            }
             self.diagnose_ambiguous_reference(
                 DeclName::ident(name),
                 &found.decls,
@@ -16331,7 +16358,15 @@ impl Sema<'_, '_> {
             Some((q, _)) => self.lookup_qualified(q, name, LookupKind::Nested),
             None => self.lookup_name(name, LookupKind::Nested),
         };
-        self.nested_name_from_found_written(prefix, name, &found, loc, require_complete)
+        let resolved =
+            self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
+        if prefix.is_none()
+            && let Some((_, d)) = resolved
+            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        {
+            self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
+        }
+        resolved
     }
 
     /// [`Sema::act_on_nested_name_spelled`] once lookup of `name` (after

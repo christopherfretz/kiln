@@ -17,7 +17,7 @@
 //! | `macro_names` | state | as data |
 //! | `presumed_names` | state | as data |
 //! | `kinds` | state | as data |
-//! | `by_path` | rebuilt | re-`stat` of every on-disk buffer's path, in id order (inode numbers are per machine) |
+//! | `by_path` | rebuilt | canonical path and fresh metadata of each on-disk buffer, in id order |
 //! | `alloc` | state | as data (the allocation frontiers) |
 //! | `last_file`, `prev_file`, `last_expansion` | transient | lookup hints, restored as 0 |
 //! | `guarded` | state | as data |
@@ -43,7 +43,6 @@
 //! | `lines` | rebuilt | the line-start cache, recomputed on first use |
 //! | `line_directives` | state | as data |
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
@@ -53,7 +52,7 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 
 use super::{
     Alloc, Body, Entry, FILE_SPACE_END, FileEntry, FileKind, FileRange, LazyOutcome, LineDirective,
-    LoadedEntry, MACRO_SPACE_END, Origin, SourceManager, file_key, lock,
+    LoadedEntry, MACRO_SPACE_END, Origin, SourceManager, lock,
 };
 use crate::fx::FxHashMap;
 use crate::hash::content_hash;
@@ -65,8 +64,8 @@ const VIRTUAL: u8 = 0;
 const ON_DISK: u8 = 1;
 /// A lazy buffer whose recorded copy was used: path, hash and the text.
 const RECORDED: u8 = 2;
-/// Identify-only entry (`stat`ed for `(dev, ino)` identity only, zero bytes
-/// read and zero file location space consumed): optional disk path.
+/// Identify-only entry with an optional disk path. Identifying it reads
+/// zero content bytes and uses zero file location space.
 const IDENTIFIED: u8 = 3;
 
 /// Buffers (spec/source.md "Snapshots"); see the module docs for the
@@ -292,7 +291,7 @@ impl Snap for SourceManager {
             macro_names,
             presumed_names,
             kinds,
-            by_path: Mutex::new(HashMap::new()),
+            by_path: Mutex::new(super::FileIndex::default()),
             alloc,
             last_file: AtomicU32::new(0),
             prev_file: AtomicU32::new(0),
@@ -476,15 +475,15 @@ impl SourceManager {
     /// loading it again fails as it would.
     pub(super) fn rebuild_by_path(&self) {
         let mut by_path = lock(&self.by_path);
-        by_path.clear();
+        *by_path = super::FileIndex::default();
         let wd = self.work_dir();
         for i in 0..self.files.len() {
             let Some(f) = self.files.get(i) else { continue };
             let Some(path) = f.disk_path() else { continue };
             let disk = wd.join(path);
             let Ok(meta) = fs::metadata(&disk) else { continue };
-            if let Ok(key) = file_key(&disk, &meta) {
-                by_path.insert(key, FileId(i));
+            if let Ok(identity) = by_path.disk_identity(&disk, &meta, None) {
+                by_path.insert(&identity, FileId(i));
             }
         }
     }

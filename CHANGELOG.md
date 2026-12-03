@@ -28,6 +28,153 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   default template arguments and named `constexpr`/`const` integral
   constants (`O<kN>::Regular::name`).
 
+### Added (WP-4163)
+
+- Written-reference routes cover unqualified namespace names and namespace
+  aliases, including every distinct using-directive path to each retained
+  declaration.
+
+### Added (WP-4142)
+
+- Written-reference routes record namespace-qualified lookup, including
+  using-directive and inline-namespace steps. Ordinary routes also expose
+  inline steps and retain their existing using-directive paths.
+### Fixed (WP-4124, WP-4125)
+
+- Overlays and header search identify files and directories by canonical
+  path when a filesystem reports unstable inode numbers. Linux resolves
+  new header spellings from their open files. Dependency files retain
+  distinct paths with interior dots and separators. Module cache identity checks
+  can verify a still-named Linux descriptor after inode drift.
+### Fixed (WP-4086)
+
+- `FriendView::binding` now answers for non-macro declaring
+  elaborated-type-specifiers in friend signatures (such as `friend void
+  f(struct Tag3*);` with no bases or K′-cleared bases) when the declared
+  name is not in ΔNames, no enclosing class directly holds the name, and
+  no other namespace-scope declaration, redeclaration, or elaborated use
+  of the tag exists in the edited unit; other declaring cases keep
+  refusing `-A:E2` (and base-held tags keep refusing `-C:K-base-found`).
+
+### Fixed (WP-4097)
+
+- Local classes inside generic lambdas (and function or member function
+  templates) now resolve unevaluated uses of enclosing parameters,
+  parameter packs, init-captures, local variables, and enclosing local
+  classes cleanly during on-demand member instantiation (later
+  `constexpr` or `auto`-return methods, default arguments, NSDMIs,
+  exception specifications, and contracts) instead of hitting the
+  `member '...' of 'operator()' was not instantiated` internal error.
+- Parsing a lambda expression (or consteval block) inside a class body
+  (such as a `static constexpr` member initializer or `decltype([...])`
+  field) now isolates the parser's delayed class-member queue so local
+  classes inside the lambda replay their complete-class contexts while
+  the lambda's parameters are still in scope.
+
+### Fixed (WP-4104, WP-4105)
+
+- Diagnose missing empty template heads on ordinary members of nested class
+  template specializations.
+- Diagnose non-empty heads matched to implicitly instantiated classes and
+  an extra empty head on an ordinary qualified variable.
+### Fixed (WP-4138)
+
+- Three residuals in out-of-line member definitions of class-scope explicit
+  specializations (CWG 727), matching Clang 19 & 22 on x86_64 and aarch64:
+  - C++14 out-of-line `constexpr` static data member redeclarations
+    (`constexpr int O<char>::I<int>::c;`) now instantiate the non-inline
+    in-class initializer with the class definition (`defers_init` defers
+    only `inline` static data members) and emit strong `dso_local constant`
+    definitions, while C++17+ redundant out-of-line redeclarations preserve
+    `linkonce_odr` linkage (`has_written_out_of_class_member_def` requires
+    `is_var_definition`).
+  - Direct `__attribute__((visibility("default")))` on out-of-line
+    definitions of members of instantiated nested classes inside a
+    class-scope explicit specialization with a hidden template argument
+    (`O<H>::I<int>::N::n`, `N::g`, `N::Deep::d/h`, `N::OutDeep`) now
+    suppresses the enclosing template-argument visibility (`default`),
+    while direct members of `I<int>` (`sdm`, `f`, `I()`) and members of
+    out-of-line `OutN` (`OutN::on`, `OutN::og`) remain `hidden`.
+  - `[extern] template struct O<char>::I<int>::OutN;` is now diagnosed as
+    `explicit instantiation of non-templated type` after its out-of-line
+    definition and `explicit instantiation of undefined member class`
+    before it (with `note: non-templated declaration is here` pointing to
+    the latest declaration).
+### Added (WP-4157)
+
+- The driver toolchain API exposes the selected libc++ include base and the
+  ordered C++ standard library include paths for either library.
+- `Toolchain::try_llvm_dir` returns a typed LLVM discovery error with display
+  text when no installation is selected.
+### Fixed (WP-4143)
+
+- Importers and module implementation units no longer re-emit or re-run
+  dynamic initializers, destructors, or thread-local initializers of
+  internal-linkage variables (`static`, anonymous-namespace, GMF `const`,
+  `static inline`, `static thread_local`, internal structured bindings,
+  and inline static data members of internal classes) owned by an imported
+  named-module interface or partition unit (or by a header unit reached
+  only through an imported named-module unit). Such variables are now
+  deferred to first use in importers unless also parsed by the main unit
+  via a shared header, while non-internal inline variables and implicit
+  instantiations keep their comdat-keyed guarded once-only initialization
+  and direct header-unit imports keep clang 22's per-importer semantics.
+  Named-module `_ZGIW` liveness propagation also accounts for header units
+  imported by a named module so importers still invoke `_ZGIW` when the
+  module's only dynamic initializers originate in an imported header unit.
+### Fixed (WP-4139)
+
+- GNU `__extension__` preserves default-on extension diagnostics and
+  substitution failures, matching Clang's overload selection and
+  warning controls.
+
+### Fixed (WP-4100, WP-4101)
+
+- Out-of-line variable template definitions on concrete class-scope explicit
+  specializations supply the initializer and template arguments for implicit
+  and explicit instantiations.
+- An explicit instantiation definition of a member class emits its vtable
+  and RTTI with `weak_odr` linkage. An explicit instantiation declaration
+  uses the definitions supplied by another translation unit.
+
+### Fixed (WP-4071)
+
+- `constexpr` static data member variable-template explicit and partial
+  specializations are now implicitly `inline` from C++17 (`[dcl.constexpr]/1`,
+  `[dcl.inline]`), matching C++17+ and GCC 16 (`Sema::act_on_var_spec_declarator`
+  sets `inline` + `inline_implied` for record-context `constexpr` variable
+  template specializations when `implies_inline_static()` holds, and
+  `Substituter::pattern_declspec` preserves `inline_implied` rather than
+  promoting it to written `inline`). Out-of-class `constexpr` static member
+  variable-template explicit specializations (such as
+  `template<> template<> constexpr int O<char>::v<long> = 32;`) now emit
+  `weak_odr` + COMDAT instead of a strong definition (preventing two-TU
+  multiple-definition link errors while still emitting for declaration-only or
+  C++14 TUs), explicit `inline constexpr` / `inline` specializations and
+  in-class CWG 727 `constexpr` explicit/partial specializations emit
+  `linkonce_odr` + COMDAT (fixing `available_externally` undefined symbols for
+  in-class `constexpr` explicit/partial specializations), and C++14 mode keeps
+  strong definitions.
+- Non-`constexpr` static data member explicit specializations
+  (`template<> const int O<char>::s = 32;`) no longer inherit `constexpr` or
+  `inline` from the primary class template's in-class declaration, matching
+  `[temp.expl.spec]` and Clang 19/22 (zero PCH/BMI schema change).
+
+### Fixed (WP-4077)
+
+- On Linux, Kiln reduces its default compile-thread stack under a finite
+  address-space limit. Memory-capped harnesses allow for that smaller
+  stack and use one glibc allocation arena by default for Kiln
+  compiler and oracle invocations. Explicit stack sizes still take precedence.
+
+### Fixed (WP-4095)
+
+- Emit non-inline constructor, destructor, and conversion specializations
+  even when the defining translation unit has no calls. Preserve inline
+  destructor linkage when a runtime use leaves its body deferred.
+  Diagnose conversion functions explicitly specialized after an
+  instantiating use.
+
 ### Fixed (WP-4103)
 
 - Parser lookahead and specialization-scope annotation now resolve members
@@ -40,6 +187,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   explicit/partial specializations of those member templates now resolve
   against the specialization's definition rather than the primary pattern.
 
+### Fixed (WP-4117)
+
+- Lambdas in non-inline functions and variables with external or module
+  linkage in C++20 named module units (including in-class member functions
+  of exported non-template classes, nested classes, static data members,
+  namespace-scope variables, and instantiated module-purview template
+  default arguments) now receive Itanium ABI closure mangling numbers
+  (`Ul..E[n]_`, `linkonce_odr`) instead of internal `$_N` names across
+  module interfaces and all BMI import modes (`-fkiln-bmi-kind=1`,
+  `-fkiln-bmi-kind=2`, and declaration images), matching Clang 20+/22 while
+  preserving Clang 19 numbering under `-fclang-compat=19` (zero PCH/BMI
+  schema change).
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
@@ -50,12 +210,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images retain available candidates even when the set is
   incomplete (spec/ast.md §23).
 
+### Fixed (WP-4114)
+
+- Repeated includes share a source buffer when a filesystem reports
+  different inode numbers for the same canonical path. Symlinks and
+  hard links share include-guard and pragma-once state.
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template
   member's default arguments, including defaults that still await
   instantiation. A specialization after the member's first instantiating
   use is diagnosed.
+
+### Added (WP-4045)
+
+- Namespace lookup views check macro-definition identity at each paste
+  location, including transitive expansions and pasted identifiers.
+  They refuse changed or unavailable macro state and position-dependent
+  builtin expansions that could change the answer. With written
+  references and declaration extents enabled, `Ast::macro_state_at`
+  exposes the original translation's macro state at a file location.
+
+### Fixed (WP-4084)
+
+- C++17 bool increments and the extension converting string literals
+  to `char*` reject the candidate during substitution under any warning
+  mapping. Warning promotions no longer change
+  coroutine promise construction, expansion statement analysis or
+  `_Generic` association checking.
+- A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
+  while the AST error bit follows the command-line warning options.
+
+### Fixed (WP-4083)
+
+- `WrittenRefs::found_at_definition` (and `OperSearch` found sets) now record
+  the visible redeclaration lookup actually saw at that point in
+  `FoundDecl::found` — matching `Route::found` (`spec/ast.md` §18.12.3,
+  §18.16.4) instead of collapsing non-shadow entries to the entity's first
+  declaration. Single function template-ids (`widen_function_template_id_dn`),
+  dependent friend function template specializations, dependent operators, and
+  BMI declaration-image decoding all preserve the visible redeclaration without
+  changing PCH or BMI schemas.
 
 ### Fixed (WP-4075)
 

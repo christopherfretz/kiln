@@ -794,7 +794,7 @@ impl<'a> Cg<'a> {
                 let at = self.prev_position(ctx, &members[..i]);
                 let saved = self.explicit_anchor.replace(at);
                 self.parse_time_handed.insert(d);
-                self.emit_class_members(d)?;
+                self.emit_class_members(d, None)?;
                 self.explicit_anchor = saved;
             } else if self.listed_explicit_fn(d) {
                 // `template int f<long>(long);`.
@@ -968,7 +968,7 @@ impl<'a> Cg<'a> {
                     self.emit_global_structor(def)?;
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(def)?;
+                    self.emit_class_members(def, Some(ast.first(m)))?;
                 }
                 _ => self.emit_global_fn(def)?,
             }
@@ -1099,7 +1099,7 @@ impl<'a> Cg<'a> {
                     if !ast.templates.is_moved_class_inst(ast.first(d))
                         && !self.parse_time_handed.contains(&d)
                     {
-                        self.emit_class_members(d)?;
+                        self.emit_class_members(d, None)?;
                     }
                     if ast.modules.active {
                         self.emit_module_class_defs(d, 0)?;
@@ -1337,7 +1337,7 @@ impl<'a> Cg<'a> {
     }
 
     /// The static data members and nested classes of class `d`.
-    fn emit_class_members(&mut self, d: DeclId) -> R<()> {
+    fn emit_class_members(&mut self, d: DeclId, explicit_member_root: Option<DeclId>) -> R<()> {
         let ast = self.ast;
         if ast.decls.get(d).has(DeclFlags::INVALID) {
             return Ok(());
@@ -1346,21 +1346,28 @@ impl<'a> Cg<'a> {
         // class (or of a member class) defines every member that is not
         // a template, used or not (clang `InstantiateClassMembers` hands
         // each definition to `HandleTopLevelDecl`).
-        let explicit = self.class_explicit_inst_kind(ast.first(d))
-            == Some(SpecKind::ExplicitInstantiationDefinition);
+        let first = ast.first(d);
+        let explicit =
+            self.class_explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDefinition);
         // clang `EmitTopLevelDecl(ClassTemplateSpecialization)`: only the
         // specialization named by the explicit instantiation, not its
         // member classes.
         if ast
-            .spec_info(ast.first(d))
+            .spec_info(first)
             .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
         {
             self.di_complete_template_definition(d);
         }
-        if explicit && self.is_dynamic(d) && self.vtable_explicit_inst_kind(ast.first(d)).is_some()
-        {
-            let at = self.explicit_anchor.unwrap_or(ast.first(d));
-            self.explicit_vtables.push((at, ast.first(d)));
+        let emit_vtable = if explicit_member_root == Some(first) {
+            // A direct explicit instantiation can require a vtable whose
+            // linkage was set by an earlier implicit instantiation.
+            self.vtable_linkage(d) != crate::vtable::VtLinkage::External
+        } else {
+            explicit && self.vtable_explicit_inst_kind(first).is_some()
+        };
+        if self.is_dynamic(d) && emit_vtable {
+            let at = self.explicit_anchor.unwrap_or(first);
+            self.explicit_vtables.push((at, first));
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
         for m in members {
@@ -1379,7 +1386,12 @@ impl<'a> Cg<'a> {
             // skips `TSK_ExplicitSpecialization`).
             // Friends appear in the lexical member list, but class
             // instantiation does not emit the functions they declare.
-            if explicit
+            // An explicit instantiation of an already complete member
+            // class keeps its vtable kind, but its members can still
+            // have acquired explicit instantiation definitions.
+            let explicit_member = explicit
+                || explicit_member_root.is_some() && self.is_explicit_inst_definition(ast.first(m));
+            if explicit_member
                 && (self.is_member_explicit_spec(m)
                     || n.misc().friend() != FriendKind::None
                     || self.keyed_explicit_members.contains(&ast.first(m)))
@@ -1387,12 +1399,14 @@ impl<'a> Cg<'a> {
                 continue;
             }
             match n.kind() {
-                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion if explicit => {
+                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion
+                    if explicit_member =>
+                {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_fn(def)?;
                     }
                 }
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit => {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit_member => {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_structor(def)?;
                     }
@@ -1410,7 +1424,7 @@ impl<'a> Cg<'a> {
                 }
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
-                DeclKind::Var if explicit && !self.var_is_inline(m) => {
+                DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
                     if let Some(def) = ast.redecls_of(m).find(|&r| r != ast.first(m)) {
                         self.emit_global_var(def)?;
                     }
@@ -1419,7 +1433,7 @@ impl<'a> Cg<'a> {
                 // definition only when inline ([class.static.data]/3,4).
                 DeclKind::Var if self.var_is_inline(m) => self.emit_global_var(m)?,
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(m)?;
+                    self.emit_class_members(m, explicit_member_root)?;
                 }
                 _ => {}
             }
@@ -1689,19 +1703,64 @@ impl<'a> Cg<'a> {
             return Ok(());
         }
         if !self.discardable_var(d) || self.var_must_emit(d) {
-            if !self.discardable_var(d) && self.owned_by_imported_unit(d) {
-                return Ok(());
+            if self.owned_by_imported_unit(d) {
+                if !self.discardable_var(d) {
+                    return Ok(());
+                }
+                // An internal-linkage variable of an imported named-module
+                // unit (`static`, anonymous namespace, GMF `const`, `static
+                // inline`, `static thread_local`, etc.) is owned and
+                // initialized by that unit's object file (via its `_ZGIW` or
+                // `__tls_init`), unless the main unit also parsed it through
+                // a shared header (`is_merged_into_main`). Defer it to first
+                // use, like `emit_global_fn` does for imported discardable
+                // functions, so an importer does not re-run its dynamic
+                // initializer or destructor while an exported inline function
+                // or template that odr-uses it still finds its definition
+                // (WP-4143). Non-internal discardable variables (inline
+                // variables, inline static data members, implicit
+                // instantiations) keep their eager comdat-keyed guarded
+                // initializer so partially-ordered initialization precedes
+                // the importer's own (WP-1653).
+                if !mangle::is_internal_symbol(ast, d) || ast.modules.is_merged_into_main(d) {
+                    return self.emit_var_def(d);
+                }
+            } else if self.imported_transitive_header_internal_var(d) {
+                // Fall through to defer: this header unit was imported only
+                // by an imported named-module unit, whose `_ZGIW` runs its
+                // internal-linkage initializers.
+            } else {
+                return self.emit_var_def(d);
             }
-            return self.emit_var_def(d);
         }
         self.note_deferred_init(first, d);
         if self.gvars.contains_key(&first) {
             self.to_emit.push(Def::Decl(d));
         } else {
             self.deferred.insert(first, d);
-            self.alias_target_needed(first)?;
+            if !self.owned_by_imported_unit(d) {
+                self.alias_target_needed(first)?;
+            }
         }
         Ok(())
+    }
+
+    /// Whether `d` is an internal-linkage variable of a header unit that
+    /// this compilation reached only through an imported named-module unit
+    /// (not directly imported by unit 0 or by another header unit unit 0
+    /// imports, and not merged into unit 0's own text).
+    fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
+            return false;
+        }
+        let unit = mt.owner(d).unit;
+        unit != 0
+            && mt
+                .units
+                .get(usize::from(unit))
+                .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
+            && !mt.is_main_header_unit(unit)
     }
 
     /// The definitions Sema instantiated at the end of the translation
@@ -1989,8 +2048,16 @@ impl<'a> Cg<'a> {
 
     pub(crate) fn discardable_var(&self, d: DeclId) -> bool {
         // clang `DeclMustBeEmitted`: a `Strong` inline variable is
-        // emitted where it is defined, internal or not.
-        if self.var_strong_inline(d) && self.var_instantiation_linkage(self.ast.first(d)).is_none()
+        // emitted where it is defined, internal or not. An instantiated
+        // out-of-class redeclaration (`template<class T> constexpr int B<T>::n;`)
+        // stays discardable until odr-used, whereas a user-written top-level
+        // redundant redeclaration (`constexpr int O<char>::I<int>::c;`) is emitted.
+        let first = self.ast.first(d);
+        let written_redecl = self.ast.redecls_of(first).any(|r| {
+            r != first && !self.ast.is_in_class_static(r) && self.ast.instantiated_from(r).is_none()
+        });
+        if self.var_strong_inline(d)
+            && (self.var_instantiation_linkage(first).is_none() || written_redecl)
         {
             return false;
         }

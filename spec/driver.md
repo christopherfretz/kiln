@@ -113,7 +113,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-felide-constructors`, `-fno-elide-constructors` | Optional copy elision (`CodegenOptions::elide_constructors`, spec/codegen.md "Elidable copies"; WP-1484). On by default; off, from C++17, a named return value is copied or moved into the return slot and the elidable copies of a temporary are made, as clang does (guaranteed elision is not affected; constant evaluation always elides). Before C++17 it also makes the copy of every temporary that may be elided there (`S s = S();`, `return S();`, an argument, a thrown object; sema builds them as elidable constructor calls, spec/sema-class.md §5.5; WP-1503). Ignored in C. The last one wins |
 | `-fkiln-new-bound-check`, `-fno-kiln-new-bound-check` | kiln: whether an invalid run-time array bound of a new-expression throws `std::bad_array_new_length` (or yields null for a non-throwing allocation function) without calling the allocation function, [expr.new]/8 (`CodegenOptions::bad_array_new_length`, spec/codegen.md "Invalid bound"; WP-1460). On by default from C++11; off (and always before C++11) the allocation function is passed `SIZE_MAX`, as clang does. The last one wins. Codegen jobs only |
 | `-fkiln-rtti-local-marker`, `-fno-kiln-rtti-local-marker` | kiln: whether the `type_info` name (`_ZTS`) of a type local to the unit starts with GCC's `*`, so that libstdc++ compares its `type_info` by address only (`CodegenOptions::rtti_local_name_marker`, spec/landed/abi/WP-1651.md). Unset, it follows the C++ standard library: on with libstdc++ (`-stdlib=libstdc++`, the default), off with `-stdlib=libc++` (which compares addresses already and would print the `*` in `name()`); the switch is for a library the driver cannot see (`-nostdinc++` with one's own include path). The last one wins. C++ codegen jobs only (C has no `type_info`); not part of a PCH or module file's flags |
-| `-fkiln-stack-size=N[k\|m\|g]` | kiln: the stack reserved for the compiling thread (default 1 GiB; at least 4 MiB; the last valid value wins). Running out is the fatal "kiln: stack exhausted during …" (spec/sema-templates.md §10.3), never a crash |
+| `-fkiln-stack-size=N[k\|m\|g]` | kiln: the stack reserved for the compiling thread (default up to 1 GiB; at least 4 MiB; the last valid value wins). Running out is the fatal "kiln: stack exhausted during …" (spec/sema-templates.md §10.3), never a crash |
 | `-v`, `--verbose`, `--version`, `--help` | see below |
 | `-F <dir>` | accepted; warns `ignoring framework directory '<dir>' (kiln does not search frameworks)` (`drv_framework_dir_ignored`, no `-W` group: `-w` silences it, `-Qunused-arguments` does not) |
 | `-ftime-trace[=<path>]`, `-ftime-trace-granularity=<n>`, `-ftime-trace-verbose` | write a Chrome trace per compiled input where clang writes it (see "Time trace"; WP-1115). Without a compiler job that writes one (`-fsyntax-only`), each spelling is `argument unused during compilation` (`-Wunused-command-line-argument`, silenced by `-Qunused-arguments`), as clang; granularity and verbose are unused without `-ftime-trace`. A granularity that is not an unsigned integer is `invalid integral value '<v>' in '<flag>'` (`drv_invalid_int_value`) |
@@ -139,7 +139,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-dump-friend-forms` | kiln: with `-fsyntax-only` (to the output, after the expression-extent dump): prints every friend's written form, one line per `FriendForm` row in declaration order in the spec/ast.md §23.6 layout; not part of the written-reference dump; records nothing (the rows are always kept), part of neither identity; a PCH producer with it takes two passes |
 | `-fkiln-dump-pp-record` | kiln: records the preprocessing record (spec/pp.md "Preprocessing record"; off otherwise) and prints it, one line per entry: with `-E` in place of the preprocessed text, after one `tok` line per output token at a macro location (omitted in `Structure` scope); with `-fsyntax-only` (to the output, after a written-reference dump) or codegen (to standard output, before the IR), the entries only. Combined with `-fkiln-pp-record=structure` (in either order), prints only the kept structure sections (`inc`, `skipped-inc`, `cond`, `once`, `image`, and status; WP-3729). A PCH producer with it (or with `-fkiln-pp-record[=full|structure]`) takes two passes and carries the header's record in its snapshot, which a recording consumer goes on from (narrowing `Full` to `Structure` when the consumer asks for `Structure`, or marking `restored` with a `-v` note when the header had no record or only `Structure` for a `Full` consumer; spec/pp.md "Preprocessing record", stage 4 & "Record scope", WP-2113, WP-3729). `=source-order` prints each condition's reads in source order (WP-2301). The harness's `pp-record:` directive runs it (spec/harness.md; WP-2110) |
 | `-fkiln-pp-record[=full\|structure]` | kiln: records the preprocessing record and drops it (to measure its cost, or to select the scope for `-fkiln-dump-pp-record` or PCH carriage; WP-2110, WP-3729). Bare `-fkiln-pp-record` and `-fkiln-pp-record=full` keep every table (default); `-fkiln-pp-record=structure` keeps inclusions, skipped-group inclusions, conditionals (with nesting), `#pragma once`, `#embed` resources, and declaration-image imports only; any other value is `invalid value`. Last scope flag wins; cleared for implicit module-cache unit builds; outside PCH identity. No output changes, except the `pp.record` row of `-fkiln-memory-report` |
-| `-fkiln-pp-shadow-volatile=<prefix>` | kiln: turns on shadow preprocessing, as either flag below does (spec/pp.md "Shadow preprocessing", WP-3906): every file reached by a path under `<prefix>` is volatile (compared at path-component boundaries, both resolved lexically against the working directory, `-working-directory` included, and, separately, with symbolic links resolved; either match counts, so a volatile file reached through a link stays volatile), as is a file that is, or lies in a directory that is, the file or directory `<prefix>` names (by device and inode: a hard link to a prefix file, another case on a case-insensitive file system); one volatile spelling makes the file volatile for the rest of the run; the prefixes are resolved once, when the run starts (a prefix that does not exist then matches only lexically, and each directory's identity answer is kept for the whole run), and each read of the preprocessing record says whether it may differ without the volatile files' directives (`div=` in `-fkiln-dump-pp-record`). Repeatable. Needs the full record: without `-fkiln-pp-record[=full]` or `-fkiln-dump-pp-record` (or with `=structure`) it is `only allowed with '-fkiln-pp-record=full'`. Cleared for implicit module-cache unit builds and a PCH producer's header pass; outside PCH identity. No output changes |
+| `-fkiln-pp-shadow-volatile=<prefix>` | kiln: turns on shadow preprocessing, as either flag below does (spec/pp.md "Shadow preprocessing", WP-3906): every file reached by a path under `<prefix>` is volatile (compared at path-component boundaries, both resolved lexically against the working directory, `-working-directory` included, and, separately, with symbolic links resolved; either match counts, so a volatile file reached through a link stays volatile), verified case variants of the canonical prefix also match, as does a hard-link alias of a file prefix (device and inode for regular files with multiple links); one volatile spelling makes the file volatile for the rest of the run; the prefixes are resolved once at startup (a missing prefix matches lexically), and each read of the preprocessing record says whether it may differ without the volatile files' directives (`div=` in `-fkiln-dump-pp-record`). Repeatable. Needs the full record: without `-fkiln-pp-record[=full]` or `-fkiln-dump-pp-record` (or with `=structure`) it is `only allowed with '-fkiln-pp-record=full'`. Cleared for implicit module-cache unit builds and a PCH producer's header pass; outside PCH identity. No output changes |
 | `-fkiln-pp-shadow-havoc=f1\|all` | kiln: shadow preprocessing's havoc mode (default `f1`); any other value is `invalid value`; needs the full record as above. Step 1 computes no havoc (its stand-ins make every mode answer alike); the mode is printed on the dump's `shadow` line |
 | `-fkiln-pp-shadow-params` | kiln: shadow preprocessing treats `-D`/`-U` as variant too (V4). Reserved: param roots are not computed yet; printed on the dump's `shadow` line; needs the full record as above |
 | `-fkiln-builtin-literals` | kiln: keeps the builtin-macro literal table (spec/ast.md §22, WP-2821): which builtin macro (`__LINE__`, `__FILE__`, ...) each literal came from, directly, through macros, pasted or stringized. `-fdump-ast` then appends ` from <name>` to a marked literal; otherwise no output changes, except the `builtin_literals` row of `-fkiln-memory-report`. Outside the PCH identity; a snapshot and a module file carry no table |
@@ -1251,6 +1251,15 @@ toolchain's (clang 19 `Linux::AddClangCXXStdlibIncludeArgs` followed by
 list is realized by `kiln_pp::SearchList::build` (`spec/pp.md` "Header
 search"), which drops nonexistent and duplicate directories.
 
+`Toolchain::cxx_stdlib_dirs(lib)` exposes the ordered C++ standard
+library paths in step 1, with their driver spelling, before header search
+drops nonexistent or duplicate directories. It returns an empty list when
+the toolchain finds no headers for that library. This query is independent
+of the invocation's include switches, which `Toolchain::system_include_specs`
+applies. `Toolchain::libcxx_include_base()` exposes the selected libc++
+include base. The ordered list includes the target-specific directory
+holding `__config_site` when present.
+
 **Dropped directories** (WP-3275). The directories `build` drops are
 kept beside the list, `SearchList::dropped()`, one `DroppedDir` each:
 the path as given, its group (`Quoted`, `Angled`, `System`,
@@ -1338,6 +1347,13 @@ after resolving symlinks). The same directory is checked once.
   program's meaning with whatever LLVM happens to be installed.
 - `--version` and `-v` print the selection on the line after
   `InstalledDir:` ("`-v`, `--version`, `--help`").
+
+Library callers can use `Toolchain::try_llvm_dir()` to obtain the
+selected prefix or borrow the `llvm::LlvmError` from the selection.
+`LlvmError` implements `Display` and `std::error::Error`. Its text
+describes the explicit choice and reason, or the searched directories and
+missing `PATH` tools. `Toolchain::llvm_dir()` returns the same prefix as
+an `Option`.
 
 Tests: `crates/kiln_driver/src/llvm.rs` (the search on fake trees: the
 precedence, each step, per-major preference, skipped and explicit
@@ -2362,7 +2378,8 @@ files in a per-user cache, built there on first use (spec/modules.md
   §11.12 "Concurrency", WP-1074).
 - **Dependency output.** An importer's `-MD`/`-MMD` rule lists the
   entry's module file (absolute), the same on a hit and a miss, and
-  under `-MD` the entry's stamped inputs ("Dependency output", WP-1051).
+  under `-MD` the entry's stamped input spellings ("Dependency output",
+  WP-1051).
 - **Pruning** (WP-1050), as clang prunes its module cache. Every
   configuration, and every rebuilt kiln, has its own entry of about
   9 MiB. A compile using the cache checks `<root>/modules.timestamp`
@@ -2674,8 +2691,9 @@ This is clang's `DependencyCollector` and `DependencyFileGenerator`.
   distinct path: a file reached as `real/x.h`, `lnk/x.h` (a symlinked
   directory) and `sub/../real/x.h` is listed three times, even though it
   is entered once and `__FILE__` names it `real/x.h` (WP-820).
-  `<built-in>`, `<command line>` and `<stdin>` are left out, and `./` is
-  removed.
+  `<built-in>`, `<command line>` and `<stdin>` are left out. Leading
+  dot-slash prefixes (including repeated slashes after the dot) are
+  stripped. Interior components and separators are kept (WP-4125).
 - Module files (WP-1051), as clang 22 lists them:
   - Nothing an import reads is listed from inside its module file: no
     header of its global module fragment, no file of a capsule replay
@@ -3391,8 +3409,11 @@ its functions to bytecode.
   `-E`.
 - Exit status is 0 on success and 1 if any error was reported (clang's
   convention; `-Werror` promotions count).
-- The compile thread's stack (`-fkiln-stack-size=`, default 1 GiB) is
-  reserved before anything else runs. When the thread cannot be created
+- The compile thread's stack is reserved before anything else runs. An
+  explicit `-fkiln-stack-size=` overrides the default. On Linux, the default
+  with a finite soft address-space limit is one quarter of that limit,
+  clamped to 4 MiB–1 GiB. The default is 1 GiB when the limit is unlimited
+  or unavailable. When the thread cannot be created
   (typically a `ulimit -v` cap below the reservation) the driver prints
   `<prog>: error: cannot create the compile thread with a <n>-byte stack:
   <os reason> (lower it with -fkiln-stack-size=)` and exits with status 70

@@ -890,3 +890,721 @@ int use() { O<char>::I<int> a; O<char>::I<int>* p = &a; return p->kf() + p->inl(
         );
     }
 }
+
+fn emit_cpp_ir_full(
+    src: &str,
+    std: Std,
+    clang_compat: u32,
+    arch: Arch,
+    vis: kiln_llvm::Visibility,
+) -> String {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("matrix.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine =
+        DiagEngine::new(&sm, &DiagOptions { clang_compat, ..DiagOptions::default() }, sink.clone());
+    let target = Target::for_arch(arch);
+    let opts = ParseOptions { std, clang_compat, ..ParseOptions::default() };
+    let mut tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default());
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(
+        errors.is_empty(),
+        "std={std:?} compat={clang_compat} arch={arch:?} parse errors: {errors:?}"
+    );
+    let cg_opts = CodegenOptions {
+        source_filename: "matrix.cpp".to_owned(),
+        clang_compat,
+        visibility: vis,
+        type_visibility: vis,
+        ..CodegenOptions::default()
+    };
+    emit(&mut tu.ast, &mut tu.oven, &target, &cg_opts).expect("codegen").to_string()
+}
+
+fn find_ir_line<'a>(ir: &'a str, sym: &str) -> Option<&'a str> {
+    let pat_global = format!("@{sym} =");
+    let pat_fn = format!("@{sym}(");
+    ir.lines().find(|l| {
+        l.starts_with(&pat_global)
+            || ((l.starts_with("define ") || l.starts_with("declare ")) && l.contains(&pat_fn))
+    })
+}
+
+const CLASS_SCOPE_MATRIX_CORE_SRC: &str = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    static int sdm;
+    static int sdm0;
+    int f();
+    int inl_def() { return 10; }
+    inline int expl_inl();
+    I();
+    ~I();
+    operator int() const;
+    enum class E : int;
+    struct N {
+      static int n;
+      int g();
+      N();
+      ~N();
+      virtual int nv();
+      struct Deep {
+        static int d;
+        int h();
+      };
+    };
+    struct OutN;
+    template <class V> struct M {
+      static int ms;
+      int mf();
+      int minl() { return 1; }
+    };
+    friend int fr(I const& x) { return x.val; }
+    int val;
+  };
+};
+enum class O<char>::I<int>::E : int { A = 5 };
+struct O<char>::I<int>::OutN {
+  static int on;
+  int og();
+  virtual int ov();
+};
+int O<char>::I<int>::sdm = 1;
+int O<char>::I<int>::sdm0;
+int O<char>::I<int>::f() { return 2; }
+inline int O<char>::I<int>::expl_inl() { return 11; }
+O<char>::I<int>::I() = default;
+O<char>::I<int>::~I() = default;
+O<char>::I<int>::operator int() const { return val + static_cast<int>(E::A); }
+int O<char>::I<int>::N::n = 3;
+int O<char>::I<int>::N::g() { return 4; }
+O<char>::I<int>::N::N() = default;
+O<char>::I<int>::N::~N() = default;
+int O<char>::I<int>::N::nv() { return 12; }
+int O<char>::I<int>::N::Deep::d = 5;
+int O<char>::I<int>::N::Deep::h() { return 6; }
+int O<char>::I<int>::OutN::on = 7;
+int O<char>::I<int>::OutN::og() { return 8; }
+int O<char>::I<int>::OutN::ov() { return 9; }
+template <> int O<char>::I<int>::M<long>::ms = 20;
+template <> int O<char>::I<int>::M<long>::mf() { return 21; }
+
+template <class T> struct X {};
+template <> struct X<int> {
+  static int xs;
+  int xf();
+};
+int X<int>::xs = 30;
+int X<int>::xf() { return 31; }
+
+int use_all() {
+  O<char>::I<int> a;
+  a.val = 1;
+  O<char>::I<int>::N n;
+  O<char>::I<int>::OutN outn;
+  O<char>::I<int>::M<long> m;
+  return a.inl_def() + a.expl_inl() + fr(a) + n.nv() + outn.ov() + m.minl();
+}
+";
+
+const CLASS_SCOPE_EXPL_BEFORE_OUTN_SRC: &str = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    int inl() { return 1; }
+    int ool();
+    struct OutN;
+  };
+};
+template struct O<char>;
+struct O<char>::I<int>::OutN { int og(); };
+int O<char>::I<int>::ool() { return 2; }
+int O<char>::I<int>::OutN::og() { return 3; }
+";
+
+const CLASS_SCOPE_EXPL_AFTER_NO_OUTN_SRC: &str = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    int inl() { return 1; }
+    int ool();
+    struct N { int g(); int ninl() { return 4; } };
+  };
+};
+int O<char>::I<int>::ool() { return 2; }
+int O<char>::I<int>::N::g() { return 3; }
+template struct O<char>;
+";
+
+const CLASS_SCOPE_EXTERN_TMPL_SRC: &str = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    int inl() { return 1; }
+    int ool();
+  };
+};
+extern template struct O<char>;
+int O<char>::I<int>::ool() { return 2; }
+int use() { O<char>::I<int> a; return a.inl() + a.ool(); }
+";
+
+#[test]
+fn class_scope_spec_out_of_line_member_matrix() {
+    // WP-4138: full matrix of out-of-line member definitions of instantiated
+    // class-scope explicit specializations across x86_64/aarch64 and compat 19/22.
+    for arch in [Arch::X86_64, Arch::AArch64] {
+        for compat in [19, 22] {
+            let ir = emit_cpp_ir_full(
+                CLASS_SCOPE_MATRIX_CORE_SRC,
+                Std::Cxx20,
+                compat,
+                arch,
+                kiln_llvm::Visibility::Default,
+            );
+            let syms = parse_ir_sym_kinds(&ir);
+            for fn_sym in [
+                "_ZN1OIcE1IIiE1fEv",
+                "_ZN1OIcE1IIiEC2Ev",
+                "_ZN1OIcE1IIiED2Ev",
+                "_ZNK1OIcE1IIiEcviEv",
+                "_ZN1OIcE1IIiE1N1gEv",
+                "_ZN1OIcE1IIiE1NC2Ev",
+                "_ZN1OIcE1IIiE1ND2Ev",
+                "_ZN1OIcE1IIiE1N2nvEv",
+                "_ZN1OIcE1IIiE1N4Deep1hEv",
+                "_ZN1OIcE1IIiE4OutN2ogEv",
+                "_ZN1OIcE1IIiE4OutN2ovEv",
+                "_ZN1OIcE1IIiE1MIlE2mfEv",
+                "_ZN1XIiE2xfEv",
+            ] {
+                assert_eq!(
+                    syms.get(fn_sym).copied(),
+                    Some(IrSymKind::ExternalDef),
+                    "{fn_sym} arch={arch:?} compat={compat}\n{ir}"
+                );
+            }
+            for fn_sym in [
+                "_ZN1OIcE1IIiE7inl_defEv",
+                "_ZN1OIcE1IIiE8expl_inlEv",
+                "_Z2frRKN1OIcE1IIiEE",
+                "_ZN1OIcE1IIiE1MIlE4minlEv",
+            ] {
+                assert_eq!(
+                    syms.get(fn_sym).copied(),
+                    Some(IrSymKind::LinkOnceOdrDef),
+                    "{fn_sym} arch={arch:?} compat={compat}\n{ir}"
+                );
+            }
+            for (g, val) in [
+                ("_ZN1OIcE1IIiE3sdmE", "i32 1"),
+                ("_ZN1OIcE1IIiE4sdm0E", "i32 0"),
+                ("_ZN1OIcE1IIiE1N1nE", "i32 3"),
+                ("_ZN1OIcE1IIiE1N4Deep1dE", "i32 5"),
+                ("_ZN1OIcE1IIiE4OutN2onE", "i32 7"),
+                ("_ZN1OIcE1IIiE1MIlE2msE", "i32 20"),
+                ("_ZN1XIiE2xsE", "i32 30"),
+            ] {
+                let line = find_ir_line(&ir, g).unwrap_or_else(|| panic!("missing {g}\n{ir}"));
+                assert!(
+                    line.contains(&format!("= dso_local global {val}")),
+                    "expected strong global for {g} (arch={arch:?} compat={compat}): {line}"
+                );
+            }
+            assert!(
+                find_ir_line(&ir, "_ZTVN1OIcE1IIiE4OutNE")
+                    .is_some_and(|l| l.contains("= dso_local unnamed_addr constant")),
+                "expected strong OutN vtable (arch={arch:?} compat={compat})\n{ir}"
+            );
+            assert!(
+                find_ir_line(&ir, "_ZTVN1OIcE1IIiE1NE")
+                    .is_some_and(|l| l.contains("= linkonce_odr dso_local unnamed_addr constant")),
+                "expected linkonce_odr N vtable (arch={arch:?} compat={compat})\n{ir}"
+            );
+        }
+    }
+}
+
+#[test]
+fn class_scope_spec_explicit_and_extern_inst_matrix() {
+    for arch in [Arch::X86_64, Arch::AArch64] {
+        for compat in [19, 22] {
+            let ir_b = emit_cpp_ir_full(
+                CLASS_SCOPE_EXPL_BEFORE_OUTN_SRC,
+                Std::Cxx20,
+                compat,
+                arch,
+                kiln_llvm::Visibility::Default,
+            );
+            let sb = parse_ir_sym_kinds(&ir_b);
+            assert_eq!(sb.get("_ZN1OIcE1IIiE3inlEv").copied(), Some(IrSymKind::WeakOdrDef));
+            assert_eq!(sb.get("_ZN1OIcE1IIiE3oolEv").copied(), Some(IrSymKind::ExternalDef));
+            assert_eq!(sb.get("_ZN1OIcE1IIiE4OutN2ogEv").copied(), Some(IrSymKind::ExternalDef));
+
+            let ir_a = emit_cpp_ir_full(
+                CLASS_SCOPE_EXPL_AFTER_NO_OUTN_SRC,
+                Std::Cxx20,
+                compat,
+                arch,
+                kiln_llvm::Visibility::Default,
+            );
+            let sa = parse_ir_sym_kinds(&ir_a);
+            assert_eq!(sa.get("_ZN1OIcE1IIiE3inlEv").copied(), Some(IrSymKind::WeakOdrDef));
+            assert_eq!(sa.get("_ZN1OIcE1IIiE1N4ninlEv").copied(), Some(IrSymKind::WeakOdrDef));
+            assert_eq!(sa.get("_ZN1OIcE1IIiE3oolEv").copied(), Some(IrSymKind::ExternalDef));
+            assert_eq!(sa.get("_ZN1OIcE1IIiE1N1gEv").copied(), Some(IrSymKind::ExternalDef));
+
+            let ir_e = emit_cpp_ir_full(
+                CLASS_SCOPE_EXTERN_TMPL_SRC,
+                Std::Cxx20,
+                compat,
+                arch,
+                kiln_llvm::Visibility::Default,
+            );
+            let se = parse_ir_sym_kinds(&ir_e);
+            assert_eq!(se.get("_ZN1OIcE1IIiE3oolEv").copied(), Some(IrSymKind::ExternalDef));
+            assert_eq!(se.get("_ZN1OIcE1IIiE3inlEv").copied(), Some(IrSymKind::Decl));
+        }
+    }
+}
+
+#[test]
+fn class_scope_spec_constexpr_static_redecl() {
+    // WP-4138 (1): C++14 out-of-line `constexpr` static data member redeclaration
+    // of a class-scope explicit specialization emits strong `dso_local constant`;
+    // C++17/20 redundant redeclaration after use emits `linkonce_odr` (matching
+    // clang-19 & clang-22).
+    let cxx14_src = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    static constexpr int c = 42;
+    struct N { static constexpr int nc = 7; };
+  };
+};
+constexpr int O<char>::I<int>::c;
+constexpr int O<char>::I<int>::N::nc;
+
+template <class T> struct X {};
+template <> struct X<int> { static constexpr int xc = 100; };
+constexpr int X<int>::xc;
+";
+    let cxx17_src = r"
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> { static constexpr int c = 42; };
+};
+int use() { return O<char>::I<int>::c; }
+constexpr int O<char>::I<int>::c;
+
+template <class T> struct X {};
+template <> struct X<int> { static constexpr int xc = 100; };
+constexpr int X<int>::xc;
+";
+    for arch in [Arch::X86_64, Arch::AArch64] {
+        for compat in [19, 22] {
+            let ir14 = emit_cpp_ir_full(
+                cxx14_src,
+                Std::Cxx14,
+                compat,
+                arch,
+                kiln_llvm::Visibility::Default,
+            );
+            for (sym, val) in
+                [("_ZN1OIcE1IIiE1cE", "42"), ("_ZN1OIcE1IIiE1N2ncE", "7"), ("_ZN1XIiE2xcE", "100")]
+            {
+                let line =
+                    find_ir_line(&ir14, sym).unwrap_or_else(|| panic!("missing {sym}\n{ir14}"));
+                assert!(
+                    line.contains(&format!("= dso_local constant i32 {val}")),
+                    "C++14 strong constant expected for {sym} (arch={arch:?} compat={compat}): {line}"
+                );
+            }
+
+            for std in [Std::Cxx17, Std::Cxx20] {
+                let ir =
+                    emit_cpp_ir_full(cxx17_src, std, compat, arch, kiln_llvm::Visibility::Default);
+                let c_line = find_ir_line(&ir, "_ZN1OIcE1IIiE1cE")
+                    .unwrap_or_else(|| panic!("missing c ({std:?})\n{ir}"));
+                assert!(
+                    c_line.contains("= linkonce_odr dso_local constant i32 42"),
+                    "{std:?} linkonce_odr expected for c (arch={arch:?} compat={compat}): {c_line}"
+                );
+                let xc_line = find_ir_line(&ir, "_ZN1XIiE2xcE")
+                    .unwrap_or_else(|| panic!("missing xc ({std:?})\n{ir}"));
+                assert!(
+                    xc_line.contains("= weak_odr dso_local constant i32 100"),
+                    "{std:?} weak_odr expected for xc (arch={arch:?} compat={compat}): {xc_line}"
+                );
+            }
+        }
+    }
+}
+
+const CLASS_SCOPE_HIDDEN_VIS_TPL: &str = r#"
+struct __attribute__((visibility("hidden"))) H {};
+template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> {
+    static int sdm;
+    int f();
+    I();
+    struct N {
+      static int n;
+      int g();
+      N();
+      __attribute__((visibility("default"))) static int n_in;
+      __attribute__((visibility("default"))) int g_in();
+      struct Deep {
+        static int d;
+        int h();
+      };
+      struct OutDeep;
+    };
+    struct OutN;
+  };
+};
+struct O<H>::I<int>::OutN {
+  static int on;
+  int og();
+};
+struct ATTR O<H>::I<int>::N::OutDeep {
+  static int od;
+  virtual void vf();
+};
+ATTR int O<H>::I<int>::sdm = 1;
+ATTR int O<H>::I<int>::f() { return 2; }
+ATTR O<H>::I<int>::I() = default;
+ATTR int O<H>::I<int>::N::n = 3;
+ATTR int O<H>::I<int>::N::g() { return 4; }
+ATTR O<H>::I<int>::N::N() = default;
+int O<H>::I<int>::N::n_in = 14;
+int O<H>::I<int>::N::g_in() { return 15; }
+ATTR int O<H>::I<int>::N::Deep::d = 5;
+ATTR int O<H>::I<int>::N::Deep::h() { return 6; }
+ATTR int O<H>::I<int>::OutN::on = 7;
+ATTR int O<H>::I<int>::OutN::og() { return 8; }
+int O<H>::I<int>::N::OutDeep::od = 9;
+void O<H>::I<int>::N::OutDeep::vf() {}
+
+template <class T> struct X {};
+template <> struct X<H> {
+  static int xs;
+  int xf();
+  struct XN { static int xn; int xg(); };
+};
+ATTR int X<H>::xs = 10;
+ATTR int X<H>::xf() { return 11; }
+ATTR int X<H>::XN::xn = 12;
+ATTR int X<H>::XN::xg() { return 13; }
+"#;
+
+#[test]
+fn class_scope_spec_hidden_arg_visibility() {
+    // WP-4138 (3): visibility of out-of-line members of a class-scope explicit
+    // specialization instantiated with a hidden template argument `H`.
+    let all_syms = [
+        "_ZN1OI1HE1IIiE3sdmE",
+        "_ZN1OI1HE1IIiE1fEv",
+        "_ZN1OI1HE1IIiEC2Ev",
+        "_ZN1OI1HE1IIiE1N1nE",
+        "_ZN1OI1HE1IIiE1N1gEv",
+        "_ZN1OI1HE1IIiE1NC2Ev",
+        "_ZN1OI1HE1IIiE1N4n_inE",
+        "_ZN1OI1HE1IIiE1N4g_inEv",
+        "_ZN1OI1HE1IIiE1N4Deep1dE",
+        "_ZN1OI1HE1IIiE1N4Deep1hEv",
+        "_ZN1OI1HE1IIiE4OutN2onE",
+        "_ZN1OI1HE1IIiE4OutN2ogEv",
+        "_ZN1OI1HE1IIiE1N7OutDeep2odE",
+        "_ZN1OI1HE1IIiE1N7OutDeep2vfEv",
+        "_ZTVN1OI1HE1IIiE1N7OutDeepE",
+        "_ZN1XI1HE2xsE",
+        "_ZN1XI1HE2xfEv",
+        "_ZN1XI1HE2XN2xnE",
+        "_ZN1XI1HE2XN2xgEv",
+    ];
+    let default_when_attr_default = [
+        "_ZN1OI1HE1IIiE1N1nE",
+        "_ZN1OI1HE1IIiE1N1gEv",
+        "_ZN1OI1HE1IIiE1NC2Ev",
+        "_ZN1OI1HE1IIiE1N4Deep1dE",
+        "_ZN1OI1HE1IIiE1N4Deep1hEv",
+        "_ZN1OI1HE1IIiE1N7OutDeep2odE",
+        "_ZN1OI1HE1IIiE1N7OutDeep2vfEv",
+        "_ZTVN1OI1HE1IIiE1N7OutDeepE",
+        "_ZN1XI1HE2xsE",
+        "_ZN1XI1HE2xfEv",
+        "_ZN1XI1HE2XN2xnE",
+        "_ZN1XI1HE2XN2xgEv",
+    ];
+
+    for arch in [Arch::X86_64, Arch::AArch64] {
+        for compat in [19, 22] {
+            for flag_vis in [kiln_llvm::Visibility::Default, kiln_llvm::Visibility::Hidden] {
+                for (attr_kind, attr_str) in [
+                    ("none", ""),
+                    ("default", r#"__attribute__((visibility("default")))"#),
+                    ("hidden", r#"__attribute__((visibility("hidden")))"#),
+                ] {
+                    let src = CLASS_SCOPE_HIDDEN_VIS_TPL.replace("ATTR", attr_str);
+                    let ir = emit_cpp_ir_full(&src, Std::Cxx20, compat, arch, flag_vis);
+                    for sym in all_syms {
+                        let line = find_ir_line(&ir, sym).unwrap_or_else(|| {
+                            panic!("missing {sym} ({attr_kind}, {flag_vis:?})\n{ir}")
+                        });
+                        let expect_default =
+                            attr_kind == "default" && default_when_attr_default.contains(&sym);
+                        let is_hidden = line.contains(" hidden ");
+                        assert_eq!(
+                            !is_hidden, expect_default,
+                            "visibility mismatch for {sym} (attr={attr_kind} flag={flag_vis:?} arch={arch:?} compat={compat}): {line}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn named_module_class_scope_outn() {
+    // WP-4138: named-module `OutN` defined out-of-line in the interface unit
+    // emits strong `on`, `og`, `ov`, vtable, and RTTI while importers emit
+    // external declarations.
+    let iface = r"
+export module m_outn;
+export template <class T> struct O {
+  template <class U> struct I {};
+  template <> struct I<int> { struct OutN; };
+};
+struct O<char>::I<int>::OutN {
+  static int on;
+  int og();
+  virtual int ov();
+};
+int O<char>::I<int>::OutN::on = 7;
+int O<char>::I<int>::OutN::og() { return 8; }
+int O<char>::I<int>::OutN::ov() { return 9; }
+";
+    let imp = r"
+import m_outn;
+int use() {
+  O<char>::I<int>::OutN x;
+  O<char>::I<int>::OutN* p = &x;
+  return O<char>::I<int>::OutN::on + x.og() + p->ov();
+}
+";
+    let iface_ir = emit_module_ir(iface, "m_outn.cppm", &[]);
+    let iface_syms = parse_ir_sym_kinds(&iface_ir);
+    assert_eq!(
+        iface_syms.get("_ZNW6m_outn1OIcE1IIiE4OutN2ogEv").copied(),
+        Some(IrSymKind::ExternalDef)
+    );
+    assert_eq!(
+        iface_syms.get("_ZNW6m_outn1OIcE1IIiE4OutN2ovEv").copied(),
+        Some(IrSymKind::ExternalDef)
+    );
+    assert!(
+        find_ir_line(&iface_ir, "_ZNW6m_outn1OIcE1IIiE4OutN2onE")
+            .is_some_and(|l| l.contains("= dso_local global i32 7")),
+        "expected strong OutN::on in module interface:\n{iface_ir}"
+    );
+    assert!(
+        find_ir_line(&iface_ir, "_ZTVNW6m_outn1OIcE1IIiE4OutNE")
+            .is_some_and(|l| l.contains("= dso_local unnamed_addr constant")),
+        "expected strong OutN vtable in module interface:\n{iface_ir}"
+    );
+
+    let imp_ir = emit_module_ir(imp, "importer.cpp", &[("m_outn", iface)]);
+    let imp_syms = parse_ir_sym_kinds(&imp_ir);
+    assert_eq!(imp_syms.get("_ZNW6m_outn1OIcE1IIiE4OutN2ogEv").copied(), Some(IrSymKind::Decl));
+    assert!(
+        find_ir_line(&imp_ir, "_ZNW6m_outn1OIcE1IIiE4OutN2onE")
+            .is_some_and(|l| l.contains("= external global i32")),
+        "expected external OutN::on in importer:\n{imp_ir}"
+    );
+    assert!(
+        find_ir_line(&imp_ir, "_ZTVNW6m_outn1OIcE1IIiE4OutNE")
+            .is_some_and(|l| l.contains("= external unnamed_addr constant")),
+        "expected external OutN vtable in importer:\n{imp_ir}"
+    );
+}
+
+fn emit_module_for_std(src: &str, std: Std) -> kiln_llvm::Module {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("var_spec.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { std, ..ParseOptions::default() };
+    let mut tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default());
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "parse errors ({std:?}): {errors:?}");
+    let cg_opts =
+        CodegenOptions { source_filename: "var_spec.cpp".to_owned(), ..CodegenOptions::default() };
+    emit(&mut tu.ast, &mut tu.oven, &target, &cg_opts).expect("codegen")
+}
+
+const VAR_SPEC_CXX20_SRC: &str = r"
+template <class T> struct O {
+  template <class U> static constexpr int v = 1;
+  template <class U> static constexpr int v_unused = 1;
+  template <class U> static constexpr int iv = 1;
+  template <class U> static constexpr int iv_unused = 1;
+  template <class U> static int m;
+  template <class U> static const int cv = 1;
+  template <class U> static int mv;
+};
+template <> template <> constexpr int O<char>::v<long> = 32;
+template <> template <> constexpr int O<char>::v_unused<long> = 33;
+template <> template <> inline constexpr int O<char>::iv<long> = 34;
+template <> template <> inline constexpr int O<char>::iv_unused<long> = 35;
+template <> template <> inline int O<char>::m<long> = 36;
+template <> template <> const int O<char>::cv<long> = 37;
+template <> template <> int O<char>::mv<long> = 38;
+extern template struct O<char>;
+
+struct S {
+  template <class U> static constexpr int v = 1;
+  template <class U> static constexpr int cwg = 1;
+  template <> constexpr int cwg<long> = 39;
+  template <> constexpr int cwg<short> = 40;
+  template <> constexpr int cwg<double> = 41;
+  template <class U> static constexpr int p = 1;
+  template <class U> static constexpr int p<U *> = 42;
+};
+template <> constexpr int S::v<long> = 43;
+template <> constexpr int S::cwg<double>;
+
+template <class T> struct CwgO {
+  template <class U> static constexpr int v = 1;
+  template <> constexpr int v<long> = 44;
+  template <> constexpr int v<short> = 45;
+};
+CwgO<char> cwgo;
+
+template <class T> constexpr int g_c = 1;
+template <> constexpr int g_c<int> = 46;
+template <class T> constexpr int g_ic = 1;
+template <> inline constexpr int g_ic<int> = 47;
+template <> inline constexpr int g_ic<long> = 48;
+template <class T> int g_i = 1;
+template <> inline int g_i<int> = 49;
+
+template <class T> struct M {
+  static const int s;
+  static const int ics;
+  static int is;
+};
+template <> constexpr int M<char>::s = 50;
+template <> inline constexpr int M<char>::ics = 51;
+template <> inline int M<char>::is = 52;
+
+template <class T> struct M2 { static constexpr int s = 1; };
+template <> const int M2<char>::s = 53;
+
+namespace {
+  template <class T> struct AnonO { template <class U> static constexpr int v = 1; };
+  template <> template <> constexpr int AnonO<char>::v<long> = 54;
+}
+
+const int *use_c() {
+  static const int *ps[] = {
+      &O<char>::v<long>, &O<char>::iv<long>, &O<char>::cv<long>,
+      &S::v<long>, &S::cwg<long>, &S::p<int *>, &CwgO<char>::v<long>,
+      &g_c<int>, &g_ic<int>, &M<char>::s, &M<char>::ics, &M2<char>::s,
+      &AnonO<char>::v<long>,
+  };
+  return ps[0];
+}
+int *use_m() {
+  static int *ps[] = {&O<char>::m<long>, &O<char>::mv<long>, &g_i<int>, &M<char>::is};
+  return ps[0];
+}
+";
+
+const VAR_SPEC_CXX14_SRC: &str = r"
+template <class T> struct O { template <class U> static constexpr int v = 1; };
+template <> template <> constexpr int O<char>::v<long> = 32;
+struct S { template <class U> static constexpr int v = 1; };
+template <> constexpr int S::v<long> = 33;
+template <class T> struct M { static const int s; };
+template <> constexpr int M<char>::s = 34;
+const int *use() { return &O<char>::v<long> + (&S::v<long> - &M<char>::s); }
+";
+
+#[test]
+fn constexpr_static_member_var_template_spec_ir_linkage() {
+    use kiln_llvm::Linkage as LlvmLinkage;
+
+    // [dcl.constexpr]/1, [dcl.inline], [temp.expl.spec] (WP-4071):
+    // Verify exact LLVM IR linkage and COMDAT placement across C++20 and C++14
+    // for constexpr static member variable-template explicit/partial
+    // specializations and all sibling forms.
+    check_ir_agreement(VAR_SPEC_CXX20_SRC, false);
+
+    let m20 = emit_module_for_std(VAR_SPEC_CXX20_SRC, Std::Cxx20);
+    let expect_global = |m: &kiln_llvm::Module, sym: &str, linkage: LlvmLinkage, comdat: bool| {
+        let g = m.get_global(sym).unwrap_or_else(|| panic!("expected global {sym} to be emitted"));
+        let gv = m.global(g);
+        assert!(gv.initializer().is_some(), "expected {sym} to be a definition, not a declaration");
+        assert_eq!(gv.linkage, linkage, "wrong linkage for {sym}");
+        assert_eq!(gv.comdat.is_some(), comdat, "wrong comdat presence for {sym}");
+    };
+    let expect_omitted = |m: &kiln_llvm::Module, sym: &str| {
+        assert!(m.get_global(sym).is_none(), "expected unused discardable {sym} to be omitted");
+    };
+
+    // Out-of-class constexpr static member var-template explicit specs: weak_odr + comdat
+    // (emitted even when unused for declaration-only / C++14 TUs, matching GCC 16).
+    expect_global(&m20, "_ZN1OIcE1vIlEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1OIcE8v_unusedIlEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1S1vIlEE", LlvmLinkage::WeakOdr, true);
+
+    // Explicit `inline constexpr` and `inline` specs: linkonce_odr + comdat (discardable).
+    expect_global(&m20, "_ZN1OIcE2ivIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN1OIcE9iv_unusedIlEE");
+    expect_global(&m20, "_ZN1OIcE1mIlEE", LlvmLinkage::LinkOnceOdr, true);
+
+    // In-class CWG 727 constexpr explicit/partial specs: linkonce_odr + comdat (discardable),
+    // promoted to weak_odr + comdat by an out-of-line redundant redeclaration.
+    expect_global(&m20, "_ZN1S3cwgIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN1S3cwgIsEE");
+    expect_global(&m20, "_ZN1S3cwgIdEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1S1pIPiEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN4CwgOIcE1vIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN4CwgOIcE1vIsEE");
+
+    // Non-constexpr const and mutable member var-template explicit specs: strong external, no comdat.
+    expect_global(&m20, "_ZN1OIcE2cvIlEE", LlvmLinkage::External, false);
+    expect_global(&m20, "_ZN1OIcE2mvIlEE", LlvmLinkage::External, false);
+
+    // Non-member var-template explicit specs: constexpr alone is NOT inline; inline/inline constexpr ARE.
+    expect_global(&m20, "_Z3g_cIiE", LlvmLinkage::External, false);
+    expect_global(&m20, "_Z4g_icIiE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_Z4g_icIlE");
+    expect_global(&m20, "_Z3g_iIiE", LlvmLinkage::LinkOnceOdr, true);
+
+    // Static data member explicit specs.
+    expect_global(&m20, "_ZN1MIcE1sE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1MIcE3icsE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN1MIcE2isE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN2M2IcE1sE", LlvmLinkage::External, false);
+
+    // Anonymous-namespace constexpr static member var-template explicit spec: internal, no comdat.
+    expect_global(&m20, "_ZN12_GLOBAL__N_15AnonOIcE1vIlEE", LlvmLinkage::Internal, false);
+
+    // C++14: constexpr static data members are NOT implicitly inline -> strong external, no comdat.
+    let m14 = emit_module_for_std(VAR_SPEC_CXX14_SRC, Std::Cxx14);
+    expect_global(&m14, "_ZN1OIcE1vIlEE", LlvmLinkage::External, false);
+    expect_global(&m14, "_ZN1S1vIlEE", LlvmLinkage::External, false);
+    expect_global(&m14, "_ZN1MIcE1sE", LlvmLinkage::External, false);
+}

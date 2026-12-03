@@ -13,7 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_source::{DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir};
+use kiln_source::{
+    CanonicalPathAliases, DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir,
+};
 
 /// The group a search directory was given in (clang
 /// `frontend::IncludeDirGroup`).
@@ -503,15 +505,15 @@ fn read_names(path: &Path) -> Option<Vec<String>> {
 /// name header search builds stays as written (spec/driver.md "Working
 /// directory").
 ///
-/// Every query is one system call or a short fixed sequence (clang's
-/// `FileManager`): a directory is one `stat`; a header is one `open`
-/// (a miss stops there), one `fstat` of the descriptor (identity by
-/// device and inode) and its reads; a directory listing is one `open`,
-/// its `getdents` and a `close`. Nothing is canonicalized. A run with an
-/// [`Overlay`] uses [`OverlayFs`] instead.
+/// A directory query uses one `stat`. A header load opens the file,
+/// identifies it through the source manager, and reads any fresh buffer
+/// from that descriptor (spec/source.md "`SourceManager` API"). A
+/// directory listing opens the directory, reads its entries and closes
+/// it. An [`Overlay`] uses [`OverlayFs`].
 #[derive(Clone, Debug, Default)]
 pub struct RealFs {
     work_dir: WorkDir,
+    directories: CanonicalPathAliases,
 }
 
 impl RealFs {
@@ -523,20 +525,32 @@ impl RealFs {
 
     /// The disk, relative paths resolved against `work_dir`.
     pub fn in_dir(work_dir: WorkDir) -> RealFs {
-        RealFs { work_dir }
+        RealFs { work_dir, directories: CanonicalPathAliases::default() }
     }
 
     /// The path to open for `path`.
     fn disk<'p>(&self, path: &'p str) -> std::borrow::Cow<'p, Path> {
         self.work_dir.join_str(path)
     }
+    /// The canonical path or an already verified spelling of it.
+    #[allow(clippy::unnecessary_debug_formatting)] // preserve non-UTF-8 path bytes
+    fn dir_key(&mut self, path: &Path) -> Option<String> {
+        let canonical = std::fs::canonicalize(path).ok()?;
+        if let Some(prior) = self.directories.get(&canonical) {
+            return Some(format!("{prior:?}"));
+        }
+        // Debug formatting keeps arbitrary filesystem path bytes in the key.
+        let key = format!("{canonical:?}");
+        self.directories.insert(canonical.into());
+        Some(key)
+    }
 }
 
 impl HeaderFs for RealFs {
     fn dir_identity(&mut self, path: &str) -> Option<String> {
         let disk = self.disk(path);
-        let m = std::fs::metadata(&disk).ok().filter(std::fs::Metadata::is_dir)?;
-        dir_key(&disk, &m)
+        std::fs::metadata(&disk).ok().filter(std::fs::Metadata::is_dir)?;
+        self.dir_key(&disk)
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -614,10 +628,11 @@ fn read_file_shared(path: &Path) -> Option<Arc<[u8]>> {
 /// [`RealFs`].
 ///
 /// Costs over [`RealFs`]: a query the disk answers costs what it costs
-/// there (plus, for a file, a map lookup when the overlay replaces or
-/// removes files); a miss costs nothing more unless the overlay creates a
-/// file whose path has the missed path's last component; a listing costs
-/// one more `stat` (once per directory) when the overlay creates files.
+/// there. For a file probe, an overlay with replacements or removals
+/// additionally checks the canonical identity. A miss can look for
+/// created files by their last component. A directory listing checks
+/// the canonical anchor when the overlay creates files, once per
+/// directory.
 #[derive(Debug)]
 pub struct OverlayFs {
     real: RealFs,
@@ -682,7 +697,7 @@ impl HeaderFs for OverlayFs {
     fn dir_identity(&mut self, path: &str) -> Option<String> {
         match self.resolve(path) {
             (disk, Resolved::Disk { meta, redirected, .. }) if meta.is_dir() => {
-                dir_key(redirected.as_deref().unwrap_or(&disk), &meta)
+                self.real.dir_key(redirected.as_deref().unwrap_or(&disk))
             }
             (_, Resolved::CreatedDir(d)) => Some(d.identity()),
             _ => None,
@@ -760,21 +775,6 @@ impl HeaderFs for OverlayFs {
             },
         }
     }
-}
-
-/// A directory's identity: its device and inode number (clang compares
-/// `DirectoryEntry`s, which `FileManager` unifies by `UniqueID`).
-#[cfg(unix)]
-#[allow(clippy::unnecessary_wraps)] // the non-Unix twin can fail
-fn dir_key(_path: &Path, m: &std::fs::Metadata) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    Some(format!("{}:{}", m.dev(), m.ino()))
-}
-
-/// A directory's identity: its canonical path, where there is no inode.
-#[cfg(not(unix))]
-fn dir_key(path: &Path, _m: &std::fs::Metadata) -> Option<String> {
-    std::fs::canonicalize(path).ok().map(|c| c.to_string_lossy().into_owned())
 }
 
 /// An in-memory file tree for tests. Paths are normalized lexically
