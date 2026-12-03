@@ -17,7 +17,7 @@
 //! | `macro_names` | state | as data |
 //! | `presumed_names` | state | as data |
 //! | `kinds` | state | as data |
-//! | `by_path` | rebuilt | re-`stat` of every on-disk buffer's path, in id order (inode numbers are per machine) |
+//! | `by_path` | rebuilt | canonical path and fresh metadata of each on-disk buffer, in id order |
 //! | `alloc` | state | as data (the allocation frontiers) |
 //! | `last_file`, `prev_file`, `last_expansion` | transient | lookup hints, restored as 0 |
 //! | `guarded` | state | as data |
@@ -64,8 +64,8 @@ const VIRTUAL: u8 = 0;
 const ON_DISK: u8 = 1;
 /// A lazy buffer whose recorded copy was used: path, hash and the text.
 const RECORDED: u8 = 2;
-/// Identify-only entry (`stat`ed for `(dev, ino)` identity only, zero bytes
-/// read and zero file location space consumed): optional disk path.
+/// Identify-only entry with an optional disk path. Identifying it reads
+/// zero content bytes and uses zero file location space.
 const IDENTIFIED: u8 = 3;
 
 /// Buffers (spec/source.md "Snapshots"); see the module docs for the

@@ -1243,13 +1243,11 @@ impl SourceManager {
 
     /// Loads the file at `path`.
     ///
-    /// Identity is by the file itself, as clang's `FileManager` identifies
-    /// a file by its `UniqueID`: on Unix the device and inode number of
-    /// the opened file, elsewhere its canonical path. Loading the same
-    /// file again (through any path, a symbolic link or a `..` spelling)
-    /// returns the same id without reading it again. The file is opened
-    /// once, identified by its canonical path and the open descriptor's
-    /// metadata, and read from that descriptor (spec/source.md "`SourceManager` API").
+    /// The canonical path identifies a buffer. On Unix the opened file's
+    /// device and inode can also identify a hard-link alias. A subsequent
+    /// load of the file (including through a symlink or a `..` spelling)
+    /// returns the existing buffer. A fresh load reads from the same
+    /// descriptor it opened (spec/source.md "`SourceManager` API").
     /// The buffer's [`file_name`](Self::file_name) is `path` as given on
     /// first load. Invalid UTF-8 is replaced with U+FFFD and recorded in
     /// the [`load_report`](Self::load_report).
