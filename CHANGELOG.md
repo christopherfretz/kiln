@@ -112,6 +112,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     definition and `explicit instantiation of undefined member class`
     before it (with `note: non-templated declaration is here` pointing to
     the latest declaration).
+### Fixed (WP-4161)
+
+- Library LLVM discovery errors use the same diagnostic messages and
+  installation hints as the command-line driver.
+
 ### Added (WP-4157)
 
 - The driver toolchain API exposes the selected libc++ include base and the
