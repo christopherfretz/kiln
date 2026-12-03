@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 241)
+u32 FORMAT_VERSION                      little-endian (now 242)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -171,6 +171,9 @@ each recorded partial specialization's closing template argument
 angle (spec/ast.md §18.14.3). Version 241 (WP-4231) carries the
 dependent name locations in a function's leading return type in
 parser order, including macro-expansion locations (spec/ast.md §18.9.4).
+Version 242 (WP-4231) also carries the link from an explicitly specialized
+member template's generated first function declaration to its written
+in-class signature (spec/ast.md §18.9.4).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

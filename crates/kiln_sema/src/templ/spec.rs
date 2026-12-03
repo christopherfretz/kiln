@@ -128,31 +128,13 @@ impl Sema<'_, '_> {
             .instantiated_from_map(first)
             .filter(|&x| kiln_ast::templates::is_template_kind(self.kind_of(x)))
         {
-            if self.kind_of(first) == DeclKind::FunctionTemplate {
-                self.keep_specialized_member_leading_type(first, origin);
+            if let (Some(generated), Some(written)) =
+                (self.templated_function(first), self.templated_function(origin))
+                && generated != written
+            {
+                self.templ.specialized_signature_sources.entry(generated).or_insert(written);
             }
             self.ast.templates.clear_instantiated_from(first);
-        }
-    }
-
-    /// The first declaration in the specialized member template was
-    /// instantiated from the in-class pattern. Its substituted type
-    /// still stands for that pattern's written occurrences after the
-    /// template stops using the enclosing argument levels.
-    fn keep_specialized_member_leading_type(&mut self, t: DeclId, mut origin: DeclId) {
-        if self.templ.leading_type_locs.is_empty() {
-            return;
-        }
-        let Some(pattern) = self.pattern_of(t) else { return };
-        for _ in 0..64 {
-            if let Some(source) = self.pattern_of(origin)
-                && let Some(locs) = self.templ.leading_type_locs.get(&source).cloned()
-            {
-                self.templ.leading_type_locs.entry(pattern).or_insert(locs);
-                return;
-            }
-            let Some(next) = self.ast.templates.instantiated_from_map(origin) else { return };
-            origin = next;
         }
     }
 

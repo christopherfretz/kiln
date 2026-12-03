@@ -153,9 +153,26 @@ impl Sema<'_, '_> {
             if self.templ.leading_type_locs.contains_key(&function) {
                 return Some(function);
             }
-            function = self.ast.instantiated_from(function)?;
+            function = self
+                .templ
+                .specialized_signature_sources
+                .get(&function)
+                .copied()
+                .or_else(|| self.ast.instantiated_from(function))?;
         }
         None
+    }
+
+    /// The declaration that supplies the written signature of `function`.
+    /// A written redeclaration contributes its own signature.
+    pub(crate) fn signature_source(&self, mut function: DeclId) -> DeclId {
+        for _ in 0..64 {
+            let Some(&source) = self.templ.specialized_signature_sources.get(&function) else {
+                break;
+            };
+            function = source;
+        }
+        function
     }
 
     /// Keeps the partial's written template-id separate from its body.

@@ -541,6 +541,9 @@ pub struct TemplState {
     /// The raw locations of names in each leading return type, in
     /// parser order (WP-4231).
     pub(crate) leading_type_locs: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
+    /// The in-class source of a generated function signature whose member
+    /// template has since been explicitly specialized ([temp.expl.spec]/16).
+    pub(crate) specialized_signature_sources: kiln_source::fx::FxHashMap<DeclId, DeclId>,
     /// Closing `>` of each written class or variable partial
     /// specialization's template-id (WP-4193). Its declaration location
     /// supplies the opening bound for written-reference substitution.

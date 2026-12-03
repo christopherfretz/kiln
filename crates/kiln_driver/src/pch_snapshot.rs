@@ -279,7 +279,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// specialization's closing template-argument angle in `WrittenRefsSection`.
 /// version 241 (WP-4231) `TemplState::leading_type_locs`, ordered dependent
 /// name locations in a function's leading return type.
-pub(crate) const FORMAT_VERSION: u32 = 241;
+/// version 242 (WP-4231) the written signature source of an explicitly
+/// specialized member template's generated initial declaration.
+pub(crate) const FORMAT_VERSION: u32 = 242;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

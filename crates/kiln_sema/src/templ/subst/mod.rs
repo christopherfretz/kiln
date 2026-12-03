@@ -596,22 +596,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// own, the use or the default argument), and stands for `q`'s
     /// pattern node ([`Self::note_spec_still_dependent`]).
     pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+        use crate::templ::written::WrittenSide;
         let key = WrittenKey::Type(q);
-        let leading_at = (self.leading_occurrences.is_some()
-            && self.written_scope.is_some_and(|s| s.anchor == loc))
-        .then(|| self.occurrence(key, loc, true));
-        if leading_at.is_some_and(|at| self.written_guessed.borrow().contains(&at)) {
+        let scoped_at = self
+            .written_scope
+            .filter(|s| s.anchor == loc && !matches!(s.side, WrittenSide::Before))
+            .map(|_| self.occurrence(key, loc, true));
+        if scoped_at.is_some_and(|at| self.written_guessed.borrow().contains(&at)) {
             return;
         }
         if r != q && self.sema.templ.written_locs.contains_key(&WrittenKey::Type(q)) {
-            let at = leading_at.unwrap_or_else(|| self.written_peek(key, loc));
+            let at = scoped_at.unwrap_or_else(|| self.written_peek(key, loc));
             let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
             let i = v.partition_point(|&l| l < at);
             if v.get(i) != Some(&at) {
                 v.insert(i, at);
             }
         }
-        self.note_spec_still_dependent(q, loc, r, leading_at);
+        self.note_spec_still_dependent(q, loc, r, scoped_at);
     }
 
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
@@ -626,12 +628,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         q: QualType,
         loc: Loc,
         r: QualType,
-        leading_at: Option<Loc>,
+        scoped_at: Option<Loc>,
     ) {
         if !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
-        let at = leading_at
+        let at = scoped_at
             .unwrap_or_else(|| self.pattern_loc(q, self.written_peek(WrittenKey::Type(q), loc)));
         // A guessed occurrence stands for no entry (as a template name's).
         if self.guessed(at) {
@@ -641,7 +643,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        let at = leading_at
+        let at = scoped_at
             .unwrap_or_else(|| self.pattern_loc(r, self.written_peek(WrittenKey::Type(r), loc)));
         let new = PatternNode::Type(r.without_quals(), at);
         self.sema.ast.written_refs.note_pattern_node(new, w);
@@ -748,6 +750,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// §18.9.4).
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
+        if self.written_scope.is_some_and(|scope| {
+            scope.anchor == loc && scope.limit.is_valid() && scope.bound > scope.limit
+        }) {
+            self.written_guessed.borrow_mut().insert(loc);
+            return loc;
+        }
         if let Some(leading) = &self.leading_occurrences
             && self.written_scope.is_some_and(|scope| scope.anchor == loc)
             && let WrittenKey::Type(ty) = key
