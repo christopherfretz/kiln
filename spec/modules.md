@@ -782,12 +782,15 @@ Direct imports of a header unit still emit and initialize the header unit's
 internal-linkage variables once per importing translation unit, as clang 22
 does. GNU `alias` / `ifunc` target lookup (`deferred_visible_to_alias`)
 ignores deferred definitions owned solely by an imported named-module unit
-(not merged into unit 0) or internal-linkage variables of header units
-reached only through an imported named-module unit, so an alias targeting an
-unused imported inline variable, internal variable, or inline function is
-rejected as undefined unless this translation unit otherwise odr-uses and
-emits it, matching clang 19 and 22 (WP-4165). Compiling the module unit
-itself emits everything, its global module fragment included.
+(not merged into unit 0) when attached to the named module
+(`Ast::module_attachment(d).is_some()`) or having internal linkage, as well
+as dynamically-initialized internal-linkage variables of header units reached
+only through an imported named-module unit; global-module non-internal inline
+entities (from a module's global module fragment or `extern "C"` /
+`extern "C++"` linkage specifications) and constant-initialized transitive
+header-unit statics remain visible to `alias` / `ifunc`, matching clang 19
+and 22 (WP-4165). Compiling the module unit itself emits everything, its
+global module fragment included.
 
 **Classes attached to a named module** ([class.mfct]/1,
 [class.friend]/7): a member or friend function defined in the class

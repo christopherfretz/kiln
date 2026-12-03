@@ -294,8 +294,12 @@ clang's `CodeGenModule` pipeline:
    their eager comdat-keyed guarded initializer (WP-1653). GNU `alias` /
    `ifunc` target resolution (`deferred_visible_to_alias`) skips deferred
    definitions owned solely by an imported named-module unit (not merged
-   into unit 0) and internal-linkage variables of transitive header units
-   reached only through a named module, matching clang 19 and 22 (WP-4165).
+   into unit 0) that are attached to the named module or have internal
+   linkage, as well as dynamically-initialized internal-linkage variables of
+   transitive header units reached only through a named module, while keeping
+   global-module non-internal inline entities and constant-initialized
+   transitive header-unit statics visible, matching clang 19 and 22
+   (WP-4165).
 4. **`emit_deferred`** (clang `EmitDeferred`): deferred vtables first,
    then `to_emit`, recursing depth-first into the names each definition
    newly references.

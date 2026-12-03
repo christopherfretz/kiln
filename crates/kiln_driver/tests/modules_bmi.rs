@@ -4952,36 +4952,87 @@ const WP4165_ALIAS_CASES: &[(&str, &str, bool)] = &[
         "import \"thu.h\";\nextern int a1 __attribute__((alias(\"thu_inl\")));\nextern int a2 __attribute__((alias(\"_ZL8thu_stat\")));\n",
         true,
     ),
+    // F1 accept shapes: global-module non-internal inline entities (GMF header
+    // and extern "C"/"C++" linkage specs in the module) + constant-initialized
+    // transitive header-unit static, for both alias and ifunc.
+    (
+        "gmf_only_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"_Z6gmf_fnv\")));\n",
+        true,
+    ),
+    (
+        "gmf_only_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"_Z7gmf_resv\")));\n",
+        true,
+    ),
+    ("gmf_only_var_alias", "import ma;\nextern int a __attribute__((alias(\"gmf_var\")));\n", true),
+    (
+        "extern_c_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"c_fn\")));\n",
+        true,
+    ),
+    (
+        "extern_c_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"c_res\")));\n",
+        true,
+    ),
+    ("extern_c_var_alias", "import ma;\nextern int a __attribute__((alias(\"c_var\")));\n", true),
+    (
+        "extern_cpp_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"_Z6cpp_fnv\")));\n",
+        true,
+    ),
+    (
+        "extern_cpp_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"_Z7cpp_resv\")));\n",
+        true,
+    ),
+    (
+        "extern_cpp_var_alias",
+        "import ma;\nextern int a __attribute__((alias(\"cpp_var\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_const_stat_alias",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL8thu_stat\")));\n",
+        true,
+    ),
 ];
 
-/// WP-4165: GNU `__attribute__((alias(...)))` targeting unused imported
-/// named-module deferred variables/functions (both inline and internal,
-/// before or after `import`) or transitive header-unit internal variables is
-/// rejected as undefined unless odr-used or merged into unit 0, matching
-/// clang 19 and 22.
+const WP4165_SHARED_H: &str = "#pragma once\n\
+    inline int shared_inl = 10;\nstatic int shared_stat = 20;\n\
+    inline int gmf_fn() { return 1; }\ninline void* gmf_res() { return nullptr; }\n\
+    inline int gmf_var = 2;\n";
+
+const WP4165_THU_H: &str = "#pragma once\nint thu_ext();\n\
+    inline int thu_inl = 42;\nstatic int thu_stat = 9;\n\
+    static int thu_stat_dyn asm(\"thu_stat_dyn_sym\") = thu_ext();\n";
+
+const WP4165_MA_CPPM: &str = "module;\n#include \"shared.h\"\nexport module ma;\n\
+    import \"thu.h\";\nexport inline int inl_const = 42;\n\
+    static int stat_v asm(\"ma_stat_v\") = 3;\nexport inline int inl_fn() { return 5; }\n\
+    extern \"C\" inline int c_fn() { return 3; }\n\
+    extern \"C\" inline void* c_res() { return nullptr; }\n\
+    extern \"C\" inline int c_var = 5;\n\
+    extern \"C++\" inline int cpp_fn() { return 4; }\n\
+    extern \"C++\" inline void* cpp_res() { return nullptr; }\n\
+    extern \"C++\" inline int cpp_var = 6;\n\
+    export int ma_touch() { return shared_inl + shared_stat + stat_v + thu_inl; }\n";
+
+/// WP-4165: GNU `__attribute__((alias(...)))` / `ifunc` targeting unused
+/// imported named-module deferred variables/functions attached to the named
+/// module or having internal linkage, or dynamically-initialized transitive
+/// header-unit internal variables, is rejected as undefined unless odr-used or
+/// merged into unit 0; global-module non-internal inline entities (GMF and
+/// `extern "C"` / `extern "C++"`) and constant-initialized transitive
+/// header-unit statics are accepted, matching clang 19 and 22.
 #[test]
 fn wp4165_alias_to_imported_deferred_matches_clang() {
     let dir = scratch("wp4165-alias-imported");
 
-    std::fs::write(
-        dir.join("shared.h"),
-        "#pragma once\ninline int shared_inl = 10;\nstatic int shared_stat = 20;\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("thu.h"),
-        "#pragma once\nint thu_ext();\ninline int thu_inl = 42;\nstatic int thu_stat = 9;\n\
-         static int thu_stat_dyn asm(\"thu_stat_dyn_sym\") = thu_ext();\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("ma.cppm"),
-        "module;\n#include \"shared.h\"\nexport module ma;\nimport \"thu.h\";\n\
-         export inline int inl_const = 42;\nstatic int stat_v asm(\"ma_stat_v\") = 3;\n\
-         export inline int inl_fn() { return 5; }\n\
-         export int ma_touch() { return shared_inl + shared_stat + stat_v + thu_inl; }\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("shared.h"), WP4165_SHARED_H).unwrap();
+    std::fs::write(dir.join("thu.h"), WP4165_THU_H).unwrap();
+    std::fs::write(dir.join("ma.cppm"), WP4165_MA_CPPM).unwrap();
     for (name, src, _) in WP4165_ALIAS_CASES {
         std::fs::write(dir.join(format!("{name}.cpp")), src).unwrap();
     }
