@@ -85,7 +85,12 @@ impl Sema<'_, '_> {
             let fa = self.ast.spec_info(f).map(|(_, i)| i.args);
             (f, args, pairs, fa)
         } else {
-            let Some(spec) = self.inst_owner(f) else { return false };
+            // A written out-of-line redeclaration inherits the default
+            // from the in-class instantiation's template context.
+            let Some(spec) = self.inst_owner(f).or_else(|| self.inst_owner(self.ast.first(f)))
+            else {
+                return false;
+            };
             let Some((tmpl, args)) = self.spec_args(spec) else { return false };
             let Some(pclass) = self.spec_pattern_class(spec, tmpl) else { return false };
             let mut pairs = self.inst_context_pairs(spec);
