@@ -69,7 +69,7 @@ fn rows_survive_a_snapshot_in_order() {
     let want = "p.h:8:41 FriendForm function qualifier 'Bq<sizeof (sizeof (f(T())))>::' name 'g'@p.h:8:41\n\
                 p.h:9:13 FriendForm specialization name 'h'@p.h:9:13 args <sizeof (sizeof (f(T())))> entity h@p.h:4:23 found [h@p.h:4:23]\n\
                 p.h:10:20 FriendForm specialization qualifier 'Bq<8>::' name 't'@p.h:10:20 args <sizeof (sizeof (f(T())))> entity Bq<8>::t@p.h:2:75 found [Bq<8>::t@p.h:2:75]\n\
-                p.h:11:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@p.h:11:28 entity Bq::g@p.h:2:35 dependent\n\
+                p.h:11:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@p.h:11:28 entity Bq::g@p.h:2:35 found [Bq::g@p.h:2:35] dependent found-complete\n\
                 p.h:12:14 FriendForm constructor qualifier 'Z<T>::' name 'Z<T>'@p.h:12:14 entity Z::Z<T>@p.h:5:31 dependent\n\
                 p.h:14:29 FriendForm function qualifier '::N::' name 'k'@p.h:14:29 global\n\
                 1:27 FriendForm function qualifier 'N::' name 'k'@1:27\n";
@@ -82,6 +82,193 @@ fn rows_survive_a_snapshot_in_order() {
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("snapshot-timing: restore"), "the snapshot was not restored:\n{err}");
     assert_eq!(restored, direct);
+}
+
+#[test]
+fn dependent_function_friend_lookup_set_survives_pch_snapshot() {
+    let dir = scratch("dependent-friend-found-pch");
+    let header = "namespace N { int h(long); int h(double); }
+template<class T> struct S { friend int N::h(T); };
+template<class T> struct Unknown { friend void T::u(); };
+template<class T> struct New { friend void introduced(T); };
+";
+    std::fs::write(dir.join("p.h"), header).unwrap();
+    std::fs::write(dir.join("m.cpp"), "template struct S<long>;\n").unwrap();
+    let dump = ["-std=c++26", "-fsyntax-only", "-fkiln-dump-friend-forms"];
+    let (code, direct, err) = kiln(&dir, &[&dump[..], &["-include", "p.h", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        direct.contains("found [N::h@p.h:1:19, N::h@p.h:1:32] dependent found-complete"),
+        "{direct}"
+    );
+    assert!(
+        direct.lines().any(|line| line.contains("name 'u'") && line.ends_with(" dependent")),
+        "{direct}"
+    );
+    assert!(
+        direct.lines().any(|line| line.contains("name 'introduced'")
+            && line.ends_with(" dependent found-complete")
+            && !line.contains("found [")),
+        "{direct}"
+    );
+    let (code, _, err) = kiln(&dir, &["-std=c++26", "-x", "c++-header", "p.h", "-o", "p.pch"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, restored, err) =
+        kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot-timing: restore"), "{err}");
+    assert_eq!(restored, direct);
+}
+
+#[test]
+fn dependent_function_friend_lookup_set_survives_module_import() {
+    let dir = scratch("dependent-friend-found-image");
+    std::fs::write(dir.join("use.cpp"), "import friend_found;\nN::S<long> s;\n").unwrap();
+    for (qualifier, image) in [("", true), ("N::", false)] {
+        let unit = format!(
+            "export module friend_found;
+export namespace N {{
+  int h(long);
+  int h(double);
+  template<class U> int g(U, long);
+  template<class U> int g(U, double);
+  template<class T> struct S {{
+    friend int {qualifier}h(T);
+    template<class U> friend int {qualifier}g(U, T);
+    friend int hidden(T);
+  }};
+}}
+"
+        );
+        std::fs::write(dir.join("friend_found.cppm"), unit).unwrap();
+        let (code, _, err) = kiln(
+            &dir,
+            &[
+                "-v",
+                "-std=c++26",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "friend_found.cppm",
+                "-o",
+                "friend_found.pcm",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.contains("with a declaration image of "), image, "{err}");
+        let (code, dump, err) = kiln(
+            &dir,
+            &[
+                "-v",
+                "-std=c++26",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-friend-forms",
+                "-fmodule-file=friend_found=friend_found.pcm",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            err.contains("imported 'friend_found' from its declaration image"),
+            image,
+            "{err}"
+        );
+        assert!(
+            dump.contains(
+                "found [N::h@friend_found.cppm:3:7, N::h@friend_found.cppm:4:7] dependent found-complete"
+            ),
+            "{dump}"
+        );
+        assert!(
+            dump.lines().any(|row| row.contains("name 'hidden'")
+                && row.ends_with(" dependent found-complete")
+                && !row.contains("found [")),
+            "{dump}"
+        );
+        assert!(
+            dump.contains(
+                "found [N::g@friend_found.cppm:5:25, N::g@friend_found.cppm:6:25] dependent found-complete"
+            ),
+            "{dump}"
+        );
+    }
+}
+
+#[test]
+fn dependent_friend_lookup_outside_image_keeps_declaration_image() {
+    let dir = scratch("dependent-friend-external-lookup");
+    std::fs::write(dir.join("use.cpp"), "import c3;\nN::B<long> b;\n").unwrap();
+    for (portable, found_in_image) in [("", None), ("  void f(double);\n", Some(5))] {
+        let source = format!(
+            "export module c3;
+export namespace N {{
+  template<class T> struct A {{ friend void f(T) {{}} }};
+  inline A<int> a;
+{portable}  template<class T> struct B {{ friend void f(T); }};
+}}
+"
+        );
+        std::fs::write(dir.join("c3.cppm"), source).unwrap();
+
+        let (code, direct, err) = kiln(
+            &dir,
+            &[
+                "-std=c++26",
+                "-fsyntax-only",
+                "-fkiln-dump-friend-forms",
+                "-x",
+                "c++-module",
+                "c3.cppm",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        let pattern = direct.lines().last().unwrap();
+        assert!(
+            pattern.contains("found [N::f@3:") && pattern.ends_with("dependent found-complete"),
+            "{direct}"
+        );
+
+        let (code, _, err) = kiln(
+            &dir,
+            &[
+                "-v",
+                "-std=c++26",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "c3.cppm",
+                "-o",
+                "c3.pcm",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("with a declaration image of "), "{err}");
+
+        let (code, dump, err) = kiln(
+            &dir,
+            &[
+                "-v",
+                "-std=c++26",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-friend-forms",
+                "-fmodule-file=c3=c3.pcm",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("imported 'c3' from its declaration image"), "{err}");
+        let pattern = dump.lines().last().unwrap();
+        assert!(pattern.ends_with(" dependent"), "{dump}");
+        if let Some(line) = found_in_image {
+            assert!(pattern.contains(&format!("found [N::f@c3.cppm:{line}:8]")), "{dump}");
+        } else {
+            assert!(!pattern.contains("found ["), "{dump}");
+        }
+    }
 }
 
 /// A unit's friends imported from its declaration image have no row the
