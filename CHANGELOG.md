@@ -14,6 +14,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   different inode numbers for the same canonical path. Symlinks and
   hard links share include-guard and pragma-once state.
 
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
