@@ -5302,8 +5302,9 @@ member is an error at its instantiation
   still sees the substitution fail (WP-685,
   `tests/conformance/temp.deduct.general/narrowing-ignored-still-substitution-failure.cpp`),
   `-Winjected-class-name` (the next row's injected-class-name taken
-  despite its keyword), and C++17 bool increment ([expr.pre.incr]/1,
-  `-Wincrement-bool`, WP-4084).
+  despite its keyword), C++17 bool increment ([expr.pre.incr]/1,
+  `-Wincrement-bool`), and string literal conversion to `char*` since
+  C++11 (`-Wwritable-strings`, WP-4084).
   When function template deduction forms a specialization, the ones its
   signature substitution produced move to
   `TemplState.suppressed_diags: FxHashMap<DeclId, Vec<Diag>>`, keyed by

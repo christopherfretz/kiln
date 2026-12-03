@@ -10,8 +10,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4084)
 
-- C++17 bool increments during substitution reject the candidate even when
-  `-Wincrement-bool` is disabled. Warning promotions no longer change
+- C++17 bool increments and the extension converting string literals
+  to `char*` reject the candidate during substitution under any warning
+  mapping. Warning promotions no longer change
   coroutine promise construction, expansion statement analysis or
   `_Generic` association checking.
 - A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`

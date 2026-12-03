@@ -2745,8 +2745,9 @@ fn is_access_error(id: DiagId) -> bool {
 /// scalar initializer and brace elision in a designated initializer
 /// (clang 19 marks each `SFINAEFailure`, WP-1236). So is a qualified
 /// injected-class-name taken for its type or template despite the
-/// `typename`/`template` keyword ([class.qual]/2, WP-1889), as is
-/// incrementing a `bool` in C++17 ([expr.pre.incr]/1, WP-4084).
+/// `typename`/`template` keyword ([class.qual]/2, WP-1889). Clang also
+/// marks C++17 bool increment ([expr.pre.incr]/1) and the C++11
+/// extension converting a string literal to `char*` (WP-4084).
 fn is_sfinae_failure(id: DiagId) -> bool {
     matches!(
         id,
@@ -2766,5 +2767,6 @@ fn is_sfinae_failure(id: DiagId) -> bool {
             | DiagId::sema_ovl_ambiguous_reversed_operator
             | DiagId::sema_ovl_rewrite_equalequal_not_bool_ext
             | DiagId::sema_qualified_ctor_name_despite_keyword
+            | DiagId::sema_writable_string_conversion
     )
 }
