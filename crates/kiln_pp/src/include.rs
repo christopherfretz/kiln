@@ -131,6 +131,20 @@ pub trait IncludeResolver {
     /// `#include`; `__has_include` evaluates to 0).
     fn resolve(&mut self, sm: &SourceManager, req: &IncludeRequest) -> Option<ResolvedInclude>;
 
+    /// Checks a header-unit capsule's include results against this resolver.
+    /// A successful check proves that the same files and text are selected.
+    /// It does not emit lookup events or change header characteristics.
+    /// A resolver without this capability returns `false`.
+    #[doc(hidden)]
+    fn capsule_includes_match(
+        &mut self,
+        _sm: &SourceManager,
+        _capsule: &crate::bmi::Capsule,
+        _main: FileId,
+    ) -> bool {
+        false
+    }
+
     /// Finds and reads the resource named by `req`, or `None` if it does
     /// not exist. The default supports no resources.
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {

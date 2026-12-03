@@ -514,6 +514,21 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
         Some(r)
     }
 
+    fn capsule_includes_match(
+        &mut self,
+        sm: &SourceManager,
+        capsule: &crate::bmi::Capsule,
+        main: FileId,
+    ) -> bool {
+        let characteristics = self.dir_info.clone();
+        let matches =
+            crate::modules::capsule_inputs::live_includes_match(sm, capsule, main, |req| {
+                self.lookup(sm, req)
+            });
+        self.dir_info = characteristics;
+        matches
+    }
+
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
         let found = self.lookup_embed(sm, req);
         self.record_embed(sm, req, found.as_ref().map(|f| (f.0.as_str(), f.2)));

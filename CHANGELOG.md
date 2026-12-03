@@ -17,9 +17,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4188)
 
-- Replay of a prebuilt header unit recomputes constants when the capsule
-  recorded dependency lookups. This keeps their values consistent with
-  the files and search results used by the enclosing unit.
+- Replay of a prebuilt header unit recomputes constants when its
+  dependency inputs have changed or cannot be verified. A matching
+  recorded include tree still reuses the carried results.
 
 ### Fixed (WP-4187)
 
