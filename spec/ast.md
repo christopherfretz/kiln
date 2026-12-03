@@ -12794,6 +12794,18 @@ Internal linkage and inactive queries return default visibility with
 gets `Default` with `explicit = false`. Codegen follows clang and
 uses the latest declaration here. Query the declaration of interest.
 
+`VisibilityQuery::namespace_explicit(d, VisKind) -> Option<Visibility>`
+(WP-4168) exposes the explicit visibility declaration `d` inherits from
+its enclosing namespace openings, sharing the exact same namespace walk as
+`lv` / `value_lv` / `class_lv`. `VisKind::Value` consults `visibility`
+attributes; `VisKind::Type` prefers `type_visibility` over `visibility`
+on each opening. The innermost enclosing namespace opening carrying an
+attribute of the requested kind wins, reopenings without an attribute do
+not inherit an earlier opening's attribute, and `#pragma GCC visibility`
+is suspended inside an opening with `visibility(...)` (and is never
+attached to the namespace itself). Tooling clients can query this directly
+without reimplementing the namespace context walk.
+
 Code generation holds a query per module (`Cg::vis`). For a declaration
 without a definition, it applies the computed visibility only when
 `explicit` is true (`Cg::decl_visibility`). A client can use
@@ -12838,6 +12850,9 @@ results.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
+`visibility_namespace_explicit` (`VisibilityQuery::namespace_explicit`
+across value/type visibility, reopenings, nested namespaces, and
+`#pragma GCC visibility`),
 `visibility_template_arguments`, `visibility_inlines_hidden`,
 `linkage_specialization_tu_local_args`, `is_tu_local_queries`,
 `is_tu_local_basic_link_15`, `linkage_reflection_args`;

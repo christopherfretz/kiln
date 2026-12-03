@@ -17182,9 +17182,10 @@ impl Sema<'_, '_> {
             .then(|| self.ast.described_template(d))
             .flatten();
         let Some(tmpl) = tmpl else {
+            let shown = self.attr_shown(&node, "preferred_name");
             let msg = self
                 .diag(DiagId::sema_attribute_wrong_decl_type, node.loc)
-                .arg("'preferred_name'")
+                .arg(format!("'{shown}'"))
                 .arg("class templates");
             self.emit(msg);
             return false;
