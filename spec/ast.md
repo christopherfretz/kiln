@@ -10629,7 +10629,7 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     exporter's verified absolute disk path (`ImageFile::path` for
     declaration-image files, `CapsuleFile::disk_path` for replayed module
     files) must both refer to the same regular on-disk file through equal
-    canonical paths or an unambiguous device/inode identity. Both paths
+    canonical paths or an unambiguous hard-link identity. Both paths
     must reach disk content without overlay replacement or removal.
     If the importer runs in another working directory where an
     exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to

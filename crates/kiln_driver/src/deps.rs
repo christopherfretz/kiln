@@ -119,12 +119,12 @@ impl DepList {
         if (system && !self.system) || is_special(name) {
             return;
         }
-        let name = remove_dots(name);
-        if self.seen.insert(name.clone()) {
+        let name = trim_leading_dots(name);
+        if self.seen.insert(name.to_owned()) {
             if system {
-                self.system_files.insert(name.clone());
+                self.system_files.insert(name.to_owned());
             }
-            self.files.push(name);
+            self.files.push(name.to_owned());
         }
     }
 
@@ -151,9 +151,9 @@ impl DepList {
     /// pass read the header as an `-include` (WP-1393). `false` when it is
     /// not listed so.
     pub(crate) fn move_to_front(&mut self, name: &str) -> bool {
-        let name = remove_dots(name);
-        let Some(i) = self.files.iter().position(|f| *f == name) else { return false };
-        if self.system_files.contains(&name) {
+        let name = trim_leading_dots(name);
+        let Some(i) = self.files.iter().position(|f| f == name) else { return false };
+        if self.system_files.contains(name) {
             return false;
         }
         let f = self.files.remove(i);
@@ -167,17 +167,14 @@ fn is_special(name: &str) -> bool {
     name.starts_with('<') && name.ends_with('>')
 }
 
-/// `llvm::sys::path::remove_dots` without `..` removal: drops `./`
-/// components (and a leading `./`) and repeated separators.
-fn remove_dots(name: &str) -> String {
-    let absolute = name.starts_with('/');
-    let parts: Vec<&str> = name.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
-    let mut s = String::with_capacity(name.len());
-    if absolute {
-        s.push('/');
+/// Cleans the leading relative prefix as Clang's dependency collector
+/// does. Interior dot components and separators distinguish spellings.
+fn trim_leading_dots(mut name: &str) -> &str {
+    let original = name;
+    while let Some(rest) = name.strip_prefix("./") {
+        name = rest.trim_start_matches('/');
     }
-    s.push_str(&parts.join("/"));
-    if s.is_empty() { name.to_owned() } else { s }
+    if name.is_empty() { original } else { name }
 }
 
 /// A [`PpCallbacks`] that records entered and skipped files into a shared
@@ -504,7 +501,7 @@ mod tests {
         l.module_file_read(&read("./m.pcm", false));
         l.module_file_read(&read("/c/std.pcm", true));
         l.module_file_read(&read("/c/std.pcm", true));
-        assert_eq!(l.files(), ["/c/std.pcm", "/sys/std.cppm", "/sys/v1/a.h"]);
+        assert_eq!(l.files(), ["/c/std.pcm", "/sys/std.cppm", "/sys/./v1/a.h"]);
         let mut l = DepList { module_files: ModuleFileDeps::All, ..DepList::new(false) };
         l.module_file_read(&read("./m.pcm", false));
         l.module_file_read(&read("/c/std.pcm", true));

@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4124, WP-4125)
+
+- Overlays and header search identify files and directories by canonical
+  path when a filesystem reports unstable inode numbers. Linux resolves
+  new header spellings from their open files. Dependency files retain
+  distinct paths with interior dots and separators. Module cache identity checks
+  can verify a still-named Linux descriptor after inode drift.
 ### Fixed (WP-4086)
 
 - `FriendView::binding` now answers for non-macro declaring
@@ -85,6 +92,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   destructor linkage when a runtime use leaves its body deferred.
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
+
+### Fixed (WP-4103)
+
+- Parser lookahead and specialization-scope annotation now resolve members
+  and member templates declared inside explicit member class
+  specializations (including when the primary template only forward-declares
+  the member class, defines it differently, or nests it across multiple
+  member-class levels) and inside explicit/partial class template
+  specializations. Both qualified type/member lookups (in declarations,
+  parameters, `sizeof`, functional casts, and template arguments) and
+  explicit/partial specializations of those member templates now resolve
+  against the specialization's definition rather than the primary pattern.
+
+### Fixed (WP-4117)
+
+- Lambdas in non-inline functions and variables with external or module
+  linkage in C++20 named module units (including in-class member functions
+  of exported non-template classes, nested classes, static data members,
+  namespace-scope variables, and instantiated module-purview template
+  default arguments) now receive Itanium ABI closure mangling numbers
+  (`Ul..E[n]_`, `linkonce_odr`) instead of internal `$_N` names across
+  module interfaces and all BMI import modes (`-fkiln-bmi-kind=1`,
+  `-fkiln-bmi-kind=2`, and declaration images), matching Clang 20+/22 while
+  preserving Clang 19 numbering under `-fclang-compat=19` (zero PCH/BMI
+  schema change).
 
 ### Added (WP-4058)
 
