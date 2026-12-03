@@ -6934,8 +6934,10 @@ tool that reports on a call) finds the entry of its name by location.
   1. an expression of an instantiation, of a member of a class template
      specialization the compiler instantiated, or a default argument or
      default member initializer used at a call or a construction (the
-     children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), the
-     elements of an expanded expansion statement (`template for`, one
+     children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), a default
+     argument inherited by a written explicit specialization of a member
+     of an instantiated class, the elements of an expanded expansion
+     statement (`template for`, one
      instantiation of its body per element; its pattern is joined), or
      the body of a defaulted function (`= default`, synthesized): their
      names are the pattern's, joined there, and a specialization's
