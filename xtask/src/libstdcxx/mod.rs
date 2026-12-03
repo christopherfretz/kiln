@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::util::process::{self, MemLimit, RssProbe};
-use crate::util::{Profile, build_kiln_with, repo_root, target_dir};
+use crate::util::{CompilerId, CompilerKind, Profile, build_kiln_with, repo_root, target_dir};
 use run::{Config, HeaderResult};
 
 const USAGE: &str = "\
@@ -293,17 +293,18 @@ fn execute(opts: &Options) -> Result<(), String> {
         Some(c) => c.clone(),
         None => build_kiln_with(&root, &target, "libstdcxx", opts.profile)?,
     };
-    let clang = if opts.no_clang {
-        None
+    let kiln_id = crate::util::identify(&kiln).ok();
+    let (clang, clang_id) = if opts.no_clang {
+        (None, None)
     } else {
         match crate::util::identify(&opts.clang) {
-            Ok(_) => Some(opts.clang.clone()),
+            Ok(id) => (Some(opts.clang.clone()), Some(id)),
             Err(e) => {
                 eprintln!(
                     "xtask libstdcxx: warning: {} not runnable ({e}); no reference column",
                     opts.clang.display()
                 );
-                None
+                (None, None)
             }
         }
     };
@@ -314,7 +315,9 @@ fn execute(opts: &Options) -> Result<(), String> {
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
     let cfg = Config {
         kiln: kiln.clone(),
+        kiln_kind: kiln_id.as_ref().map_or(CompilerKind::Other, |id| id.kind),
         clang,
+        reference_kind: clang_id.as_ref().map_or(CompilerKind::Other, |id| id.kind),
         resource_dir: root.join("resource"),
         headers_dir: headers_dir.clone(),
         gcc_toolchain: opts.gcc_toolchain.clone(),
@@ -336,7 +339,7 @@ fn execute(opts: &Options) -> Result<(), String> {
     );
     let results = run_all(&cfg, &headers, opts.jobs, opts.verbose);
     let wall = start.elapsed();
-    let info = run_info(opts, &cfg, &root, wall);
+    let info = run_info(opts, &cfg, &root, wall, kiln_id, clang_id);
     let _ = std::fs::remove_dir_all(&scratch);
 
     let summary = report::Summary::of(&results);
@@ -401,7 +404,14 @@ pub fn selection_note() -> String {
     )
 }
 
-fn run_info(opts: &Options, cfg: &Config, root: &Path, wall: Duration) -> report::RunInfo {
+fn run_info(
+    opts: &Options,
+    cfg: &Config,
+    root: &Path,
+    wall: Duration,
+    kiln_id: Option<CompilerId>,
+    clang_id: Option<CompilerId>,
+) -> report::RunInfo {
     let commit = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -413,8 +423,6 @@ fn run_info(opts: &Options, cfg: &Config, root: &Path, wall: Duration) -> report
             || "unknown".to_owned(),
             |o| String::from_utf8_lossy(&o.stdout).trim().to_owned(),
         );
-    let version =
-        |c: &Path| crate::util::identify(c).map_or_else(|_| "unknown".to_owned(), |id| id.version);
     let mut command = format!("cargo xtask libstdcxx --std {} -j {}", opts.std, opts.jobs);
     if let Some(f) = &opts.filter {
         let _ = write!(command, " --filter '{f}'");
@@ -434,9 +442,9 @@ fn run_info(opts: &Options, cfg: &Config, root: &Path, wall: Duration) -> report
     }
     report::RunInfo {
         std: opts.std.clone(),
-        kiln_version: version(&cfg.kiln),
+        kiln_version: kiln_id.map_or_else(|| "unknown".to_owned(), |id| id.version),
         kiln_commit: commit,
-        clang_version: cfg.clang.as_deref().map_or_else(|| "not run".to_owned(), version),
+        clang_version: clang_id.map_or_else(|| "not run".to_owned(), |id| id.version),
         reference: cfg.reference_label(),
         libstdcxx: run::libstdcxx_version(cfg),
         headers_dir: cfg.headers_dir.display().to_string(),

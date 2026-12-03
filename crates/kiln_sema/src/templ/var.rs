@@ -139,6 +139,23 @@ impl Sema<'_, '_> {
             .unwrap_or(orig)
     }
 
+    /// An out-of-line definition of an instantiated member template can
+    /// belong directly to a class-scope explicit specialization
+    /// (`O<char>::I<int>::v`, [temp.expl.spec]/2). Its initializer is on
+    /// the concrete template's redeclaration chain, not on the template
+    /// in `O<T>::I<int>`. Without an initializer it is a declaration.
+    fn own_member_var_template_def(&self, tmpl: DeclId) -> Option<DeclId> {
+        if self.inst_template(tmpl) == tmpl {
+            return None;
+        }
+        let pattern = self.pattern_of(tmpl)?;
+        self.ast.redecls_of(pattern).find(|&r| {
+            !self.ast.is_in_class_static(r)
+                && !self.ast.decls.get(r).has(DeclFlags::INVALID)
+                && self.ast.decls.var(r).is_some_and(|v| v.init.is_some())
+        })
+    }
+
     /// Declares the implicit specialization of `tmpl` for converted
     /// arguments `args` (canonical `canonical`, the first `written` of
     /// them written) at `poi` ([temp.inst]/7): the most specialized
@@ -169,9 +186,10 @@ impl Sema<'_, '_> {
                 // The redeclaration with the initializer (one after
                 // `template<> template<class U>` defines a specialized
                 // member template, [temp.expl.spec]/16).
-                let p = self
-                    .pattern_of(self.inst_template(tmpl))
-                    .map(|p| self.var_pattern_defining_redecl(p));
+                let p = self.own_member_var_template_def(tmpl).or_else(|| {
+                    self.pattern_of(self.inst_template(tmpl))
+                        .map(|p| self.var_pattern_defining_redecl(p))
+                });
                 (p, self.pattern_of(tmpl))
             }
             Err(()) => (None, None),
@@ -408,6 +426,12 @@ impl Sema<'_, '_> {
     /// specialization `v`, if one has been seen.
     pub(crate) fn var_pattern_def(&self, v: DeclId) -> Option<DeclId> {
         let (_, info) = self.ast.spec_info(v)?;
+        if info.kind != SpecKind::ExplicitSpecialization
+            && self.ast.partial_spec_info(info.from).is_none()
+            && let Some(def) = self.own_member_var_template_def(info.template)
+        {
+            return Some(def);
+        }
         self.ast.redecls_of(info.from).find(|&r| self.ast.is_var_definition(r))
     }
 
@@ -628,7 +652,9 @@ impl Sema<'_, '_> {
 
     /// Whether `d`'s semantic context is a class.
     fn is_in_record_ctx(&self, d: DeclId) -> bool {
-        self.ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord)
+        self.ast.decls.get(d).ctx().is_some_and(|c| {
+            self.ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        })
     }
 
     /// Whether `d` is a variable template specialization (clang's
@@ -665,13 +691,15 @@ impl Sema<'_, '_> {
             ty
         };
         let mut vspec = self.var_spec(ds, d);
-        // [dcl.constexpr]/1 (C++17, P0386): an in-class constexpr static data
-        // member (including a class-scope specialization of a member variable
-        // template) is implicitly inline.
+        // [dcl.constexpr]/1 (C++17, P0386): a `constexpr` static data member
+        // (including an explicit or partial specialization of a static data
+        // member variable template, in-class or out-of-class) is implicitly
+        // `inline`. Non-member `constexpr` variable template specializations
+        // are not implicitly `inline` (WP-4071).
         if vspec.is_constexpr()
             && !vspec.is_inline()
+            && self.is_in_record_ctx(sid.template)
             && self.implies_inline_static()
-            && self.kind_of(self.ctx) == DeclKind::CXXRecord
         {
             vspec = vspec.with_inline(true).with_inline_implied(true);
         }
@@ -1106,6 +1134,7 @@ impl Sema<'_, '_> {
             // `InstantiateVariableDefinition` first; WP-907).
             if effect && !declaration {
                 self.module_note_explicit_inst_def(v);
+                self.instantiate_late_var_spec(v, name_loc);
                 self.instantiate_var_spec_init(v, name_loc);
             }
             if !self.check_explicit_var_inst_type(sid.template, v, declared) || !effect {

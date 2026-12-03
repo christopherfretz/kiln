@@ -323,35 +323,31 @@ impl Sema<'_, '_> {
                                 prev_ok = Some(p);
                                 let pspec =
                                     self.ast.decls.var(p).map(|x| x.spec).unwrap_or_default();
-                                if replaced_deferred {
-                                    // Replacing a deferred C++17+ inline/constexpr
-                                    // in-class definition: the explicit specialization
-                                    // does not inherit `constexpr` or `inline` from
-                                    // the template's in-class declaration; only its
-                                    // own `inline` or `constexpr` makes it inline.
-                                    if pspec.is_constexpr() && !spec.is_constexpr() {
-                                        self.ast.decls.clear_var_constexpr(self.ast.first(p));
-                                    }
-                                    if spec.is_constexpr()
-                                        && self.implies_inline_static()
-                                        && !spec.is_inline()
-                                    {
-                                        spec = spec.with_inline(true).with_inline_implied(true);
-                                    }
-                                } else {
-                                    if pspec.is_constexpr() {
-                                        spec = spec.with_constexpr(true);
-                                    }
-                                    // Inherited, or implied by `constexpr` from C++17
-                                    // (an explicit specialization of a member whose
-                                    // in-class declaration is not inline yet): not
-                                    // written here unless `inline` is (clang
-                                    // `isInlineSpecified`, WP-1517).
-                                    let implied = pspec.is_inline()
-                                        || (spec.is_constexpr() && self.implies_inline_static());
-                                    if implied && !spec.is_inline() {
-                                        spec = spec.with_inline(true).with_inline_implied(true);
-                                    }
+                                if replaced_deferred && pspec.is_constexpr() && !spec.is_constexpr()
+                                {
+                                    self.ast.decls.clear_var_constexpr(self.ast.first(p));
+                                }
+                                // An explicit specialization of a static data
+                                // member does not inherit `constexpr` or
+                                // `inline` from the primary template's in-class
+                                // declaration; later redeclarations of the
+                                // explicit specialization still inherit from
+                                // earlier ones ([temp.expl.spec]).
+                                let inherit_prev = !(replaced_deferred
+                                    || (self.has_explicit_spec_head()
+                                        && self.ast.is_in_class_static(p)));
+                                if inherit_prev && pspec.is_constexpr() {
+                                    spec = spec.with_constexpr(true);
+                                }
+                                // Inherited, or implied by `constexpr` from
+                                // C++17 (an explicit specialization of a member
+                                // whose in-class declaration is not inline
+                                // yet): not written here unless `inline` is
+                                // (clang `isInlineSpecified`, WP-1517).
+                                let implied = (inherit_prev && pspec.is_inline())
+                                    || (spec.is_constexpr() && self.implies_inline_static());
+                                if implied && !spec.is_inline() {
+                                    spec = spec.with_inline(true).with_inline_implied(true);
                                 }
                             }
                         }
