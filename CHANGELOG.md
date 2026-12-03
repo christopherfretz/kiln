@@ -20,6 +20,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   explicit/partial specializations of those member templates now resolve
   against the specialization's definition rather than the primary pattern.
 
+### Added (WP-4058)
+
+- Dependent function and function-template friend rows expose the
+  definition-time name lookup set through `FriendFormView::found`.
+  The set records first declarations before signature matching.
+  `FriendFormView::found_complete` distinguishes an exhaustive lookup
+  from unavailable evidence. PCH snapshots preserve both, and module
+  declaration images retain available candidates even when the set is
+  incomplete (spec/ast.md §23).
+
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
