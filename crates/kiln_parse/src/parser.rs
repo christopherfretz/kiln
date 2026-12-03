@@ -2430,10 +2430,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let (end, split, class, _, qual) = self.scan_name_qual_at(i)?;
         let q = qual?;
-        let unresolved = matches!(class, NameClass::Dependent | NameClass::Undeclared)
-            || self.s.pattern_member_has_explicit_spec(q);
         if split
-            || !unresolved
+            || !matches!(class, NameClass::Dependent | NameClass::Undeclared)
             || end < i + 3
             || !self.unresolved_specialization_scope(q)
             || self.tok_at(end - 2).kind != TokKind::Punct(Punct::ColonColon)

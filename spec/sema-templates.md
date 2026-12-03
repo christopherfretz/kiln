@@ -1646,6 +1646,17 @@ follow.
      qualifier component is a non-dependent class, or a class or alias
      template with non-dependent arguments (`O<int>::M::N`), no class
      below it is dependent, even though it is found in the pattern.
+     When lookahead cannot match an already-defined specialization via
+     `lookahead_existing_spec` (spec/parse.md) and falls back to a
+     member class of a non-current pattern (`X<A>::Member::`,
+     `X<A>::Mid::Member::`), that member class is an unresolved
+     specialization scope (`unresolved_specialization_scope`) when the
+     final name is not resolved in the pattern (for example, `Member` is
+     forward-declared in the primary template and explicitly specialized
+     for `X<A>`, or defined in a partial specialization; WP-4103):
+     `annotate_template_scope` parses the qualifier ahead, while names
+     already resolved to a value or type in the pattern are never turned
+     into ambiguous declarations.
    - `friend T::X;` and `friend Outer::value_type;` ([class.friend]/3),
      where the name is the whole friend declaration, name a type without
      `typename`. This is clang's implicit typename in a class member

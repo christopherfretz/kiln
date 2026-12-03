@@ -366,7 +366,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if matches!(class, NameClass::Value(_)) {
             self.p.note_classified(self.i, end);
         }
-        if (matches!(class, NameClass::Undeclared) || self.p.template_scope_end(self.i).is_some())
+        if (matches!(class, NameClass::Undeclared)
+            || (matches!(class, NameClass::Dependent)
+                && self.p.template_scope_end(self.i).is_some()))
             && self.undeclared_type_start(end)
         {
             return Tpr::True;
@@ -459,11 +461,6 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             }
             Some((end, NameClass::Undeclared, _))
                 if end > self.i + 1 && self.p.unresolved_scope_name(self.i) =>
-            {
-                Tpr::Ambiguous
-            }
-            Some((end, _, _))
-                if end > self.i + 1 && self.p.template_scope_end(self.i).is_some() =>
             {
                 Tpr::Ambiguous
             }
@@ -618,7 +615,8 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
                 Some((end, class, _))
                     if self.punct_at(end) == Some(Punct::Less)
                         && ((class == NameClass::Undeclared && end == self.i + 1)
-                            || self.p.template_scope_end(self.i).is_some()) =>
+                            || (matches!(class, NameClass::Undeclared | NameClass::Dependent)
+                                && self.p.template_scope_end(self.i).is_some())) =>
                 {
                     match self.p.skip_template_args(end) {
                         Some((close, false)) => self.i = close + 1,

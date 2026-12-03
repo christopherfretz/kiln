@@ -14971,80 +14971,87 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether member class `q` of a class template's pattern may be
-    /// differently defined in a specialization of its enclosing class
-    /// template (because that template has a partial specialization, an
-    /// explicit specialization, or an explicit specialization of member `q`).
-    /// Used by `Parser::template_scope_end` when a complex template-argument
-    /// list could not be matched read-only (WP-4103).
-    pub fn pattern_member_has_explicit_spec(&self, q: DeclId) -> bool {
-        use kiln_ast::templates::SpecKind;
+    /// When `q` is a member class of a non-current class template's primary
+    /// pattern (e.g. `D<N>::Regular` or `B<T>::Mid::Regular`) and `name` was
+    /// not found in `q` itself (for example `q` is only forward-declared),
+    /// looks `name` up in the corresponding member class of each recorded
+    /// specialization and partial specialization of the enclosing template
+    /// (analogous to [`Self::specialization_member`] for `X<args>::name`).
+    /// Returns `None` if no specialization defines `name` or if two
+    /// specializations disagree on its [`NameClass`] kind, so the parser's
+    /// `template_scope_end` / `annotate_template_scope` resolves the real
+    /// specialization instead (WP-4103).
+    fn classify_pattern_member_in_specs(&self, q: DeclId, name: Symbol) -> Option<NameClass> {
         if self.kind_of(q) != DeclKind::CXXRecord {
-            return false;
+            return None;
         }
         let mut path = Vec::new();
         let mut cur = q;
         let mut tmpl = None;
         for _ in 0..64 {
-            let Some(name) = self.ast.decls.get(cur).name().as_ident() else { return false };
-            path.push(name);
-            let Some(parent) = self.ast.decls.get(cur).ctx() else { return false };
+            let seg = self.ast.decls.get(cur).name().as_ident()?;
+            path.push(seg);
+            let parent = self.ast.decls.get(cur).ctx()?;
             if self.kind_of(parent) != DeclKind::CXXRecord {
-                return false;
+                return None;
             }
             if let Some(t) = self.ast.described_template(self.ast.first(parent))
                 && self.kind_of(t) == DeclKind::ClassTemplate
             {
+                if self.may_name_current_instantiation(t) {
+                    return None;
+                }
                 tmpl = Some(t);
                 break;
             }
             cur = parent;
         }
-        let Some(tmpl) = tmpl else { return false };
+        let tmpl = tmpl?;
         path.reverse();
         let first = self.ast.first(tmpl);
-        if !self.ast.templates.partials_of(first).is_empty() {
-            return true;
-        }
-        for &s in self.ast.templates.specs_of(first) {
-            if self
-                .ast
-                .spec_info(s)
-                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-            {
-                return true;
-            }
+        let t = &self.ast.templates;
+        let specs = t.specs_of(first).iter().copied();
+        let partials = t.partials_of(first).iter().filter_map(|&i| t.partial(i).map(|p| p.partial));
+        let mut found_class: Option<NameClass> = None;
+        for s in specs.chain(partials) {
             let Some(mut ctx) = self.ast.definition(s) else { continue };
-            let mut specialized = false;
+            let mut ok = true;
             for &seg in &path {
                 let Some(next) = self
-                    .ast
-                    .lookup_local(ctx, DeclName::ident(seg))
-                    .iter_ordinary()
-                    .find(|&d| self.kind_of(d) == DeclKind::CXXRecord)
+                    .lookup_qualified(ctx, seg, LookupKind::Ordinary)
+                    .decls
+                    .into_iter()
+                    .find(|&d| self.kind_of(self.ast.strip_shadow(d)) == DeclKind::CXXRecord)
+                    .and_then(|d| self.ast.definition(self.ast.strip_shadow(d)))
                 else {
-                    specialized = false;
+                    ok = false;
                     break;
                 };
-                if self
-                    .ast
-                    .member_spec_info(self.ast.first(next))
-                    .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
-                {
-                    specialized = true;
-                    break;
-                }
-                let Some(def) = self.ast.definition(next) else {
-                    specialized = false;
-                    break;
-                };
-                ctx = def;
+                ctx = next;
             }
-            if specialized {
-                return true;
+            if !ok {
+                continue;
+            }
+            let Some(d) =
+                self.lookup_qualified(ctx, name, LookupKind::Ordinary).decls.first().copied()
+            else {
+                continue;
+            };
+            let k = self.kind_of(self.ast.strip_shadow(d));
+            let c = match k {
+                DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate => NameClass::TypeTemplate(d),
+                DeclKind::VarTemplate => NameClass::VarTemplate(d),
+                DeclKind::FunctionTemplate => NameClass::FunctionTemplate(d),
+                _ if is_type_kind(k) => NameClass::Type(QualType::DEPENDENT, d),
+                _ => NameClass::Value(d),
+            };
+            match found_class {
+                None => found_class = Some(c),
+                Some(prev) if same_name_class_kind(prev, c) => {}
+                Some(_) => return None,
             }
         }
-        false
+        found_class
     }
 
     /// `sizeof(name)` for the parser's lookahead: `name` names a variable
@@ -15192,9 +15199,13 @@ impl Sema<'_, '_> {
         if found.decls.is_empty()
             && let Some(q) = qualifier
             && self.kind_of(q) == DeclKind::CXXRecord
-            && self.has_dependent_bases(q)
         {
-            return NameClass::Dependent;
+            if self.has_dependent_bases(q) {
+                return NameClass::Dependent;
+            }
+            if let Some(c) = self.classify_pattern_member_in_specs(q, name) {
+                return c;
+            }
         }
         self.classify_found(&found)
     }
@@ -17710,5 +17721,18 @@ fn is_global_alloc_op(op: Option<OverloadedOperator>) -> bool {
                 | OverloadedOperator::Delete
                 | OverloadedOperator::ArrayDelete
         )
+    )
+}
+
+/// Whether two [`NameClass`] results agree on their syntactic kind for
+/// lookahead disambiguation across multiple specializations of a member class.
+fn same_name_class_kind(a: NameClass, b: NameClass) -> bool {
+    matches!(
+        (a, b),
+        (NameClass::Type(..), NameClass::Type(..))
+            | (NameClass::TypeTemplate(_), NameClass::TypeTemplate(_))
+            | (NameClass::VarTemplate(_), NameClass::VarTemplate(_))
+            | (NameClass::FunctionTemplate(_), NameClass::FunctionTemplate(_))
+            | (NameClass::Value(_), NameClass::Value(_))
     )
 }
