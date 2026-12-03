@@ -712,6 +712,10 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-596 | driver: `-MG` (list missing headers as dependencies) not implemented; add in deps.rs inclusion_directive (WP-578 find; deferred) | WP-578 | done (WP-920, #413) |
 | WP-920 | driver: toolchain probe flags (-dumpversion, -print-*), -MJ/-dD/-dI/-MG, kiln identity (Q3), reflection on by default at C++26 (Q7), Meson/autotools OSS rows | WP-596 | done (#413) |
 | WP-4161 | driver: render LLVM selection errors from the CLI diagnostic catalog | WP-4157 | done (#1138) |
+| WP-4219 | driver: add public `Toolchain::clang_driver(&self) -> Option<PathBuf>` returning `<llvm>/bin/clang++` | WP-4215 | done |
+| WP-4218 | pp/driver: record `SearchDirOrigin` (`User`, `CxxStdlib`, `ResourceDir`, `System`, `ExternCSystem`) on `SearchDirSpec`, `SearchDir`, and `LookupLog::list_origins` | WP-4215 | done |
+| WP-4220 | driver: expose public `kiln_driver::search_list(&Args) -> SearchList` sharing `toolchain_of` and the driver search-list builder | WP-4215 | done |
+| WP-4221 | driver: specify and pin `kiln++ -E -dM -fclang-compat=N` vs `clang++-N -E -dM` parity across C++17–C++26 except documented intended classes | WP-4215 | done |
 | WP-597 | sema: explicit-specialization ambiguity notes list candidates in the wrong order when a template is defined after being declared (templ/funcs.rs; clang lists first-declared first); explicit specialization of ctor/conversion templates untested (WP-580 find; deferred) | WP-580 | deferred |
 | WP-598 | codegen: stray unused `declare void @llvm.memset.p0.i64` for a variable built by a constexpr constructor template (clang emits none) (WP-580 find; deferred) | WP-580 | deferred |
 | WP-599 | diags: C++20 mode misses -Wc++23-extensions "consteval if is a C++23 extension" and -Winvalid-constexpr "never produces a constant expression" (clang 19 emits both); deferred | WP-588 | open |

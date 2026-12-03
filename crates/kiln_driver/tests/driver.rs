@@ -3335,3 +3335,331 @@ fn undef_prefix_option_shows_its_value() {
     );
     assert!(o.stderr.contains("[-Werror,-Wundef-prefix=FOO_]"), "{}", o.stderr);
 }
+
+struct FakeSearchTree {
+    _root: scratch::ScratchDir,
+    sysroot: String,
+    res: String,
+    res_c22: String,
+    res_inc: String,
+    user_q: String,
+    user_i: String,
+    user_s: String,
+    multiarch: String,
+    root_inc: String,
+    usr_inc: String,
+}
+
+impl FakeSearchTree {
+    fn new(name: &str) -> FakeSearchTree {
+        let root = scratch(name);
+        let sysroot = root.join("sysroot");
+        let res = root.join("res");
+        let user_q = root.join("q");
+        let user_i = root.join("i");
+        let user_s = root.join("s");
+        let target = kiln_driver::toolchain::Target::host();
+        let triple = target.triple;
+        let gcc_dir = sysroot.join(format!("usr/lib/gcc/{triple}/14"));
+        let cxx_base = sysroot.join("usr/include/c++/14");
+        let cxx_target = sysroot.join(format!("usr/include/{triple}/c++/14"));
+        let cxx_back = sysroot.join("usr/include/c++/14/backward");
+        let res_c22 = res.join("include-clang22");
+        let res_inc = res.join("include");
+        let usr_local = sysroot.join("usr/local/include");
+        let gcc_triple_inc = sysroot.join(format!("usr/{triple}/include"));
+        let multiarch = sysroot.join(format!("usr/include/{}", target.multiarch));
+        let root_inc = sysroot.join("include");
+        let usr_inc = sysroot.join("usr/include");
+        for p in [
+            &user_q,
+            &user_i,
+            &user_s,
+            &gcc_dir,
+            &cxx_base,
+            &cxx_target,
+            &cxx_back,
+            &res_c22,
+            &res_inc,
+            &usr_local,
+            &gcc_triple_inc,
+            &multiarch,
+            &root_inc,
+            &usr_inc,
+        ] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::fs::write(gcc_dir.join("crtbegin.o"), b"").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        FakeSearchTree {
+            _root: root,
+            sysroot: s(&sysroot),
+            res: s(&res),
+            res_c22: s(&res_c22),
+            res_inc: s(&res_inc),
+            user_q: s(&user_q),
+            user_i: s(&user_i),
+            user_s: s(&user_s),
+            multiarch: s(&multiarch),
+            root_inc: s(&root_inc),
+            usr_inc: s(&usr_inc),
+        }
+    }
+
+    fn parse_cxx(&self, extra: &[&str]) -> kiln_driver::args::Args {
+        let mut argv: Vec<String> = vec![
+            format!("--sysroot={}", self.sysroot),
+            format!("-resource-dir={}", self.res),
+            "-iquote".into(),
+            self.user_q.clone(),
+            "-I".into(),
+            self.user_i.clone(),
+            "-isystem".into(),
+            self.user_s.clone(),
+        ];
+        argv.extend(extra.iter().map(|s| (*s).to_owned()));
+        kiln_driver::args::Args::parse_as("kiln++", &argv)
+    }
+}
+
+/// WP-4218 + WP-4220: `kiln_driver::search_list(&args)` builds the realized
+/// search list with exact `SearchDirOrigin` tags across `-nobuiltininc`,
+/// `-nostdinc++`, `-nostdlibinc`, `-nostdinc`, `-iquote`, `-I`, `-isystem`,
+/// compat 19 vs 22, and C vs C++ mode.
+#[test]
+fn search_list_public_api_and_origins() {
+    use kiln_driver::args::Args;
+    use kiln_pp::{Characteristic, SearchDirOrigin};
+
+    let t = FakeSearchTree::new("wp4220-search-list");
+    let by_origin = |sl: &kiln_pp::SearchList, origin: SearchDirOrigin| -> Vec<String> {
+        sl.dirs().iter().filter(|e| e.origin == origin).map(|e| e.path.clone()).collect()
+    };
+
+    // Full C++ search list (compat 22 default): every origin is represented.
+    let full = kiln_driver::search_list(&t.parse_cxx(&["-x", "c++", "empty.cpp"]));
+    assert_eq!(full.angled_start(), 1);
+    let head: Vec<(&str, Characteristic, SearchDirOrigin)> =
+        full.dirs()[..3].iter().map(|e| (e.path.as_str(), e.characteristic, e.origin)).collect();
+    assert_eq!(
+        head,
+        [
+            (t.user_q.as_str(), Characteristic::User, SearchDirOrigin::User),
+            (t.user_i.as_str(), Characteristic::User, SearchDirOrigin::User),
+            (t.user_s.as_str(), Characteristic::System, SearchDirOrigin::User),
+        ]
+    );
+    assert_eq!(by_origin(&full, SearchDirOrigin::CxxStdlib).len(), 3);
+    assert_eq!(
+        by_origin(&full, SearchDirOrigin::ResourceDir),
+        [t.res_c22.as_str(), t.res_inc.as_str()]
+    );
+    assert_eq!(by_origin(&full, SearchDirOrigin::System).len(), 2);
+    assert_eq!(
+        by_origin(&full, SearchDirOrigin::ExternCSystem),
+        [t.multiarch.as_str(), t.root_inc.as_str(), t.usr_inc.as_str()]
+    );
+    assert!(
+        full.dirs()
+            .iter()
+            .filter(|e| e.origin == SearchDirOrigin::ExternCSystem)
+            .all(|e| e.characteristic == Characteristic::ExternCSystem)
+    );
+
+    // `-nobuiltininc` drops only the two `ResourceDir` entries.
+    let no_bi =
+        kiln_driver::search_list(&t.parse_cxx(&["-nobuiltininc", "-x", "c++", "empty.cpp"]));
+    let removed: Vec<_> = full
+        .dirs()
+        .iter()
+        .filter(|e| !no_bi.dirs().iter().any(|n| n.path == e.path))
+        .map(|e| (e.path.as_str(), e.origin))
+        .collect();
+    assert_eq!(
+        removed,
+        [
+            (t.res_c22.as_str(), SearchDirOrigin::ResourceDir),
+            (t.res_inc.as_str(), SearchDirOrigin::ResourceDir),
+        ]
+    );
+    assert!(by_origin(&no_bi, SearchDirOrigin::ResourceDir).is_empty());
+
+    // `-fclang-compat=19` drops the clang-22 overlay, leaving `<resource>/include`.
+    let c19 =
+        kiln_driver::search_list(&t.parse_cxx(&["-fclang-compat=19", "-x", "c++", "empty.cpp"]));
+    assert_eq!(by_origin(&c19, SearchDirOrigin::ResourceDir), [t.res_inc.as_str()]);
+
+    // `-nostdinc++` drops only `CxxStdlib`.
+    let no_cxx = kiln_driver::search_list(&t.parse_cxx(&["-nostdinc++", "-x", "c++", "empty.cpp"]));
+    assert!(by_origin(&no_cxx, SearchDirOrigin::CxxStdlib).is_empty());
+    assert_eq!(by_origin(&no_cxx, SearchDirOrigin::ResourceDir).len(), 2);
+    assert_eq!(by_origin(&no_cxx, SearchDirOrigin::System).len(), 2);
+    assert_eq!(by_origin(&no_cxx, SearchDirOrigin::ExternCSystem).len(), 3);
+
+    // `-nostdlibinc` keeps only user dirs and `ResourceDir`.
+    let no_stdlib =
+        kiln_driver::search_list(&t.parse_cxx(&["-nostdlibinc", "-x", "c++", "empty.cpp"]));
+    assert!(by_origin(&no_stdlib, SearchDirOrigin::CxxStdlib).is_empty());
+    assert_eq!(by_origin(&no_stdlib, SearchDirOrigin::ResourceDir).len(), 2);
+    assert!(by_origin(&no_stdlib, SearchDirOrigin::System).is_empty());
+    assert!(by_origin(&no_stdlib, SearchDirOrigin::ExternCSystem).is_empty());
+
+    // `-nostdinc` drops all toolchain dirs, keeping only `-iquote`/`-I`/`-isystem`.
+    let no_std = kiln_driver::search_list(&t.parse_cxx(&["-nostdinc", "-x", "c++", "empty.cpp"]));
+    assert!(no_std.dirs().iter().all(|e| e.origin == SearchDirOrigin::User));
+    assert_eq!(
+        no_std.dirs().iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        vec![t.user_q.as_str(), t.user_i.as_str(), t.user_s.as_str()]
+    );
+
+    // C mode (`-x c` or `kiln` driver mode with no inputs) has no `CxxStdlib`.
+    let c_mode = kiln_driver::search_list(&t.parse_cxx(&["-x", "c", "empty.c"]));
+    assert!(by_origin(&c_mode, SearchDirOrigin::CxxStdlib).is_empty());
+    assert_eq!(by_origin(&c_mode, SearchDirOrigin::ResourceDir).len(), 2);
+    let c_driver = kiln_driver::search_list(&Args::parse_as(
+        "kiln",
+        &[format!("--sysroot={}", t.sysroot), format!("-resource-dir={}", t.res)],
+    ));
+    assert!(by_origin(&c_driver, SearchDirOrigin::CxxStdlib).is_empty());
+}
+
+fn parse_dm_defines(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("#define ") else { continue };
+        let (name, val) = rest.split_once(' ').unwrap_or((rest, ""));
+        map.insert(name.to_owned(), val.to_owned());
+    }
+    map
+}
+
+fn is_intended_predef_diff(
+    name: &str,
+    compat: u32,
+    std: &str,
+    kv: Option<&str>,
+    cv: Option<&str>,
+) -> bool {
+    if name == "__VERSION__" {
+        return true;
+    }
+    if kv.is_some()
+        && cv.is_none()
+        && matches!(name, "__KILN__" | "__KILN_MAJOR__" | "__KILN_MINOR__" | "__KILN_PATCH__")
+    {
+        return true;
+    }
+    // WP-361/380: GCC 14's P1467 extended-float limit macros and C++23+ alias macros.
+    if kv.is_some()
+        && cv.is_none()
+        && (name == "__FLT16_IS_IEC_60559__"
+            || name.starts_with("__BFLT16_")
+            || name.starts_with("__FLT32_")
+            || name.starts_with("__FLT64_")
+            || name.starts_with("__FLT128_")
+            || name.starts_with("__FLT32X_")
+            || name.starts_with("__FLT64X_")
+            || (matches!(std, "c++23" | "c++26")
+                && matches!(
+                    name,
+                    "__STDCPP_FLOAT16_T__"
+                        | "__STDCPP_FLOAT32_T__"
+                        | "__STDCPP_FLOAT64_T__"
+                        | "__STDCPP_FLOAT128_T__"
+                        | "__STDCPP_BFLOAT16_T__"
+                )))
+    {
+        return true;
+    }
+    // `__cpp_*` feature-test macros (docs/STANDARD_SUPPORT.md): clang 22's values
+    // at every compat level, plus kiln's C++26-ahead macros.
+    if name.starts_with("__cpp_") {
+        return compat == 19
+            || (name == "__cpp_trivial_relocatability" && kv.is_none() && cv.is_some())
+            || (std == "c++26"
+                && matches!(
+                    name,
+                    "__cpp_consteval"
+                        | "__cpp_constexpr_exceptions"
+                        | "__cpp_contracts"
+                        | "__cpp_expansion_statements"
+                        | "__cpp_impl_reflection"
+                        | "__cpp_template_parameters"
+                        | "__cpp_trivial_union"
+                ));
+    }
+    // Host clang package revision or point-release differences for the same major.
+    if let (Some(k), Some(c)) = (kv, cv) {
+        return match name {
+            "__clang_version__" => {
+                let prefix = format!("\"{compat}.");
+                k.starts_with(&prefix) && c.starts_with(&prefix)
+            }
+            "__clang_minor__" | "__clang_patchlevel__" => {
+                k.parse::<u32>().is_ok() && c.parse::<u32>().is_ok()
+            }
+            _ => false,
+        };
+    }
+    false
+}
+
+/// WP-4221: `kiln++ -E -dM` at `-fclang-compat=N` matches `clang++-N -E -dM`
+/// across `-std=c++17`, `-std=c++20`, `-std=c++23`, `-std=c++26` except for
+/// the documented intended classes (`spec/driver.md` "Predefines").
+#[test]
+fn predefines_match_clang_except_intended_classes() {
+    use std::collections::BTreeSet;
+
+    let mut checked = 0;
+    for (compat, clang_bin) in [(19u32, "clang++-19"), (22u32, "clang++-22")] {
+        let probe = std::process::Command::new(clang_bin).arg("--version").output();
+        if !probe.is_ok_and(|o| o.status.success()) {
+            eprintln!(
+                "skipping WP-4221 predefines diff for -fclang-compat={compat}: {clang_bin} not installed"
+            );
+            continue;
+        }
+        checked += 1;
+        let compat_flag = format!("-fclang-compat={compat}");
+        for std in ["c++17", "c++20", "c++23", "c++26"] {
+            let std_flag = format!("-std={std}");
+            let ko = kiln(&["-E", "-dM", &compat_flag, &std_flag, "-x", "c++", "/dev/null"], "");
+            assert_eq!(ko.code, 0, "kiln++ {compat_flag} {std_flag}: {}", ko.stderr);
+            let co = std::process::Command::new(clang_bin)
+                .args(["-E", "-dM", &std_flag, "-x", "c++", "/dev/null"])
+                .output()
+                .unwrap();
+            assert!(
+                co.status.success(),
+                "{clang_bin} {std_flag} failed: {}",
+                String::from_utf8_lossy(&co.stderr)
+            );
+            let km = parse_dm_defines(&ko.stdout);
+            let cm = parse_dm_defines(&String::from_utf8_lossy(&co.stdout));
+            assert_eq!(
+                km.get("__clang_major__").map(String::as_str),
+                Some(compat.to_string().as_str()),
+                "__clang_major__ mismatch at {compat_flag} {std_flag}"
+            );
+            let keys: BTreeSet<&str> = km.keys().chain(cm.keys()).map(String::as_str).collect();
+            let unexpected: Vec<String> = keys
+                .into_iter()
+                .filter_map(|name| {
+                    let (kv, cv) =
+                        (km.get(name).map(String::as_str), cm.get(name).map(String::as_str));
+                    (kv != cv && !is_intended_predef_diff(name, compat, std, kv, cv))
+                        .then(|| format!("{name}: kiln={kv:?} {clang_bin}={cv:?}"))
+                })
+                .collect();
+            assert!(
+                unexpected.is_empty(),
+                "unexpected -E -dM diffs for {compat_flag} {std_flag} vs {clang_bin}:\n{}",
+                unexpected.join("\n")
+            );
+        }
+    }
+    if checked == 0 {
+        eprintln!("skipping WP-4221 predefines diff: neither clang++-19 nor clang++-22 installed");
+    }
+}

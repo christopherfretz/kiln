@@ -140,9 +140,11 @@ and `header_unit_key_in` resolve against the source manager's.
 
 **Realizing the list.** `SearchList::build(specs, cplusplus, fs)`
 implements clang `InitHeaderSearch::AddPath`, `Realize` and
-`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain }`
+`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain, origin }`
 in `cc1` order (`toolchain` marks the toolchain's own directories,
-WP-3275).
+WP-3275; `origin: SearchDirOrigin` distinguishes `User`, `CxxStdlib`,
+`ResourceDir`, `System`, and `ExternCSystem`, carried onto `SearchDir::origin`
+and `LookupLog::list_origins`, WP-4218).
 
 - A nonexistent directory is dropped with an
   `ignoring nonexistent directory` note.
@@ -252,7 +254,8 @@ search record what the PCH snapshot's lookup-tolerant search path needs
 `None`) and `Preprocessor::take_lookup_log` hand it over. A
 `LookupLog` holds a table of directory names and, in the order first
 seen, one `Lookup` per distinct key, and the search list the lookups
-used (`list`, `angled_start`), the `--embed-dir` list
+used (`list`, `list_origins` carrying each directory's `SearchDirOrigin`
+per WP-4218, `angled_start`), the `--embed-dir` list
 (`embed_dirs`, WP-2829) and the search directories the command named
 that the list does not search (`dropped`, WP-3275, below):
 
