@@ -652,7 +652,9 @@ impl Sema<'_, '_> {
 
     /// Whether `d`'s semantic context is a class.
     fn is_in_record_ctx(&self, d: DeclId) -> bool {
-        self.ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord)
+        self.ast.decls.get(d).ctx().is_some_and(|c| {
+            self.ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        })
     }
 
     /// Whether `d` is a variable template specialization (clang's
@@ -689,13 +691,15 @@ impl Sema<'_, '_> {
             ty
         };
         let mut vspec = self.var_spec(ds, d);
-        // [dcl.constexpr]/1 (C++17, P0386): an in-class constexpr static data
-        // member (including a class-scope specialization of a member variable
-        // template) is implicitly inline.
+        // [dcl.constexpr]/1 (C++17, P0386): a `constexpr` static data member
+        // (including an explicit or partial specialization of a static data
+        // member variable template, in-class or out-of-class) is implicitly
+        // `inline`. Non-member `constexpr` variable template specializations
+        // are not implicitly `inline` (WP-4071).
         if vspec.is_constexpr()
             && !vspec.is_inline()
+            && self.is_in_record_ctx(sid.template)
             && self.implies_inline_static()
-            && self.kind_of(self.ctx) == DeclKind::CXXRecord
         {
             vspec = vspec.with_inline(true).with_inline_implied(true);
         }
