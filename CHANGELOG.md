@@ -8,15 +8,129 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4218, WP-4219, WP-4220, WP-4221)
+
+- Added `Toolchain::clang_driver(&self) -> Option<PathBuf>` returning
+  `<llvm>/bin/clang++` of the selected LLVM installation (WP-4219).
+- Added `kiln_pp::SearchDirOrigin` (`User`, `CxxStdlib`, `ResourceDir`,
+  `System`, `ExternCSystem`) on `SearchDirSpec`, `SearchDir`, and
+  `LookupLog::list_origins` (recording the exact origin of each realized search
+  directory, including `<resource>/include-clang22` and `<resource>/include` as
+  `ResourceDir`; bumps PCH snapshot `FORMAT_VERSION` `238 -> 239`, zero BMI
+  schema change; WP-4218).
+- Exposed `kiln_driver::search_list(&Args) -> SearchList` sharing `toolchain_of`
+  and `pp_cmd::build_search_list` with compile jobs (WP-4220).
+- Specified `-E -dM -fclang-compat=N` predefined-macro parity against
+  `clang++-N -E -dM` in `spec/driver.md` and pinned it across C++17–C++26
+  against `clang++-19` and `clang++-22` (WP-4221).
+
 ### Fixed (WP-4156)
+### Fixed (WP-4189)
+
+- Alias template deduction guides check the alias's defaults, associated
+  constraints and defining type. Successful substitutions contribute
+  written-reference rows for the guide specialization.
+
+### Fixed (WP-4182)
 
 - A namespace-qualified friend function lookup that finds no declaration
   records a complete empty written-reference route set.
+### Fixed (WP-4187)
+
+- Imports rebuild a header unit from source when its primary header
+  differs from a supplied module file, including same-size edits.
+
 ### Added (WP-4183)
 
 - `PpRecord::spelled_in` distinguishes file, macro argument,
   replacement-list, and macro-made spellings. It follows nested argument
   substitutions and preserves exact byte offsets in source files.
+### Fixed (WP-4113, WP-4120, WP-4174)
+
+- Defer instantiation of initializer-less `static inline` data members in class
+  templates (`[temp.inst]/4`), stop deferring non-inline C++14 `static constexpr`
+  in-class initializers (so C++14 out-of-line definitions without initializer of
+  direct `static constexpr` members of class-scope explicit specializations such
+  as `constexpr int O<char>::I<int>::dc;` emit strong definitions while duplicate
+  initializers are diagnosed, WP-4174), and stop inheriting `constexpr`/`inline`
+  when an explicit specialization replaces a deferred C++17+ `static
+  inline`/`constexpr` definition. Explicit specializations of `static inline`
+  members now compile with Clang-matching IR linkage, duplicate/post-instantiation
+  specializations and C++14 duplicate in-class initializers are diagnosed as in
+  Clang, and unspecialized initializer-less `static inline` members emit
+  `linkonce_odr` definitions.
+- Diagnose explicit specializations of destructors, constructors, conversion
+  functions, and `operator=` after explicit (and, for non-destructors,
+  implicit) instantiation with Clang's wording and point-of-instantiation
+  notes.
+- Match Clang's class-scope explicit specialization lookup for conversion
+  functions and special members (CWG 727), diagnosing unmatched class-scope
+  and out-of-line specializations while preserving exact mangling and linkage
+  for matching templates.
+
+### Fixed (WP-4159)
+
+- Out-of-line declarations of static data members of implicitly instantiated
+  nested member classes inside class-scope explicit specializations (such as
+  `constexpr int O<char>::I<int>::Nn::x;` and
+  `const int O<char>::I<int>::Nn::x;`) are now recognized as explicit member
+  specializations (`Sema::is_explicit_member_var_spec_decl`):
+  - C++17+ declaration-only `constexpr` declarations without an initializer are
+    accepted rather than rejected as uninitialized `constexpr` definitions
+    (while pre-C++17 mode rejects uninitialized `constexpr` explicit member
+    specialization declarations, and odr-using an undefined inline variable or
+    specializing after an instantiating use is diagnosed, matching Clang 19
+    and 22).
+  - Out-of-line `const` declarations without an initializer are declaration-only
+    (`external constant`) rather than emitting duplicate strong definitions
+    across translation units, and non-`constexpr` out-of-line definitions do
+    not inherit `constexpr`/`inline` from the primary pattern.
+  - `Ast::has_written_out_of_class_member_def` now requires `is_var_definition`
+    for variable redeclarations so non-defining out-of-line redeclarations do
+    not suppress instantiation linkage.
+  - Added IR linkage and two-TU linking regression coverage across C++14–C++26
+    for nested member static data members and `constexpr` static member
+    variable-template explicit specializations inside class-scope explicit
+    specializations (`O<char>::I<int>::vt<long>`, `O<char>::I<int>::Nn::nvt<long>`).
+  Zero PCH/BMI schema change.
+### Fixed (WP-4149, WP-4150)
+
+- Tentative disambiguation (`is_cxx_function_declarator`, `is_cxx_type_id`)
+  now annotates unannotated non-dependent template specialization and
+  `decltype` scopes ahead (`Parser::annotate_scope_at`,
+  `Parser::promote_annotated_scope_here`) instead of treating unresolved
+  qualified names as ambiguous parameter types. Direct-initializations such
+  as `S s(O<0+1>::Regular::name);`, `S s(O<decltype(ip)>::Regular::name);`,
+  `S s(Def<int>::Regular::name);`, and `S s(O<0+1>::Mid::Regular::name);`
+  now disambiguate accurately at both namespace and block scope even when
+  explicit or partial specializations disagree on the member's kind or
+  override a primary-pattern member with the opposite kind.
+- Eliminated the quadratic per-use specialization scans in
+  `Sema::classify_pattern_member_in_specs` and
+  `Sema::existing_spec_for_lookahead_args` via incremental per-template
+  caches in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; rebuilt,
+  so PCH/BMI schemas are unchanged), plus read-only lookahead support for
+  default template arguments and named `constexpr`/`const` integral
+  constants (`O<kN>::Regular::name`).
+### Fixed (WP-4165)
+
+- Precomputed header-unit reachability once per translation unit in codegen
+  (`ModuleTable::main_header_units`, cached on `Cg` with zero AST/PCH/BMI
+  schema change) instead of running a graph walk per deferred variable.
+- Tightened GNU `alias` / `ifunc` target resolution (`deferred_visible_to_alias`)
+  so deferred declarations owned solely by an imported named-module unit (not
+  merged into the main unit via a shared header) and internal-linkage
+  variables of header units reached only through a named module are not forced
+  out of `deferred` by an alias in an importer; aliases to unused imported
+  inline variables, internal variables, and inline functions are now rejected
+  as undefined unless odr-used in the importer, matching clang 19 and 22.
+- Accepted `export import` directives inside C++20 header units (re-exporting
+  another header unit or module), matching clang 19 and 22, while continuing
+  to reject other `export` declarations inside header units.
+- Documented clang 19/22's re-execution of `static int s = bump(); export int
+  get() { return s; }` in importers and module implementation units in
+  `spec/modules.md` §7 and added an oracle-exempt conformance run test plus
+  BMI-mode driver tests verifying once-only initialization.
 
 ### Added (WP-4163)
 
@@ -122,6 +236,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template specializations.
 - Diagnose non-empty heads matched to implicitly instantiated classes and
   an extra empty head on an ordinary qualified variable.
+
 ### Fixed (WP-4138)
 
 - Three residuals in out-of-line member definitions of class-scope explicit
@@ -156,6 +271,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ordered C++ standard library include paths for either library.
 - `Toolchain::try_llvm_dir` returns a typed LLVM discovery error with display
   text when no installation is selected.
+
 ### Fixed (WP-4143)
 
 - Importers and module implementation units no longer re-emit or re-run
@@ -172,6 +288,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Named-module `_ZGIW` liveness propagation also accounts for header units
   imported by a named module so importers still invoke `_ZGIW` when the
   module's only dynamic initializers originate in an imported header unit.
+
 ### Fixed (WP-4139)
 
 - GNU `__extension__` preserves default-on extension diagnostics and
