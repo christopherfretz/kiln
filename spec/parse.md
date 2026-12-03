@@ -1383,15 +1383,15 @@ the first lex in a skipped group and at a split `>>`).
     any, which then joins the `DeclStmt`.
 - **GNU `__extension__`** before a declaration at namespace, class or
   block scope (a member-declaration, or a block declaration whose
-  first token after the run starts one) is consumed and silences every
-  extension diagnostic (`DiagClass::Extension`: the Extension and
-  ExtWarn kinds, including under `-pedantic-errors`) for the whole
-  declaration, as clang's `ExtensionRAIIObject` does
-  (`Parser::enter_extension` / `leave_extension` count nesting in
-  `Sema::extensions_silenced`, a transient snapshot field; WP-1466).
-  The unary operator silences its operand the same way. Other
-  diagnostics are unaffected, and the silencing ends with the
-  declaration. Unlike clang, an extension diagnostic that kiln issues
+  first token after the run starts one) silences default-off extension
+  diagnostics for the whole declaration, including with
+  `-pedantic-errors` or an explicit warning flag. The unary operator
+  applies the same rule to its operand. Default-on extensions use
+  their normal warning mapping. A diagnostic marked as a substitution
+  failure reaches the SFINAE trap before suppression (WP-4139).
+  `Parser::enter_extension` and `leave_extension` count nesting in
+  `Sema::extensions_silenced`, a transient snapshot field (WP-1466).
+  Unlike clang, an extension diagnostic that kiln issues
   only when the declaration is first parsed is not re-issued at a
   template's instantiation. libc++ `__extension__ using`, libstdc++
   `__extension__ template<>` (WP-237). At namespace

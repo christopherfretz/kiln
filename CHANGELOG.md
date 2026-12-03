@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4139)
+
+- GNU `__extension__` preserves default-on extension diagnostics and
+  substitution failures, matching Clang's overload selection and
+  warning controls.
+
 ### Fixed (WP-4077)
 
 - On Linux, Kiln reduces its default compile-thread stack under a finite
