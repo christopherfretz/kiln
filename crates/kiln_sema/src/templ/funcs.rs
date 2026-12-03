@@ -250,7 +250,7 @@ impl Sema<'_, '_> {
     /// getTemplatedDecl())`), so a class that befriends the template by a
     /// later redeclaration (`template <class T> friend B<T::I> f();`)
     /// grants its signature access ([temp.friend]/1, WP-1493).
-    fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
+    pub(crate) fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
         self.ctor_guide_class(spec).unwrap_or(spec)
     }
 

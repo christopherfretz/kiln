@@ -6564,10 +6564,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (`written_placeholder_args`, not the canonical ones), so their
   substitution by the instantiation records each name's row, keyed by
   the instantiation (the function template specialization, the variable
-  template specialization, §18.9.2; WP-3920). A generic lambda's
-  constrained parameter (`[](C<typename T::X> auto p)` in a template) is
-  an invented template parameter of its call operator, checked at a call
-  per the constraint rule (§18.9.2).
+  template specialization, §18.9.2; WP-3920). A lambda's constrained
+  deduced trailing return type (`[](auto x) -> C<typename T::X> auto`,
+  `[]() -> C<typename T::X> auto`, `decltype(auto)`) likewise reads the
+  sugared prototype in `begin_lambda_body` (`sugared_proto`, matching
+  `act_on_start_function_def`, WP-4146) so `dependent_auto` keeps the
+  written placeholder constraint arguments and their pattern nodes. A
+  generic lambda's constrained parameter (`[](C<typename T::X> auto p)`
+  in a template) is an invented template parameter of its call operator,
+  checked at a call per the constraint rule (§18.9.2).
 - **Template-head types and deferred `explicit(expr)`.** A dependent
   non-type template parameter type substituted under
   `PriorArgSubstitution` (`nttp_arg_param_type`), a template-template
@@ -6628,7 +6633,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   scopes: a declaration's type, a return type, each parameter's type, a
   conversion function's type after `operator`, an enumeration's base
   after its name, a friend's type after `friend`, an alias template's
-  aliased type after its `using`, a base-specifier, a type requirement
+  aliased type after its `using`, a base-specifier, a constructor
+  mem-initializer naming a dependent base (`resolve_written_mem_init`
+  registers its `PatternNode::Type` and `mem_initializer_one` substitutes
+  it under `WrittenScope::after(info.loc)`, WP-4147), a type requirement
   after its `typename`, a concept-id's arguments in order, and a type or
   qualifier written in an expression, from the expression's start to its
   end), so a type written twice (`typename T::X a = typename T::X{};`)

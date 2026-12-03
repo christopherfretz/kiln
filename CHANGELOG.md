@@ -8,6 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4145, WP-4146, WP-4147)
+
+- Lambdas inside templates with constrained deduced trailing return types
+  (`-> C<typename T::X> auto` / `decltype(auto)`, generic or non-generic) now
+  keep their written placeholder constraint arguments through
+  `begin_lambda_body` (`sugared_proto`), recording exact `SpecRef` and keyed
+  `SubstRef` rows with zero `spec_misses` (WP-4146, also resolves WP-3964).
+- `Substituter::written_types_of` (and `instantiate_exception_spec`) now check
+  access in the function specialization's own context
+  (`friend_template_access_ctx`) and map each redeclaration's parameters onto
+  the specialization's, eliminating spurious `spec_misses` and access errors on
+  qualified friend function templates naming private members in trailing return
+  types or `noexcept` clauses (WP-4145).
+- Constructor mem-initializers naming dependent bases (`S() : T::Bx(1) {}`,
+  out-of-line definitions, template-ids, virtual bases, pack expansions, and
+  qualified `UnresolvedUsing` bases) now register their `PatternNode::Type` in
+  `resolve_written_mem_init` and substitute under `WrittenScope::after`,
+  recording exact `SpecRef` rows with zero `spec_misses` (WP-4147).
+
 ### Fixed (WP-4156)
 
 - A namespace-qualified friend function lookup that finds no declaration

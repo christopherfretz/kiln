@@ -1218,8 +1218,11 @@ impl Sema<'_, '_> {
             None => outer_this,
         };
         let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
-        let ret =
-            self.ast.types.proto(fty).map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret);
+        // The return type as written (matching `act_on_start_function_def`,
+        // WP-4146): canonicalizing via `types.proto` strips the written
+        // arguments of a constrained placeholder (`-> C<typename T::X> auto`),
+        // losing the dependent name's pattern node for `dependent_auto`.
+        let ret = self.sugared_proto(fty).map_or(QualType::ERROR, |p| p.ret());
         let depth = self.scopes.len();
         let saved_ctx = self.ctx;
         let pending = std::mem::take(&mut self.pending_odr);

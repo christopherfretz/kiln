@@ -946,23 +946,29 @@ impl Sema<'_, '_> {
         if flags == REF_DEPENDENT
             && let Some(t) = ty
         {
-            let mut t = t.without_quals();
-            // A name a dependent `using typename T::x;` declared (an
-            // `UnresolvedUsing` type, elaborated with or without a keyword
-            // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
-            // location of its own (no diagnostic needs it): the substituter
-            // finds its occurrence by this one (WP-3731).
-            let mut inner = t;
-            while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
-                inner = named.without_quals();
-            }
-            if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
-                t = inner;
-                self.note_written_loc(crate::templ::written::WrittenKey::Type(t), range.lo);
-            }
-            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, range.lo), id);
+            self.note_written_type_pattern_node(id, t, range.lo);
         }
         Some(id)
+    }
+
+    /// Registers `ty` as the pattern node of dependent type entry `id`
+    /// written at `at` (stage 4, spec/ast.md §18.9.4).
+    fn note_written_type_pattern_node(&mut self, id: WrittenRefId, ty: QualType, at: Loc) {
+        let mut t = ty.without_quals();
+        // A name a dependent `using typename T::x;` declared (an
+        // `UnresolvedUsing` type, elaborated with or without a keyword
+        // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
+        // location of its own (no diagnostic needs it): the substituter
+        // finds its occurrence by this one (WP-3731).
+        let mut inner = t;
+        while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
+            inner = named.without_quals();
+        }
+        if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
+            t = inner;
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t), at);
+        }
+        self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
     }
 
     /// A type-name whose lookup itself found nothing has an empty route
@@ -1022,6 +1028,12 @@ impl Sema<'_, '_> {
             }
         };
         self.ast.written_refs.set_target(w, entity, found, flags);
+        if flags == REF_DEPENDENT
+            && let crate::class::MemInitId::Type(ty) = *id
+        {
+            let at = self.ast.written_refs.get(w).range.lo;
+            self.note_written_type_pattern_node(w, ty, at);
+        }
         if flags & REF_DEPENDENT == 0
             && self.in_template()
             && let Some(d) = entity

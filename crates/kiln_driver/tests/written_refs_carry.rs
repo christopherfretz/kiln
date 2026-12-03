@@ -2962,3 +2962,149 @@ fn namespace_lookup_paths_round_trip_through_module_image() {
     assert_eq!(result.errors, 0, "{:?}", result.first_error);
     assert!(result.value.is_some());
 }
+
+/// WP-4145, WP-4146, WP-4147: constrained deduced lambda return types,
+/// qualified friend trailing return types referencing private members, and
+/// dependent base constructor mem-initializers carry identically through PCH
+/// snapshots with zero `spec-miss`.
+#[test]
+fn p1_lambda_friend_mem_init_round_trip_through_pch() {
+    let dir = scratch("p1-written-refs-pch");
+    let header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+namespace legacy {
+  template <class T> auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+}
+namespace acme {
+  class Mine {
+    int secret = 1;
+    template <class T> friend auto legacy::peek(const T &t) -> decltype(t.secret);
+  };
+}
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>() + legacy::peek(acme::Mine());
+}
+";
+    std::fs::write(dir.join("p1.h"), header).unwrap();
+    std::fs::write(dir.join("main_inc.cpp"), format!("#include \"p1.h\"\n{body}")).unwrap();
+    std::fs::write(dir.join("main_pch.cpp"), format!("\n{body}")).unwrap();
+
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main_inc.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert!(!direct.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", direct.stdout);
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "p1.h", "-o", "p1.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "p1.pch",
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH vs direct dump parity");
+}
+
+/// WP-4146, WP-4147: constrained deduced lambda return types and dependent
+/// base constructor mem-initializers carry identically through BMI declaration
+/// images with zero `spec-miss`.
+#[test]
+fn p1_lambda_and_mem_init_round_trip_through_module_image() {
+    let dir = scratch("p1-written-refs-bmi");
+    let img_header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let img_body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>();
+}
+";
+    let mod_src = format!("export module wp4145_p1;\nexport {{\n{img_header}}}\n");
+    std::fs::write(dir.join("wp4145_p1.cppm"), &mod_src).unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4145_p1;\n{img_body}")).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4145_p1.cppm",
+            "-o",
+            "wp4145_p1.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4145_p1' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+}

@@ -3759,7 +3759,10 @@ impl Substituter<'_, '_, '_> {
             PatternMemInitId::Type { ident: Some(s), .. } | PatternMemInitId::Ident(s) => {
                 MemInitId::Ident(s)
             }
-            PatternMemInitId::Type { ty, ident: None } => MemInitId::Type(self.ty(ty, info.loc)?),
+            PatternMemInitId::Type { ty, ident: None } => {
+                let scope = crate::templ::written::WrittenScope::after(info.loc);
+                MemInitId::Type(self.with_written_scope(scope, |s| s.ty(ty, info.loc))?)
+            }
         };
         let init = match &info.init {
             PatternMemInitArgs::Paren { args, lparen, rparen } => {
