@@ -1965,6 +1965,10 @@ The position must satisfy each step in order.
    `NotEditable` for precompiled inputs). Exactly one entered instance
    has live text at the offset. A position in no live instance gives
    `SkippedGroup`, and a position in several gives `MultipleInstances`.
+   A paste at the `#` of a continuing or closing conditional directive
+   (`#elif`, `#elifdef`, `#elifndef`, `#else`, `#endif`) lands at the end
+   of the branch that directive closes and is checked for liveness and
+   include-guard membership against that preceding branch (WP-4223).
 2. If more than one inclusion directive resolved to the file, including
    skipped inclusions, the position lies in the file's recognized include
    guard group or a `#pragma once` took effect in that file. Otherwise
@@ -1987,13 +1991,29 @@ The position must satisfy each step in order.
    use the invocation range, and the namespace's own header belongs
    to its parent opening.
 6. Lex the gap from the preceding member's end to the next member's
-   start, or to the opening's boundaries. A position in a comment
-   or at a line comment's newline gives `InsideComment`. A position
-   from a preprocessing directive's `#` through its logical ending
-   newline gives `InsideDirective`. The gap may contain whitespace,
-   comments, directives, empty declarations, skipped text and macro
-   invocations that expand to nothing. Unaccounted live tokens, unknown
-   text or invalid text boundaries give `UnknownText`. A gap that
+   start, or to the opening's boundaries. A position in a comment, at a
+   line comment's newline, or at EOF immediately after a line comment
+   ending in a `\` (or trigraph `??/`) line-splice prefix gives
+   `InsideComment`. A position strictly between a preprocessing
+   directive's `#` and its logical end (`Eod`, after any `\` line
+   continuations), between the `\r` and `\n` of its CRLF terminator, or
+   at a directive's EOF end immediately after a `\` (or trigraph `??/`)
+   line-splice prefix gives `InsideDirective` (WP-4223). A trailing
+   line-splice prefix includes any trailing spaces, tabs, `\v`, or `\f`,
+   optionally followed by a lone `\r`, after the `\` (or `??/` when
+   trigraphs are enabled), matching the lexer's Phase-2 splice rule so a
+   paste's leading `\n` cannot be spliced into a directive or `//` comment
+   at EOF. Under the
+   newline-on-each-side paste contract (`\n<paste>\n`), both the
+   directive's `#` itself (`at == start`, keeping `#` intact on its own
+   line after `<paste>`) and its logical end before the terminating
+   newline or at EOF without a trailing line-splice prefix (`at == end`,
+   unless refused as `InsideComment` by a trailing `//` comment; a
+   trailing `/* ... */` block comment ends before `end`, so `at == end`
+   is admissible) are admissible boundary positions. The gap may contain
+   whitespace, comments, directives, empty declarations, skipped text and
+   macro invocations that expand to nothing. Unaccounted live tokens,
+   unknown text or invalid text boundaries give `UnknownText`. A gap that
    contains a module declaration without a recorded member extent also
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives

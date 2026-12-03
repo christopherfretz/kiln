@@ -61,6 +61,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`-layout:position-builtin`) while accepting sites strictly before all
   edits or in unrelated files. Evidence is transient in `NsLayout` with
   zero PCH/BMI schema changes.
+### Fixed (WP-4223)
+
+- `placement_admissible` (`crates/kiln_driver/src/placement.rs`,
+  `crates/kiln_ast/src/ns_placement.rs`) now admits preprocessing-directive
+  boundary offsets under its newline-on-each-side paste contract: both the
+  directive's `#` (`at == start`, fixing adjacent `#include`/`#define`/
+  `#if`/`#endif` pairs and indented or file-start directives) and its logical
+  end before the terminating newline or at EOF without a trailing `\` splice
+  prefix (`at == end`, after `\` line continuations and trailing `/* ... */`
+  block comments; trailing `//` comments remain refused as `InsideComment`
+  and splitting CRLF `\r\n` remains refused as `InsideDirective`). Liveness
+  and include-guard checks at the `#` of `#elif*`/`#else`/`#endif` evaluate
+  against the preceding conditional branch that the paste lands in
+  (`spec/ast.md` §4.3.1). Zero PCH/BMI schema change.
 
 ### Fixed (WP-4156)
 ### Fixed (WP-4212)
