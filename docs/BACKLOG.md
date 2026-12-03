@@ -1629,6 +1629,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2001 | host calls: restore the host mode after a contained panic inside an evaluation | WP-1990 | open |
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
+| WP-4139 | Preserve substitution failures and default-on diagnostics under GNU `__extension__` | WP-4112 | done (#1132) |
 | WP-4114 | source: keep one physical file identity for a canonical header path across unstable inode results | WP-4076 | done (#1117) |
 | WP-4124 | source: identify overlay replacements, removals and created-file anchors by canonical paths | WP-4114 | done (#1125) |
 | WP-4125 | driver/pp/source: stabilize directory and shadow identity, verify cache descriptors, resolve held header names and retain dependency spellings | WP-4114 | done (#1125) |
@@ -1731,6 +1732,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3962 | ordinary lookup routes for unqualified non-call function references | WP-3885 | done |
 | WP-3991 | a non-call overload set whose target type is dependent gets only the pattern row, no per-instantiation selection; a directly resolved template-id (`&tf<int>`) is always `routes=incomplete`; `name_routes` entries of never-resolved names stay (written_refs.rs:498) | WP-3962 | open |
 | WP-3961 | written-reference lookup routes: one complete `Ordinary` route per using-directive path (several directives to one namespace, directive chains as `UdirPath::Chain`, `udir=X>Y` dump), carried by PCH and BMI image | WP-3885 | done: one Ordinary route per using-directive path, carried by PCH and image (#1064) |
+| WP-4142 | written references: qualified namespace lookup routes and inline namespace steps | WP-3961 | done |
+| WP-4163 | written references: ordinary namespace and namespace-alias lookup routes | WP-4142 | done |
 | WP-3983 | `validate_udir_chains` and `ok_chains` accept a chain that repeats a directive or holds a non-directive (written_refs_carry.rs ~396, bmi_image/refs.rs); a fail-closed route result is not cached (~55 ms per use on a 40-namespace lattice) | WP-3961 | open |
 | WP-4004 | report the first verified using-directive path of every written-reference row | WP-3961 | done: independent path status and PCH/BMI carriage for entries and dependent candidates |
 | WP-3982 | scale unqualified namespace-name lookup and isolate driver test scratch directories | WP-3961 | done: declaration index bypasses using-directive walks for namespace names, and driver scratch guards isolate each test and clean up on success |

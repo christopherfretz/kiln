@@ -1427,7 +1427,7 @@ impl Ast {
                 && self.decls.get(r).misc().friend() == FriendKind::None
                 && self.instantiated_from(r).is_none()
                 && match self.decls.get(r).kind() {
-                    DeclKind::Var => !self.is_in_class_static(r),
+                    DeclKind::Var => !self.is_in_class_static(r) && self.is_var_definition(r),
                     DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
                         self.definition(first) == Some(r)
                     }

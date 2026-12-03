@@ -4322,3 +4322,539 @@ int main() {
         assert!(st.success(), "{tag}: clang22-iface + kiln-imp failed: {st}");
     }
 }
+
+const WP4143_IFACE: &str = r"export module m;
+int count = 0;
+int bump() { return ++count; }
+static int s = bump();
+namespace {
+int a = bump();
+struct AnonBox {
+  inline static int am = bump();
+};
+}
+const int c = bump();
+static const int sc = bump();
+static inline int si = bump();
+struct D {
+  int v;
+  D() : v(bump()) {}
+  ~D() { count += 100; }
+};
+static D sd;
+export int ev = bump();
+export inline int iv = bump();
+export struct Box {
+  inline static int sm = bump();
+};
+export inline int fn_sl() {
+  static int sl = bump();
+  return sl;
+}
+int tls_count = 0;
+int tls_bump() { return ++tls_count; }
+static thread_local int stl = tls_bump();
+export inline thread_local int itl = tls_bump();
+export thread_local int etl = tls_bump();
+export int get_count() { return count; }
+export int get_tls_count() { return tls_count; }
+export int read_stl() { return stl; }
+export int read_all() { return s + a + AnonBox::am + c + sc + si + sd.v; }
+export int impl_touch();
+";
+
+/// WP-4143: imported named-module internal-linkage variables (`static`,
+/// anonymous namespace, `static const`, `static inline`, anonymous-class
+/// inline static, non-trivial destructor, `static thread_local`) must not
+/// have their dynamic initializers re-emitted or re-run by importers or
+/// module implementation units, across all three BMI modes (`--bmi-kind=1`,
+/// `--bmi-kind=2`, and `--bmi-kind=2 --bmi-image`).
+#[test]
+fn wp4143_internal_var_dynamic_inits_across_bmi_modes() {
+    let d = scratch("wp4143-bmi-modes");
+
+    // Pure purview interface (no GMF, so `-fkiln-bmi-image` builds and
+    // imports a real declaration image) + implementation unit + importer.
+    std::fs::write(d.join("m.cppm"), WP4143_IFACE).unwrap();
+    std::fs::write(
+        d.join("m_impl.cpp"),
+        r"module m;
+static int impl_s = bump();
+namespace { int impl_a = bump(); }
+int impl_touch() { return impl_s + impl_a + fn_sl(); }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        r#"import m;
+extern "C" int printf(const char*, ...);
+int main() {
+  int x = fn_sl();
+  int y = impl_touch();
+  int z = fn_sl();
+  int t = read_stl() + itl + etl;
+  int sink = ev + iv + Box::sm + read_all() + y + t;
+  (void)sink;
+  printf("count=%d tls=%d sl=%d\n", get_count(), get_tls_count(), x == z);
+  return (get_count() == 13 && get_tls_count() == 3 && x == z) ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let mo = format!("m_{tag}.o");
+        let io = format!("m_impl_{tag}.o");
+        let uo = format!("main_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let mflag = format!("-fmodule-file=m={pcm}");
+
+        let mut pre_args = vec!["-v"];
+        pre_args.extend(flags.iter().copied());
+        pre_args.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        let pre = kiln(&d, &pre_args);
+        assert_eq!(pre.code, 0, "{tag} precompile:\n{}", pre.stderr);
+        if tag == "img" {
+            assert!(
+                pre.stderr.contains("with a declaration image of "),
+                "expected real BMI image for m.cppm:\n{}",
+                pre.stderr
+            );
+        }
+
+        let mut obj_args = flags.clone();
+        obj_args.extend(["-c", &pcm, "-o", &mo]);
+        ok(&d, &obj_args);
+
+        let mut impl_args = flags.clone();
+        impl_args.extend(["-c", &mflag, "m_impl.cpp", "-o", &io]);
+        ok(&d, &impl_args);
+
+        let mut main_args = vec!["-v"];
+        main_args.extend(flags.iter().copied());
+        main_args.extend(["-c", &mflag, "main.cpp", "-o", &uo]);
+        let imp = kiln(&d, &main_args);
+        assert_eq!(imp.code, 0, "{tag} main:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'm' from its declaration image"),
+                "expected importer to read BMI image:\n{}",
+                imp.stderr
+            );
+        }
+
+        ok(&d, &[&mo, &io, &uo, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{tag} failed: stdout={stdout:?}");
+        assert_eq!(stdout.trim(), "count=13 tls=3 sl=1", "{tag}");
+    }
+}
+
+/// WP-4143: GMF internal-linkage variables and purview internal structured
+/// bindings initialize once when only imported, and GMF shared headers
+/// initialize once per TU that `#include`s them (matching clang 22).
+#[test]
+fn wp4143_gmf_shared_header_and_structured_bindings() {
+    let d = scratch("wp4143-gmf-sb");
+
+    std::fs::write(
+        d.join("gmf.h"),
+        r#"#pragma once
+extern "C" int puts(const char*);
+static int gmf_s = (puts("gmf_s"), 1);
+namespace { int gmf_a = (puts("gmf_a"), 2); }
+const int gmf_c = (puts("gmf_c"), 3);
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mg.cppm"),
+        r#"module;
+#include "gmf.h"
+export module mg;
+struct Pair { int a, b; };
+int sb_count = 0;
+Pair mk(const char* s) { puts(s); ++sb_count; return {1, 2}; }
+static auto [bx, by] = mk("sb_s");
+namespace { auto [ax, ay] = mk("sb_a"); }
+export int get_sb() { return sb_count; }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mg_imp_only.cpp"),
+        "import mg;\nint main() { return get_sb() == 2 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mg_imp_inc.cpp"),
+        "import mg;\n#include \"gmf.h\"\nint main() { return (get_sb() == 2 && gmf_s == 1) ? 0 : 1; }\n",
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "mg.cppm", "-o", "mg.pcm"]);
+    ok(&d, &["-c", "mg.pcm", "-o", "mg.o"]);
+    ok(&d, &["-c", "-fmodule-file=mg=mg.pcm", "mg_imp_only.cpp", "-o", "mg_imp_only.o"]);
+    ok(&d, &["-c", "-fmodule-file=mg=mg.pcm", "mg_imp_inc.cpp", "-o", "mg_imp_inc.o"]);
+    ok(&d, &["mg.o", "mg_imp_only.o", "-o", "prog_gmf_only"]);
+    ok(&d, &["mg.o", "mg_imp_inc.o", "-o", "prog_gmf_inc"]);
+
+    let out_only = Command::new(d.join("prog_gmf_only")).output().unwrap();
+    assert!(out_only.status.success());
+    let lines_only: Vec<&str> = std::str::from_utf8(&out_only.stdout).unwrap().lines().collect();
+    assert_eq!(lines_only, vec!["gmf_s", "gmf_a", "gmf_c", "sb_s", "sb_a"]);
+
+    let out_included = Command::new(d.join("prog_gmf_inc")).output().unwrap();
+    assert!(out_included.status.success());
+    let lines_inc: Vec<&str> = std::str::from_utf8(&out_included.stdout).unwrap().lines().collect();
+    assert_eq!(lines_inc.iter().filter(|&&l| l == "gmf_s").count(), 2, "{lines_inc:?}");
+    assert_eq!(lines_inc.iter().filter(|&&l| l == "gmf_a").count(), 2, "{lines_inc:?}");
+    assert_eq!(lines_inc.iter().filter(|&&l| l == "gmf_c").count(), 2, "{lines_inc:?}");
+    assert_eq!(lines_inc.iter().filter(|&&l| l == "sb_s").count(), 1, "{lines_inc:?}");
+    assert_eq!(lines_inc.iter().filter(|&&l| l == "sb_a").count(), 1, "{lines_inc:?}");
+}
+
+/// WP-4143: module partitions initialize their internal-linkage variables
+/// once across all three BMI modes (`--bmi-kind=1`, `--bmi-kind=2`, and
+/// `--bmi-kind=2 --bmi-image`).
+#[test]
+fn wp4143_partitions_inits_across_bmi_modes() {
+    let d = scratch("wp4143-part");
+
+    std::fs::write(
+        d.join("p_part.cppm"),
+        r"export module pp:part;
+int pc = 0;
+int pb() { return ++pc; }
+static int ps = pb();
+namespace { int pa = pb(); }
+export int get_pc() { return pc; }
+export int get_ps() { return ps + pa; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("p_impl.cppm"),
+        r"module pp:impl;
+import :part;
+static int pis = pb();
+int get_pis() { return pis; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("p_prim.cppm"),
+        r"export module pp;
+export import :part;
+import :impl;
+static int pms = pb();
+export int get_all() { return get_pc() * 100 + get_ps() + get_pis() + pms; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("p_main.cpp"),
+        "import pp;\nint main() { return get_all() == 410 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let part_pcm = format!("pp_part_{tag}.pcm");
+        let impl_pcm = format!("pp_impl_{tag}.pcm");
+        let prim_pcm = format!("pp_{tag}.pcm");
+        let f_part = format!("-fmodule-file=pp:part={part_pcm}");
+        let f_impl = format!("-fmodule-file=pp:impl={impl_pcm}");
+        let f_prim = format!("-fmodule-file=pp={prim_pcm}");
+
+        let run_k = |extra: &[&str]| {
+            let mut a = flags.clone();
+            a.extend_from_slice(extra);
+            ok(&d, &a);
+        };
+        run_k(&["--precompile", "p_part.cppm", "-o", &part_pcm]);
+        run_k(&["-c", &part_pcm, "-o", &format!("pp_part_{tag}.o")]);
+        run_k(&["--precompile", &f_part, "p_impl.cppm", "-o", &impl_pcm]);
+        run_k(&["-c", &f_part, &impl_pcm, "-o", &format!("pp_impl_{tag}.o")]);
+        run_k(&["--precompile", &f_part, &f_impl, "p_prim.cppm", "-o", &prim_pcm]);
+        run_k(&["-c", &f_part, &f_impl, &prim_pcm, "-o", &format!("pp_{tag}.o")]);
+        run_k(&["-c", &f_prim, &f_part, &f_impl, "p_main.cpp", "-o", &format!("pp_main_{tag}.o")]);
+        ok(
+            &d,
+            &[
+                &format!("pp_part_{tag}.o"),
+                &format!("pp_impl_{tag}.o"),
+                &format!("pp_{tag}.o"),
+                &format!("pp_main_{tag}.o"),
+                "-o",
+                &format!("prog_pp_{tag}"),
+            ],
+        );
+        let st = Command::new(d.join(format!("prog_pp_{tag}"))).status().unwrap();
+        assert!(st.success(), "partitions {tag}: {st}");
+    }
+}
+
+/// WP-4143: a header unit imported only transitively through a named module
+/// runs its internal-linkage dynamic initializers once via that module's
+/// `_ZGIW`; a TU that also directly imports the header unit runs its own
+/// copy as well (matching clang 22).
+#[test]
+fn wp4143_header_unit_indirect_vs_direct_inits() {
+    let d = scratch("wp4143-hu");
+
+    std::fs::write(
+        d.join("hu.h"),
+        r#"#pragma once
+extern "C" int puts(const char*);
+static int hu_s = (puts("hu_s"), 1);
+inline int hu_i = (puts("hu_i"), 2);
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mh.cppm"),
+        "export module mh;\nexport import \"hu.h\";\nexport int get_mh() { return hu_i; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mh_ind.cpp"),
+        "import mh;\nint main() { return get_mh() == 2 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mh_dir.cpp"),
+        "import mh;\nimport \"hu.h\";\nint main() { return get_mh() == 2 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    ok(&d, &["-fmodule-header", "hu.h", "-o", "hu.pcm"]);
+    ok(&d, &["--precompile", "-fmodule-file=hu.pcm", "mh.cppm", "-o", "mh.pcm"]);
+    ok(&d, &["-c", "-fmodule-file=hu.pcm", "mh.pcm", "-o", "mh.o"]);
+    ok(
+        &d,
+        &["-c", "-fmodule-file=mh=mh.pcm", "-fmodule-file=hu.pcm", "mh_ind.cpp", "-o", "mh_ind.o"],
+    );
+    ok(
+        &d,
+        &["-c", "-fmodule-file=mh=mh.pcm", "-fmodule-file=hu.pcm", "mh_dir.cpp", "-o", "mh_dir.o"],
+    );
+    ok(&d, &["mh.o", "mh_ind.o", "-o", "prog_mh_ind"]);
+    ok(&d, &["mh.o", "mh_dir.o", "-o", "prog_mh_dir"]);
+
+    let out_indirect = Command::new(d.join("prog_mh_ind")).output().unwrap();
+    assert!(out_indirect.status.success());
+    let l_ind: Vec<&str> = std::str::from_utf8(&out_indirect.stdout).unwrap().lines().collect();
+    assert_eq!(l_ind.iter().filter(|&&l| l == "hu_s").count(), 1, "{l_ind:?}");
+    assert_eq!(l_ind.iter().filter(|&&l| l == "hu_i").count(), 1, "{l_ind:?}");
+
+    let out_direct = Command::new(d.join("prog_mh_dir")).output().unwrap();
+    assert!(out_direct.status.success());
+    let l_dir: Vec<&str> = std::str::from_utf8(&out_direct.stdout).unwrap().lines().collect();
+    assert_eq!(l_dir.iter().filter(|&&l| l == "hu_s").count(), 2, "{l_dir:?}");
+    assert_eq!(l_dir.iter().filter(|&&l| l == "hu_i").count(), 1, "{l_dir:?}");
+}
+
+fn clang22_ok(dir: &Path, args: &[&str]) {
+    let o = Command::new("clang++-22")
+        .arg("-std=c++20")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "clang++-22 {args:?}:\n{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// WP-4143: bidirectional mixed links between `kiln++` and `clang++-22`
+/// objects for named-module interfaces, implementation units, and importers
+/// with internal-linkage dynamic initializers.
+#[test]
+fn wp4143_mixed_link_interface_with_clang22() {
+    let probe = Command::new("clang++-22").arg("--version").output();
+    if !probe.is_ok_and(|o| o.status.success()) {
+        eprintln!("SKIP wp4143_mixed_link_interface_with_clang22: clang++-22 not available");
+        return;
+    }
+
+    let d = scratch("wp4143-clang22-mix-iface");
+
+    std::fs::write(
+        d.join("m.cppm"),
+        r#"module;
+extern "C" int puts(const char*);
+export module m;
+int count = 0;
+int bump() { return ++count; }
+static int s = (puts("init s"), bump());
+namespace { int a = (puts("init a"), bump()); }
+const int c = (puts("init c"), bump());
+static const int sc = (puts("init sc"), bump());
+static inline int si = (puts("init si"), bump());
+export inline int iv = (puts("init iv"), bump());
+export inline int fn_sl() {
+  static int sl = (puts("init sl"), bump());
+  return sl;
+}
+export int get() { return count; }
+export int touch_impl();
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m_impl.cpp"),
+        r#"module;
+extern "C" int puts(const char*);
+module m;
+static int impl_s = (puts("init impl_s"), bump());
+int touch_impl() { return impl_s + fn_sl(); }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        r#"import m;
+extern "C" int printf(const char*, ...);
+int main() {
+  int x = fn_sl();
+  int y = touch_impl();
+  int z = fn_sl();
+  printf("count=%d iv=%d sl=%d y=%d\n", get(), iv, x == z, y > 0);
+  return (get() == 8 && x == z) ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+
+    ok(&d, &["--precompile", "m.cppm", "-o", "m_k.pcm"]);
+    ok(&d, &["-c", "m_k.pcm", "-o", "m_k.o"]);
+    ok(&d, &["-c", "-fmodule-file=m=m_k.pcm", "m_impl.cpp", "-o", "m_impl_k.o"]);
+    ok(&d, &["-c", "-fmodule-file=m=m_k.pcm", "main.cpp", "-o", "main_k.o"]);
+
+    clang22_ok(&d, &["--precompile", "m.cppm", "-o", "m_c.pcm"]);
+    clang22_ok(&d, &["-c", "m_c.pcm", "-o", "m_c.o"]);
+    clang22_ok(&d, &["-c", "-fmodule-file=m=m_c.pcm", "m_impl.cpp", "-o", "m_impl_c.o"]);
+    clang22_ok(&d, &["-c", "-fmodule-file=m=m_c.pcm", "main.cpp", "-o", "main_c.o"]);
+
+    for (label, objs) in [
+        ("kiln-iface_c22-impl_c22-main", ["m_k.o", "m_impl_c.o", "main_c.o"]),
+        ("c22-iface_kiln-impl_kiln-main", ["m_c.o", "m_impl_k.o", "main_k.o"]),
+        ("kiln-iface_kiln-impl_c22-main", ["m_k.o", "m_impl_k.o", "main_c.o"]),
+        ("c22-iface_c22-impl_kiln-main", ["m_c.o", "m_impl_c.o", "main_k.o"]),
+    ] {
+        let exe = format!("mix_{label}");
+        ok(&d, &[objs[0], objs[1], objs[2], "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{label}: stdout={stdout:?}");
+        for marker in [
+            "init s",
+            "init a",
+            "init c",
+            "init sc",
+            "init si",
+            "init iv",
+            "init impl_s",
+            "init sl",
+        ] {
+            assert_eq!(
+                stdout.lines().filter(|&l| l == marker).count(),
+                1,
+                "{label}: expected '{marker}' once in:\n{stdout}"
+            );
+        }
+        assert!(stdout.contains("count=8 iv=1 sl=1 y=1"), "{label}:\n{stdout}");
+    }
+}
+
+/// WP-4143: bidirectional mixed links between `kiln++` and `clang++-22`
+/// objects for module partitions, primary interface, and importer.
+#[test]
+fn wp4143_mixed_link_partitions_with_clang22() {
+    let probe = Command::new("clang++-22").arg("--version").output();
+    if !probe.is_ok_and(|o| o.status.success()) {
+        eprintln!("SKIP wp4143_mixed_link_partitions_with_clang22: clang++-22 not available");
+        return;
+    }
+
+    let d = scratch("wp4143-clang22-mix-part");
+
+    std::fs::write(
+        d.join("mp_part.cppm"),
+        r"export module mp:part;
+int pc = 0;
+int pb() { return ++pc; }
+static int ps = pb();
+namespace { int pa = pb(); }
+export int get_pc() { return pc; }
+export int get_ps() { return ps + pa; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mp.cppm"),
+        r"export module mp;
+export import :part;
+static int pms = pb();
+export int get_mp() { return get_pc(); }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("mp_main.cpp"),
+        "import mp;\nint main() { return get_mp() == 3 ? 0 : 1; }\n",
+    )
+    .unwrap();
+
+    ok(&d, &["--precompile", "mp_part.cppm", "-o", "mp_part_k.pcm"]);
+    ok(&d, &["-c", "mp_part_k.pcm", "-o", "mp_part_k.o"]);
+    ok(&d, &["--precompile", "-fmodule-file=mp:part=mp_part_k.pcm", "mp.cppm", "-o", "mp_k.pcm"]);
+    ok(&d, &["-c", "-fmodule-file=mp:part=mp_part_k.pcm", "mp_k.pcm", "-o", "mp_k.o"]);
+    ok(
+        &d,
+        &[
+            "-c",
+            "-fmodule-file=mp=mp_k.pcm",
+            "-fmodule-file=mp:part=mp_part_k.pcm",
+            "mp_main.cpp",
+            "-o",
+            "mp_main_k.o",
+        ],
+    );
+
+    clang22_ok(&d, &["--precompile", "mp_part.cppm", "-o", "mp_part_c.pcm"]);
+    clang22_ok(&d, &["-c", "mp_part_c.pcm", "-o", "mp_part_c.o"]);
+    clang22_ok(
+        &d,
+        &["--precompile", "-fmodule-file=mp:part=mp_part_c.pcm", "mp.cppm", "-o", "mp_c.pcm"],
+    );
+    clang22_ok(&d, &["-c", "-fmodule-file=mp:part=mp_part_c.pcm", "mp_c.pcm", "-o", "mp_c.o"]);
+    clang22_ok(
+        &d,
+        &[
+            "-c",
+            "-fmodule-file=mp=mp_c.pcm",
+            "-fmodule-file=mp:part=mp_part_c.pcm",
+            "mp_main.cpp",
+            "-o",
+            "mp_main_c.o",
+        ],
+    );
+
+    for (label, objs) in [
+        ("kiln-part_c22-prim_kiln-main", ["mp_part_k.o", "mp_c.o", "mp_main_k.o"]),
+        ("c22-part_kiln-prim_c22-main", ["mp_part_c.o", "mp_k.o", "mp_main_c.o"]),
+    ] {
+        let exe = format!("mix_mp_{label}");
+        ok(&d, &[objs[0], objs[1], objs[2], "-o", &exe]);
+        let st = Command::new(d.join(&exe)).status().unwrap();
+        assert!(st.success(), "{label}: {st}");
+    }
+}

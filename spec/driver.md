@@ -1251,6 +1251,15 @@ toolchain's (clang 19 `Linux::AddClangCXXStdlibIncludeArgs` followed by
 list is realized by `kiln_pp::SearchList::build` (`spec/pp.md` "Header
 search"), which drops nonexistent and duplicate directories.
 
+`Toolchain::cxx_stdlib_dirs(lib)` exposes the ordered C++ standard
+library paths in step 1, with their driver spelling, before header search
+drops nonexistent or duplicate directories. It returns an empty list when
+the toolchain finds no headers for that library. This query is independent
+of the invocation's include switches, which `Toolchain::system_include_specs`
+applies. `Toolchain::libcxx_include_base()` exposes the selected libc++
+include base. The ordered list includes the target-specific directory
+holding `__config_site` when present.
+
 **Dropped directories** (WP-3275). The directories `build` drops are
 kept beside the list, `SearchList::dropped()`, one `DroppedDir` each:
 the path as given, its group (`Quoted`, `Angled`, `System`,
@@ -1338,6 +1347,13 @@ after resolving symlinks). The same directory is checked once.
   program's meaning with whatever LLVM happens to be installed.
 - `--version` and `-v` print the selection on the line after
   `InstalledDir:` ("`-v`, `--version`, `--help`").
+
+Library callers can use `Toolchain::try_llvm_dir()` to obtain the
+selected prefix or borrow the `llvm::LlvmError` from the selection.
+`LlvmError` implements `Display` and `std::error::Error`. Its text
+describes the explicit choice and reason, or the searched directories and
+missing `PATH` tools. `Toolchain::llvm_dir()` returns the same prefix as
+an `Option`.
 
 Tests: `crates/kiln_driver/src/llvm.rs` (the search on fake trees: the
 precedence, each step, per-major preference, skipped and explicit

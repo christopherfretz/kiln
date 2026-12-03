@@ -5,13 +5,13 @@
 14:10-14:26  type  'coroutine_handle' -> std::coroutine_handle@13:20 in=std::coroutine_handle<>::from_address@14:27 how=injected
 17:46-17:62  base  'coroutine_handle' -> std::coroutine_handle@12:34 in=std::coroutine_handle@17:27 how=injected
 18:10-18:26  type  'coroutine_handle' -> std::coroutine_handle@17:27 in=std::coroutine_handle::from_address@18:27 how=injected
-24:22-24:25  nns  'std' -> std@8:11 in=(anonymous)@24:45
-24:27-24:43  template  'coroutine_handle' -> std::coroutine_handle@12:34 q=24:22 in=(anonymous)@24:45
+24:22-24:25  nns  'std' -> std@8:11 in=(anonymous)@24:45 routes=ord(::->std@8:11)
+24:27-24:43  template  'coroutine_handle' -> std::coroutine_handle@12:34 q=24:22 in=(anonymous)@24:45 routes=qual(std@8:11->std::coroutine_handle@17:27)
 34:15-34:18  base  'Tag' -> Tag@28:8 in=n2::DTag@34:8
 39:19-39:20  type  'B' -> B@37:8 in=(anonymous)@39:20 how=injected
 40:19-40:22  type  'Tag' -> Tag@28:8 in=(anonymous)@40:22
-41:3-41:5  nns  'n2' -> n2@30:11 in=B::operator<=>@41:11
-41:7-41:10  type  'Ord' -> n2::Ord@31:8 q=41:3 in=B::operator<=>@41:11
+41:3-41:5  nns  'n2' -> n2@30:11 in=B::operator<=>@41:11 routes=ord(::->n2@30:11)
+41:7-41:10  type  'Ord' -> n2::Ord@31:8 q=41:3 in=B::operator<=>@41:11 routes=qual(n2@30:11->n2::Ord@31:8)
 41:23-41:24  type  'B' -> B@37:8 in=(anonymous)@41:24 how=injected
 42:17-42:18  type  'B' -> B@37:8 in=(anonymous)@42:18 how=injected
 43:17-43:18  type  'B' -> B@37:8 in=(anonymous)@43:18 how=injected
@@ -32,8 +32,8 @@
 73:5-73:10  type  'Ready' -> Ready@22:8 in=Task::promise_type::initial_suspend@73:11
 74:5-74:10  type  'Ready' -> Ready@22:8 in=Task::promise_type::final_suspend@74:11
 81:1-81:2  type  'B' -> B@37:8 in=b_glob@81:3
-82:1-82:3  nns  'n1' -> n1@66:11 in=d_glob@82:8
-82:5-82:7  type  'D1' -> n1::D1@67:8 q=82:1 in=d_glob@82:8
+82:1-82:3  nns  'n1' -> n1@66:11 in=d_glob@82:8 routes=ord(::->n1@66:11)
+82:5-82:7  type  'D1' -> n1::D1@67:8 q=82:1 in=d_glob@82:8 routes=qual(n1@66:11->n1::D1@67:8)
 83:11-83:17  expr  'b_glob' -> b_glob@81:3 in=r1@83:6
 83:21-83:27  expr  'd_glob' -> d_glob@82:8 in=r1@83:6
 83:18-83:20  operator  '==' -> B::operator==@39:8 in=r1@83:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=n1::D1@67:8:()
@@ -186,15 +186,15 @@
 113:50-113:52  operator  '->' -> (dependent) in=dep_arrow@113:25 search=operator->:per-instantiation(member)
 113:50-113:52  operator  '->' -> B::operator->@63:6 spec=dep_arrow<n1::D1>@113:25 naming=n1::D1@67:8 how=member routes=none search=operator->:member
 115:1-115:5  type  'Task' -> Task@70:8 in=direct_coawait@115:6
-115:21-115:23  nns  'n1' -> n1@66:11 in=d@115:28
-115:25-115:27  type  'D1' -> n1::D1@67:8 q=115:21 in=d@115:28
+115:21-115:23  nns  'n1' -> n1@66:11 in=d@115:28 routes=ord(::->n1@66:11)
+115:25-115:27  type  'D1' -> n1::D1@67:8 q=115:21 in=d@115:28 routes=qual(n1@66:11->n1::D1@67:8)
 115:42-115:43  expr  'd' -> d@115:28 in=direct_coawait@115:6
 115:33-115:41  operator  'co_await' -> B::operator co_await@59:9 in=direct_coawait@115:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none search=operator co_await:member+unqualified+adl()
 117:14-117:15  type  'B' -> B@37:8 in=b@117:16
-117:19-117:21  nns  'n1' -> n1@66:11 in=d@117:26
-117:23-117:25  type  'D1' -> n1::D1@67:8 q=117:19 in=d@117:26
-117:29-117:31  nns  'n2' -> n2@30:11 in=dt@117:38
-117:33-117:37  type  'DTag' -> n2::DTag@34:8 q=117:29 in=dt@117:38
+117:19-117:21  nns  'n1' -> n1@66:11 in=d@117:26 routes=ord(::->n1@66:11)
+117:23-117:25  type  'D1' -> n1::D1@67:8 q=117:19 in=d@117:26 routes=qual(n1@66:11->n1::D1@67:8)
+117:29-117:31  nns  'n2' -> n2@30:11 in=dt@117:38 routes=ord(::->n2@30:11)
+117:33-117:37  type  'DTag' -> n2::DTag@34:8 q=117:29 in=dt@117:38 routes=qual(n2@30:11->n2::DTag@34:8)
 118:10-118:11  expr  'b' -> b@117:16 in=use_all@117:6
 118:15-118:16  expr  'd' -> d@117:26 in=use_all@117:6
 118:12-118:14  operator  '==' -> B::operator==@39:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=n1::D1@67:8:()
