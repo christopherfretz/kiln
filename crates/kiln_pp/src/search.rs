@@ -72,7 +72,7 @@ impl Characteristic {
 /// One requested search directory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDirSpec {
-    /// The path as given (it is used verbatim to build header names).
+    /// The path as given, before the search list is realized.
     pub path: String,
     /// Its group.
     pub group: DirGroup,
@@ -138,7 +138,7 @@ pub struct DroppedDir {
 /// One directory of the realized search list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDir {
-    /// The path as given.
+    /// The spelling used to build header names after realizing the path.
     pub path: String,
     /// The classification of headers found here.
     pub characteristic: Characteristic,
@@ -171,8 +171,11 @@ impl SearchList {
                 dropped.push((i, DropReason::Nonexistent, None));
                 continue;
             };
+            // Clang's FileManager drops one trailing separator from an
+            // existing directory's spelling and preserves the root path.
+            let path = s.path.strip_suffix('/').filter(|p| !p.is_empty()).unwrap_or(&s.path);
             let dir = SearchDir {
-                path: s.path.clone(),
+                path: path.to_owned(),
                 characteristic: Characteristic::of_group(s.group),
                 identity,
             };

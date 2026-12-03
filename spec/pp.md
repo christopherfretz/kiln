@@ -146,6 +146,10 @@ WP-3275).
 
 - A nonexistent directory is dropped with an
   `ignoring nonexistent directory` note.
+- Realizing an existing search directory removes one trailing slash
+  except for the root path `/` (WP-4154). File lookup and duplicate
+  notes use this spelling. The dropped-directory records preserve the
+  requested spelling.
 - The list is ordered by group:
   1. `-iquote`;
   2. `-I` (`<...>` searches start here: `angled_start`);
