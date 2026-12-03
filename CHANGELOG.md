@@ -15,6 +15,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   instantiation. A specialization after the member's first instantiating
   use is diagnosed.
 
+### Fixed (WP-4075)
+
+- `PpRecord::onces()` now records the raw `#` or `_Pragma` token location
+  (matching `StackEvent::at`) instead of collapsing `_Pragma("once")` through
+  `SourceManager::expansion_loc`, so macro-produced `_Pragma("once")` (from a
+  macro body or a macro argument) preserves its macro location, spelling
+  location (`sm.spelling_loc`), expansion location (`sm.expansion_loc`), and
+  macro origin (`PpRecord::origin`) in both `Full` and `Structure` scopes
+  without changing the PCH snapshot schema. `-fkiln-dump-pp-record` prints
+  `once <exp> spelling <sp> [at <origin>]` for macro-produced `_Pragma("once")`
+  while keeping `once <key>` unchanged for literal `#pragma once` and literal
+  `_Pragma("once")`.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
