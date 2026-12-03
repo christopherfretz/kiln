@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4084)
+
+- C++17 bool increments during substitution reject the candidate even when
+  `-Wincrement-bool` is disabled. Warning promotions no longer change
+  coroutine promise construction, expansion statement analysis or
+  `_Generic` association checking.
+- A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
+  while the AST error bit follows the command-line warning options.
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier
