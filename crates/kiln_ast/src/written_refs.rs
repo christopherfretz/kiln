@@ -1399,7 +1399,7 @@ pub struct WrittenRefs {
     found_index: HashMap<FoundKey, FoundSetId>,
     /// Rebuilt overload sets awaiting overload resolution in an
     /// instantiation: their pattern entry and specialization.
-    spec_pending: HashMap<ExprId, (WrittenRefId, DeclId)>,
+    spec_pending: HashMap<ExprId, (WrittenRefId, PendingSpec)>,
     /// The live per-specialization entries by content, so one resolution
     /// is kept once (§18.9.1).
     spec_seen: HashMap<SpecRef, u32>,
@@ -1682,15 +1682,27 @@ pub const SPEC_DEAD: u8 = 0x80;
 /// discarded `if constexpr` branch has no row).
 pub const SPEC_BUILTIN: u8 = 32;
 
+/// Where a rebuilt overload set's concrete resolution belongs once chosen.
+#[derive(Clone, Copy, Debug)]
+pub enum PendingSpec {
+    /// Record a row for this specialization.
+    Row(DeclId),
+    /// Record a miss for this written template if no key row covers it.
+    Miss(DeclId),
+    /// The recording context has yet to establish a written owner.
+    Unowned,
+}
+
 /// A per-specialization row a recording site could not place
 /// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name substituted at `at` whose pattern entry it
-/// could not find. The rows of `spec` (and so of the entries of the
-/// template it specializes) are incomplete: a client reads an entry with
-/// no rows as "never substituted" only while this list is empty.
+/// resolved a dependent name at `at` that could not be recorded as a row.
+/// The rows of `spec` (and so of the entries of its template) are
+/// incomplete: a client reads an entry with no rows as "never substituted"
+/// only while this list is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
-    /// The specialization the row would have been keyed by (§18.9.2).
+    /// The row's specialization key (§18.9.2), or the nearest written
+    /// template when no specialization key exists.
     pub spec: DeclId,
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
@@ -3171,7 +3183,12 @@ impl WrittenRefs {
     /// The rebuilt overload set `x` of pattern entry `entry` awaits
     /// overload resolution in specialization `spec`.
     pub fn defer_spec(&mut self, x: ExprId, entry: WrittenRefId, spec: DeclId) {
-        self.spec_pending.insert(x, (entry, spec));
+        self.defer_spec_outcome(x, entry, PendingSpec::Row(spec));
+    }
+
+    /// As [`Self::defer_spec`], for a set with no specialization key yet.
+    pub fn defer_spec_outcome(&mut self, x: ExprId, entry: WrittenRefId, target: PendingSpec) {
+        self.spec_pending.insert(x, (entry, target));
     }
 
     /// True when a rebuilt overload set awaits resolution.
@@ -3183,7 +3200,8 @@ impl WrittenRefs {
     /// The pattern entry and specialization of the rebuilt overload set
     /// `x` while it awaits resolution.
     pub fn spec_pending_for(&self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
-        self.spec_pending.get(&x).copied()
+        let &(entry, PendingSpec::Row(spec)) = self.spec_pending.get(&x)? else { return None };
+        Some((entry, spec))
     }
 
     /// Whether the rebuilt overload set `x` awaits resolution, for a
@@ -3192,8 +3210,15 @@ impl WrittenRefs {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
     }
 
-    /// Takes the pending resolution of `x` (it is being resolved).
+    /// Takes the pending specialization row of `x` (it is being resolved).
     pub fn take_spec_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
+        let pair = self.spec_pending_for(x)?;
+        self.spec_pending.remove(&x);
+        Some(pair)
+    }
+
+    /// Takes the pending resolution of `x`, including unresolved row ownership.
+    pub fn take_spec_outcome(&mut self, x: ExprId) -> Option<(WrittenRefId, PendingSpec)> {
         if self.spec_pending.is_empty() { None } else { self.spec_pending.remove(&x) }
     }
 
@@ -4092,7 +4117,7 @@ impl WrittenRefs {
     pub fn spec_mem(&self) -> (u64, u64) {
         let row = size_of::<SpecRef>() as u64;
         let node = (size_of::<(PatternNode, WrittenRefId)>() as u64) * 2;
-        let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
+        let pend = (size_of::<(ExprId, (WrittenRefId, PendingSpec))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;

@@ -11,8 +11,9 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
-    AdlSet, PatternNode, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup,
-    RouteSetId, SPEC_BUILTIN, ScopeRef, SpecRef, SpecRefId, SubstRef, WrittenRefId,
+    AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
+    RefLookup, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
+    WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId};
 use kiln_source::Loc;
@@ -34,6 +35,22 @@ pub(crate) struct WrittenPush {
 enum WrittenSpecContext {
     Rows(DeclId),
     GuideMiss(DeclId),
+}
+
+/// The only covered substitutions that can finish without a resolution row
+/// or a miss. An unresolved recovery row may still exist for a hard error.
+#[derive(Clone, Copy, Debug)]
+enum SpecExemption {
+    FailedSubstitution,
+    DiscardedTrial,
+    PartialSpecDeductionWithoutKeys,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MissingSpecRow {
+    Miss(DeclId),
+    Exempt(SpecExemption),
+    NoWrittenOwner,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,20 +281,7 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
-        let Some(keys) = self.written_row_keys(w, Some(node)) else {
-            // Template-to-template transforms without a spec key (such as
-            // deduction-guide synthesis, §18.9.2): keep the pattern-node link
-            // on still-dependent rebuilt expressions so specializations of the
-            // synthesized template record rows (matching
-            // `Substituter::note_spec_still_dependent` for types).
-            match self.written_target(rebuilt) {
-                Target::Dependent(x) | Target::Overloaded(x) => {
-                    self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-                }
-                _ => {}
-            }
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
@@ -300,17 +304,7 @@ impl Sema<'_, '_> {
             // when its call stays dependent
             // ([`Sema::written_spec_call_dependent`]).
             Target::Overloaded(x) => {
-                if keys.spec.is_none() {
-                    self.note_unkeyed_guide_lookup(r.range.lo);
-                }
-                if (keys.spec.is_none() && keys.key.is_none()) || self.written_ctx_dependent(keys) {
-                    self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-                } else if let Some(k) = keys.key {
-                    self.ast.written_refs.defer_subst(x, w, k);
-                }
-                if let Some(spec) = keys.spec {
-                    self.ast.written_refs.defer_spec(x, w, spec);
-                }
+                self.defer_written_spec(w, keys, x);
             }
             Target::Decl(d, f) => {
                 self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
@@ -343,6 +337,28 @@ impl Sema<'_, '_> {
         self.note_written_spec_qualifiers(w, keys, nns);
     }
 
+    fn defer_written_spec(&mut self, w: WrittenRefId, keys: RowKeys, x: ExprId) {
+        if (keys.spec.is_none() && keys.key.is_none()) || self.written_ctx_dependent(keys) {
+            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
+        } else if let Some(k) = keys.key {
+            self.ast.written_refs.defer_subst(x, w, k);
+        }
+        let pending = if let Some(spec) = keys.spec {
+            Some(PendingSpec::Row(spec))
+        } else if keys.key.is_none() {
+            match self.missing_spec_row(Some(w), true) {
+                MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
+                MissingSpecRow::Exempt(_) => None,
+                MissingSpecRow::NoWrittenOwner => Some(PendingSpec::Unowned),
+            }
+        } else {
+            None
+        };
+        if let Some(target) = pending {
+            self.ast.written_refs.defer_spec_outcome(x, w, target);
+        }
+    }
+
     /// Before the substituter rebuilds a pattern expression: the errors
     /// reported so far when per-specialization entries are recorded
     /// (`None`, after one branch, when not).
@@ -371,9 +387,7 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
             return;
         }
-        let Some(keys) = self.written_row_keys(w, Some(PatternNode::Expr(pattern))) else {
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
         self.push_written_spec(w, keys, None, None, None);
     }
 
@@ -423,7 +437,13 @@ impl Sema<'_, '_> {
                 Some(_) => {}
             }
         }
-        self.note_written_spec_miss(n.loc());
+        let resolved = rebuilt.is_some_and(|r| {
+            matches!(
+                self.written_target(r),
+                Target::Decl(..) | Target::Concept(_) | Target::Type(_)
+            )
+        });
+        self.note_written_spec_miss(n.loc(), resolved);
     }
 
     /// A recording site could not find the pattern node of the dependent
@@ -432,27 +452,133 @@ impl Sema<'_, '_> {
     /// dropped, so a client can tell an incomplete table from a name never
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
-    pub(crate) fn note_written_spec_miss(&mut self, at: Loc) {
-        if let Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) =
-            self.written_spec_context()
+    pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        match self.written_spec_context() {
+            Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
+                self.record_written_spec_miss(spec, at);
+            }
+            None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
+                // Matching substituted a written argument, but the nearest
+                // occurrence of its interned type can be in the body. Use the
+                // partial's template-id as the anchor in either key mode.
+                if let Some((_, pending)) = self.key_scopes.partial_misses.last_mut() {
+                    *pending = Some(miss);
+                }
+            }
+            None => self.finish_missing_spec_row(None, at, concrete),
+        }
+    }
+
+    /// Starts a partial match's provisional occurrence recording. Record
+    /// only on a completed match, also when substitution keys are off.
+    pub(crate) fn begin_written_partial_attempt(&mut self) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
+        self.key_scopes.partial_misses.push((self.inst.stack.len(), None));
+        true
+    }
+
+    pub(crate) fn end_written_partial_attempt(&mut self, active: bool, matched: bool) {
+        if active
+            && let Some((_, pending)) = self.key_scopes.partial_misses.pop()
+            && matched
+            && let Some(miss) = pending
         {
-            let m = kiln_ast::written_refs::SpecMiss { spec, at };
-            self.ast.written_refs.note_spec_miss(m);
-            self.capture_written_memo_miss(at);
+            // An independent partial match is not part of a caller's alias
+            // lookup memo, even though its frame has already been popped.
+            self.ast.written_refs.note_spec_miss(miss);
         }
     }
 
-    pub(crate) fn unkeyed_guide_miss_owner(&self) -> Option<DeclId> {
-        match self.written_spec_context()? {
-            WrittenSpecContext::GuideMiss(owner) => Some(owner),
-            WrittenSpecContext::Rows(_) => None,
+    fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
+        let (depth, pending) = self.key_scopes.partial_misses.last()?;
+        let frame = self.inst.stack.frames.last()?;
+        if *depth != self.inst.stack.len()
+            || frame.kind != FrameKind::PartialSpecDeduction
+            || self.in_written_resolution_trial()
+        {
+            return None;
         }
+        if pending.is_some() {
+            return *pending;
+        }
+        let mut partial = frame.entity;
+        while let Some(source) = self.ast.instantiated_from(partial) {
+            if self.ast.partial_spec_info(source).is_none() {
+                break;
+            }
+            partial = source;
+        }
+        self.ast.partial_spec_info(partial)?;
+        let at = self.ast.decls.get(partial).loc();
+        at.is_valid().then_some(SpecMiss { spec: partial, at })
     }
 
-    fn note_unkeyed_guide_lookup(&mut self, at: Loc) {
-        if let Some(spec) = self.unkeyed_guide_miss_owner() {
-            self.ast.written_refs.note_spec_miss(kiln_ast::written_refs::SpecMiss { spec, at });
-            self.capture_written_memo_miss(at);
+    fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
+        self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
+        self.capture_written_memo_miss(at);
+    }
+
+    fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
+        if !concrete {
+            return MissingSpecRow::Exempt(SpecExemption::FailedSubstitution);
+        }
+        if self.in_written_resolution_trial() {
+            return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
+        }
+        if !self.ast.written_refs.subst_keys_on()
+            && self
+                .inst
+                .stack
+                .frames
+                .last()
+                .is_some_and(|f| f.kind == FrameKind::PartialSpecDeduction)
+        {
+            return MissingSpecRow::Exempt(SpecExemption::PartialSpecDeductionWithoutKeys);
+        }
+        if let Some(owner) = self
+            .inst
+            .stack
+            .frames
+            .iter()
+            .rev()
+            .find_map(|f| self.written_template_owner(f.template))
+            .or_else(|| w.and_then(|w| self.lexical_written_template(w)))
+        {
+            return MissingSpecRow::Miss(owner);
+        }
+        MissingSpecRow::NoWrittenOwner
+    }
+
+    fn lexical_written_template(&self, w: WrittenRefId) -> Option<DeclId> {
+        let mut decl = self.ast.written_refs.get(w).enclosing;
+        while let Some(d) = decl {
+            let template =
+                self.template_of(d).or_else(|| self.ast.spec_info(d).map(|(_, i)| i.template));
+            if let Some(owner) = template.and_then(|t| self.written_template_owner(t)) {
+                return Some(owner);
+            }
+            decl = self.ast.decls.get(d).ctx();
+        }
+        None
+    }
+
+    fn finish_missing_spec_row(&mut self, w: Option<WrittenRefId>, at: Loc, concrete: bool) {
+        match self.missing_spec_row(w, concrete) {
+            MissingSpecRow::Miss(owner) => self.record_written_spec_miss(owner, at),
+            MissingSpecRow::Exempt(
+                SpecExemption::FailedSubstitution
+                | SpecExemption::DiscardedTrial
+                | SpecExemption::PartialSpecDeductionWithoutKeys,
+            ) => {}
+            MissingSpecRow::NoWrittenOwner => {
+                debug_assert!(
+                    false,
+                    "covered substitution at {at:?} has no written template: {w:?}, {:?}",
+                    self.inst.stack.frames.last().map(|f| f.kind)
+                );
+            }
         }
     }
 
@@ -473,11 +599,11 @@ impl Sema<'_, '_> {
             // A name that fails in a SFINAE context records nothing
             // anyway (§18.9.3).
             if entity.is_some() || !self.inst.stack.is_sfinae() {
-                self.note_written_spec_miss(loc);
+                self.note_written_spec_miss(loc, entity.is_some());
             }
             return;
         };
-        let Some(keys) = self.written_row_keys(w, Some(node)) else { return };
+        let keys = self.written_row_keys(w, Some(node));
         // A substitution failure records nothing (§18.9.3).
         if entity.is_none() && self.inst.stack.is_sfinae() {
             if let Some(k) = keys.key {
@@ -514,7 +640,15 @@ impl Sema<'_, '_> {
                 DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename
             ) && !self.inst.stack.is_sfinae()
             {
-                self.note_written_spec_miss(self.ast.decls.get(pattern).loc());
+                self.note_written_spec_miss(
+                    self.ast.decls.get(pattern).loc(),
+                    inst.is_some_and(|d| {
+                        !matches!(
+                            self.kind_of(d),
+                            DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename
+                        )
+                    }),
+                );
             }
             return;
         };
@@ -536,9 +670,7 @@ impl Sema<'_, '_> {
             None if self.inst.stack.is_sfinae() || self.diags.error_count() <= errors => return,
             None => None,
         };
-        let Some(keys) = self.written_row_keys(w, Some(PatternNode::Decl(pattern))) else {
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(PatternNode::Decl(pattern)));
         self.push_written_spec(w, keys, entity, None, scope.map(|s| s.1));
         self.note_written_spec_qualifiers(w, keys, scope.map(|s| s.0));
     }
@@ -566,7 +698,12 @@ impl Sema<'_, '_> {
                 && row.name.as_ident().is_some()
                 && !self.inst.stack.is_sfinae()
             {
-                self.note_written_spec_miss(row.name_loc);
+                self.note_written_spec_miss(
+                    row.name_loc,
+                    inst.is_some_and(|d| {
+                        matches!(self.ast.decls.friend_target(d), FriendTarget::Decl(_))
+                    }),
+                );
             }
             return;
         };
@@ -579,9 +716,7 @@ impl Sema<'_, '_> {
             None if self.inst.stack.is_sfinae() || self.diags.error_count() <= errors => return,
             None => (None, None),
         };
-        let Some(keys) = self.written_row_keys(w, Some(PatternNode::Decl(pattern))) else {
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(PatternNode::Decl(pattern)));
         self.push_written_spec(w, keys, entity, found, None);
     }
 
@@ -596,15 +731,22 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming: Option<DeclId>,
     ) -> Option<WrittenPush> {
-        let spec = self.ast.written_refs.take_spec_pending(x);
+        let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let w = spec.map(|p| p.0).or(key.map(|p| p.0))?;
         // Resolved in a context that is itself a pattern: a row, not a
         // further node.
         self.ast.written_refs.forget_pattern_node(PatternNode::Expr(x), w);
         let keys = RowKeys {
-            spec: spec.map(|p| p.1),
+            spec: spec.and_then(|p| match p.1 {
+                PendingSpec::Row(owner) => Some(owner),
+                _ => None,
+            }),
             key: key.map(|p| p.1).filter(|&k| self.key_scopes.records(k)),
+            miss: spec.and_then(|p| match p.1 {
+                PendingSpec::Miss(owner) => Some(owner),
+                _ => None,
+            }),
         };
         let naming = naming
             .or_else(|| self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n)));
@@ -622,7 +764,7 @@ impl Sema<'_, '_> {
     /// substitution failure records nothing (§18.9.3), and fails the
     /// substitution a key scope records.
     fn drop_written_spec_pending(&mut self, x: ExprId) {
-        let _ = self.ast.written_refs.take_spec_pending(x);
+        let _ = self.ast.written_refs.take_spec_outcome(x);
         if let Some((_, k)) = self.ast.written_refs.take_subst_pending(x) {
             self.key_scope_poison(k);
         }
@@ -634,7 +776,7 @@ impl Sema<'_, '_> {
     /// further node), and records no row here (§18.9.4).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
         let x = self.ignore_parens(callee);
-        if let Some((w, _)) = self.ast.written_refs.take_spec_pending(x) {
+        if let Some((w, _)) = self.ast.written_refs.take_spec_outcome(x) {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
         }
     }
@@ -768,7 +910,7 @@ impl Sema<'_, '_> {
             return;
         };
         let s = self.ovl.single_specs.remove(i);
-        self.ast.written_refs.defer_spec(s.set, s.entry, s.spec);
+        self.ast.written_refs.defer_spec_outcome(s.set, s.entry, s.target);
         if viable {
             let _ = self.resolve_written_spec(s.set, Some(s.func), Some(s.found), s.naming);
         }
@@ -852,15 +994,20 @@ impl Sema<'_, '_> {
     ) -> WrittenPush {
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
-        if keys.spec.is_none() {
-            if entity.is_some() || builtin {
-                self.note_unkeyed_guide_lookup(r.range.lo);
-            }
-            if keys.key.is_none() {
+        let (entity, found) = if builtin { (None, None) } else { (entity, found) };
+        let found = found.filter(|&d| Some(d) != entity);
+        if keys.spec.is_none() && keys.key.is_none() {
+            let concrete = entity.is_some() || builtin;
+            if concrete && self.has_committed_written_row(w, entity, found, builtin) {
                 return WrittenPush::default();
             }
+            if concrete && let Some(owner) = keys.miss {
+                self.record_written_spec_miss(owner, r.range.lo);
+            } else {
+                self.finish_missing_spec_row(Some(w), r.range.lo, concrete);
+            }
+            return WrittenPush::default();
         }
-        let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let flags = (r.flags & REF_MEMBER)
             | flags
             | if entity.is_none() && !builtin { REF_UNRESOLVED } else { 0 };
@@ -870,7 +1017,7 @@ impl Sema<'_, '_> {
             // A keyed row alone drops the specialization (`SubstRef::of_spec`).
             spec: keys.spec.unwrap_or(self.ast.tu),
             entity,
-            found: found.filter(|&f| Some(f) != entity),
+            found,
             adl: adl_id,
             routes,
             udir: None,

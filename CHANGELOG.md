@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4192)
+
+- Covered concrete template substitutions record a written-reference row
+  or a miss tied to the nearest written template when no row key is
+  available.
+
 ### Fixed (WP-4189)
 
 - Alias template deduction guides check the alias's defaults, associated

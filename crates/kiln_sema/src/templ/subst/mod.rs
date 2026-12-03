@@ -371,7 +371,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // the one substituted: a miss, never a row there.
             if self.guessed(at) {
                 if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
-                    self.sema.note_written_spec_miss(at);
+                    self.sema.note_written_spec_miss(at, entity.is_some());
                 }
                 return;
             }
@@ -410,7 +410,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let at = self.template_name_loc(n, loc);
             // Chosen by distance: a miss, never a row there.
             if self.guessed(at) {
-                self.sema.note_written_spec_miss(at);
+                self.sema.note_written_spec_miss(at, true);
                 return;
             }
             let node = PatternNode::Template(n, at);
@@ -503,7 +503,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         self.sema.ast.written_refs.note_pattern_node(new, w);
         // Its keyed row and expanded mark (spec/ast.md §18.14.2).
         if self.sema.ast.written_refs.subst_keys_on() {
-            let key = self.sema.written_row_keys(w, Some(old)).and_then(|k| k.key);
+            let key = self.sema.written_row_keys(w, Some(old)).key;
             self.sema.note_keyed_still_dependent(w, key, old, new);
         }
     }

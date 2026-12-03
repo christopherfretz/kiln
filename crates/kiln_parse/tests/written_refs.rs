@@ -6398,6 +6398,92 @@ int run() {
     });
 }
 
+/// §18.9.1, WP-4192: a concrete lookup gets a row or a miss. A
+/// still-dependent call during guide synthesis and a failed partial
+/// match must not add misses. A successful partial match is a keyed
+/// outcome when enabled and the temporary exemption otherwise.
+#[test]
+fn concrete_guide_and_partial_match_outcomes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SubstKind;
+    const GUIDES: &str =
+        include_str!("../../../tests/conformance/written_refs/spec-concrete-coverage.cpp");
+    const ALIASES: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-ctad-pre-key.cpp");
+    const PARTIAL: &str =
+        include_str!("../../../tests/conformance/written_refs/subst-partial-off.cpp");
+
+    const PARTIAL_MISSING: &str =
+        include_str!("../../../tests/conformance/written_refs/spec-partial-missing-occurrence.cpp");
+
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(GUIDES, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one pre-specialization miss: {:?}", refs.spec_misses());
+            };
+            assert_eq!(line_col(sm, miss.at), (16, 26));
+            assert_eq!(ast.decls.get(miss.spec).kind(), DeclKind::ClassTemplate);
+            assert!(ast.instantiated_from(miss.spec).is_none());
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (15, 28));
+            let resolutions = |line, text| {
+                refs.specs()
+                    .filter(|(_, r)| {
+                        let entry = refs.get(r.entry);
+                        line_col(sm, entry.range.lo).0 == line
+                            && sm.span_text(entry.range) == Some(text)
+                            && r.entity.is_some()
+                    })
+                    .count()
+            };
+            assert_eq!(resolutions(8, "valid"), 2);
+            assert_eq!(resolutions(16, "X"), 1);
+        });
+        with_ast_options(ALIASES, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+            let resolved: Vec<_> = refs
+                .specs()
+                .filter_map(|(_, r)| {
+                    let entry = refs.get(r.entry);
+                    (line_col(sm, entry.range.lo) == (9, 57)).then_some(r)
+                })
+                .collect();
+            let [row] = resolved.as_slice() else {
+                panic!("expected one GA5 resolution: {resolved:?}");
+            };
+            assert!(row.entity.is_some());
+            assert_eq!(ast.decls.get(row.spec).kind(), DeclKind::TypeAliasTemplate);
+            assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), (10, 26));
+        });
+        with_ast_options(PARTIAL_MISSING, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one completed partial match miss: {:?}", refs.spec_misses());
+            };
+            assert_eq!(line_col(sm, miss.at), (8, 26));
+            let owner = ast.decls.get(miss.spec);
+            assert!(ast.partial_spec_info(miss.spec).is_some());
+            assert_eq!(owner.loc(), miss.at);
+        });
+        with_ast_options(PARTIAL, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+            let selects_swap = |entry| sm.span_text(refs.get(entry).range) == Some("swap");
+            assert!(!refs.specs().any(|(_, r)| selects_swap(r.entry)));
+            let concrete = refs
+                .subst_keys()
+                .filter(|(_, key)| key.kind == SubstKind::PartialMatch)
+                .flat_map(|(id, _)| refs.subst_rows(id))
+                .filter(|r| r.entity.is_some() && selects_swap(r.entry))
+                .count();
+            assert_eq!(concrete, usize::from(keys));
+        });
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal
