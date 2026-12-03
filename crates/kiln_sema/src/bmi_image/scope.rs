@@ -107,6 +107,12 @@ pub(super) struct Scopes {
     global_ops: Vec<GlobalOpStub>,
 }
 
+impl Scopes {
+    pub(super) fn is_inline_namespace(&self, record: u32) -> bool {
+        self.inline.binary_search(&record).is_ok()
+    }
+}
+
 /// `d` is an implicit `extern "C"` linkage specification at global
 /// scope: where sema declares a builtin function lazily.
 fn builtin_scope(s: &Sema<'_, '_>, d: DeclId) -> bool {
@@ -604,7 +610,7 @@ impl Sema<'_, '_> {
         h: DeclHead,
         mut prev: Option<DeclId>,
     ) -> DeclId {
-        let inline = img.scopes.inline.binary_search(&i).is_ok();
+        let inline = img.scopes.is_inline_namespace(i);
         let tu = self.ast.tu;
         let at_tu = || h.ctx == tu;
         let anon = h.name == DeclName::EMPTY;

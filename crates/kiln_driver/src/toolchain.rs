@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use kiln_pp::{DirGroup, SearchDirSpec, join_path};
 
-use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmSelection, Search};
+use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmError, LlvmSelection, Search};
 
 /// A supported target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -582,6 +582,19 @@ impl Toolchain {
         ))
     }
 
+    /// The C++ standard library's directories in driver search order.
+    ///
+    /// Paths retain their driver spelling, including directories that
+    /// header search later drops as nonexistent or duplicate. An empty
+    /// list means no headers were located for `lib`. Use
+    /// [`Self::system_include_specs`] for per-invocation include flags.
+    pub fn cxx_stdlib_dirs(&self, lib: StdLib) -> Vec<PathBuf> {
+        match lib {
+            StdLib::LibCxx => self.libcxx_dirs(),
+            StdLib::LibStdCxx => self.libstdcxx_dirs(),
+        }
+    }
+
     /// The toolchain's include directories, after the user's, in clang's
     /// order (`Linux::AddClangCXXStdlibIncludeArgs`, then
     /// `Linux::AddClangSystemIncludeArgs`).
@@ -594,9 +607,8 @@ impl Toolchain {
             v.push(SearchDirSpec::of_toolchain(p, DirGroup::System));
         };
         if cplusplus && !o.nostdincxx && !o.nostdlibinc {
-            match o.stdlib {
-                StdLib::LibCxx => self.libcxx_dirs(&mut v),
-                StdLib::LibStdCxx => self.libstdcxx_dirs(&mut v),
+            for path in self.cxx_stdlib_dirs(o.stdlib) {
+                sys(&mut v, path.to_string_lossy().into_owned());
             }
         }
         if !o.nobuiltininc {
@@ -634,12 +646,7 @@ impl Toolchain {
     /// resource-directory `<contracts>` is the one found, and codegen
     /// emits the default handler.
     pub fn stdlib_ships_contracts(&self, stdlib: StdLib) -> bool {
-        let mut v = Vec::new();
-        match stdlib {
-            StdLib::LibCxx => self.libcxx_dirs(&mut v),
-            StdLib::LibStdCxx => self.libstdcxx_dirs(&mut v),
-        }
-        v.iter().any(|d| Path::new(&d.path).join("contracts").is_file())
+        self.cxx_stdlib_dirs(stdlib).iter().any(|dir| dir.join("contracts").is_file())
     }
 
     /// libstdc++'s `libstdc++exp.a` in the selected GCC installation (GCC
@@ -667,19 +674,23 @@ impl Toolchain {
     /// `<llvm>/bin/../include`, `<sysroot>/usr/local/include`,
     /// `<sysroot>/usr/include` with a `c++/v1`, the per-target directory
     /// first if it exists.
-    fn libcxx_dirs(&self, v: &mut Vec<SearchDirSpec>) {
-        let Some(base) = self.libcxx_include_base() else { return };
-        let per_target = format!("{base}/{}/c++/v1", self.target.triple);
-        if Path::new(&per_target).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(per_target, DirGroup::System));
+    fn libcxx_dirs(&self) -> Vec<PathBuf> {
+        let Some(base) = self.libcxx_include_base() else { return Vec::new() };
+        let mut dirs = Vec::new();
+        let per_target = PathBuf::from(format!("{base}/{}/c++/v1", self.target.triple));
+        if per_target.is_dir() {
+            dirs.push(per_target);
         }
-        v.push(SearchDirSpec::of_toolchain(format!("{base}/c++/v1"), DirGroup::System));
+        dirs.push(PathBuf::from(format!("{base}/c++/v1")));
+        dirs
     }
 
-    /// The include base holding the libc++ headers (`<base>/c++/v1`):
-    /// the first of `<llvm>/bin/../include`, `<sysroot>/usr/local/include`,
-    /// `<sysroot>/usr/include` that has one, as [`Self::libcxx_dirs`].
-    fn libcxx_include_base(&self) -> Option<String> {
+    /// The include base holding libc++'s `c++/v1`, from the selected LLVM
+    /// installation, `<sysroot>/usr/local/include`, or
+    /// `<sysroot>/usr/include`, in that order. Use [`Self::cxx_stdlib_dirs`]
+    /// to get the ordered header search list, including the per-target
+    /// directory when present.
+    pub fn libcxx_include_base(&self) -> Option<String> {
         let llvm = self.llvm_dir().map(|d| format!("{}/bin/../include", d.display()));
         llvm.into_iter()
             .chain([
@@ -737,35 +748,33 @@ impl Toolchain {
     }
 
     /// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
-    fn libstdcxx_dirs(&self, v: &mut Vec<SearchDirSpec>) {
-        let Some(g) = &self.gcc else { return };
+    fn libstdcxx_dirs(&self) -> Vec<PathBuf> {
+        let Some(g) = &self.gcc else { return Vec::new() };
         // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
         // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
         // packages), whose target directory is `.../<v>/<triple>`.
         let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
         if Path::new(&cross).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(cross.clone(), DirGroup::System));
-            v.push(SearchDirSpec::of_toolchain(format!("{cross}/{}", g.triple), DirGroup::System));
-            v.push(SearchDirSpec::of_toolchain(format!("{cross}/backward"), DirGroup::System));
-            return;
+            let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
+            let backward = PathBuf::from(format!("{cross}/backward"));
+            return vec![PathBuf::from(cross), target_dir, backward];
         }
         let inc = format!("{}/../../../../include", g.path);
         let base = format!("{inc}/c++/{}", g.version);
         if !Path::new(&base).is_dir() {
-            return;
+            return Vec::new();
         }
-        v.push(SearchDirSpec::of_toolchain(base.clone(), DirGroup::System));
-        let triple_dir = format!("{inc}/{}/c++/{}", g.triple, g.version);
-        let nested = format!("{base}/{}", g.triple);
+        let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
         // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
         // it exists, else the nested one (listed even when missing, so `-v`
         // reports it as nonexistent).
-        if Path::new(&triple_dir).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(triple_dir, DirGroup::System));
+        let target_dir = if triple_dir.is_dir() {
+            triple_dir
         } else {
-            v.push(SearchDirSpec::of_toolchain(nested, DirGroup::System));
-        }
-        v.push(SearchDirSpec::of_toolchain(format!("{base}/backward"), DirGroup::System));
+            PathBuf::from(format!("{base}/{}", g.triple))
+        };
+        let backward = PathBuf::from(format!("{base}/backward"));
+        vec![PathBuf::from(base), target_dir, backward]
     }
 }
 
@@ -821,7 +830,15 @@ impl Tool {
 impl Toolchain {
     /// The selected LLVM installation's prefix, if one was found.
     pub fn llvm_dir(&self) -> Option<&Path> {
-        self.llvm.as_ref().ok().map(|i| i.dir.as_path())
+        self.try_llvm_dir().ok()
+    }
+
+    /// The selected LLVM installation's prefix.
+    ///
+    /// # Errors
+    /// The reason selection failed when there is no installation.
+    pub fn try_llvm_dir(&self) -> Result<&Path, &LlvmError> {
+        self.llvm.as_ref().map(|i| i.dir.as_path())
     }
 
     /// The major version of the LLVM installation that consumes kiln's IR

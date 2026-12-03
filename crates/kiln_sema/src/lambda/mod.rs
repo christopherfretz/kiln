@@ -1113,7 +1113,13 @@ impl Sema<'_, '_> {
                 self.kind_of(c) == DeclKind::CXXRecord
                     && (self.inst.stack.depth() > 0 || self.in_templated_class(Some(c)))
             });
-        (inline || templated).then_some((v, Some(v)))
+        // In a C++20 named module unit (clang 20+; WP-4117), a non-inline
+        // variable with external or module linkage still numbers its
+        // initializer's lambdas so importers agree on the closure type's
+        // mangling (`_ZNKW1m1vMUlvE_clEv`, not `$_0`).
+        let module_visible = self.decl_in_named_module_for_lambda(v)
+            && !kiln_abi::mangle::is_internal_symbol(&self.ast, v);
+        (inline || templated || module_visible).then_some((v, Some(v)))
     }
 
     /// The declaration used to classify the default arguments of `f`,
@@ -1175,7 +1181,8 @@ impl Sema<'_, '_> {
     }
 
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function
-    /// (up to the namespace) is inline.
+    /// (up to the namespace) is inline, or (clang 20+ in a C++20 named
+    /// module unit, WP-4117) externally visible (external or module linkage).
     fn in_inline_function(&self, dc: DeclId) -> bool {
         let mut c = Some(dc);
         while let Some(d) = c {
@@ -1184,13 +1191,14 @@ impl Sema<'_, '_> {
                 return false;
             }
             if is_function(k)
-                && self.ast.redecls_of(d).any(|r| {
+                && (self.ast.redecls_of(d).any(|r| {
                     self.ast.decls.function(r).is_some_and(|x| {
                         x.spec.is_inline()
                             || x.spec.implicit_inline()
                             || x.spec.constexpr_kind() != ConstexprKind::None
                     })
-                })
+                }) || (self.decl_in_named_module_for_lambda(d)
+                    && !kiln_abi::mangle::is_internal_symbol(&self.ast, d)))
             {
                 return true;
             }

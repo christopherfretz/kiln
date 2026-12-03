@@ -8,19 +8,19 @@
 20:9-20:10  type  'J' -> C::J@14:15 q=20:6 in=scalar@17:6
 20:13-20:14  type  'J' -> C::J@14:15 q=20:6 tilde=20:12 in=scalar@17:6
 21:3-21:4  expr  'p' -> p@17:18 in=scalar@17:6
-21:8-21:9  type  'I' -> I@12:13 q=::21:6 in=scalar@17:6
-21:12-21:13  type  'I' -> I@12:13 q=::21:6 tilde=21:11 in=scalar@17:6
+21:8-21:9  type  'I' -> I@12:13 q=::21:6 in=scalar@17:6 routes=qual(::->I@12:13)
+21:12-21:13  type  'I' -> I@12:13 q=::21:6 tilde=21:11 in=scalar@17:6 routes=qual(::->I@12:13)
 22:3-22:4  expr  'p' -> p@17:18 in=scalar@17:6
-22:6-22:7  nns  'N' -> N@8:11 in=scalar@17:6
-22:9-22:10  type  'I' -> N::I@9:13 q=22:6 in=scalar@17:6
-22:13-22:14  type  'I' -> N::I@9:13 q=22:6 tilde=22:12 in=scalar@17:6
+22:6-22:7  nns  'N' -> N@8:11 in=scalar@17:6 routes=ord(::->N@8:11)
+22:9-22:10  type  'I' -> N::I@9:13 q=22:6 in=scalar@17:6 routes=qual(N@8:11->N::I@9:13)
+22:13-22:14  type  'I' -> N::I@9:13 q=22:6 tilde=22:12 in=scalar@17:6 routes=qual(N@8:11->N::I@9:13)
 23:3-23:4  expr  'p' -> p@17:18 in=scalar@17:6
 23:6-23:7  type  'A' -> A@16:26 in=scalar@17:6
 23:15-23:16  type  'A' -> A@16:26 tilde=23:14 in=scalar@17:6
 24:3-24:4  expr  'p' -> p@17:18 in=scalar@17:6
-24:6-24:7  nns  'N' -> N@8:11 in=scalar@17:6
-24:9-24:10  type  'I' -> N::I@9:13 q=24:6 in=scalar@17:6
-24:13-24:14  type  'B' -> N::B@10:26 q=24:6 tilde=24:12 in=scalar@17:6
+24:6-24:7  nns  'N' -> N@8:11 in=scalar@17:6 routes=ord(::->N@8:11)
+24:9-24:10  type  'I' -> N::I@9:13 q=24:6 in=scalar@17:6 routes=qual(N@8:11->N::I@9:13)
+24:13-24:14  type  'B' -> N::B@10:26 q=24:6 tilde=24:12 in=scalar@17:6 routes=qual(N@8:11->N::B@10:26)
 26:35-26:36  type  'T' -> T@26:17 in=t@26:38
 27:3-27:4  expr  't' -> t@26:38 in=dependent@26:25
 27:6-27:7  type  'T' -> T@26:17 in=dependent@26:25
