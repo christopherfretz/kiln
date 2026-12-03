@@ -15,6 +15,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   stack and use one glibc allocation arena by default for Kiln
   compiler and oracle invocations. Explicit stack sizes still take precedence.
 
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
