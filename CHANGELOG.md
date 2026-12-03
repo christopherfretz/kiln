@@ -38,6 +38,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     are now emitted strongly (`external`) by the owning module interface unit
     whether or not the interface unit calls them, matching clang 19 and 22.
 
+### Fixed (WP-4074)
+
+- Memory-capped `xtask test` compiles with Kiln default to one glibc
+  allocation arena. This keeps unused arena reservations from exhausting
+  the address-space budget in the debug-linkage stress tests.
+
 ### Added (WP-4054)
 
 - `VisibilityQuery::lv` exposes a declaration's computed symbol
