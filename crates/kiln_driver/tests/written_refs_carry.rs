@@ -3228,8 +3228,8 @@ template<class T> I<C<T>::K * 2> C<T>::ready() { return {}; }
             "ready.pcm",
         ];
         build.extend(key_flag);
-        let built = kiln(&dir, &build);
-        assert_eq!(built.code, 0, "{}", built.stderr);
+        let compiled = kiln(&dir, &build);
+        assert_eq!(compiled.code, 0, "{}", compiled.stderr);
         let import = |mode| {
             let mut args = vec![
                 "-std=c++20",
