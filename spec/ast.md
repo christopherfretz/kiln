@@ -2313,7 +2313,7 @@ architecture enforcing **Invariant I**:
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
-       preserving PCH `FORMAT_VERSION == 237` / `SCHEMA_HASH ==
+       preserving PCH `FORMAT_VERSION == 238` / `SCHEMA_HASH ==
        8003deac93c8a3b6`). Every layout query—**hit or miss**—folds `(size,
        align, field/base offsets)` into the current reader's 128-bit
        `layout_digest`. `xtask/src/layout_lint.rs` enforces that zero files in

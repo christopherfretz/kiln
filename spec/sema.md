@@ -14647,7 +14647,7 @@ table and the module docs give each non-state field its reason.
   error) or have its semantic outcome returned and recorded by a subsequent
   `with_oven` / `EvalAnswer` call. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
   and `SealedSatCache` (`crates/kiln_sema/src/templ/concepts/sat_cache.rs`)
-  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 237`
+  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 238`
   (`SCHEMA_HASH == 8003deac93c8a3b6`) is unchanged. Prefix declarations
   therefore carry no `AmbientLog`/`AnswerLog` rows after a PCH restore, which
   is safe because `kiln_driver::exact_path::run_exact_path` refuses any
