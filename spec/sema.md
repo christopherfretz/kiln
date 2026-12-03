@@ -4603,6 +4603,18 @@ instantiation unless stated.
     is dropped with "'deprecated' attribute on anonymous namespace
     ignored" [-Wignored-attributes]. A deprecated namespace is a
     deprecated context.
+    Subject filtering (WP-4169): `act_on_namespace_attrs` runs clang's
+    subject checks (`check_namespace_attr` and the shared attribute
+    checkers) before attaching attributes to a `NamespaceDecl`, dropping
+    every attribute clang drops on namespaces (`maybe_unused`, `unused`,
+    `nodiscard`, `warn_unused_result`, `weak`, `used`, `noinline`,
+    `always_inline`, `cold`, `hot`, `packed`, `section`, `noreturn`,
+    statement attributes, class B attributes, etc.) with clang's exact
+    diagnostic wording while keeping attributes clang attaches to a
+    `NamespaceDecl` (`deprecated`, `unavailable`, `visibility`,
+    `type_visibility`, `abi_tag` on inline named namespaces, `annotate`,
+    GNU `aligned`, `const`, `pure`, `may_alias`, `selectany`,
+    `no_caller_saved_registers`).
   - `maybe_unused` suppresses unused warnings.
   - `alignas` is validated as a power of two and fed into layout
     (`check_alignment_expr`). `requested alignment is not a power of 2`
@@ -14647,8 +14659,8 @@ table and the module docs give each non-state field its reason.
   error) or have its semantic outcome returned and recorded by a subsequent
   `with_oven` / `EvalAnswer` call. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
   and `SealedSatCache` (`crates/kiln_sema/src/templ/concepts/sat_cache.rs`)
-  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 238`
-  (`SCHEMA_HASH == 8003deac93c8a3b6`) is unchanged. Prefix declarations
+  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 239`
+  (`SCHEMA_HASH == 0060e9f347ca4bbe`) is unchanged. Prefix declarations
   therefore carry no `AmbientLog`/`AnswerLog` rows after a PCH restore, which
   is safe because `kiln_driver::exact_path::run_exact_path` refuses any
   `-include-pch` or probed `.pch` build with `ExactPathError::PchRefused`

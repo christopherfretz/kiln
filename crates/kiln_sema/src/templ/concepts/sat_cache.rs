@@ -9,6 +9,8 @@
 //! the boolean satisfaction result into the current reader's 128-bit
 //! `sat_digest` on **every call, hit or miss**.
 
+use std::sync::Arc;
+
 use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::types::ArgView;
@@ -18,6 +20,7 @@ use kiln_source::fx::FxHashMap;
 
 use super::SatId;
 use crate::Sema;
+use crate::written_memos::WrittenMemoFact;
 
 /// Private wrapper around `FxHashMap<(DeclId, ArgListId), SatId>` so only this
 /// module can access `ConceptState::sat_cache`.
@@ -60,19 +63,28 @@ impl Sema<'_, '_> {
         loc: Loc,
         hint_decl: DeclId,
         hint_args: ArgListId,
-        compute: impl FnOnce(&mut Self) -> (SatId, bool),
+        compute: impl FnOnce(&mut Self) -> (SatId, bool, Option<Arc<[WrittenMemoFact]>>),
     ) -> SatId {
         if cacheable && let Some(&id) = self.inst.concepts.sat_cache.0.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
+            if self.records_written_refs()
+                && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
+                && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned()
+            {
+                self.replay_alias_written_memo(&facts, hint_decl);
+            }
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
             }
             self.record_sat_result(id, hint_decl, hint_args);
             return id;
         }
-        let (id, should_cache) = self.with_sub_engine_frame(compute);
+        let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
         if cacheable && should_cache {
             self.inst.concepts.sat_cache.0.insert(key, id);
+            if let Some(facts) = facts {
+                self.written_memos.satisfaction.insert(key, facts);
+            }
         }
         self.record_sat_result(id, hint_decl, hint_args);
         id

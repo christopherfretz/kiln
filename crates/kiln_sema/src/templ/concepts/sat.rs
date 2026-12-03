@@ -90,12 +90,12 @@ impl Sema<'_, '_> {
                     s.diag(DiagId::sema_constraint_depends_on_self, loc).arg(s.spec_name(c, args));
                 s.emit(d);
                 let id = s.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
-                return (id, false);
+                return (id, false, None);
             }
             s.inst.concepts.counters.count += 1;
             let Some(e) = s.ast.template_info(c).and_then(|i| i.constraint) else {
                 let id = s.inst.concepts.push(Satisfaction { ok: true, records: Vec::new() });
-                return (id, true);
+                return (id, true, None);
             };
             let depth = s.template_param_depth(c);
             let a: Vec<TemplateArg> = s.ast.types.args(args).to_vec();
@@ -110,7 +110,7 @@ impl Sema<'_, '_> {
             // printed; clang 19 re-checks on each use. Never cache a hard error
             // that emitted no diagnostic (e.g. held in a speculative capture).
             let cached = !hard_err || (s.clang_compat >= 22 && s.diags.error_count() > printed);
-            (id, cached)
+            (id, cached, None)
         })
     }
 
@@ -160,6 +160,8 @@ impl Sema<'_, '_> {
             || (local_member_fixed
                 && !self.levels_dependent(levels)
                 && self.inst.concepts.partial_access.is_none());
+        let alias_rows = self.records_written_refs()
+            && self.kind_of(tmpl) == kiln_ast::decl::DeclKind::TypeAliasTemplate;
         self.query_sat_cached(key, cacheable, loc, tmpl, shown, |s| {
             // A constraint whose satisfaction needs itself (a constructor
             // template constrained on `__is_constructible` of its own class,
@@ -171,7 +173,7 @@ impl Sema<'_, '_> {
                     .arg(s.expr_text_as_written(exprs[0]));
                 s.emit(d);
                 let id = s.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
-                return (id, false);
+                return (id, false, None);
             }
             s.inst.concepts.counters.count += 1;
             if cacheable {
@@ -179,7 +181,9 @@ impl Sema<'_, '_> {
             }
             let printed = s.diags.error_count();
             let sfinae_before = s.sfinae_errors();
+            let memo = alias_rows && cacheable && s.begin_alias_written_memo(tmpl);
             let sat = s.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
+            let facts = s.finish_alias_written_memo(memo);
             if cacheable {
                 s.inst.concepts.checking.pop();
             }
@@ -195,7 +199,7 @@ impl Sema<'_, '_> {
                 // purpose, since the program already fails.
                 levels.levels.len() == 1 || s.sfinae_errors() == sfinae_before
             };
-            (id, cache_ok)
+            (id, cache_ok, facts)
         })
     }
 
@@ -567,12 +571,17 @@ impl Sema<'_, '_> {
                 levels.levels.iter().map(|l| self.ast.types.canonical_args(l.args)).collect();
             (e, args)
         });
+        let alias_rows = self.records_written_refs()
+            && self.kind_of(entity) == kiln_ast::decl::DeclKind::TypeAliasTemplate;
         if let Some(k) = &key
             && let Some((ok, r)) = self.inst.concepts.atom_cache.get(k)
         {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
+            if alias_rows && let Some(facts) = self.written_memos.atom.get(k).cloned() {
+                self.replay_alias_written_memo(&facts, entity);
+            }
             // Satisfied or not by an earlier unit of an evaluation
             // session's run: this check reaches it (spec/eval-session.md
             // §5.1 `Atom`).
@@ -587,7 +596,9 @@ impl Sema<'_, '_> {
         let errors = self.errors_so_far();
         let mut mine = Vec::new();
         let window = key.as_ref().and_then(|_| self.sess_unit_begin_frameless());
+        let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let ok = self.sat_atom_uncached(entity, e, levels, &mut mine);
+        let facts = self.finish_alias_written_memo(memo);
         if window.is_some()
             && let Some(k) = &key
         {
@@ -598,6 +609,9 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
+            if let Some(facts) = facts {
+                self.written_memos.atom.insert(k.clone(), facts);
+            }
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }
         recs.extend(mine);

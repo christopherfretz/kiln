@@ -856,12 +856,23 @@ impl Preprocessor<'_, '_> {
                 let use_pre = self.needs_preexpansion(a.raw(argno));
                 if use_pre {
                     self.pre_expand(a, argno);
-                } else if self.rec_scratch_depth > 0 {
-                    for t in a.raw(argno) {
-                        if let Some(s) = t.ident()
-                            && !t.pf.contains(PpFlags::NO_EXPAND)
-                        {
-                            self.rec_scratch_left(t.tok.span.lo, s, None);
+                } else {
+                    if self.macro_history.is_some() && !self.in_directive {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.macro_history_name(t.tok.span.lo, s);
+                            }
+                        }
+                    }
+                    if self.rec_scratch_depth > 0 {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
+                            }
                         }
                     }
                 }

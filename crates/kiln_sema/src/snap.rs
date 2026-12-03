@@ -89,6 +89,8 @@
 //! | `inst_outer_anchor` | transient | set inside `Sema::in_inst_context` only |
 //! | `eval_replay` | transient | set inside `EvalSession::run` only (spec/eval-session.md §5.1) |
 //! | `key_scopes` | transient | the substitutions whose written-reference keys are being recorded (spec/ast.md §18.14.3); its buffer pool is scratch |
+//! | `alias_guide_scope` | transient | the written-reference owner during alias guide deduction |
+//! | `written_memos` | state | written lookups paired with the alias and constraint caches; active captures are transient |
 //! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
@@ -219,7 +221,7 @@ macro_rules! sema_fields {
                 inherited_defaults, inherited_aligned, inh_ctors, inh_ctor_base,
                 friend_pattern_prev, templ, inst, srcloc, meta_names, meta_members,
                 meta_packed_elems, lambda_packs, size_t_sugar, signed_size_t_sugar,
-                ptrdiff_t_sugar, modules],
+                ptrdiff_t_sugar, modules, written_memos],
             ambient: [ambient],
             order: [sections, ext_vector_typedefs, lambda_mangle, anon_namespaces,
                 typo_count, failures, access_checks, splice_fast, cfg_out, has_contracts],
@@ -269,7 +271,7 @@ macro_rules! sema_fields {
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
-                key_scopes, nttp_resolve],
+                key_scopes, alias_guide_scope, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks],
@@ -711,6 +713,9 @@ impl Sema<'_, '_> {
         if !self.inst.stack.is_empty() {
             return Err("Sema.inst.stack: an instantiation is running".to_owned());
         }
+        if !self.written_memos.at_rest() {
+            return Err("Sema.written_memos: an alias lookup capture is open".to_owned());
+        }
         if let Some(why) = self.inst.not_at_rest() {
             return Err(format!("Sema.inst.{why}: not at rest"));
         }
@@ -744,7 +749,7 @@ impl Sema<'_, '_> {
             _ => return Err("the scopes are not the translation unit's alone"),
         }
         self.ctx = tu;
-        Ok(())
+        self.written_memos.restore(&self.ast.written_refs)
     }
 }
 

@@ -1085,18 +1085,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
-  - Every identifier used by pasted text needs the same macro state as
-    in the original extent at every placement (L-pp, PP2). This includes
-    identifiers spelled in the text, macro names and replacement-list
-    identifiers at every expansion depth, and the identifiers produced
-    by expansion, including `##` results. Two active definitions match
-    by parameter and replacement-token identity ([cpp.replace]/2),
-    including inter-token whitespace separation. A definition may be
-    repeated or restored without changing the state checked. Macro
-    events come from actual preprocessing in translation order,
-    including entering and returning from headers, `#undef` and
-    `pop_macro`. A state entered only in a header while its includer
-    is suspended does not apply to member gaps in that includer.
+  - Every identifier subject to macro lookup in pasted text needs the same
+    macro state as in the original extent at every placement (L-pp, PP2).
+    This includes identifiers evaluated for expansion in the text, macro names
+    and non-parameter replacement-list identifiers at every expansion depth,
+    pre-expanded macro arguments (including when currently undefined, as in
+    `XSTR(T)`), and identifiers produced by expansion, including `##` results.
+    Identifiers consumed solely as unexpanded `#x` stringize operands or `##`
+    paste operands (and macro parameter placeholders in replacement lists) are
+    excluded because their macro state cannot change the resulting tokens. Two
+    active definitions match by parameter and replacement-token identity
+    ([cpp.replace]/2), including inter-token whitespace separation. A
+    definition may be repeated or restored without changing the state checked.
+    Macro events come from actual preprocessing in translation order,
+    including entering and returning from headers, header-unit imports,
+    `#undef` and `pop_macro`. A state entered only in a header while its
+    includer is suspended does not apply to member gaps in that includer.
     A new namespace is spelled as `namespace name { … }` or
     `inline namespace name { … }`. Each generated identifier and
     keyword, including every name in nested generated openings, must be
@@ -1104,22 +1108,28 @@ pub enum MacroState { Undefined, Defined(u32) }
     the two forms produced by the current view. The refusal is
     `MacroStateDiffers(name)` (`-layout:macro-state`).
   - Position-dependent macro expansions (PP3) refuse a cut or paste with
-    `__COUNTER__`. A paste also refuses expansions of `__LINE__`,
-    `__FILE__` and related macros outside verified function bodies.
-    Inside such a body the resulting literal may vary, including when
-    forwarded through a macro. Position-dependent tokens that reach
-    directives, token pastes or an executed `_Pragma` can change
-    preprocessing. The view refuses an edit that moves one of these
-    uses or can shift or delete a kept use in its file, including
-    uses reached through another inclusion of that file. It uses the
-    whole outermost invocation range: `__LINE__` takes its end line,
-    so an edit inside the invocation can shift the expansion even when
-    its start precedes the edit. A cut refuses if it overlaps a counter
-    invocation in any inclusion. Deleting such an expansion affects the
-    entire translation order, including later headers. A position-sensitive
-    invocation spanning file instances leaves the physical-range proof
-    unavailable. The refusal for an affected expansion is `PositionBuiltin`
-    (`-layout:position-builtin`).
+    `__COUNTER__`. A paste also refuses expansions of `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__` and `__TIMESTAMP__` outside verified
+    function bodies (`__BASE_FILE__` names the translation unit's main file
+    and is position-invariant across edits within the unit). Inside a moved
+    function body the resulting literal may vary, including when forwarded
+    through a macro. Position-dependent tokens that reach directives, token
+    pastes or an executed `_Pragma` can change preprocessing, and any kept
+    (stationary) `__LINE__` expansion whose end lies strictly after a cut,
+    paste or generated opening in its physical file can change line number
+    (altering signatures, `constexpr` values, or diagnostics). The view
+    refuses an edit that moves one of the preprocessing-sensitive uses or can
+    shift or delete a kept use in its file, including uses reached through
+    another inclusion of that file or across multiple destination openings; a
+    stationary `__LINE__` strictly before all edits in its file (or in an
+    unedited file) is unaffected. It uses the whole outermost invocation
+    range: `__LINE__` takes its end line, so an edit inside the invocation
+    can shift the expansion even when its start precedes the edit. A cut
+    refuses if it overlaps a counter invocation in any inclusion. Deleting
+    such an expansion affects the entire translation order, including later
+    headers. A position-sensitive invocation spanning file instances leaves
+    the physical-range proof unavailable. The refusal for an affected
+    expansion is `PositionBuiltin` (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
     views from continued or restored PCH prefixes and units with an
@@ -2313,8 +2323,8 @@ architecture enforcing **Invariant I**:
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
-       preserving PCH `FORMAT_VERSION == 238` / `SCHEMA_HASH ==
-       8003deac93c8a3b6`). Every layout query—**hit or miss**—folds `(size,
+       preserving PCH `FORMAT_VERSION == 239` / `SCHEMA_HASH ==
+       0060e9f347ca4bbe`). Every layout query—**hit or miss**—folds `(size,
        align, field/base offsets)` into the current reader's 128-bit
        `layout_digest`. `xtask/src/layout_lint.rs` enforces that zero files in
        `crates/kiln_sema/src/` outside `crates/kiln_sema/src/layout.rs` call
@@ -2429,8 +2439,8 @@ architecture enforcing **Invariant I**:
          `ExpectedOutsidePromise` A3 boundary cell in
          `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
   - **PCH/BMI schema:** wrapping `Sema`'s ambient fields in `Ambient` bumped
-    the PCH snapshot `FORMAT_VERSION` (`237 -> 238`, `SCHEMA_HASH ==
-    8003deac93c8a3b6`); BMI capsule and BMI image formats are unchanged.
+    the PCH snapshot `FORMAT_VERSION` (`238 -> 239`, `SCHEMA_HASH ==
+    0060e9f347ca4bbe`); BMI capsule and BMI image formats are unchanged.
     `SealedLayoutCache` and `SealedSatCache` use transparent `Snap` impls, and
     `Ambient`'s exact-path coordinate and `AnswerTracker` logs are
     non-snapshotted scratch.
@@ -6556,16 +6566,17 @@ a separate table: the main table keeps one entry per written name.
   `spec_misses()` is empty and `unrecorded()` names no source of the
   entry (§18.10.3). The exceptions, by design: a substitution failure, a
   check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) record nothing; the first is
-  benign, since a resolution dropped with a failed substitution cannot
+  alias specialization reused (§18.9.3) ordinarily record nothing.
+  The first is benign, since a resolution dropped with a failed substitution cannot
   change that failure (the specialization is not formed), and the
   last records nothing new (the reused specialization's rows are
   already there, keyed by the alias template). A partial specialization
   match is a check: its resolutions are covered only with keyed
   written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
   `PartialMatch` key (`key=partial:...` in the dump); without keys a
-  client cannot learn from the table which names a match resolved. A
-  `std::meta::substitute` that succeeds is not such a check: the
+  client cannot learn from the table which names a match resolved.
+  Deduction-guide substitution is covered under §18.9.2 (WP-4189).
+  A `std::meta::substitute` that succeeds is not such a check: the
   template-id it forms records its rows as any use of it would
   (§18.9.2). A member
   template's declaration substituted by its class's instantiation
@@ -6712,11 +6723,10 @@ instantiation stack (§8.4) from the innermost frame:
   `CE<int>::CE<n::S>`, `Conv::operator A<lib::A>`, WP-3743, WP-3794).
   Synthesized alias and implicit deduction guides preserve their
   source's value-dependent `explicit(expr)` (synthesizing under a
-  `BuildingDeductionGuides` frame where `written_spec_key()` is `None`,
-  carrying pattern-node links on still-dependent rebuilt nodes across
-  template-to-template guide synthesis while recording no `SpecRef` row
-  for a condition that becomes non-dependent during alias synthesis
-  itself) and record `Ast::instantiated_from`
+  `BuildingDeductionGuides` frame, carrying pattern-node links on
+  still-dependent rebuilt nodes across template-to-template guide
+  synthesis and recording resolved lookups as described below) and record
+  `Ast::instantiated_from`
   on their guide pattern back to the source guide or constructor pattern
   (so a client can follow `spec -> spec_info/instantiated_from -> guide
   pattern -> instantiated_from -> source guide/constructor pattern ->
@@ -6724,7 +6734,12 @@ instantiation stack (§8.4) from the innermost frame:
   a specialization whose deduction and `explicit(expr)` substitution
   succeed keeps its rows even if overload resolution later rejects it
   (including when `explicit(true)` excludes it from copy-initialization),
-  while a substitution failure in `explicit(expr)` drops them;
+  while a substitution failure in `explicit(expr)` drops them.
+  The alias deducibility check substitutes the alias's defaults,
+  associated constraints and defining type. The rows of a successful
+  check for a formed guide use that guide's specialization, including
+  lookups in a chain of aliases. Independent nested instantiations
+  and constraint owners within the check use their ordinary keys;
 - a non-type template parameter's type substituted with prior template
   arguments (`PriorArgSubstitution`, [temp.arg.general]; also in a
   template-template parameter's head during template-template argument
@@ -6839,11 +6854,14 @@ instantiation stack (§8.4) from the innermost frame:
   them. The satisfying arguments are not in the key:
   satisfaction is a check, not a specialization ([temp.constr.decl]),
   and the rows are one per distinct resolution, as an alias template's.
-  The key does not depend on which check reached the atom, so a hit of
-  the satisfaction cache or the atomic-constraint cache, which skips
-  the substitution, loses nothing: the rows the first check recorded
-  have the same key, and "kept once" (§18.9.1) keeps the second
-  check's from duplicating them. A requires-expression's requirements
+  A check normally uses the same key for every caller. Alias deduction
+  can give the same lookup a guide-specialization key. An alias RHS,
+  constraint satisfaction, or atomic-constraint cache hit copies the
+  recorded lookups for the cached arguments and constraint under the
+  current owner. Either order of an alias-id use and alias deduction
+  gives the same facts under each key. Snapshots carry the cached lookup
+  facts with the semantic caches. Rows are kept once (§18.9.1). A
+  requires-expression's requirements
   (`RequirementInstantiation`, and the `ConstraintSubstitution` frame of
   its body) are part of what contains it: of the constraint, or of the
   instantiation of a template whose definition has it (`if constexpr
@@ -6854,8 +6872,19 @@ Frames inside an instantiation that are not one themselves (a lambda's
 body substitution, a structured binding's initializer) are transparent.
 A frame that is a check, not an instantiation, stops the walk with no
 key, so nothing is recorded: partial specialization matching,
-default-argument checking, template template argument matching,
-building deduction guides. `std::meta::substitute`
+default-argument checking, and template template argument matching.
+A deduction-guide transform without a guide specialization records its
+resolved alias lookups on the written alias template. This includes a
+source guide whose dependent names resolve while building the alias
+guide. If the transform cannot attach a resolved row, it records a
+`SpecMiss` at the written occurrence, with the nearest written template
+declaration on the stack as its key. For an alias-owned transform that
+key is the written alias template (WP-4189). A separate case is a
+default argument substituted for an implicit deduction guide before
+a specialization exists. Its miss names the synthesized guide
+template. WP-4190 covers that default-argument contract and the
+associated keyed rows.
+`std::meta::substitute`
 ([meta.reflection.substitute]) forms its template-id under a
 `MetaSubstitution` SFINAE frame of the template; the frames inside it
 key the rows as for any use of that template-id (an alias template's
@@ -8637,7 +8666,10 @@ new-expression whose allocated type and array bound are non-dependent
 and whose placement arguments have no type-dependent or unexpanded-pack
 operands (even if the initializer is dependent or a placement argument
 is value-dependent) — is resolved at the definition and has no
-per-specialization rows.
+per-specialization rows. This includes class template argument deduction
+from a value-dependent argument of fixed type (`new H2(N)` with
+`template<int N>`) when deduction resolves the allocated type. The
+definition-time allocation row covers each instantiation (WP-4182).
 
 **Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
 `co_await` keyword of `co_await e` names the `operator co_await` applied
@@ -8721,10 +8753,9 @@ post-`await_transform` associated ADL set when none applies. A discarded
   `explicit(expr)` succeed, and are dropped on SFINAE failure). A
   condition that becomes non-dependent during alias-guide synthesis
   itself (for example, `explicit(V{} == V{})` on `G2(U, V) -> G2<U, V>`
-  under `template <class U> using GA2 = G2<U, lib::A>`) records no
-  `SpecRef` row because `written_spec_key()` is `None` inside the
-  `BuildingDeductionGuides` frame (and any enclosing template
-  instantiation that first triggered alias CTAD cannot steal it).
+  under `template <class U> using GA2 = G2<U, lib::A>`) records the
+  resolved lookups under the alias template `GA2` during the transform
+  (§18.9.2).
   Tests: `inst-explicit-bool`, `explicit_bool_spec_refs_and_alias_guide_link`,
   `alias_guide_explicit_bool_inside_fn_template_spec`,
   `explicit_bool_guides_and_specs_round_trip_through_pch`,
@@ -10123,8 +10154,9 @@ namespace whose lookup table holds `Route::found`, including its
 found in `ns` itself. Each declaration retained by lookup in an overload
 or ambiguous set has its own route. Qualifier components and terminal
 names each record the lookup of that component. A component looked up
-in a class is outside this rule. A lookup miss, including a failed
-qualified redeclaration lookup, has a complete empty route set.
+in a class is outside this rule. A lookup miss, including one in a
+qualified redeclaration or a namespace-qualified friend function
+declarator (WP-4156), has a complete empty route set.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
@@ -13354,6 +13386,18 @@ Internal linkage and inactive queries return default visibility with
 gets `Default` with `explicit = false`. Codegen follows clang and
 uses the latest declaration here. Query the declaration of interest.
 
+`VisibilityQuery::namespace_explicit(d, VisKind) -> Option<Visibility>`
+(WP-4168) exposes the explicit visibility declaration `d` inherits from
+its enclosing namespace openings, sharing the exact same namespace walk as
+`lv` / `value_lv` / `class_lv`. `VisKind::Value` consults `visibility`
+attributes; `VisKind::Type` prefers `type_visibility` over `visibility`
+on each opening. The innermost enclosing namespace opening carrying an
+attribute of the requested kind wins, reopenings without an attribute do
+not inherit an earlier opening's attribute, and `#pragma GCC visibility`
+is suspended inside an opening with `visibility(...)` (and is never
+attached to the namespace itself). Tooling clients can query this directly
+without reimplementing the namespace context walk.
+
 Code generation holds a query per module (`Cg::vis`). For a declaration
 without a definition, it applies the computed visibility only when
 `explicit` is true (`Cg::decl_visibility`). A client can use
@@ -13398,6 +13442,9 @@ results.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
+`visibility_namespace_explicit` (`VisibilityQuery::namespace_explicit`
+across value/type visibility, reopenings, nested namespaces, and
+`#pragma GCC visibility`),
 `visibility_template_arguments`, `visibility_inlines_hidden`,
 `linkage_specialization_tu_local_args`, `is_tu_local_queries`,
 `is_tu_local_basic_link_15`, `linkage_reflection_args`;

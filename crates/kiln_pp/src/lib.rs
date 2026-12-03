@@ -96,7 +96,7 @@ pub use record::{
     IncOutcome, Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Provenance,
     Query, Read, ReadKind, ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats,
     SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro,
-    SkippedMacroIx, SkippedMacroKind, StackEvent, StackKind, Undef, Use,
+    SkippedMacroIx, SkippedMacroKind, SpelledIn, StackEvent, StackKind, Undef, Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{

@@ -172,6 +172,7 @@ mod vla;
 mod weak_import;
 mod written_keys;
 mod written_marks;
+mod written_memos;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -1000,6 +1001,10 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The written-reference owner while deducing an alias guide.
+    pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// Live-cache provenance for alias substitution and constraints.
+    pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
     /// marks off.
     pub(crate) lmarks: written_marks::LookupMarks,
@@ -1811,6 +1816,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            alias_guide_scope: None,
+            written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),

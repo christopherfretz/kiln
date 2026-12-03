@@ -1636,13 +1636,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                     h(c);
                 }
             }
-            if self.macro_history.is_some()
-                && !self.in_directive
-                && !self.quiet_lex
-                && let TokKind::Identifier(name) = t.kind
-            {
-                self.macro_history_name(t.span.lo, name);
-            }
             t
         };
         if self.in_directive && t.kind == TokKind::Eod {
@@ -1788,6 +1781,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             _ => false,
                         };
                         if !self.disable_expand && !no_expand {
+                            if self.macro_history.is_some() && !self.in_directive {
+                                self.macro_history_name(t.tok.span.lo, s);
+                            }
                             if self.macros.is_defined(s) {
                                 match self.handle_identifier(t) {
                                     Some(t) => return t,
@@ -1833,6 +1829,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 continue;
                             }
                             if !self.disable_expand {
+                                if self.macro_history.is_some() && !self.in_directive {
+                                    self.macro_history_name(t.span.lo, s);
+                                }
                                 if self.macros.is_defined(s) {
                                     match self.handle_identifier(PpTok::new(t)) {
                                         Some(t) => return t,

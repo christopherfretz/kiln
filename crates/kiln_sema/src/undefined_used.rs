@@ -107,19 +107,29 @@ impl Sema<'_, '_> {
                 Some((_, i)) => self.spec_decl_name(i.template, i.args),
                 _ => self.qualified_decl_name(d),
             };
+            let loc = if n.kind() == DeclKind::Var
+                && self.ast.member_spec_info(d).is_some_and(|(_, m)| {
+                    m.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                }) {
+                self.ast
+                    .redecls_of(d)
+                    .filter(|&r| !self.ast.is_in_class_static(r))
+                    .last()
+                    .map_or(n.loc(), |r| self.ast.decls.get(r).loc())
+            } else {
+                n.loc()
+            };
             let msg = match kind {
                 Undefined::NoLinkageType => {
-                    self.diag(DiagId::sema_undefined_internal_type, n.loc()).arg(is_var).arg(name)
+                    self.diag(DiagId::sema_undefined_internal_type, loc).arg(is_var).arg(name)
                 }
                 Undefined::Internal => {
-                    self.diag(DiagId::sema_undefined_internal, n.loc()).arg(is_var).arg(name)
+                    self.diag(DiagId::sema_undefined_internal, loc).arg(is_var).arg(name)
                 }
                 Undefined::InlineFunction => {
-                    self.diag(DiagId::sema_undefined_inline, n.loc()).arg(name)
+                    self.diag(DiagId::sema_undefined_inline, loc).arg(name)
                 }
-                Undefined::InlineVar => {
-                    self.diag(DiagId::sema_undefined_inline_var, n.loc()).arg(name)
-                }
+                Undefined::InlineVar => self.diag(DiagId::sema_undefined_inline_var, loc).arg(name),
             };
             // Each specialization of one template is diagnosed at the
             // template's location.
