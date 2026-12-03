@@ -1083,18 +1083,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
-  - Every identifier used by pasted text needs the same macro state as
-    in the original extent at every placement (L-pp, PP2). This includes
-    identifiers spelled in the text, macro names and replacement-list
-    identifiers at every expansion depth, and the identifiers produced
-    by expansion, including `##` results. Two active definitions match
-    by parameter and replacement-token identity ([cpp.replace]/2),
-    including inter-token whitespace separation. A definition may be
-    repeated or restored without changing the state checked. Macro
-    events come from actual preprocessing in translation order,
-    including entering and returning from headers, `#undef` and
-    `pop_macro`. A state entered only in a header while its includer
-    is suspended does not apply to member gaps in that includer.
+  - Every identifier subject to macro lookup in pasted text needs the same
+    macro state as in the original extent at every placement (L-pp, PP2).
+    This includes identifiers evaluated for expansion in the text, macro names
+    and non-parameter replacement-list identifiers at every expansion depth,
+    pre-expanded macro arguments (including when currently undefined, as in
+    `XSTR(T)`), and identifiers produced by expansion, including `##` results.
+    Identifiers consumed solely as unexpanded `#x` stringize operands or `##`
+    paste operands (and macro parameter placeholders in replacement lists) are
+    excluded because their macro state cannot change the resulting tokens. Two
+    active definitions match by parameter and replacement-token identity
+    ([cpp.replace]/2), including inter-token whitespace separation. A
+    definition may be repeated or restored without changing the state checked.
+    Macro events come from actual preprocessing in translation order,
+    including entering and returning from headers, header-unit imports,
+    `#undef` and `pop_macro`. A state entered only in a header while its
+    includer is suspended does not apply to member gaps in that includer.
     A new namespace is spelled as `namespace name { … }` or
     `inline namespace name { … }`. Each generated identifier and
     keyword, including every name in nested generated openings, must be
@@ -1102,22 +1106,28 @@ pub enum MacroState { Undefined, Defined(u32) }
     the two forms produced by the current view. The refusal is
     `MacroStateDiffers(name)` (`-layout:macro-state`).
   - Position-dependent macro expansions (PP3) refuse a cut or paste with
-    `__COUNTER__`. A paste also refuses expansions of `__LINE__`,
-    `__FILE__` and related macros outside verified function bodies.
-    Inside such a body the resulting literal may vary, including when
-    forwarded through a macro. Position-dependent tokens that reach
-    directives, token pastes or an executed `_Pragma` can change
-    preprocessing. The view refuses an edit that moves one of these
-    uses or can shift or delete a kept use in its file, including
-    uses reached through another inclusion of that file. It uses the
-    whole outermost invocation range: `__LINE__` takes its end line,
-    so an edit inside the invocation can shift the expansion even when
-    its start precedes the edit. A cut refuses if it overlaps a counter
-    invocation in any inclusion. Deleting such an expansion affects the
-    entire translation order, including later headers. A position-sensitive
-    invocation spanning file instances leaves the physical-range proof
-    unavailable. The refusal for an affected expansion is `PositionBuiltin`
-    (`-layout:position-builtin`).
+    `__COUNTER__`. A paste also refuses expansions of `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__` and `__TIMESTAMP__` outside verified
+    function bodies (`__BASE_FILE__` names the translation unit's main file
+    and is position-invariant across edits within the unit). Inside a moved
+    function body the resulting literal may vary, including when forwarded
+    through a macro. Position-dependent tokens that reach directives, token
+    pastes or an executed `_Pragma` can change preprocessing, and any kept
+    (stationary) `__LINE__` expansion whose end lies strictly after a cut,
+    paste or generated opening in its physical file can change line number
+    (altering signatures, `constexpr` values, or diagnostics). The view
+    refuses an edit that moves one of the preprocessing-sensitive uses or can
+    shift or delete a kept use in its file, including uses reached through
+    another inclusion of that file or across multiple destination openings; a
+    stationary `__LINE__` strictly before all edits in its file (or in an
+    unedited file) is unaffected. It uses the whole outermost invocation
+    range: `__LINE__` takes its end line, so an edit inside the invocation
+    can shift the expansion even when its start precedes the edit. A cut
+    refuses if it overlaps a counter invocation in any inclusion. Deleting
+    such an expansion affects the entire translation order, including later
+    headers. A position-sensitive invocation spanning file instances leaves
+    the physical-range proof unavailable. The refusal for an affected
+    expansion is `PositionBuiltin` (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
     views from continued or restored PCH prefixes and units with an
