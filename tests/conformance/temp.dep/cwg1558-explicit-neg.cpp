@@ -1,6 +1,6 @@
-// CWG 1558: `Nope` twins for instantiation-dependent `explicit(sizeof(I *) > 0)`
-// and `explicit(sizeof(I *) == 0)` on constructor templates, conversion
-// function templates, class template constructors, and deduction guides.
+// CWG 1558 ([temp.alias]): `Nope` twins for `explicit(sizeof(I *) > 0)` and
+// `explicit(sizeof(I *) == 0)` on constructor templates, conversion function
+// templates, class template constructors, and deduction guides.
 //@ expect: compile-fail
 //@ oracle: gcc
 //@ args: -std=c++23

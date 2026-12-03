@@ -318,11 +318,14 @@ impl Substituter<'_, '_, '_> {
         active: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        if active && let Some(frame) = self.sema.inst.stack.frames.last_mut() {
-            frame.cwg1558_clang_notes.push((shape, loc));
+        let idx = active.then(|| self.sema.inst.stack.frames.len().checked_sub(1)).flatten();
+        if let Some(i) = idx {
+            self.sema.inst.stack.frames[i].cwg1558_clang_notes.push((shape, loc));
         }
         let r = f(self);
-        if active && let Some(frame) = self.sema.inst.stack.frames.last_mut() {
+        if let Some(i) = idx
+            && let Some(frame) = self.sema.inst.stack.frames.get_mut(i)
+        {
             frame.cwg1558_clang_notes.pop();
         }
         r

@@ -1,5 +1,5 @@
-// CWG 1558: `Nope` twins for instantiation-dependent NTTP types in class,
-// variable, alias, member function, concept, deduction guide, and
+// CWG 1558 ([temp.alias]): `Nope` twins for instantiation-dependent NTTP types
+// in class, variable, alias, member function, concept, deduction guide, and
 // function-template pack heads. Every use fails because
 // `void_t<typename T::Nope> *` must be substituted even though its canonical
 // type is `void *`.

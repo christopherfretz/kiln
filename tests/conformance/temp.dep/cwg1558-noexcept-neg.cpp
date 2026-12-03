@@ -1,6 +1,6 @@
-// CWG 1558: `Nope` twins for instantiation-dependent `noexcept(sizeof(I *) > 0)`
-// on function templates, member functions of class templates (called and
-// queried), function pointer types, lambdas, and generic lambdas.
+// CWG 1558 ([temp.alias]): `Nope` twins for `noexcept(sizeof(I *) > 0)` on
+// function templates, member functions of class templates (called and queried),
+// function pointer types, lambdas, and generic lambdas.
 //@ expect: compile-fail
 //@ oracle: gcc
 //@ args: -std=c++23

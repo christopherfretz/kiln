@@ -1,8 +1,8 @@
-// CWG 1558 ([temp.dep.constexpr]/2, [temp.dep.type]/9): `alignas(...)` and
-// base-specifier operands naming an instantiation-dependent but non-dependent
-// alias specialization (`void_t<typename T::Nope>`) are substituted on class
-// instantiation, diagnosing the missing `n::S::Nope` (matching GCC 16.1 and
-// the standard) with an explanatory note that clang accepts the shape.
+// CWG 1558 ([temp.alias], [temp.dep.constexpr]/2, [temp.dep.type]/9):
+// `alignas(...)` and base-specifier operands naming `void_t<typename T::Nope>`
+// are substituted on class instantiation, diagnosing `n::S::Nope` (matching
+// GCC 16.1 and the standard) with an explanatory note that clang accepts the
+// shape.
 //@ expect: compile-fail
 //@ oracle: gcc
 //@ xfail(clang): clang 19 and 22 prematurely fold non-value-dependent void_t<typename T::Nope> in alignas and base-specifier operands

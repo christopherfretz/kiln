@@ -1,5 +1,5 @@
-// CWG 1558 ([temp.dep.type]/9, [temp.deduct.general]/5, /8, [except.spec],
-// [dcl.fct.spec], [dcl.align]): valid (`T::X`) twins and SFINAE / empty-pack
+// CWG 1558 ([temp.alias], [temp.dep.type]/9, [temp.deduct.general]/5, /8,
+// [except.spec], [dcl.fct.spec], [dcl.align]): valid (`T::X`) twins and SFINAE / empty-pack
 // cases for instantiation-dependent but non-dependent alias specializations
 // (`void_t<typename T::X>` / `void_t<typename T::Nope>`) across template-head,
 // `noexcept(...)`, `explicit(...)`, `alignas(...)`, and base-specifier
