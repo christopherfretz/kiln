@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4104, WP-4105)
+
+- Diagnose missing empty template heads on ordinary members of nested class
+  template specializations.
+- Diagnose non-empty heads matched to implicitly instantiated classes and
+  an extra empty head on an ordinary qualified variable.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
