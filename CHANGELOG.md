@@ -24,7 +24,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   phases instead of taking effect immediately during token buffering;
   pragmas between an outermost class's closing `}` (or trailing GNU
   attributes) and `;` are likewise deferred until after late-parse replay,
-  while `#pragma clang section` remains eager as in Clang 19/22 (zero
+  local classes inside lambdas in non-late-parsed member contexts (`static
+  constexpr` initializers, `decltype` aliases, base clauses) replay their
+  bodies and pragmas at their own `}` rather than deferring to the enclosing
+  class, and `#pragma clang section` remains eager as in Clang 19/22 (zero
   PCH/BMI schema change).
 
 ### Fixed (WP-4074)

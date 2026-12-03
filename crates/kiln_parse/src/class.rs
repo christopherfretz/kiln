@@ -676,7 +676,13 @@ impl Parser<'_, '_> {
         // `ParseClass`, the late-parsed member bodies included.
         let _trace = trace::Scope::with_detail("ParseClass", || self.decl_name(r));
         let saved = mem::take(&mut self.late_fn);
-        let nested = !self.late.is_empty();
+        // A class is nested in an enclosing class being defined only when the
+        // current semantic context IS that class (matching `note_tsa_args`): a
+        // local class inside a lambda in a non-late-parsed member context
+        // (`static constexpr` initializer, `decltype(...)` alias, base-clause)
+        // is a local class whose bodies and pragmas replay at its own `}`,
+        // rather than being deferred to the enclosing class.
+        let nested = self.late.last().is_some_and(|c| self.s.context() == c.record);
         self.late.push(LateClass { record: r, items: Vec::new(), attrs: Vec::new() });
         self.trace(|p| format!("start_record_definition({})", p.decl_name(r)));
         self.s.act_on_start_record_definition(r);

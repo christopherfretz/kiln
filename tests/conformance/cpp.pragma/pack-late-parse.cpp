@@ -314,3 +314,100 @@ struct MsStructQ { int a : 8; char b : 8; };
 #pragma ms_struct off
 static_assert(sizeof(MsStructO::I) == 4);
 static_assert(sizeof(MsStructQ) == 8);
+
+// 17. Local class inside a lambda in a `static constexpr` member initializer:
+//     not nested in the enclosing class, so its method bodies and pragmas
+//     replay at its own `}` (affecting subsequent types in the lambda and
+//     subsequent members of the enclosing class).
+struct LocalInStaticInitO {
+  static constexpr int v = [] {
+    struct L {
+      void g() {
+#pragma pack(push, 2)
+      }
+    };
+    struct After { char c; int i; };
+    return (int)sizeof(After);
+  }();
+  struct I { char c; int i; };
+};
+static_assert(LocalInStaticInitO::v == 6);
+static_assert(sizeof(LocalInStaticInitO::I) == 6);
+#pragma pack(pop)
+struct LocalInStaticInitQ { char c; int i; };
+static_assert(sizeof(LocalInStaticInitQ) == 8);
+
+// 18. Calling a `constexpr` member function of a local class defined inside
+//     a lambda in a `static constexpr` member initializer requires its body
+//     to be parsed at its own `}`, not deferred to the enclosing class.
+struct LocalInStaticInitEvalO {
+  static constexpr int v = [] {
+    struct L {
+      constexpr int g() const { return 7; }
+    };
+    return L{}.g();
+  }();
+  static_assert(v == 7);
+};
+
+// 19. Local class inside a lambda in a `decltype(...)` alias member: its
+//     method bodies and pragmas replay at its own `}`.
+struct LocalInDecltypeO {
+  using T = decltype([] {
+    struct L {
+      void g() {
+#pragma pack(push, 2)
+      }
+    };
+    struct After { char c; int i; };
+    return sizeof(After);
+  }());
+  struct I { char c; int i; };
+};
+static_assert(sizeof(LocalInDecltypeO::I) == 6);
+#pragma pack(pop)
+struct LocalInDecltypeQ { char c; int i; };
+static_assert(sizeof(LocalInDecltypeQ) == 8);
+
+// 20. Nested class inside a local class in a `static constexpr` lambda
+//     defers to the local class's `}` (not the enclosing class's `}`), and
+//     a local class inside a base-clause lambda also replays at its own `}`.
+struct LocalNestedInStaticInitO {
+  static constexpr int v = [] {
+    struct L {
+      struct Inner {
+        void g() {
+#pragma pack(push, 2)
+        }
+      };
+      struct M { char c; int i; };
+    };
+    struct After { char c; int i; };
+    return (int)sizeof(L::M) * 100 + (int)sizeof(After);
+  }();
+  struct I { char c; int i; };
+};
+static_assert(LocalNestedInStaticInitO::v == 806);
+static_assert(sizeof(LocalNestedInStaticInitO::I) == 6);
+#pragma pack(pop)
+struct LocalNestedInStaticInitQ { char c; int i; };
+static_assert(sizeof(LocalNestedInStaticInitQ) == 8);
+
+struct BaseClauseBase {};
+struct LocalInBaseClauseO
+    : decltype([] {
+        struct L {
+          void g() {
+#pragma pack(push, 2)
+          }
+        };
+        struct After { char c; int i; };
+        static_assert(sizeof(After) == 6);
+        return BaseClauseBase{};
+      }()) {
+  struct I { char c; int i; };
+};
+static_assert(sizeof(LocalInBaseClauseO::I) == 6);
+#pragma pack(pop)
+struct LocalInBaseClauseQ { char c; int i; };
+static_assert(sizeof(LocalInBaseClauseQ) == 8);
