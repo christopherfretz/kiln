@@ -82,6 +82,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   cannot be verified. Capsule format 3 adds the header-input digest.
   The reader still accepts format 2 and recomputes its carried header-unit
   constants. A matching configuration and include tree reuse the results.
+### Fixed (WP-4180)
+
+- After an explicit instantiation declaration (`extern template struct A<int>;` or
+  `extern template ... var<int>;`), constant-initialized `static constexpr` /
+  `const` / reference static data members and variable template specializations
+  now emit `available_externally constant` (matching Clang 19 and 22, including
+  `available_externally` `_ZGR` temporaries for constant-initialized references
+  and union initializer retyping, while preserving `external` for mutable,
+  non-trivially destructed, dynamically initialized, and initializer-less
+  out-of-line C++14 definitions and `extern_weak` for weak members).
+- Suppress implicit instantiation of non-constant in-class `static inline` data
+  member initializers (`Sema::instantiate_static_member_init`) and variable
+  template specialization initializers (`Sema::instantiate_var_spec_init`) under
+  an explicit instantiation declaration (`[temp.explicit]/12`), and teach
+  `Cg::tls_defined_here` / `Cg::uses_thread_wrapper` about explicit instantiation
+  declarations, `constexpr` TLS, and pending (`held`) instantiations so
+  `static inline thread_local` members and `thread_local` variable templates
+  under `extern template` are accessed through `linkonce_odr hidden` `_ZTW`
+  wrappers calling `extern_weak` `_ZTH` initializers (matching Clang 19 and 22
+  and fixing silent omission of dynamic TLS initialization/destruction across
+  translation units).
+- Zero PCH/BMI schema change.
 
 ### Fixed (WP-4156)
 ### Fixed (WP-4212)
@@ -153,6 +175,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `PpRecord::spelled_in` distinguishes file, macro argument,
   replacement-list, and macro-made spellings. It follows nested argument
   substitutions and preserves exact byte offsets in source files.
+
 ### Fixed (WP-4113, WP-4120, WP-4174)
 
 - Defer instantiation of initializer-less `static inline` data members in class
