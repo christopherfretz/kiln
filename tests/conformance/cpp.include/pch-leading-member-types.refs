@@ -1,0 +1,64 @@
+leading_member_types.h:5:36-5:40  base  'Base' -> Base@leading_member_types.h:2:8 in=Derived@leading_member_types.h:5:26
+leading_member_types.h:7:39-7:40  type  'T' -> T@leading_member_types.h:5:16 in=Derived::count@leading_member_types.h:7:24
+leading_member_types.h:8:12-8:19  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::get@leading_member_types.h:8:34 how=injected
+leading_member_types.h:8:21-8:27  nns  'Nested' -> Base::Nested@leading_member_types.h:3:10 q=leading_member_types.h:8:12 in=Derived::get@leading_member_types.h:8:34
+leading_member_types.h:8:29-8:33  type  'Type' -> Base::Nested::Type@leading_member_types.h:3:57 q=leading_member_types.h:8:21 in=Derived::get@leading_member_types.h:8:34
+leading_member_types.h:9:10-9:17  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::make@leading_member_types.h:9:34 how=injected
+leading_member_types.h:9:19-9:25  nns  'Nested' -> Base::Nested@leading_member_types.h:3:10 q=leading_member_types.h:9:10 in=Derived::make@leading_member_types.h:9:34
+leading_member_types.h:9:27-9:32  expr  'count' -> Base::Nested::count@leading_member_types.h:3:40 q=leading_member_types.h:9:19 in=Derived::make@leading_member_types.h:9:34 would-be-dep
+leading_member_types.h:9:3-9:9  template  'Result' -> Result@leading_member_types.h:1:22 in=Derived::make@leading_member_types.h:9:34
+leading_member_types.h:10:10-10:13  type  'Own' -> Derived::Own@leading_member_types.h:6:9 in=Derived::value@leading_member_types.h:10:14
+leading_member_types.h:11:12-11:17  expr  'count' -> Derived::count@leading_member_types.h:7:24 in=Derived::expression@leading_member_types.h:11:30 would-be-dep
+leading_member_types.h:11:20-11:21  nns  'T' -> T@leading_member_types.h:5:16 in=Derived::expression@leading_member_types.h:11:30
+leading_member_types.h:11:23-11:28  expr  'value' -> (dependent) q=leading_member_types.h:11:20 in=Derived::expression@leading_member_types.h:11:30
+leading_member_types.h:11:23-11:28  expr  'value' -> Input::value@7:37 spec=Derived<Input>@leading_member_types.h:5:26
+leading_member_types.h:11:18-11:19  operator  '+' -> (dependent) in=Derived::expression@leading_member_types.h:11:30 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+leading_member_types.h:11:18-11:19  operator  '+' -> (builtin) spec=Derived<Input>@leading_member_types.h:5:26 how=builtin routes=none
+leading_member_types.h:14:18-14:19  type  'T' -> T@leading_member_types.h:13:16 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:10-14:17  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:22-14:28  nns  'Nested' -> Base::Nested@leading_member_types.h:3:10 q=leading_member_types.h:14:10 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:30-14:34  type  'Type' -> Base::Nested::Type@leading_member_types.h:3:57 q=leading_member_types.h:14:22 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:43-14:44  type  'T' -> T@leading_member_types.h:13:16 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:35-14:42  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:14:47-14:50  redecl  'get' -> Derived::get@leading_member_types.h:8:34 q=leading_member_types.h:14:35 in=Derived::get@leading_member_types.h:14:47
+leading_member_types.h:16:16-16:17  type  'T' -> T@leading_member_types.h:15:16 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:8-16:15  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:20-16:26  nns  'Nested' -> Base::Nested@leading_member_types.h:3:10 q=leading_member_types.h:16:8 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:28-16:33  expr  'count' -> Base::Nested::count@leading_member_types.h:3:40 q=leading_member_types.h:16:20 in=Derived::make@leading_member_types.h:16:47 would-be-dep
+leading_member_types.h:16:1-16:7  template  'Result' -> Result@leading_member_types.h:1:22 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:43-16:44  type  'T' -> T@leading_member_types.h:15:16 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:35-16:42  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:16:47-16:51  redecl  'make' -> Derived::make@leading_member_types.h:9:34 q=leading_member_types.h:16:35 in=Derived::make@leading_member_types.h:16:47
+leading_member_types.h:17:36-17:37  type  'T' -> T@leading_member_types.h:17:16 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:17:28-17:35  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:17:40-17:43  type  'Own' -> Derived::Own@leading_member_types.h:6:9 q=leading_member_types.h:17:28 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:17:52-17:53  type  'T' -> T@leading_member_types.h:17:16 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:17:44-17:51  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:17:56-17:61  redecl  'value' -> Derived::value@leading_member_types.h:10:14 q=leading_member_types.h:17:44 in=Derived::value@leading_member_types.h:17:56
+leading_member_types.h:19:18-19:19  type  'T' -> T@leading_member_types.h:18:16 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:10-19:17  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:22-19:27  expr  'count' -> Derived::count@leading_member_types.h:7:24 q=leading_member_types.h:19:10 in=Derived::expression@leading_member_types.h:19:52 would-be-dep
+leading_member_types.h:19:30-19:31  nns  'T' -> T@leading_member_types.h:18:16 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:33-19:38  expr  'value' -> (dependent) q=leading_member_types.h:19:30 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:33-19:38  expr  'value' -> Input::value@7:37 spec=Derived<Input>::expression@leading_member_types.h:19:52
+leading_member_types.h:19:28-19:29  operator  '+' -> (dependent) in=Derived::expression@leading_member_types.h:19:52 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+leading_member_types.h:19:28-19:29  operator  '+' -> (builtin) spec=Derived<Input>::expression@leading_member_types.h:19:52 how=builtin routes=none
+leading_member_types.h:19:48-19:49  type  'T' -> T@leading_member_types.h:18:16 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:40-19:47  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:19:52-19:62  redecl  'expression' -> Derived::expression@leading_member_types.h:11:30 q=leading_member_types.h:19:40 in=Derived::expression@leading_member_types.h:19:52
+9:11-9:16  type  'Input' -> Input@7:8 in=instance@9:18
+9:3-9:10  template  'Derived' -> Derived@leading_member_types.h:5:26 in=instance@9:18
+10:10-10:18  expr  'instance' -> instance@9:18 in=run@8:5
+10:19-10:22  member  'get' -> Derived<Input>::get@leading_member_types.h:14:47 in=run@8:5
+10:27-10:35  expr  'instance' -> instance@9:18 in=run@8:5
+10:36-10:40  member  'make' -> Derived<Input>::make@leading_member_types.h:16:47 in=run@8:5
+10:43-10:48  member  'value' -> Result<4>::value@leading_member_types.h:1:35 in=run@8:5
+10:51-10:59  expr  'instance' -> instance@9:18 in=run@8:5
+10:60-10:65  member  'value' -> Derived<Input>::value@leading_member_types.h:10:14 in=run@8:5
+10:68-10:76  expr  'instance' -> instance@9:18 in=run@8:5
+10:77-10:87  member  'expression' -> Derived<Input>::expression@leading_member_types.h:19:52 in=run@8:5
+token-less  10:25  builtin-conversion -> (builtin) in=run@8:5 how=builtin
+token-less  10:66  builtin-conversion -> (builtin) in=run@8:5 how=builtin
+token-less  10:87  builtin-conversion -> (builtin) in=run@8:5 how=builtin
+token-less  leading_member_types.h:7:32  builtin-conversion -> (builtin) in=Derived::count@leading_member_types.h:7:24 how=builtin
+token-less  leading_member_types.h:17:64  builtin-conversion -> (builtin) in=Derived::value@leading_member_types.h:17:56 spec=Derived<Input>::value@leading_member_types.h:10:14 how=builtin
