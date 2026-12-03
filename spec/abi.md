@@ -2330,7 +2330,9 @@ class template, an explicit instantiation that first completes the class
 sets its vtable emission kind (WP-4101). A definition gives the vtable,
 emitted RTTI and typeinfo name `weak_odr` linkage. A declaration expects
 the definitions elsewhere. If a prior use completed the class, its
-vtable and RTTI keep their implicit `linkonce_odr` linkage. If an earlier
+vtable and RTTI keep their implicit `linkonce_odr` linkage. A later
+explicit instantiation definition can request these tables even when the
+prior use only needed a complete type. If an earlier
 `extern template` completed it, its vtable remains external. In both
 cases, a later explicit instantiation definition still instantiates its
 members at that point.

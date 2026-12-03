@@ -21,3 +21,16 @@ void late() {
   consume(&used, &typeid(O<long>::A));
   consume(&declared, &typeid(O<int>::A));
 }
+
+// sizeof completes the class without requesting a vtable. The direct
+// explicit definition requests it, using the existing implicit linkage.
+template<class T> struct S {
+  struct A {
+    virtual int v() { return sizeof(T); }
+    int unused() { return sizeof(T); }
+    struct Nested { int member() { return sizeof(T); } };
+  };
+};
+static_assert(sizeof(S<unsigned>::A) > 0);
+static_assert(sizeof(S<unsigned>::A::Nested) > 0);
+template struct S<unsigned>::A;

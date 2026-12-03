@@ -1529,7 +1529,7 @@ impl Sema<'_, '_> {
             }
         }
         self.instantiate_members_of(m, name_loc, declaration, 0);
-        if fresh && !declaration {
+        if !declaration {
             self.mark_vtable_used(m, name_loc);
         }
     }
