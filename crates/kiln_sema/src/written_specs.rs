@@ -12,15 +12,16 @@ use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
-    RefLookup, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
+    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
     WrittenRefId,
 };
-use kiln_ast::{DeclId, ExprId, NnsId};
+use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
+use crate::templ::written::WrittenKey;
 use crate::written_keys::RowKeys;
 use crate::written_refs::Target;
 
@@ -66,6 +67,7 @@ pub(crate) struct AliasGuideScope {
 pub(crate) struct CurrentInstantiationRebuild {
     depth: usize,
     class: DeclId,
+    entries: std::ops::Range<usize>,
     members: FxHashSet<WrittenRefId>,
 }
 
@@ -109,16 +111,20 @@ impl Sema<'_, '_> {
     pub(crate) fn with_written_current_instantiation_rebuild<T>(
         &mut self,
         class: DeclId,
+        entries: std::ops::Range<usize>,
         rebuild: impl FnOnce(&mut Self) -> T,
     ) -> T {
         if !self.records_written_refs() {
             return rebuild(self);
         }
         let depth = self.inst.stack.len();
-        let previous = self
-            .key_scopes
-            .current_instantiation_rebuild
-            .replace(CurrentInstantiationRebuild { depth, class, members: FxHashSet::default() });
+        let previous =
+            self.key_scopes.current_instantiation_rebuild.replace(CurrentInstantiationRebuild {
+                depth,
+                class,
+                entries,
+                members: FxHashSet::default(),
+            });
         let result = rebuild(self);
         self.key_scopes.current_instantiation_rebuild = previous;
         result
@@ -135,14 +141,68 @@ impl Sema<'_, '_> {
             .filter(|scope| scope.depth == self.inst.stack.len())
     }
 
-    /// The rebuilt qualified expression searched a class of the current
-    /// instantiation. Only that exact written name has the temporary exemption.
-    pub(crate) fn note_rebuilt_current_instantiation_member(&mut self, pattern: ExprId) {
-        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
-            && scope.depth == self.inst.stack.len()
+    fn owns_rebuilt_member(&self, class: DeclId, member: DeclId) -> bool {
+        let class = self.ast.first(class);
+        std::iter::successors(self.ast.decls.get(member).ctx(), |&d| self.ast.decls.get(d).ctx())
+            .any(|owner| self.ast.first(owner) == class)
+    }
+
+    /// Exempt the written member expression only when lookup found members
+    /// owned by the rebuilt class or its nested classes. Lookup through a
+    /// base can also resolve at this depth, but needs an accounted miss.
+    pub(crate) fn note_rebuilt_current_instantiation_member(
+        &mut self,
+        pattern: ExprId,
+        candidates: &[DeclId],
+    ) {
+        if let Some(scope) = self.written_current_instantiation_rebuild()
+            && !candidates.is_empty()
+            && candidates.iter().all(|&d| self.owns_rebuilt_member(scope.class, d))
             && let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern))
+            && let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
         {
             scope.members.insert(w);
+        }
+    }
+
+    /// The rebuild resolved a qualified type the current class does not
+    /// own. Its interned type can also appear in the class or elsewhere in
+    /// the declarator, so select only occurrences in these decl-specifiers.
+    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
+        let ty = ty.without_quals();
+        self.note_rebuilt_external_names(found, |sema, id, _| {
+            let refs = &sema.ast.written_refs;
+            refs.pattern_entry(PatternNode::Type(ty, refs.name_lo(id))) == Some(id)
+        });
+    }
+
+    pub(crate) fn note_ci_nns(&mut self, nns: NnsId, found: &crate::lookup::Found) {
+        self.note_rebuilt_external_names(found, |sema, id, role| {
+            role == RefRole::Nns
+                && sema.templ.written_locs.get(&WrittenKey::Nns(nns)).is_some_and(|locs| {
+                    locs.binary_search(&sema.ast.written_refs.name_lo(id)).is_ok()
+                })
+        });
+    }
+
+    fn note_rebuilt_external_names(
+        &mut self,
+        found: &crate::lookup::Found,
+        matches: impl Fn(&Self, WrittenRefId, RefRole) -> bool,
+    ) {
+        let &[member] = found.decls.as_slice() else { return };
+        let Some(scope) = self.written_current_instantiation_rebuild() else { return };
+        if found.ambiguity.is_some() || self.owns_rebuilt_member(scope.class, member) {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let occurrences: Vec<_> = refs
+            .iter_range(scope.entries.clone())
+            .filter(|(id, r)| r.flags & REF_DEPENDENT != 0 && matches(self, *id, r.role))
+            .map(|(id, _)| (id, refs.name_lo(id)))
+            .collect();
+        for (id, at) in occurrences {
+            self.finish_missing_spec_row(Some(id), at, true);
         }
     }
 
@@ -478,7 +538,7 @@ impl Sema<'_, '_> {
                 !synthesized && self.written_var_template(pattern).is_none()
             }
             ExprKind::MemberExpr => {
-                n.ty() == kiln_ast::QualType::OVERLOAD && self.ovl.members.contains_key(&pattern)
+                n.ty() == QualType::OVERLOAD && self.ovl.members.contains_key(&pattern)
             }
             _ => false,
         };

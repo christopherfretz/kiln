@@ -6070,15 +6070,16 @@ a separate table: the main table keeps one entry per written name.
     precisely, both modes report a miss at the partial specialization's
     template-id.
   - `DefinitionTimeRebuild`: a qualified name in an out-of-line member's
-    leading return type or variable type that resolves to a member of
-    the current instantiation during the definition-time rebuild. It
-    records no resolution row and no miss. This temporary silent drop
+    leading return type or variable type that resolves during the
+    definition-time rebuild to a member owned by the rebuilt class or
+    by a class nested in it. It records no resolution row and no miss.
+    This temporary silent drop
     will be removed by WP-4212.
-    Other names that resolve during the rebuild, such as free functions
-    selected by a call whose arguments become non-dependent, record a
-    miss keyed to the enclosing written template. The declarator's
-    class supplies the enclosing template while its definition is being
-    formed.
+    Other names that resolve during the rebuild include inherited
+    members and free functions selected by a call whose arguments
+    become non-dependent. Their misses use the enclosing written
+    template. The declarator's class supplies the enclosing template
+    while its definition is being formed.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
