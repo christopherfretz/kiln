@@ -1331,7 +1331,10 @@ impl Sema<'_, '_> {
                     && self.ast.decls.get(p).ty().is_some_and(|t| {
                         self.is_instantiation_dependent_type(t)
                             && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
-                            && !self.nttp_type_has_placeholder(t)
+                            && !matches!(
+                                self.ast.types.view(self.ast.types.desugar_top(t).ty()),
+                                TypeView::Auto { .. }
+                            )
                     })
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();

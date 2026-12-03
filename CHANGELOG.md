@@ -8,6 +8,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4224)
+
+- Partial specializations (class and variable templates) and function templates
+  with placeholder function-pointer, function-reference, pointer-to-member-function,
+  pointer-to-array, and constrained placeholder non-type template parameters
+  (such as `auto (*P)(int)`, `auto (C::*P)(int)`, `auto (&P)(int)`,
+  `auto (*...Ps)(int)`, `auto (*P)(T)`, `C auto (*P)(int)`, and `noexcept`
+  function pointers) now match and partially order properly:
+  - `contains_deduced`, `nttp_type_has_placeholder`, and
+    `names_dependent_placeholder` now walk every declarator supported by
+    `placeholder_step` (including function return types, member pointers, and
+    arrays).
+  - `deduce_match` enforces `[conv.qual]` and CWG 1584 so cv-qualifiers cannot
+    be added inside function return types or below non-`const` multi-level
+    pointers and `const auto *`/`const auto C::*` never match function types.
+  - `deduce_ty` treats undeduced placeholders inside dependent NTTP types
+    (such as `auto (*P)(T)` and `auto (C::*P)(A)`) as wildcards validated by
+    `nttp_placeholder_matches`; `fixed_nttp_type_mismatch` and `nttp_arg_type`
+    preserve declared reference types of synthesized NTTPs and validate
+    placeholder NTTPs during function template deduction and partial ordering.
+  - Non-bare constrained placeholders (`C auto (*P)(int)`, `C auto *P`,
+    `C decltype(auto) P`) check their type-constraint silently against the
+    deduced placeholder during matching.
+  - `act_on_non_type_template_param` records `begin_loc` so written-reference
+    scopes for post-name declarator chunks (`auto (*P)(void_t<typename T::X> *)`)
+    attribute `PartialMatch` rows to the parameter's own written tokens.
+
 ### Fixed (WP-4210)
 
 - Instantiation-dependent non-type template parameter types in class and

@@ -2351,8 +2351,16 @@ silently (`diag = None`) at those sites. S3O lists them.
      enumeration value that fits it, any other fixed type only a value of
      that type, a dependent type anything (its deduction checked it), and
      a placeholder type a value whose type it deduces from (`auto *P`
-     takes `&x` but not `0` or `nullptr`; `auto Q::*M` takes `&Q::m`;
-     `nttp_placeholder_matches`), a deduced class template placeholder
+     takes `&x` but not `0` or `nullptr`; `auto (*P)(int)` takes `&f`
+     for `int f(int)` or `double g(int)` but not `int h(double)`; `auto
+     (C::*P)(int)` and `auto Q::*M` match matching member pointers;
+     `auto (&P)(int)` matches function references; `nttp_type_has_placeholder`
+     walks every declarator of `placeholder_step` via `contains_deduced`,
+     `nttp_placeholder_matches` delegates to `deduce_match` with `[conv.qual]`
+     and CWG 1584 rules and checks non-bare constrained placeholders silently,
+     and `fixed_nttp_type_mismatch` / `nttp_arg_type` retain declared
+     reference types of synthesized NTTPs; WP-4224), a deduced class template
+     placeholder
      (`template <fs F>`, [dcl.type.class.deduct]/2) a value whose type is a
      specialization of that template (its copy deduction candidate,
      [over.match.class.deduct]/1.3; `ctad_placeholder_matches`; WP-1217,
