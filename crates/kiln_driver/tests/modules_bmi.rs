@@ -80,6 +80,36 @@ fn precompile_is_deterministic_and_importable() {
 }
 
 #[test]
+fn capsule_replay_preserves_both_include_path_spellings() {
+    let d = scratch("capsule-include-path-spellings");
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+    std::fs::write(
+        d.join("inc/sub/names.h"),
+        "inline constexpr const char *gcc_path = __builtin_FILE();\n\
+         inline constexpr const char *clang_path = __FILE__;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "module;\n#include <sub//names.h>\nexport module m;\n\
+         export constexpr const char *gcc_name() { return gcc_path; }\n\
+         export constexpr const char *clang_name() { return clang_path; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\n\
+         static_assert(__builtin_strcmp(gcc_name(), \"inc//sub//names.h\") == 0);\n\
+         static_assert(__builtin_strcmp(clang_name(), \"inc/sub//names.h\") == 0);\n",
+    )
+    .unwrap();
+    let gcc = "-fkiln-source-path-style=gcc";
+    let replay = "-fno-kiln-bmi-image";
+    ok(&d, &[gcc, replay, "-Iinc//", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    ok(&d, &[gcc, replay, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+}
+
+#[test]
 fn module_output_object_and_link() {
     let d = setup("output");
     std::fs::create_dir_all(d.join("x")).unwrap();

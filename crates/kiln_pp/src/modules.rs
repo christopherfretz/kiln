@@ -856,7 +856,7 @@ impl Preprocessor<'_, '_> {
             name_span: ft.tok.span,
             directive_span: ft.tok.span,
         };
-        let res = self.resolve_include(&req);
+        let res = self.resolve_include(&req).map(|(r, _)| r);
         self.callbacks.inclusion_directive(&req, res.as_ref());
         let Some(r) = res else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
@@ -1596,14 +1596,18 @@ impl Preprocessor<'_, '_> {
         })
     }
 
-    /// Finds the header `req` names: from the module file whose unit is
-    /// being read, else through the header search (recorded for the main
-    /// unit's module file).
-    pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<ResolvedInclude> {
+    /// Finds the header `req` names and its requested path when the search
+    /// directory's spelling differs. A module replay reads its includes
+    /// from the producer's lookup log, without searching the consumer's path.
+    pub(crate) fn resolve_include(
+        &mut self,
+        req: &IncludeRequest,
+    ) -> Option<(ResolvedInclude, Option<String>)> {
         match self.unit_ctx() {
             Ctx::Replay(i) => self.replay_include(i, req),
             ctx => {
                 let res = self.resolver.resolve(self.sm, req);
+                let requested = res.as_ref().and_then(|r| self.resolver.requested_path(req, r));
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                 {
@@ -1620,12 +1624,12 @@ impl Preprocessor<'_, '_> {
                             lookup_index: r.lookup_index,
                             system: r.system,
                             extern_c: r.extern_c,
-                            path: r.path.clone(),
+                            path: requested.clone().or_else(|| r.path.clone()),
                         });
                         rec.includes.push(IncludeEntry { key, hit });
                     }
                 }
-                res
+                res.map(|r| (r, requested))
             }
         }
     }
@@ -1656,7 +1660,11 @@ impl Preprocessor<'_, '_> {
         }
     }
 
-    fn replay_include(&mut self, i: usize, req: &IncludeRequest) -> Option<ResolvedInclude> {
+    fn replay_include(
+        &mut self,
+        i: usize,
+        req: &IncludeRequest,
+    ) -> Option<(ResolvedInclude, Option<String>)> {
         let r = self.modules.as_ref()?.replays.get(i)?;
         let key = IncludeKey {
             includer: r.includer(req.includer),
@@ -1667,13 +1675,23 @@ impl Preprocessor<'_, '_> {
         };
         let hit = r.includes.get(&key)?.clone()?;
         let file = self.replay_file(i, hit.file)?;
-        Some(ResolvedInclude {
+        // The log keeps the original directory spelling. The header name
+        // can contain its own slashes, so remove a separator only from the
+        // prefix contributed by an indexed search directory.
+        let realized = hit.lookup_index.and_then(|_| {
+            let dir = hit.path.as_deref()?.strip_suffix(&req.name)?;
+            dir.ends_with("//").then(|| crate::search::join_path(&dir[..dir.len() - 1], &req.name))
+        });
+        let (path, requested) =
+            if realized.is_some() { (realized, hit.path) } else { (hit.path, None) };
+        let result = ResolvedInclude {
             file,
             lookup_index: hit.lookup_index,
             system: hit.system,
             extern_c: hit.extern_c,
-            path: hit.path,
-        })
+            path,
+        };
+        Some((result, requested))
     }
 
     /// The `FileId` of file `idx` of replay `i`, loaded on first use: the

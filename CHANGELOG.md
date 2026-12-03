@@ -12,7 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Include paths and dependency files match Clang when a search directory
   ends in repeated slashes. Header search removes one trailing slash
-  when it realizes each directory.
+  when it realizes each directory. GCC source-location builtins use the
+  directory's requested spelling.
 
 ### Fixed (WP-4124, WP-4125)
 

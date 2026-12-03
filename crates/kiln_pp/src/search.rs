@@ -140,11 +140,21 @@ pub struct DroppedDir {
 pub struct SearchDir {
     /// The spelling used to build header names after realizing the path.
     pub path: String,
+    /// The requested directory when GCC would join a different header path.
+    requested_path: Option<String>,
     /// The classification of headers found here.
     pub characteristic: Characteristic,
     /// The directory's identity (two specs naming the same directory are
     /// duplicates).
     identity: String,
+}
+
+impl SearchDir {
+    /// The requested spelling when it gives a different header path from
+    /// [`Self::path`] under GCC source-location naming.
+    pub fn requested_path(&self) -> Option<&str> {
+        self.requested_path.as_deref()
+    }
 }
 
 /// The realized search list: `"..."` includes search all of it, `<...>`
@@ -176,6 +186,7 @@ impl SearchList {
             let path = s.path.strip_suffix('/').filter(|p| !p.is_empty()).unwrap_or(&s.path);
             let dir = SearchDir {
                 path: path.to_owned(),
+                requested_path: s.path.ends_with("//").then(|| s.path.clone()),
                 characteristic: Characteristic::of_group(s.group),
                 identity,
             };

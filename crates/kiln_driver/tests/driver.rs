@@ -1050,6 +1050,40 @@ fn include_directory_trailing_separators_match_clang_dependencies() {
     }
 }
 
+#[test]
+fn gcc_source_paths_keep_the_requested_include_directory_spelling() {
+    let d = scratch("gcc-source-trailing-separators");
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+    std::fs::write(
+        d.join("inc/x.h"),
+        "static_assert(__builtin_strcmp(__builtin_FILE(), \"inc//x.h\") == 0);\n\
+         static_assert(__builtin_strcmp(__FILE__, \"inc/x.h\") == 0);\n\
+         #include \"sub/../sibling.h\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("inc/sibling.h"),
+        "static_assert(__builtin_strcmp(__builtin_FILE(), \"inc//sub/../sibling.h\") == 0);\n\
+         static_assert(__builtin_strcmp(__FILE__, \"inc/sub/../sibling.h\") == 0);\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("probe.cpp"), "#include <x.h>\n").unwrap();
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run = |flags: &[&str]| {
+        let o = std::process::Command::new(&kiln)
+            .args(["-std=c++26", "-nostdinc", "-Iinc//", "-fkiln-source-path-style=gcc"])
+            .args(flags)
+            .arg("probe.cpp")
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run(&["-fsyntax-only"]);
+    assert_eq!(run(&["-M", "-MT", "target"]), "target: probe.cpp inc/x.h inc/sub/../sibling.h\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn search_and_once_verify_case_variant_headers() {

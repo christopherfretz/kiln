@@ -149,7 +149,12 @@ WP-3275).
 - Realizing an existing search directory removes one trailing slash
   except for the root path `/` (WP-4154). File lookup and duplicate
   notes use this spelling. The dropped-directory records preserve the
-  requested spelling.
+  requested spelling. GCC source-location builtins join the requested
+  directory with the header name. Clang source locations and dependency
+  output use the realized directory. A BMI lookup log keeps the requested
+  spelling so replay can reproduce both paths. PCH identity records
+  the contributing requested directories for GCC source locations when
+  their header spelling differs from the realized one.
 - The list is ordered by group:
   1. `-iquote`;
   2. `-I` (`<...>` searches start here: `angled_start`);
