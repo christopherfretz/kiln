@@ -14,7 +14,6 @@ use kiln_source::{Loc, SourceManager, Span, fx::FxHashSet};
 use std::cmp::Ordering;
 
 use crate::Sema;
-use crate::declspec::Chunk;
 
 /// Order within one written construct, including nested macro arguments.
 pub(crate) fn token_cmp(sm: &SourceManager, left: Loc, right: Loc) -> Ordering {
@@ -114,35 +113,20 @@ impl Sema<'_, '_> {
         &mut self,
         function: DeclId,
         range: std::ops::Range<usize>,
-        returned: &[Chunk],
+        returned: &[std::ops::Range<usize>],
     ) {
         let refs = &self.ast.written_refs;
-        if refs.is_empty() {
+        if range.is_empty() && returned.is_empty() {
             return;
         }
-        // For `T (*f())(T)`, the second parameter list belongs to the
-        // returned type. The primary list belongs to f's parameters.
-        let suffixes: Vec<_> = returned
-            .iter()
-            .filter_map(|chunk| match chunk {
-                Chunk::Function { loc, rparen, .. } if loc.is_valid() && rparen.is_valid() => {
-                    Some((*loc, *rparen))
-                }
-                _ => None,
-            })
-            .collect();
-        let end = if suffixes.is_empty() { range.end } else { refs.len() };
-        let sm = self.diags.sm();
+        // Parsing a member pointer finishes the inner declarator before
+        // adding the qualifier's range to this list.
+        let mut returned = returned.to_vec();
+        returned.sort_unstable_by_key(|r| r.start);
         let names = || {
-            refs.iter_range(range.clone()).chain(refs.iter_range(range.end..end).filter(
-                |(id, _)| {
-                    let at = refs.name_lo(*id);
-                    at.is_valid()
-                        && suffixes.iter().any(|&(lo, hi)| {
-                            token_cmp(sm, at, lo).is_gt() && token_cmp(sm, at, hi).is_lt()
-                        })
-                },
-            ))
+            std::iter::once(range.clone())
+                .chain(returned.iter().cloned())
+                .flat_map(|range| refs.iter_range(range))
         };
         // An alias can have dependent arguments even when the function's
         // canonical return type is already concrete.

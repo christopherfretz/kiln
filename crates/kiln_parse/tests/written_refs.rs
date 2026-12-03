@@ -6693,6 +6693,10 @@ template<class T>
 P<typename T::Type, decltype([] (TYPE(T) x) { return x; }(0)), typename T::Type> lambda_param() { return {}; }
 template<class T>
 typename T::Z (*returned(typename T::Z))(typename T::Z, typename T::Z) { return nullptr; }
+template<class T>
+typename T::Type (*cursor())[sizeof(typename T::Type)] { return nullptr; }
+template<class T>
+typename T::Type (*ptr())(typename T::Type) noexcept(sizeof(typename T::Type) != 0) { return nullptr; }
 ";
     let used = format!(
         "{pattern}auto a = free_fn<Input>();\n\
@@ -6707,7 +6711,9 @@ typename T::Z (*returned(typename T::Z))(typename T::Z, typename T::Z) { return 
          auto j = checked<Input>();\n\
          auto k = checked_params<MacroInput>();\n\
          auto l = lambda_param<MacroInput>();\n\
-         auto m = returned<Input>(0);\n"
+         auto m = returned<Input>(0);\n\
+         auto n = cursor<MacroInput>();\n\
+         auto o = ptr<MacroInput>();\n"
     );
     let cases = [
         (5, &[15, 30, 45][..], "Z", (2, 22), (5, 48)),
@@ -6725,6 +6731,8 @@ typename T::Z (*returned(typename T::Z))(typename T::Z, typename T::Z) { return 
         (37, &[21, 37, 50, 74], "Type", (23, 27), (37, 80)),
         (39, &[15, 34, 76], "Type", (23, 27), (39, 82)),
         (41, &[13, 38, 54, 69], "Z", (2, 22), (41, 17)),
+        (43, &[13, 49], "Type", (23, 27), (43, 20)),
+        (45, &[13, 39, 73], "Type", (23, 27), (45, 20)),
     ];
     for keys in [false, true] {
         let opts =

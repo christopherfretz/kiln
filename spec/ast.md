@@ -6087,7 +6087,7 @@ a separate table: the main table keeps one entry per written name.
   its qualifier is rebuilt, the rebuilt type links to the original
   out-of-line occurrence. A later substitution records its outcome at
   that occurrence. When a leading return type has dependent type names,
-  its base type specifier and any returned function's parameter list
+  its base type specifier and declarator parts of the returned type
   keep their written names' raw locations in order (WP-4231).
   Substitution advances through the matching occurrences
   for each type, including when a macro supplies their spelling or the
