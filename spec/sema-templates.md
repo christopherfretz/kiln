@@ -2814,9 +2814,21 @@ definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
 `MarkVTableUsed(..., true)`; WP-730,
-`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A class-scope
-explicit specialization redeclared with the enclosing class inherits the
-enclosing explicit instantiation kind for its members (CWG 727, WP-3987).
+`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A class-scope explicit specialization redeclared with the enclosing class
+inherits the enclosing explicit instantiation kind for its members (CWG 727,
+WP-3987), except for members with a user-written out-of-line definition
+(`Ast::has_written_out_of_class_member_def`, requiring `is_var_definition`
+for variables so C++17+ redundant `constexpr` redeclarations keep their
+inline instantiation linkage; WP-4056, WP-4138). A direct member class of a
+class-scope explicit specialization defined out-of-line at namespace scope
+(`struct O<char>::I<int>::OutN { ... };`) is a non-templated type for
+explicit instantiation (`sema_explicit_inst_nontemplate_type`, noting the
+latest declaration), and an explicit instantiation of any still-undefined
+member class reports `sema_explicit_inst_undefined_member` (`member class`,
+with `note_forward_declaration` at the pattern; WP-4138). Before C++17,
+non-inline `constexpr` static data members are not deferred by `defers_init`
+(only `inline` static data members defer their in-class initializers,
+matching clang; WP-4138).
 A member explicit instantiation of a constructor, destructor, or member
 `operator=` (`template X<int>::X();`) reaches sema through the
 special-member declarator path and names the existing member (WP-170);

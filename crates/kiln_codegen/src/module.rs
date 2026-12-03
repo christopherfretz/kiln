@@ -1989,8 +1989,16 @@ impl<'a> Cg<'a> {
 
     pub(crate) fn discardable_var(&self, d: DeclId) -> bool {
         // clang `DeclMustBeEmitted`: a `Strong` inline variable is
-        // emitted where it is defined, internal or not.
-        if self.var_strong_inline(d) && self.var_instantiation_linkage(self.ast.first(d)).is_none()
+        // emitted where it is defined, internal or not. An instantiated
+        // out-of-class redeclaration (`template<class T> constexpr int B<T>::n;`)
+        // stays discardable until odr-used, whereas a user-written top-level
+        // redundant redeclaration (`constexpr int O<char>::I<int>::c;`) is emitted.
+        let first = self.ast.first(d);
+        let written_redecl = self.ast.redecls_of(first).any(|r| {
+            r != first && !self.ast.is_in_class_static(r) && self.ast.instantiated_from(r).is_none()
+        });
+        if self.var_strong_inline(d)
+            && (self.var_instantiation_linkage(first).is_none() || written_redecl)
         {
             return false;
         }
