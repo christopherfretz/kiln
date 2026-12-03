@@ -558,16 +558,21 @@ impl Sema<'_, '_> {
         if pending.is_some() {
             return *pending;
         }
-        let mut partial = frame.entity;
+        let partial = self.written_partial_pattern(frame.entity)?;
+        let at = self.ast.decls.get(partial).loc();
+        at.is_valid().then_some(SpecMiss { spec: partial, at })
+    }
+
+    /// The written partial that an instantiated member partial came from.
+    fn written_partial_pattern(&self, mut partial: DeclId) -> Option<DeclId> {
+        self.ast.partial_spec_info(partial)?;
         while let Some(source) = self.ast.instantiated_from(partial) {
             if self.ast.partial_spec_info(source).is_none() {
                 break;
             }
             partial = source;
         }
-        self.ast.partial_spec_info(partial)?;
-        let at = self.ast.decls.get(partial).loc();
-        at.is_valid().then_some(SpecMiss { spec: partial, at })
+        Some(partial)
     }
 
     fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
@@ -629,6 +634,11 @@ impl Sema<'_, '_> {
 
     fn enclosing_written_template(&self, mut decl: Option<DeclId>) -> Option<DeclId> {
         while let Some(d) = decl {
+            if let Some(partial) = self.written_partial_pattern(d)
+                && !self.ast.decls.get(partial).has(DeclFlags::IMPLICIT)
+            {
+                return Some(partial);
+            }
             let template =
                 self.template_of(d).or_else(|| self.ast.spec_info(d).map(|(_, i)| i.template));
             if let Some(owner) = template.and_then(|t| self.written_template_owner(t)) {
