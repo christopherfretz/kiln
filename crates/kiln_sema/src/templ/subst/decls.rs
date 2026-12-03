@@ -885,13 +885,7 @@ impl Substituter<'_, '_, '_> {
         let lazy_exc = self.sema.lazy_exc_spec(d, p)
             || (friend.is_none()
                 && self.defers_to_local_late(d)
-                && matches!(
-                    self.sema.ast.types.exc_spec(p),
-                    kiln_ast::types::ExcSpec::NoexceptExpr {
-                        value: kiln_ast::types::NoexceptValue::Dependent(_),
-                        ..
-                    }
-                ));
+                && self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(p)));
         let this = self.sema.act_on_start_this_scope(method, info.this_quals());
         // A static member function's substituted declaration may not use
         // `this` either ([expr.prim.this]/3): reported per instantiation,
@@ -973,10 +967,13 @@ impl Substituter<'_, '_, '_> {
         let mut ds = self.pattern_declspec(d, ret);
         // `explicit(expr)`: substituted, so the declaration resolves it
         // when it no longer depends on these levels ([dcl.fct.spec]/3,
-        // [temp.inst]/3; clang `InstantiateExplicitSpecifier`).
-        if ds.explicit.is_some()
-            && let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(d)
+        // [temp.inst]/3; clang `InstantiateExplicitSpecifier`). Also
+        // substituted when `explicit(expr)` evaluated to `false` at
+        // definition time with an instantiation-dependent operand (CWG 1558).
+        if let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(d)
+            && (ds.explicit.is_some() || self.needs_rebuild(e))
         {
+            ds.explicit = ds.explicit.or(Some(loc));
             // Resolved here once it no longer depends on anything: an
             // invalid one drops the member ([temp.inst]/3, clang
             // `InstantiateExplicitSpecifier`), the declaration then sees
@@ -1517,13 +1514,8 @@ impl Substituter<'_, '_, '_> {
             // `InitFunctionInstantiation` -> `EST_Uninstantiated`), from
             // the specialization's own context. A local-scope pattern's is
             // substituted now, as clang.
-            let exc = if (matches!(
-                self.sema.ast.types.exc_spec(&p),
-                kiln_ast::types::ExcSpec::NoexceptExpr {
-                    value: kiln_ast::types::NoexceptValue::Dependent(_),
-                    ..
-                }
-            ) || self.sema.deferred_dynamic_exc_spec(&p))
+            let exc = if (self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(&p))
+                || self.sema.deferred_dynamic_exc_spec(&p))
                 && !self.sema.decl_in_local_scope(pat)
             {
                 self.sema.uninstantiated_exc.insert(spec, pat);
@@ -1574,7 +1566,7 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let info = self.sema.info_with_param_abis(info, &params);
-        let fty = self.sema.ast.types.function(ret, &ptys, info, exc);
+        let fty = self.sema.fn_type(ret, &ptys, info, exc);
         self.sema.ast.decls.set_ty(spec, fty);
         if self.sema.kind_of(spec) == DeclKind::CXXConversion {
             // Its printed name (`operator int<int>`); the declaration
@@ -1598,22 +1590,19 @@ impl Substituter<'_, '_, '_> {
     /// failure), and resolved ([dcl.fct.spec]/3): `explicit(false)` makes
     /// the specialization a converting constructor (conversion function).
     pub(crate) fn function_spec_explicit(&mut self, pat: DeclId, spec: DeclId) -> SubstResult<()> {
-        if !self.sema.fn_spec(pat).is_explicit() {
-            return Ok(());
-        }
         let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(pat) else { return Ok(()) };
-        let x = self.sema.ast.exprs.get(e);
-        if !x.is_value_dependent() && !x.is_type_dependent() {
+        if !self.needs_rebuild(e) {
             return Ok(());
         }
         let e = self.expr(e)?;
         match self.sema.resolve_explicit(e) {
-            Ok(Some((_, true))) => {}
-            Ok(Some((_, false))) => {
-                let s = self.sema.fn_spec(spec).with_explicit(false);
+            Ok(Some((_, v))) => {
+                let s = self.sema.fn_spec(spec).with_explicit(v);
                 self.sema.ast.decls.respecify_function(spec, s);
             }
             Ok(None) => {
+                let s = self.sema.fn_spec(spec).with_explicit(true);
+                self.sema.ast.decls.respecify_function(spec, s);
                 let _ = self.sema.ast.decls.cold.explicit_expr.insert(spec, e);
             }
             Err(()) => return Err(SubstFail),
@@ -1645,7 +1634,9 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<kiln_ast::types::ExcSpec> {
         use kiln_ast::types::{ExcSpec, NoexceptValue};
         Ok(match self.sema.ast.types.exc_spec(p) {
-            ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } => {
+            ExcSpec::NoexceptExpr { expr, value }
+                if matches!(value, NoexceptValue::Dependent(_)) || self.needs_rebuild(expr) =>
+            {
                 let e = self.expr(expr)?;
                 self.sema.act_on_noexcept_spec(e, loc, loc)
             }

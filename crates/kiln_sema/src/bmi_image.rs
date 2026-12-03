@@ -7432,7 +7432,7 @@ impl Sema<'_, '_> {
                     let list: Vec<ParamAbi> = abis.iter().map(|&a| ParamAbi::from_u8(a)).collect();
                     info = info.with_param_abis(self.ast.types.intern_param_abis(&list));
                 }
-                self.ast.types.function(r, &ps, info, exc)
+                self.fn_type(r, &ps, info, exc)
             }
             TyRec::Enum(d) | TyRec::Typedef(d) | TyRec::Record(d) | TyRec::Ttp(d) => {
                 decl_ty(self, *d)

@@ -291,16 +291,16 @@ impl Substituter<'_, '_, '_> {
         use crate::templ::stack::FrameKind;
         let pty = self.sema.ast.decls.get(pat).ty()?;
         let pp = self.sema.sugared_proto(pty)?;
-        let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } =
-            self.sema.ast.types.exc_spec(&pp)
-        else {
-            let spec = self.sema.ast.types.exc_spec(&pp);
-            if let ExcSpec::NoexceptExpr { expr, .. } = spec {
-                self.sema.replay_shared_unevaluated_defaults(expr);
-            }
-            self.sema.set_member_exception_spec(f, spec);
+        let spec_pat = self.sema.ast.types.exc_spec(&pp);
+        let ExcSpec::NoexceptExpr { expr, value } = spec_pat else {
+            self.sema.set_member_exception_spec(f, spec_pat);
             return None;
         };
+        if !matches!(value, NoexceptValue::Dependent(_)) && !self.needs_rebuild(expr) {
+            self.sema.replay_shared_unevaluated_defaults(expr);
+            self.sema.set_member_exception_spec(f, spec_pat);
+            return None;
+        }
         let at = self.sema.ast.exprs.get(expr).loc();
         let start = self.sema.begin_loc(expr);
         let mut spec = ExcSpec::None;
