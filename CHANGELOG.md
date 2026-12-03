@@ -19,6 +19,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - A namespace-qualified friend function lookup that finds no declaration
   records a complete empty written-reference route set.
+### Fixed (WP-4187)
+
+- Imports rebuild a header unit from source when its primary header
+  differs from a supplied module file, including same-size edits.
+
 ### Added (WP-4183)
 
 - `PpRecord::spelled_in` distinguishes file, macro argument,

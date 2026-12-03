@@ -74,7 +74,7 @@ fn spelling_provenance_checks_header_unit_source() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let import = format!("-fmodule-file={pcm}");
 
-    let check = |prebuilt, expected_spelling, value, use_overlay| {
+    let check = |prebuilt, replayed, value, use_overlay| {
         let mut args = argv(&["-std=c++20", "-fsyntax-only", &main]);
         if prebuilt {
             args.push(import.clone());
@@ -100,7 +100,7 @@ fn spelling_provenance_checks_header_unit_source() {
             let IncContext::Inclusion(inc) = rec.inclusion_of(fe.sm, def.hash) else {
                 panic!("the definition's file instance must be recorded");
             };
-            assert_eq!(matches!(rec.inc(inc).outcome, IncOutcome::Imported), prebuilt);
+            assert_eq!(matches!(rec.inc(inc).outcome, IncOutcome::Imported), replayed);
             let loc = fe.sm.spelling_loc(body.entry);
             let (file, offset) = fe.sm.offset_of(loc).unwrap();
             assert_eq!(fe.sm.text(file).as_bytes()[offset as usize], value);
@@ -123,7 +123,7 @@ fn spelling_provenance_checks_header_unit_source() {
             ] {
                 assert_eq!(
                     rec.spelled_in(fe.sm, at),
-                    if expected_spelling { expected } else { SpelledIn::Outside },
+                    expected,
                     "prebuilt={prebuilt}, value={value}, overlay={use_overlay}",
                 );
             }
@@ -137,13 +137,13 @@ fn spelling_provenance_checks_header_unit_source() {
         assert_eq!(r.errors, 0, "{:?}", r.first_error);
     };
 
-    check(false, true, b'7', false);
+    check(false, false, b'7', false);
     check(true, true, b'7', false);
     s.write("hu.h", b"#define HUV 8\n#define HU_JOIN(a, b) a##b\n");
-    check(true, false, b'7', false);
-    check(false, true, b'8', false);
+    check(true, false, b'8', false);
+    check(false, false, b'8', false);
     check(true, false, b'7', true);
-    check(false, true, b'7', true);
+    check(false, false, b'7', true);
 }
 
 fn argv(args: &[&str]) -> Vec<String> {

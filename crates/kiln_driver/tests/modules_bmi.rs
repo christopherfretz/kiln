@@ -2785,23 +2785,33 @@ fn preprocess_header_unit_import() {
     assert!(out.contains("import <sy.h>;\nexport import \"h.h\"; int q = HM;"), "{out}");
 }
 
-/// WP-1744 (spec/modules.md §11.6 "Header-unit module files"):
+/// WP-1744, WP-4187 (spec/modules.md §11.6 "Header-unit module files"):
 /// `-fmodule-header[=user|system]` and the header-unit `-x` types write a
 /// header unit's module file, and `-fmodule-file=<path>` imports it in
-/// place of building the header from its source.
+/// place of building the header from its source when the primary text matches.
 #[test]
 fn header_unit_module_files() {
     let d = scratch("header-unit-files");
     std::fs::create_dir_all(d.join("inc")).unwrap();
     std::fs::create_dir_all(d.join("q")).unwrap();
-    std::fs::write(
-        d.join("h.h"),
-        "#pragma once\n#define HV 7\ninline constexpr int hf() { return HV; }\n",
-    )
-    .unwrap();
+    let header = d.join("h.h");
+    let original = "#pragma once\n#define HV 7\ninline constexpr int hf() { return 7; }\n";
+    let edited = "#pragma once\n#define HV 9\ninline constexpr int hf() { return 8; }\n";
+    assert_eq!(original.len(), edited.len());
+    std::fs::write(&header, original).unwrap();
+    let mtime = std::fs::metadata(&header).unwrap().modified().unwrap();
+    let changed_mtime = mtime + std::time::Duration::from_secs(4);
+    let set_changed_mtime = || {
+        std::fs::File::options()
+            .write(true)
+            .open(&header)
+            .unwrap()
+            .set_modified(changed_mtime)
+            .unwrap();
+    };
     std::fs::write(d.join("inc/sy.h"), "#define SV 3\n").unwrap();
     std::fs::write(d.join("q/qh.h"), "#define QV 5\n").unwrap();
-    let user = "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() + HV + SV == 17);\n";
+    let user = "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() == 7 && HV == 7 && SV == 3);\n";
     std::fs::write(d.join("u.cpp"), user).unwrap();
     // `<stem>.pcm` by default; no warning (the header is not promoted
     // from C, and `#pragma once` is in a header).
@@ -2817,29 +2827,39 @@ fn header_unit_module_files() {
         &["-fsyntax-only", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp"],
     );
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
-    // The module file is the unit: a later edit of the header is not seen,
-    // and its source files are not dependencies; the module files are.
-    std::fs::write(d.join("h.h"), "#define HV 9\ninline constexpr int hf() { return HV; }\n")
-        .unwrap();
-    ok(&d, &["-c", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp", "-MD"]);
-    let dep = std::fs::read_to_string(d.join("u.d")).unwrap();
-    assert_eq!(dep, "u.o: h.pcm sy.pcm u.cpp\n");
+    // A touch preserves the prebuilt unit and its dependency list.
+    set_changed_mtime();
+    let compile = ["-c", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp", "-MD"];
+    ok(&d, &compile);
+    let depfile = d.join("u.d");
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), "u.o: h.pcm sy.pcm u.cpp\n");
+
+    // The same size and changed mtime now accompany different bytes.
+    // The import rebuilds the header and records both it and the PCM.
+    std::fs::write(&header, edited).unwrap();
+    set_changed_mtime();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() == 8 && HV == 9 && SV == 3);\n",
+    )
+    .unwrap();
+    ok(&d, &compile);
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), "u.o: h.pcm sy.pcm u.cpp h.h\n");
     // Without it the header is built from its source, as before.
-    let o = kiln(&d, &["-fsyntax-only", "-Iinc", "-fmodule-file=sy.pcm", "u.cpp"]);
-    assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+    ok(&d, &["-fsyntax-only", "-Iinc", "-fmodule-file=sy.pcm", "u.cpp"]);
+
     // A named module built against the header unit records its module
     // file: the module's importer needs neither the header nor the flag.
-    std::fs::write(d.join("h.h"), "#define HV 7\ninline constexpr int hf() { return HV; }\n")
-        .unwrap();
+    std::fs::write(&header, original).unwrap();
     ok(&d, &["-fmodule-header", "h.h"]);
     std::fs::write(
         d.join("m.cppm"),
-        "export module m;\nimport \"h.h\";\nexport int mf() { return hf() + HV; }\n",
+        "export module m;\nimport \"h.h\";\nexport constexpr int mf() { return hf() + HV; }\n",
     )
     .unwrap();
     ok(&d, &["-fmodule-file=h.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
     std::fs::rename(d.join("h.h"), d.join("h.away")).unwrap();
-    std::fs::write(d.join("mu.cpp"), "import m;\nint main() { return mf() - 14; }\n").unwrap();
+    std::fs::write(d.join("mu.cpp"), "import m;\nstatic_assert(mf() == 14);\n").unwrap();
     ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "mu.cpp"]);
     std::fs::rename(d.join("h.away"), d.join("h.h")).unwrap();
     // A header-unit `-x` input of a compile is built beside the others.
@@ -2865,6 +2885,59 @@ fn header_unit_module_files() {
         ),
         "{}",
         o.stderr
+    );
+}
+
+#[test]
+fn a_rebuilt_header_unit_is_recorded_as_source() {
+    let d = scratch("header-unit-rebuilt-inputs");
+    std::fs::write(d.join("h.h"), "#define HV 7\n").unwrap();
+    ok(&d, &["-fmodule-header", "h.h"]);
+    std::fs::write(d.join("h.h"), "#define HV 8\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"h.h\";\nexport constexpr int value = HV;\n",
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "-fmodule-file=h.pcm", "m.cppm", "-o", "m.pcm"]);
+    let capsule = kiln_pp::bmi::read_file(&d.join("m.pcm")).unwrap();
+    assert!(capsule.imports.is_empty(), "{:?}", capsule.imports);
+
+    std::fs::remove_file(d.join("h.h")).unwrap();
+    std::fs::remove_file(d.join("h.pcm")).unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 8);\n").unwrap();
+    ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_refreshes_text_loaded_by_named_replay() {
+    let d = scratch("header-unit-live-after-replay");
+    let producer = d.join("producer");
+    std::fs::create_dir(&producer).unwrap();
+    let header = "#define HV 7\n#ifndef FROM_MODULE\ninline constexpr char source_path[] = __FILE__;\n#endif\n";
+    std::fs::write(producer.join("h.h"), header).unwrap();
+    ok(&producer, &["-fmodule-header", "h.h"]);
+    std::fs::write(
+        producer.join("m.cppm"),
+        "module;\n#define FROM_MODULE\n#include \"h.h\"\nexport module m;\nexport constexpr int old_value = HV;\n",
+    )
+    .unwrap();
+    ok(&producer, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
+    std::fs::write(producer.join("h.h"), header.replace('7', "8")).unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\nimport \"producer/h.h\";\nstatic_assert(old_value == 7 && HV == 8);\n\
+         static_assert(source_path[sizeof(source_path) - sizeof(\"producer/h.h\")] == 'p');\n",
+    )
+    .unwrap();
+    ok(
+        &d,
+        &[
+            "-fsyntax-only",
+            "-fmodule-file=m=producer/m.pcm",
+            "-fmodule-file=producer/h.pcm",
+            "u.cpp",
+        ],
     );
 }
 
