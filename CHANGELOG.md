@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4112)
+
+- Substitution rejects pre-C++20 pointer-to-member calls on rvalues
+  through `const &` and reinterpret casts that strip qualifiers through
+  unrelated levels, regardless of the warning mapping. Direct uses follow
+  Clang's extension diagnostics.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the

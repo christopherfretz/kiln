@@ -3273,7 +3273,16 @@ impl Sema<'_, '_> {
             RefQual::None => return,
             RefQual::LValue => {
                 let q = info.this_quals() & CV;
-                if arrow || lvalue || q == Quals::CONST {
+                if arrow || lvalue {
+                    return;
+                }
+                if q == Quals::CONST {
+                    let id = if self.std < kiln_lex::Std::Cxx20 {
+                        DiagId::ext_pointer_to_const_ref_member_on_rvalue
+                    } else {
+                        DiagId::sema_ptrmem_const_ref_rvalue_compat
+                    };
+                    self.emit(self.diag(id, loc));
                     return;
                 }
                 1u8

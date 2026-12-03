@@ -245,6 +245,7 @@ sema_pseudo_dtor_not_called = Error (0) "reference to pseudo-destructor must be 
 sema_pseudo_dtor_not_type = Error (2) "'{0}' does not refer to a type name in pseudo-destructor expression; expected the name of type {1}";
 sema_pseudo_dtor_type_mismatch = Error (2) "the type of object expression ({0}) does not match the type being destroyed ({1}) in pseudo-destructor expression";
 sema_ptrmem_call_drops_quals = Error (3) "call to pointer to member function of type {0} drops '{1}' qualifier{2:|s}";
+sema_ptrmem_const_ref_rvalue_compat = WarningOff [CxxPre20CompatPedantic] (0) "invoking a pointer to a 'const &' member function on an rvalue is incompatible with C++ standards before C++20";
 sema_ptrmem_lhs_incompatible = Error (3) "left hand operand to {0} must be a {1:|pointer to }class compatible with the right hand operand, but is {2}";
 sema_ptrmem_reference_member = Error (2) "cannot form a pointer-to-member to member '{0}' of reference type {1}";
 sema_ptrmem_rhs_not_member_pointer = Error (2) "right hand operand to {0} has non-pointer-to-member type {1}";
