@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4161)
+
+- Library LLVM discovery errors use the same diagnostic messages and
+  installation hints as the command-line driver.
+
 ### Added (WP-4157)
 
 - The driver toolchain API exposes the selected libc++ include base and the
