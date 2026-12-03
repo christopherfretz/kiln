@@ -2325,6 +2325,14 @@ vtable mapping, the closed `Unknown` list, the USED contract for pure
 virtual functions and the differential test are in
 `spec/landed/abi/WP-3867.md`.
 
+For a member class of an implicitly instantiated class template, the
+member class's own explicit instantiation controls vtable emission
+(WP-4101). An explicit instantiation definition emits the vtable with
+`weak_odr` linkage and uses the same linkage for emitted RTTI and
+typeinfo names. An explicit instantiation declaration expects those
+definitions elsewhere. The linkage and visibility rules continue to
+apply to each symbol.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of

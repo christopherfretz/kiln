@@ -11,3 +11,23 @@ void use() {
   O<int>::N n;
   consume(&n, &typeid(O<int>::N));
 }
+
+// An enclosing extern template reaches a fresh grandchild. Completing
+// the grandchild first leaves its vtable and RTTI implicit.
+template<class T> struct A {
+  struct N {
+    struct G { virtual int v() { return 5; } };
+  };
+};
+static_assert(sizeof(A<long>::N::G) > 0);
+extern template struct A<int>;
+extern template struct A<long>;
+
+void consume(A<int>::N::G*, const std::type_info*);
+void consume(A<long>::N::G*, const std::type_info*);
+void use_grandchildren() {
+  A<int>::N::G fresh;
+  A<long>::N::G completed;
+  consume(&fresh, &typeid(A<int>::N::G));
+  consume(&completed, &typeid(A<long>::N::G));
+}

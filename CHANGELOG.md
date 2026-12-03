@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4100, WP-4101)
+
+- Out-of-line variable template definitions on concrete class-scope explicit
+  specializations supply the initializer and template arguments for implicit
+  and explicit instantiations.
+- An explicit instantiation definition of a member class emits its vtable
+  and RTTI with `weak_odr` linkage. An explicit instantiation declaration
+  uses the definitions supplied by another translation unit.
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template

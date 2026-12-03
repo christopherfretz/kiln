@@ -1142,6 +1142,16 @@ impl Sema<'_, '_> {
             self.partial_levels(tmpl, p.partial, a)
         } else {
             let mut args = self.base_levels(tmpl);
+            if self.kind_of(tmpl) == DeclKind::VarTemplate
+                && let Some(t) = self.ast.described_template(info.from)
+                && self.ast.first(t) == tmpl
+            {
+                // An out-of-line member variable template definition in
+                // an instantiated class-scope specialization takes only
+                // the argument levels of its own template head.
+                let depth = self.template_param_depth(self.head_template(t));
+                args.levels.truncate(usize::from(depth));
+            }
             // The template-id of a class-scope explicit specialization
             // selects the class. Its definition introduces no template
             // parameters, so its own members follow the enclosing levels.

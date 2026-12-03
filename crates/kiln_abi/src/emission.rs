@@ -763,12 +763,18 @@ impl<'a> Emit<'a> {
         if mangle::class_is_internal(self.ast, first) {
             return Emission::OnUse(OnUse::Internal);
         }
-        if self.is_implicit_instantiation(first) {
+        let explicit = self.vtable_explicit_inst_kind(first);
+        // A member class's own explicit instantiation takes precedence.
+        // A member class completed before an enclosing extern template can
+        // keep its implicit kind even when that declaration reaches it.
+        if self.is_implicit_instantiation(first)
+            && !self.ast.member_spec_info(first).is_some_and(|(_, m)| Some(m.kind) == explicit)
+        {
             return Emission::OnUse(OnUse::ImplicitInstantiation);
         }
         // [temp.explicit]/14: `extern template` — the vtable is defined
         // by the explicit instantiation definition elsewhere.
-        match self.vtable_explicit_inst_kind(first) {
+        match explicit {
             Some(SpecKind::ExplicitInstantiationDeclaration) => {
                 return Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration);
             }

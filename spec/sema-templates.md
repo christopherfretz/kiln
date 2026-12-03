@@ -4140,6 +4140,15 @@ and the §6.2 tests.
 with a `VarTemplateSpecialization` decl.
 - The type is substituted immediately: the expression needs it.
 - Partial specializations are selected as in §4.4.
+- A concrete class-scope explicit specialization can have a member
+  variable template redeclared out of line (WP-4100). An initialized
+  redeclaration on the concrete member's own chain supplies the
+  definition. Substitution uses the levels of its template head.
+  Specializations formed before that definition can find it when
+  their initializer is instantiated, including at an explicit
+  instantiation definition after an `extern template` declaration.
+  A redeclaration of that concrete member without an initializer
+  remains a declaration.
 - A template declared with a placeholder anywhere in its type (`auto`,
   `auto&`, `const auto*`; `contains_undeduced_auto`, not only a
   top-level `auto`) instantiates its initializer at the specialization

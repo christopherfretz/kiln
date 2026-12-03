@@ -268,8 +268,10 @@ const std::type_info* exported_type();
         for (kiln_file, clang_file) in
             [("definitions.cpp", "caller.cpp"), ("caller.cpp", "definitions.cpp")]
         {
-            let kiln =
-                kiln_in(&d, &["-std=c++26", "-fclang-compat=19", opt, "-c", kiln_file, "-o", "kiln.o"]);
+            let kiln = kiln_in(
+                &d,
+                &["-std=c++26", "-fclang-compat=19", opt, "-c", kiln_file, "-o", "kiln.o"],
+            );
             assert!(kiln.status.success(), "{kiln_file} {opt}: {}", text(&kiln.stderr));
             let clang = Command::new("clang++-19")
                 .current_dir(&d)
