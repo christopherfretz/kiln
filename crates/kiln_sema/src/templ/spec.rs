@@ -1709,10 +1709,23 @@ impl Sema<'_, '_> {
             // An explicitly specialized member is not instantiated from
             // the pattern ([temp.explicit]/10, clang
             // `InstantiateClassMembers` skips `TSK_ExplicitSpecialization`).
+            // Class-scope explicit specializations of member class templates
+            // (`DeclKind::CXXRecord`) ARE traversed for their own non-template
+            // members; member variable template specializations are skipped in
+            // all compat modes, and member function template specializations
+            // are skipped at clang-compat >= 22 (clang 19 still instantiated
+            // them with the enclosing class).
             if self
                 .ast
                 .member_spec_info(first)
                 .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+                || self.ast.has_written_out_of_class_member_def(first)
+                || (n.kind() != DeclKind::CXXRecord
+                    && self
+                        .ast
+                        .spec_info(first)
+                        .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+                    && (self.clang_compat >= 22 || n.kind() == DeclKind::Var))
             {
                 continue;
             }
