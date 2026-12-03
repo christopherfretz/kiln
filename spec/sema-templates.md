@@ -1646,6 +1646,17 @@ follow.
      qualifier component is a non-dependent class, or a class or alias
      template with non-dependent arguments (`O<int>::M::N`), no class
      below it is dependent, even though it is found in the pattern.
+     When lookahead cannot match an already-defined specialization via
+     `lookahead_existing_spec` (spec/parse.md) and falls back to a
+     member class of a non-current pattern (`X<A>::Member::`,
+     `X<A>::Mid::Member::`), that member class is an unresolved
+     specialization scope (`unresolved_specialization_scope`) when the
+     final name is not resolved in the pattern (for example, `Member` is
+     forward-declared in the primary template and explicitly specialized
+     for `X<A>`, or defined in a partial specialization; WP-4103):
+     `annotate_template_scope` parses the qualifier ahead, while names
+     already resolved to a value or type in the pattern are never turned
+     into ambiguous declarations.
    - `friend T::X;` and `friend Outer::value_type;` ([class.friend]/3),
      where the name is the whole friend declaration, name a type without
      `typename`. This is clang's implicit typename in a class member
@@ -4150,6 +4161,15 @@ and the §6.2 tests.
 with a `VarTemplateSpecialization` decl.
 - The type is substituted immediately: the expression needs it.
 - Partial specializations are selected as in §4.4.
+- A concrete class-scope explicit specialization can have a member
+  variable template redeclared out of line (WP-4100). An initialized
+  redeclaration on the concrete member's own chain supplies the
+  definition. Substitution uses the levels of its template head.
+  Specializations formed before that definition can find it when
+  their initializer is instantiated, including at an explicit
+  instantiation definition after an `extern template` declaration.
+  A redeclaration of that concrete member without an initializer
+  remains a declaration.
 - A template declared with a placeholder anywhere in its type (`auto`,
   `auto&`, `const auto*`; `contains_undeduced_auto`, not only a
   top-level `auto`) instantiates its initializer at the specialization
@@ -5137,6 +5157,20 @@ here because the GCC cases reaching them are template tests:
   enclosing local (WP-789,
   `tests/conformance/class.local/member-body-after-tuple-binding-run.cpp`).
   Local enumerations are substituted the same way.
+  When a member of a local class (for example a member template,
+  deferred method body, NSDMI, lazy default argument, exception
+  specification, or contract) is instantiated on demand after the
+  enclosing function or generic lambda body has already returned (or
+  after PCH/module import), the fresh `Substituter` calls
+  `seed_enclosing_from(pat, inst)` (`templ/subst/lambda.rs`; WP-4097).
+  That walks `(pat, inst)` outward in lockstep, maps enclosing local
+  classes in `pairs`, maps enclosing function parameters (handling a
+  pack in any position, multiple packs, and retained packs) and lambda
+  init-captures (first mapping wins) in `locals`, and records enclosing
+  functions in `enclosing_fns` so lazy enclosing-local resolution
+  (`map_enclosing_locals`) resolves unevaluated uses (`decltype`,
+  `sizeof`, `sizeof...`) of enclosing parameters and locals (tests
+  `expr.prim.lambda/generic-lambda-unevaluated-enclosing-param-{run,fail,pch-run,module-run}.cpp`).
   An anonymous struct or union member of a local class is instantiated as
   in a class template (`unnamed_member_class`), which declares its member
   object and injects its members' names (WP-192). A block-scope

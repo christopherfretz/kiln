@@ -1345,7 +1345,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     elaborated-type-specifier that declares its class (`void f(struct
     S*);`: written elsewhere it may name an existing class instead,
     [basic.lookup.elab]), a class-specifier inside the declaration, or a
-    class of its namespace with no extent: stable only by R0.
+    class of its namespace with no extent: stable only by R0. For a
+    friend view (`FriendView`, §23.8), a non-macro declaring
+    elaborated-type-specifier still passes E2 when the declared name is
+    not in ΔNames (outside the friend's own moved carrier), every
+    enclosing class has no base or has passed rule K′ (and holds no
+    direct member or injected-class-name of that name), and no other
+    namespace-scope declaration, redeclaration, or elaborated use of the
+    tag exists in P′.
 
     Table B, type forms (the written types, sugar included, never the
     canonical type: a function's parameter types as written, a

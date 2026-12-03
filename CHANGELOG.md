@@ -22,6 +22,68 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   new header spellings from their open files. Dependency files retain
   distinct paths with interior dots and separators. Module cache identity checks
   can verify a still-named Linux descriptor after inode drift.
+### Fixed (WP-4086)
+
+- `FriendView::binding` now answers for non-macro declaring
+  elaborated-type-specifiers in friend signatures (such as `friend void
+  f(struct Tag3*);` with no bases or K′-cleared bases) when the declared
+  name is not in ΔNames, no enclosing class directly holds the name, and
+  no other namespace-scope declaration, redeclaration, or elaborated use
+  of the tag exists in the edited unit; other declaring cases keep
+  refusing `-A:E2` (and base-held tags keep refusing `-C:K-base-found`).
+
+### Fixed (WP-4097)
+
+- Local classes inside generic lambdas (and function or member function
+  templates) now resolve unevaluated uses of enclosing parameters,
+  parameter packs, init-captures, local variables, and enclosing local
+  classes cleanly during on-demand member instantiation (later
+  `constexpr` or `auto`-return methods, default arguments, NSDMIs,
+  exception specifications, and contracts) instead of hitting the
+  `member '...' of 'operator()' was not instantiated` internal error.
+- Parsing a lambda expression (or consteval block) inside a class body
+  (such as a `static constexpr` member initializer or `decltype([...])`
+  field) now isolates the parser's delayed class-member queue so local
+  classes inside the lambda replay their complete-class contexts while
+  the lambda's parameters are still in scope.
+
+### Fixed (WP-4104, WP-4105)
+
+- Diagnose missing empty template heads on ordinary members of nested class
+  template specializations.
+- Diagnose non-empty heads matched to implicitly instantiated classes and
+  an extra empty head on an ordinary qualified variable.
+### Fixed (WP-4100, WP-4101)
+
+- Out-of-line variable template definitions on concrete class-scope explicit
+  specializations supply the initializer and template arguments for implicit
+  and explicit instantiations.
+- An explicit instantiation definition of a member class emits its vtable
+  and RTTI with `weak_odr` linkage. An explicit instantiation declaration
+  uses the definitions supplied by another translation unit.
+
+### Fixed (WP-4071)
+
+- `constexpr` static data member variable-template explicit and partial
+  specializations are now implicitly `inline` from C++17 (`[dcl.constexpr]/1`,
+  `[dcl.inline]`), matching C++17+ and GCC 16 (`Sema::act_on_var_spec_declarator`
+  sets `inline` + `inline_implied` for record-context `constexpr` variable
+  template specializations when `implies_inline_static()` holds, and
+  `Substituter::pattern_declspec` preserves `inline_implied` rather than
+  promoting it to written `inline`). Out-of-class `constexpr` static member
+  variable-template explicit specializations (such as
+  `template<> template<> constexpr int O<char>::v<long> = 32;`) now emit
+  `weak_odr` + COMDAT instead of a strong definition (preventing two-TU
+  multiple-definition link errors while still emitting for declaration-only or
+  C++14 TUs), explicit `inline constexpr` / `inline` specializations and
+  in-class CWG 727 `constexpr` explicit/partial specializations emit
+  `linkonce_odr` + COMDAT (fixing `available_externally` undefined symbols for
+  in-class `constexpr` explicit/partial specializations), and C++14 mode keeps
+  strong definitions.
+- Non-`constexpr` static data member explicit specializations
+  (`template<> const int O<char>::s = 32;`) no longer inherit `constexpr` or
+  `inline` from the primary class template's in-class declaration, matching
+  `[temp.expl.spec]` and Clang 19/22 (zero PCH/BMI schema change).
 
 ### Fixed (WP-4077)
 
@@ -37,6 +99,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   destructor linkage when a runtime use leaves its body deferred.
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
+
+### Fixed (WP-4103)
+
+- Parser lookahead and specialization-scope annotation now resolve members
+  and member templates declared inside explicit member class
+  specializations (including when the primary template only forward-declares
+  the member class, defines it differently, or nests it across multiple
+  member-class levels) and inside explicit/partial class template
+  specializations. Both qualified type/member lookups (in declarations,
+  parameters, `sizeof`, functional casts, and template arguments) and
+  explicit/partial specializations of those member templates now resolve
+  against the specialization's definition rather than the primary pattern.
+
+### Fixed (WP-4117)
+
+- Lambdas in non-inline functions and variables with external or module
+  linkage in C++20 named module units (including in-class member functions
+  of exported non-template classes, nested classes, static data members,
+  namespace-scope variables, and instantiated module-purview template
+  default arguments) now receive Itanium ABI closure mangling numbers
+  (`Ul..E[n]_`, `linkonce_odr`) instead of internal `$_N` names across
+  module interfaces and all BMI import modes (`-fkiln-bmi-kind=1`,
+  `-fkiln-bmi-kind=2`, and declaration images), matching Clang 20+/22 while
+  preserving Clang 19 numbering under `-fclang-compat=19` (zero PCH/BMI
+  schema change).
 
 ### Added (WP-4058)
 

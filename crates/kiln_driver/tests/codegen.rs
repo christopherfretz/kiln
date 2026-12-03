@@ -321,6 +321,136 @@ fn check_mixed_specialization_links(d: &Path, clang: &str) {
 }
 
 #[test]
+fn member_template_and_vtable_link_across_compilers() {
+    if !tools() {
+        return;
+    }
+    let d = scratch("member-template-vtable-link");
+    for (file, src) in [
+        (
+            "shared.h",
+            r#"namespace std { class type_info; }
+template<class T> struct O {
+  template<class U> struct I {};
+  template<> struct I<int> {
+    template<class V> static int stv;
+    template<class V> int tm() { return sizeof(V); }
+  };
+  struct __attribute__((visibility("hidden"))) N { virtual int v() { return 2; } };
+};
+extern template int O<char>::I<int>::stv<int>;
+#ifndef PROVIDER
+extern template struct O<int>::N;
+#endif
+int via_virtual(O<int>::N*);
+const std::type_info* exported_type();
+"#,
+        ),
+        (
+            "definitions.cpp",
+            "#define PROVIDER\n\
+             #include \"shared.h\"\n\
+             template<class V> int O<char>::I<int>::stv = sizeof(V) + 3;\n\
+             template int O<char>::I<int>::stv<int>;\n\
+             template struct O<int>::N;\n\
+             int via_virtual(O<int>::N* p) { return p->v(); }\n\
+             const std::type_info* exported_type() { return &typeid(O<int>::N); }\n",
+        ),
+        (
+            "caller.cpp",
+            "#include \"shared.h\"\n\
+             int main() {\n\
+               O<int>::N n;\n\
+               O<char>::I<int> i;\n\
+               return via_virtual(&n) == 2 && exported_type() == &typeid(n) &&\n\
+                      O<char>::I<int>::stv<int> == 7 && i.tm<long>() == sizeof(long) ? 0 : 1;\n\
+             }\n",
+        ),
+    ] {
+        std::fs::write(d.join(file), src).unwrap();
+    }
+    for opt in ["-O0", "-O2"] {
+        for (kiln_file, clang_file) in
+            [("definitions.cpp", "caller.cpp"), ("caller.cpp", "definitions.cpp")]
+        {
+            let kiln = kiln_in(
+                &d,
+                &["-std=c++26", "-fclang-compat=19", opt, "-c", kiln_file, "-o", "kiln.o"],
+            );
+            assert!(kiln.status.success(), "{kiln_file} {opt}: {}", text(&kiln.stderr));
+            let clang = Command::new("clang++-19")
+                .current_dir(&d)
+                .args(["-std=c++26", opt, "-c", clang_file, "-o", "clang.o"])
+                .output()
+                .unwrap();
+            assert!(clang.status.success(), "{clang_file} {opt}: {}", text(&clang.stderr));
+            let link = Command::new("clang++-19")
+                .current_dir(&d)
+                .args(["kiln.o", "clang.o", "-o", "prog"])
+                .output()
+                .unwrap();
+            assert!(link.status.success(), "Kiln {kiln_file} {opt}: {}", text(&link.stderr));
+            let run = Command::new(d.join("prog")).output().unwrap();
+            assert_eq!(run.status.code(), Some(0), "Kiln {kiln_file} {opt}");
+        }
+    }
+}
+
+#[test]
+fn member_class_vtable_after_use_links_across_compilers() {
+    if !tools() {
+        return;
+    }
+    let d = scratch("member-class-vtable-after-use");
+    for (file, src) in [
+        (
+            "shared.h",
+            "template<class T> struct O { struct A { virtual int v() { return 1; } }; };\n",
+        ),
+        (
+            "definitions.cpp",
+            "#include \"shared.h\"\n\
+             int pre() { O<short>::A a; return a.v(); }\n\
+             template struct O<short>::A;\n",
+        ),
+        (
+            "caller.cpp",
+            "#include \"shared.h\"\n\
+             int use1() { O<short>::A a; return a.v(); }\n\
+             extern template struct O<short>::A;\n\
+             int pre();\n\
+             int main() { O<short>::A a; auto* p = &a; return p->v() + pre() + use1() == 3 ? 0 : 1; }\n",
+        ),
+    ] {
+        std::fs::write(d.join(file), src).unwrap();
+    }
+    for (kiln_file, kiln_opt, clang_file, clang_opt) in [
+        ("definitions.cpp", "-O2", "caller.cpp", "-O0"),
+        ("caller.cpp", "-O0", "definitions.cpp", "-O2"),
+    ] {
+        let kiln = kiln_in(
+            &d,
+            &["-std=c++26", "-fclang-compat=19", kiln_opt, "-c", kiln_file, "-o", "kiln.o"],
+        );
+        assert!(kiln.status.success(), "{kiln_file}: {}", text(&kiln.stderr));
+        let clang = Command::new("clang++-19")
+            .current_dir(&d)
+            .args(["-std=c++26", clang_opt, "-c", clang_file, "-o", "clang.o"])
+            .output()
+            .unwrap();
+        assert!(clang.status.success(), "{clang_file}: {}", text(&clang.stderr));
+        let link = Command::new("clang++-19")
+            .current_dir(&d)
+            .args(["kiln.o", "clang.o", "-o", "prog"])
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "Kiln {kiln_file}: {}", text(&link.stderr));
+        let run = Command::new(d.join("prog")).output().unwrap();
+        assert_eq!(run.status.code(), Some(0), "Kiln {kiln_file}");
+    }
+}
+
+#[test]
 fn driver_errors_and_warnings() {
     let d = setup("diag");
     std::fs::write(d.join("lib.o"), "").unwrap();
