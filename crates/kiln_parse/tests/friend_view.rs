@@ -3332,3 +3332,427 @@ fn friend_view_crtp_k_bases_scaling_is_linear() {
         "CRTP +C:K-bases scaling appears superlinear: 500={s500}, 2000={s2000}"
     );
 }
+
+// =========================================================================
+// WP-4176: Compiler position builtins & source_location in counterfactual views
+// =========================================================================
+
+const STD_SOURCE_LOCATION_STUB: &str = "\
+namespace std {
+struct source_location {
+  struct __impl {
+    const char *_M_file_name;
+    const char *_M_function_name;
+    unsigned _M_line;
+    unsigned _M_column;
+  };
+  const __impl *_M_impl;
+  static consteval source_location current(const __impl *p = __builtin_source_location()) {
+    return {p};
+  }
+  constexpr unsigned line() const { return _M_impl->_M_line; }
+  constexpr unsigned column() const { return _M_impl->_M_column; }
+  constexpr const char *file_name() const { return _M_impl->_M_file_name; }
+  constexpr const char *function_name() const { return _M_impl->_M_function_name; }
+};
+}
+";
+
+/// Runs `clang++-19 -std=c++20 -fsyntax-only -Xclang -ast-dump` on `src` and
+/// reports whether any `FunctionDecl` named `f` carries a `prev ` link (i.e.
+/// redeclares/binds an earlier `f` rather than introducing a distinct overload).
+/// Returns `None` if `clang++-19` is not installed.
+fn clang19_f_has_prev(src: &str) -> Option<bool> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("clang++-19")
+        .args([
+            "-std=c++20",
+            "-fsyntax-only",
+            "-Xclang",
+            "-ast-dump",
+            "-fno-color-diagnostics",
+            "-x",
+            "c++",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(src.as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?;
+    assert!(
+        out.status.success(),
+        "clang++-19 failed:\n{}\nsrc:\n{src}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dump = String::from_utf8_lossy(&out.stdout);
+    let has_prev = dump.lines().any(|line| {
+        line.contains("FunctionDecl ") && line.contains(" prev ") && line.contains(" f '")
+    });
+    Some(has_prev)
+}
+
+fn assert_position_builtin_refusal(u: &Unit, cf: &NsCounterfactual<'_>, label: &str) {
+    let _ = view_tally();
+    let err = FriendView::new(&u.ast, cf).unwrap_err();
+    assert_eq!(err, NsViewError::PositionBuiltin, "{label}: expected PositionBuiltin");
+    let tally = view_tally();
+    assert!(
+        tally.iter().any(|&(k, n)| k == "-layout:position-builtin" && n > 0),
+        "{label}: expected -layout:position-builtin in tally, got {tally:?}"
+    );
+}
+
+#[test]
+fn compiler_position_builtins_moved_direct_refuse_friend_view() {
+    // 1. Direct __builtin_LINE() moved to another line in B: Clang-19 flips from Bound to Introduces.
+    {
+        let before = "\
+namespace A { struct D { friend void f(char (*)[__builtin_LINE()]); }; }
+namespace B { void f(char (*)[1]); }
+";
+        let after = "\
+namespace A { }
+namespace B { void f(char (*)[1]);
+struct D { friend void f(char (*)[__builtin_LINE()]); }; }
+";
+        if let Some(bound_after) = clang19_f_has_prev(after) {
+            assert!(!bound_after, "clang-19: moved __builtin_LINE() must introduce on new line");
+        }
+        let u = parse(before);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "moved __builtin_LINE()");
+    }
+
+    // 2. Direct __builtin_COLUMN() moved to another column on the same or different line.
+    {
+        let before = "\
+namespace A { struct D { friend void f(char (*)[__builtin_COLUMN()]); }; }
+namespace B { void f(char (*)[49]); }
+";
+        let after = "\
+namespace A { }
+namespace B { void f(char (*)[49]); struct D { friend void f(char (*)[__builtin_COLUMN()]); }; }
+";
+        if let Some(bound_after) = clang19_f_has_prev(after) {
+            assert!(!bound_after, "clang-19: moved __builtin_COLUMN() must introduce on new col");
+        }
+        let u = parse(before);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "moved __builtin_COLUMN()");
+    }
+
+    // 3. Direct __builtin_FILE(), __builtin_FILE_NAME(), and default template arg __builtin_LINE().
+    for (label, decl) in [
+        ("__builtin_FILE()", "struct D { friend void f(char (*)[sizeof(__builtin_FILE())]); };"),
+        (
+            "__builtin_FILE_NAME()",
+            "struct D { friend void f(char (*)[sizeof(__builtin_FILE_NAME())]); };",
+        ),
+        ("template<int = __builtin_LINE()>", "template<int = __builtin_LINE()> struct D {};"),
+    ] {
+        let src = format!("namespace A {{ {decl} }}\nnamespace B {{ void f(char (*)[1]); }}\n");
+        let u = parse(&src);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, label);
+    }
+}
+
+#[test]
+fn compiler_position_builtins_moved_default_arg_and_pretty_fn_refuse_friend_view() {
+    // 1. Direct std::source_location::current(), default-arg cur_line(), nested sl_line()/sl_col(),
+    //    and default-member-init LocInit{}.l moved from A to B.
+    let helpers = format!(
+        "{STD_SOURCE_LOCATION_STUB}\
+constexpr int cur_line(int l = __builtin_LINE()) {{ return l; }}
+constexpr unsigned sl_line(std::source_location s = std::source_location::current()) {{ return s.line(); }}
+constexpr unsigned sl_col(std::source_location s = std::source_location::current()) {{ return s.column(); }}
+struct LocInit {{ int l = __builtin_LINE(); int c = __builtin_COLUMN(); }};
+"
+    );
+    for (label, expr) in [
+        ("moved std::source_location::current().line()", "std::source_location::current().line()"),
+        ("moved cur_line()", "cur_line()"),
+        ("moved sl_line()", "sl_line()"),
+        ("moved sl_col()", "sl_col()"),
+        ("moved LocInit{}.l", "LocInit{}.l"),
+    ] {
+        let src = format!(
+            "{helpers}\
+namespace A {{ struct D {{ friend void f(char (*)[{expr}]); }}; }}
+namespace B {{ void f(char (*)[1]); }}
+"
+        );
+        let u = parse(&src);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, label);
+    }
+
+    // 2. Moved __PRETTY_FUNCTION__ across namespaces changes signature length in Clang-19.
+    {
+        let before = "\
+namespace Short {
+struct D {
+  static constexpr int n() { return sizeof(__PRETTY_FUNCTION__); }
+  friend void f(char (*)[n()]);
+};
+}
+namespace MuchLongerNamespace {
+void f(char (*)[25]);
+}
+";
+        let after = "\
+namespace Short { }
+namespace MuchLongerNamespace {
+void f(char (*)[25]);
+struct D {
+  static constexpr int n() { return sizeof(__PRETTY_FUNCTION__); }
+  friend void f(char (*)[n()]);
+};
+}
+";
+        if let Some(bound_after) = clang19_f_has_prev(after) {
+            assert!(!bound_after, "clang-19: moved __PRETTY_FUNCTION__ must change length");
+        }
+        let u = parse(before);
+        let d = u.decl("Short", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("MuchLongerNamespace")), d)],
+            remove: &[(NsRef::Real(u.ns("Short")), d)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "moved __PRETTY_FUNCTION__");
+    }
+}
+
+#[test]
+fn compiler_position_builtins_kept_shifted_direct_refuse_friend_view() {
+    // 1. Kept __builtin_LINE() after paste into B: Bound in original, Introduces after paste.
+    {
+        let before = "\
+namespace A { void moved(); }
+namespace B {
+void f(char (*)[__builtin_LINE()]);
+struct D { friend void f(char (*)[3]); };
+}
+";
+        let after = "\
+namespace A { }
+namespace B {
+void moved();
+void f(char (*)[__builtin_LINE()]);
+struct D { friend void f(char (*)[3]); };
+}
+";
+        if let (Some(b), Some(a)) = (clang19_f_has_prev(before), clang19_f_has_prev(after)) {
+            assert!(b && !a, "clang-19: kept __builtin_LINE() must flip Bound -> Introduces");
+        }
+        let u = parse(before);
+        let m = u.decl("A", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), m)],
+            remove: &[(NsRef::Real(u.ns("A")), m)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "kept __builtin_LINE() after paste");
+    }
+
+    // 2. Same-line __builtin_COLUMN() shifted by paste (0 newlines added/removed!).
+    {
+        let before = "\
+namespace A { void moved(); }
+namespace B { void f(char (*)[__builtin_COLUMN()]); struct D { friend void f(char (*)[31]); }; }
+";
+        let after = "\
+namespace A { }
+namespace B { void moved(); void f(char (*)[__builtin_COLUMN()]); struct D { friend void f(char (*)[31]); }; }
+";
+        if let (Some(b), Some(a)) = (clang19_f_has_prev(before), clang19_f_has_prev(after)) {
+            assert!(
+                b && !a,
+                "clang-19: same-line paste must flip __builtin_COLUMN() Bound -> Introduces"
+            );
+        }
+        let u = parse(before);
+        let m = u.decl("A", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), m)],
+            remove: &[(NsRef::Real(u.ns("A")), m)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "same-line paste __builtin_COLUMN()");
+    }
+
+    // 3. Same-line __builtin_COLUMN() shifted by remove-only cut on the SAME line!
+    {
+        let before = "namespace A { void moved(); } namespace B { void f(char (*)[__builtin_COLUMN()]); struct D { friend void f(char (*)[61]); }; }\n";
+        let after = "namespace A {  } namespace B { void f(char (*)[__builtin_COLUMN()]); struct D { friend void f(char (*)[61]); }; }\n";
+        if let (Some(b), Some(a)) = (clang19_f_has_prev(before), clang19_f_has_prev(after)) {
+            assert!(
+                b && !a,
+                "clang-19: same-line cut must flip __builtin_COLUMN() Bound -> Introduces"
+            );
+        }
+        let u = parse(before);
+        let m = u.decl("A", "moved");
+        let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("A")), m)], ..Default::default() };
+        assert_position_builtin_refusal(&u, &cf, "same-line cut __builtin_COLUMN()");
+    }
+
+    // 4. Same-line __builtin_COLUMN() shifted by generated namespace opening (new_ns).
+    {
+        let before = "namespace B { void f(char (*)[__builtin_COLUMN()]); struct D { friend void f(char (*)[31]); }; }\n";
+        let u = parse(before);
+        let new = [NewNs { parent: NsRef::Real(u.ns("B")), name: u.i.intern("C"), inline: false }];
+        let cf = NsCounterfactual { new_ns: &new, ..Default::default() };
+        assert_position_builtin_refusal(&u, &cf, "same-line new_ns __builtin_COLUMN()");
+    }
+}
+
+#[test]
+fn compiler_position_builtins_kept_shifted_default_arg_and_lambda_refuse_friend_view() {
+    // 1. Kept default-arg cur_line(), sl_line(), same-line sl_col(), default-member-init LocInit{},
+    //    and constexpr function body __builtin_LINE().
+    {
+        let before = format!(
+            "{STD_SOURCE_LOCATION_STUB}\
+constexpr int cur_line(int l = __builtin_LINE()) {{ return l; }}
+constexpr unsigned sl_line(std::source_location s = std::source_location::current()) {{ return s.line(); }}
+constexpr unsigned sl_col(std::source_location s = std::source_location::current()) {{ return s.column(); }}
+struct LocInit {{ int l = __builtin_LINE(); }};
+namespace A {{ void moved(); }}
+namespace B {{
+void f(char (*)[cur_line()]);
+struct D {{ friend void f(char (*)[25]); }};
+}}
+"
+        );
+        let after = before.replace(
+            "namespace A { void moved(); }\nnamespace B {\n",
+            "namespace A { }\nnamespace B {\nvoid moved();\n",
+        );
+        if let (Some(b), Some(a)) = (clang19_f_has_prev(&before), clang19_f_has_prev(&after)) {
+            assert!(b && !a, "clang-19: kept cur_line() must flip Bound -> Introduces");
+        }
+        let u = parse(&before);
+        let m = u.decl("A", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), m)],
+            remove: &[(NsRef::Real(u.ns("A")), m)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "kept default-arg cur_line()");
+
+        for (label, b_body) in [
+            ("kept sl_line()", "void f(char (*)[sl_line()]);"),
+            ("same-line kept sl_col()", "void f(char (*)[sl_col()]);"),
+            ("kept LocInit{}.l", "void f(char (*)[LocInit{}.l]);"),
+            (
+                "kept constexpr body __builtin_LINE()",
+                "constexpr int g() { return __builtin_LINE(); } void f(char (*)[g()]);",
+            ),
+        ] {
+            let src = format!(
+                "{STD_SOURCE_LOCATION_STUB}\
+constexpr unsigned sl_line(std::source_location s = std::source_location::current()) {{ return s.line(); }}
+constexpr unsigned sl_col(std::source_location s = std::source_location::current()) {{ return s.column(); }}
+struct LocInit {{ int l = __builtin_LINE(); }};
+namespace A {{ void moved(); }}
+namespace B {{ {b_body} }}
+"
+            );
+            let u = parse(&src);
+            let m = u.decl("A", "moved");
+            let cf = NsCounterfactual {
+                add: &[(NsRef::Real(u.ns("B")), m)],
+                remove: &[(NsRef::Real(u.ns("A")), m)],
+                ..Default::default()
+            };
+            assert_position_builtin_refusal(&u, &cf, label);
+        }
+    }
+
+    // 2. Kept __PRETTY_FUNCTION__ formatting a lambda template argument shifted across line 9 -> 10.
+    {
+        let before = "\n\n\n\n\ntemplate<class T> constexpr int pf() { return sizeof(__PRETTY_FUNCTION__); }\n\
+namespace A { void moved(); }\n\
+namespace B {\n\
+auto lam = []{};\n\
+void f(char (*)[pf<decltype(lam)>()]);\n\
+struct D { friend void f(char (*)[43]); };\n\
+}\n";
+        let after = "\n\n\n\n\ntemplate<class T> constexpr int pf() { return sizeof(__PRETTY_FUNCTION__); }\n\
+namespace A { }\n\
+namespace B {\n\
+void moved();\n\
+auto lam = []{};\n\
+void f(char (*)[pf<decltype(lam)>()]);\n\
+struct D { friend void f(char (*)[43]); };\n\
+}\n";
+        if let (Some(b), Some(a)) = (clang19_f_has_prev(before), clang19_f_has_prev(after)) {
+            assert!(
+                b && !a,
+                "clang-19: kept lambda __PRETTY_FUNCTION__ must flip Bound -> Introduces"
+            );
+        }
+        let u = parse(before);
+        let m = u.decl("A", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), m)],
+            remove: &[(NsRef::Real(u.ns("A")), m)],
+            ..Default::default()
+        };
+        assert_position_builtin_refusal(&u, &cf, "kept lambda in __PRETTY_FUNCTION__");
+    }
+}
+
+#[test]
+fn compiler_position_builtins_positive_controls_accepted_in_friend_view() {
+    // Kept compiler position builtins strictly BEFORE all edits (including same-line!)
+    // and kept ordinary __PRETTY_FUNCTION__ without unnamed tags must NOT over-refuse.
+    let src = format!(
+        "{STD_SOURCE_LOCATION_STUB}\
+constexpr int cur_line(int l = __builtin_LINE()) {{ return l; }}
+constexpr unsigned sl_line(std::source_location s = std::source_location::current()) {{ return s.line(); }}
+constexpr unsigned sl_col(std::source_location s = std::source_location::current()) {{ return s.column(); }}
+void early_line(char (*)[__builtin_LINE()]);
+void early_sl(char (*)[sl_line()]);
+void early_col(char (*)[__builtin_COLUMN()]); void early_sl_col(char (*)[sl_col()]); namespace A {{ struct D {{ friend void f(int); }}; }}
+namespace B {{ void f(int); constexpr int ordinary_pf() {{ return sizeof(__PRETTY_FUNCTION__); }} }}
+"
+    );
+    let u = parse(&src);
+    let d = u.decl("A", "D");
+    let cf = NsCounterfactual {
+        add: &[(NsRef::Real(u.ns("B")), d)],
+        remove: &[(NsRef::Real(u.ns("A")), d)],
+        ..Default::default()
+    };
+    let fv = FriendView::new(&u.ast, &cf).expect("positive controls before edits must be accepted");
+    let fr = u.friends()[0];
+    let ans = fv.binding(fr, None).expect("friend binding must answer");
+    assert!(matches!(ans, FriendAnswer::Bound { .. }), "expected Bound, got {ans:?}");
+}

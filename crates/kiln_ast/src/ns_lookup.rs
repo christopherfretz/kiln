@@ -2533,8 +2533,11 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let table = self.layout_evidence().ok_or_else(unknown)?;
         let history = table.macros.as_ref().ok_or_else(unknown)?;
+        if table.compiler_positions_unknown {
+            return Err(unknown());
+        }
         let floor = floor.map_or(Some(0), |at| history.epoch_at(at)).ok_or_else(unknown)?;
-        let has_hazards = !history.kept_hazards.is_empty();
+        let has_hazards = !history.kept_hazards.is_empty() || !table.compiler_hazards.is_empty();
         let position_error = || {
             tally(rule::POSITION_BUILTIN);
             NsViewError::PositionBuiltin
@@ -2565,6 +2568,7 @@ impl<'a, 'c> View<'a, 'c> {
             let offset = source.offset_of(extent.lo);
             let end = source.offset_of(extent.hi);
             let hazards = history.hazards_after(source.file, offset);
+            let compiler_hazards = table.compiler_hazards_after(source.file, offset);
             let hazard_changes = if adding {
                 hazards.iter().any(|site| extent.lo < site.span.hi && site.span.lo < extent.hi)
             } else {
@@ -2572,6 +2576,9 @@ impl<'a, 'c> View<'a, 'c> {
                 // different inclusion still keeps under the view.
                 history.counter_in(source.file, offset, end)
                     || hazards
+                        .iter()
+                        .any(|site| site.end > offset && self.keeps_position_site(site.span, table))
+                    || compiler_hazards
                         .iter()
                         .any(|site| site.end > offset && self.keeps_position_site(site.span, table))
             };
@@ -2619,7 +2626,10 @@ impl<'a, 'c> View<'a, 'c> {
             ];
             let names = names.into_iter().flatten().filter(|s| history.events.contains_key(s));
             let mut names = names.peekable();
-            if names.peek().is_none() && history.kept_hazards.is_empty() {
+            if names.peek().is_none()
+                && history.kept_hazards.is_empty()
+                && table.compiler_hazards.is_empty()
+            {
                 continue;
             }
             let scope = self.real_above(self.norm(n.parent));
@@ -2683,6 +2693,7 @@ impl<'a, 'c> View<'a, 'c> {
                     Self::macro_gap_epochs(
                         run.span,
                         &blocks,
+                        table,
                         history,
                         &mut out.epochs,
                         &mut sensitive_gaps,
@@ -2702,6 +2713,7 @@ impl<'a, 'c> View<'a, 'c> {
                 Self::macro_gap_epochs(
                     span,
                     &blocks,
+                    table,
                     history,
                     &mut out.epochs,
                     &mut sensitive_gaps,
@@ -2724,6 +2736,12 @@ impl<'a, 'c> View<'a, 'c> {
             for site in history.hazards_after(file, start) {
                 // Compare positions in this inclusion to find the latest
                 // paste. The hazardous occurrence may be in another one.
+                let here = base.with_offset(site.end);
+                let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
+                let latest = gaps[end - 1].2.hi.min(here);
+                out.hazards.push((site.span, history.epoch_at(latest)?));
+            }
+            for site in table.compiler_hazards_after(file, start) {
                 let here = base.with_offset(site.end);
                 let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
                 let latest = gaps[end - 1].2.hi.min(here);
@@ -2765,6 +2783,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn macro_gap_epochs(
         span: Span,
         blocks: &[Span],
+        table: &crate::written_refs::NsLayout,
         history: &kiln_source::macro_history::MacroHistory,
         epochs: &mut Vec<(u32, u32)>,
         sensitive_gaps: &mut Vec<(FileId, Loc, Span)>,
@@ -2775,7 +2794,10 @@ impl<'a, 'c> View<'a, 'c> {
                 let lo = lo.max(run.span.lo);
                 let hi = hi.min(run.span.hi);
                 epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
-                if !history.hazards_after(run.file, run.offset_of(lo)).is_empty() {
+                let off = run.offset_of(lo);
+                if !history.hazards_after(run.file, off).is_empty()
+                    || !table.compiler_hazards_after(run.file, off).is_empty()
+                {
                     sensitive_gaps.push((run.file, run.base, Span::new(lo, hi)));
                 }
             }

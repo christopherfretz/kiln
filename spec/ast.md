@@ -1116,8 +1116,21 @@ pub enum MacroState { Undefined, Defined(u32) }
     invocation in any inclusion. Deleting such an expansion affects the
     entire translation order, including later headers. A position-sensitive
     invocation spanning file instances leaves the physical-range proof
-    unavailable. The refusal for an affected expansion is `PositionBuiltin`
-    (`-layout:position-builtin`).
+    unavailable. Compiler position-sensitive builtins (`__builtin_LINE()`,
+    `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+    `__builtin_source_location()`, `std::source_location::current()`,
+    default-argument and default-member-initializer call sites evaluating
+    them, `std::meta::source_location_of`, and unnamed tags or lambdas
+    whose presumed `file:line:col` is formatted into `__PRETTY_FUNCTION__`
+    or `std::source_location::function_name()`) are likewise refused when
+    moved or when a kept site follows any cut, paste, or generated
+    namespace opening in the same physical file (including same-line edits
+    that shift columns and repeated inclusions of the same file);
+    `__PRETTY_FUNCTION__` itself is refused when moved into another
+    namespace (kept ordinary uses without unnamed tags are unaffected).
+    Sites strictly before every edit in their file or in unrelated files
+    are unaffected. The refusal for an affected expansion or compiler
+    position builtin is `PositionBuiltin` (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
     views from continued or restored PCH prefixes and units with an

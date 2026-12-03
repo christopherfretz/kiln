@@ -911,3 +911,206 @@ fn a_kept_ancestor_directive_can_rebind_after_a_layout_edit() {
         }
     }
 }
+
+const COMPILER_POS_SL_STUB: &str = "\
+namespace std {
+struct source_location {
+  struct __impl {
+    const char *_M_file_name;
+    const char *_M_function_name;
+    unsigned _M_line;
+    unsigned _M_column;
+  };
+  const __impl *_M_impl;
+  static consteval source_location current(const __impl *p = __builtin_source_location()) {
+    return {p};
+  }
+  constexpr unsigned line() const { return _M_impl->_M_line; }
+  constexpr unsigned column() const { return _M_impl->_M_column; }
+};
+}
+constexpr int cur_line(int l = __builtin_LINE()) { return l; }
+constexpr unsigned sl_line(std::source_location s = std::source_location::current()) { return s.line(); }
+constexpr unsigned sl_col(std::source_location s = std::source_location::current()) { return s.column(); }
+";
+
+fn assert_all_four_views_refuse_position_builtin(
+    unit: &Unit,
+    ns_name: &str,
+    cf: &NsCounterfactual<'_>,
+    label: &str,
+) {
+    let target = NsRef::Real(unit.ns(ns_name));
+    let checks: [(&str, Result<(), NsViewError>); 4] = [
+        ("FriendView::new", kiln_ast::friend_view::FriendView::new(&unit.ast, cf).map(|_| ())),
+        (
+            "lookup_in_namespace",
+            lookup_in_namespace(&unit.ast, target, unit.id("f"), cf).map(|_| ()),
+        ),
+        (
+            "resolve_ns_path",
+            resolve_ns_path(&unit.ast, cf, NsRef::Real(unit.ast.tu), &[unit.sym(ns_name)])
+                .map(|_| ()),
+        ),
+        ("ns_closure", ns_closure(&unit.ast, target, cf).map(|_| ())),
+    ];
+    for (view_name, res) in checks {
+        let _ = kiln_ast::ns_lookup::view_tally();
+        assert_eq!(
+            res,
+            Err(NsViewError::PositionBuiltin),
+            "{label} ({view_name}): expected PositionBuiltin"
+        );
+    }
+    // Confirm the refusal tally records `-layout:position-builtin`.
+    let _ = kiln_ast::ns_lookup::view_tally();
+    let _ = lookup_in_namespace(&unit.ast, target, unit.id("f"), cf);
+    let tally = kiln_ast::ns_lookup::view_tally();
+    assert!(
+        tally.iter().any(|&(k, n)| k == "-layout:position-builtin" && n > 0),
+        "{label}: expected -layout:position-builtin in tally, got {tally:?}"
+    );
+}
+
+fn assert_all_four_views_accept(
+    unit: &Unit,
+    ns_name: &str,
+    cf: &NsCounterfactual<'_>,
+    label: &str,
+) {
+    kiln_ast::friend_view::FriendView::new(&unit.ast, cf)
+        .unwrap_or_else(|e| panic!("{label}: FriendView::new refused with {e:?}"));
+    lookup_in_namespace(&unit.ast, NsRef::Real(unit.ns(ns_name)), unit.id("f"), cf)
+        .unwrap_or_else(|e| panic!("{label}: lookup_in_namespace refused with {e:?}"));
+    resolve_ns_path(&unit.ast, cf, NsRef::Real(unit.ast.tu), &[unit.sym(ns_name)])
+        .unwrap_or_else(|e| panic!("{label}: resolve_ns_path refused with {e:?}"));
+    ns_closure(&unit.ast, NsRef::Real(unit.ns(ns_name)), cf)
+        .unwrap_or_else(|e| panic!("{label}: ns_closure refused with {e:?}"));
+}
+
+#[test]
+fn compiler_position_builtins_refuse_all_four_counterfactual_views() {
+    // 1. Moved declarations with direct or default-arg compiler position builtins.
+    for (label, decl) in [
+        ("moved __builtin_LINE()", "void f(char (*)[__builtin_LINE()]);"),
+        ("moved __builtin_COLUMN()", "void f(char (*)[__builtin_COLUMN()]);"),
+        ("moved __builtin_FILE()", "void f(char (*)[sizeof(__builtin_FILE())]);"),
+        ("moved __builtin_FILE_NAME()", "void f(char (*)[sizeof(__builtin_FILE_NAME())]);"),
+        (
+            "moved std::source_location::current().line()",
+            "void f(char (*)[std::source_location::current().line()]);",
+        ),
+        ("moved cur_line()", "void f(char (*)[cur_line()]);"),
+        ("moved sl_line()", "void f(char (*)[sl_line()]);"),
+        ("moved sl_col()", "void f(char (*)[sl_col()]);"),
+    ] {
+        let src = format!("{COMPILER_POS_SL_STUB}namespace A {{ {decl} }}\nnamespace B {{}}\n");
+        let unit = parse(&src);
+        let (add, remove) = move_view(&unit, "A", "B", &["f"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, label);
+    }
+
+    // 2. Kept declarations shifted by paste (multi-line and same-line).
+    for (label, src) in [
+        (
+            "kept __builtin_LINE() after paste",
+            "namespace A { void moved(); }\nnamespace B {\nvoid f(char (*)[__builtin_LINE()]);\n}\n"
+                .to_owned(),
+        ),
+        (
+            "kept same-line __builtin_COLUMN() after paste",
+            "namespace A { void moved(); }\nnamespace B { void f(char (*)[__builtin_COLUMN()]); }\n"
+                .to_owned(),
+        ),
+        (
+            "kept default-arg cur_line() after paste",
+            format!(
+                "{COMPILER_POS_SL_STUB}namespace A {{ void moved(); }}\nnamespace B {{ void f(char (*)[cur_line()]); }}\n"
+            ),
+        ),
+        (
+            "kept same-line sl_col() after paste",
+            format!(
+                "{COMPILER_POS_SL_STUB}namespace A {{ void moved(); }}\nnamespace B {{ void f(char (*)[sl_col()]); }}\n"
+            ),
+        ),
+    ] {
+        let unit = parse(&src);
+        let (add, remove) = move_view(&unit, "A", "B", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, label);
+    }
+
+    // 3. Kept same-line __builtin_COLUMN() shifted by remove-only cut.
+    {
+        let src =
+            "namespace A { void moved(); } namespace B { void f(char (*)[__builtin_COLUMN()]); }\n";
+        let unit = parse(src);
+        let remove = [(NsRef::Real(unit.ns("A")), unit.decl("A", "moved"))];
+        let cf = NsCounterfactual { remove: &remove, ..Default::default() };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, "same-line cut-only");
+    }
+
+    // 4. Kept same-line __builtin_COLUMN() shifted by generated namespace opening (new_ns).
+    {
+        let src = "namespace B { void f(char (*)[__builtin_COLUMN()]); }\n";
+        let unit = parse(src);
+        let new = [NewNs { parent: NsRef::Real(unit.ns("B")), name: unit.sym("C"), inline: false }];
+        let cf = NsCounterfactual { new_ns: &new, ..Default::default() };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, "same-line new_ns");
+    }
+
+    // 5. Repeated header: cut in first inclusion shifts kept __builtin_LINE() in second inclusion.
+    {
+        let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+        let header = "\
+#ifndef SECOND
+namespace A { void\nmoved(); }
+#else
+namespace B { void f(char (*)[__builtin_LINE()]); }
+#endif
+";
+        let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+        let remove = [(NsRef::Real(unit.ns("A")), unit.decl("A", "moved"))];
+        let cf = NsCounterfactual { remove: &remove, ..Default::default() };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, "repeated header cut");
+    }
+}
+
+#[test]
+fn compiler_position_builtins_positive_controls_all_four_views() {
+    // 1. Kept compiler position builtins strictly BEFORE all edits (multi-line and same-line)
+    //    and kept ordinary __PRETTY_FUNCTION__ without unnamed tags.
+    {
+        let src = format!(
+            "{COMPILER_POS_SL_STUB}\
+void early_line(char (*)[__builtin_LINE()]);
+void early_col(char (*)[__builtin_COLUMN()]); void early_sl(char (*)[sl_col()]); namespace A {{ void moved(); }}
+namespace B {{ void f(int); constexpr int pf() {{ return sizeof(__PRETTY_FUNCTION__); }} }}
+"
+        );
+        let unit = parse(&src);
+        let (add, remove) = move_view(&unit, "A", "B", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_all_four_views_accept(&unit, "B", &cf, "strictly before edits");
+    }
+
+    // 2. Compiler position builtins in a different unrelated header file (both before and after).
+    {
+        let src = "\
+#include \"before.h\"
+namespace A { void moved(); }
+namespace B { void f(int); }
+#include \"after.h\"
+";
+        let headers = [
+            ("before.h", "void h_before(char (*)[__builtin_LINE()]);\n"),
+            ("after.h", "void h_after(char (*)[__builtin_COLUMN()]);\n"),
+        ];
+        let unit = parse_checked_with_headers(src, true, &headers).unwrap();
+        let (add, remove) = move_view(&unit, "A", "B", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_all_four_views_accept(&unit, "B", &cf, "unrelated header files");
+    }
+}

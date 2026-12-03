@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4176)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now check
+  compiler position-sensitive builtins (`__builtin_LINE()`,
+  `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+  `__builtin_source_location()` / `std::source_location::current()`,
+  caller-site default-argument and default-member-initializer uses,
+  `std::meta::source_location_of`, and `__PRETTY_FUNCTION__` moved across
+  namespaces or formatting unnamed tags/lambdas), refusing moved or
+  edit-shifted sites (including same-line column shifts and repeated
+  headers) with `NsViewError::PositionBuiltin`
+  (`-layout:position-builtin`) while accepting sites strictly before all
+  edits or in unrelated files. Evidence is transient in `NsLayout` with
+  zero PCH/BMI schema changes.
+
 ### Fixed (WP-4086)
 
 - `FriendView::binding` now answers for non-macro declaring

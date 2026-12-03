@@ -8,8 +8,19 @@ use crate::names::DeclName;
 use kiln_source::fx::FxHashMap;
 use kiln_source::macro_history::{MacroHistory, MacroState, PositionUse};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, SourceManager, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 use std::sync::{Arc, Mutex};
+
+/// A compiler position-sensitive builtin site in a physical buffer (WP-4176).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompilerHazard {
+    /// The byte offset of the site's start.
+    pub start: u32,
+    /// The byte offset of the site's end (exclusive, always greater than `start`).
+    pub end: u32,
+    /// Its inclusion range, for testing whether the view removes it.
+    pub span: Span,
+}
 
 /// The decision at an unqualified elaborated-type-specifier whose new
 /// tag, if any, would be injected into a namespace.
@@ -81,6 +92,25 @@ pub(crate) struct NsLayout {
     macro_names: Arc<Mutex<FxHashMap<Span, MacroNames>>>,
     /// Eligible original macro epochs, computed once per real namespace.
     macro_destinations: DestinationCache,
+    /// Raw compiler position-sensitive locations recorded during parsing
+    /// (`__builtin_LINE`, `__builtin_COLUMN`, `__builtin_FILE`,
+    /// `__builtin_FILE_NAME`, `__builtin_source_location`, default-arg/init
+    /// call sites using them, `std::meta::source_location_of`, and unnamed
+    /// tags embedded into `__PRETTY_FUNCTION__`). Indexed in `finish_ns_layout`.
+    raw_compiler_positions: Vec<Loc>,
+    /// Raw moved-only scope-sensitive locations recorded during parsing
+    /// (`__PRETTY_FUNCTION__`). Indexed in `finish_ns_layout`.
+    raw_moved_positions: Vec<Loc>,
+    /// Merged file ranges of compiler position-sensitive sites, sorted by `lo`.
+    compiler_positions: Vec<Span>,
+    /// Merged file ranges of moved-only scope-sensitive sites, sorted by `lo`.
+    moved_positions: Vec<Span>,
+    /// Compiler position-sensitive sites by physical file, sorted by
+    /// `(end, start, span.lo, span.hi)`.
+    pub compiler_hazards: FxHashMap<FileId, Vec<CompilerHazard>>,
+    /// True if any compiler position site could not be mapped to a single
+    /// physical file range (e.g. a macro invocation spanning file instances).
+    pub compiler_positions_unknown: bool,
 }
 
 impl NsLayout {
@@ -127,12 +157,25 @@ impl NsLayout {
             .clone()
     }
 
+    /// Compiler position-sensitive sites in `file` whose end offset is
+    /// strictly after `offset` (so an edit at `offset` shifts them).
+    pub fn compiler_hazards_after(&self, file: FileId, offset: u32) -> &[CompilerHazard] {
+        let Some(sites) = self.compiler_hazards.get(&file) else { return &[] };
+        &sites[sites.partition_point(|site| site.end <= offset)..]
+    }
+
     pub fn check_position_builtins(
         &self,
         extent: Span,
         editing: bool,
         history: &MacroHistory,
     ) -> bool {
+        if editing
+            && (overlaps_any(&self.compiler_positions, extent)
+                || overlaps_any(&self.moved_positions, extent))
+        {
+            return false;
+        }
         let lo = history.positions.partition_point(|u| u.span.lo < extent.lo);
         let hi = history.positions.partition_point(|u| u.span.lo < extent.hi);
         history.positions[lo..hi].iter().all(|&PositionUse { span, counter }| {
@@ -184,6 +227,35 @@ impl WrittenRefs {
     pub fn note_elaborated_use(&mut self, row: ElaboratedUse) {
         if let Some(table) = &mut self.ns_layout {
             table.uses.push(row);
+        }
+    }
+
+    /// Records a compiler position-sensitive builtin location (WP-4176):
+    /// `__builtin_LINE()`, `__builtin_COLUMN()`, `__builtin_FILE()`,
+    /// `__builtin_FILE_NAME()`, `__builtin_source_location()`, default
+    /// argument / member-initializer call sites evaluating them,
+    /// `std::meta::source_location_of`, and unnamed tags embedded into
+    /// `__PRETTY_FUNCTION__`.
+    #[doc(hidden)]
+    pub fn note_compiler_position(&mut self, at: Loc) {
+        if let Some(table) = &mut self.ns_layout
+            && !table.ready
+            && at.is_valid()
+        {
+            table.raw_compiler_positions.push(at);
+        }
+    }
+
+    /// Records a moved-only scope-sensitive builtin location (WP-4176),
+    /// such as `__PRETTY_FUNCTION__`, whose value changes when moved into
+    /// a different namespace but not when kept stationary.
+    #[doc(hidden)]
+    pub fn note_moved_position(&mut self, at: Loc) {
+        if let Some(table) = &mut self.ns_layout
+            && !table.ready
+            && at.is_valid()
+        {
+            table.raw_moved_positions.push(at);
         }
     }
 
@@ -245,12 +317,94 @@ impl WrittenRefs {
             }
         }
         table.macros = macros;
+        let raw_compiler = std::mem::take(&mut table.raw_compiler_positions);
+        if !raw_compiler.is_empty() {
+            let mut spans = Vec::with_capacity(raw_compiler.len());
+            let mut by_file: FxHashMap<FileId, Vec<CompilerHazard>> = FxHashMap::default();
+            for loc in raw_compiler {
+                match compiler_site_range(sm, loc) {
+                    Ok(Some((file, start, end, span))) => {
+                        spans.push(span);
+                        by_file.entry(file).or_default().push(CompilerHazard { start, end, span });
+                    }
+                    Ok(None) => {}
+                    Err(()) => table.compiler_positions_unknown = true,
+                }
+            }
+            for sites in by_file.values_mut() {
+                sites.sort_unstable_by_key(|s| (s.end, s.start, s.span.lo, s.span.hi));
+                sites.dedup();
+            }
+            table.compiler_positions = merge_spans(spans);
+            table.compiler_hazards = by_file;
+        }
+        let raw_moved = std::mem::take(&mut table.raw_moved_positions);
+        if !raw_moved.is_empty() {
+            let mut spans = Vec::with_capacity(raw_moved.len());
+            for loc in raw_moved {
+                match compiler_site_range(sm, loc) {
+                    Ok(Some((_, _, _, span))) => spans.push(span),
+                    Ok(None) => {}
+                    Err(()) => table.compiler_positions_unknown = true,
+                }
+            }
+            table.moved_positions = merge_spans(spans);
+        }
         table.uses.sort_unstable_by_key(|row| (row.site, row.token));
         for (i, row) in table.uses.iter().enumerate() {
             table.by_name.entry(row.name).or_default().push(i as u32);
         }
         table.ready = true;
     }
+}
+
+fn overlaps_any(sorted_disjoint: &[Span], extent: Span) -> bool {
+    let i = sorted_disjoint.partition_point(|s| s.hi <= extent.lo);
+    sorted_disjoint.get(i).is_some_and(|s| s.lo < extent.hi)
+}
+
+fn merge_spans(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable_by_key(|s| (s.lo, s.hi));
+    let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let Some(last) = merged.last_mut()
+            && span.lo <= last.hi
+        {
+            last.hi = last.hi.max(span.hi);
+        } else {
+            merged.push(span);
+        }
+    }
+    merged
+}
+
+/// Maps a compiler position-sensitive `Loc` to its physical `(file, start, end)`
+/// half-open byte range and inclusion `Span`.
+///
+/// Returns `Ok(None)` for `Loc::INVALID` (no file position was read).
+/// Returns `Err(())` when a valid location cannot be represented as a single
+/// file-instance span (e.g. a macro invocation spanning file instances).
+fn compiler_site_range(
+    sm: &SourceManager,
+    loc: Loc,
+) -> Result<Option<(FileId, u32, u32, Span)>, ()> {
+    if !loc.is_valid() {
+        return Ok(None);
+    }
+    if loc.is_macro() {
+        let span = sm.expansion_span(loc);
+        let (file, start) = sm.offset_of(span.lo).ok_or(())?;
+        let width = sm.same_entry_distance(span.lo, span.hi).filter(|&n| n != 0).ok_or(())?;
+        return Ok(Some((file, start, start + width, span)));
+    }
+    let (file, start) = sm.offset_of(loc).ok_or(())?;
+    let hi = loc.with_offset(1);
+    let span = if sm.same_entry_distance(loc, hi) == Some(1) {
+        Span::new(loc, hi)
+    } else {
+        Span::empty(loc)
+    };
+    Ok(Some((file, start, start + 1, span)))
 }
 
 /// File containment includes the whole invocation even when a nested
