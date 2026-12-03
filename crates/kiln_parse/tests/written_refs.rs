@@ -7492,3 +7492,87 @@ void trigger() {
     assert_eq!(line_of(ast.first(bv_ent)), 60);
     assert_eq!(line_of(bv_ent), 65);
 }
+
+/// CWG 1558 (WP-4191): instantiation-dependent but non-dependent alias
+/// specializations (`void_t<typename T::X>`) in template-head NTTPs,
+/// `noexcept(...)`, `explicit(...)`, `alignas(...)`, and base specifiers are
+/// substituted, so their `T::X -> n::S::X` written-reference rows arrive via
+/// the ordinary substitution path with zero `spec_misses`.
+#[test]
+fn cwg1558_instantiation_dependent_rows_from_substitution() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+template <class T, void_t<typename T::X> *P = nullptr> struct WCls {};
+template <class T, void_t<typename T::X> *P = nullptr> int v_nttp = 0;
+template <class T, void_t<typename T::X> *P = nullptr> using ANttp = T;
+struct H { template <class T, void_t<typename T::X> *P = nullptr> int g(T) { return 0; } };
+template <class T, void_t<typename T::X> *P = nullptr> concept CNttp = true;
+template <class T> int fn_nx(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }
+template <class T> struct MemNx { int m() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };
+template <class T> struct FnPtrNx { void (*fp)() noexcept(sizeof(void_t<typename T::X> *) > 0) = nullptr; };
+struct CtorExplT { template <class T> explicit(sizeof(void_t<typename T::X> *) > 0) CtorExplT(T) {} };
+struct CtorExplF { template <class T> explicit(sizeof(void_t<typename T::X> *) == 0) CtorExplF(T) {} };
+template <class T> struct ClsExplF { explicit(sizeof(void_t<typename T::X> *) == 0) ClsExplF(int) {} };
+template <class T, void_t<typename T::X> * = nullptr> constexpr int sf_nttp(T) { return 1; }
+template <class T, void_t<typename T::X> *...Ps> constexpr int sf_pack(T) { return 1; }
+template <class T> struct AlignW { alignas(sizeof(void_t<typename T::X> *)) char c; };
+template <int> struct BaseB {};
+template <class T> struct BaseW : BaseB<sizeof(void_t<typename T::X> *)> {};
+template <class T> struct UnusedNx { int unused() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };
+WCls<n::S> w1;
+int u2 = v_nttp<n::S>;
+ANttp<n::S> w3;
+int u4 = H{}.g(n::S{});
+static_assert(CNttp<n::S>);
+int u6 = fn_nx(n::S{});
+int u7 = MemNx<n::S>{}.m();
+FnPtrNx<n::S> w8;
+CtorExplT w9{n::S{}};
+CtorExplF w10 = n::S{};
+ClsExplF<n::S> w11 = 0;
+static_assert(sf_nttp(n::S{}) == 1);
+static_assert(sf_pack(n::S{}) == 1);
+AlignW<n::S> w14;
+BaseW<n::S> w15;
+UnusedNx<n::S> w16;
+";
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut used, mut unused) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            match line {
+                4..=17 | 19 => {
+                    used += 1;
+                    assert!(!rows.is_empty(), "line {line}: expected resolved spec row for T::X");
+                    for s in &rows {
+                        let e = s.entity.expect("resolved entity");
+                        assert_eq!(
+                            line_col(sm, ast.decls.get(e).loc()).0,
+                            2,
+                            "line {line}: expected n::S::X (line 2), not Base::X (line 1)"
+                        );
+                    }
+                }
+                20 => {
+                    unused += 1;
+                    assert!(
+                        rows.is_empty(),
+                        "line 20: unused member noexcept must not instantiate"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((used, unused), (15, 1));
+    });
+}

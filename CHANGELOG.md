@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4191)
+
+- Instantiation-dependent but non-dependent alias specializations (CWG 1558,
+  such as `void_t<typename T::Nope>`) are now substituted in template-head
+  non-type parameter types (class, variable, alias, member function, concept,
+  deduction guide, deduced NTTPs, and trailing empty NTTP packs on function
+  templates), `noexcept(...)` specifiers (function templates, class template
+  members, function pointer types, and lambdas), and `explicit(...)` specifiers
+  (whether evaluating to `true` or `false` at template definition time). SFINAE
+  now removes failing candidates, invalid specializations are rejected matching
+  clang 19/22 and GCC 16.1, and written-reference rows arrive through the
+  ordinary substitution path.
+
 ### Added (WP-4163)
 
 - Written-reference routes cover unqualified namespace names and namespace

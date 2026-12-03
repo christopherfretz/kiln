@@ -1088,7 +1088,7 @@ impl Sema<'_, '_> {
         }
         let exc = self.written_exc_spec(ty);
         let _: FuncInfo = info;
-        self.ast.types.function(ret, &ps, info, exc)
+        self.fn_type(ret, &ps, info, exc)
     }
 
     /// Function type `ty` with exception specification `exc`.
@@ -1096,7 +1096,7 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         let Some(p) = t.proto_of(ty.ty()).or_else(|| t.proto(ty)).copied() else { return ty };
         let ps = self.ast.types.params(&p).to_vec();
-        self.ast.types.function(p.ret(), &ps, p.info(), exc)
+        self.fn_type(p.ret(), &ps, p.info(), exc)
     }
 }
 

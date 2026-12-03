@@ -946,19 +946,21 @@ impl Sema<'_, '_> {
                 // ([except.spec]/3, [temp.over.link]/5; WP-1154).
                 let exc = self.ast.types.exc_spec(&f);
                 let new_exc = match exc {
-                    ExcSpec::NoexceptExpr {
-                        expr,
-                        value: kiln_ast::types::NoexceptValue::Dependent(_),
-                    } => match self.rebuild_ci_expr(expr, qual) {
-                        r if r == expr => exc,
-                        r => self.act_on_noexcept_spec(r, loc, loc),
-                    },
+                    ExcSpec::NoexceptExpr { expr, value }
+                        if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
+                            || self.expr_needs_subst(expr) =>
+                    {
+                        match self.rebuild_ci_expr(expr, qual) {
+                            r if r == expr => exc,
+                            r => self.act_on_noexcept_spec(r, loc, loc),
+                        }
+                    }
                     _ => exc,
                 };
                 if ret == f.ret() && out == params && new_exc == exc {
                     return Some(base);
                 }
-                self.ast.types.function(ret, &out, f.info(), new_exc)
+                self.fn_type(ret, &out, f.info(), new_exc)
             }
             TypeView::MemberPointer { pointee, class } => {
                 let r = self.rebuild_ci_type(pointee, qual, loc, depth + 1);
@@ -2142,7 +2144,7 @@ impl Sema<'_, '_> {
                     if !abis.is_empty() {
                         info = info.with_param_abis(self.ast.types.intern_param_abis(&abis));
                     }
-                    ty = self.ast.types.function(ty, &ptys, info, *exc);
+                    ty = self.fn_type(ty, &ptys, info, *exc);
                     // The parameters of a function type inside another
                     // declarator, or of a typedef's or type-id's, are
                     // checked again when it is substituted (clang

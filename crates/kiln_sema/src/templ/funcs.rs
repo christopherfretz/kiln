@@ -217,8 +217,7 @@ impl Sema<'_, '_> {
             let _ = self.templ.fn_spec_failed_gen.insert(spec, self.decl_gen());
             return Err(());
         }
-        if self.fn_spec(pattern).is_explicit()
-            && self.ast.decls.cold.explicit_expr.get(pattern).is_some()
+        if self.ast.decls.cold.explicit_expr.get(pattern).is_some_and(|&e| self.expr_needs_subst(e))
         {
             let _ = self.templ.explicit_pending.insert(spec);
         }
