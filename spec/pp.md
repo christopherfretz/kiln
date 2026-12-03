@@ -1278,9 +1278,17 @@ A guard kiln does not recognize (a token after the `#endif`, an `#else`,
 the main file unless it is a header being precompiled) leaves the opener unflagged; a second `#include` of that
 file is entered, and in that instance the `#ifndef` row is `NotTaken`
 with a group spanning the body, so a client can tell skipped text from
-text read and found empty. `onces()` lists the `#pragma once` (the `#`,
-or the expansion location of a `_Pragma("once")`) that took effect; the
-main file's, which kiln warns about and ignores, is not one.
+text read and found empty. `onces()` lists every `#pragma once` or
+`_Pragma("once")` that took effect, in order: the directive's `#` or the
+`_Pragma` token (a macro location when `_Pragma("once")` came from a macro
+body or macro argument, matching `StackEvent::at`, WP-4075). Thus a client
+can tell a macro-produced `_Pragma("once")` (`sm.is_macro_loc(loc)`) from a
+literal `#pragma once` or literal `_Pragma("once")` in both `Full` and
+`Structure` scopes, read both its spelling location (`sm.spelling_loc(loc)`)
+and expansion location (`sm.expansion_loc(loc)`), and (in `Full` scope) query
+`origin(sm, loc)`. `inclusion_of` and `cond_at` resolve macro locations
+through `expansion_loc` as usual. The main file's `#pragma once`, which kiln
+warns about and ignores, is not recorded.
 
 **Inclusions** (`incs()`, `inc(i)`, dense `IncIx`; stage 2). One row per
 `#include`, `#include_next`, `#import`, header-unit `import`, `#embed`
@@ -1735,7 +1743,11 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
 operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
 <outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
-[group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
+[group <lo>..<hi>]`, `once <key> [spelling <loc> [at <origin>]]` (when the
+`_Pragma("once")` came from a macro, `<key>` is its expansion location, `<loc>`
+its spelling location or `<built-in>` when spelled in `<built-in>`, and
+`at <origin>` its macro origin in `Full` scope; literal `#pragma once` and
+literal `_Pragma("once")` print `once <key>` alone; WP-4075) and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
 module name, then the unit's main file and how many more files the
 image has), and a last line `record complete`
@@ -1944,7 +1956,9 @@ nothing was recorded:
 *Dump.* With `-fkiln-pp-record=structure -fkiln-dump-pp-record` (in either
 order), `PpRecord::dump` / `dump_with` prints only the kept sections:
 `inc` (omitting `macro <exp>`, `guard <def>`, and `read` lines), `skipped-inc`, `cond`
-(without `read`/`reads` lines), `line` (without `read` lines), `once`, `image`, and the final
+(without `read`/`reads` lines), `line` (without `read` lines), `once`
+(omitting `at <origin>`, keeping `spelling <loc>` for macro-produced
+`_Pragma("once")`), `image`, and the final
 `record complete` / `record incomplete: ...` line. With `-E`, no `tok`
 lines are emitted.
 
@@ -2098,7 +2112,12 @@ damaged record refused; WP-3728: `skipped_inclusions_pragma_once_shape`,
 `inc_reads_skipped_guard_pragma_once_and_interleaved_conds`,
 `inc_reads_structure_scope_bytes_and_snapshot`, extended `check_complete`, and
 `crates/kiln_driver/tests/pp_record_carry.rs`
-`pch_snapshot_carries_computed_inclusion_reads`);
+`pch_snapshot_carries_computed_inclusion_reads`; WP-4075:
+`wp4075_once_macro_body_vh`, `wp4075_once_macro_arg_under_if_vj`,
+`wp4075_once_literal_controls_and_cmdline_macro`,
+`wp4075_once_macro_locs_survive_snapshot_roundtrip`, and
+`crates/kiln_driver/tests/pp_record_carry.rs`
+`wp4075_pch_and_dump_preserve_macro_once_locations`);
 `crates/kiln_pp/tests/pp_record_stringize.rs` (WP-3720:
 `stringized_tokens_basic_spacing`, `stringized_tokens_comments`,
 `stringized_tokens_newlines_and_splices`,

@@ -221,8 +221,9 @@ struct MB {};
 template <> int X10::f(legacy10::MB *) { return legacy10::A::s; }
 
 // 11. Non-friend out-of-line member and namespace template specializations
-//     introducing a fresh elaborated tag declare it in the enclosing lexical
-//     namespace (`::`), not in the qualifier's namespace ([basic.scope.pdecl]/7.2).
+//     introducing a fresh elaborated tag after the declarator-id declare it in
+//     the qualifier's enclosing namespace (`acme11`), matching Clang 19 & 22
+//     (WP-4055).
 namespace acme11 {
 struct C {
   template <class T> static constexpr int m(T *) { return 1; }
@@ -231,5 +232,32 @@ template <class T> constexpr int f(T *) { return 1; }
 } // namespace acme11
 template <> constexpr int acme11::C::m(struct Fresh11A *) { return 11; }
 template <> constexpr int acme11::f(struct Fresh11B *) { return 12; }
-static_assert(acme11::C::m((::Fresh11A *)nullptr) == 11);
-static_assert(acme11::f((::Fresh11B *)nullptr) == 12);
+static_assert(acme11::C::m((acme11::Fresh11A *)nullptr) == 11);
+static_assert(acme11::f((acme11::Fresh11B *)nullptr) == 12);
+
+// 12. Class-qualified friend inside an out-of-line class definition: unwinds
+//     the friend's qualifier (`O12::X`) back to `N12::C`, then stops in `N12`
+//     (not `::` and not `O12`), matching GCC 14 (WP-3868 + WP-4055).
+namespace O12 {
+struct X {
+  template <class T> int f(T *);
+};
+} // namespace O12
+namespace N12 {
+struct C;
+}
+struct N12::C {
+  friend struct Hidden12;
+  friend int ::O12::X::f<>(struct Hidden12 *);
+  friend int ::O12::X::f<>(struct Fresh12 *);
+
+private:
+  static const int s = 12;
+};
+namespace N12 {
+struct Hidden12 {};
+Fresh12 *visible_in_n12 = nullptr;
+struct Fresh12 {};
+} // namespace N12
+template <> int O12::X::f(N12::Hidden12 *) { return N12::C::s; }
+template <> int O12::X::f(N12::Fresh12 *) { return N12::C::s; }

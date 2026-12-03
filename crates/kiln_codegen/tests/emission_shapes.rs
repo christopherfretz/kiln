@@ -83,7 +83,7 @@ fn lower(src: &str, c: Option<kiln_lex::CStd>) -> Unit {
     };
     let (m, _) = emit_with_debug(&mut tu.ast, &mut tu.oven, &target, &opts, Some(&sm));
     let module = m.expect("codegen");
-    Unit { tu, module, o: EmissionOpts { c: c.is_some(), gnu89_inline: false } }
+    Unit { tu, module, o: EmissionOpts { c: c.is_some(), ..EmissionOpts::default() } }
 }
 
 /// The function or class (by its vtable `_ZTV...`) whose symbol is
