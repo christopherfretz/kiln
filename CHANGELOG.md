@@ -25,6 +25,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   instantiation. A specialization after the member's first instantiating
   use is diagnosed.
 
+### Added (WP-4045)
+
+- Namespace lookup views check macro-definition identity at each paste
+  location, including transitive expansions and pasted identifiers.
+  They refuse changed or unavailable macro state and position-dependent
+  builtin expansions that could change the answer. With written
+  references and declaration extents enabled, `Ast::macro_state_at`
+  exposes the original translation's macro state at a file location.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

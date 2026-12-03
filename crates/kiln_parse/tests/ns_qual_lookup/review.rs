@@ -859,10 +859,15 @@ fn prefix_continuation_has_no_plain_run_proof() {
     drop(diags);
     let continued = Unit { ast, i, sm, src: main.to_owned() };
     let fresh = parse_checked_with_headers(main, true, &[("arg.inc", header)]).unwrap();
-    for unit in [&continued, &fresh] {
+    for (unit, carried) in [(&continued, true), (&fresh, false)] {
         let (add, remove) = move_view(unit, "S", "T", &["f"]);
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        assert_eq!(unit.qe("", "g", &cf), NsViewError::NotPlainText(add[0].1));
+        let expected = if carried {
+            NsViewError::MacroStateUnknown
+        } else {
+            NsViewError::NotPlainText(add[0].1)
+        };
+        assert_eq!(unit.qe("", "g", &cf), expected);
     }
 }
 
@@ -881,7 +886,7 @@ fn snapshot_does_not_restore_plain_run_evidence() {
     ast.get_written_refs(&mut kiln_snap::Reader::new(&writer.into_bytes()), (true, false), 0)
         .unwrap();
     assert!(lookup_in_namespace(&ast, at, name, &NsCounterfactual::NONE).is_ok());
-    assert_eq!(lookup_in_namespace(&ast, at, name, &cf), Err(NsViewError::NotPlainText(add[0].1)));
+    assert_eq!(lookup_in_namespace(&ast, at, name, &cf), Err(NsViewError::MacroStateUnknown));
 }
 
 #[test]
