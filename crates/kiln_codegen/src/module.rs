@@ -4082,13 +4082,27 @@ impl<'a> Cg<'a> {
     /// points it at the importer's own copy); both stay `external`.
     fn available_externally(&mut self, first: DeclId, g: GlobalId, ty: QualType) -> R<()> {
         let ast = self.ast;
-        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
-            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
-        });
+        if self.m.global(g).linkage == Linkage::ExternWeak {
+            return Ok(());
+        }
         let owner = ast.modules.owner(first);
         let from_module = owner.purview
             && ast.modules.is_imported_named_unit(owner.unit)
             && !mangle::is_internal_symbol(ast, first);
+        // [temp.explicit]/14 (WP-4180): a variable under an explicit
+        // instantiation declaration (`extern template`) has no definition
+        // emitted here; clang `GetOrCreateLLVMGlobal` still exposes a constant
+        // initializer on its defining (or sole in-class) declaration as
+        // `available_externally constant`.
+        if self.is_explicit_inst_declaration(first) {
+            let init_decl =
+                ast.redecls_of(first).find(|&r| ast.is_var_definition(r)).unwrap_or(first);
+            let init = ast.decls.var(init_decl).and_then(|v| v.init);
+            return self.available_externally_init(first, g, ty, init, from_module);
+        }
+        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
+            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        });
         if !in_record {
             let strong = from_module
                 && !self.var_is_inline(first)
@@ -4098,7 +4112,9 @@ impl<'a> Cg<'a> {
                     .var(first)
                     .is_some_and(|v| v.spec.tls() == kiln_ast::decl::TlsKind::None);
             if strong {
-                return self.available_externally_value(first, g, ty, true);
+                let init =
+                    ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init));
+                return self.available_externally_init(first, g, ty, init, true);
             }
             return Ok(());
         }
@@ -4118,48 +4134,50 @@ impl<'a> Cg<'a> {
         {
             return Ok(());
         }
-        self.available_externally_value(first, g, ty, false)
+        let init = ast.decls.var(first).and_then(|v| v.init);
+        self.available_externally_init(first, g, ty, init, false)
     }
 
     /// The value part of [`Self::available_externally`]: a `const`
-    /// variable without `mutable` members whose initializer folded
-    /// gets it as an `available_externally` constant. For a
-    /// namespace-scope variable of a module (`ns`) the initializer may
-    /// be on any redeclaration (`export extern const int c; const int
-    /// c = 1;`), its destruction must be constant (clang's constant
-    /// emitter fails otherwise, as the module's own definition is then
-    /// not `constant`), and the value must name no internal-linkage
-    /// entity.
-    fn available_externally_value(
+    /// variable without `mutable` members or non-trivial destruction (or a
+    /// reference) whose initializer `init` folded gets it as an
+    /// `available_externally constant`. When `check_local` is set (an imported
+    /// named-module variable), the value must name no internal-linkage entity.
+    fn available_externally_init(
         &mut self,
         first: DeclId,
         g: GlobalId,
         ty: QualType,
-        ns: bool,
+        init: Option<kiln_ast::ExprId>,
+        check_local: bool,
     ) -> R<()> {
         let ast = self.ast;
-        if !ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty) {
+        let is_ref = ast.types.is_reference(ty);
+        if !is_ref && (!ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty)) {
             return Ok(());
         }
-        if ns && self.var_destructed_class(first, ty).is_some() {
+        if !is_ref && self.var_destructed_class(first, ty).is_some() {
             return Ok(());
         }
         // A member of a class with internal linkage too (clang: its
         // odr-use without a definition is ill-formed, no diagnostic
         // required, and fails to link either way; WP-1517).
-        let init = if ns {
-            ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init))
-        } else {
-            ast.decls.var(first).and_then(|v| v.init)
-        };
         let Some(init) = init else { return Ok(()) };
-        let Some(c) = self.folds.get(init) else { return Ok(()) };
-        let c = self.const_value(c, ty, Some(init), true)?;
-        if self.m.const_type(c) != self.m.global(g).value_type() {
+        let c = if ast.is_trivial_default_construction(init) {
+            self.null_const(ty)?
+        } else {
+            let Some(c) = self.folds.get(init) else { return Ok(()) };
+            self.const_value(c, ty, Some(init), true)?
+        };
+        if check_local && self.names_local_global(c) {
             return Ok(());
         }
-        if ns && self.names_local_global(c) {
-            return Ok(());
+        let ity = self.m.const_type(c);
+        if ity != self.m.global(g).value_type() {
+            if self.m.global(g).initializer().is_some() {
+                return Ok(());
+            }
+            self.m.retype_global_to_end(g, ity);
         }
         if let Err(e) = self.m.set_initializer(g, Some(c)) {
             return err(Some(ast.decls.get(first).loc()), format!("bad initializer: {e:?}"));
@@ -4740,6 +4758,16 @@ impl<'a> Cg<'a> {
         // has modules (C++20 and later); clang 20+ emits none.
         if self.opts.clang_compat < 22 && self.opts.cxx_modules {
             m.add_named_metadata("llvm.linker.options", &[]);
+        }
+        // `#pragma comment(lib, "...")` (ELF; WP-4111): `!llvm.dependent-libraries`
+        // (after `!llvm.linker.options`, before `!llvm.module.flags`).
+        if !self.ast.dependent_libraries.is_empty() {
+            let mut nodes = Vec::with_capacity(self.ast.dependent_libraries.len());
+            for &lit in &self.ast.dependent_libraries {
+                let s = m.md_string(self.ast.strings.bytes(lit));
+                nodes.push(m.md_tuple(&[Some(s)]));
+            }
+            m.add_named_metadata("llvm.dependent-libraries", &nodes);
         }
         // clang `CodeGenModule::Release`: the DWARF version (whenever one
         // was given), then the debug metadata version (spec/codegen.md

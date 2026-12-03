@@ -97,6 +97,10 @@ pub struct AstNames<'a> {
     /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
     /// used by `WrittenRefs::dump`, spec/ast.md §18.6, WP-3895).
     pub basename_locations: bool,
+    /// Optional sink collecting the source locations of unnamed tags and
+    /// lambdas whose presumed `file:line:col` is formatted into the string
+    /// (for namespace-view position-builtin checks, WP-4176).
+    pub unnamed_locs: Option<&'a std::cell::RefCell<Vec<kiln_source::Loc>>>,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -123,6 +127,7 @@ impl<'a> AstNames<'a> {
             plain_ast: false,
             exact_floats: false,
             basename_locations: false,
+            unnamed_locs: None,
         }
     }
 
@@ -143,6 +148,7 @@ impl<'a> AstNames<'a> {
             plain_ast: false,
             exact_floats: false,
             basename_locations: false,
+            unnamed_locs: None,
         }
     }
 
@@ -957,6 +963,9 @@ impl<'a> AstNames<'a> {
         if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
         {
+            if let Some(locs) = self.unnamed_locs {
+                locs.borrow_mut().push(n.loc());
+            }
             let file = if self.basename_locations {
                 p.file_name.rsplit(['/', '\\']).next().unwrap_or(p.file_name).to_string()
             } else {

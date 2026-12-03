@@ -85,6 +85,39 @@ pub enum Event {
     /// token and name (empty: `""`, which clears it), up to the first
     /// error.
     PragmaClangSection(Vec<(kiln_sema::section::ClangSectionKind, Loc, Box<[u8]>)>),
+    /// `#pragma clang optimize off` / `on` (clang's `PragmaOptimizeHandler`,
+    /// WP-4111).
+    PragmaClangOptimize {
+        /// The `optimize` token.
+        loc: Loc,
+        /// `true` for `off`, `false` for `on`.
+        off: bool,
+    },
+    /// `#pragma comment(lib, "...")` (ELF; WP-4111).
+    PragmaCommentLib(Box<[u8]>),
+    /// `#pragma unused(id1, id2, ...)` (clang's `PragmaUnusedHandler`,
+    /// WP-4111), applied at the token `before`.
+    PragmaUnused {
+        /// The token the pragma precedes (filled in when it is read).
+        before: Loc,
+        /// The `unused` token.
+        loc: Loc,
+        /// The identifier arguments and their token locations.
+        idents: Vec<(Symbol, Loc)>,
+    },
+    /// A `#pragma unused` syntax warning (WP-4162): queued so warnings emit in
+    /// Clang's order after any preceding `PragmaUnused` at the same token,
+    /// while executing eagerly during complete-class token capture.
+    PragmaUnusedDiag {
+        /// The token the pragma precedes (filled in when it is read).
+        before: Loc,
+        /// The diagnostic id.
+        id: kiln_diag::DiagId,
+        /// Where the warning is reported.
+        loc: Loc,
+        /// Optional pragma-name argument for diagnostics that take `{0}`.
+        what: Option<&'static str>,
+    },
     /// A module directive the preprocessor parsed (modules enabled,
     /// spec/modules.md §3); its tokens never reach the parser.
     ModuleDirective(kiln_pp::ModuleDirective),
@@ -139,17 +172,21 @@ impl Event {
     /// replayed when those tokens are parsed), rather than taking effect
     /// eagerly when lexed/preprocessed.
     ///
-    /// Matches Clang 19/22: `#pragma clang section` executes eagerly in
-    /// `PragmaClangSectionHandler` without emitting an annotation token;
-    /// module events are also non-deferred. Every other parser pragma
-    /// (`pack`, `options align`/`align`, `ms_struct`, `GCC visibility`,
-    /// `weak`, `redefine_extname`, `clang attribute`, loop hints, and FP
-    /// pragmas) travels with the buffered token stream as an annotation
-    /// token.
+    /// Matches Clang 19/22: `#pragma clang section`, `#pragma clang optimize`,
+    /// `#pragma comment(lib, ...)`, and `#pragma unused` syntax warnings
+    /// execute eagerly at lex/capture time without emitting a parser
+    /// annotation token; module events are also non-deferred. Every other
+    /// parser pragma (`pack`, `options align`/`align`, `ms_struct`,
+    /// `GCC visibility`, `weak`, `redefine_extname`, `clang attribute`,
+    /// `unused(...)`, loop hints, and FP pragmas) travels with the buffered
+    /// token stream as an annotation token.
     pub(crate) fn is_deferred(&self) -> bool {
         !matches!(
             self,
             Event::PragmaClangSection(_)
+                | Event::PragmaClangOptimize { .. }
+                | Event::PragmaCommentLib(_)
+                | Event::PragmaUnusedDiag { .. }
                 | Event::ModuleDirective(_)
                 | Event::UnitBegin { .. }
                 | Event::UnitEnd { .. }
@@ -464,7 +501,10 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                         if *at != next {
                             break;
                         }
-                        if let Event::LoopHints { before, .. } | Event::FpPragma { before, .. } = e
+                        if let Event::LoopHints { before, .. }
+                        | Event::FpPragma { before, .. }
+                        | Event::PragmaUnused { before, .. }
+                        | Event::PragmaUnusedDiag { before, .. } = e
                             && *before == Loc::INVALID
                         {
                             *before = t.span.lo;

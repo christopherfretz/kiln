@@ -8015,3 +8015,219 @@ void trigger() {
     assert_eq!(line_of(ast.first(bv_ent)), 60);
     assert_eq!(line_of(bv_ent), 65);
 }
+
+/// CWG 1558 (WP-4191): instantiation-dependent but non-dependent alias
+/// specializations (`void_t<typename T::X>`) in template-head NTTPs,
+/// `noexcept(...)`, `explicit(...)`, `alignas(...)`, and base specifiers are
+/// substituted, so their `T::X -> n::S::X` written-reference rows arrive via
+/// the ordinary substitution path with zero `spec_misses`.
+#[test]
+fn cwg1558_instantiation_dependent_rows_from_substitution() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+template <class T, void_t<typename T::X> *P = nullptr> struct WCls {};
+template <class T, void_t<typename T::X> *P = nullptr> int v_nttp = 0;
+template <class T, void_t<typename T::X> *P = nullptr> using ANttp = T;
+struct H { template <class T, void_t<typename T::X> *P = nullptr> int g(T) { return 0; } };
+template <class T, void_t<typename T::X> *P = nullptr> concept CNttp = true;
+template <class T> int fn_nx(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }
+template <class T> struct MemNx { int m() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };
+template <class T> struct FnPtrNx { void (*fp)() noexcept(sizeof(void_t<typename T::X> *) > 0) = nullptr; };
+struct CtorExplT { template <class T> explicit(sizeof(void_t<typename T::X> *) > 0) CtorExplT(T) {} };
+struct CtorExplF { template <class T> explicit(sizeof(void_t<typename T::X> *) == 0) CtorExplF(T) {} };
+template <class T> struct ClsExplF { explicit(sizeof(void_t<typename T::X> *) == 0) ClsExplF(int) {} };
+template <class T, void_t<typename T::X> * = nullptr> constexpr int sf_nttp(T) { return 1; }
+template <class T, void_t<typename T::X> *...Ps> constexpr int sf_pack(T) { return 1; }
+template <class T> struct AlignW { alignas(sizeof(void_t<typename T::X> *)) char c; };
+template <int> struct BaseB {};
+template <class T> struct BaseW : BaseB<sizeof(void_t<typename T::X> *)> {};
+template <class T> struct UnusedNx { int unused() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };
+WCls<n::S> w1;
+int u2 = v_nttp<n::S>;
+ANttp<n::S> w3;
+int u4 = H{}.g(n::S{});
+static_assert(CNttp<n::S>);
+int u6 = fn_nx(n::S{});
+int u7 = MemNx<n::S>{}.m();
+FnPtrNx<n::S> w8;
+CtorExplT w9{n::S{}};
+CtorExplF w10 = n::S{};
+ClsExplF<n::S> w11 = 0;
+static_assert(sf_nttp(n::S{}) == 1);
+static_assert(sf_pack(n::S{}) == 1);
+AlignW<n::S> w14;
+BaseW<n::S> w15;
+UnusedNx<n::S> w16;
+";
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut used, mut unused) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            match line {
+                4..=17 | 19 => {
+                    used += 1;
+                    assert!(!rows.is_empty(), "line {line}: expected resolved spec row for T::X");
+                    for s in &rows {
+                        let e = s.entity.expect("resolved entity");
+                        assert_eq!(
+                            line_col(sm, ast.decls.get(e).loc()).0,
+                            2,
+                            "line {line}: expected n::S::X (line 2), not Base::X (line 1)"
+                        );
+                    }
+                }
+                20 => {
+                    unused += 1;
+                    assert!(
+                        rows.is_empty(),
+                        "line 20: unused member noexcept must not instantiate"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((used, unused), (15, 1));
+    });
+}
+
+const CWG1558_PARTIAL_SPEC_SRC: &str = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+template <class...> struct Tuple {};
+template <class T, void *P = nullptr> struct CP { static constexpr int v = 1; };
+template <class T, void_t<typename T::Nope> *P> struct CP<T *, P> { static constexpr int v = 2; };
+template <class T, void *P = nullptr> struct CPOk { static constexpr int v = 1; };
+template <class T, void_t<typename T::X> *P> struct CPOk<T *, P> { static constexpr int v = 2; };
+template <class T, auto P = (void *)nullptr> struct CPAuto { static constexpr int v = 1; };
+template <class T, void_t<typename T::Nope> *P> struct CPAuto<T, P> { static constexpr int v = 2; };
+template <class T, auto P = (void *)nullptr> struct CPAutoOk { static constexpr int v = 1; };
+template <class T, void_t<typename T::X> *P> struct CPAutoOk<T, P> { static constexpr int v = 2; };
+template <class T, void *P = nullptr> constexpr int vp = 1;
+template <class T, void_t<typename T::Nope> *P> constexpr int vp<T *, P> = 2;
+template <class T, void *P = nullptr> constexpr int vp_ok = 1;
+template <class T, void_t<typename T::X> *P> constexpr int vp_ok<T *, P> = 2;
+template <class T, void *...Ps> struct CPP { static constexpr int v = 1; };
+template <class T, void_t<typename T::Nope> *...Ps> struct CPP<T *, Ps...> { static constexpr int v = 2; };
+template <class T, void *...Ps> struct CPPOk { static constexpr int v = 1; };
+template <class T, void_t<typename T::X> *...Ps> struct CPPOk<T *, Ps...> { static constexpr int v = 2; };
+template <class T, void *...Ps> constexpr int vpp = 1;
+template <class T, void_t<typename T::Nope> *...Ps> constexpr int vpp<T *, Ps...> = 2;
+template <class T, void *...Ps> constexpr int vpp_ok = 1;
+template <class T, void_t<typename T::X> *...Ps> constexpr int vpp_ok<T *, Ps...> = 2;
+template <class U, void *...Ps> struct PE { static constexpr int v = 1; };
+template <class... Ts, void_t<typename Ts::Nope> *...Ps> struct PE<Tuple<Ts...>, Ps...> { static constexpr int v = 2; };
+template <class U, void *...Ps> struct PEOk { static constexpr int v = 1; };
+template <class... Ts, void_t<typename Ts::X> *...Ps> struct PEOk<Tuple<Ts...>, Ps...> { static constexpr int v = 2; };
+struct Host {
+  template <class T, void *P = nullptr> struct MCOk { static constexpr int v = 1; };
+  template <class T, void_t<typename T::X> *P> struct MCOk<T *, P> { static constexpr int v = 2; };
+  template <class T, void *P = nullptr> static constexpr int mv_ok = 1;
+  template <class T, void_t<typename T::X> *P> static constexpr int mv_ok<T *, P> = 2;
+};
+template <class U> struct HostT {
+  template <class T, void *P = nullptr> struct MCOk { static constexpr int v = 1; };
+  template <class T, void_t<typename T::X> *P> struct MCOk<T *, P> { static constexpr int v = 2; };
+  template <class T, void *P = nullptr> static constexpr int mv_ok = 1;
+  template <class T, void_t<typename T::X> *P> static constexpr int mv_ok<T *, P> = 2;
+};
+static_assert(CP<n::S *>::v == 1);
+static_assert(CPOk<n::S *>::v == 2);
+static_assert(CPAuto<n::S>::v == 1);
+static_assert(CPAutoOk<n::S>::v == 2);
+static_assert(vp<n::S *> == 1);
+static_assert(vp_ok<n::S *> == 2);
+static_assert(CPP<n::S *>::v == 1);
+static_assert(CPP<n::S *, nullptr>::v == 1);
+static_assert(CPPOk<n::S *>::v == 2);
+static_assert(CPPOk<n::S *, nullptr>::v == 2);
+static_assert(vpp<n::S *> == 1);
+static_assert(vpp<n::S *, nullptr> == 1);
+static_assert(vpp_ok<n::S *> == 2);
+static_assert(vpp_ok<n::S *, nullptr> == 2);
+static_assert(PE<Tuple<n::S>, nullptr>::v == 1);
+static_assert(PEOk<Tuple<n::S>, nullptr>::v == 2);
+static_assert(Host::MCOk<n::S *>::v == 2);
+static_assert(Host::mv_ok<n::S *> == 2);
+static_assert(HostT<int>::MCOk<n::S *>::v == 2);
+static_assert(HostT<int>::mv_ok<n::S *> == 2);
+";
+
+/// WP-4210 (CWG 1558, `[temp.alias]`, `[temp.spec.partial.match]`):
+/// instantiation-dependent NTTP types in class and variable template
+/// partial-specialization heads (non-pack, empty/non-empty pack, pack-expansion,
+/// and member partial specializations) record `type 'X' -> n::S::X` rows under
+/// `SubstKind::PartialMatch` through the ordinary substitution path with zero
+/// `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with no keys or
+/// rows.
+#[test]
+fn cwg1558_partial_spec_head_rows_from_substitution() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+
+    let src = CWG1558_PARTIAL_SPEC_SRC;
+    // Without keys: clean compilation and zero spec misses.
+    with_ast(src, |ast, _sm| {
+        assert!(
+            ast.written_refs.spec_misses().is_empty(),
+            "zero misses expected without keys: {:?}",
+            ast.written_refs.spec_misses()
+        );
+    });
+    // With keys: every matched partial specialization records `type 'X' -> n::S::X`
+    // under `SubstKind::PartialMatch`; every `Nope` twin records no rows.
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let keyed: Vec<_> = t.subst_rows_of(id).collect();
+            match line {
+                8 | 12 | 16 | 20 | 24 | 28 | 31 | 33 | 37 | 39 => {
+                    ok_entries += 1;
+                    let expected_count = if matches!(line, 20 | 24) { 2 } else { 1 };
+                    assert_eq!(
+                        keyed.len(),
+                        expected_count,
+                        "line {line}: expected {expected_count} PartialMatch row(s) for T::X, got {keyed:?}"
+                    );
+                    for &(kid, row) in &keyed {
+                        assert_eq!(
+                            t.subst_key(kid).kind,
+                            SubstKind::PartialMatch,
+                            "line {line}: expected PartialMatch key"
+                        );
+                        let e = row.entity.expect("resolved entity for T::X");
+                        assert_eq!(
+                            line_col(sm, ast.decls.get(e).loc()).0,
+                            2,
+                            "line {line}: expected n::S::X (line 2), not Base::X (line 1)"
+                        );
+                    }
+                }
+                6 | 10 | 14 | 18 | 22 | 26 => {
+                    nope_entries += 1;
+                    assert!(
+                        keyed.is_empty(),
+                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows, got {keyed:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((ok_entries, nope_entries), (10, 6));
+    });
+}
