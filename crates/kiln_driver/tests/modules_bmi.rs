@@ -2944,27 +2944,45 @@ fn source_only_header_unit_reuses_carried_constants() {
 }
 
 #[test]
-fn captured_header_unit_reuses_carried_constants_with_includes() {
+fn captured_header_unit_recomputes_with_parent_inputs() {
     let d = scratch("header-unit-captured-constants");
     let dep = d.join("dep.h");
     std::fs::write(&dep, "inline constexpr int nested = 3;\n").unwrap();
     std::fs::write(d.join("hu.h"), "#include \"dep.h\"\n").unwrap();
     precompile_carried_header_unit(&d, &[]);
-    std::fs::write(
-        d.join("m.cppm"),
-        "export module m;\nimport \"hu.h\";\nexport constexpr int value = nested;\n",
-    )
-    .unwrap();
-    ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "-fmodule-file=hu.pcm", "m.cppm", "-o", "m.pcm"]);
+    for captured in [3, 5] {
+        std::fs::write(&dep, format!("inline constexpr int nested = {captured};\n")).unwrap();
+        std::fs::write(
+            d.join("m.cppm"),
+            format!(
+                "export module m;\nimport \"hu.h\";\nstatic_assert(nested == {captured});\n\
+                     export constexpr int value = nested;\n"
+            ),
+        )
+        .unwrap();
+        ok(
+            &d,
+            &["--precompile", "-fkiln-bmi-kind=1", "-fmodule-file=hu.pcm", "m.cppm", "-o", "m.pcm"],
+        );
 
-    std::fs::write(&dep, "inline constexpr int nested = 5;\n").unwrap();
-    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 3);\n").unwrap();
-    ok(
-        &d,
-        &["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fconstexpr-report=captured.json", "u.cpp"],
-    );
-    let carried = report(&d.join("captured.json"));
-    assert!(!carried.iter().any(|(loc, _)| loc.contains("dep.h:")), "{carried:?}");
+        std::fs::write(&dep, "inline constexpr int nested = 7;\n").unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            format!("import m;\nstatic_assert(value == {captured});\n"),
+        )
+        .unwrap();
+        ok(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-fconstexpr-report=captured.json",
+                "u.cpp",
+            ],
+        );
+        let replay = report(&d.join("captured.json"));
+        assert!(replay.iter().any(|(loc, _)| loc.contains("dep.h:")), "{replay:?}");
+    }
 }
 
 #[test]

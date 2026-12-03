@@ -1758,7 +1758,7 @@ impl Preprocessor<'_, '_> {
                 cache_inputs: None,
             });
             let read = bmi::read_file(&self.sm.work_dir().join_str(&path));
-            let Some(c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
+            let Some(mut c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
             if c.kind != UnitKind::HeaderUnit {
                 let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
                     .arg(&path)
@@ -1773,6 +1773,12 @@ impl Preprocessor<'_, '_> {
             if matches!(ctx, Ctx::Replay(_))
                 || c.files.first().is_none_or(|root| self.sm.text(file) == root.text)
             {
+                // Header-unit replay uses the enclosing unit's dependency
+                // resolutions. Those can differ from the capsule's and
+                // change a constant at the same source location.
+                if !c.includes.is_empty() || !c.embeds.is_empty() || !c.imports.is_empty() {
+                    c.sections.retain(|s| s.tag != bmi::SECTION_CONSTS);
+                }
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                     && !rec.imports.iter().any(|(k, _)| *k == unit)

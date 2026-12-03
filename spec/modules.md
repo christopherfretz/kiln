@@ -1482,8 +1482,17 @@ clang's spellings (spec/driver.md, "Modules"):
   same-size edits and size changes. Clang reports a fatal error for a
   size change. After a rebuild, dependency output includes the source
   and the module file consulted.
+  Header-unit replay resolves nested inclusions, include queries,
+  embeds, and imports in the enclosing unit's input context. If the
+  header-unit capsule recorded any such lookups, replay recomputes its
+  constants (WP-4188). The primary text may be identical while a
+  nested file or lookup result changes an expression's value. Capsules
+  with no recorded lookups can still supply carried constant results.
   A named module that uses the header-unit capsule records it among
-  its imports. Named capsule replay uses its recorded input state.
+  its imports. Named capsule replay uses the inputs captured by the
+  named module. Those inputs can differ from the header-unit capsule's
+  producer inputs, including when the named module was built after a
+  nested file changed.
   If a named-module import comes first and loads a stale header unit,
   a subsequent direct import reuses that unit. If the direct import
   comes first, it can rebuild the header unit and the subsequent
