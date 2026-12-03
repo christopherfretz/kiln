@@ -5934,6 +5934,8 @@ impl Parser<'_, '_> {
         // (spec/ast.md §18.3).
         let wmark = self.s.written_ref_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
+        let specifier_refs =
+            wmark.map_or(0, |mark| mark.entries as usize)..self.s.ast.written_refs.len();
         let specs_end = self.ext_specs_end(start);
         let mut tmpl_group = self.template_group(tmpl_kind);
         let mut decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
@@ -5992,7 +5994,8 @@ impl Parser<'_, '_> {
             let contracts = self.parse_requires_and_contract_specs(&mut d);
             self.set_declarator_end(&mut d);
             self.diagnose_virt_specifiers_outside_class(&d);
-            let base = *base_ty.get_or_insert_with(|| self.group_base_type(&ds, &d));
+            let base = *base_ty
+                .get_or_insert_with(|| self.group_base_type(&ds, &d, specifier_refs.clone()));
             if self.parse_asm_label_and_gnu_attrs(&mut d, declarators, &mut restrict).is_err() {
                 self.skip_until(&[], true, false);
                 break;
@@ -6274,7 +6277,12 @@ impl Parser<'_, '_> {
     /// specifier at its name. Constructors, destructors and conversion
     /// functions have none ([class.ctor.general]/1, [class.dtor]/1,
     /// [class.conv.fct]/1).
-    fn group_base_type(&mut self, ds: &DeclSpec, d: &Declarator) -> QualType {
+    fn group_base_type(
+        &mut self,
+        ds: &DeclSpec,
+        d: &Declarator,
+        specifier_refs: std::ops::Range<usize>,
+    ) -> QualType {
         // A constructor name `C::C` ([class.qual]/2) whose parameter had
         // an error (`X<T>::X(nosuch) {}`: the lookahead could not take it
         // for a constructor) is typed as one, so the invalid declaration
@@ -6292,7 +6300,7 @@ impl Parser<'_, '_> {
             QualType::ERROR
         } else {
             let t = self.s.type_from_declspec_at(ds, d.name_loc());
-            self.s.rebuild_in_current_instantiation(t, d)
+            self.s.rebuild_in_current_instantiation(t, d, specifier_refs)
         }
     }
 

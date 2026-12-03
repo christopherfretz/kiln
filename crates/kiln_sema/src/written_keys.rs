@@ -90,8 +90,9 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
-    /// The instantiation depth of the active definition-time rebuild.
-    pub(crate) current_instantiation_rebuild: Option<usize>,
+    /// The written decl-specifiers being rebuilt in the current instantiation.
+    pub(crate) current_instantiation_rebuild:
+        Option<crate::written_specs::CurrentInstantiationRefs>,
     /// The declaration images being built (§18.14.5): a match their
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.

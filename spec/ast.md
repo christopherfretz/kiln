@@ -6060,15 +6060,18 @@ a separate table: the main table keeps one entry per written name.
     match resolves a name whose written occurrence cannot be located
     precisely, both modes report a miss at the partial specialization's
     template-id.
-  - `DefinitionTimeRebuild`: a qualified name in an out-of-line member's
-    leading return type or variable type that resolves to a member of
-    the current instantiation during the definition-time rebuild. It
-    records no resolution row and no miss. This temporary silent drop
-    will be removed by WP-4212.
-
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
   substitution.
+  **Out-of-line member definitions (WP-4212).** The declarator-id
+  establishes the current instantiation for the preceding
+  decl-specifiers. When rebuilding them resolves a qualified name in
+  a leading return type or variable type, including an expression
+  operand such as `decltype(C<T>::n)`, the existing pattern entry
+  names the member found by that lookup. Each written occurrence retains
+  its spelling, qualifier, and enclosing declaration. The lookup is
+  part of the definition, so it contributes no specialization row or
+  miss. A still-dependent name keeps its pattern link for instantiation.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and

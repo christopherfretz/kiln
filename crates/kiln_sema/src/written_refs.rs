@@ -293,6 +293,34 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A name parsed before an out-of-line member's declarator-id was
+    /// found once the current instantiation was known. Keep the original
+    /// spelling and claim, and record that definition-time lookup.
+    pub(crate) fn resolve_written_ci_name(
+        &mut self,
+        id: WrittenRefId,
+        node: Option<PatternNode>,
+        entity: DeclId,
+        found: Option<DeclId>,
+        expr: Option<ExprId>,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let r = *refs.get(id);
+        if r.flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let found = found.filter(|&d| d != entity);
+        refs.set_target(id, Some(entity), found, r.flags & !(REF_DEPENDENT | REF_UNRESOLVED));
+        if let Some(node) = node {
+            refs.forget_pattern_node(node, id);
+        }
+        if let Some(e) = expr {
+            self.maybe_mark_would_be_dependent(id, e);
+        }
+        self.mark_written_ref_now(id);
+        self.fill_written_provenance(id);
+    }
+
     fn written_expr_would_be_dependent(
         &self,
         e: ExprId,

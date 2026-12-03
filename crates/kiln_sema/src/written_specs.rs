@@ -12,14 +12,16 @@ use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
-    RefLookup, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
+    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
     WrittenRefId,
 };
-use kiln_ast::{DeclId, ExprId, NnsId};
+use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
+use crate::templ::written::WrittenKey;
 use crate::written_keys::RowKeys;
 use crate::written_refs::Target;
 
@@ -44,9 +46,6 @@ enum SpecExemption {
     FailedSubstitution,
     DiscardedTrial,
     PartialSpecDeductionWithoutKeys,
-    /// Temporary silent drop for a current-instantiation member name in
-    /// an out-of-line definition's leading type (WP-4212).
-    DefinitionTimeRebuild,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +58,13 @@ enum MissingSpecRow {
 pub(crate) struct AliasGuideScope {
     depth: usize,
     owner: DeclId,
+}
+
+#[derive(Debug)]
+pub(crate) struct CurrentInstantiationRefs {
+    depth: usize,
+    entries: std::ops::Range<usize>,
+    next_type: FxHashMap<QualType, usize>,
 }
 
 impl Sema<'_, '_> {
@@ -100,20 +106,82 @@ impl Sema<'_, '_> {
     /// by the rebuild still records as it does outside this scope.
     pub(crate) fn with_written_current_instantiation_rebuild<T>(
         &mut self,
+        entries: std::ops::Range<usize>,
         rebuild: impl FnOnce(&mut Self) -> T,
     ) -> T {
         if !self.records_written_refs() {
             return rebuild(self);
         }
         let depth = self.inst.stack.len();
-        let previous = self.key_scopes.current_instantiation_rebuild.replace(depth);
+        let previous = self
+            .key_scopes
+            .current_instantiation_rebuild
+            .replace(CurrentInstantiationRefs { depth, entries, next_type: FxHashMap::default() });
         let result = rebuild(self);
         self.key_scopes.current_instantiation_rebuild = previous;
         result
     }
 
     pub(crate) fn in_written_current_instantiation_rebuild(&self) -> bool {
-        self.key_scopes.current_instantiation_rebuild == Some(self.inst.stack.len())
+        self.key_scopes
+            .current_instantiation_rebuild
+            .as_ref()
+            .is_some_and(|scope| scope.depth == self.inst.stack.len())
+    }
+
+    /// Patch the exact written occurrence of an interned type. The rebuild
+    /// walks types in their written order, including types inside expressions.
+    /// Its cursor is shared by the nested rebuilds and confined to the
+    /// decl-specifiers, so a suffix using the same type cannot supply a row.
+    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
+        let &[entity] = found.decls.as_slice() else { return };
+        if found.ambiguity.is_some() {
+            return;
+        }
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        if scope.depth != self.inst.stack.len() {
+            return;
+        }
+        let ty = ty.without_quals();
+        let next = scope.next_type.entry(ty).or_insert(scope.entries.start);
+        let refs = &self.ast.written_refs;
+        let matched = refs.iter_range(*next..scope.entries.end).find_map(|(id, _)| {
+            let node = PatternNode::Type(ty, refs.name_lo(id));
+            (refs.pattern_entry(node) == Some(id)).then_some((node, id))
+        });
+        if let Some((node, id)) = matched {
+            *next = id.index() + 1;
+            self.resolve_written_ci_name(
+                id,
+                Some(node),
+                entity,
+                found.found.first().copied(),
+                None,
+            );
+        } else {
+            *next = scope.entries.end;
+        }
+    }
+
+    /// An identifier in a dependent qualifier has a written location but
+    /// no type pattern node. Match its exact component and recording batch.
+    pub(crate) fn note_ci_nns(&mut self, nns: NnsId, found: &crate::lookup::Found) {
+        let &[entity] = found.decls.as_slice() else { return };
+        if found.ambiguity.is_some() || !self.in_written_current_instantiation_rebuild() {
+            return;
+        }
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_ref() else { return };
+        let Some(locs) = self.templ.written_locs.get(&WrittenKey::Nns(nns)) else { return };
+        let refs = &self.ast.written_refs;
+        let id = refs.iter_range(scope.entries.clone()).find_map(|(id, r)| {
+            (r.role == RefRole::Nns
+                && r.flags & REF_DEPENDENT != 0
+                && locs.binary_search(&refs.name_lo(id)).is_ok())
+            .then_some(id)
+        });
+        if let Some(id) = id {
+            self.resolve_written_ci_name(id, None, entity, found.found.first().copied(), None);
+        }
     }
 
     fn written_spec_context(&self) -> Option<WrittenSpecContext> {
@@ -307,6 +375,12 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
+        if self.in_written_current_instantiation_rebuild()
+            && let Target::Decl(entity, found) = self.written_target(rebuilt)
+        {
+            self.resolve_written_ci_name(w, Some(node), entity, found, Some(rebuilt));
+            return;
+        }
         let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
@@ -371,7 +445,7 @@ impl Sema<'_, '_> {
         }
         let pending = if let Some(spec) = keys.spec {
             Some(PendingSpec::Row(spec))
-        } else if keys.key.is_none() {
+        } else if keys.key.is_none() && !self.in_written_current_instantiation_rebuild() {
             match self.missing_spec_row(Some(w), true) {
                 MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
                 MissingSpecRow::Exempt(_) => None,
@@ -448,7 +522,7 @@ impl Sema<'_, '_> {
                 !synthesized && self.written_var_template(pattern).is_none()
             }
             ExprKind::MemberExpr => {
-                n.ty() == kiln_ast::QualType::OVERLOAD && self.ovl.members.contains_key(&pattern)
+                n.ty() == QualType::OVERLOAD && self.ovl.members.contains_key(&pattern)
             }
             _ => false,
         };
@@ -561,9 +635,6 @@ impl Sema<'_, '_> {
     }
 
     fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
-        if self.in_written_current_instantiation_rebuild() {
-            return MissingSpecRow::Exempt(SpecExemption::DefinitionTimeRebuild);
-        }
         if !concrete {
             return MissingSpecRow::Exempt(SpecExemption::FailedSubstitution);
         }
@@ -611,8 +682,7 @@ impl Sema<'_, '_> {
             MissingSpecRow::Exempt(
                 SpecExemption::FailedSubstitution
                 | SpecExemption::DiscardedTrial
-                | SpecExemption::PartialSpecDeductionWithoutKeys
-                | SpecExemption::DefinitionTimeRebuild,
+                | SpecExemption::PartialSpecDeductionWithoutKeys,
             ) => {}
         }
     }
@@ -989,6 +1059,9 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) -> WrittenPush {
+        if self.in_written_current_instantiation_rebuild() {
+            return WrittenPush::default();
+        }
         let r = *self.ast.written_refs.get(w);
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
@@ -1027,6 +1100,9 @@ impl Sema<'_, '_> {
         adl: Option<AdlSet>,
         routes: Option<RouteSetId>,
     ) -> WrittenPush {
+        if self.in_written_current_instantiation_rebuild() {
+            return WrittenPush::default();
+        }
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };

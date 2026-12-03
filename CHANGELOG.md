@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4212)
+
+- Leading return types and variable types in out-of-line member
+  definitions record the members found in the current instantiation,
+  including qualified names in `decltype` operands.
+
 ### Fixed (WP-4193)
 
 - Keyed partial-specialization matches record each resolved occurrence

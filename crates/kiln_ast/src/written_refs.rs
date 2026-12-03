@@ -2171,6 +2171,18 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
+    /// The entries in `range` with their ids, in recording order.
+    pub fn iter_range(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> + '_ {
+        let start = range.start;
+        self.slice(range)
+            .iter()
+            .enumerate()
+            .map(move |(i, r)| (WrittenRefId::from_index(start + i), r))
+    }
+
     /// The entries whose `enclosing` is `d` (an entry a declarator group
     /// shares is enclosed by the group's first declaration only; see
     /// [`holders`](Self::holders)).

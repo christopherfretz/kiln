@@ -6522,10 +6522,11 @@ int run() { return C<A>{}.f(); }\n";
     }
 }
 
-/// WP-4212 will replace these temporary silent drops with resolved pattern entries.
+/// A leading type is looked up in the current instantiation once the
+/// declarator-id is known. Its resolved names belong to the pattern.
 #[test]
-fn definition_time_rebuild_silently_drops_current_instantiation_members() {
-    use kiln_ast::written_refs::REF_DEPENDENT;
+fn definition_time_rebuild_resolves_current_instantiation_members() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
 
     let cases = [
         (
@@ -6534,6 +6535,7 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { C<int> c; return c.f(); }\n",
             (2, 34),
             "type",
+            (1, 36),
         ),
         (
             "struct A { static constexpr int value = 2; };\n\
@@ -6542,6 +6544,7 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { C<A> c; return c.h(); }\n",
             (3, 34),
             "N",
+            (2, 51),
         ),
         (
             "template<class T> struct C { using type = int; static type sm; };\n\
@@ -6549,12 +6552,13 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { return C<int>::sm; }\n",
             (2, 34),
             "type",
+            (1, 36),
         ),
     ];
     for keys in [false, true] {
         let opts =
             ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
-        for (src, position, name) in cases {
+        for (src, position, name, member) in cases {
             with_ast_options(src, &opts, 0, |ast, sm| {
                 let refs = &ast.written_refs;
                 let (id, entry) = refs
@@ -6563,8 +6567,11 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
                         line_col(sm, r.range.lo) == position && sm.span_text(r.range) == Some(name)
                     })
                     .expect("the current-instantiation member's pattern row");
-                assert!(entry.entity.is_none());
-                assert_ne!(entry.flags & REF_DEPENDENT, 0);
+                let entity = entry.entity.expect("the written class member");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member);
+                assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                assert_eq!(entry.how, RefLookup::Qualified);
+                assert_eq!(entry.would_be_dependent(), name == "N");
                 assert!(refs.specs_of(id).next().is_none());
                 assert!(
                     refs.subst_keys()
