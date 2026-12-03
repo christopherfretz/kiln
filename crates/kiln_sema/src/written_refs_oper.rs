@@ -587,8 +587,7 @@ impl Sema<'_, '_> {
             .map(|c| {
                 let target = self.ast.strip_shadow(c.decl);
                 let decl = self.ast.first(target);
-                let found = if c.found != c.decl && c.found != target { c.found } else { decl };
-                FoundDecl { decl, found }
+                FoundDecl { decl, found: c.found }
             })
             .collect();
         let s = self.ast.written_refs.intern_found(&elems, RefLookup::Unqualified, FOUND_ADL);
@@ -1936,11 +1935,7 @@ impl Sema<'_, '_> {
             }
             let elems: Vec<FoundDecl> = all
                 .iter()
-                .map(|&(d, raw)| {
-                    let decl = self.ast.first(d);
-                    let found = if raw == d { decl } else { raw };
-                    FoundDecl { decl, found }
-                })
+                .map(|&(d, raw)| FoundDecl { decl: self.ast.first(d), found: raw })
                 .collect();
             search.adl[i] = Some(self.ast.written_refs.intern_found(&elems, RefLookup::Adl, 0));
         }
@@ -1985,7 +1980,7 @@ impl Sema<'_, '_> {
         let mut found: Vec<FoundDecl> = Vec::new();
         let push = |found: &mut Vec<FoundDecl>, decl: DeclId, raw: DeclId| {
             if !found.iter().any(|e| e.decl == decl) {
-                found.push(FoundDecl { decl, found: if raw == decl { decl } else { raw } });
+                found.push(FoundDecl { decl, found: raw });
             }
         };
         let mut classes: Vec<DeclId> = Vec::new();

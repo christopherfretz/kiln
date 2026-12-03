@@ -106,7 +106,7 @@ impl Sema<'_, '_> {
         let tl = self.token_less_rollback_mark();
         let (r, stash) =
             self.capturing(|s| s.resolve_unresolved_call(retry, args, braced).map(|(e, _)| e));
-        let Some(f) = r.filter(|_| !self.stash_has_error(&stash)).and_then(|e| {
+        let Some(f) = r.filter(|_| !stash.has_error()).and_then(|e| {
             let k = self.ast.exprs.get(e).kind();
             (k == ExprKind::DeclRefExpr).then(|| self.ast.exprs.decl(e))
         }) else {
@@ -167,7 +167,7 @@ impl Sema<'_, '_> {
         self.rollback_token_less(tl);
         self.ovl.lists.truncate(mark);
         let f = match out {
-            OvlOutcome::Success(b) if !self.stash_has_error(&stash) => Some(set.cand(b).func()),
+            OvlOutcome::Success(b) if !stash.has_error() => Some(set.cand(b).func()),
             _ => None,
         };
         self.end_set(set);

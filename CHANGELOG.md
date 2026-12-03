@@ -46,6 +46,36 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   instantiation. A specialization after the member's first instantiating
   use is diagnosed.
 
+### Added (WP-4045)
+
+- Namespace lookup views check macro-definition identity at each paste
+  location, including transitive expansions and pasted identifiers.
+  They refuse changed or unavailable macro state and position-dependent
+  builtin expansions that could change the answer. With written
+  references and declaration extents enabled, `Ast::macro_state_at`
+  exposes the original translation's macro state at a file location.
+
+### Fixed (WP-4084)
+
+- C++17 bool increments and the extension converting string literals
+  to `char*` reject the candidate during substitution under any warning
+  mapping. Warning promotions no longer change
+  coroutine promise construction, expansion statement analysis or
+  `_Generic` association checking.
+- A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
+  while the AST error bit follows the command-line warning options.
+
+### Fixed (WP-4083)
+
+- `WrittenRefs::found_at_definition` (and `OperSearch` found sets) now record
+  the visible redeclaration lookup actually saw at that point in
+  `FoundDecl::found` — matching `Route::found` (`spec/ast.md` §18.12.3,
+  §18.16.4) instead of collapsing non-shadow entries to the entity's first
+  declaration. Single function template-ids (`widen_function_template_id_dn`),
+  dependent friend function template specializations, dependent operators, and
+  BMI declaration-image decoding all preserve the visible redeclaration without
+  changing PCH or BMI schemas.
+
 ### Fixed (WP-4075)
 
 - `PpRecord::onces()` now records the raw `#` or `_Pragma` token location

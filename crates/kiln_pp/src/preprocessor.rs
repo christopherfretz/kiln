@@ -447,6 +447,8 @@ pub struct Preprocessor<'a, 'd> {
     /// Directive starts for namespace-view text checks, enabled before
     /// parsing a fresh unit. This index is transient.
     pub(crate) directive_sites: Option<Vec<Loc>>,
+    /// Macro-state and expansion evidence for namespace views.
+    pub(crate) macro_history: Option<Box<crate::macro_history::Recorder>>,
     /// While recording: the expansion whose tokens are being made (pasted,
     /// stringized, a builtin's result), `u32::MAX` for none.
     pub(crate) rec_cur: u32,
@@ -502,14 +504,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         interner: &'a Interner,
         opts: PpOptions,
     ) -> Self {
-        let syms = Syms {
-            defined: interner.intern("defined"),
-            va_args: interner.intern("__VA_ARGS__"),
-            va_opt: interner.intern("__VA_OPT__"),
-            module: interner.intern("module"),
-            import: interner.intern("import"),
-            export: interner.intern("export"),
-        };
         let lex_opts = opts.lex_options();
         let mut pp = Preprocessor {
             sm,
@@ -530,7 +524,14 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             scratch: FxHashMap::default(),
             pool: Vec::new(),
             arg_pool: Vec::new(),
-            syms,
+            syms: Syms {
+                defined: interner.intern("defined"),
+                va_args: interner.intern("__VA_ARGS__"),
+                va_opt: interner.intern("__VA_OPT__"),
+                module: interner.intern("module"),
+                import: interner.intern("import"),
+                export: interner.intern("export"),
+            },
             dirs: crate::directive::DirTable::new(interner),
             counter: 0,
             fp_eval_pragma: None,
@@ -573,6 +574,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             state_hooks: None,
             record: None,
             directive_sites: None,
+            macro_history: None,
             rec_cur: u32::MAX,
             rec_builtin: None,
             rec_pragma: u32::MAX,
@@ -615,6 +617,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     #[doc(hidden)]
     pub fn record_directive_sites(&mut self) {
         self.directive_sites = Some(Vec::new());
+        self.record_macro_history();
     }
 
     /// Takes the recorded directive sites. They are not snapshot data.
@@ -864,6 +867,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         system: bool,
         extern_c: bool,
     ) {
+        self.suspend_macro_history();
         crate::profile::count!(files_entered);
         if self.entered.contains(&file) {
             crate::profile::count!(file_reentries);
@@ -924,6 +928,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
+        self.resume_macro_history(None);
     }
 
     /// Whether warnings located in system headers are dropped (no
@@ -985,6 +990,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         let t = self.lex().tok;
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
+        }
+        if self.macro_history.is_some()
+            && t.span.lo.is_macro()
+            && let TokKind::Identifier(name) = t.kind
+        {
+            self.macro_history_name(t.span.lo, name);
         }
         if let Some(g) = &mut self.name_gate {
             g.token(&t);
@@ -1092,6 +1103,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 for c in comments {
                     h(c);
                 }
+            }
+            if self.macro_history.is_some()
+                && !self.in_directive
+                && !self.quiet_lex
+                && let TokKind::Identifier(name) = t.kind
+            {
+                self.macro_history_name(t.span.lo, name);
             }
             t
         };
@@ -1482,6 +1500,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if self.state_hooks.is_some() && self.in_predefines() {
             self.state_point(t.span.lo);
         }
+        self.suspend_macro_history();
         let Some(Frame::File(mut f)) = self.frames.pop() else { unreachable!("top is a file") };
         if f.traced {
             kiln_source::trace::source_end();
@@ -1519,6 +1538,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             let resume = base.with_offset(off);
             self.diags.pragma_file_exit(resume);
             self.file_change(FileChange::Exit { file, exited, resume, system, extern_c });
+            self.resume_macro_history(Some(resume));
         }
         false
     }
