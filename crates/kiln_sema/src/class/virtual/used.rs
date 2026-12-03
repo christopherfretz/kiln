@@ -70,7 +70,11 @@ impl Sema<'_, '_> {
                     | UnitKind::PartitionImplementation
             )
         });
-        if o.unit != 0 || !interface || self.ast.module_attachment(r).is_none() {
+        if o.unit != 0
+            || !interface
+            || self.ast.module_attachment(r).is_none()
+            || self.ast.class_scope_specialization_pattern(r).is_some()
+        {
             return;
         }
         let loc = self.ast.decls.get(r).loc();

@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4058)
+
+- Dependent function and function-template friend rows expose the
+  definition-time name lookup set through `FriendFormView::found`.
+  The set records first declarations before signature matching.
+  `FriendFormView::found_complete` distinguishes an exhaustive lookup
+  from unavailable evidence. PCH snapshots preserve both, and module
+  declaration images retain available candidates even when the set is
+  incomplete (spec/ast.md §23).
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template
@@ -39,6 +49,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   early use of an explicit specialization's out-of-class default keeps
   an internal name so it links with a definition-first translation unit.
 
+### Fixed (WP-4070)
+
+- Diagnose missing `template<>` heads on out-of-line specializations of
+  member class and variable templates. The qualifier's implicit class
+  specializations and the member template each require a head.
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier
@@ -62,6 +78,58 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   WP-3868). Namespace-view tag stability now answers unrelated moves past
   out-of-line elaborated declarations while still refusing moves into a
   qualified friend's qualifier namespace.
+
+### Fixed (WP-4056)
+
+- Named-module linkage for class-scope explicit specializations (CWG 727) and
+  non-template class-scope member function explicit specializations:
+  - Members of an instantiated class-scope explicit specialization inside a
+    class template (`O<char>::I<int>::k()`, nested `J<double>::nested_k()`,
+    `O<char>::mt<int>()`, `Q<char>::v<int>`, and dynamic `V<char>::I<int>`
+    vtables without a key function) are now classified as implicit
+    instantiations (`linkonce_odr` / weak `W`) rather than strong `external`
+    definitions, fixing duplicate-symbol link failures when multiple
+    translation units import the module (and undefined-symbol failures when the
+    enclosing class was already instantiated in the interface unit). Under an
+    explicit instantiation definition (`template struct O<char>;`), members of
+    `O<char>::I<int>` emit `weak_odr` in the defining unit and `declare` in
+    importers while class-scope member function explicit specializations
+    follow `-fclang-compat` (omitted from the enclosing explicit instantiation
+    at default clang 22 compat; governed at `-fclang-compat=19`) and vtables
+    preserve the class-scope specialization boundary (matching clang 19 and
+    22).
+  - Out-of-class member definitions of an instantiated class-scope explicit
+    specialization (`int O<char>::I<int>::nf() {}`, `int O<char>::I<int>::sd = 4;`,
+    and out-of-class key function definitions `int O<char>::I<int>::kf() {}`,
+    `[temp.expl.spec]/5`) remain ordinary non-template strong definitions and
+    preserve key-function vtable/RTTI emission (matching clang 19 and 22).
+  - Non-inline class-scope explicit specializations of member function
+    templates inside a non-template class attached to a named module
+    (`export struct A { template<class U> int mt(); template<> int mt<int>() { ... } };`)
+    are now emitted strongly (`external`) by the owning module interface unit
+    whether or not the interface unit calls them, matching clang 19 and 22.
+
+### Fixed (WP-4062)
+
+- Annotation-token pragmas (`#pragma pack`, `#pragma options align` /
+  `#pragma align`, `#pragma ms_struct`, `#pragma GCC visibility`, `#pragma
+  clang attribute`, `#pragma weak`, `#pragma redefine_extname`, loop-hint
+  pragmas, and floating-point pragmas) appearing inside complete-class
+  buffered token regions (inline member function bodies, constructors and
+  ctor-initializers, destructors, conversion operators, in-class friend
+  definitions, default arguments, default member initializers,
+  `noexcept`-specifiers, contract specifiers, thread-safety attribute
+  arguments, nested classes, local classes in member bodies, and class
+  templates) are now captured in `LateToks` and replayed through
+  `Parser::on_event` at late-parse time in clang's three complete-class
+  phases instead of taking effect immediately during token buffering;
+  pragmas between an outermost class's closing `}` (or trailing GNU
+  attributes) and `;` are likewise deferred until after late-parse replay,
+  local classes inside lambdas in non-late-parsed member contexts (`static
+  constexpr` initializers, `decltype` aliases, base clauses) replay their
+  bodies and pragmas at their own `}` rather than deferring to the enclosing
+  class, and `#pragma clang section` remains eager as in Clang 19/22 (zero
+  PCH/BMI schema change).
 
 ### Added (WP-4046)
 
