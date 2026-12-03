@@ -1539,7 +1539,9 @@ clang's spellings (spec/driver.md, "Modules"):
   witnesses, so these dependencies also cause recomputation. Another
   supplied, recorded, or built header unit causes recomputation when
   its canonical disk path matches a capsule input file or recorded
-  lookup target. An unrelated header unit does not affect reuse.
+  lookup target. A unit built from recorded fallback text uses the
+  producer's recorded disk path for this check. An unrelated header
+  unit does not affect reuse.
   A named module that uses the header-unit capsule records it among
   its imports. Named capsule replay uses the inputs captured by the
   named module. Those inputs can differ from the header-unit capsule's

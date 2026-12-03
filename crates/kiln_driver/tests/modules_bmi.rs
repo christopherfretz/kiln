@@ -3142,6 +3142,48 @@ fn live_header_unit_recomputes_only_for_overlapping_known_header_units() {
 }
 
 #[test]
+fn live_header_unit_recomputes_for_overlapping_recorded_source() {
+    let d = scratch("header-unit-overlap-recorded-fallback");
+    std::fs::write(d.join("dep.h"), "#define DEP 1\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"dep.h\";\nexport constexpr int captured = DEP;\n",
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
+    let named = kiln_pp::bmi::read_file(&d.join("m.pcm")).unwrap();
+    assert!(named.imports.is_empty(), "the named unit captured dep.h from source");
+
+    // The size change makes the named replay allocate a recorded fallback.
+    std::fs::write(d.join("dep.h"), "#define DEP 17\n").unwrap();
+    std::fs::write(d.join("hu.h"), "#include \"dep.h\"\ninline constexpr int value = 0 + DEP;\n")
+        .unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    for (imports, recompute) in
+        [("import m;\nimport \"hu.h\";\n", true), ("import \"hu.h\";\nimport m;\n", false)]
+    {
+        let source = format!("{imports}static_assert(captured == 1 && value == 17);\n");
+        std::fs::write(d.join("u.cpp"), source).unwrap();
+        ok(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-fmodule-file=hu.pcm",
+                "-fconstexpr-report=header.json",
+                "u.cpp",
+            ],
+        );
+        let evaluations = report(&d.join("header.json"));
+        assert_eq!(
+            evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")),
+            recompute,
+            "{imports:?}: {evaluations:?}"
+        );
+    }
+}
+
+#[test]
 fn live_header_unit_recomputes_if_counter_can_change_the_dependency_path() {
     let d = scratch("header-unit-counter-lookups");
     // WP-4208 tracks finer evidence for a counter that cannot affect the
@@ -3478,48 +3520,6 @@ fn header_unit_input_comparison_keeps_requested_include_spelling() {
         assert_eq!(o.code, 1, "{imports:?}: {}", o.stderr);
         let want = "fatal error: header unit \"hu.h\" has conflicting preprocessing inputs";
         assert!(o.stderr.lines().any(|line| line.contains(want)), "{imports:?}: {}", o.stderr);
-    }
-}
-
-#[test]
-fn live_header_unit_detects_overlap_with_a_recorded_fallback() {
-    let d = scratch("header-unit-overlap-recorded-fallback");
-    std::fs::write(d.join("dep.h"), "#define DEP 1\n").unwrap();
-    std::fs::write(
-        d.join("m.cppm"),
-        "export module m;\nimport \"dep.h\";\nexport constexpr int captured = DEP;\n",
-    )
-    .unwrap();
-    ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
-    let named = kiln_pp::bmi::read_file(&d.join("m.pcm")).unwrap();
-    assert!(named.imports.is_empty(), "the named unit captured dep.h from source");
-
-    // The size change makes the named replay allocate a recorded fallback.
-    std::fs::write(d.join("dep.h"), "#define DEP 17\n").unwrap();
-    std::fs::write(d.join("hu.h"), "#include \"dep.h\"\ninline constexpr int value = 0 + DEP;\n")
-        .unwrap();
-    precompile_carried_header_unit(&d, &[]);
-    for (imports, recompute) in
-        [("import m;\nimport \"hu.h\";\n", true), ("import \"hu.h\";\nimport m;\n", false)]
-    {
-        let source = format!("{imports}static_assert(captured == 1 && value == 17);\n");
-        std::fs::write(d.join("u.cpp"), source).unwrap();
-        ok(
-            &d,
-            &[
-                "-fsyntax-only",
-                "-fmodule-file=m=m.pcm",
-                "-fmodule-file=hu.pcm",
-                "-fconstexpr-report=header.json",
-                "u.cpp",
-            ],
-        );
-        let evaluations = report(&d.join("header.json"));
-        assert_eq!(
-            evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")),
-            recompute,
-            "{imports:?}: {evaluations:?}"
-        );
     }
 }
 
