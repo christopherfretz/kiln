@@ -752,7 +752,22 @@ clang treats one from a BMI: a non-inline function, variable,
 constructor or destructor definition is emitted as a declaration only
 (the owning unit's object file defines it, so two importers of one
 interface link without duplicate symbols); inline functions, templates
-and internal-linkage entities are emitted on use as usual. Compiling the
+and internal-linkage entities are emitted on use as usual. Internal-linkage
+variables (`static`, anonymous-namespace, GMF `const`, `static inline`,
+`static thread_local`, internal structured bindings, members of internal
+classes) owned by an imported named-module unit — or by a header unit
+reached only through an imported named-module unit — are never emitted
+eagerly in importers even when `var_must_emit` holds (dynamic initializer,
+non-trivial destructor, `used`): their owning unit's object file runs
+their ordered/TLS initializer once (via `_ZGIW...` or `__tls_init`), and
+importers defer them to first use unless the main unit also parsed the
+same declaration through a shared header (`ModuleTable::is_merged_into_main`;
+WP-4143). Non-internal discardable variables (inline variables, inline
+static data members, implicit instantiations) keep their eager
+comdat-keyed guarded initializer so partially-ordered initialization
+precedes the importer's own (WP-1653). Direct imports of a header unit
+still emit and initialize the header unit's internal-linkage variables
+once per importing translation unit, as clang 22 does. Compiling the
 module unit itself emits everything, its global module fragment
 included.
 
@@ -977,7 +992,10 @@ functions implement that across object files:
   clang must emit
   (`DeclMustBeEmitted`: a definition that is not discardable, or one with
   a dynamic initializer or a non-trivial destructor), or one of its
-  named-module imports' initializers does something. An out-of-class
+  imports (named-module or header-unit) has an initializer that does
+  something (a header unit has no `_ZGIW` of its own, so a named module
+  importing one runs its internal-linkage initializers inside the named
+  module's `_ZGIW`; WP-4143). An out-of-class
   definition of a static data member initialized in its class (`const
   int A::m;`, or the redundant `constexpr int A::n;` that makes an
   inline member `weak_odr`) counts as a declaration there (clang

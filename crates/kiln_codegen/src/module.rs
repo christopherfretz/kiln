@@ -1703,19 +1703,64 @@ impl<'a> Cg<'a> {
             return Ok(());
         }
         if !self.discardable_var(d) || self.var_must_emit(d) {
-            if !self.discardable_var(d) && self.owned_by_imported_unit(d) {
-                return Ok(());
+            if self.owned_by_imported_unit(d) {
+                if !self.discardable_var(d) {
+                    return Ok(());
+                }
+                // An internal-linkage variable of an imported named-module
+                // unit (`static`, anonymous namespace, GMF `const`, `static
+                // inline`, `static thread_local`, etc.) is owned and
+                // initialized by that unit's object file (via its `_ZGIW` or
+                // `__tls_init`), unless the main unit also parsed it through
+                // a shared header (`is_merged_into_main`). Defer it to first
+                // use, like `emit_global_fn` does for imported discardable
+                // functions, so an importer does not re-run its dynamic
+                // initializer or destructor while an exported inline function
+                // or template that odr-uses it still finds its definition
+                // (WP-4143). Non-internal discardable variables (inline
+                // variables, inline static data members, implicit
+                // instantiations) keep their eager comdat-keyed guarded
+                // initializer so partially-ordered initialization precedes
+                // the importer's own (WP-1653).
+                if !mangle::is_internal_symbol(ast, d) || ast.modules.is_merged_into_main(d) {
+                    return self.emit_var_def(d);
+                }
+            } else if self.imported_transitive_header_internal_var(d) {
+                // Fall through to defer: this header unit was imported only
+                // by an imported named-module unit, whose `_ZGIW` runs its
+                // internal-linkage initializers.
+            } else {
+                return self.emit_var_def(d);
             }
-            return self.emit_var_def(d);
         }
         self.note_deferred_init(first, d);
         if self.gvars.contains_key(&first) {
             self.to_emit.push(Def::Decl(d));
         } else {
             self.deferred.insert(first, d);
-            self.alias_target_needed(first)?;
+            if !self.owned_by_imported_unit(d) {
+                self.alias_target_needed(first)?;
+            }
         }
         Ok(())
+    }
+
+    /// Whether `d` is an internal-linkage variable of a header unit that
+    /// this compilation reached only through an imported named-module unit
+    /// (not directly imported by unit 0 or by another header unit unit 0
+    /// imports, and not merged into unit 0's own text).
+    fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
+            return false;
+        }
+        let unit = mt.owner(d).unit;
+        unit != 0
+            && mt
+                .units
+                .get(usize::from(unit))
+                .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
+            && !mt.is_main_header_unit(unit)
     }
 
     /// The definitions Sema instantiated at the end of the translation

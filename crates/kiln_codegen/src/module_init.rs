@@ -232,7 +232,7 @@ impl Cg<'_> {
                 let any = mt.units[u].imports.iter().any(|(k, _)| {
                     mt.unit_by_key(k).is_some_and(|v| {
                         let v = usize::from(v);
-                        v != 0 && v < n && mt.units[v].kind.is_named() && has[v]
+                        v != 0 && v < n && has[v]
                     })
                 });
                 if any {
