@@ -422,6 +422,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     ) -> Self {
         let lex_opts = src.lex_options();
         s.lex_opts = Some(lex_opts);
+        s.ast.placement_lex_options = Some(lex_opts);
         let std = lex_opts.std;
         let cxx11 = std >= Std::Cxx11;
         // `contract_assert` is a keyword from C++26 on, unless
