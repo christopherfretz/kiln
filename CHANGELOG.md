@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4077)
+
+- On Linux, Kiln reduces its default compile-thread stack under a finite
+  address-space limit. Memory-capped harnesses allow for that smaller
+  stack and use one glibc allocation arena by default for Kiln
+  compiler and oracle invocations. Explicit stack sizes still take precedence.
+
+### Fixed (WP-4095)
+
+- Emit non-inline constructor, destructor, and conversion specializations
+  even when the defining translation unit has no calls. Preserve inline
+  destructor linkage when a runtime use leaves its body deferred.
+  Diagnose conversion functions explicitly specialized after an
+  instantiating use.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
@@ -17,6 +32,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   from unavailable evidence. PCH snapshots preserve both, and module
   declaration images retain available candidates even when the set is
   incomplete (spec/ast.md §23).
+
+### Fixed (WP-4114)
+
+- Repeated includes share a source buffer when a filesystem reports
+  different inode numbers for the same canonical path. Symlinks and
+  hard links share include-guard and pragma-once state.
 
 ### Fixed (WP-4063)
 

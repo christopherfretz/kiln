@@ -241,9 +241,9 @@ impl<F: HeaderFs> HeaderSearch<F> {
         r
     }
 
-    /// Identify-only lookup (`stat` for `(dev, ino)` with zero bytes read and
-    /// zero loc space consumed): reuses any already-loaded or already-identified
-    /// entry in `self.cache`.
+    /// Identify-only lookup (zero content bytes read and zero loc space
+    /// consumed): reuses any already-loaded or already-identified entry
+    /// in `self.cache`.
     fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
         match self.cache.get(path).copied() {
             Some(CacheEntry::Loaded(id) | CacheEntry::Identified(id)) => return Some(id),

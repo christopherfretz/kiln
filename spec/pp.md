@@ -128,7 +128,7 @@ the process's), and only the paths it opens: every name header search
 builds (`inc/x.h`) stays as written; its `open` loads through the source
 manager, which has the same directory. `HeaderFs::identify(sm, path) ->
 Option<FileId>` (WP-3862, WP-3865; defaults to `open`) identifies a regular
-file by `(dev, ino)` via `SourceManager::identify_regular_file` (on
+file via `SourceManager::identify_regular_file` (on
 `RealFs` and `OverlayFs`) or `SourceManager::add_identified_virtual` (on
 `MemoryFs`) without reading bytes, UTF-8 decoding, or consuming file
 location space; `HeaderSearch::resolve_embed` and `HeaderSearch::probe_skipped`
@@ -181,9 +181,10 @@ WP-3275).
 - The name is the `FileManager` name, so `__FILE__`, line markers,
   diagnostics and `-M` output all spell it as clang does.
   `ResolvedInclude::path` carries the path the lookup found the file by.
-  A file is one file (`kiln_source` identity: device and inode), so
-  `#pragma once`, `#import` and the guard optimization see it through any
-  path, and `__FILE__`, line markers and diagnostics keep the name it was
+  Canonical paths and recognized hard-link aliases share a file identity
+  (`spec/source.md` "`SourceManager` API"). `#pragma once`, `#import` and
+  guard optimization use that identity. `__FILE__`, line markers and
+  diagnostics keep the name the file was
   first loaded by (clang's `ContentCache::OrigEntry`). The `-M` output
   lists every distinct path an `#include` reached it by, skipped or
   entered (clang's per-`FileID` name and `FileSkipped`; `spec/driver.md`
@@ -1324,7 +1325,7 @@ they fill:
 | `AfterDepthLimit` | the limit was hit earlier and the file was entered before: not entered again (clang's include-cycle cut) | yes | |
 | `NotFound` | no file (an error) | none | |
 | `Malformed` | no usable header name, or a directive inside macro arguments: nothing was looked up | none | |
-| `Embedded` | an `#embed` whose resource was found | `file`: the resource's `FileId` in the `SourceManager` (same identity as `Entered` rows' `file`, resolved via identify-only `stat` for `(dev, ino)` with zero extra file reads, zero UTF-8 decoding, and zero file location-space consumption, promoting in place on the same `FileId` if the file is later entered) when the bytes came from a file, `None` only when replayed from a module file (WP-3862; skipped when recording is off); `lookup`: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
+| `Embedded` | an `#embed` whose resource was found | `file`: the resource's `FileId` in the `SourceManager` (same identity as `Entered` rows' `file`, resolved via identify-only lookup with zero extra file reads, zero UTF-8 decoding, and zero file location-space consumption, promoting in place on the same `FileId` if the file is later entered) when the bytes came from a file, `None` only when replayed from a module file (WP-3862; skipped when recording is off); `lookup`: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
 | `Imported` | a header-unit import whose macros came from a module file, or from an earlier import of the unit | yes | an instance when kiln replays the module file's copy of the header |
 
 A header-unit import built from source here is `Entered`, its instance
@@ -1370,8 +1371,8 @@ index, `#embed` over `--embed-dir` / includer / working directory) via
 `IncludeResolver::probe_skipped`:
 
 - `SkippedIncResolution::Found(FileId)`: a matching file was identified
-  via `stat` for `(dev, ino)` with zero file reads, zero UTF-8 decoding,
-  and zero file location-space consumption (same `SourceManager` `FileId`
+  with zero file reads, zero UTF-8 decoding, and zero file
+  location-space consumption (same `SourceManager` `FileId`
   identity as live inclusions; if later live-included, the same `FileId`
   promotes in place and adopts the live include's path spelling).
 - `SkippedIncResolution::NotFound`: search completed and found no match
@@ -1392,10 +1393,10 @@ never perturbs preprocessor or driver state:
    file, malformed operands, etc. stay silent).
 4. No `LookupLog`, `HeaderSearch::characteristic` (`dir_info`), live
    `HeaderSearch::lookups` (`LookupFileCache`), include-guard, macro,
-   header-map, or module-map side effects occur; the skipped file is only
-   `stat`ed for `(dev, ino)` identity (never read, UTF-8-decoded, lexed, or
-   parsed, consuming zero file location space and storing no content bytes
-   in PCH snapshots). Probing does populate the shared filesystem path
+   header-map, or module-map side effects occur. The source manager
+   identifies the skipped file with zero content reads and zero file
+   location space. PCH snapshots store zero content bytes for it.
+   Probing populates the shared filesystem path
    (`Missing`/`Identified`), directory-existence (`is_dir`), and
    miss-triggered directory-listing (`list_dir`) caches, which cannot
    change lookup results unless the filesystem changes mid-TU.
