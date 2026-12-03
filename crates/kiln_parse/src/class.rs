@@ -658,14 +658,8 @@ impl Parser<'_, '_> {
             .map_or_else(|| "<anon>".to_owned(), |n| self.s.ast.symbols().as_str(n).to_owned())
     }
 
-    /// The base-clause and `{ member-specification }` of class `r`
-    /// ([class.pre], [class.mem]; spec/sema-class.md §2.1), at `:` or
-    /// `{`; `final_loc` is its class-virt-specifier. For the outermost
-    /// class, then replays the saved complete-class contexts. `in_type_id`
-    /// says the class is defined in a type-id (`using A = struct {...};`),
-    /// where a following `;` does not make it an anonymous struct or
-    /// union ([class.union.anon]/1 needs a declaration with no
-    /// declarators).
+    /// Record the parsed base-clause extents and bind any per-base attribute
+    /// ranges on `r`.
     fn record_base_clause_extents(
         &mut self,
         r: DeclId,
@@ -684,6 +678,14 @@ impl Parser<'_, '_> {
         self.s.ast.clause_extents.record_bases(r, base_colon, items);
     }
 
+    /// The base-clause and `{ member-specification }` of class `r`
+    /// ([class.pre], [class.mem]; spec/sema-class.md §2.1), at `:` or
+    /// `{`; `final_loc` is its class-virt-specifier. For the outermost
+    /// class, then replays the saved complete-class contexts. `in_type_id`
+    /// says the class is defined in a type-id (`using A = struct {...};`),
+    /// where a following `;` does not make it an anonymous struct or
+    /// union ([class.union.anon]/1 needs a declaration with no
+    /// declarators).
     pub(crate) fn parse_record_body(
         &mut self,
         r: DeclId,

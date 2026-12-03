@@ -77,7 +77,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   destructor linkage when a runtime use leaves its body deferred.
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
->>>>>>> origin/main
 
 ### Added (WP-4058)
 
