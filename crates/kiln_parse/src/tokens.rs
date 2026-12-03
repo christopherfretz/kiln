@@ -133,6 +133,30 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// Whether this event behaves as a parser annotation token in clang
+    /// (deferred with buffered tokens in complete-class contexts and
+    /// replayed when those tokens are parsed), rather than taking effect
+    /// eagerly when lexed/preprocessed.
+    ///
+    /// Matches Clang 19/22: `#pragma clang section` executes eagerly in
+    /// `PragmaClangSectionHandler` without emitting an annotation token;
+    /// module events are also non-deferred. Every other parser pragma
+    /// (`pack`, `options align`/`align`, `ms_struct`, `GCC visibility`,
+    /// `weak`, `redefine_extname`, `clang attribute`, loop hints, and FP
+    /// pragmas) travels with the buffered token stream as an annotation
+    /// token.
+    pub(crate) fn is_deferred(&self) -> bool {
+        !matches!(
+            self,
+            Event::PragmaClangSection(_)
+                | Event::ModuleDirective(_)
+                | Event::UnitBegin { .. }
+                | Event::UnitEnd { .. }
+        )
+    }
+}
+
 /// A floating-point pragma ([`Event::FpPragma`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FpPragma {
@@ -394,10 +418,21 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
 
     /// The next pending event if it precedes token `pos` or an earlier one.
     pub fn take_event(&mut self, pos: usize) -> Option<Event> {
+        self.take_event_at(pos).map(|(_, e)| e)
+    }
+
+    /// The next pending `(token_index, event)` if it precedes token `pos` or
+    /// an earlier one.
+    pub(crate) fn take_event_at(&mut self, pos: usize) -> Option<(usize, Event)> {
         match self.events.front() {
-            Some((at, _)) if *at <= pos => self.events.pop_front().map(|(_, e)| e),
+            Some((at, _)) if *at <= pos => self.events.pop_front(),
             _ => None,
         }
+    }
+
+    /// Puts a deferred `(token_index, event)` back at the front of the queue.
+    pub(crate) fn push_front_event(&mut self, at: usize, e: Event) {
+        self.events.push_front((at, e));
     }
 
     /// True if an event precedes token `pos` or an earlier one.
