@@ -2950,6 +2950,98 @@ fn live_header_unit_recomputes_constants_when_lookup_changes() {
 }
 
 #[test]
+fn live_header_unit_recomputes_with_changed_feature_queries() {
+    for (feature, flag, with_includes) in [
+        ("undefined_behavior_sanitizer", "-fsanitize=undefined", true),
+        ("undefined_behavior_sanitizer", "-fsanitize=undefined", false),
+        ("memory_sanitizer", "-fsanitize=memory", false),
+        ("coverage_sanitizer", "-fsanitize=fuzzer-no-link", false),
+    ] {
+        let d = scratch("header-unit-changed-feature-query");
+        let (enabled, disabled) = if with_includes {
+            std::fs::write(d.join("yes.h"), "#define DEP 1\n").unwrap();
+            std::fs::write(d.join("no.h"), "#define DEP 0\n").unwrap();
+            ("#include \"yes.h\"", "#include \"no.h\"")
+        } else {
+            ("#define DEP 1", "#define DEP 0")
+        };
+        std::fs::write(
+            d.join("hu.h"),
+            format!(
+                "#if __has_feature({feature})\n{enabled}\n#else\n{disabled}\n#endif\n\
+                 constexpr int id(int n) {{ return n; }}\ninline constexpr int value = id(DEP);\n"
+            ),
+        )
+        .unwrap();
+        precompile_carried_header_unit(&d, &[]);
+        std::fs::write(
+            d.join("u.cpp"),
+            "import \"hu.h\";\nstatic_assert(DEP == 1 && value == 1);\n",
+        )
+        .unwrap();
+        ok(&d, &[flag, "-fsyntax-only", "u.cpp"]);
+        ok(&d, &[flag, "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+    }
+}
+
+#[test]
+fn live_header_unit_recomputes_with_changed_lexing() {
+    let d = scratch("header-unit-changed-lexer");
+    std::fs::write(d.join("dep.h"), "// Keep a recorded include in the capsule.\n").unwrap();
+    std::fs::write(
+        d.join("hu.h"),
+        "#include \"dep.h\"\n#define N sizeof(\"??=\")\ninline constexpr auto n = sizeof(\"??=\");\n",
+    )
+    .unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(N == 2 && n == 2);\n")
+        .unwrap();
+    ok(&d, &["-trigraphs", "-fsyntax-only", "u.cpp"]);
+    ok(&d, &["-trigraphs", "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_recomputes_with_changed_command_line_macros() {
+    let d = scratch("header-unit-changed-command-line-macros");
+    std::fs::write(d.join("hu.h"), "inline constexpr int value = 0 + DEP;\n").unwrap();
+    precompile_carried_header_unit(&d, &["-DDEP=1"]);
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 2);\n").unwrap();
+    ok(&d, &["-DDEP=2", "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_recomputes_only_for_overlapping_known_header_units() {
+    let d = scratch("header-unit-overlap");
+    std::fs::write(d.join("dep.h"), "inline constexpr int value = 5;\n").unwrap();
+    std::fs::write(d.join("other.h"), "inline constexpr int other = 3;\n").unwrap();
+    std::fs::write(d.join("hu.h"), "#include \"./dep.h\"\n").unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    ok(&d, &["-fmodule-header=user", "other.h", "-o", "other.pcm"]);
+    ok(&d, &["-fmodule-header=user", "dep.h", "-o", "dep.pcm"]);
+
+    for (extra_flags, first_import, recompute) in [
+        (None, "", false),
+        (Some("-fmodule-file=other.pcm"), "", false),
+        (Some("-fmodule-file=other.pcm"), "import \"other.h\";\n", false),
+        (None, "import \"other.h\";\n", false),
+        (Some("-fmodule-file=dep.pcm"), "", true),
+    ] {
+        let source = format!("{first_import}import \"hu.h\";\nstatic_assert(value == 5);\n");
+        std::fs::write(d.join("u.cpp"), source).unwrap();
+        let mut args = vec!["-fsyntax-only", "-fmodule-file=hu.pcm", "-fconstexpr-report=header.json"];
+        args.extend(extra_flags);
+        args.push("u.cpp");
+        ok(&d, &args);
+        let evaluations = report(&d.join("header.json"));
+        assert_eq!(
+            evaluations.iter().any(|(loc, _)| loc.contains("dep.h:")),
+            recompute,
+            "{args:?}: {evaluations:?}"
+        );
+    }
+}
+
+#[test]
 fn live_header_unit_recomputes_if_counter_can_change_the_dependency_path() {
     let d = scratch("header-unit-counter-lookups");
     std::fs::write(
