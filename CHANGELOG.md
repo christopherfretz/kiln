@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4183)
+
+- `PpRecord::spelled_in` distinguishes file, macro argument,
+  replacement-list, and macro-made spellings. It follows nested argument
+  substitutions and preserves exact byte offsets in source files.
+
 ### Fixed (WP-4124, WP-4125)
 
 - Overlays and header search identify files and directories by canonical

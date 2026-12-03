@@ -1085,6 +1085,21 @@ pub enum Origin {
     Unknown,
 }
 
+/// Where a source token is written, after following argument substitutions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpelledIn {
+    /// The location is directly in a main or included source file.
+    File(Loc),
+    /// A substituted argument written at this file location.
+    Arg(Loc),
+    /// A replacement-list byte at this location in a source definition.
+    Body(DefIx, Loc),
+    /// A token made by this source definition.
+    Made(DefIx, MadeKind),
+    /// No recorded source spelling or source definition applies.
+    Outside,
+}
+
 /// One use of a parameter in a replacement list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Use {
@@ -2266,6 +2281,44 @@ impl PpRecord {
         }
     }
 
+    /// Finds the source spelling of `loc` for a preprocessing client.
+    /// Follows each argument substitution to its input, preserving the exact
+    /// byte offset for spellings in source files and macro replacement lists.
+    /// `Body` and `Made` require a definition seen in a source file.
+    /// Locations outside the record's source or unknown to `sm` are `Outside`.
+    pub fn spelled_in(&self, sm: &SourceManager, loc: Loc) -> SpelledIn {
+        let mut at = loc;
+        loop {
+            match self.origin(sm, at) {
+                // Spelling entries always refer to earlier locations.
+                Origin::Arg { from, .. } => at = from,
+                Origin::File(file)
+                    if matches!(
+                        self.inclusion_of(sm, file),
+                        IncContext::Main | IncContext::Inclusion(_)
+                    ) =>
+                {
+                    return if at == loc { SpelledIn::File(file) } else { SpelledIn::Arg(file) };
+                }
+                Origin::Body { exp, .. } => {
+                    let def = self.exp(exp).def;
+                    if self.def(def).source.is_file() {
+                        return SpelledIn::Body(def, sm.spelling_loc(at));
+                    }
+                    return SpelledIn::Outside;
+                }
+                Origin::Made { exp: Some(exp), kind, .. } => {
+                    let def = self.exp(exp).def;
+                    if self.def(def).source.is_file() {
+                        return SpelledIn::Made(def, kind);
+                    }
+                    return SpelledIn::Outside;
+                }
+                _ => return SpelledIn::Outside,
+            }
+        }
+    }
+
     /// [`Self::origin`] from the tables alone.
     fn origin_seen(&self, sm: &SourceManager, loc: Loc) -> Origin {
         if !sm.is_macro_loc(loc) {
@@ -3048,12 +3101,13 @@ mod tests {
     /// the image does not list stays `Unknown`.
     #[test]
     fn image_locations_answer_imported() {
-        use super::{IncContext, Origin, PpRecord, PpRecordScope, RecordFlags};
+        use super::{IncContext, Origin, PpRecord, PpRecordScope, RecordFlags, SpelledIn};
         use kiln_source::{ExpansionKind, SourceManager, Span};
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
         let m = sm.add_virtual("m.cppm", "export module M;\nexport int n = X;\n".into()).unwrap();
         let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
+        let scratch = sm.add_virtual("<scratch space>", "synthetic".into()).unwrap();
         for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
             let mut r = PpRecord::new(interner.intern("__VA_OPT__"), scope);
             assert!(r.is_complete());
@@ -3067,6 +3121,12 @@ mod tests {
             assert_eq!(r.origin(&sm, mac), Origin::Imported { image: 0 });
             assert_eq!(r.inclusion_of(&sm, sm.loc(other, 2)), IncContext::Unknown);
             assert_eq!(r.images()[0].module.as_ref(), "M");
+            for loc in [at, mac, sm.loc(other, 2), sm.loc(scratch, 0), Loc::INVALID] {
+                assert_eq!(r.spelled_in(&sm, loc), SpelledIn::Outside);
+            }
+            for raw in [0x7fff_ffff, u32::MAX] {
+                assert_eq!(r.spelled_in(&sm, Loc::from_raw(raw)), SpelledIn::Outside);
+            }
         }
     }
 

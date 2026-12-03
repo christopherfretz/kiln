@@ -23,7 +23,7 @@ use kiln_pp::{
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
     SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
-    StackEvent, StackKind,
+    SpelledIn, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -65,6 +65,169 @@ fn with_record<R>(
 /// The dump of `src` with headers from `r`.
 fn dump(src: &str, r: MemoryResolver) -> String {
     with_record(src, r, |sm, interner, rec, toks| rec.dump(sm, interner, toks))
+}
+
+#[test]
+fn spelled_in_follows_arguments_to_their_exact_spelling() {
+    let src = "\
+#define ID(x) x
+#define OUTER() ID(within_body)
+#define SINGLE single_body
+#define MULTI multi_body tail
+#include \"header.h\"
+main_text ID(ID(nested_arg)) OUTER() ID(SINGLE) MULTI
+";
+    let resolver = MemoryResolver::new().with_header("header.h", "header_text\n");
+    with_record(src, resolver, |sm, interner, rec, toks| {
+        let token = |name| toks.iter().find(|record| record.1 == name).unwrap().0;
+        for name in ["main_text", "header_text"] {
+            let loc = token(name).with_offset(2);
+            assert_eq!(rec.spelled_in(sm, loc), SpelledIn::File(loc));
+        }
+        let arg = token("nested_arg");
+        let Origin::Arg { from, .. } = rec.origin(sm, arg) else { panic!("outer substitution") };
+        assert!(matches!(rec.origin(sm, from), Origin::Arg { .. }), "inner substitution");
+        let arg = arg.with_offset(2);
+        let spelling = sm.spelling_loc(arg);
+        assert_eq!(sm.offset_of(spelling).unwrap().1 as usize, src.find("nested_arg").unwrap() + 2);
+        assert_eq!(rec.spelled_in(sm, arg), SpelledIn::Arg(spelling));
+
+        assert!(matches!(rec.origin(sm, token("within_body")), Origin::Arg { .. }));
+        for (name, macro_name) in
+            [("within_body", "OUTER"), ("single_body", "SINGLE"), ("multi_body", "MULTI")]
+        {
+            let loc = token(name).with_offset(2);
+            let SpelledIn::Body(d, spelling) = rec.spelled_in(sm, loc) else {
+                panic!("expected body spelling for {name}");
+            };
+            assert_eq!(rec.def(d).def.name(), interner.get(macro_name).unwrap());
+            assert_eq!(rec.def(d).source, DefSource::File);
+            assert_eq!(spelling, sm.spelling_loc(loc));
+            assert_eq!(sm.offset_of(spelling).unwrap().1 as usize, src.find(name).unwrap() + 2);
+        }
+    });
+}
+
+#[test]
+fn spelled_in_keeps_the_definition_that_made_a_token() {
+    let src = "\
+#define ID(x) x
+#define CAT(a, b) a ## b
+#define STR(x) #x
+CAT(past, ed) ID(CAT(forw, arded)) STR(words) ID(STR(other words))
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert_eq!(toks.len(), 4);
+        for ((loc, spelling), (want, macro_name, kind)) in toks.iter().zip([
+            ("pasted", "CAT", MadeKind::Paste),
+            ("forwarded", "CAT", MadeKind::Paste),
+            ("\"words\"", "STR", MadeKind::Stringize),
+            ("\"other words\"", "STR", MadeKind::Stringize),
+        ]) {
+            assert_eq!(spelling, want);
+            let SpelledIn::Made(d, got) = rec.spelled_in(sm, *loc) else { panic!("{want}") };
+            assert_eq!(got, kind);
+            assert_eq!(rec.def(d).def.name(), interner.get(macro_name).unwrap());
+            assert_eq!(rec.def(d).source, DefSource::File);
+        }
+    });
+}
+
+#[test]
+fn spelled_in_distinguishes_forced_includes_from_other_predefines() {
+    use kiln_pp::{CmdMacro, PredefConfig, build_predefines};
+
+    let sm = SourceManager::new();
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let src = "PLATFORM USER CMD_PASTE(com, mand) __LINE__ FORCED FORCED_PASTE(for, ced) CMD_ARG(file_arg)\n";
+    let main = sm.add_virtual("t.cpp", src.into()).unwrap();
+    let mut cfg = PredefConfig::new(true);
+    cfg.implicit_includes.push("forced.h".into());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = build_predefines(
+        "#define PLATFORM predefined_body\n",
+        &cfg,
+        &[
+            CmdMacro::Define("USER=command_line_body".into()),
+            CmdMacro::Define("CMD_PASTE(a,b)=a##b".into()),
+            CmdMacro::Define("CMD_ARG(x)=x".into()),
+        ],
+    );
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header(
+        "forced.h",
+        "#define FORCED forced_body\n#define FORCED_PASTE(a,b) a ## b\n",
+    )));
+    pp.enter_main_file(main);
+    for source in [
+        DefSource::Predefined,
+        DefSource::CommandLine,
+        DefSource::CommandLine,
+        DefSource::Builtin,
+        DefSource::ForcedInclude,
+        DefSource::ForcedInclude,
+    ] {
+        let loc = pp.next().span.lo;
+        let rec = pp.record().unwrap();
+        let exp = match rec.origin(&sm, loc) {
+            Origin::Made { exp: Some(exp), .. } | Origin::Body { exp, .. } => exp,
+            other => panic!("expected {source:?}, got {other:?}"),
+        };
+        let d = rec.exp(exp).def;
+        let definition = rec.def(d);
+        assert_eq!(definition.source, source);
+        let want = match (source, rec.origin(&sm, loc)) {
+            (DefSource::ForcedInclude, Origin::Body { .. }) => {
+                let spelling = sm.spelling_loc(loc);
+                assert_eq!(rec.spelled_in(&sm, spelling), SpelledIn::File(spelling));
+                SpelledIn::Body(d, spelling)
+            }
+            (DefSource::ForcedInclude, Origin::Made { kind, .. }) => SpelledIn::Made(d, kind),
+            _ => {
+                assert_eq!(rec.spelled_in(&sm, definition.hash), SpelledIn::Outside);
+                SpelledIn::Outside
+            }
+        };
+        assert_eq!(rec.spelled_in(&sm, loc), want);
+    }
+    let loc = pp.next().span.lo;
+    let rec = pp.record().unwrap();
+    assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Arg(sm.spelling_loc(loc)));
+    assert_eq!(engine.error_count(), 0);
+}
+
+#[test]
+fn spelled_in_leaves_restored_definitions_outside() {
+    let sm = SourceManager::new();
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let header =
+        sm.add_virtual("h.h", "#define RESTORED body\n#define CAT(a,b) a##b\n".into()).unwrap();
+    let mut producer = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
+    let baseline = producer.state_baseline();
+    producer.enter_main_file(header);
+    while producer.next().kind != TokKind::Eof {}
+    let state = producer.state_snapshot(&baseline);
+
+    let main = sm.add_virtual("t.cpp", "RESTORED CAT(past, ed)\n".into()).unwrap();
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let mut consumer = Preprocessor::new(&sm, &engine, &interner, opts);
+    consumer.enter_main_file(main);
+    consumer.install_state(&state, sm.loc(main, 0));
+    for _ in 0..2 {
+        let loc = consumer.next().span.lo;
+        let rec = consumer.record().unwrap();
+        let exp = match rec.origin(&sm, loc) {
+            Origin::Body { exp, .. } | Origin::Made { exp: Some(exp), .. } => exp,
+            other => panic!("expected a restored macro, got {other:?}"),
+        };
+        assert_eq!(rec.def(rec.exp(exp).def).source, DefSource::Restored);
+        assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Outside);
+    }
+    assert_eq!(engine.error_count(), 0);
 }
 
 /// Macros using every kind of parameter use, each expanded with
@@ -1954,6 +2117,9 @@ const unsigned char b[] = {
 
     assert_eq!(rec.origin(&sm, file_loc), Origin::File(file_loc));
     assert_eq!(rec.origin(&sm, paste_loc), Origin::Unknown);
+    assert_eq!(rec.spelled_in(&sm, file_loc), SpelledIn::File(file_loc));
+    assert_eq!(rec.spelled_in(&sm, paste_loc), SpelledIn::Outside);
+    assert_eq!(rec.spelled_in(&sm, embed_loc), SpelledIn::Outside);
     assert!(matches!(
         rec.origin(&sm, embed_loc),
         Origin::Made { exp: None, kind: MadeKind::Embed, .. }

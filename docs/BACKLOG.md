@@ -1640,6 +1640,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3853 | written-reference accessors: the scope each found-set member was found in; a using-directive declaration's written row; a row's identifier symbol and first identifier (pasted names included); the pattern link of instantiated local declarator groups | WP-1930 | open |
 | WP-3854 | record/replay/compare of written-reference lookups: frozen scope node and watermark per row, a shared namespace-view delta, `relookup(site, view)` answering Same, Differs or Unanswerable, `lookup_as`, overload-stability contracts (design; supersedes WP-3696) | WP-1930 | open |
 | WP-3890 | namespace view (placed, retarget, overlay) with `relookup`/`lookup_as` for names, design then packages; amends WP-3854's packages 3-4 and extends WP-3848; package A1 landed as WP-3918 | WP-3854 | open |
+| WP-4183 | pp record: classify file, argument, replacement-list, and macro-made spellings with `spelled_in` | WP-3890 | done |
 | WP-3891 | unqualified lookup at a written position under the namespace view, using WP-3854's frozen scope and watermark (design) | WP-3890 | open |
 | WP-3986 | suppress repeated template C-linkage errors and diagnose calls after rejected deleted redefinitions | WP-1930 | done: c115ec770 (nested template C-linkage errors), 852541512 (calls after a rejected deleted redefinition) |
 | WP-4025 | Restrict qualified friend declarator lookup to the named scope before ordinary lookup from the friend | WP-4018 | done (#1086) |

@@ -1220,6 +1220,30 @@ stored per token):
   `str(b0..b1)` for `#x`).
 - `Unknown`: a macro location the record did not see made (see Coverage).
 
+**Source spelling (WP-4183).** `PpRecord::spelled_in(sm, loc) -> SpelledIn`
+classifies a location by where its characters were written. It follows
+every `Origin::Arg { from, .. }` to its source before classifying it.
+
+- `File(loc)` is a direct location in the main file or an entered
+  inclusion, including a forced include.
+- `Arg(loc)` reaches such a file location through one or more argument
+  substitutions. It retains the exact byte and inclusion instance.
+- `Body(def, loc)` is a byte of the replacement list of `def`. The
+  location is `sm.spelling_loc` of the body location, including an
+  offset inside a token. An argument written in another macro's
+  replacement list gives `Body` for that macro.
+- `Made(def, kind)` is a scratch-space token that `def` made.
+- `Outside` covers invalid and unallocated locations, direct locations
+  in pseudo-buffers and imported declaration images, and unknown or
+  imported macro origins. A made origin without a definition also gives
+  `Outside`, including a glued header name and the bytes of `#embed`.
+
+`Body` and `Made` require `DefSource::File` or `DefSource::ForcedInclude`.
+Builtin, predefined, command-line, and restored or imported definitions
+that the record did not see being defined give `Outside` for both
+origins. The query uses the existing origin and inclusion tables and
+stores no additional per-token data.
+
 **Conditionals** (`conds()`, `cond(c)`, dense `CondIx`; stage 2). One
 row per conditional directive, in the order the directives are met:
 the ones in live text and the ones in skipped groups. A `Conditional`
@@ -1940,6 +1964,7 @@ nothing was recorded:
 | `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
 | `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
+| `spelled_in(sm, loc)` | `SpelledIn::File` for direct locations in the main file or entered inclusions, `Outside` otherwise |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
