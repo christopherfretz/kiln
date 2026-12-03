@@ -91,6 +91,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   so PCH/BMI schemas are unchanged), plus read-only lookahead support for
   default template arguments and named `constexpr`/`const` integral
   constants (`O<kN>::Regular::name`).
+### Fixed (WP-4165)
+
+- Precomputed header-unit reachability once per translation unit in codegen
+  (`ModuleTable::main_header_units`, cached on `Cg` with zero AST/PCH/BMI
+  schema change) instead of running a graph walk per deferred variable.
+- Tightened GNU `alias` / `ifunc` target resolution (`deferred_visible_to_alias`)
+  so deferred declarations owned solely by an imported named-module unit (not
+  merged into the main unit via a shared header) and internal-linkage
+  variables of header units reached only through a named module are not forced
+  out of `deferred` by an alias in an importer; aliases to unused imported
+  inline variables, internal variables, and inline functions are now rejected
+  as undefined unless odr-used in the importer, matching clang 19 and 22.
+- Accepted `export import` directives inside C++20 header units (re-exporting
+  another header unit or module), matching clang 19 and 22, while continuing
+  to reject other `export` declarations inside header units.
+- Documented clang 19/22's re-execution of `static int s = bump(); export int
+  get() { return s; }` in importers and module implementation units in
+  `spec/modules.md` §7 and added an oracle-exempt conformance run test plus
+  BMI-mode driver tests verifying once-only initialization.
 
 ### Added (WP-4163)
 
