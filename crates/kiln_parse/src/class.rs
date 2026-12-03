@@ -666,6 +666,24 @@ impl Parser<'_, '_> {
     /// where a following `;` does not make it an anonymous struct or
     /// union ([class.union.anon]/1 needs a declaration with no
     /// declarators).
+    fn record_base_clause_extents(
+        &mut self,
+        r: DeclId,
+        base_colon: Loc,
+        base_items: Vec<(kiln_ast::clause_extents::BaseItemExtent, u32, u32)>,
+    ) {
+        let mut items = Vec::with_capacity(base_items.len());
+        for (i, (item, amark, amark_end)) in base_items.into_iter().enumerate() {
+            self.s.ast.clause_extents.bind_attrs_range(
+                amark,
+                amark_end,
+                kiln_ast::clause_extents::AttrTarget::Base(r, u32::try_from(i).unwrap_or(u32::MAX)),
+            );
+            items.push(item);
+        }
+        self.s.ast.clause_extents.record_bases(r, base_colon, items);
+    }
+
     pub(crate) fn parse_record_body(
         &mut self,
         r: DeclId,
@@ -701,19 +719,7 @@ impl Parser<'_, '_> {
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
         if record_clauses && base_colon.is_valid() {
-            let mut items = Vec::with_capacity(base_items.len());
-            for (i, (item, amark, amark_end)) in base_items.into_iter().enumerate() {
-                self.s.ast.clause_extents.bind_attrs_range(
-                    amark,
-                    amark_end,
-                    kiln_ast::clause_extents::AttrTarget::Base(
-                        r,
-                        u32::try_from(i).unwrap_or(u32::MAX),
-                    ),
-                );
-                items.push(item);
-            }
-            self.s.ast.clause_extents.record_bases(r, base_colon, items);
+            self.record_base_clause_extents(r, base_colon, base_items);
         }
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
