@@ -4396,6 +4396,20 @@ WP-070b):
   for redefinition notes without moving the first declaration's `loc`;
   `temp.expl.spec/static-member-template-no-init-redecl-{run,ir}.cpp`,
   `temp.expl.spec/static-member-template-redef-errors.cpp`).
+  An out-of-line declaration of a static data member of an implicitly
+  instantiated nested member class inside a class-scope explicit
+  specialization (such as `O<char>::I<int>::Nn::x`, where `I<int>` takes
+  no `template<>` header yet `Nn` is still an instantiated member class)
+  is also an explicit member specialization (`is_explicit_member_var_spec_decl`,
+  WP-4159): without an initializer it is declaration-only (rejected in
+  pre-C++17 mode when `constexpr`, accepted in C++17+ and diagnosed as an
+  undefined inline variable only if odr-used without a definition), it
+  does not inherit `constexpr` or `inline` from the primary pattern, and
+  declaring or defining it after an instantiating use (including a
+  constant-expression use that instantiated its deferred initializer) is
+  rejected as an explicit specialization after instantiation
+  (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
+  `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
