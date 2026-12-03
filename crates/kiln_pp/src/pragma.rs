@@ -272,7 +272,7 @@ impl Preprocessor<'_, '_> {
                                 && matches!(
                                     (ns, sub),
                                     ("GCC", Some("unroll" | "nounroll"))
-                                        | ("clang", Some("loop" | "attribute"))
+                                        | ("clang", Some("loop" | "attribute" | "optimize"))
                                 );
                             self.rest_of_pragma(&mut toks, expand)
                         };
@@ -286,27 +286,71 @@ impl Preprocessor<'_, '_> {
                     first.tok.span.lo
                 } else {
                     toks.push(first.tok);
-                    // clang's `-E` printer expands `#pragma omp` (its
-                    // handler is registered with token expansion).
-                    // The parser's `pack` (`PragmaPackHandler`) and
-                    // loop-hint handlers expand too.
-                    let expand = name == Some("omp")
-                        || (self.opts.parser_pragmas
-                            && matches!(
-                                name,
-                                Some(
-                                    "pack"
-                                        | "unroll"
-                                        | "nounroll"
-                                        | "unroll_and_jam"
-                                        | "nounroll_and_jam"
-                                )
-                            ));
-                    self.rest_of_pragma(&mut toks, expand)
+                    if self.opts.parser_pragmas && name == Some("comment") {
+                        self.rest_of_comment_pragma(&mut toks)
+                    } else if self.opts.parser_pragmas && name == Some("unused") {
+                        self.rest_of_unused_pragma(&mut toks)
+                    } else {
+                        // clang's `-E` printer expands `#pragma omp` (its
+                        // printer handler is registered with token expansion),
+                        // while the parser does not expand `#pragma omp`
+                        // without `-fopenmp` (WP-4111). The parser's `pack`
+                        // (`PragmaPackHandler`) and loop-hint handlers expand
+                        // under `parser_pragmas` only.
+                        let expand = (!self.opts.parser_pragmas && name == Some("omp"))
+                            || (self.opts.parser_pragmas
+                                && matches!(
+                                    name,
+                                    Some(
+                                        "pack"
+                                            | "unroll"
+                                            | "nounroll"
+                                            | "unroll_and_jam"
+                                            | "nounroll_and_jam"
+                                    )
+                                ));
+                        self.rest_of_pragma(&mut toks, expand)
+                    }
                 };
                 self.pass_pragma(intro, span, start, eod, toks);
             }
         }
+    }
+
+    /// Reads the operands of `#pragma comment` under `parser_pragmas`
+    /// (clang's `PragmaCommentHandler` on ELF): expands `(` and the comment
+    /// kind, and expands the rest of the directive only for `lib` (on ELF,
+    /// `linker`/`compiler`/`exestr`/`user` warn and return before lexing
+    /// further arguments, so macros such as `__COUNTER__` after them are not
+    /// expanded).
+    fn rest_of_comment_pragma(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let lp = self.lex();
+        if lp.is_eod_or_eof() {
+            return lp.tok.span.lo;
+        }
+        toks.push(lp.tok);
+        if !lp.is_punct(Punct::LParen) {
+            return self.rest_of_pragma(toks, false);
+        }
+        let kind = self.lex();
+        if kind.is_eod_or_eof() {
+            return kind.tok.span.lo;
+        }
+        let is_lib = kind.ident().is_some_and(|s| self.interner.as_str(s) == "lib");
+        toks.push(kind.tok);
+        self.rest_of_pragma(toks, is_lib)
+    }
+
+    /// Reads the operands of `#pragma unused` under `parser_pragmas`
+    /// (clang's `PragmaUnusedHandler`): expands `(` and, when present, the
+    /// remaining tokens of the directive.
+    fn rest_of_unused_pragma(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let lp = self.lex();
+        if lp.is_eod_or_eof() {
+            return lp.tok.span.lo;
+        }
+        toks.push(lp.tok);
+        self.rest_of_pragma(toks, lp.is_punct(Punct::LParen))
     }
 
     /// Appends the pragma's remaining tokens (without the `Eod`) and returns
@@ -757,6 +801,83 @@ _Pragma(\"pack(P2)\")
                 vec!["pack", "(", "push", ",", "LBL", ",", "P2", ")"],
                 vec!["pack", "(", "PUSH_2", ")"],
                 vec!["pack", "(", "P2", ")"],
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_unused_omp_optimize_expansion_modes() {
+        let src = "\
+#define LIBNAME \"mylib\"
+#define KIND lib
+#define LNK linker
+#define VAR x
+#define VARS a, b
+#define EXPAND_X (x)
+#define OFF off
+#define ON on
+#define N 4
+#define STR(s) #s
+#define XSTR(s) STR(s)
+#define CNT __COUNTER__
+#pragma comment(KIND, LIBNAME)
+#pragma comment(LNK, XSTR(CNT))
+#pragma comment(lib, XSTR(CNT))
+_Pragma(\"comment(lib, LIBNAME)\")
+#pragma unused(VAR)
+#pragma unused(VARS)
+#pragma unused EXPAND_X
+_Pragma(\"unused(VAR)\")
+#pragma omp parallel num_threads(N)
+#pragma omp parallel num_threads(CNT)
+_Pragma(\"omp parallel num_threads(CNT)\")
+#pragma clang optimize OFF
+_Pragma(\"clang optimize ON\")
+";
+        // Under compilation (`parser_pragmas = true`):
+        // - `comment`: expands `(` and kind; expands rest for `lib` only (not `linker`, so CNT not bumped there).
+        // - `unused`: expands operands.
+        // - `omp`: NOT expanded without `-fopenmp` (CNT not bumped).
+        // - `clang optimize`: expands operands.
+        let expanded = pragma_tokens(src, true);
+        assert_eq!(
+            expanded,
+            vec![
+                vec!["comment", "(", "lib", ",", "\"mylib\"", ")"],
+                vec!["comment", "(", "linker", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "\"0\"", ")"],
+                vec!["comment", "(", "lib", ",", "\"mylib\"", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["unused", "(", "a", ",", "b", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "N", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "CNT", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "CNT", ")"],
+                vec!["clang", "optimize", "off"],
+                vec!["clang", "optimize", "on"],
+            ]
+        );
+        // Under standalone `-E` (`parser_pragmas = false`):
+        // - `comment`, `unused`, `clang optimize`: unexpanded.
+        // - `omp`: expanded (matching clang's `-E` printer).
+        let raw = pragma_tokens(src, false);
+        assert_eq!(
+            raw,
+            vec![
+                vec!["comment", "(", "KIND", ",", "LIBNAME", ")"],
+                vec!["comment", "(", "LNK", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "LIBNAME", ")"],
+                vec!["unused", "(", "VAR", ")"],
+                vec!["unused", "(", "VARS", ")"],
+                vec!["unused", "EXPAND_X"],
+                vec!["unused", "(", "VAR", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "4", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "0", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "1", ")"],
+                vec!["clang", "optimize", "OFF"],
+                vec!["clang", "optimize", "ON"],
             ]
         );
     }

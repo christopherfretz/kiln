@@ -204,6 +204,9 @@ parse_pragma_attribute_unknown_subject_sub_rule = Error (4) "{0:invalid use of|u
 parse_pragma_attribute_unsupported_attribute = Error (1) "attribute '{0}' is not supported by '#pragma clang attribute'";
 parse_pragma_clang_section_expected_equal = Error (1) "expected '=' following '#pragma clang section {0}'";
 parse_pragma_clang_section_expected_kind = Error (1) "expected one of [bss|data|rodata|text|relro] section kind in '#pragma {0}'";
+parse_pragma_comment_ignored = Warning [IgnoredPragmas] (1) "'#pragma comment {0}' ignored";
+parse_pragma_comment_malformed = Error (0) "pragma comment requires parenthesized identifier and optional string";
+parse_pragma_comment_unknown_kind = Error (0) "unknown kind of pragma comment";
 // WP-1744: clang `err_setting_eval_method_used_in_unsafe_context`.
 parse_pragma_eval_method_unsafe = Error (2) "{0:'#pragma clang fp eval_method'|option 'ffp-eval-method'} cannot be used with {1:option 'fapprox-func'|option 'mreassociate'|option 'freciprocal'|option 'ffp-eval-method'|'#pragma clang fp reassociate'|'#pragma clang fp reciprocal'}";
 parse_pragma_expected_identifier = Warning [IgnoredPragmas] (1) "expected identifier in '#pragma {0}' - ignored";
@@ -230,11 +233,16 @@ parse_pragma_loop_invalid_vectorize_option = Error (0) "vectorize_width loop hin
 parse_pragma_loop_missing_argument = Error (1) "missing argument; expected {0}";
 parse_pragma_misplaced_in_decl = Error (1) "this pragma cannot appear in {0} declaration";
 parse_pragma_ms_struct_malformed = Warning [IgnoredPragmas] (0) "incorrect use of '#pragma ms_struct on|off' - ignored";
+parse_pragma_optimize_extra_arg = Error (1) "unexpected extra argument '{0}' to '#pragma clang optimize'";
+parse_pragma_optimize_invalid_arg = Error (1) "unexpected argument '{0}' to '#pragma clang optimize'; expected 'on' or 'off'";
+parse_pragma_optimize_missing_arg = Error (0) "missing argument to '#pragma clang optimize'; expected 'on' or 'off'";
 parse_pragma_options_expected_align = Warning [IgnoredPragmas] (0) "expected 'align' following '#pragma options' - ignored";
 parse_pragma_pack_malformed = Warning [IgnoredPragmas] (0) "expected integer or identifier in '#pragma pack' - ignored";
 parse_pragma_stdc_expected_eod = ExtWarn [UnknownPragmas] (0) "expected end of directive in pragma";
 parse_pragma_stdc_on_off = ExtWarn [UnknownPragmas] (0) "expected 'ON' or 'OFF' or 'DEFAULT' in pragma";
 parse_pragma_stdc_unknown = ExtWarn [UnknownPragmas] (0) "unknown pragma in STDC namespace";
+parse_pragma_unused_expected_punc = Warning [IgnoredPragmas] (0) "expected ')' or ',' in '#pragma unused'";
+parse_pragma_unused_expected_var = Warning [IgnoredPragmas] (0) "expected '#pragma unused' argument to be a variable name";
 parse_requires_clause_needs_parens = Error (0) "parentheses are required around this expression in a requires clause";
 // WP-1471: clang err_requires_expr_expected_type_constraint ([expr.prim.req.compound]/1).
 parse_requires_expr_expected_type_constraint = Error (0) "expected concept name with optional arguments";
