@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4131)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now refuse with
+  `NsViewError::PositionBuiltin` (`-layout:position-builtin`) whenever a cut,
+  paste, or generated namespace opening can shift any kept (stationary)
+  `__LINE__` expansion later in the same physical file (across all inclusions
+  and destination openings), fixing a wrong `Bound` answer when shifting a
+  stationary declaration's signature such as `void f(char (*)[__LINE__]);`
+  while keeping stationary `__LINE__` strictly before edits unrefused.
+- Refined preprocessing-state checking to avoid two over-refusals:
+  `__BASE_FILE__` is treated as a translation-unit constant rather than
+  position-dependent, and identifiers consumed solely as unexpanded `#x`
+  stringize operands (as well as macro parameter placeholders in replacement
+  lists) no longer create spurious `MacroStateDiffers` refusals while
+  indirectly expanded stringize macros (`XSTR(T)`) continue to track `T`.
+- Added regression, header-unit import (`import "t.h";`), `clang++-19` AST
+  differential, and 250-seed randomized macro-redefinition soak coverage
+  across all four namespace/friend views (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Fixed (WP-4100, WP-4101)
 
 - Out-of-line variable template definitions on concrete class-scope explicit
