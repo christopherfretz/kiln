@@ -217,6 +217,10 @@ pub(crate) struct DeclaratorScope {
     pub(crate) saved_ctx: DeclId,
     /// Prototype `ParmVar`s created while this scope was active (WP-4018).
     pub(crate) params: Vec<DeclId>,
+    /// True when entered for a qualified friend declarator
+    /// (`[basic.lookup.unqual]/6`), where lookup searches the qualifier
+    /// without moving the declaration's target scope (WP-3868, WP-4055).
+    pub(crate) friend: bool,
 }
 
 pub(crate) fn sym_str(s: &Sema<'_, '_>, sym: Symbol) -> String {
@@ -802,6 +806,7 @@ impl Sema<'_, '_> {
                 depth: self.scopes.len(),
                 saved_ctx: self.ctx,
                 params: Vec::new(),
+                friend,
             });
             self.ctx = c;
         }
@@ -11021,8 +11026,9 @@ impl Sema<'_, '_> {
 
     /// The scope a new tag declared by `struct S;`-style uses goes into
     /// ([basic.scope.pdecl]/7): the nearest enclosing namespace or block
-    /// scope, skipping classes, prototypes, and any active declarator
-    /// qualifier scopes ([dcl.type.elab]/4, WP-3868) for a mere reference.
+    /// scope, skipping classes, prototypes, and any active qualified friend
+    /// declarator qualifier scopes ([dcl.type.elab]/4, WP-3868, WP-4055) for
+    /// a mere reference.
     /// C17 6.2.1p4 (clang `getNonFieldDeclScope`): in C a named tag, or
     /// any enumeration (whose enumerators then reach file or block scope),
     /// declared in a member list is declared in the enclosing scope.
@@ -11033,18 +11039,25 @@ impl Sema<'_, '_> {
         let mut ctx = self.ctx;
         let mut decl_rec = self.declarator_records.len();
         for _ in 0..256 {
-            // An active qualified declarator scope (`act_on_enter_declarator_scope`)
-            // is entered for name lookup ([basic.lookup.unqual]/1, /6), not for
-            // tag injection: per [basic.scope.pdecl]/7.2 and [dcl.type.elab]/4,
-            // a new tag from an elaborated-type-specifier is declared in the
-            // smallest namespace or block scope enclosing the declaration itself.
+            // An active qualified friend declarator scope
+            // (`enter_declarator_scope(..., friend = true)`) is entered for
+            // unqualified name lookup ([basic.lookup.unqual]/6), not because
+            // the declaration inhabits the qualifier: per
+            // [basic.scope.pdecl]/7.2 and [dcl.type.elab]/4, a new tag from
+            // an elaborated-type-specifier is declared in the smallest
+            // namespace or block scope enclosing the friend declaration
+            // itself (WP-3868). A non-friend qualified out-of-line definition
+            // or declarator *does* inhabit the qualifier's scope, so its tag
+            // lands in the qualifier's enclosing namespace (WP-4055).
             if use_ == TagUse::Reference
                 && decl_rec > 0
                 && self.declarator_records[decl_rec - 1].ctx == ctx
             {
                 decl_rec -= 1;
-                ctx = self.declarator_records[decl_rec].saved_ctx;
-                continue;
+                if self.declarator_records[decl_rec].friend {
+                    ctx = self.declarator_records[decl_rec].saved_ctx;
+                    continue;
+                }
             }
             let k = self.ast.decls.get(ctx).kind();
             // The parameter scope of a requires-expression is neither a
