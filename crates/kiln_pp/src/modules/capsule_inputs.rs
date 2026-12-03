@@ -244,11 +244,14 @@ fn overlapping_header_unit(
     if known.is_empty() {
         return false;
     }
+    // Include queries can repeat a file's disk path. Check each spelling
+    // once while keeping distinct spellings that might resolve to it.
+    let mut checked = FxHashSet::default();
     capsule
         .files
         .iter()
         .map(|f| f.disk_path.as_str())
         .chain(capsule.includes.iter().filter_map(|e| e.hit.as_ref()?.path.as_deref()))
-        .filter(|path| !path.is_empty())
+        .filter(|&path| !path.is_empty() && checked.insert(path))
         .any(|path| known.contains(&canonical(Path::new(path))))
 }
