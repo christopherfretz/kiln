@@ -9488,9 +9488,12 @@ retargeted to a different template without route evidence.
 **Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
 whose lookup found a declaration has a route set, including a component
 in an overload set or an ambiguous lookup. Every unqualified namespace
-or namespace-alias lookup in scope has a route set. The other in-scope
-rows have a route set once their lookup selected a function or recorded
-a failure. Other rows have no set. `route_state(id) -> RouteState`
+or namespace-alias lookup in scope has a route set. An ambiguous leading
+qualifier with only namespace or namespace-alias candidates has an
+unresolved row with the ambiguous routes and no selection (WP-4167).
+The other in-scope rows have a route set once their lookup selected a
+function or recorded a failure. Other rows have no set.
+`route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 

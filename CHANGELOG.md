@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4167)
+
+- An ambiguous unqualified namespace qualifier records its lookup routes
+  without a selected declaration.
+
 ### Fixed (WP-4156)
 ### Fixed (WP-4189)
 

@@ -1089,6 +1089,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A leading qualifier rejected because several namespaces were found.
+    /// Preserve the captured lookup paths without giving it a selected entity.
+    pub fn note_written_ambiguous_namespace_nns(&mut self, range: Span) {
+        if self.written_walk_prov.namespace_names.get(&range.lo).is_some_and(|w| w.ambiguous) {
+            self.push_written_ref(
+                range,
+                None,
+                None,
+                RefRole::Nns,
+                RefQualifier::NONE,
+                REF_UNRESOLVED,
+            );
+        }
+    }
+
     /// Records the template template argument written at `range` that
     /// parsed as `arg` (spec/ast.md §18.4): a template name (`X<vector>`),
     /// or a dependent member named without `template`, an expression.

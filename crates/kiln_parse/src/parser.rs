@@ -3016,7 +3016,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 self.s.nns_start = Some(start);
                 let q = self.s.act_on_nested_name_component(qual, name, loc, require_complete);
                 self.s.nns_start = None;
-                let q = q.ok_or(())?;
+                let Some(q) = q else {
+                    if qual.is_none() && self.s.records_written_refs() {
+                        self.s.note_written_ambiguous_namespace_nns(name_span);
+                    }
+                    return Err(());
+                };
                 if self.s.records_written_refs() {
                     link = self.s.note_written_nns(name_span, q.1, None, link);
                 }

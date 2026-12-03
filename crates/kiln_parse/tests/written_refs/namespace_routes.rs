@@ -151,6 +151,33 @@ fn ambiguous_qualified_lookup_keeps_each_raw_route() {
 }
 
 #[test]
+fn ambiguous_namespace_leader_keeps_ordinary_routes() {
+    use kiln_ast::written_refs::ROUTES_AMBIGUOUS;
+
+    let src =
+        include_str!("../../../../tests/conformance/written_refs/ambiguous-namespace-leader.cpp");
+    with_ast_errors(src, 1, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 8, "n");
+        assert_eq!(refs.get(id).role, RefRole::Nns);
+        assert_eq!(refs.get(id).entity, None);
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        assert_ne!(refs.route_flags(id) & ROUTES_AMBIGUOUS, 0);
+        let routes = refs.routes(id);
+        assert_eq!(routes.len(), 2);
+        for (candidate, step) in [("x::n", "udir:x"), ("y::n", "udir:y")] {
+            let route = routes.iter().find(|r| name(ast, r.found) == candidate).unwrap();
+            assert!(matches!(route.kind, RouteKind::Ordinary { .. }));
+            assert_eq!(steps(ast, route), &[step]);
+            assert!(!refs.route_selected(id, route));
+        }
+    });
+    with_ast_errors("int use() { return absent::f(); }", 1, |ast, _| {
+        assert!(!ast.written_refs.iter().any(|(_, r)| r.role == RefRole::Nns));
+    });
+}
+
+#[test]
 fn qualified_templates_and_inline_redeclarations_keep_raw_routes() {
     let src =
         include_str!("../../../../tests/conformance/written_refs/qualified-route-templates.cpp");

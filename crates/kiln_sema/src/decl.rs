@@ -16370,11 +16370,16 @@ impl Sema<'_, '_> {
         };
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
-        if prefix.is_none()
-            && let Some((_, d)) = resolved
-            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
-        {
-            self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
+        if prefix.is_none() && self.records_written_refs() {
+            let is_namespace =
+                |d| matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias);
+            let namespace = resolved.is_some_and(|(_, d)| is_namespace(d));
+            let ambiguous = resolved.is_none()
+                && self.is_ambiguous_namespace_scope_lookup(&found)
+                && found.decls.iter().copied().all(is_namespace);
+            if namespace || ambiguous {
+                self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
+            }
         }
         resolved
     }
