@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4114)
+
+- Repeated includes share a source buffer when a filesystem reports
+  different inode numbers for the same canonical path. Symlinks and
+  hard links share include-guard and pragma-once state.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

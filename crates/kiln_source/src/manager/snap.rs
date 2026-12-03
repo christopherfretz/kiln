@@ -43,7 +43,6 @@
 //! | `lines` | rebuilt | the line-start cache, recomputed on first use |
 //! | `line_directives` | state | as data |
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
@@ -292,7 +291,7 @@ impl Snap for SourceManager {
             macro_names,
             presumed_names,
             kinds,
-            by_path: Mutex::new(HashMap::new()),
+            by_path: Mutex::new(super::FileIndex::default()),
             alloc,
             last_file: AtomicU32::new(0),
             prev_file: AtomicU32::new(0),
@@ -476,7 +475,7 @@ impl SourceManager {
     /// loading it again fails as it would.
     pub(super) fn rebuild_by_path(&self) {
         let mut by_path = lock(&self.by_path);
-        by_path.clear();
+        *by_path = super::FileIndex::default();
         let wd = self.work_dir();
         for i in 0..self.files.len() {
             let Some(f) = self.files.get(i) else { continue };
@@ -484,7 +483,8 @@ impl SourceManager {
             let disk = wd.join(path);
             let Ok(meta) = fs::metadata(&disk) else { continue };
             if let Ok(key) = file_key(&disk, &meta) {
-                by_path.insert(key, FileId(i));
+                let identity = by_path.disk_identity(&disk, key);
+                by_path.insert(identity, FileId(i));
             }
         }
     }
