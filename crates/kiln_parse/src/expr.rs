@@ -2490,6 +2490,8 @@ impl Parser<'_, '_> {
         if self.builtin_kw_at(self.pos()) == Some(crate::keywords::BuiltinKw::IntegerPack) {
             return self.parse_integer_pack();
         }
+        // Reuse any qualifier pre-annotated during tentative disambiguation.
+        self.promote_annotated_scope_here();
         // `decltype(e)::name` (WP-119): the qualifier is parsed first.
         if self.decltype_scope_end(self.pos()).is_some() && !self.annotate_decltype_scope() {
             return None;

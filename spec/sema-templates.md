@@ -1651,12 +1651,22 @@ follow.
      member class of a non-current pattern (`X<A>::Member::`,
      `X<A>::Mid::Member::`), that member class is an unresolved
      specialization scope (`unresolved_specialization_scope`) when the
-     final name is not resolved in the pattern (for example, `Member` is
+     final name is not resolved in the pattern or conflicts with an
+     explicit/partial specialization (for example, `Member` is
      forward-declared in the primary template and explicitly specialized
-     for `X<A>`, or defined in a partial specialization; WP-4103):
-     `annotate_template_scope` parses the qualifier ahead, while names
-     already resolved to a value or type in the pattern are never turned
-     into ambiguous declarations.
+     for `X<A>`, two specializations disagree on the member's kind, a
+     specialization overrides a primary member with the opposite kind, or
+     a partial specialization defines it; WP-4103, WP-4149):
+     `annotate_template_scope` (at statement/specifier starts) and
+     `annotate_scope_at` (during `is_cxx_function_declarator` /
+     `is_cxx_type_id` disambiguation) parse the qualifier ahead to
+     classify the name in the real specialization, while names already
+     unambiguously resolved in the pattern with no conflicting
+     specialization are never turned into ambiguous declarations.
+     Specialization-member lookups use incremental O(1)-amortized caches
+     in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; WP-4150) so
+     large specialization tables scale linearly without changing PCH/BMI
+     schemas.
    - `friend T::X;` and `friend Outer::value_type;` ([class.friend]/3),
      where the name is the whole friend declaration, name a type without
      `typename`. This is clang's implicit typename in a class member

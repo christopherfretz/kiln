@@ -72,6 +72,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     variable-template explicit specializations inside class-scope explicit
     specializations (`O<char>::I<int>::vt<long>`, `O<char>::I<int>::Nn::nvt<long>`).
   Zero PCH/BMI schema change.
+### Fixed (WP-4149, WP-4150)
+
+- Tentative disambiguation (`is_cxx_function_declarator`, `is_cxx_type_id`)
+  now annotates unannotated non-dependent template specialization and
+  `decltype` scopes ahead (`Parser::annotate_scope_at`,
+  `Parser::promote_annotated_scope_here`) instead of treating unresolved
+  qualified names as ambiguous parameter types. Direct-initializations such
+  as `S s(O<0+1>::Regular::name);`, `S s(O<decltype(ip)>::Regular::name);`,
+  `S s(Def<int>::Regular::name);`, and `S s(O<0+1>::Mid::Regular::name);`
+  now disambiguate accurately at both namespace and block scope even when
+  explicit or partial specializations disagree on the member's kind or
+  override a primary-pattern member with the opposite kind.
+- Eliminated the quadratic per-use specialization scans in
+  `Sema::classify_pattern_member_in_specs` and
+  `Sema::existing_spec_for_lookahead_args` via incremental per-template
+  caches in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; rebuilt,
+  so PCH/BMI schemas are unchanged), plus read-only lookahead support for
+  default template arguments and named `constexpr`/`const` integral
+  constants (`O<kN>::Regular::name`).
 
 ### Added (WP-4163)
 
