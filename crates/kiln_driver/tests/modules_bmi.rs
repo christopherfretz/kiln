@@ -3666,6 +3666,602 @@ fn replay_cross_dir_identical_copy_does_not_return_ok_file_ranges() {
     check_replay("cross-dir-deleted-a", &dir_b, "-fmodule-file=p=../a/p.pcm", "u.cpp", false);
 }
 
+/// Helper: extract sorted `(linkage_prefix, symbol_name)` pairs for all
+/// defined `_Z...` functions in LLVM IR text (ignoring attribute groups and
+/// parameter spellings).
+fn ir_defined_symbols(ir: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in ir.lines() {
+        let Some(rest) = line.strip_prefix("define ") else { continue };
+        let Some(at) = rest.find('@') else { continue };
+        let prefix = rest[..at].trim().to_owned();
+        let sym_part = &rest[at + 1..];
+        let sym = if let Some(quoted) = sym_part.strip_prefix('"') {
+            quoted.split('"').next().unwrap_or("")
+        } else {
+            sym_part.split('(').next().unwrap_or("")
+        };
+        if sym.starts_with("_Z") {
+            out.push((prefix, sym.to_owned()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+const WP4117_BMI_MODES: &[(&str, &[&str])] = &[
+    ("k1", &["-fkiln-bmi-kind=1"]),
+    ("k2cap", &["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+    ("k2img", &["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+];
+
+const WP4117_MAT_SRC: &str = "\
+export module matrix;
+export int side();
+export template<class T> int type_tag() { return sizeof(T); }
+export template<class T> int mod_ftd(int x = [] { return side(); }()) { return x; }
+
+export struct C {
+  auto m_noninline() {
+    auto a = [] { return 1; };
+    auto b = [] { return 2; };
+    auto c = [] { return 3; };
+    (void)a; (void)b;
+    return c;
+  }
+  inline int m_inline() {
+    auto a = [] { return side(); };
+    auto b = [] { return side() + 1; };
+    auto c = [](int x) { return x + side(); };
+    return a() + b() + c(3);
+  }
+  int m_body_noninline() {
+    auto a = [] { return side(); };
+    auto b = [] { return side() + 1; };
+    auto c = [](int x) { return x + side(); };
+    return a() + b() + c(3);
+  }
+  int n1 = [] { return side(); }() + [] { return side() + 1; }();
+  int n2 = [](auto x) { return x + side(); }(5);
+  int d_noninline(int x = [] { return side(); }() + [] { return side() + 1; }(),
+                  int y = [] { return side() + 2; }()) {
+    return x + y;
+  }
+  inline int d_inline(int x = [] { return side(); }() + [] { return side() + 1; }(),
+                      int y = [] { return side() + 2; }()) {
+    return x + y;
+  }
+  static inline auto sm_inl = [] { return side(); };
+  static inline int sm_inl_multi = [] { return side(); }() + [] { return side() + 1; }();
+  static int sm_noninl;
+  auto gen_noninline() {
+    return [](auto x, auto y) { return x + y; };
+  }
+  inline auto gen_inline() {
+    return []<class T>(T x) { return x + 1; };
+  }
+  struct Inner {
+    auto im() { return [] { return side(); }; }
+    inline auto im_inl() { return [] { return side(); }; }
+    int in_nsdmi = [] { return side(); }();
+    int in_d(int x = [] { return side(); }()) { return x; }
+    static inline auto in_sv = [] { return side(); };
+    struct Deep {
+      auto dm() { return [] { return side(); }; }
+    };
+  };
+};
+int C::sm_noninl = [] { return side(); }();
+export inline auto ns_inl_var = [] { return side(); };
+export auto ns_noninl_var = [] { return side(); };
+export int ns_noninl_int = [] { return side(); }();
+
+static int stat_fn() { return [] { return side(); }(); }
+namespace {
+  struct AnonS {
+    int noninl_f() { return [] { return side(); }(); }
+  };
+}
+export int use_internal() { return stat_fn() + AnonS{}.noninl_f(); }
+";
+
+const WP4117_USE_SRC: &str = "\
+import matrix;
+using MRet = decltype(C{}.m_noninline());
+using SVar = decltype(C::sm_inl);
+using NVar = decltype(ns_noninl_var);
+int local_u() { return [] { return 1; }(); }
+int call_imp() {
+  C c;
+  return local_u() + mod_ftd<int>()
+       + c.m_noninline()() + c.m_inline() + c.m_body_noninline()
+       + c.n1 + c.n2 + c.d_noninline() + c.d_inline()
+       + C::sm_inl() + C::sm_inl_multi + C::sm_noninl
+       + c.gen_noninline()(1, 2) + c.gen_inline()(3)
+       + C::Inner{}.im()() + C::Inner{}.im_inl()() + C::Inner{}.in_nsdmi
+       + C::Inner{}.in_d() + C::Inner::in_sv() + C::Inner::Deep{}.dm()()
+       + ns_inl_var() + ns_noninl_var() + ns_noninl_int
+       + type_tag<MRet>() + type_tag<SVar>() + type_tag<NVar>();
+}
+";
+
+const WP4117_EXPECTED_IMPORTER_LINKONCE: &[&str] = &[
+    "_ZZW6matrix7mod_ftdIiEiiENKUlvE_clEv",
+    "_ZZNW6matrix1C11m_noninlineEvENKUlvE1_clEv",
+    "_ZZNW6matrix1C8m_inlineEvENKUlvE_clEv",
+    "_ZZNW6matrix1C8m_inlineEvENKUlvE0_clEv",
+    "_ZZNW6matrix1C8m_inlineEvENKUliE_clEi",
+    "_ZNKW6matrix1C2n1MUlvE_clEv",
+    "_ZNKW6matrix1C2n1MUlvE0_clEv",
+    "_ZNKW6matrix1C2n2MUlT_E_clIiEEDaS2_",
+    "_ZZNW6matrix1C11d_noninlineEiiEd0_NKUlvE_clEv",
+    "_ZZNW6matrix1C11d_noninlineEiiEd0_NKUlvE0_clEv",
+    "_ZZNW6matrix1C11d_noninlineEiiEd_NKUlvE_clEv",
+    "_ZZNW6matrix1C8d_inlineEiiEd0_NKUlvE_clEv",
+    "_ZZNW6matrix1C8d_inlineEiiEd0_NKUlvE0_clEv",
+    "_ZZNW6matrix1C8d_inlineEiiEd_NKUlvE_clEv",
+    "_ZNKW6matrix1C6sm_inlMUlvE_clEv",
+    "_ZNKW6matrix1C12sm_inl_multiMUlvE_clEv",
+    "_ZNKW6matrix1C12sm_inl_multiMUlvE0_clEv",
+    "_ZZNW6matrix1C13gen_noninlineEvENKUlT_T0_E_clIiiEEDaS1_S2_",
+    "_ZZNW6matrix1C10gen_inlineEvENKUlTyT_E_clIiEEDaS1_",
+    "_ZZNW6matrix1C5Inner2imEvENKUlvE_clEv",
+    "_ZZNW6matrix1C5Inner6im_inlEvENKUlvE_clEv",
+    "_ZNKW6matrix1C5Inner8in_nsdmiMUlvE_clEv",
+    "_ZZNW6matrix1C5Inner4in_dEiEd_NKUlvE_clEv",
+    "_ZNKW6matrix1C5Inner5in_svMUlvE_clEv",
+    "_ZZNW6matrix1C5Inner4Deep2dmEvENKUlvE_clEv",
+    "_ZNKW6matrix10ns_inl_varMUlvE_clEv",
+    "_ZNKW6matrix13ns_noninl_varMUlvE_clEv",
+    "_ZW6matrix8type_tagIZNS_1C11m_noninlineEvEUlvE1_Eiv",
+    "_ZW6matrix8type_tagINS_1C6sm_inlMUlvE_EEiv",
+    "_ZW6matrix8type_tagINS_13ns_noninl_varMUlvE_EEiv",
+];
+
+/// WP-4117: exact `NC2` / `NC3` repro across interface and all three BMI
+/// import modes (`kind=1`, `kind=2` capsule, `kind=2` declaration image),
+/// plus `-fclang-compat=19` preserving clang 19's `$_0` numbering.
+#[test]
+fn wp4117_nc2_nc3_all_bmi_modes() {
+    let d = scratch("wp4117-nc2-nc3");
+    let m2_src = "\
+export module m2;
+template<class F, class... A> constexpr int call(F f, A... a) { return f(a...); }
+export struct NC2 { auto m() { return [] { return 42; }; } };
+export struct NC3 { auto m() noexcept(noexcept(call([]{ return 1; }))) { return [] { return 42; }; } };
+export int use_iface() { return NC2{}.m()() + NC3{}.m()(); }
+";
+    let u2_src = "import m2;\nint entry() { return NC2{}.m()() + NC3{}.m()(); }\n";
+    std::fs::write(d.join("m2.cppm"), m2_src).unwrap();
+    std::fs::write(d.join("u2.cpp"), u2_src).unwrap();
+
+    ok(&d, &["-std=c++23", "-S", "-emit-llvm", "m2.cppm", "-o", "m2_iface.ll"]);
+    let m2_iface_ir = std::fs::read_to_string(d.join("m2_iface.ll")).unwrap();
+    let iface_nc2 = m2_iface_ir
+        .lines()
+        .find(|l| l.starts_with("define ") && l.contains("NC21mEvENK"))
+        .expect("NC2::m lambda in interface");
+    assert!(
+        iface_nc2.contains("linkonce_odr") && iface_nc2.contains("@_ZZNW2m23NC21mEvENKUlvE_clEv("),
+        "unexpected NC2 interface IR:\n{iface_nc2}"
+    );
+    let iface_nc3_sym = ir_defined_symbols(&m2_iface_ir)
+        .into_iter()
+        .find(|(_, s)| s.contains("NC31mEvENK"))
+        .expect("NC3::m lambda in interface");
+    assert!(
+        iface_nc3_sym.0.contains("linkonce_odr") && iface_nc3_sym.1.contains("UlvE"),
+        "unexpected NC3 interface symbol: {iface_nc3_sym:?}"
+    );
+
+    for &(tag, flags) in WP4117_BMI_MODES {
+        let pcm = format!("m2_{tag}.pcm");
+        let ll = format!("u2_{tag}.ll");
+        let mut pre = vec!["-std=c++23"];
+        pre.extend_from_slice(flags);
+        pre.extend(["--precompile", "m2.cppm", "-o", &pcm]);
+        ok(&d, &pre);
+        let mod_arg = format!("-fmodule-file=m2={pcm}");
+        ok(&d, &["-std=c++23", "-S", "-emit-llvm", &mod_arg, "u2.cpp", "-o", &ll]);
+        let imp_ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+        let imp_nc2 = imp_ir
+            .lines()
+            .find(|l| l.starts_with("define ") && l.contains("NC21mEvENK"))
+            .unwrap_or_else(|| panic!("{tag}: missing NC2 lambda:\n{imp_ir}"));
+        assert!(
+            imp_nc2.contains("linkonce_odr") && imp_nc2.contains("@_ZZNW2m23NC21mEvENKUlvE_clEv("),
+            "{tag}: unexpected NC2 importer IR:\n{imp_nc2}"
+        );
+        let imp_nc3 = ir_defined_symbols(&imp_ir)
+            .into_iter()
+            .find(|(_, s)| s.contains("NC31mEvENK"))
+            .unwrap_or_else(|| panic!("{tag}: missing NC3 lambda:\n{imp_ir}"));
+        assert_eq!(imp_nc3.1, iface_nc3_sym.1, "{tag}: NC3 importer/interface mismatch");
+        assert!(imp_nc3.0.contains("linkonce_odr"), "{tag}: NC3 linkage: {imp_nc3:?}");
+    }
+
+    // `-fclang-compat=19` preserves clang 19's `$_0` internal mangling.
+    ok(&d, &["-std=c++23", "-fclang-compat=19", "--precompile", "m2.cppm", "-o", "m2_c19.pcm"]);
+    ok(
+        &d,
+        &[
+            "-std=c++23",
+            "-fclang-compat=19",
+            "-S",
+            "-emit-llvm",
+            "-fmodule-file=m2=m2_c19.pcm",
+            "u2.cpp",
+            "-o",
+            "u2_c19.ll",
+        ],
+    );
+    let c19_ir = std::fs::read_to_string(d.join("u2_c19.ll")).unwrap();
+    assert!(
+        c19_ir.contains("define internal") && c19_ir.contains("\"_ZZNW2m23NC21mEvENK3$_0clEv\""),
+        "compat=19 should keep $_0:\n{c19_ir}"
+    );
+}
+
+/// WP-4117: full coverage matrix (inline & non-inline members, NSDMIs,
+/// default args, static/namespace inline & non-inline vars, nested classes,
+/// multiple numbered lambdas, generic lambdas, `decltype` as type, template
+/// default arg instantiated from non-module importer, internal negative
+/// controls) across all three BMI import modes.
+#[test]
+fn wp4117_module_class_lambda_matrix_all_bmi_modes() {
+    let d = scratch("wp4117-matrix");
+    std::fs::write(d.join("matrix.cppm"), WP4117_MAT_SRC).unwrap();
+    std::fs::write(d.join("use.cpp"), WP4117_USE_SRC).unwrap();
+
+    ok(&d, &["-std=c++23", "-S", "-emit-llvm", "matrix.cppm", "-o", "mat_iface.ll"]);
+    let mat_iface_syms =
+        ir_defined_symbols(&std::fs::read_to_string(d.join("mat_iface.ll")).unwrap());
+    assert!(
+        mat_iface_syms
+            .iter()
+            .any(|(p, s)| p.starts_with("internal") && s == "_ZZL7stat_fnvENK3$_0clEv"),
+        "static fn must stay $_0: {mat_iface_syms:?}"
+    );
+    assert!(
+        mat_iface_syms.iter().any(|(p, s)| {
+            p.starts_with("internal") && s == "_ZZN12_GLOBAL__N_15AnonS8noninl_fEvENK3$_0clEv"
+        }),
+        "unnamed-ns class non-inline member must stay $_0: {mat_iface_syms:?}"
+    );
+    for expected in [
+        "_ZZNW6matrix1C16m_body_noninlineEvENKUlvE_clEv",
+        "_ZZNW6matrix1C16m_body_noninlineEvENKUlvE0_clEv",
+        "_ZZNW6matrix1C16m_body_noninlineEvENKUliE_clEi",
+        "_ZNKW6matrix1C9sm_noninlMUlvE_clEv",
+        "_ZNKW6matrix13ns_noninl_intMUlvE_clEv",
+    ] {
+        assert!(
+            mat_iface_syms.iter().any(|(p, s)| p.contains("linkonce_odr") && s == expected),
+            "missing {expected} in interface: {mat_iface_syms:?}"
+        );
+    }
+
+    let mut mode_syms = Vec::new();
+    for &(tag, flags) in WP4117_BMI_MODES {
+        let pcm = format!("mat_{tag}.pcm");
+        let ll = format!("use_{tag}.ll");
+        let mut pre = vec!["-std=c++23"];
+        pre.extend_from_slice(flags);
+        pre.extend(["--precompile", "matrix.cppm", "-o", &pcm]);
+        ok(&d, &pre);
+        let mod_arg = format!("-fmodule-file=matrix={pcm}");
+        ok(&d, &["-std=c++23", "-S", "-emit-llvm", &mod_arg, "use.cpp", "-o", &ll]);
+        let syms = ir_defined_symbols(&std::fs::read_to_string(d.join(&ll)).unwrap());
+        for &expected in WP4117_EXPECTED_IMPORTER_LINKONCE {
+            assert!(
+                syms.iter().any(|(p, s)| p.contains("linkonce_odr") && s == expected),
+                "{tag}: missing linkonce_odr {expected} in importer:\n{syms:?}"
+            );
+        }
+        assert!(
+            syms.iter().any(|(p, s)| p.starts_with("internal") && s == "_ZZ7local_uvENK3$_0clEv"),
+            "{tag}: importer's own non-inline fn must stay $_0: {syms:?}"
+        );
+        mode_syms.push((tag, syms));
+    }
+    assert_eq!(mode_syms[0].1, mode_syms[1].1, "kind1 vs kind2 capsule mismatch");
+    assert_eq!(mode_syms[0].1, mode_syms[2].1, "kind1 vs kind2 image mismatch");
+}
+
+/// WP-4117: when a module interface with non-inline & inline class member
+/// lambdas, NSDMIs, default arguments, static/namespace variables, nested
+/// classes, multiple numbered lambdas, generic lambdas, and `decltype` as a
+/// template argument is carried by a kind-2 declaration image (with the
+/// source blanked), the importer reproduces the exact same IR and mangled
+/// symbols as replay and runs cleanly.
+#[test]
+fn wp4117_declaration_image_noninline_class_lambdas() {
+    let src = "\
+export module img_lam;
+export template<class T> int type_tag() { return sizeof(T); }
+
+export struct C {
+  int m_noninline() {
+    auto a = [] { return 1; };
+    auto b = [] { return 2; };
+    auto c = [](int x) { return x + 3; };
+    return a() + b() + c(4);
+  }
+  inline int m_inline() {
+    auto a = [] { return 10; };
+    auto b = [] { return 20; };
+    return a() + b();
+  }
+  int n1 = [] { return 5; }() + [] { return 6; }();
+  int n2 = [](auto x) { return x + 1; }(7);
+  int d_noninline(int x = [] { return 2; }() + [] { return 3; }(),
+                  int y = [] { return 4; }()) {
+    return x + y;
+  }
+  static inline auto sm_inl = [] { return 11; };
+  static int sm_noninl;
+  int gen_noninline() {
+    auto g = [](auto x, auto y) { return x + y; };
+    return g(3, 4);
+  }
+  struct Inner {
+    int im() { return [] { return 9; }(); }
+    int in_nsdmi = [] { return 8; }();
+    int in_d(int x = [] { return 7; }()) { return x; }
+    static inline auto in_sv = [] { return 6; };
+    struct Deep {
+      int dm() { return [] { return 5; }(); }
+    };
+  };
+};
+int C::sm_noninl = [] { return 13; }();
+export inline auto ns_inl_var = [] { return 14; };
+export auto ns_noninl_var = [] { return 15; };
+export int ns_noninl_int = [] { return 16; }();
+";
+    let run = "\
+import img_lam;
+extern \"C\" int printf(const char *, ...);
+int main() {
+  C c;
+  int sum = c.m_noninline() + c.m_inline()
+          + c.n1 + c.n2 + c.d_noninline()
+          + C::sm_inl() + C::sm_noninl + c.gen_noninline()
+          + C::Inner{}.im() + C::Inner{}.in_nsdmi + C::Inner{}.in_d()
+          + C::Inner::in_sv() + C::Inner::Deep{}.dm()
+          + ns_inl_var() + ns_noninl_var() + ns_noninl_int
+          + type_tag<decltype(C::sm_inl)>()
+          + type_tag<decltype(ns_noninl_var)>();
+  printf(\"%d\\n\", sum);
+  return 0;
+}
+";
+    let err = "import img_lam;\nstatic_assert(sizeof(decltype(ns_noninl_var)) == 99);\n";
+    // 10 + 30 + 11 + 8 + 9 + 11 + 13 + 7 + 9 + 8 + 7 + 6 + 5 + 14 + 15 + 16 + 1 + 1 = 181
+    let (dir, errs) = image_round_trip("wp4117-img-lam", "img_lam", src, run, err, "181\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
+    let ir = std::fs::read_to_string(dir.join("u.ll")).unwrap();
+    let syms = ir_defined_symbols(&ir);
+    for expected in [
+        "_ZNKW7img_lam1C2n1MUlvE_clEv",
+        "_ZNKW7img_lam1C2n1MUlvE0_clEv",
+        "_ZNKW7img_lam1C2n2MUlT_E_clIiEEDaS2_",
+        "_ZZNW7img_lam1C11d_noninlineEiiEd0_NKUlvE_clEv",
+        "_ZZNW7img_lam1C11d_noninlineEiiEd0_NKUlvE0_clEv",
+        "_ZZNW7img_lam1C11d_noninlineEiiEd_NKUlvE_clEv",
+        "_ZNKW7img_lam1C6sm_inlMUlvE_clEv",
+        "_ZNKW7img_lam1C5Inner8in_nsdmiMUlvE_clEv",
+        "_ZZNW7img_lam1C5Inner4in_dEiEd_NKUlvE_clEv",
+        "_ZNKW7img_lam1C5Inner5in_svMUlvE_clEv",
+        "_ZNKW7img_lam10ns_inl_varMUlvE_clEv",
+        "_ZNKW7img_lam13ns_noninl_varMUlvE_clEv",
+        "_ZW7img_lam8type_tagINS_1C6sm_inlMUlvE_EEiv",
+        "_ZW7img_lam8type_tagINS_13ns_noninl_varMUlvE_EEiv",
+    ] {
+        assert!(
+            syms.iter().any(|(p, s)| p.contains("linkonce_odr") && s == expected),
+            "missing {expected} from declaration image:\n{syms:?}"
+        );
+    }
+}
+
+/// WP-4117: header units (`-fmodule-header`) preserve closure mangling
+/// numbers and linkage across all three BMI modes (`kind=1`, `kind=2`
+/// capsule, `kind=2` image).
+#[test]
+fn wp4117_header_unit_class_lambdas_all_bmi_modes() {
+    let d = scratch("wp4117-header-unit");
+    let hdr = "\
+template<class T> int hu_tag() { return sizeof(T); }
+struct HuS {
+  auto m() {
+    auto a = [] { return 1; };
+    auto b = [] { return 42; };
+    (void)a;
+    return b;
+  }
+  auto gen() { return [](auto x, auto y) { return x + y; }; }
+  int nsdmi = [] { return 10; }() + [] { return 2; }();
+  int d(int x = [] { return 20; }()) { return x; }
+  static inline auto sv = [] { return 30; };
+  struct Inner {
+    auto im() { return [] { return 5; }; }
+  };
+};
+inline auto hu_v = [] { return 6; };
+";
+    let user = "\
+import \"hu.hpp\";
+int main() {
+  HuS s;
+  int r = s.m()() + s.gen()(2, 3) + s.nsdmi + s.d()
+        + HuS::sv() + HuS::Inner{}.im()() + hu_v()
+        + hu_tag<decltype(s.m())>() + hu_tag<decltype(hu_v)>();
+  // 42 + 5 + 12 + 20 + 30 + 5 + 6 + 1 + 1 = 122
+  return r == 122 ? 0 : 1;
+}
+";
+    std::fs::write(d.join("hu.hpp"), hdr).unwrap();
+    std::fs::write(d.join("u.cpp"), user).unwrap();
+
+    let bmi_modes: &[(&str, &[&str])] = &[
+        ("k1", &["-fkiln-bmi-kind=1"]),
+        ("k2cap", &["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+        ("k2img", &["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ];
+    let expected_syms = [
+        "_ZZN3HuS1mEvENKUlvE0_clEv",
+        "_ZZN3HuS3genEvENKUlT_T0_E_clIiiEEDaS0_S1_",
+        "_ZNK3HuS5nsdmiMUlvE_clEv",
+        "_ZNK3HuS5nsdmiMUlvE0_clEv",
+        "_ZZN3HuS1dEiEd_NKUlvE_clEv",
+        "_ZNK3HuS2svMUlvE_clEv",
+        "_ZZN3HuS5Inner2imEvENKUlvE_clEv",
+        "_ZNK4hu_vMUlvE_clEv",
+        "_Z6hu_tagIZN3HuS1mEvEUlvE0_Eiv",
+        "_Z6hu_tagIN4hu_vMUlvE_EEiv",
+    ];
+    for &(tag, flags) in bmi_modes {
+        let pcm = format!("hu_{tag}.pcm");
+        let ll = format!("u_{tag}.ll");
+        let exe = format!("a_{tag}.out");
+        let mut pre = vec!["-std=c++23"];
+        pre.extend_from_slice(flags);
+        pre.extend(["-fmodule-header", "-xc++-header", "hu.hpp", "-o", &pcm]);
+        ok(&d, &pre);
+        let mf = format!("-fmodule-file={pcm}");
+        ok(&d, &["-std=c++23", "-S", "-emit-llvm", &mf, "-I.", "u.cpp", "-o", &ll]);
+        let syms = ir_defined_symbols(&std::fs::read_to_string(d.join(&ll)).unwrap());
+        for expected in expected_syms {
+            assert!(
+                syms.iter().any(|(p, s)| p.contains("linkonce_odr") && s == expected),
+                "{tag}: missing header-unit {expected}:\n{syms:?}"
+            );
+        }
+        ok(&d, &["-std=c++23", &mf, "-I.", "u.cpp", "-o", &exe]);
+        let st = Command::new(d.join(&exe)).status().unwrap();
+        assert!(st.success(), "{tag}: header-unit binary failed: {st}");
+    }
+}
+
+/// WP-4117: mixed object-file linking between kiln and clang++-22 in both
+/// directions (kiln interface + clang-22 importer, and clang-22 interface +
+/// kiln importer across all 3 BMI modes), verifying both runtime results and
+/// cross-TU ABI identity of `type_id<decltype(lambda)>()` static anchors.
+#[test]
+fn wp4117_mixed_link_with_clang22() {
+    let clang_ok = Command::new("clang++-22")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !clang_ok {
+        return;
+    }
+
+    let d = scratch("wp4117-mixed-link");
+    let iface = "\
+export module mixed;
+export template<class T> const void *type_id() {
+  static int anchor;
+  return &anchor;
+}
+export struct NC2 {
+  auto m() {
+    auto a = [] { return 1; };
+    auto b = [] { return 42; };
+    (void)a;
+    return b;
+  }
+  auto gen() { return [](auto x, auto y) { return x + y; }; }
+  int nsdmi = [] { return 10; }();
+  int defarg(int x = [] { return 20; }()) { return x; }
+  static inline auto sm = [] { return 30; };
+  struct Inner {
+    auto im() { return [] { return 5; }; }
+  };
+};
+export inline auto iv = [] { return 6; };
+export auto nv = [] { return 8; };
+export const void *iface_m_id() { return type_id<decltype(NC2{}.m())>(); }
+export const void *iface_nv_id() { return type_id<decltype(nv)>(); }
+export const void *iface_sm_id() { return type_id<decltype(NC2::sm)>(); }
+export const void *iface_im_id() { return type_id<decltype(NC2::Inner{}.im())>(); }
+";
+    let main_src = "\
+import mixed;
+int main() {
+  NC2 c;
+  int sum = c.m()() + c.gen()(2, 3) + c.nsdmi + c.defarg()
+          + NC2::sm() + NC2::Inner{}.im()() + iv() + nv();
+  bool same_m  = iface_m_id()  == type_id<decltype(c.m())>();
+  bool same_nv = iface_nv_id() == type_id<decltype(nv)>();
+  bool same_sm = iface_sm_id() == type_id<decltype(NC2::sm)>();
+  bool same_im = iface_im_id() == type_id<decltype(NC2::Inner{}.im())>();
+  return (sum == 126 && same_m && same_nv && same_sm && same_im) ? 0 : 1;
+}
+";
+    std::fs::write(d.join("mixed.cppm"), iface).unwrap();
+    std::fs::write(d.join("main.cpp"), main_src).unwrap();
+
+    let run_clang = |args: &[&str]| {
+        let o = Command::new("clang++-22")
+            .args(args)
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "clang++-22 {args:?} failed:\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+
+    run_clang(&["-std=c++23", "--precompile", "mixed.cppm", "-o", "mc.pcm"]);
+    run_clang(&["-std=c++23", "-c", "mc.pcm", "-o", "mc_iface.o"]);
+    run_clang(&["-std=c++23", "-c", "-fmodule-file=mixed=mc.pcm", "main.cpp", "-o", "mc_imp.o"]);
+
+    let bmi_modes: &[(&str, &[&str])] = &[
+        ("k1", &["-fkiln-bmi-kind=1"]),
+        ("k2cap", &["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+        ("k2img", &["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ];
+    for &(tag, flags) in bmi_modes {
+        let pcm = format!("mk_{tag}.pcm");
+        let k_iface_o = format!("mk_{tag}_iface.o");
+        let k_imp_o = format!("mk_{tag}_imp.o");
+
+        let mut pre = vec!["-std=c++23"];
+        pre.extend_from_slice(flags);
+        pre.extend(["--precompile", "mixed.cppm", "-o", &pcm]);
+        ok(&d, &pre);
+
+        let mut c_if = vec!["-std=c++23"];
+        c_if.extend_from_slice(flags);
+        c_if.extend(["-c", "mixed.cppm", "-o", &k_iface_o]);
+        ok(&d, &c_if);
+
+        let mf = format!("-fmodule-file=mixed={pcm}");
+        ok(&d, &["-std=c++23", "-c", &mf, "main.cpp", "-o", &k_imp_o]);
+
+        // Direction 1: kiln interface + clang-22 importer.
+        let bin_kc = format!("bin_kc_{tag}");
+        run_clang(&[&k_iface_o, "mc_imp.o", "-o", &bin_kc]);
+        let st = Command::new(d.join(&bin_kc)).status().unwrap();
+        assert!(st.success(), "{tag}: kiln-iface + clang22-imp failed: {st}");
+
+        // Direction 2: clang-22 interface + kiln importer.
+        let bin_ck = format!("bin_ck_{tag}");
+        run_clang(&["mc_iface.o", &k_imp_o, "-o", &bin_ck]);
+        let st = Command::new(d.join(&bin_ck)).status().unwrap();
+        assert!(st.success(), "{tag}: clang22-iface + kiln-imp failed: {st}");
+    }
+}
+
 const WP4143_IFACE: &str = r"export module m;
 int count = 0;
 int bump() { return ++count; }

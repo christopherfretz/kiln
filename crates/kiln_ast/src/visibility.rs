@@ -376,9 +376,21 @@ impl<'a> VisibilityQuery<'a> {
         let class_lv = self.lv_comp(class, class_comp);
         let first = ast.first(d);
         let k = ast.decls.get(d).kind();
+        // Direct members of a class-scope explicit specialization (`O<H>::I<int>::sdm`)
+        // and members of an out-of-line defined nested class (`OutN::on`) are not
+        // explicit member specializations in clang; out-of-line definitions of members
+        // of an instantiated member class (`O<H>::I<int>::N::n`, `N::Deep::d`,
+        // `N::OutDeep`) are, so a direct visibility attribute on them suppresses the
+        // enclosing specialization's template-argument visibility.
         let member_spec = |x: DeclId| {
-            ast.member_spec_info(ast.first(x))
-                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+            let f = ast.first(x);
+            ast.member_spec_info(f).is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                || (ast.has_written_out_of_class_member_def(f)
+                    && ast.decls.get(f).ctx().is_some_and(|c| {
+                        let cf = ast.first(c);
+                        ast.member_spec_info(cf).is_some()
+                            && !ast.has_written_out_of_class_member_def(cf)
+                    }))
         };
         let mut suppressor = None;
         if k.is_function() {

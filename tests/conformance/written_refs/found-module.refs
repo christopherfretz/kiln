@@ -12,8 +12,8 @@ found_mod.cppm:9:25-9:26  member  'm' def=fm::S::m@found_mod.cppm:7:8
 found_mod.cppm:9:25-9:26  member  'm' def=fm::S::m@found_mod.cppm:8:8
 found_mod.cppm:9:25-9:26  member  'm' -> fm::S<int>::m@found_mod.cppm:7:8 spec=fm::S<int>::use@found_mod.cppm:9:8
 found_mod.cppm:9:27-9:28  expr  't' -> t@found_mod.cppm:9:14 in=fm::S::use@found_mod.cppm:9:8
-12:3-12:5  nns  'fm' -> fm@found_mod.cppm:2:18 in=run@11:6
-12:7-12:11  expr  'call' -> fm::call<int>@found_mod.cppm:5:25 found=fm::call@found_mod.cppm:5:25 q=12:3 in=run@11:6
-13:3-13:5  nns  'fm' -> fm@found_mod.cppm:2:18 in=run@11:6
-13:7-13:8  template  'S' -> fm::S@found_mod.cppm:6:27 q=13:3 in=run@11:6
+12:3-12:5  nns  'fm' -> fm@found_mod.cppm:2:18 in=run@11:6 routes=ord(::->fm@found_mod.cppm:2:18)
+12:7-12:11  expr  'call' -> fm::call<int>@found_mod.cppm:5:25 found=fm::call@found_mod.cppm:5:25 q=12:3 in=run@11:6 routes=qual(fm@found_mod.cppm:2:18->fm::call@found_mod.cppm:5:25)
+13:3-13:5  nns  'fm' -> fm@found_mod.cppm:2:18 in=run@11:6 routes=ord(::->fm@found_mod.cppm:2:18)
+13:7-13:8  template  'S' -> fm::S@found_mod.cppm:6:27 q=13:3 in=run@11:6 routes=qual(fm@found_mod.cppm:2:18->fm::S@found_mod.cppm:6:27)
 13:16-13:19  member  'use' -> fm::S<int>::use@found_mod.cppm:9:8 in=run@11:6

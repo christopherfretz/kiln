@@ -14,6 +14,8 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/namespace_routes.rs"]
+mod namespace_routes;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 
@@ -61,10 +63,10 @@ fn on_records_each_name_once() {
     let (n, dump, row) = run(true);
     assert!(row);
     let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9\n\
-                3:21-3:22  nns  'n' -> n@1:11 in=g@3:5\n\
-                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5\n\
-                3:26-3:27  nns  'n' -> n@1:11 in=g@3:5\n\
-                3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5\n\
+                3:21-3:22  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
+                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
+                3:26-3:27  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
+                3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5 routes=qual(n@1:11->n::v@1:44)\n\
                 3:34-3:35  expr  's' -> s@3:9 in=g@3:5\n\
                 3:36-3:37  member  'm' -> S::m@2:16 in=g@3:5\n";
     assert_eq!(dump, want);
@@ -224,14 +226,28 @@ fn stage3_names_through_the_api() {
 /// Parses `src` with recording on and hands the AST and the source
 /// manager to `check`.
 fn with_ast(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    with_ast_errors(src, 0, check);
+}
+
+/// Parses a translation unit and checks how many errors it produced.
+fn with_ast_errors(src: &str, errors: u32, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, errors, check);
+}
+
+fn with_ast_options(
+    src: &str,
+    opts: &ParseOptions,
+    errors: u32,
+    check: impl FnOnce(&kiln_ast::Ast, &SourceManager),
+) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), errors, "number of errors in the source");
     check(&tu.ast, &sm);
 }
 
@@ -5339,7 +5355,14 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         let chain = expr_on(58, "pickf");
         assert_eq!(refs.route_state(chain), RouteState::Complete);
         let [route] = refs.routes(chain) else { panic!("expected one transitive route") };
-        assert_eq!(refs.route_udirs(route).len(), 2);
+        let directives = refs.route_udirs(route);
+        assert_eq!(directives.len(), 2);
+        assert!(
+            ast.qual_steps(route)
+                .iter()
+                .copied()
+                .eq(directives.iter().copied().map(kiln_ast::written_refs::QualStep::Udir))
+        );
 
         let block_extern = expr_on(79, "local");
         let [route] = refs.routes(block_extern) else { panic!("expected one block extern route") };
@@ -5353,10 +5376,14 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         assert_eq!(refs.route_state(no_adl), RouteState::Complete);
         assert!(refs.adl_set(no_adl).is_none());
 
-        for line in [41, 42] {
-            let id = expr_on(line, "pickf");
-            assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
-        }
+        let qualified = expr_on(41, "pickf");
+        assert_eq!(refs.route_state(qualified), RouteState::Complete);
+        let routes = refs.routes(qualified);
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().all(|route| {
+            matches!(route.kind, RouteKind::Qualified { .. }) && ast.qual_steps(route).is_empty()
+        }));
+        assert_eq!(refs.route_state(expr_on(42, "pickf")), RouteState::NotInScope);
 
         let mut checked = 0;
         for (id, r) in refs.iter() {
@@ -5644,7 +5671,7 @@ int extc_x = cf(A::T{});
         let [rt] = t.routes(id) else { panic!("expected 1 route on line {line}") };
         assert_eq!(ast.decls.get(rt.found).kind(), DeclKind::UsingShadow, "line {line}");
         match rt.kind {
-            RouteKind::Ordinary { scope, udir: None } => {
+            RouteKind::Ordinary { scope, udir: None, .. } => {
                 assert_eq!(ast.decls.get(scope).kind(), expected_kind, "line {line}");
                 assert_eq!(qname(scope), expected_scope, "line {line}");
             }
@@ -5660,7 +5687,7 @@ int extc_x = cf(A::T{});
     assert_eq!(line_col(&sm, ast.decls.get(ext_rt.found).loc()).0, 16);
     assert!(matches!(
         ext_rt.kind,
-        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "blk_ext"
+        RouteKind::Ordinary { scope, udir: None, .. } if qname(scope) == "blk_ext"
     ));
 
     // Lambda own block (line 21): scope is the lambda's `operator()`.
@@ -5669,7 +5696,7 @@ int extc_x = cf(A::T{});
     let [lam_rt] = t.routes(lam_id) else { panic!("expected 1 route on line 21") };
     assert!(matches!(
         lam_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("operator()")
     ));
@@ -5680,7 +5707,7 @@ int extc_x = cf(A::T{});
     let [loc_rt] = t.routes(loc_id) else { panic!("expected 1 route on line 25") };
     assert!(matches!(
         loc_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("Local::m")
     ));
@@ -5693,7 +5720,7 @@ int extc_x = cf(A::T{});
     let [glam_rt] = t.spec_routes(glam_spec) else { panic!("expected 1 route for glam") };
     assert!(matches!(
         glam_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("operator()")
     ));
@@ -5704,7 +5731,7 @@ int extc_x = cf(A::T{});
     let [ft_rt] = t.spec_routes(ft_spec) else { panic!("expected 1 route for ft") };
     assert!(matches!(
         ft_rt.kind,
-        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "ft"
+        RouteKind::Ordinary { scope, udir: None, .. } if qname(scope) == "ft"
     ));
 
     // LOW 3: extern "C" function declared in B then redeclared in A:
@@ -5811,7 +5838,7 @@ int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; r
             .routes(id)
             .iter()
             .map(|rt| {
-                let RouteKind::Ordinary { scope, udir: Some(p) } = rt.kind else {
+                let RouteKind::Ordinary { scope, udir: Some(p), .. } = rt.kind else {
                     panic!("line {line}: expected Ordinary with udir, got {:?}", rt.kind);
                 };
                 assert_eq!(scope, ast.tu, "line {line}: [namespace.udir]/2 scope");

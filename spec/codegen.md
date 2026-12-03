@@ -6968,7 +6968,12 @@ only adds explicitness.
   visibility, else `-fvisibility-inlines-hidden`'s hidden; its template
   arguments; then its class's visibility (type visibility for a nested
   class), unless an explicit attribute on a member specialization
-  suppresses that (clang's "suppressor" rule).
+  suppresses that (clang's "suppressor" rule). Out-of-line written member
+  definitions whose semantic parent is an instantiated member class (such as
+  `O<H>::I<int>::N::n`, `N::Deep::d`, or `N::OutDeep`, as opposed to direct
+  members of `O<H>::I<int>` or members of an out-of-line defined `OutN`)
+  participate in the suppressor rule so a direct `visibility("default")`
+  suppresses a hidden enclosing template argument (WP-4138).
 - *Local entities* (clang `getLVForLocalDecl`): a block-scope function
   declaration has only its own attribute; a static local, local class or
   closure type of an inline function or a template instantiation takes the

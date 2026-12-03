@@ -791,6 +791,30 @@ quadratic in `N` (2,000 levels took 1.4 s in release).
   real (`annotate_template_scope`), so `v<traits<clk>::spec::fine_clock>`
   takes a type-id (folly's `clock_traits<steady_clock>::spec`, WP-726;
   `tests/conformance/temp.expl.spec/member-typedef-through-specialization-in-template-arg.cpp`).
+- Before falling back to `X`'s primary pattern for a non-dependent
+  template-id `X<args>::`, the lookahead tries `Parser::lookahead_existing_spec`
+  (`Sema::existing_spec_for_lookahead_args`; WP-4103) to match an
+  already-defined specialization of `X` read-only without instantiating
+  anything — covering both explicit specializations (`template<> struct
+  O<int>`) and already-instantiated specializations (e.g. `O<int>` whose
+  member class `O<int>::Regular` was explicitly specialized). It accepts
+  simple type arguments (builtins or named non-dependent types with
+  cv-qualifiers and `*`/`&`/`&&` suffixes) and integer, `bool`, or
+  `sizeof(name)` non-type arguments; complex arguments return `None`.
+- When lookahead cannot match an existing specialization and reaches a
+  member class of a non-current class template's pattern (`X<A>::Member::`
+  or `X<A>::Mid::Member::`; WP-4103), a name not found in the pattern
+  member class itself is classified across the corresponding member class
+  of recorded specializations and partial specializations when they agree
+  on its kind (`Sema::classify_pattern_member_in_specs`). If the name
+  still classifies as `Dependent` or `Undeclared` (never when already
+  classified as a value or type), `X<A>::Member::` is treated as an
+  unresolved specialization scope (`unresolved_specialization_scope`,
+  `in_noncurrent_class_template_pattern`) so `annotate_template_scope`
+  parses the qualifier ahead and `at_non_template_spec` keeps a leading
+  `template<>` intact
+  (`tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-members-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`).
 - `skip_template_args(i)` memoizes its result by token index `i` in
   `Parser::targs_memo`.
 - A result is valid while `Sema::lookup_stamp()` is unchanged. The stamp
@@ -1383,15 +1407,15 @@ the first lex in a skipped group and at a split `>>`).
     any, which then joins the `DeclStmt`.
 - **GNU `__extension__`** before a declaration at namespace, class or
   block scope (a member-declaration, or a block declaration whose
-  first token after the run starts one) is consumed and silences every
-  extension diagnostic (`DiagClass::Extension`: the Extension and
-  ExtWarn kinds, including under `-pedantic-errors`) for the whole
-  declaration, as clang's `ExtensionRAIIObject` does
-  (`Parser::enter_extension` / `leave_extension` count nesting in
-  `Sema::extensions_silenced`, a transient snapshot field; WP-1466).
-  The unary operator silences its operand the same way. Other
-  diagnostics are unaffected, and the silencing ends with the
-  declaration. Unlike clang, an extension diagnostic that kiln issues
+  first token after the run starts one) silences default-off extension
+  diagnostics for the whole declaration, including with
+  `-pedantic-errors` or an explicit warning flag. The unary operator
+  applies the same rule to its operand. Default-on extensions use
+  their normal warning mapping. A diagnostic marked as a substitution
+  failure reaches the SFINAE trap before suppression (WP-4139).
+  `Parser::enter_extension` and `leave_extension` count nesting in
+  `Sema::extensions_silenced`, a transient snapshot field (WP-1466).
+  Unlike clang, an extension diagnostic that kiln issues
   only when the declaration is first parsed is not re-issued at a
   template's instantiation. libc++ `__extension__ using`, libstdc++
   `__extension__ template<>` (WP-237). At namespace
@@ -1801,9 +1825,17 @@ the first lex in a skipped group and at a split `>>`).
      marked invalid).
   3. **Body:** the function definition as at namespace scope (§4).
   Then `act_on_finish_class_contexts(r)`. A nested class finishes its
-  definition at its own `}` but replays with the outermost class. The
-  exact call sequences are the `#[cfg(test)]` trace tests in `class.rs`
-  (§10).
+  definition at its own `}` but replays with the outermost class. A
+  lambda (`parse_lambda_expr`) or `consteval` block
+  (`parse_consteval_block`) written inside a class body (for example in
+  a `static constexpr` initializer or a `decltype([...])` field type)
+  saves and clears both `late` and `late_fn`, giving it its own
+  delayed-member queue: local classes inside it replay at their own
+  closing `}` before the lambda or block scope closes rather than with
+  the outermost class, and the lambda's declarator never delays default
+  arguments or `noexcept` onto an enclosing member declarator
+  (WP-4097). The exact call sequences are the `#[cfg(test)]` trace
+  tests in `class.rs` (§10).
 - **Ctor-initializers** (`parse_mem_initializer`, [class.base.init]):
   `mem-initializer-id ( expression-list ) | braced-init-list [...]`,
   separated by `,` (a missing one between two initializers is `missing
