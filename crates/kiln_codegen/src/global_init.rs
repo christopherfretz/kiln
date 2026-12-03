@@ -863,6 +863,8 @@ impl Cg<'_> {
             } else {
                 Linkage::External
             }
+        } else if self.is_explicit_inst_declaration(vfirst) {
+            if init.is_some() { Linkage::AvailableExternally } else { Linkage::External }
         } else if let Some(&sg) = self.static_locals.get(&vfirst) {
             self.m.global(sg).linkage
         } else if mangle::is_internal_symbol(ast, vfirst) {

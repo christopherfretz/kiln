@@ -22,8 +22,8 @@
 //! committed with the rows.
 
 use kiln_ast::written_refs::{
-    PatternNode, RootSlot, SUBST_DEPENDENT, ScopeRef, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, WrittenRefId,
+    PatternNode, RootSlot, SUBST_DEPENDENT, ScopeRef, SpecMiss, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, WrittenRefId,
 };
 use kiln_ast::{ArgListId, DeclId, RawId};
 
@@ -82,10 +82,17 @@ pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
     /// The open suspensions, innermost last: each the number of scopes
     /// it silences (those open when it began, and those an outer
-    /// suspension silences). A scope opened during a suspension records
+    /// suspension silences), plus its instantiation depth. A scope opened
+    /// during a suspension records
     /// (a check inside a substitution that is not part of it, such as
     /// partial ordering, can itself run a keyed substitution).
-    pub(crate) suspend: Vec<u32>,
+    pub(crate) suspend: Vec<(u32, usize)>,
+    /// One provisional occurrence miss per active partial match. All names
+    /// missing their written occurrences in a match use its template-id.
+    pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    /// The written decl-specifiers being rebuilt in the current instantiation.
+    pub(crate) current_instantiation_rebuild:
+        Option<crate::written_specs::CurrentInstantiationRefs>,
     /// The declaration images being built (§18.14.5): a match their
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
@@ -101,12 +108,16 @@ pub(crate) struct KeyScopes {
 impl KeyScopes {
     /// No scope open and none suspended (the pool is scratch).
     pub(crate) fn at_rest(&self) -> bool {
-        self.scopes.is_empty() && self.suspend.is_empty() && self.image_builds == 0
+        self.scopes.is_empty()
+            && self.suspend.is_empty()
+            && self.partial_misses.is_empty()
+            && self.current_instantiation_rebuild.is_none()
+            && self.image_builds == 0
     }
 
     /// The scopes below this index are silenced by a suspension.
     fn silenced(&self) -> u32 {
-        self.suspend.last().copied().unwrap_or(0)
+        self.suspend.last().map_or(0, |&(scope, _)| scope)
     }
 
     /// The scope `r` names, while it is open and records.
@@ -141,6 +152,7 @@ impl KeyScopes {
 pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
+    pub(crate) miss: Option<DeclId>,
 }
 
 impl Sema<'_, '_> {
@@ -325,18 +337,27 @@ impl Sema<'_, '_> {
     /// [`Self::key_scope_resume`] (§18.14.3: a suspension is a depth). A
     /// scope opened meanwhile records as usual.
     pub(crate) fn key_scope_suspend(&mut self) {
-        if self.ast.written_refs.subst_keys_on() {
+        if self.records_written_refs() {
             let depth = u32::try_from(self.key_scopes.scopes.len()).unwrap_or(u32::MAX);
             let below = depth.max(self.key_scopes.silenced());
-            self.key_scopes.suspend.push(below);
+            self.key_scopes.suspend.push((below, self.inst.stack.len()));
         }
     }
 
     /// Undoes one [`Self::key_scope_suspend`].
     pub(crate) fn key_scope_resume(&mut self) {
-        if self.ast.written_refs.subst_keys_on() {
+        if self.records_written_refs() {
             let _ = self.key_scopes.suspend.pop();
         }
+    }
+
+    /// A pack sweep or an ordering trial discards its own substitutions.
+    /// An independent nested instantiation still does real work.
+    pub(crate) fn in_written_resolution_trial(&self) -> bool {
+        self.key_scopes
+            .suspend
+            .last()
+            .is_some_and(|&(_, depth)| self.inst.stack.only_checks_above(depth))
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -363,16 +384,23 @@ impl Sema<'_, '_> {
         ScopeRef { index: id.0, serial: s.serial, flags }
     }
 
-    /// The key scope the rows of names resolved now go to (§18.14.3):
-    /// one walk from the innermost frame. Lambda substitutions, binding
+    /// The key scope the rows of names resolved now go to (§18.14.3).
+    pub(crate) fn written_key_scope(&self) -> Option<KeyScopeId> {
+        let id = self.written_key_owner()?;
+        self.key_scope_records(id).then_some(id)
+    }
+
+    /// The scope owning the substitution, including a skipped scope: its
+    /// first run may already have committed the concrete result.
+    ///
+    /// Walk from the innermost frame. Lambda substitutions, binding
     /// initializers and requirement instantiations are transparent; a
     /// frame that owns a scope gives it; a constraint substitution
     /// continues outward only to the satisfaction check of the same
-    /// entity; any other frame (every real instantiation) gives none. A
-    /// scope that does not record gives none. `None` after one bool test
+    /// entity. Any other frame gives none. `None` after one bool test
     /// when keys are off or no scope is open.
-    pub(crate) fn written_key_scope(&self) -> Option<KeyScopeId> {
-        if self.key_scopes.scopes.is_empty() {
+    fn written_key_owner(&self) -> Option<KeyScopeId> {
+        if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
         let mut sat_of: Option<DeclId> = None;
@@ -381,8 +409,7 @@ impl Sema<'_, '_> {
                 if sat_of.is_some_and(|e| !(f.kind.is_satisfaction_check() && f.entity == e)) {
                     return None;
                 }
-                let id = KeyScopeId(f.key_scope - 1);
-                return self.key_scope_records(id).then_some(id);
+                return Some(KeyScopeId(f.key_scope - 1));
             }
             match f.kind {
                 FrameKind::LambdaSubstitution
@@ -395,16 +422,34 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// The row targets of a name resolved now: [`Self::written_spec_key`]
-    /// and [`Self::written_key_scope`], `None` when neither records.
-    pub(crate) fn written_row_keys(
+    pub(crate) fn has_committed_written_row(
         &self,
-        w: WrittenRefId,
-        node: Option<PatternNode>,
-    ) -> Option<RowKeys> {
+        entry: WrittenRefId,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        builtin: bool,
+    ) -> bool {
+        let Some(owner) = self.written_key_owner() else { return false };
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        let t = &self.ast.written_refs;
+        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
+            return false;
+        };
+        t.subst_rows(key).iter().any(|r| {
+            r.entry == entry
+                && r.entity == entity
+                && r.found == found
+                && (r.flags & kiln_ast::written_refs::SPEC_BUILTIN != 0) == builtin
+        })
+    }
+
+    /// The row targets of a name resolved now: [`Self::written_spec_key`]
+    /// and [`Self::written_key_scope`]. Both may be empty. The concrete
+    /// resolution site then accounts for the uncovered lookup.
+    pub(crate) fn written_row_keys(&self, w: WrittenRefId, node: Option<PatternNode>) -> RowKeys {
         let spec = self.written_spec_key();
         let key = self.written_key_scope().map(|id| self.key_scope_ref(id, w, node));
-        (spec.is_some() || key.is_some()).then_some(RowKeys { spec, key })
+        RowKeys { spec, key, miss: None }
     }
 
     /// `keys` for a row of entry `w` made from pattern node `node` (the
@@ -413,6 +458,7 @@ impl Sema<'_, '_> {
         RowKeys {
             spec: keys.spec,
             key: keys.key.map(|k| self.key_scope_ref(KeyScopeId(k.index), w, Some(node))),
+            miss: keys.miss,
         }
     }
 
@@ -457,8 +503,8 @@ mod tests {
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
     use kiln_ast::written_refs::{
-        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SubstKind, SubstRef, WrittenRef,
-        WrittenRefId,
+        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SubstKind, SubstRef,
+        WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId};
     use kiln_source::{Loc, Span};
@@ -509,6 +555,28 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
+        }
+    }
+
+    #[test]
+    fn a_concrete_resolution_without_a_written_owner_marks_the_unit() {
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let tu = s.ast.tu;
+                let at = Loc::from_raw(5);
+                let poi = Loc::from_raw(9);
+                assert!(s.push_inst_frame(FrameKind::DefaultArgChecking, tu, tu, poi));
+                s.note_written_spec_miss(at, false);
+                assert!(s.ast.written_refs.spec_misses().is_empty());
+                s.note_written_spec_miss(at, true);
+                s.note_written_spec_miss(Loc::INVALID, true);
+                s.pop_inst_frame();
+                assert_eq!(
+                    s.ast.written_refs.spec_misses(),
+                    &[SpecMiss { spec: tu, at }, SpecMiss { spec: tu, at: poi }]
+                );
+            });
         }
     }
 

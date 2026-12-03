@@ -1043,8 +1043,8 @@ All of these are built by sema actions, which compute dependence as in
   specialization 'P'" with the failed-deduction notes
   (`temp.expl.spec/special-member-template-spec-run.cpp`,
   `special-member-template-spec-no-match.cpp`).
-- In class (CWG727, [temp.expl.spec]/2; WP-3794, WP-3861): the same for a
-  constructor or `operator=` declarator after `template<>` inside the
+- In class (CWG727, [temp.expl.spec]/2; WP-3794, WP-3861, WP-4120): the same for a
+  constructor, conversion-function, or `operator=` declarator after `template<>` inside the
   class definition, of a class template too. In a class template the
   pattern's declaration is a specialization of the pattern's member
   template, and each instantiation of the class declares it again
@@ -1577,7 +1577,11 @@ asks exactly one of:
     `default_param_is_dependent`), including deduced non-type parameters
     and trailing empty non-type parameter packs during function template
     deduction (`deduce_call.rs`, skipping pack-expansion parameter types
-    carrying `UNEXPANDED_PACK`);
+    carrying `UNEXPANDED_PACK`) and class/variable template
+    partial-specialization matching (`order.rs`
+    `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
+    `PartialMatch` key scope for non-pack, empty/non-empty pack, and
+    pack-expansion NTTP parameter types, WP-4210);
   - `noexcept(expr)` specifiers whose operand is instantiation-dependent
     (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
     `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
@@ -1604,7 +1608,9 @@ asks exactly one of:
     `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
   Written-reference rows for dependent names inside these constructs
   arrive through the ordinary substitution path
-  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`).
+  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`,
+  and `written_refs::cwg1558_partial_spec_head_rows_from_substitution`
+  for `PartialMatch` keyed rows in partial-specialization heads).
 - *value-dependent* (`Sema::expr_is_value_dependent`, [temp.dep.constexpr]):
   an expression's value is unknown; constant evaluation, narrowing and
   `static_assert` wait for it. A value-dependent template argument makes
@@ -1686,12 +1692,22 @@ follow.
      member class of a non-current pattern (`X<A>::Member::`,
      `X<A>::Mid::Member::`), that member class is an unresolved
      specialization scope (`unresolved_specialization_scope`) when the
-     final name is not resolved in the pattern (for example, `Member` is
+     final name is not resolved in the pattern or conflicts with an
+     explicit/partial specialization (for example, `Member` is
      forward-declared in the primary template and explicitly specialized
-     for `X<A>`, or defined in a partial specialization; WP-4103):
-     `annotate_template_scope` parses the qualifier ahead, while names
-     already resolved to a value or type in the pattern are never turned
-     into ambiguous declarations.
+     for `X<A>`, two specializations disagree on the member's kind, a
+     specialization overrides a primary member with the opposite kind, or
+     a partial specialization defines it; WP-4103, WP-4149):
+     `annotate_template_scope` (at statement/specifier starts) and
+     `annotate_scope_at` (during `is_cxx_function_declarator` /
+     `is_cxx_type_id` disambiguation) parse the qualifier ahead to
+     classify the name in the real specialization, while names already
+     unambiguously resolved in the pattern with no conflicting
+     specialization are never turned into ambiguous declarations.
+     Specialization-member lookups use incremental O(1)-amortized caches
+     in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; WP-4150) so
+     large specialization tables scale linearly without changing PCH/BMI
+     schemas.
    - `friend T::X;` and `friend Outer::value_type;` ([class.friend]/3),
      where the name is the whole friend declaration, name a type without
      `typename`. This is clang's implicit typename in a class member
@@ -3005,9 +3021,11 @@ a local, not an extraneous variable specialization; WP-803,
 `temp.expl.spec/special-member-spec-body-locals-run.cpp`).
 For a member without an instantiating use, the first explicit
 specialization clears the instantiated declaration's inline flags
-([temp.expl.spec]/12). Constructors and conversion functions specialized
-after a use that instantiates them receive the ordinary member
-diagnostic ([temp.expl.spec]/7). A runtime use can leave a destructor's
+([temp.expl.spec]/12). Constructors, conversion functions, and `operator=`
+specialized after an explicit or implicit instantiation, and destructors
+specialized after `extern template` or an explicit instantiation definition
+of a defaulted/deleted destructor, receive the ordinary member diagnostic
+([temp.expl.spec]/7; WP-4113). A runtime use can leave a destructor's
 body deferred. A later explicit specialization supplies that body and
 retains the used declaration's inline status, as in clang.
 Tests include `codegen/member_specialization_inline.cpp`,
@@ -4291,8 +4309,11 @@ the same rule, which is clang's `DoMarkVarDeclReferenced`.
   constinit T C<I>::m{};` gives no "'constinit' specifier missing"
   warning.
 - Other variables are queued in `pending` when they are odr-used.
-  That includes an inline static data member whose in-class initializer
-  was deferred (§4.4; `deferred_inits`): the drain instantiates its
+  That includes an inline static data member (with or without an in-class
+  initializer, `[temp.inst]/4`, WP-4113) whose definition was deferred
+  (§4.4; `deferred_inits`; non-inline C++14 `static constexpr` in-class
+  initializers are instantiated eagerly with the class rather than
+  deferred): the drain instantiates its
   initializer in queue order, interleaved with the out-of-line static
   data members and function templates queued around it, so the
   diagnostics and the emitted `__cxx_global_var_init` functions follow
@@ -4454,6 +4475,20 @@ WP-070b):
   for redefinition notes without moving the first declaration's `loc`;
   `temp.expl.spec/static-member-template-no-init-redecl-{run,ir}.cpp`,
   `temp.expl.spec/static-member-template-redef-errors.cpp`).
+  An out-of-line declaration of a static data member of an implicitly
+  instantiated nested member class inside a class-scope explicit
+  specialization (such as `O<char>::I<int>::Nn::x`, where `I<int>` takes
+  no `template<>` header yet `Nn` is still an instantiated member class)
+  is also an explicit member specialization (`is_explicit_member_var_spec_decl`,
+  WP-4159): without an initializer it is declaration-only (rejected in
+  pre-C++17 mode when `constexpr`, accepted in C++17+ and diagnosed as an
+  undefined inline variable only if odr-used without a definition), it
+  does not inherit `constexpr` or `inline` from the primary pattern, and
+  declaring or defining it after an instantiating use (including a
+  constant-expression use that instantiated its deferred initializer) is
+  rejected as an explicit specialization after instantiation
+  (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
+  `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
@@ -6926,6 +6961,13 @@ initializer-list guides first, with the whole list as the argument.
 Without user guides, an aggregate class template adds the aggregate
 deduction candidate (P1816). An alias template deduces through the
 transformed guides of the template its defining-type-id names (P1814).
+The associated deducibility constraint matches that type against the
+candidate return type, fills missing alias arguments from defaults,
+and substitutes the resulting alias template-id, including its
+associated constraints and any aliases in its defining type. A
+substitution failure removes the candidate. Successful guide lookups
+are recorded under the guide specialization (spec/ast.md §18.9.2,
+WP-4189).
 A constant template argument of class type there (a lambda-expression,
 `template<class T> using AT = A<T, []{}>`) is substituted into each guide
 and evaluated as a prvalue of class type; the Oven's `init_inner` takes

@@ -853,12 +853,23 @@ impl Preprocessor<'_, '_> {
                 let use_pre = self.needs_preexpansion(a.raw(argno));
                 if use_pre {
                     self.pre_expand(a, argno);
-                } else if self.rec_scratch_depth > 0 {
-                    for t in a.raw(argno) {
-                        if let Some(s) = t.ident()
-                            && !t.pf.contains(PpFlags::NO_EXPAND)
-                        {
-                            self.rec_scratch_left(t.tok.span.lo, s, None);
+                } else {
+                    if self.macro_history.is_some() && !self.in_directive {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.macro_history_name(t.tok.span.lo, s);
+                            }
+                        }
+                    }
+                    if self.rec_scratch_depth > 0 {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
+                            }
                         }
                     }
                 }
@@ -1422,6 +1433,22 @@ impl Preprocessor<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn expand_builtin(&mut self, t: PpTok, b: Builtin) -> Option<PpTok> {
         use std::fmt::Write as _;
+        // Header-unit input evidence (spec/modules.md §11.6) covers changes
+        // between runs as well as position changes within a TU.
+        if matches!(
+            b,
+            Builtin::Date
+                | Builtin::Time
+                | Builtin::Timestamp
+                | Builtin::BaseFile
+                | Builtin::File
+                | Builtin::FileName
+                | Builtin::Line
+                | Builtin::IncludeLevel
+                | Builtin::Counter
+        ) {
+            self.note_varying_header_input();
+        }
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();

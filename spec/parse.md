@@ -518,8 +518,11 @@ when it reaches that token (`handle_events`, as for clang's
 | `GCC visibility push(v)` / `pop` | syntax warnings [-Wignored-pragmas] (missing `(`/`)`, `expected identifier`, extra tokens); `Event::Visibility`. An unknown `v` gets `unknown visibility 'v'` [-Wignored-attributes] and is not pushed; an unmatched `pop` is an error. Sema applies the pushed visibility to later declarations (crates/kiln_sema/src/visibility.rs). |
 | `pack ...` | missing `(` gets `missing '(' after '#pragma pack' - ignoring`. Otherwise `Event::PragmaPack`; Sema applies the forms clang accepts silently (`Sema::act_on_pragma_pack`, spec/sema-class.md §6) and reports `'#pragma pack' is not supported yet` for the forms clang diagnoses. |
 | `GCC diagnostic ...`, `clang diagnostic ...` | validated by the preprocessor and applied: `push` / `pop` and severity changes are recorded at the pragma's location in the diagnostic engine. |
-| `clang optimize`, `clang max_tokens_*`, `clang __debug` | accepted, ignored (docs/status/silent-drops.md lists the owners) |
-| `comment`, `unused`, `omp` | accepted, ignored (docs/status/silent-drops.md) |
+| `clang optimize off\|on` | macro-expanded under `parser_pragmas` (unexpanded under `-E`); missing/invalid/extra argument errors (`missing argument to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected argument 'X' to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected extra argument 'X' to '#pragma clang optimize'`). Otherwise eager `Event::PragmaClangOptimize` (executes during lexing/capture in complete-class contexts, matching Clang 19/22): toggles `Sema::optimize_off` (carried in PCH snapshots). While off, function definitions (free, member, defaulted, lambda call operators, and template patterns at point of definition — copied to specializations on instantiation) get an implicit `AttrKind::OPTNONE` (producing LLVM `noinline optnone` at every `-O` level) unless the function already has `optnone`, `always_inline`, or `minsize` (WP-4111, WP-4162). |
+| `clang max_tokens_*`, `clang __debug` | accepted, ignored (docs/status/silent-drops.md lists the owners) |
+| `comment(kind[, "arg"])` | macro-expanded under `parser_pragmas` (`(` and kind expanded; rest expanded only for `lib`, matching clang on ELF; unexpanded under `-E`). `lib` is eager `Event::PragmaCommentLib` (executes during lexing/capture in complete-class contexts to preserve strict lexical `!llvm.dependent-libraries` order, matching Clang 19/22), records an ordinary string literal (empty if omitted) in `Ast::dependent_libraries` (carried in PCH snapshots) and emits `!llvm.dependent-libraries`; `linker`/`compiler`/`user`/`exestr` warn `'#pragma comment <kind>' ignored` [-Wignored-pragmas]; unknown kind or malformed syntax is an error (WP-4111, WP-4162). |
+| `unused(id, ...)` | macro-expanded under `parser_pragmas` (unexpanded under `-E`); syntax warnings [-Wignored-pragmas] (`missing '('`, `expected '#pragma unused' argument to be a variable name`, `expected ')' or ','`, extra tokens) are emitted via `Event::PragmaUnusedDiag` in Clang's source order (eager during complete-class token capture, ordered behind earlier `PragmaUnused` at the same token otherwise). Otherwise queued as deferred `Event::PragmaUnused`, accepted only at translation-unit scope and compound-statement item level (including delayed member function bodies) and rejected in class/struct/union bodies (`this pragma cannot appear in <tag> declaration`), namespace/linkage/export bodies (`expected unqualified-id`), enum bodies (`expected identifier` / `expected '= constant-expression' or end of enumerator definition`), and non-compound sub-statements (`expected expression`). Looks up each identifier in order and attaches an implicit `AttrKind::UNUSED` to `Var`/`ParmVar` declarations (suppressing `-Wunused-variable`/`-Wunused-but-set-*`), warning on undeclared or non-variable names [-Wignored-pragmas] and on already-used variables (or later references to `AttrKind::UNUSED` entities, excluding C++17 `[[maybe_unused]]`) under default-off `-Wused-but-marked-unused` (WP-4111, WP-4162). |
+| `omp` | macro-expanded under `-E` only (matching clang's `-E` printer), not expanded during compilation without `-fopenmp`; accepted, ignored (WP-4111; docs/status/silent-drops.md). |
 | `GCC ivdep` | unknown to clang: `unknown pragma ignored` [-Wunknown-pragmas] |
 | `unroll [N\|(N)]`, `nounroll`, `unroll_and_jam [N\|(N)]`, `nounroll_and_jam`, `GCC unroll [N\|(N)]`, `GCC nounroll`, `clang loop <option>(<arg>)...` | loop hints, below |
 | `weak name`, `weak alias = target` | missing identifier gets `expected identifier in '#pragma weak' - ignored`, tokens after it `extra tokens at end of '#pragma weak' - ignored` [-Wignored-pragmas]; otherwise `Event::PragmaWeak` with the target of the alias form (spec/sema.md §4.5; WP-803, WP-1399). |
@@ -793,28 +796,47 @@ quadratic in `N` (2,000 levels took 1.4 s in release).
   `tests/conformance/temp.expl.spec/member-typedef-through-specialization-in-template-arg.cpp`).
 - Before falling back to `X`'s primary pattern for a non-dependent
   template-id `X<args>::`, the lookahead tries `Parser::lookahead_existing_spec`
-  (`Sema::existing_spec_for_lookahead_args`; WP-4103) to match an
+  (`Sema::existing_spec_for_lookahead_args`; WP-4103, WP-4150) to match an
   already-defined specialization of `X` read-only without instantiating
   anything — covering both explicit specializations (`template<> struct
   O<int>`) and already-instantiated specializations (e.g. `O<int>` whose
   member class `O<int>::Regular` was explicitly specialized). It accepts
   simple type arguments (builtins or named non-dependent types with
-  cv-qualifiers and `*`/`&`/`&&` suffixes) and integer, `bool`, or
-  `sizeof(name)` non-type arguments; complex arguments return `None`.
+  cv-qualifiers and `*`/`&`/`&&` suffixes) and integer, `bool`, named
+  `constexpr`/`const` integral constant / enumerator (`lookahead_const_int`),
+  or `sizeof(name)` non-type arguments; complex arguments return `None`.
+  `existing_spec_for_lookahead_args` indexes each template's specializations
+  incrementally in `ClassifyMemo::spec_lookahead` (including prefixes whose
+  omitted trailing arguments equal their defaults via `SpecInfo::defaulted`),
+  so lookups are O(1) amortized and PCH/BMI schemas are unchanged.
 - When lookahead cannot match an existing specialization and reaches a
   member class of a non-current class template's pattern (`X<A>::Member::`
-  or `X<A>::Mid::Member::`; WP-4103), a name not found in the pattern
-  member class itself is classified across the corresponding member class
-  of recorded specializations and partial specializations when they agree
-  on its kind (`Sema::classify_pattern_member_in_specs`). If the name
-  still classifies as `Dependent` or `Undeclared` (never when already
-  classified as a value or type), `X<A>::Member::` is treated as an
+  or `X<A>::Mid::Member::`; WP-4103, WP-4149, WP-4150), a name not found in
+  the pattern member class itself is classified across the corresponding
+  specialized member classes in O(1) amortized time via
+  `ClassifyMemo::pattern_members` (`Sema::classify_pattern_member_in_specs`,
+  incrementally indexed from `specs_of` / `partials_of` and updated on
+  `act_on_finish_record_definition`, skipping implicit instantiations whose
+  member class is not explicitly specialized, and cleared on `act_on_unit_end`
+  for BMI safety). If two specializations disagree on the name's kind, if a
+  specialization overrides a primary-pattern member with a conflicting kind
+  (`Sema::pattern_member_conflicts_with_specs`), or if an intermediate nested
+  class after `Member::` comes from a specialization, the name stays
+  unresolved (`Undeclared`/`Dependent`) so `X<A>::Member::` is treated as an
   unresolved specialization scope (`unresolved_specialization_scope`,
-  `in_noncurrent_class_template_pattern`) so `annotate_template_scope`
-  parses the qualifier ahead and `at_non_template_spec` keeps a leading
-  `template<>` intact
+  `in_noncurrent_class_template_pattern`) and parsed ahead
+  (`annotate_template_scope` at `self.pos`, or `Parser::annotate_scope_at` /
+  `Parser::promote_annotated_scope_here` during tentative parameter/type-id
+  disambiguation in `is_cxx_function_declarator` and `is_cxx_type_id`,
+  WP-4149). Pre-annotated scopes are cached at `(replay_level, start_pos)`
+  and promoted into `Parser::decltype_scope` when the parser reaches them,
+  preserving written-reference claims, zero orphan expressions, and single
+  diagnostics on ill-formed qualifiers
   (`tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-members-run.cpp`,
-  `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`).
+  `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-param-disambig-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-param-disambig-errors.cpp`,
+  `crates/kiln_parse/tests/parse_scaling.rs`).
 - `skip_template_args(i)` memoizes its result by token index `i` in
   `Parser::targs_memo`.
 - A result is valid while `Sema::lookup_stamp()` is unchanged. The stamp

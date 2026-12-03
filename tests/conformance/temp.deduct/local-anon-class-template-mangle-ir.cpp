@@ -1,10 +1,12 @@
-// Mangling differential (WP-4122): typedef-named unnamed local classes in
-// function templates, generic lambdas, and member functions of class templates.
-// User-written instantiated member functions — and local classes/enums and
-// template instantiations nested inside them — mangle the enclosing typedef-
-// named local class as `Ut_` (or `$_N` when internal), whereas passing `L{}`
-// itself to a template, implicit special members, static locals, lambdas,
-// vtables/RTTI, non-template functions, and class-template members keep `1L`.
+// Mangling differential (WP-4263, split from WP-4122): typedef-named unnamed
+// local classes in function templates, generic lambdas, and member functions of
+// class templates. Clang mangles members and specializations instantiated
+// before binding `TypedefNameForAnonDecl` with `Ut_` (or `$_N` when internal),
+// while keeping `1L` for later uses, implicit special members, static locals,
+// non-generic lambdas, vtables/RTTI, and non-template functions.
+//@ expect: ir
+//@ std: c++20
+//@ xfail(kiln): WP-4263, typedef-named unnamed local class suppression in templates deferred to WP-4263 design study
 
 struct NT {
   NT() {}

@@ -19,6 +19,7 @@
 
 mod scratch;
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -261,6 +262,66 @@ fn a_recorded_snapshot_serves_a_compile_that_does_not_record() {
     assert!(dump.stdout.contains("\n1:21-1:22  expr  'f' -> n::f@p.h:1:47"), "{}", dump.stdout);
 }
 
+/// WP-4189: a CTAD use after a restored explicit alias check keeps the
+/// guide's lookup rows, including the operator lookup's search record.
+#[test]
+fn alias_guide_cache_hits_replay_written_refs_after_pch_restore() {
+    let dir = scratch("alias-guide-carry");
+    std::fs::write(
+        dir.join("p.h"),
+        "\
+namespace n {
+struct S { using X = int; };
+constexpr int operator+(S, S) { return 1; }
+}
+template<class...> using Void = void;
+template<class U, class T> struct G { G(T) {} };
+template<class T> using Rhs = G<Void<typename T::X>, T>;
+template<class T> requires requires { typename T::X; } && (T{} + T{} == 1)
+using Req = G<void, T>;
+using WarmRhs = Rhs<n::S>;
+using WarmReq = Req<n::S>;
+",
+    )
+    .unwrap();
+    std::fs::write(dir.join("m.cpp"), "Rhs rhs{n::S{}};\nReq req{n::S{}};\n").unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let producer =
+            ["-std=c++20", compat, "-fkiln-written-refs", "-x", "c++-header", "p.h", "-o", "p.pch"];
+        let made = kiln(&dir, &producer);
+        assert_eq!(made.code, 0, "{}", made.stderr);
+
+        let dump = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let restored = kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+        assert_eq!(restored.code, 0, "{}", restored.stderr);
+        assert!(restored.stderr.contains("snapshot-timing: restore"), "{}", restored.stderr);
+        let included = kiln(&dir, &[&dump[..], &["-include", "p.h", "m.cpp"]].concat());
+        assert_eq!(included.code, 0, "{}", included.stderr);
+        assert_eq!(restored.stdout, included.stdout, "{compat}: PCH and textual dumps differ");
+        assert!(!restored.stdout.contains("spec-miss"), "{}", restored.stdout);
+
+        let rows = restored.stdout.lines();
+        for guide in ["<deduction guide for Rhs><n::S>", "<deduction guide for Req><n::S>"] {
+            assert!(
+                rows.clone()
+                    .any(|line| { line.contains("type  'X' -> n::S::X") && line.contains(guide) }),
+                "missing {guide} lookup after restore:\n{}",
+                restored.stdout
+            );
+        }
+        assert!(
+            rows.clone().any(|line| {
+                line.contains("operator  '+' -> n::operator+")
+                    && line.contains("spec=<deduction guide for Req><n::S>")
+                    && line.contains("search=operator+:member+unqualified+adl(")
+            }),
+            "missing cached operator lookup after restore:\n{}",
+            restored.stdout
+        );
+    }
+}
+
 const MODULE: &str = "export module rm;\nexport namespace rm { inline int one() { return 1; } }\n\
                       export inline int two() { return rm::one() + 1; }\n";
 const IMPORTER: &str = "import rm;\nint g() { return rm::one(); }\n";
@@ -377,9 +438,56 @@ fn without_key_lines(dump: &str) -> String {
     out
 }
 
-/// spec/ast.md §18.14.8: the sub-switch `-fkiln-written-ref-keys`
-/// changes no line of the dump but its own, on every compiling file of
-/// the corpus: with keys on, the only lines added are key lines.
+/// Compare the ordinary dump byte for byte, allowing a miss to disappear
+/// only if an actual concrete keyed row names its occurrence and owner.
+fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
+    let plain_on = without_key_lines(on);
+    if plain_on == off {
+        return Ok(());
+    }
+
+    let still_missing: HashSet<_> =
+        plain_on.lines().filter(|l| l.starts_with("spec-miss  ")).collect();
+    let mut plain_off = String::with_capacity(off.len());
+    for line in off.lines() {
+        if let Some((at, owner)) =
+            line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
+            && !still_missing.contains(line)
+        {
+            if !on.lines().any(|l| keyed_row_covers_miss(l, at, owner)) {
+                return Err(format!(
+                    "miss disappeared without a matching concrete keyed row: {line}"
+                ));
+            }
+        } else {
+            plain_off.push_str(line);
+            plain_off.push('\n');
+        }
+    }
+    if plain_off != plain_on {
+        return Err("the ordinary dump changed".to_owned());
+    }
+    Ok(())
+}
+
+fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
+    if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
+        return false;
+    }
+    let Some((row, key)) = line.split_once(" key=") else { return false };
+    let Some((_, target)) = row.split_once(" -> ") else { return false };
+    if matches!(target, "(dependent)" | "(unresolved)") {
+        return false;
+    }
+    // The key's kind precedes the owner and its arguments follow it.
+    key.split_once(':')
+        .and_then(|(_, key)| key.strip_prefix(owner))
+        .is_some_and(|args| args.starts_with('<'))
+}
+
+/// spec/ast.md §18.14.8: observing substitution keys preserves the main
+/// entries and ordinary specialization rows on every compiling corpus file.
+/// A miss can disappear only when a concrete key covers the same resolution.
 #[test]
 fn keys_leave_the_corpus_dump_unchanged() {
     let dir = scratch("keys-corpus");
@@ -416,10 +524,13 @@ fn keys_leave_the_corpus_dump_unchanged() {
             let _ = writeln!(failures, "{name}: exit {} / {}:\n{}", off.code, on.code, on.stderr);
             continue;
         }
-        if without_key_lines(&on.stdout) != off.stdout {
+        if [&off.stdout, &on.stdout].iter().any(|dump| dump.contains("spec=(translation unit)")) {
+            let _ = writeln!(failures, "{name}: a substitution miss has no template owner");
+        }
+        if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,
-                "{name}: the dump with keys differs\n--- off\n{}--- on\n{}",
+                "{name}: {problem}\n--- off\n{}--- on\n{}",
                 off.stdout, on.stdout
             );
         }
@@ -427,6 +538,31 @@ fn keys_leave_the_corpus_dump_unchanged() {
     }
     assert!(failures.is_empty(), "{failures}");
     assert!(checked >= 40, "only {checked} corpus files were compared");
+}
+
+/// Pin the comparison's sole exception with a concrete row in the dump
+/// format. The corpus also contains misses that persist in both modes.
+#[test]
+fn keys_can_cover_only_a_matching_miss() {
+    let ordinary = "5:17-5:21  type  'type' -> (dependent) in=P@5:8\n\
+                    5:17-5:21  type  'type' -> A::type@7:18 spec=P<A>@5:8\n";
+    let off = format!("spec-miss  5:17 spec=P@5:8\n{ordinary}");
+    let row = "5:17-5:21  type  'type' -> A::type@7:18 key=partial:P@5:8<A, void>\n";
+    let on = format!("{ordinary}{row}");
+    assert_eq!(compare_keys_dump(&off, &on), Ok(()));
+
+    for unrelated in [
+        row.replace("5:17-5:21", "5:16-5:20"),
+        row.replace("partial:P@5:8", "partial:P@5:9"),
+        row.replace("A::type@7:18", "(dependent)"),
+        row.replace("A::type@7:18", "(unresolved)"),
+        "keys  key=partial:P@5:8<A, void> rows=0\n".to_owned(),
+    ] {
+        assert!(compare_keys_dump(&off, &format!("{ordinary}{unrelated}")).is_err());
+    }
+    let changed = on.replace("spec=P<A>@5:8", "spec=P<B>@5:8");
+    assert!(compare_keys_dump(&off, &changed).is_err());
+    assert!(compare_keys_dump(ordinary, &off).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\
@@ -518,6 +654,98 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
             keyed.stdout
         );
     }
+}
+
+/// WP-4193: save an unmatched partial specialization and form its first
+/// match after restoring the producer's written head occurrences.
+#[test]
+fn partial_type_occurrences_round_trip_through_pch_and_module_image() {
+    let dir = scratch("partial-occurrences-carry");
+    let pattern = "\
+template<class...> using Void = void;\n\
+template<class T, int = sizeof(int), class = void> struct P {};\n\
+template<class T> struct P<T, sizeof(typename T::X), Void<typename T::X>> {\n\
+\x20 using Result = typename T::X;\n\
+};\n";
+    let use_pattern = "\
+struct S { using X = int; };\n\
+static_assert(__is_same(P<S>::Result, int));\n";
+    // Keep the producer's head and the consumer's use on matching lines
+    // in the header and module variants.
+    std::fs::write(dir.join("pattern.h"), format!("\n\n{pattern}")).unwrap();
+    std::fs::write(dir.join("part.cppm"), format!("export module part;\nexport {{\n{pattern}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("\n{use_pattern}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import part;\n{use_pattern}")).unwrap();
+
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let keyed_lines = |out: &Out, source: &str| {
+        assert!(!out.stdout.lines().any(|l| l.starts_with("spec-miss")), "{}", out.stdout);
+        let key = format!("key=partial:P@{source}:5:26<S, 4, void>");
+        let lines: Vec<_> = out.stdout.lines().filter(|l| l.contains(&key)).collect();
+        for (range, line) in ["5:50-5:51", "5:71-5:72"].into_iter().zip(lines.iter().copied()) {
+            let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
+            assert!(line.starts_with(&head), "expected {head}, got {line}");
+        }
+        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines[2], format!("keys  {key} rows=2"));
+        for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
+            assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
+        }
+        lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
+    };
+
+    let direct = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "pattern.h",
+        "direct.cpp",
+    ]);
+    let expected = keyed_lines(&direct, "pattern.h");
+
+    compile(&["-x", "c++-header", "pattern.h", "-o", "pattern.pch"]);
+    let restored = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "pattern.pch",
+        "direct.cpp",
+    ]);
+    assert!(
+        restored.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        restored.stderr
+    );
+    assert_eq!(keyed_lines(&restored, "pattern.h"), expected);
+
+    compile(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "part.cppm",
+        "-o",
+        "part.pcm",
+    ]);
+    let imported = compile(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=part=part.pcm",
+        "import.cpp",
+    ]);
+    assert!(
+        imported.stderr.contains("imported 'part' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
 }
 
 /// spec/ast.md §18.14.5: a module unit compiled with the table but

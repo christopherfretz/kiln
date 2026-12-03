@@ -2489,10 +2489,35 @@ impl<'a, 'c> View<'a, 'c> {
         self.ast.written_refs.ns_layout.as_deref().filter(|t| t.ready)
     }
 
+    /// Deduplicated `(primary_ns, effective_new_parent)` pairs for `rehome_ns`
+    /// entries that actually move a namespace to a different parent (last entry
+    /// for a namespace wins; no-op rehomes to the original parent are skipped).
+    fn effective_rehomes(&self) -> Vec<(DeclId, NsRef)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &(r, _) in self.cf.rehome_ns {
+            let primary = self.ns_primary(r);
+            if !seen.insert(primary) {
+                continue;
+            }
+            let orig = NsRef::Real(semantic_namespace(self.ast, primary));
+            let dest = self.parent(NsRef::Real(primary)).unwrap_or(NsRef::Real(self.ast.tu));
+            if dest != orig {
+                out.push((primary, dest));
+            }
+        }
+        out
+    }
+
     /// PP1 requires complete source evidence before certifying an edit.
     fn check_plain_runs(&self) -> Result<(), NsViewError> {
+        let rehomes = self.effective_rehomes();
         let Some(table) = self.layout_evidence() else {
-            if !(self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty()) {
+            if !(self.cf.new_ns.is_empty()
+                && self.cf.add.is_empty()
+                && self.cf.remove.is_empty()
+                && rehomes.is_empty())
+            {
                 tally(rule::MACRO_STATE_UNKNOWN);
                 return Err(NsViewError::MacroStateUnknown);
             }
@@ -2518,13 +2543,29 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(NsViewError::NotPlainText(d));
             }
         }
+        for &(primary, _) in &rehomes {
+            for o in ast.redecls_of(primary) {
+                if ast.decls.get(o).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
+                if ast.decl_extent(o).and_then(|e| table.plain_run(e.full)).is_none() {
+                    tally(rule::NOT_PLAIN_TEXT);
+                    return Err(NsViewError::NotPlainText(o));
+                }
+            }
+        }
         Ok(())
     }
 
     /// PP2/PP3. The floor is for the lookup tally harness until WP-4076.
     /// Production checks every placement by passing `None`.
     fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
-        if self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty() {
+        let rehomes = self.effective_rehomes();
+        if self.cf.new_ns.is_empty()
+            && self.cf.add.is_empty()
+            && self.cf.remove.is_empty()
+            && rehomes.is_empty()
+        {
             return Ok(());
         }
         let unknown = || {
@@ -2533,17 +2574,25 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let table = self.layout_evidence().ok_or_else(unknown)?;
         let history = table.macros.as_ref().ok_or_else(unknown)?;
+        if table.compiler_positions_unknown {
+            return Err(unknown());
+        }
         let floor = floor.map_or(Some(0), |at| history.epoch_at(at)).ok_or_else(unknown)?;
-        let has_hazards = !history.kept_hazards.is_empty();
+        let has_hazards = !history.kept_hazards.is_empty() || !table.compiler_hazards.is_empty();
         let position_error = || {
             tally(rule::POSITION_BUILTIN);
             NsViewError::PositionBuiltin
         };
-        self.check_generated_openings(floor, table, history)?;
-        for (adding, &(at, d)) in
-            self.cf.remove.iter().map(|r| (false, r)).chain(self.cf.add.iter().map(|r| (true, r)))
-        {
-            let d = self.using_of(d).unwrap_or(d);
+        self.check_generated_openings(floor, table, history, &rehomes)?;
+        let rehome_edits = rehomes.iter().flat_map(|&(primary, dest)| {
+            let orig = NsRef::Real(semantic_namespace(self.ast, primary));
+            self.ast.redecls_of(primary).flat_map(move |o| [(false, orig, o), (true, dest, o)])
+        });
+        let member_edits =
+            self.cf.remove.iter().map(|&(at, d)| (false, at, self.using_of(d).unwrap_or(d))).chain(
+                self.cf.add.iter().map(|&(at, d)| (true, at, self.using_of(d).unwrap_or(d))),
+            );
+        for (adding, at, d) in member_edits.chain(rehome_edits) {
             if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
@@ -2565,15 +2614,26 @@ impl<'a, 'c> View<'a, 'c> {
             let offset = source.offset_of(extent.lo);
             let end = source.offset_of(extent.hi);
             let hazards = history.hazards_after(source.file, offset);
+            let compiler_hazards = table.compiler_hazards_after(source.file, offset);
             let hazard_changes = if adding {
-                hazards.iter().any(|site| extent.lo < site.span.hi && site.span.lo < extent.hi)
+                hazards.iter().any(|site| {
+                    site.preprocessing && extent.lo < site.span.hi && site.span.lo < extent.hi
+                })
             } else {
                 // A physical cut can also delete an expansion that a
                 // different inclusion still keeps under the view.
                 history.counter_in(source.file, offset, end)
-                    || hazards
-                        .iter()
-                        .any(|site| site.end > offset && self.keeps_position_site(site.span, table))
+                    || hazards.iter().any(|site| {
+                        site.end > offset
+                            && self.keeps_position_site(site.span, table, &rehomes)
+                            && !(site.start >= end && table.is_safe_kept_hazard(*site))
+                            && !history.has_line_reset_between(*site, end)
+                    })
+                    || compiler_hazards.iter().any(|site| {
+                        site.end > offset
+                            && self.keeps_position_site(site.span, table, &rehomes)
+                            && !history.has_line_reset_between_range(site.start, site.span.lo, end)
+                    })
             };
             if hazard_changes {
                 return Err(position_error());
@@ -2583,11 +2643,9 @@ impl<'a, 'c> View<'a, 'c> {
             let destination = table
                 .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
                 .ok_or_else(unknown)?;
-            if destination
-                .hazards
-                .iter()
-                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
-            {
+            if destination.hazards.iter().any(|&(site, latest)| {
+                latest >= floor && self.keeps_position_site(site, table, &rehomes)
+            }) {
                 return Err(position_error());
             }
             let epoch = history.epoch_in(source, extent.lo);
@@ -2609,6 +2667,7 @@ impl<'a, 'c> View<'a, 'c> {
         floor: u32,
         table: &crate::written_refs::NsLayout,
         history: &kiln_source::macro_history::MacroHistory,
+        rehomes: &[(DeclId, NsRef)],
     ) -> Result<(), NsViewError> {
         use kiln_source::macro_history::MacroState;
         for n in self.cf.new_ns {
@@ -2619,7 +2678,10 @@ impl<'a, 'c> View<'a, 'c> {
             ];
             let names = names.into_iter().flatten().filter(|s| history.events.contains_key(s));
             let mut names = names.peekable();
-            if names.peek().is_none() && history.kept_hazards.is_empty() {
+            if names.peek().is_none()
+                && history.kept_hazards.is_empty()
+                && table.compiler_hazards.is_empty()
+            {
                 continue;
             }
             let scope = self.real_above(self.norm(n.parent));
@@ -2629,11 +2691,9 @@ impl<'a, 'c> View<'a, 'c> {
                 tally(rule::MACRO_STATE_UNKNOWN);
                 return Err(NsViewError::MacroStateUnknown);
             };
-            if destination
-                .hazards
-                .iter()
-                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
-            {
+            if destination.hazards.iter().any(|&(site, latest)| {
+                latest >= floor && self.keeps_position_site(site, table, rehomes)
+            }) {
                 tally(rule::POSITION_BUILTIN);
                 return Err(NsViewError::PositionBuiltin);
             }
@@ -2650,14 +2710,24 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
-    fn keeps_position_site(&self, span: Span, table: &crate::written_refs::NsLayout) -> bool {
-        self.cf.remove.iter().all(|&(_, d)| {
-            let d = self.using_of(d).unwrap_or(d);
+    fn keeps_position_site(
+        &self,
+        span: Span,
+        table: &crate::written_refs::NsLayout,
+        rehomes: &[(DeclId, NsRef)],
+    ) -> bool {
+        let outside = |d: DeclId| {
             self.ast
                 .decl_extent(d)
                 .and_then(|e| table.plain_run(e.full))
                 .is_none_or(|extent| span.lo < extent.lo || extent.hi < span.hi)
-        })
+        };
+        self.cf.remove.iter().all(|&(_, d)| outside(self.using_of(d).unwrap_or(d)))
+            && rehomes.iter().all(|&(primary, _)| {
+                self.ast
+                    .redecls_of(primary)
+                    .all(|o| self.ast.decls.get(o).has(DeclFlags::IMPLICIT) || outside(o))
+            })
     }
 
     /// Inclusive ranges of active translation epochs at member boundaries.
@@ -2683,6 +2753,7 @@ impl<'a, 'c> View<'a, 'c> {
                     Self::macro_gap_epochs(
                         run.span,
                         &blocks,
+                        table,
                         history,
                         &mut out.epochs,
                         &mut sensitive_gaps,
@@ -2702,6 +2773,7 @@ impl<'a, 'c> View<'a, 'c> {
                 Self::macro_gap_epochs(
                     span,
                     &blocks,
+                    table,
                     history,
                     &mut out.epochs,
                     &mut sensitive_gaps,
@@ -2725,8 +2797,24 @@ impl<'a, 'c> View<'a, 'c> {
                 // Compare positions in this inclusion to find the latest
                 // paste. The hazardous occurrence may be in another one.
                 let here = base.with_offset(site.end);
-                let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
+                let end = gaps.partition_point(|(_, _, span)| span.lo < here);
                 let latest = gaps[end - 1].2.hi.min(here);
+                let latest_off = latest.to_raw() - base.to_raw();
+                if (latest_off <= site.start && table.is_safe_kept_hazard(*site))
+                    || history.has_line_reset_between(*site, latest_off)
+                {
+                    continue;
+                }
+                out.hazards.push((site.span, history.epoch_at(latest)?));
+            }
+            for site in table.compiler_hazards_after(file, start) {
+                let here = base.with_offset(site.end);
+                let end = gaps.partition_point(|(_, _, span)| span.lo < here);
+                let latest = gaps[end - 1].2.hi.min(here);
+                let latest_off = latest.to_raw() - base.to_raw();
+                if history.has_line_reset_between_range(site.start, site.span.lo, latest_off) {
+                    continue;
+                }
                 out.hazards.push((site.span, history.epoch_at(latest)?));
             }
         }
@@ -2765,6 +2853,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn macro_gap_epochs(
         span: Span,
         blocks: &[Span],
+        table: &crate::written_refs::NsLayout,
         history: &kiln_source::macro_history::MacroHistory,
         epochs: &mut Vec<(u32, u32)>,
         sensitive_gaps: &mut Vec<(FileId, Loc, Span)>,
@@ -2775,7 +2864,10 @@ impl<'a, 'c> View<'a, 'c> {
                 let lo = lo.max(run.span.lo);
                 let hi = hi.min(run.span.hi);
                 epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
-                if !history.hazards_after(run.file, run.offset_of(lo)).is_empty() {
+                let off = run.offset_of(lo);
+                if !history.hazards_after(run.file, off).is_empty()
+                    || !table.compiler_hazards_after(run.file, off).is_empty()
+                {
                     sensitive_gaps.push((run.file, run.base, Span::new(lo, hi)));
                 }
             }

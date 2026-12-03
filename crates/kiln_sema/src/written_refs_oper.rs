@@ -438,6 +438,11 @@ impl Sema<'_, '_> {
     /// are dependent, a delete-expression whose operand is type-dependent
     /// ([temp.dep.expr]/3).
     fn written_alloc_dependent(&self, x: ExprId) -> bool {
+        // A dependent initializer can leave the allocation function fixed
+        // at definition time, including after class template argument deduction.
+        if self.written_alloc_fn(x).is_some() {
+            return false;
+        }
         let ex = &self.ast.exprs;
         match ex.get(x).kind() {
             ExprKind::CXXNewExpr => {
@@ -690,22 +695,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return;
         };
-        let Some(keys) = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0))) else {
-            // Template-to-template transforms without a spec key (such as
-            // deduction-guide synthesis, §18.9.2): preserve the pattern-node
-            // link on still-dependent rebuilt operator nodes so
-            // specializations of the synthesized template record rows.
-            if self.written_oper_still_dependent(rebuilt, arrow) {
-                for (slot, w) in (0u8..).zip(ws) {
-                    if let Some(w) = w {
-                        self.ast
-                            .written_refs
-                            .note_pattern_node(PatternNode::Oper(rebuilt, slot), w);
-                    }
-                }
-            }
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
@@ -735,16 +725,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(r));
             return;
         };
-        let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
-            if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
-                for (slot, w) in (0u8..).zip(ws) {
-                    if let Some(w) = w {
-                        self.ast.written_refs.note_pattern_node(PatternNode::Oper(r, slot), w);
-                    }
-                }
-            }
-            return;
-        };
+        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
@@ -767,9 +748,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, None);
             return;
         };
-        let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
-            return;
-        };
+        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(
@@ -822,7 +801,11 @@ impl Sema<'_, '_> {
                 _ => false,
             };
         if should_have_oper && !self.contains_errors(pattern) {
-            self.note_written_spec_miss(n.loc());
+            let resolved = rebuilt.is_some_and(|r| {
+                let n = self.ast.exprs.get(r);
+                !self.is_err_expr(r) && !n.deps().contains(ExprDeps::INSTANTIATION)
+            });
+            self.note_written_spec_miss(n.loc(), resolved);
         }
     }
 
@@ -902,31 +885,6 @@ impl Sema<'_, '_> {
                     self.note_keyed_still_dependent(w, keys.key, node, new);
                 }
             }
-        }
-    }
-
-    /// Whether rebuilt operator expression `r` is still dependent (the
-    /// `OperSel::Dependent` cases of `written_oper_sels` / `written_arrow_sels`),
-    /// used to carry pattern-node links across template-to-template transforms
-    /// that have no spec key.
-    fn written_oper_still_dependent(&self, r: ExprId, arrow: bool) -> bool {
-        let x = self.written_oper_peel(r);
-        if self.is_err_expr(x) {
-            return false;
-        }
-        let n = *self.ast.exprs.get(x);
-        if arrow {
-            return n.is_type_dependent() && n.kind() == ExprKind::CXXDependentScopeMemberExpr;
-        }
-        if n.is_type_dependent() {
-            return true;
-        }
-        match n.kind() {
-            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
-                self.written_alloc_fn(x).is_none() && self.written_alloc_dependent(x)
-            }
-            ExprKind::DependentCoawaitExpr => true,
-            _ => false,
         }
     }
 

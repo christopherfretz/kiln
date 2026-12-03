@@ -500,6 +500,7 @@ impl Sema<'_, '_> {
         kind: LookupKind,
         prov: bool,
     ) -> (Found, WalkProvenance) {
+        kiln_ast::expr::note_search_steps(1);
         let mut p = WalkProvenance::default();
         if self.is_dependent_ctx(ctx) {
             // [temp.dep.type]/6: nothing is known about a dependent scope.

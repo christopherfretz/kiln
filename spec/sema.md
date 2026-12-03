@@ -4603,7 +4603,31 @@ instantiation unless stated.
     is dropped with "'deprecated' attribute on anonymous namespace
     ignored" [-Wignored-attributes]. A deprecated namespace is a
     deprecated context.
-  - `maybe_unused` suppresses unused warnings.
+    Subject filtering (WP-4169): `act_on_namespace_attrs` runs clang's
+    subject checks (`check_namespace_attr` and the shared attribute
+    checkers) before attaching attributes to a `NamespaceDecl`, dropping
+    every attribute clang drops on namespaces (`maybe_unused`, `unused`,
+    `nodiscard`, `warn_unused_result`, `weak`, `used`, `noinline`,
+    `always_inline`, `cold`, `hot`, `packed`, `section`, `noreturn`,
+    statement attributes, class B attributes, etc.) with clang's exact
+    diagnostic wording while keeping attributes clang attaches to a
+    `NamespaceDecl` (`deprecated`, `unavailable`, `visibility`,
+    `type_visibility`, `abi_tag` on inline named namespaces, `annotate`,
+    GNU `aligned`, `const`, `pure`, `may_alias`, `selectany`,
+    `no_caller_saved_registers`).
+  - `maybe_unused` (`AttrKind::MAYBE_UNUSED`) and GNU `unused`
+    (`__attribute__((unused))`, `[[gnu::unused]]`, and `#pragma unused(...)`,
+    `AttrKind::UNUSED`) suppress unused-entity warnings. Under the
+    default-off `-Wused-but-marked-unused` (`Group::UsedButMarkedUnused`,
+    `DiagId::sema_used_but_marked_unused`, WP-4162), referencing a
+    declaration marked with GNU `unused` or `#pragma unused(...)` warns
+    `'<name>' was marked unused but was used` (matching clang's
+    `DiagnoseUseOfDecl`, and `ActOnPragmaUnused` when `#pragma unused`
+    names an already-used variable), whereas C++17 `[[maybe_unused]]`
+    remains silent. Uses inside a function whose immediate enclosing
+    function declaration (`self.func`) is itself marked `unused` or
+    `maybe_unused` are suppressed, while uses inside a nested lambda or
+    local-class member function still warn.
   - `alignas` is validated as a power of two and fed into layout
     (`check_alignment_expr`). `requested alignment is not a power of 2`
     and `requested alignment must be ... or smaller` are reported at the

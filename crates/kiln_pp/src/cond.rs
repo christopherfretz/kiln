@@ -57,6 +57,12 @@ pub trait IfContext {
 
 /// Evaluates the controlling expression of `#if` / `#elif`.
 pub trait IfEvaluator {
+    /// Stable digest of the inputs to condition evaluation. An unknown
+    /// evaluator's decisions cannot certify header-unit constant reuse.
+    fn header_input_digest(&self) -> Option<u64> {
+        None
+    }
+
     /// Reads the expression from `cx` and returns whether the group is
     /// included. Errors are reported through `cx`; an erroneous
     /// expression evaluates to `false`.

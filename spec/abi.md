@@ -1084,28 +1084,19 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef-named unnamed local classes in templates**
-  (`is_suppressed_local_anon_tag`, WP-4122): when clang instantiates a
-  function template, generic lambda, or member function of a class
-  template containing `typedef struct { ... } L;`, it instantiates the
-  local class, its inline member function bodies, and any template
-  specializations instantiated from inside `L`'s definition before
-  instantiating the sibling `typedef` that sets `TypedefNameForAnonDecl`.
-  Entities lexically inside `L` (non-implicit user-written member
-  functions, nested local classes/enums' methods, and generic lambda
-  specializations) and template specializations (functions, generic
-  lambdas, variable templates and their `_ZGV` guards, and class-template
-  static data members / methods) whose point of instantiation lies inside
-  `L`'s definition `[r_loc .. td_loc)` therefore mangle `L` as `Ut_` /
-  `Ut<n>_` (or `$_N` when internal), whereas specializations first
-  instantiated outside `L` (such as passing `L{}` or an escaping
-  `auto`-returned local type from the enclosing template), implicit
-  special members (`C2`/`aS`/`D2`), static locals, non-generic lambda
-  `operator()`, vtables/RTTI, non-template functions, and class-template
-  members see `1L` (plus the shared unnamed-tag discriminator `_<n>` when
-  another unnamed local tag precedes `L`). Checked by
-  `tests/mangle/local_anon_class_template.cpp`. (Alias-named unnamed
-  classes `using L = struct { ... };` are tracked separately in WP-4237.)
+- **Typedef-named unnamed local classes** (WP-4122): function-local
+  unnamed classes with a `typedef` name for linkage participate in the
+  function's shared unnamed-tag numbering (`unnamed_tag_ctx`), so a
+  subsequent unnamed local class gets `Ut0_` and a subsequent
+  typedef-named unnamed local class gets the shared unnamed-tag
+  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`). Template
+  instantiation suppression (`Ut_` vs `1L` inside instantiated
+  typedef-named local classes) is tracked separately in WP-4263
+  (`tests/conformance/temp.deduct/local-anon-class-template-mangle-ir.cpp`,
+  xfail), and alias-named unnamed classes `using L = struct { ... };` are
+  tracked separately in WP-4237
+  (`tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`,
+  xfail).
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

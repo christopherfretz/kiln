@@ -1178,47 +1178,8 @@ pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) ->
         return decl_name(ast, d);
     }
     let mut m = Mangler::new(ast, anon, "_Z");
-    let first = ast.first(d);
-    let n = ast.decls.get(first);
-    let is_fn = is_function_kind(n.kind());
-    let is_nonlocal_var = n.kind() == DeclKind::Var && enclosing_function(ast, first).is_none();
-    let in_lambda = effective_ctx(ast, first).is_some_and(|c| ast.closure_lambda(c).is_some());
-    let is_spec = ast.spec_info(first).is_some();
-    if (is_fn && !n.has(DeclFlags::IMPLICIT) && (!in_lambda || is_spec)) || is_nonlocal_var {
-        m.local_anon_mangle_ctx = Some((first, spec_point_of_instantiation(ast, first)));
-    }
     m.encoding(d, v);
     m.out
-}
-
-/// First valid point-of-instantiation location for specialization `d` (or the
-/// enclosing class template specialization for one of its members) (WP-4122).
-fn spec_point_of_instantiation(ast: &Ast, d: DeclId) -> kiln_source::Loc {
-    let first = ast.first(d);
-    if let Some((_, s)) = ast.spec_info(first)
-        && s.point_of_instantiation != kiln_source::Loc::INVALID
-    {
-        return s.point_of_instantiation;
-    }
-    if let Some((_, m)) = ast.member_spec_info(first)
-        && m.point_of_instantiation != kiln_source::Loc::INVALID
-    {
-        return m.point_of_instantiation;
-    }
-    if let Some(c) = effective_ctx(ast, first) {
-        let cf = ast.first(c);
-        if let Some((_, s)) = ast.spec_info(cf)
-            && s.point_of_instantiation != kiln_source::Loc::INVALID
-        {
-            return s.point_of_instantiation;
-        }
-        if let Some((_, m)) = ast.member_spec_info(cf)
-            && m.point_of_instantiation != kiln_source::Loc::INVALID
-        {
-            return m.point_of_instantiation;
-        }
-    }
-    kiln_source::Loc::INVALID
 }
 
 /// The `<template-args>` of argument list `list` on its own (`I ... E`,
@@ -1543,13 +1504,6 @@ struct Mangler<'a, 'b> {
     /// <abi-tags> are not written (clang mangles the `TemplateDecl`,
     /// which carries no `abi_tag`; the attribute is on its pattern).
     untagged: Option<DeclId>,
-    /// Top-level declaration and point-of-instantiation context for WP-4122
-    /// typedef-named unnamed local class suppression: `Some((first_decl, poi))`
-    /// for non-implicit user-written functions (excluding non-generic lambda
-    /// `operator()`), generic lambda specializations, and non-local variables.
-    /// `None` for implicit special members, static locals, non-generic lambda
-    /// `operator()`, and RTTI/vtables.
-    local_anon_mangle_ctx: Option<(DeclId, kiln_source::Loc)>,
     /// A name GCC 16.1 does not mark unit-local, or one whose marking
     /// cannot be established, was written: a `$_N` class without linkage
     /// whose context is not a function, or an entity with internal
@@ -1687,7 +1641,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
             ttp_scope: Vec::new(),
             class_scope: Vec::new(),
             untagged: None,
-            local_anon_mangle_ctx: None,
             no_marker: false,
             marker_check: false,
             encoding_stack: Vec::new(),
@@ -2335,61 +2288,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     // ---- names ---------------------------------------------------------
 
-    /// Whether instantiated function-local unnamed class `r` should omit its
-    /// typedef linkage name (`Ut_` / `$_N` instead of `1L`) while mangling the
-    /// current top-level entity (WP-4122).
-    ///
-    /// When clang instantiates a function template (or generic lambda or member
-    /// function of a class template) containing `typedef struct { ... } L;`, it
-    /// instantiates the local `CXXRecordDecl`, its inline member function
-    /// bodies, and any specializations instantiated from inside `L`'s
-    /// definition before binding `TypedefNameForAnonDecl` on the sibling
-    /// `TypedefDecl`. Entities lexically inside `L` (non-implicit user-written
-    /// methods, nested local classes/enums' methods, and generic lambda
-    /// specializations) and specializations whose point of instantiation lies
-    /// inside `L`'s definition `[r_loc .. td_loc)` therefore mangle `L` as
-    /// `Ut_` (or `$_N`), whereas specializations first instantiated outside `L`
-    /// (e.g. an escaping `auto`-returned local type), implicit special members,
-    /// static locals, non-generic lambda `operator()`, RTTI/vtables, and
-    /// non-template functions keep `1L`.
-    fn is_suppressed_local_anon_tag(&self, r: DeclId) -> bool {
-        let Some((top, poi)) = self.local_anon_mangle_ctx else {
-            return false;
-        };
-        let ast = self.ast;
-        let r = ast.first(r);
-        let rn = ast.decls.get(r);
-        if rn.kind() != DeclKind::CXXRecord
-            || !rn.name().is_empty()
-            || ast.instantiated_from(r).is_none()
-        {
-            return false;
-        }
-        let Some(td) = ast.decls.typedef_for_anon(r) else {
-            return false;
-        };
-        if !effective_ctx(ast, r).is_some_and(|c| is_function_kind(ast.decls.get(c).kind())) {
-            return false;
-        }
-        let mut cur = effective_ctx(ast, top);
-        for _ in 0..256 {
-            let Some(c) = cur else { break };
-            if ast.first(c) == r {
-                return true;
-            }
-            cur = effective_ctx(ast, c);
-        }
-        if poi != kiln_source::Loc::INVALID {
-            let r_loc = rn.loc().to_raw();
-            let td_loc = ast.decls.get(td).loc().to_raw();
-            let p = poi.to_raw();
-            if r_loc <= p && p < td_loc {
-                return true;
-            }
-        }
-        false
-    }
-
     /// <name> of an entity.
     fn name(&mut self, d: DeclId, v: Structor) {
         let ast = self.ast;
@@ -2422,10 +2320,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if local_tag_key(ast, r).is_some() {
                 let i = self.anon.local_tag(ast, r);
                 push_discriminator(&mut self.out, i);
-            } else if !self.is_suppressed_local_anon_tag(r)
-                && ast.decls.typedef_for_anon(r).is_some()
-                && unnamed_tag_ctx(ast, r).is_some()
-            {
+            } else if ast.decls.typedef_for_anon(r).is_some() && unnamed_tag_ctx(ast, r).is_some() {
                 let i = self.anon.unnamed_tag(ast, r);
                 push_discriminator(&mut self.out, i);
             }
@@ -2880,11 +2775,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.source_name("_GLOBAL__N_1");
                     return;
                 }
-                let nm = if self.is_suppressed_local_anon_tag(d) {
-                    String::new()
-                } else {
-                    decl_name(ast, d)
-                };
+                let nm = decl_name(ast, d);
                 if let Some(dc) = crate::mangle_decomp::decomposition_name(ast, d) {
                     self.out.push_str(&dc);
                 } else if nm.is_empty()
