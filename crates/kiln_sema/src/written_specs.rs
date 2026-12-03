@@ -141,49 +141,63 @@ impl Sema<'_, '_> {
             .filter(|scope| scope.depth == self.inst.stack.len())
     }
 
-    /// Patch the exact written occurrence of an interned type. The rebuild
+    /// Find the exact written occurrence of an interned type. The rebuild
     /// walks types in their written order, including types inside expressions.
     /// Its cursor is shared by the nested rebuilds and confined to the
     /// decl-specifiers, so a suffix using the same type cannot supply a row.
-    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
-        let &[entity] = found.decls.as_slice() else { return };
-        if found.ambiguity.is_some() {
-            return;
-        }
-        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+    fn ci_type_occurrence(&mut self, ty: QualType) -> Option<(Loc, WrittenRefId)> {
+        let scope = self.key_scopes.current_instantiation_rebuild.as_mut()?;
         if scope.depth != self.inst.stack.len() {
-            return;
+            return None;
         }
         let ty = ty.without_quals();
         let next = scope.next_type.entry(ty).or_insert(scope.entries.start);
         let refs = &self.ast.written_refs;
         let matched = refs.iter_range(*next..scope.entries.end).find_map(|(id, _)| {
-            let node = PatternNode::Type(ty, refs.name_lo(id));
-            (refs.pattern_entry(node) == Some(id)).then_some((node, id))
+            let at = refs.name_lo(id);
+            (refs.pattern_entry(PatternNode::Type(ty, at)) == Some(id)).then_some((at, id))
         });
-        if let Some((node, id)) = matched {
-            *next = id.index() + 1;
+        *next = matched.map_or(scope.entries.end, |(_, id)| id.index() + 1);
+        matched
+    }
+
+    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
+        let &[entity] = found.decls.as_slice() else { return };
+        if found.ambiguity.is_none()
+            && let Some((at, id)) = self.ci_type_occurrence(ty)
+        {
             self.resolve_written_ci_name(
                 id,
-                Some(node),
+                Some(PatternNode::Type(ty.without_quals(), at)),
                 entity,
                 found.found.first().copied(),
                 None,
             );
-        } else {
-            *next = scope.entries.end;
         }
     }
 
-    /// An identifier in a dependent qualifier has a written location but
-    /// no type pattern node. Match its exact component and recording batch.
-    pub(crate) fn note_ci_nns(&mut self, nns: NnsId, found: &crate::lookup::Found) {
+    /// Substitution of the rebuilt dependent type must use the same token
+    /// as the written type, even if another declaration used the rebuilt
+    /// type before this out-of-line definition.
+    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+        let rebuilt = rebuilt.without_quals();
+        if rebuilt != original.without_quals()
+            && let Some((at, id)) = self.ci_type_occurrence(original)
+        {
+            self.note_written_loc(WrittenKey::Type(rebuilt), at);
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
+        }
+    }
+
+    /// A dependent qualifier has a written location but no type pattern
+    /// node. For a template-id, its type key gives the name's location.
+    pub(crate) fn note_ci_qualifier(&mut self, key: WrittenKey, found: &crate::lookup::Found) {
         let &[entity] = found.decls.as_slice() else { return };
         if found.ambiguity.is_some() || !self.in_written_current_instantiation_rebuild() {
             return;
         }
         let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_ref() else { return };
-        let Some(locs) = self.templ.written_locs.get(&WrittenKey::Nns(nns)) else { return };
+        let Some(locs) = self.templ.written_locs.get(&key) else { return };
         let refs = &self.ast.written_refs;
         let id = refs.iter_range(scope.entries.clone()).find_map(|(id, r)| {
             (r.role == RefRole::Nns
