@@ -9316,7 +9316,7 @@ defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
-### 18.16 Lookup routes of the selected function (WP-3885)
+### 18.16 Lookup routes (WP-3885, WP-4142)
 
 Requested by a tooling client that moves `using detail::operator|;` or
 other namespace-scope declarations across namespaces: knowing only the
@@ -9342,6 +9342,8 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   member calls);
 - an unqualified non-call expression selecting a non-member function,
   such as `&f` or a function-to-pointer conversion;
+- a namespace-qualified name, including intermediate qualifier components
+  and the terminal name ([namespace.qual]/2, WP-4142);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -9374,7 +9376,7 @@ therefore information, never a hole: `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a qualified name or a non-call member access;
+  such as a class-qualified name or a non-call member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a member or built-in winner, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
@@ -9417,18 +9419,49 @@ by each rewritten name whose candidates were considered
 operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
 `[operator==]`).
 
-#### 18.16.4 Routes of the selected function (C1–C6)
+#### 18.16.4 Route records (C1–C6)
 
 `routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
 and `RouteKind` is:
 
-- `Ordinary { scope: DeclId, udir: Option<UdirPath> }`, where `udir` is
+- `Ordinary { scope: DeclId, udir: Option<UdirPath>, path: QualPath }`, where `udir` is
   the path of using-directives that made `found` visible, if any, and
   `scope` is the namespace, translation unit, or function owning the block
   scope in which `found` appears to ordinary lookup (see "Directive
   paths" below);
 - `AdlNamespace { ns: DeclId }`;
-- `AdlFriend { class: DeclId }`.
+- `AdlFriend { class: DeclId }`;
+- `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
+  under [namespace.qual]/2.
+
+**Namespace steps (WP-4142).** `WrittenRefs::qual_steps(&Route)` and
+`Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
+ordered slice of `QualStep`. `Udir(d)` follows a using-directive.
+`Ast::using_directive_scopes(d)` returns its inhabiting scope and
+nominated namespace, with namespace reopenings represented by their
+primary contexts. `Inline(n)` enters the inline namespace `n` from
+its enclosing namespace. The steps interleave in lookup order. For
+example, a directive to a namespace whose inline namespace contains
+the found name yields `Udir(d), Inline(n)`.
+
+A `Qualified` route starts with the actual namespace `ns` named by the
+qualifier. If the qualifier names an alias, the route starts at its
+target and the qualifier row still names the alias. The path ends in
+the namespace whose lookup table holds `found`, including its
+`UsingShadow` when present. An empty path means the declaration was
+found in `ns` itself. Every found declaration in an overload or
+ambiguous set has its own route. Qualifier components and terminal
+names each record the lookup of that component. A component looked up
+in a class is outside this rule. Unknown paths make the set incomplete.
+
+An `Ordinary` route retains its `scope` and `udir` description. When
+its lookup enters an inline namespace, `path` records the namespace
+steps, including any directive hops. Directive-only ordinary routes
+continue to use `udir`. The dump prints a qualified route as
+`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
+before the arrow for nonempty paths. Ordinary routes with inline steps
+append the same field after any existing `udir=` field. PCH and BMI
+carry the path steps and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
 of one directive or `Chain(UdirChainId)` for two or more; the table
@@ -9553,10 +9586,14 @@ visible redeclaration in the lookup scope (for example, an `extern "C"`
 redeclaration in the associated namespace or a block-local `extern`
 function declaration).
 
-- **C1:** `routes` is non-empty iff a non-member function was selected.
+- **C1:** a qualified namespace route set is non-empty when namespace
+  lookup found a declaration. For the other route sets, `routes` is
+  non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
   with `ROUTES_COMPLETE` set.
-- **C2:** all routes are listed; there is no first-wins. The same
+- **C2:** a qualified route set records the first verified path for every
+  found declaration in discovery order. An ordinary or ADL route set
+  lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
   gets one `Route` per distinct route.
@@ -9569,7 +9606,7 @@ function declaration).
   namespace of the using-declaration; a function declared in an inline
   namespace `v1` gets no second route through its enclosing namespace).
   For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
-  `Ordinary { scope, udir }`, when `udir` is `Some`, every directive of
+  `Ordinary { scope, udir, path }`, when `udir` is `Some`, every directive of
   the path is a `UsingDirective`, the last one's nominated namespace
   encloses `found` (up to inline namespaces), each earlier one nominates
   the namespace (up to inline namespaces) holding the next, and `scope`
@@ -9577,7 +9614,8 @@ function declaration).
   namespace; when `udir` is `None`,
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
-  `found`.
+  `found`. A `Qualified { ns, path }` follows the path from `ns` to the
+  actual namespace lookup table that contains `found`.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.

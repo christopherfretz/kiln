@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4142)
+
+- Written-reference routes record namespace-qualified lookup, including
+  using-directive and inline-namespace steps. Ordinary routes also expose
+  inline steps and retain their existing using-directive paths.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the

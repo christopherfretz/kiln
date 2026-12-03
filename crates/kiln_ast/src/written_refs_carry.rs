@@ -34,7 +34,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
+    OperSearch, OperSearchId, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
     REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RootSlot,
     RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef,
     SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
@@ -59,6 +59,7 @@ pub struct WrittenRefsSection {
     route_items: Vec<Route>,
     udir_chains: Vec<UdirChainRec>,
     udir_chain_items: Vec<DeclId>,
+    qual_paths: Vec<Box<[QualStep]>>,
     udir_cache: Vec<((DeclId, DeclId), Option<DeclId>)>,
     designators: Vec<(Loc, WrittenRefId)>,
     specs: Vec<SpecRef>,
@@ -150,6 +151,7 @@ impl WrittenRefs {
             route_items: self.route_items.clone(),
             udir_chains: self.udir_chains.clone(),
             udir_chain_items: self.udir_chain_items.clone(),
+            qual_paths: self.qual_paths.clone(),
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
@@ -367,6 +369,7 @@ impl WrittenRefs {
         }
         let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
         let udir_chain_index = Self::validate_udir_chains(&s)?;
+        let qual_path_index = Self::validate_qual_paths(&s)?;
         let route_index = Self::validate_routes(&s)?;
         let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
@@ -402,6 +405,8 @@ impl WrittenRefs {
             udir_chains: s.udir_chains,
             udir_chain_items: s.udir_chain_items,
             udir_chain_index,
+            qual_paths: s.qual_paths,
+            qual_path_index,
             udir_cache: s.udir_cache.into_iter().collect(),
             designators: s.designators.into_iter().collect(),
             inst_target: None,
@@ -488,6 +493,22 @@ impl WrittenRefs {
         Ok(index)
     }
 
+    fn validate_qual_paths(
+        s: &WrittenRefsSection,
+    ) -> Result<HashMap<Box<[QualStep]>, QualPath>, &'static str> {
+        let mut index = HashMap::with_capacity(s.qual_paths.len());
+        for (i, steps) in s.qual_paths.iter().enumerate() {
+            let mut seen = FxHashSet::default();
+            if steps.is_empty() || !steps.iter().all(|&step| seen.insert(step)) {
+                return Err("an empty namespace lookup path or a repeated step");
+            }
+            if index.insert(steps.clone(), QualPath::from_index(i)).is_some() {
+                return Err("a namespace lookup path interned twice");
+            }
+        }
+        Ok(index)
+    }
+
     fn validate_routes(
         s: &WrittenRefsSection,
     ) -> Result<HashMap<RouteSetKey, RouteSetId>, &'static str> {
@@ -499,6 +520,15 @@ impl WrittenRefs {
         };
         if !s.route_items.iter().all(chain_ok) {
             return Err("a route's directive chain out of range");
+        }
+        let path_ok = |r: &Route| match r.kind {
+            RouteKind::Ordinary { path, .. } | RouteKind::Qualified { path, .. } => {
+                path.index().is_none_or(|i| i < s.qual_paths.len())
+            }
+            _ => true,
+        };
+        if !s.route_items.iter().all(path_ok) {
+            return Err("a route's namespace lookup path out of range");
         }
         for &name in &s.route_names {
             let Some(n) = DeclName::from_raw(name.to_raw()) else {
@@ -696,6 +726,7 @@ impl Ast {
         let checked = self
             .check_ids(&sub)
             .and_then(|()| self.check_ref_udir_paths(&s))
+            .and_then(|()| self.check_qual_path_decls(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -764,6 +795,28 @@ impl Ast {
                     }
                 }
                 _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks namespace path declarations after their IDs are range checked.
+    fn check_qual_path_decls(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        for &step in s.qual_paths.iter().flat_map(|path| path.iter()) {
+            let valid = match step {
+                QualStep::Udir(d) => self.decls.get(d).kind() == DeclKind::UsingDirective,
+                QualStep::Inline(d) => self.decls.namespace(d).is_some_and(|n| n.is_inline()),
+            };
+            if !valid {
+                return Err("a namespace lookup path step naming the wrong declaration kind");
+            }
+        }
+        for route in &s.route_items {
+            if let RouteKind::Qualified { ns, .. } = route.kind
+                && ns != self.tu
+                && self.decls.get(ns).kind() != DeclKind::Namespace
+            {
+                return Err("a qualified lookup route that does not start at a namespace");
             }
         }
         Ok(())
@@ -1786,7 +1839,7 @@ mod tests {
 
         let names = [DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)];
         let routes = [
-            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: None } },
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: None, path: QualPath::EMPTY } },
             Route { found: tu, kind: RouteKind::AdlNamespace { ns: tu } },
         ];
         let rs = ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE);
@@ -1857,9 +1910,9 @@ mod tests {
         let routes = [
             Route {
                 found: tu,
-                kind: RouteKind::Ordinary { scope: tu, udir: Some(UdirPath::One(d1)) },
+                kind: RouteKind::Ordinary { scope: tu, udir: Some(UdirPath::One(d1)), path: QualPath::EMPTY },
             },
-            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: Some(chain) } },
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: Some(chain), path: QualPath::EMPTY } },
         ];
         assert_eq!(t.route_udirs(&routes[0]), &[d1]);
         assert_eq!(t.route_udirs(&routes[1]), &[d1, d2, d3]);

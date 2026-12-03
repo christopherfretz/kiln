@@ -2136,7 +2136,8 @@ fn verify_routes_and_bringers_in(
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
-        AdlSet, QualLink, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, SUBST_DEPENDENT,
+        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, Route, RouteKind,
+        SUBST_DEPENDENT,
     };
 
     let sm = SourceManager::new();
@@ -2364,13 +2365,16 @@ fn verify_routes_and_bringers_in(
         if complete {
             route_checked += 1;
             let nonmember = is_nonmember_fn(entity);
-            // C1: routes are non-empty iff a non-member function was selected.
+            // C1: an ordinary or ADL route must select a non-member function.
+            // Qualified namespace routes can also name types, variables, or an
+            // overload set whose selected entity is not yet known.
+            let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
             if nonmember && routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-member {entity:?} has empty complete routes"
                 ));
             }
-            if !nonmember && !routes.is_empty() {
+            if !nonmember && !qualified && !routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-nonmember {entity:?} ({how:?}) has routes {routes:?}"
                 ));
@@ -2405,7 +2409,7 @@ fn verify_routes_and_bringers_in(
                 }
             }
         }
-        // C4: every AdlNamespace/AdlFriend route is in `adl_set` and exact declaring ns.
+        // C4: every route reaches the actual lookup table of its raw result.
         for rt in routes {
             match rt.kind {
                 RouteKind::AdlNamespace { ns } => {
@@ -2429,7 +2433,38 @@ fn verify_routes_and_bringers_in(
                         ));
                     }
                 }
-                RouteKind::Ordinary { scope, udir } => {
+                RouteKind::Qualified { ns, .. } => {
+                    if !matches!(
+                        ast.decls.get(ns).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) {
+                        bad.push(format!(
+                            "{label}: C4 violated: Qualified start {ns:?} is not a namespace"
+                        ));
+                    }
+                    let terminal = ast.qual_steps(rt).iter().try_fold(ns, |current, step| {
+                        let (from, to) = match *step {
+                            QualStep::Udir(dir) => ast.using_directive_scopes(dir)?,
+                            QualStep::Inline(child) => {
+                                if !ast.is_inline_namespace(child) {
+                                    return None;
+                                }
+                                let parent = ast.decls.get(child).ctx()?;
+                                (ast.primary_context(parent), ast.primary_context(child))
+                            }
+                        };
+                        (from == current).then_some(to)
+                    });
+                    let found_ns = enclosing_ns(rt.found).map(|scope| ast.primary_context(scope));
+                    if terminal.is_none() || terminal != found_ns {
+                        bad.push(format!(
+                            "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_ns:?}",
+                            ast.qual_steps(rt),
+                            rt.found
+                        ));
+                    }
+                }
+                RouteKind::Ordinary { scope, udir, .. } => {
                     let scope_kind = ast.decls.get(scope).kind();
                     if udir.is_some() {
                         // WP-3961: every directive of the path is one, each

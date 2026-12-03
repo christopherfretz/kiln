@@ -136,6 +136,9 @@ pub(crate) struct UdirArrival {
 /// (spec/ast.md §18.7.1), returned beside its [`Found`] when asked for.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkProvenance {
+    /// A qualified namespace lookup's name and its final raw candidates.
+    /// The candidates follow the actual lookup's order and retain shadows.
+    pub qualified: Option<(DeclName, Vec<DeclId>)>,
     /// Each declaration a nominated namespace contributed in the scope
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
@@ -492,8 +495,13 @@ impl Sema<'_, '_> {
         if prov {
             p.scope = Some(ctx);
         }
+        let record_qualified = prov
+            && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
         let found = self.lookup_in_dn(ctx, name, kind);
         if !found.is_empty() || self.ast.lookup.has_no_using_directives() {
+            if record_qualified {
+                p.qualified = Some((name, found.found.clone()));
+            }
             return (found, p);
         }
         // [namespace.qual]/2: when `ctx` (with its inline namespace set)
@@ -534,7 +542,11 @@ impl Sema<'_, '_> {
         if p.udirs.is_empty() {
             p.udir_graph.clear();
         }
-        (self.filter(v, kind), p)
+        let found = self.filter(v, kind);
+        if record_qualified {
+            p.qualified = Some((name, found.found.clone()));
+        }
+        (found, p)
     }
 
     /// Unqualified lookup of `name` from the current scope

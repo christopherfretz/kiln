@@ -10,7 +10,7 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RangeFault,
+    QualLink, QualPath, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RangeFault,
     RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
     WrittenRef, WrittenRefId,
 };
@@ -1745,7 +1745,7 @@ impl Sema<'_, '_> {
         let mut ok = true;
         for &raw in own_raws {
             if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
-                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY } };
                 if !routes.contains(&rt) {
                     routes.push(rt);
                 }
@@ -1778,7 +1778,7 @@ impl Sema<'_, '_> {
         if p.in_block {
             for &raw in &p.block_raws {
                 if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
-                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY } };
                     if !routes.contains(&rt) {
                         routes.push(rt);
                     }
@@ -1793,7 +1793,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 let Some(raw) = self.module_visible_redecl(raw) else { continue };
-                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY } };
                 if !routes.contains(&rt) {
                     routes.push(rt);
                 }
@@ -1860,7 +1860,7 @@ impl Sema<'_, '_> {
                     if hn != n {
                         continue;
                     }
-                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir } };
+                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir, path: QualPath::EMPTY } };
                     if !routes.contains(&rt) && !found.iter().any(|(_, r)| *r == rt) {
                         found.push((dirs.clone(), rt));
                     }

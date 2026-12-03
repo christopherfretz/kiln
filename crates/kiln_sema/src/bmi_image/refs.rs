@@ -36,7 +36,7 @@ use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, REF_DEPENDENT,
     REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
-    RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL,
+    QualPath, QualStep, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL,
     SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
     SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome, SubstRef,
     TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
@@ -57,7 +57,8 @@ const Q_SPEC: u32 = NONE - 2;
 const ADL_SET_BYTES: usize = 5 * 4;
 const ROUTE_SET_BYTES: usize = 1 + 2 * 4;
 const ROUTE_NAME_BYTES: usize = 1 + 4;
-const ROUTE_ITEM_BYTES: usize = 1 + 3 * 4;
+const ROUTE_ITEM_BYTES: usize = 1 + 4 * 4;
+const QUAL_STEP_BYTES: usize = 1 + 4;
 const ENTRY_BYTES: usize = 9 * 4 + 4;
 const SPEC_BYTES: usize = 8 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
@@ -93,15 +94,23 @@ pub(super) struct AdlSetRec {
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
-/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain), `found`
+/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain, `4 = Qualified`), `found`
 /// declaration word, `a` (`scope`/`ns`/`class`), `b` (`udir` or `NONE`;
-/// for tag 3 an index into `route_chains`, WP-3961).
+/// for tag 3 an index into `route_chains`, WP-3961), and the optional
+/// `path` index (WP-4142).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct RouteImgRec {
     tag: u8,
     found: u32,
     a: u32,
     b: u32,
+    path: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum QualStepRec {
+    Udir(u32),
+    Inline(u32),
 }
 
 /// One interned route set (spec/ast.md §18.16, WP-3885): `flags`
@@ -225,6 +234,7 @@ pub(super) struct RefsRec {
     /// Shared directive chains for tag-3 routes and independent paths:
     /// declaration words, two or more each (spec/ast.md §18.16.4).
     route_chains: Vec<Vec<u32>>,
+    route_qual_paths: Vec<Vec<QualStepRec>>,
     route_sets: Vec<RouteSetImgRec>,
     entries: Vec<EntryRec>,
     specs: Vec<SpecRec>,
@@ -341,6 +351,7 @@ struct RefMemos {
     routes: FxHashMap<RouteSetId, u32>,
     strs: FxHashMap<Symbol, u32>,
     chains: FxHashMap<UdirChainId, u32>,
+    qual_paths: FxHashMap<QualPath, u32>,
 }
 
 impl Writer<'_, '_, '_> {
@@ -432,6 +443,35 @@ impl Writer<'_, '_, '_> {
         })
     }
 
+    fn ref_qual_path(
+        &self,
+        path: QualPath,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<u32> {
+        if path == QualPath::EMPTY {
+            return Some(NONE);
+        }
+        if let Some(&i) = memos.qual_paths.get(&path) {
+            return Some(i);
+        }
+        let steps = self
+            .s
+            .ast
+            .written_refs
+            .qual_path_steps(path)
+            .iter()
+            .map(|&step| match step {
+                QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
+                QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let i = out.route_qual_paths.len() as u32;
+        out.route_qual_paths.push(steps);
+        memos.qual_paths.insert(path, i);
+        Some(i)
+    }
+
     /// The word of route set `s`, interned in `out`.
     fn ref_route_set(&self, s: RouteSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
         if let Some(&i) = memos.routes.get(&s) {
@@ -453,21 +493,26 @@ impl Writer<'_, '_, '_> {
         for r in t.routes_of(s) {
             let found = self.ref_word(r.found)?;
             let item = match r.kind {
-                RouteKind::Ordinary { scope, udir: None } => {
-                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: NONE }
+                RouteKind::Ordinary { scope, udir, path } => {
+                    let (tag, b) = match udir {
+                        None => (0, NONE),
+                        Some(UdirPath::One(d)) => (0, self.ref_word(d)?),
+                        Some(UdirPath::Chain(c)) => (3, self.ref_udir_chain(c, memos, out)?),
+                    };
+                    RouteImgRec {
+                        tag, found, a: self.ref_word(scope)?, b,
+                        path: self.ref_qual_path(path, memos, out)?,
+                    }
                 }
-                RouteKind::Ordinary { scope, udir: Some(UdirPath::One(d)) } => {
-                    RouteImgRec { tag: 0, found, a: self.ref_word(scope)?, b: self.ref_word(d)? }
-                }
-                RouteKind::Ordinary { scope, udir: Some(UdirPath::Chain(c)) } => {
-                    let b = self.ref_udir_chain(c, memos, out)?;
-                    RouteImgRec { tag: 3, found, a: self.ref_word(scope)?, b }
-                }
+                RouteKind::Qualified { ns, path } => RouteImgRec {
+                    tag: 4, found, a: self.ref_word(ns)?, b: NONE,
+                    path: self.ref_qual_path(path, memos, out)?,
+                },
                 RouteKind::AdlNamespace { ns } => {
-                    RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE }
+                    RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE, path: NONE }
                 }
                 RouteKind::AdlFriend { class } => {
-                    RouteImgRec { tag: 2, found, a: self.ref_word(class)?, b: NONE }
+                    RouteImgRec { tag: 2, found, a: self.ref_word(class)?, b: NONE, path: NONE }
                 }
             };
             routes.push(item);
@@ -1105,6 +1150,18 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
             b.u32(w);
         }
     }
+    b.len(t.route_qual_paths.len());
+    for path in &t.route_qual_paths {
+        b.len(path.len());
+        for &step in path {
+            let (tag, word) = match step {
+                QualStepRec::Udir(w) => (0, w),
+                QualStepRec::Inline(w) => (1, w),
+            };
+            b.u8(tag);
+            b.u32(word);
+        }
+    }
     b.len(t.route_sets.len());
     for rs in &t.route_sets {
         b.u8(rs.flags);
@@ -1119,6 +1176,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
             b.u32(rt.found);
             b.u32(rt.a);
             b.u32(rt.b);
+            b.u32(rt.path);
         }
     }
 }
@@ -1348,6 +1406,18 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         t.route_chains.push(words);
     }
+    for _ in 0..r.count(4)? {
+        let n = r.count(QUAL_STEP_BYTES)?;
+        let mut steps = Vec::with_capacity(n);
+        for _ in 0..n {
+            steps.push(match r.u8()? {
+                0 => QualStepRec::Udir(r.u32()?),
+                1 => QualStepRec::Inline(r.u32()?),
+                _ => return bad("bad namespace lookup path step"),
+            });
+        }
+        t.route_qual_paths.push(steps);
+    }
     for _ in 0..r.count(ROUTE_SET_BYTES)? {
         let flags = r.u8()?;
         let mn = r.count(ROUTE_NAME_BYTES)?;
@@ -1358,7 +1428,9 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mr = r.count(ROUTE_ITEM_BYTES)?;
         let mut routes = Vec::with_capacity(mr);
         for _ in 0..mr {
-            routes.push(RouteImgRec { tag: r.u8()?, found: r.u32()?, a: r.u32()?, b: r.u32()? });
+            routes.push(RouteImgRec {
+                tag: r.u8()?, found: r.u32()?, a: r.u32()?, b: r.u32()?, path: r.u32()?,
+            });
         }
         t.route_sets.push(RouteSetImgRec { flags, names, routes });
     }
@@ -1513,6 +1585,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 
 fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     let d_ok = |w: u32| w == NONE || word_ok(w);
+    let path_ok = |w: u32| w == NONE || (w as usize) < t.route_qual_paths.len();
     let nstr = t.route_strings.len() as u32;
     let ok_sets = t.sets.iter().all(|s| {
         let base_ok = u64::from(s.ns) + u64::from(s.cls) <= s.list.len() as u64
@@ -1543,14 +1616,36 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
                 _ => false,
             })
             && rs.routes.iter().all(|rt| match rt.tag {
-                0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b),
-                1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE,
-                3 => word_ok(rt.found) && word_ok(rt.a) && (rt.b as usize) < t.route_chains.len(),
+                0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b) && path_ok(rt.path),
+                1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
+                3 => word_ok(rt.found) && word_ok(rt.a) && (rt.b as usize) < t.route_chains.len()
+                    && path_ok(rt.path),
+                4 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && path_ok(rt.path),
                 _ => false,
             })
     });
     let ok_chains = t.route_chains.iter().all(|c| c.len() >= 2 && c.iter().all(|&w| word_ok(w)));
     ok_sets && ok_route_sets && ok_chains
+}
+
+fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
+    let namespace = |w: u32| {
+        img.decls.get(w as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
+    };
+    let mut unique_paths = FxHashSet::default();
+    t.route_qual_paths.iter().all(|path| {
+        !path.is_empty() && unique_paths.insert(path.as_slice()) && {
+            let mut seen = FxHashSet::default();
+            path.iter().all(|&step| {
+                seen.insert(step) && match step {
+                    QualStepRec::Udir(w) => img.decls.get(w as usize)
+                        .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
+                    QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
+                }
+            })
+        }
+    }) && t.route_sets.iter().flat_map(|set| &set.routes)
+        .all(|r| r.tag != 4 || r.a == LEX_TU || namespace(r.a))
 }
 
 /// Check the independent paths against declaration records and the shared
@@ -1594,7 +1689,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let ns = t.sets.len() as u32;
     let nrs = t.route_sets.len() as u32;
-    let ok_sets_routes = sets_and_routes_ok(t, &word_ok);
+    let ok_sets_routes = sets_and_routes_ok(t, &word_ok) && qual_paths_ok(img, t);
     let ok_entries = t.entries.iter().enumerate().all(|(i, e)| {
         let [_, _, entity, found, enclosing, qual, udir, adl, routes] = e.words;
         d_ok(entity)
@@ -1983,7 +2078,8 @@ impl Sema<'_, '_> {
             ))
         };
         let chains = self.image_udir_chains(t, &dec);
-        let route_ids = self.image_route_sets(t, &dec, &chains);
+        let qual_paths = self.image_qual_paths(t, &dec);
+        let route_ids = self.image_route_sets(t, &dec, &chains, &qual_paths);
         let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
         for e in &t.entries {
@@ -2136,11 +2232,26 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn image_qual_paths(
+        &mut self,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) -> Vec<Option<QualPath>> {
+        t.route_qual_paths.iter().map(|path| {
+            let steps = path.iter().map(|&step| Some(match step {
+                QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
+                QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
+            })).collect::<Option<Vec<_>>>()?;
+            Some(self.ast.written_refs.intern_qual_steps(&steps))
+        }).collect()
+    }
+
     fn image_route_sets(
         &mut self,
         t: &RefsRec,
         dec: &dyn Fn(u32) -> Option<DeclId>,
         chains: &[Option<UdirPath>],
+        qual_paths: &[Option<QualPath>],
     ) -> Vec<Option<RouteSetId>> {
         t.route_sets
             .iter()
@@ -2164,17 +2275,25 @@ impl Sema<'_, '_> {
                 let mut routes = Vec::with_capacity(rs.routes.len());
                 for rt in &rs.routes {
                     let found = dec(rt.found)?;
+                    let path = if rt.path == NONE {
+                        QualPath::EMPTY
+                    } else {
+                        qual_paths.get(rt.path as usize).copied().flatten()?
+                    };
                     let kind = match rt.tag {
                         0 => RouteKind::Ordinary {
                             scope: self.ast.first(dec(rt.a)?),
                             udir: dec(rt.b).map(UdirPath::One),
+                            path,
                         },
                         3 => RouteKind::Ordinary {
                             scope: self.ast.first(dec(rt.a)?),
                             udir: Some(chains.get(rt.b as usize).copied().flatten()?),
+                            path,
                         },
                         1 => RouteKind::AdlNamespace { ns: self.ast.first(dec(rt.a)?) },
                         2 => RouteKind::AdlFriend { class: self.ast.first(dec(rt.a)?) },
+                        4 => RouteKind::Qualified { ns: self.ast.first(dec(rt.a)?), path },
                         _ => return None,
                     };
                     routes.push(Route { found, kind });
@@ -2635,9 +2754,9 @@ mod tests {
                 flags: ROUTES_COMPLETE,
                 names: vec![(0, 0), (1, u32::from(OverloadedOperator::EqualEqual as u8))],
                 routes: vec![
-                    RouteImgRec { tag: 0, found: 1, a: LEX_TU, b: NONE },
-                    RouteImgRec { tag: 1, found: 1, a: 0, b: NONE },
-                    RouteImgRec { tag: 3, found: 1, a: LEX_TU, b: 0 },
+                    RouteImgRec { tag: 0, found: 1, a: LEX_TU, b: NONE, path: NONE },
+                    RouteImgRec { tag: 1, found: 1, a: 0, b: NONE, path: NONE },
+                    RouteImgRec { tag: 3, found: 1, a: LEX_TU, b: 0, path: NONE },
                 ],
             }],
             entries: vec![

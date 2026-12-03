@@ -5644,7 +5644,7 @@ int extc_x = cf(A::T{});
         let [rt] = t.routes(id) else { panic!("expected 1 route on line {line}") };
         assert_eq!(ast.decls.get(rt.found).kind(), DeclKind::UsingShadow, "line {line}");
         match rt.kind {
-            RouteKind::Ordinary { scope, udir: None } => {
+            RouteKind::Ordinary { scope, udir: None, .. } => {
                 assert_eq!(ast.decls.get(scope).kind(), expected_kind, "line {line}");
                 assert_eq!(qname(scope), expected_scope, "line {line}");
             }
@@ -5660,7 +5660,7 @@ int extc_x = cf(A::T{});
     assert_eq!(line_col(&sm, ast.decls.get(ext_rt.found).loc()).0, 16);
     assert!(matches!(
         ext_rt.kind,
-        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "blk_ext"
+        RouteKind::Ordinary { scope, udir: None, .. } if qname(scope) == "blk_ext"
     ));
 
     // Lambda own block (line 21): scope is the lambda's `operator()`.
@@ -5669,7 +5669,7 @@ int extc_x = cf(A::T{});
     let [lam_rt] = t.routes(lam_id) else { panic!("expected 1 route on line 21") };
     assert!(matches!(
         lam_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("operator()")
     ));
@@ -5680,7 +5680,7 @@ int extc_x = cf(A::T{});
     let [loc_rt] = t.routes(loc_id) else { panic!("expected 1 route on line 25") };
     assert!(matches!(
         loc_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("Local::m")
     ));
@@ -5693,7 +5693,7 @@ int extc_x = cf(A::T{});
     let [glam_rt] = t.spec_routes(glam_spec) else { panic!("expected 1 route for glam") };
     assert!(matches!(
         glam_rt.kind,
-        RouteKind::Ordinary { scope, udir: None }
+        RouteKind::Ordinary { scope, udir: None, .. }
             if ast.decls.get(scope).kind() == DeclKind::CXXMethod
                 && qname(scope).ends_with("operator()")
     ));
@@ -5704,7 +5704,7 @@ int extc_x = cf(A::T{});
     let [ft_rt] = t.spec_routes(ft_spec) else { panic!("expected 1 route for ft") };
     assert!(matches!(
         ft_rt.kind,
-        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "ft"
+        RouteKind::Ordinary { scope, udir: None, .. } if qname(scope) == "ft"
     ));
 
     // LOW 3: extern "C" function declared in B then redeclared in A:
@@ -5811,7 +5811,7 @@ int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; r
             .routes(id)
             .iter()
             .map(|rt| {
-                let RouteKind::Ordinary { scope, udir: Some(p) } = rt.kind else {
+                let RouteKind::Ordinary { scope, udir: Some(p), .. } = rt.kind else {
                     panic!("line {line}: expected Ordinary with udir, got {:?}", rt.kind);
                 };
                 assert_eq!(scope, ast.tu, "line {line}: [namespace.udir]/2 scope");
