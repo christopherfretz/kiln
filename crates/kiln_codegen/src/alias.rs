@@ -219,22 +219,44 @@ impl Cg<'_> {
         Ok(Value::func(f))
     }
 
+    /// Whether deferred definition `d` may be forced out of `self.deferred`
+    /// by a GNU `alias` / `ifunc` target lookup in this translation unit.
+    ///
+    /// In clang 19 and 22, declarations owned solely by an imported
+    /// named-module unit (not also parsed by unit 0 through a shared header)
+    /// — and internal-linkage variables of header units reached only through
+    /// an imported named-module unit — are never placed in the importer's
+    /// `DeferredDecls`: an alias targeting their mangled name is rejected as
+    /// undefined unless this TU otherwise odr-uses and emits them (WP-4165).
+    pub(crate) fn deferred_visible_to_alias(&self, d: DeclId) -> bool {
+        if self.owned_by_imported_unit(d) && !self.ast.modules.is_merged_into_main(d) {
+            return false;
+        }
+        if self.ast.decls.get(d).kind() == DeclKind::Var
+            && self.imported_transitive_header_internal_var(d)
+        {
+            return false;
+        }
+        true
+    }
+
     /// A deferred definition whose symbol is `target` (clang
     /// `GetOrCreateLLVMFunction` moving it from `DeferredDecls`).
     fn deferred_named(&mut self, target: &str) -> Option<DeclId> {
         let ast = self.ast;
         let mut cands: Vec<DeclId> = self
             .deferred
-            .keys()
-            .copied()
-            .filter(|&f| {
-                mangle::asm_label(ast, f).is_some()
-                    || ast
-                        .decls
-                        .get(f)
-                        .name()
-                        .as_ident()
-                        .is_some_and(|n| target.contains(ast.symbols().as_str(n)))
+            .iter()
+            .filter_map(|(&f, &def)| {
+                (self.deferred_visible_to_alias(def)
+                    && (mangle::asm_label(ast, f).is_some()
+                        || ast
+                            .decls
+                            .get(f)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|n| target.contains(ast.symbols().as_str(n)))))
+                .then_some(f)
             })
             .collect();
         cands.sort_unstable();
@@ -371,8 +393,17 @@ impl Cg<'_> {
                 Diag::new(DiagId::note_alias_requires_mangled_name, Span::empty(at))
                     .arg(u32::from(ifunc)),
             );
-        let mut decls: Vec<DeclId> =
-            self.fns.keys().chain(self.gvars.keys()).chain(self.deferred.keys()).copied().collect();
+        let mut decls: Vec<DeclId> = self
+            .fns
+            .keys()
+            .chain(self.gvars.keys())
+            .copied()
+            .chain(
+                self.deferred
+                    .iter()
+                    .filter_map(|(&f, &def)| self.deferred_visible_to_alias(def).then_some(f)),
+            )
+            .collect();
         decls.sort_unstable();
         decls.dedup();
         let mut shown = FxHashSet::default();

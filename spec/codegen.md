@@ -287,10 +287,15 @@ clang's `CodeGenModule` pipeline:
    named-module unit (or by a header unit reached only through one) are
    deferred to first use rather than eagerly emitted even when
    `var_must_emit` holds, unless also parsed by the main unit through a
-   shared header (`ModuleTable::is_merged_into_main`; spec/modules.md §7,
-   WP-4143), while non-internal inline variables and implicit
-   instantiations keep their eager comdat-keyed guarded initializer
-   (WP-1653).
+   shared header (`ModuleTable::is_merged_into_main`, with header-unit
+   reachability precomputed once per TU via
+   `ModuleTable::main_header_units`; spec/modules.md §7, WP-4143, WP-4165),
+   while non-internal inline variables and implicit instantiations keep
+   their eager comdat-keyed guarded initializer (WP-1653). GNU `alias` /
+   `ifunc` target resolution (`deferred_visible_to_alias`) skips deferred
+   definitions owned solely by an imported named-module unit (not merged
+   into unit 0) and internal-linkage variables of transitive header units
+   reached only through a named module, matching clang 19 and 22 (WP-4165).
 4. **`emit_deferred`** (clang `EmitDeferred`): deferred vtables first,
    then `to_emit`, recursing depth-first into the names each definition
    newly references.

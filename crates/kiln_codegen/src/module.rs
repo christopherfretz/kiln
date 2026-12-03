@@ -157,6 +157,10 @@ pub(crate) struct Cg<'a> {
     pub nba_fns: FxHashMap<FuncId, DeclId>,
     /// First declaration → global variable.
     pub gvars: FxHashMap<DeclId, GlobalId>,
+    /// Per module unit: true if it is a header unit reached from unit 0
+    /// through header-unit imports alone (precomputed once per TU from
+    /// [`kiln_ast::modules::ModuleTable::main_header_units`]; WP-4165).
+    pub main_header_units: Vec<bool>,
     /// Whether any visibility other than default can arise (a
     /// `-fvisibility*` flag or a visibility attribute in the TU): when
     /// not, every symbol is default and the model is skipped.
@@ -437,6 +441,11 @@ impl<'a> Cg<'a> {
             optnone_fns: FxHashSet::default(),
             nba_fns: FxHashMap::default(),
             gvars: FxHashMap::default(),
+            main_header_units: if ast.modules.active {
+                ast.modules.main_header_units()
+            } else {
+                Vec::new()
+            },
             deferred: FxHashMap::default(),
             completion_index: FxHashMap::default(),
             walk_epoch: u32::MAX,
@@ -1331,7 +1340,9 @@ impl<'a> Cg<'a> {
                 let _ = mangle::mangle_decl(ast, &mut self.anon, first);
             }
             self.deferred.insert(first, d);
-            self.alias_target_needed(first)?;
+            if self.deferred_visible_to_alias(d) {
+                self.alias_target_needed(first)?;
+            }
         }
         Ok(())
     }
@@ -1738,7 +1749,7 @@ impl<'a> Cg<'a> {
             self.to_emit.push(Def::Decl(d));
         } else {
             self.deferred.insert(first, d);
-            if !self.owned_by_imported_unit(d) {
+            if self.deferred_visible_to_alias(d) {
                 self.alias_target_needed(first)?;
             }
         }
@@ -1749,7 +1760,7 @@ impl<'a> Cg<'a> {
     /// this compilation reached only through an imported named-module unit
     /// (not directly imported by unit 0 or by another header unit unit 0
     /// imports, and not merged into unit 0's own text).
-    fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
+    pub(crate) fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
         let mt = &self.ast.modules;
         if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
             return false;
@@ -1760,7 +1771,7 @@ impl<'a> Cg<'a> {
                 .units
                 .get(usize::from(unit))
                 .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
-            && !mt.is_main_header_unit(unit)
+            && !self.main_header_units.get(usize::from(unit)).copied().unwrap_or(false)
     }
 
     /// The definitions Sema instantiated at the end of the translation
