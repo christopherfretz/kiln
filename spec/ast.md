@@ -1850,6 +1850,84 @@ pub enum MacroState { Undefined, Defined(u32) }
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
+##### Namespace paste positions (WP-4046)
+
+`kiln_driver::placement_admissible(ast, sm, pp, file, offset)` checks a
+decoded byte offset using the declaration extents (§19) and preprocessing
+record of the finished unit. A structure-only record is sufficient.
+`FrontEnd::placement_admissible(file, offset)` reads the same evidence
+from the run and returns `NoRecord` when the run omitted the record.
+The caller supplies a newline on each side of the paste, checks that the
+opening is an opening of the destination, and checks any placement floor.
+
+```rust
+pub struct Placement { pub opening: DeclId, pub prev: Option<DeclId>, pub next: Option<DeclId> }
+pub enum PlacementReason {
+    NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
+    InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
+    InsideLinkageOrExport, OpeningSpansFiles, UnknownText, NoRecord,
+}
+```
+
+The position must satisfy each step in order.
+
+1. The file was entered from source (`NotInUnit` for an absent file,
+   `NotEditable` for precompiled inputs). Exactly one entered instance
+   has live text at the offset. A position in no live instance gives
+   `SkippedGroup`, and a position in several gives `MultipleInstances`.
+2. If more than one inclusion directive resolved to the file, including
+   skipped inclusions, the position lies in the file's recognized include
+   guard group or a `#pragma once` took effect in that file. Otherwise
+   it is `OutsideIncludeGuard`.
+3. The position is outside the strict interior of the outermost macro
+   invocation. Its start and end are available boundary positions.
+4. The position belongs to the innermost namespace opening whose body
+   contains it, including the positions just after its opening brace
+   and just before its closing brace. A nested namespace definition
+   selects its innermost component. A top-level include recursively
+   shares the translation-unit opening. An opening whose braces span
+   instances, or text entered from inside a namespace or declaration,
+   gives `OpeningSpansFiles`. A linkage or export block and every
+   namespace opening inside it give `InsideLinkageOrExport`, including
+   when all of that namespace's openings share one wrapper. A later
+   widening can admit positions with independently verified linkage
+   and export context.
+5. A position strictly inside the full extent of a lexical member of
+   that opening gives `NotMemberBoundary`. Macro-made declarations
+   use the invocation range, and the namespace's own header belongs
+   to its parent opening.
+6. Lex the gap from the preceding member's end to the next member's
+   start, or to the opening's boundaries. A position in a comment
+   or at a line comment's newline gives `InsideComment`. A position
+   from a preprocessing directive's `#` through its logical ending
+   newline gives `InsideDirective`. The gap may contain whitespace,
+   comments, directives, empty declarations, skipped text and macro
+   invocations that expand to nothing. Unaccounted live tokens, unknown
+   text or invalid text boundaries give `UnknownText`. A gap that
+   contains a module declaration without a recorded member extent also
+   gives `UnknownText`. A missing or unusable preprocessing record,
+   including a truncated record or an exhausted location space, gives
+   `NoRecord`.
+
+`opening` is the actual opening's declaration or the translation unit.
+`prev` and `next` are the neighbouring lexical members, including members
+read through a header at its inclusion directive in the queried file.
+A template member is identified by its template declaration. Members
+that share a macro invocation or declarator group retain their order.
+The unit-level index builds lazily in O(n log n) for n namespace-scope
+member extents; it also folds included members up the include stack once
+per opening and entry. Each physical member row takes 12 bytes. Within
+each opening and instance the rows are sorted by start. Lookup uses
+binary searches over member, inclusion, scope and macro positions, an
+include-stack walk, and raw lexing of the gap. The source manager tracks
+macro output and invocations with no expansion entry to identify empty
+invocations. This evidence and the index are transient.
+
+See `crates/kiln_driver/tests/placement.rs` for boundary, comment,
+directive, macro, guard, inclusion and inactive conditional cases. The
+exact-path certification counterpart to the inactive-paste test awaits
+WP-3994.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores

@@ -17,6 +17,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references and declaration extents enabled, `Ast::macro_state_at`
   exposes the original translation's macro state at a file location.
 
+### Added (WP-4046)
+
+- `kiln_driver::placement_admissible` checks whether a source offset is
+  a namespace member boundary suitable for a paste. It returns the
+  opening and neighbouring members, or a closed refusal reason.
+
 ### Fixed (WP-4074)
 
 - Memory-capped `xtask test` compiles with Kiln default to one glibc

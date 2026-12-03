@@ -985,6 +985,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             return PpItem::Token(t);
         }
         let t = self.lex().tok;
+        if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
+            self.sm.record_macro_output(t.span.lo);
+        }
         if self.macro_history.is_some()
             && t.span.lo.is_macro()
             && let TokKind::Identifier(name) = t.kind
