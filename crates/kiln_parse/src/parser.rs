@@ -1931,6 +1931,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     }
                     self.s.member_typedef_class_template(d)
                 };
+                let prev_qual = qual;
                 qual = Some(match class {
                     NameClass::Type(_, d) if let Some(t) = tid_member(d) => t,
                     NameClass::Namespace(d) | NameClass::Type(_, d) => d,
@@ -1951,6 +1952,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     }
                     _ => return Err(ScanStop::NotAScope),
                 });
+                if !dep_tid
+                    && !qual_cur_inst
+                    && prev_qual.is_some_and(|pq| self.s.template_spec_declares(pq, name))
+                {
+                    unresolved_subscope = true;
+                }
                 qual_cur_inst = cur_inst;
                 nondep_class |= qual.is_some_and(|q| self.s.is_nondependent_class_qualifier(q));
                 i = end + 1;
@@ -2524,17 +2531,22 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// parsed ahead ([`Parser::annotate_template_scope`]), as clang
     /// annotates a scope before disambiguating.
     pub(crate) fn template_scope_end(&self, i: usize) -> Option<usize> {
-        if self.decltype_scope_at(i).is_some()
-            || self.annotated_scope_at(i).is_some()
-            || self.decltype_scope_end(i).is_some()
-        {
+        let min_cc = if let Some(d) = self.decltype_scope_at(i) {
+            d.qual?;
+            i + 1
+        } else if let Some(a) = self.annotated_scope_at(i) {
+            a.qual?;
+            a.cc + 1
+        } else if self.decltype_scope_end(i).is_some() {
             return None;
-        }
+        } else {
+            i + 1
+        };
         let (end, split, class, _, qual) = self.scan_name_qual_at(i)?;
         let q = qual?;
         if split
             || !matches!(class, NameClass::Dependent | NameClass::Undeclared)
-            || end < i + 3
+            || end < min_cc + 2
             || !self.unresolved_specialization_scope(q)
             || self.tok_at(end - 2).kind != TokKind::Punct(Punct::ColonColon)
         {
@@ -2624,7 +2636,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// True if the current token is then that `::`.
     pub(crate) fn annotate_template_scope(&mut self) -> bool {
         let Some(cc) = self.template_scope_end(self.pos) else { return false };
-        let loc = self.loc();
+        let loc = self.decltype_scope_at(self.pos).map_or_else(|| self.loc(), |d| d.loc);
         let r = self.parse_nested_name_upto(Some(cc));
         if self.pos != cc || !self.at(Punct::ColonColon) {
             return false;
@@ -2634,6 +2646,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.decltype_scope =
             Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
         true
+    }
+
+    /// Repeatedly annotates nested specialization scopes starting at `self.pos`
+    /// (e.g. `P<1+2>::Regular::New<1+1>::T` where resolving `P<3>::Regular`
+    /// reveals another specialization scope `New<1+1>::`; WP-4133, WP-4197).
+    pub(crate) fn annotate_template_scope_loop(&mut self) {
+        for _ in 0..16 {
+            if !self.annotate_template_scope() {
+                break;
+            }
+        }
     }
 
     /// Pre-annotated lookahead scope starting at token `i`, if any (WP-4149).
@@ -2656,6 +2679,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// failed (already diagnosed; WP-4149).
     pub(crate) fn is_failed_annotated_scope_at(&self, i: usize) -> bool {
         self.annotated_scope_at(i).is_some_and(|a| a.qual.is_none())
+    }
+
+    /// If token `i` starts a failed pre-annotated lookahead scope, returns the
+    /// token index past the qualified name following its trailing `::` so
+    /// tentative disambiguation can continue past it (WP-4198).
+    pub(crate) fn failed_annotated_scope_end(&self, i: usize) -> Option<usize> {
+        let a = self.annotated_scope_at(i).filter(|a| a.qual.is_none())?;
+        self.skip_qualified_rest(a.cc).or(Some(a.cc + 1))
     }
 
     /// Whether any template-argument list strictly inside `start..cc` appears
@@ -2682,10 +2713,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// If token `i` starts an unannotated non-dependent specialization or
     /// `decltype` scope whose final name could not be definitively classified
     /// read-only, returns the token index of the `::` before that final name
-    /// so [`Parser::annotate_scope_at`] can resolve it (WP-4149).
+    /// so [`Parser::annotate_scope_at`] can resolve it (WP-4149, WP-4197).
     pub(crate) fn unannotated_scope_end(&self, i: usize) -> Option<usize> {
-        if self.decltype_scope_at(i).is_some() || self.annotated_scope_at(i).is_some() {
+        if self.decltype_scope_at(i).is_some() {
             return None;
+        }
+        if let Some(a) = self.annotated_scope_at(i) {
+            a.qual?;
+            let cc = self.template_scope_end(i)?;
+            return (!self.has_dependent_template_args_in(a.cc + 1, cc)).then_some(cc);
         }
         if let Some(cc) = self.template_scope_end(i) {
             return (!self.has_dependent_template_args_in(i, cc)).then_some(cc);
@@ -2708,22 +2744,46 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         None
     }
 
+    /// Repeatedly annotates any unannotated non-dependent specialization or
+    /// `decltype` scopes starting at lookahead position `i` (WP-4196, WP-4197).
+    pub(crate) fn annotate_scope_loop_at(&mut self, i: usize) {
+        for _ in 0..16 {
+            let Some(cc) = self.unannotated_scope_end(i) else { break };
+            if !self.annotate_scope_at(i, cc) {
+                break;
+            }
+        }
+    }
+
     /// Parses the qualifier spanning tokens `start..cc` ahead at a lookahead
     /// position without advancing `self.pos`, caching the resolved scope in
     /// [`Parser::annotated_scopes`] so subsequent tentative scans classify the
     /// name after `cc` in the real specialization and the real parser promotes
     /// it via [`Parser::promote_annotated_scope_here`] without re-parsing or
-    /// creating orphan expressions (WP-4149).
+    /// creating orphan expressions (WP-4149, WP-4197). When an earlier prefix
+    /// `start..=prev.cc` is already cached, extends it from `prev.cc` without
+    /// re-parsing the prefix.
     pub(crate) fn annotate_scope_at(&mut self, start: usize, cc: usize) -> bool {
-        if self.annotated_scope_at(start).is_some()
-            || cc <= start
-            || self.tok_at(cc).kind != TokKind::Punct(Punct::ColonColon)
+        if cc <= start || self.tok_at(cc).kind != TokKind::Punct(Punct::ColonColon) {
+            return false;
+        }
+        let outer_level = self.replay.len();
+        let prev_idx = self.annotated_scopes.iter().position(|a| {
+            a.level == outer_level
+                && a.start == start
+                && self.tok_at(a.start).span.lo == a.loc
+                && self.tok_at(a.cc).kind == TokKind::Punct(Punct::ColonColon)
+        });
+        let prev = prev_idx.map(|idx| self.annotated_scopes[idx]);
+        if let Some(p) = prev
+            && (p.qual.is_none() || cc <= p.cc)
         {
             return false;
         }
+        let replay_start = prev.map_or(start, |p| p.cc);
         // Pull tokens through `cc + 1` first so any preprocessor events at or
         // before `cc` are queued; bail if a pragma event lies in the span.
-        let toks: Vec<Token> = (start..=cc + 1).map(|j| self.tok_at(j)).collect();
+        let toks: Vec<Token> = (replay_start..=cc + 1).map(|j| self.tok_at(j)).collect();
         let has_event = match self.replay.last() {
             Some(r) => r.events.front().is_some_and(|(at, _)| *at <= cc),
             None => self.src.borrow().has_event(cc),
@@ -2731,17 +2791,27 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if has_event {
             return false;
         }
-        let loc = toks[0].span.lo;
+        let loc = prev.map_or_else(|| toks[0].span.lo, |p| p.loc);
         let end_loc = toks.last().map_or(Loc::INVALID, |t| t.span.hi);
-        let rel_cc = cc - start;
-        let is_direct_decltype = self.decltype_scope_end(start) == Some(cc);
-        let outer_level = self.replay.len();
+        let rel_cc = cc - replay_start;
+        let is_direct_decltype = prev.is_none() && self.decltype_scope_end(start) == Some(cc);
         let wmark = self.s.ast.written_ref_mark();
         let saved_nns_link = self.nns_link;
         let saved_nns_last_loc = self.nns_last_loc;
         let saved_decltype_scope = self.decltype_scope.take();
 
         self.begin_replay(toks, end_loc);
+        if let Some(p) = prev {
+            self.nns_link = p.link;
+            self.nns_last_loc = p.nns_last_loc;
+            self.decltype_scope = Some(DecltypeScope {
+                level: self.replay.len(),
+                pos: 0,
+                qual: p.qual,
+                loc: p.loc,
+                link: p.link,
+            });
+        }
         let (ok, qual, link, nns_last_loc) = if is_direct_decltype {
             let parsed = self.annotate_decltype_scope();
             let ds = self.decltype_scope.take();
@@ -2772,7 +2842,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let wref_end = self.s.ast.written_refs.len() as u32;
         let tl_end = self.s.ast.written_refs.token_less_len() as u32;
-        self.annotated_scopes.push(AnnotatedScope {
+        let entry = AnnotatedScope {
             level: outer_level,
             start,
             cc,
@@ -2780,10 +2850,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             loc,
             link,
             nns_last_loc,
-            wref_range: (wmark.entries, wref_end),
-            tl_range: (wmark.token_less, tl_end),
-            decls_before: wmark.decls,
-        });
+            wref_range: (
+                prev.map_or(wmark.entries, |p| p.wref_range.0.min(wmark.entries)),
+                wref_end,
+            ),
+            tl_range: (
+                prev.map_or(wmark.token_less, |p| p.tl_range.0.min(wmark.token_less)),
+                tl_end,
+            ),
+            decls_before: prev.map_or(wmark.decls, |p| p.decls_before.min(wmark.decls)),
+        };
+        if let Some(idx) = prev_idx {
+            self.annotated_scopes[idx] = entry;
+        } else {
+            self.annotated_scopes.push(entry);
+        }
         self.forget_scans();
         true
     }

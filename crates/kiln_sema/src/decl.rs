@@ -179,6 +179,38 @@ pub(crate) struct PatternMemberIndex {
     pub(crate) by_template: kiln_source::fx::FxHashMap<DeclId, PatternMemberTemplateState>,
 }
 
+/// Incremental per-template index of members defined inside explicit and
+/// partial specializations of a `ClassTemplate` (including specializations of
+/// a member class template reached through specializations of its enclosing
+/// class template; WP-4133, WP-4197).
+#[derive(Debug, Default)]
+pub(crate) struct TemplateSpecState {
+    /// Number of entries in `ast.templates.specs_of(tmpl_first)` already scanned.
+    specs_scanned: usize,
+    /// Number of entries in `ast.templates.partials_of(tmpl_first)` already scanned.
+    partials_scanned: usize,
+    /// When `tmpl_first` is a member class template of an enclosing primary
+    /// class template, how many specs/partials of that enclosing template have
+    /// been scanned for member-template specializations.
+    outer_specs_scanned: usize,
+    outer_partials_scanned: usize,
+    /// Specialized class definitions already indexed (idempotency guard).
+    indexed_defs: kiln_source::fx::FxHashSet<DeclId>,
+    /// `member_name -> aggregated classification` across specialized defs.
+    members: kiln_source::fx::FxHashMap<Symbol, PatternMemberSpecClass>,
+    /// Unique non-dependent base definitions inherited by specialized defs.
+    inherited_bases: Vec<DeclId>,
+    /// Whether any specialized def has a dependent base class.
+    has_dep_base: bool,
+}
+
+/// Incremental index of specialized class-template members, keyed by the
+/// `ClassTemplate`'s first `DeclId` (WP-4133, WP-4197).
+#[derive(Debug, Default)]
+pub(crate) struct TemplateSpecMemberIndex {
+    pub(crate) by_template: kiln_source::fx::FxHashMap<DeclId, TemplateSpecState>,
+}
+
 /// [`Sema::classify_name`]'s memo: (name, qualifier, nested-name lookup)
 /// to the class, valid while [`Sema::lookup_stamp`] is `stamp`.
 #[derive(Debug, Default)]
@@ -201,6 +233,10 @@ pub(crate) struct ClassifyMemo {
     /// (WP-4150), kept inside this already-rebuilt memo so PCH/BMI schemas
     /// stay unchanged.
     pub(crate) pattern_members: PatternMemberIndex,
+    /// Incremental O(1) index for [`Sema::query_template_spec_members`]
+    /// (WP-4133, WP-4197), kept inside this already-rebuilt memo so PCH/BMI
+    /// schemas stay unchanged.
+    pub(crate) template_spec_members: TemplateSpecMemberIndex,
 }
 
 /// What a name denotes, for the parser's decisions
@@ -13106,6 +13142,7 @@ impl Sema<'_, '_> {
         self.check_pending_defaulted(r);
         self.act_on_complete_virtual(r);
         self.note_pattern_member_spec_defined(r);
+        self.note_template_spec_defined(r);
     }
 
     /// `{` of an enumeration definition.
@@ -14700,39 +14737,47 @@ impl Sema<'_, '_> {
         let Some(p) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
             return NameClass::Dependent;
         };
+        let noncurrent = !self.may_name_current_instantiation(tmpl);
         let in_primary = self.ast.definition(p).and_then(|def| {
             self.lookup_qualified(def, name, LookupKind::Ordinary).decls.first().copied()
         });
-        let d = match in_primary {
-            Some(d) => d,
-            None if let Some(c) = self.classify_in_dependent_bases(p, name, depth) => return c,
-            None => match self.specialization_member(tmpl, name) {
-                Some(d) => d,
-                // A member template of a class template specialization
-                // whose definition is not instantiated yet (`TO<int>::FSS`
-                // named by an alias template's pattern, LLVM's
-                // `TrailingObjects::FixedSizeStorage`): classified in the
-                // member template it was instantiated from, as for
-                // `TO<int>::FSS<T>::name` (WP-730).
-                None => match self.ast.instantiated_from(tmpl) {
-                    Some(from)
-                        if from != tmpl
-                            && self.ast.definition(p).is_none()
-                            && self.kind_of(from) == DeclKind::ClassTemplate =>
-                    {
-                        return self.classify_template_member_in(from, name, depth);
-                    }
-                    _ => return NameClass::Dependent,
-                },
-            },
-        };
-        let k = self.kind_of(self.ast.strip_shadow(d));
-        match k {
-            DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate => NameClass::TypeTemplate(d),
-            DeclKind::VarTemplate => NameClass::VarTemplate(d),
-            DeclKind::FunctionTemplate => NameClass::FunctionTemplate(d),
-            _ if is_type_kind(k) => NameClass::Type(QualType::DEPENDENT, d),
-            _ => NameClass::Value(d),
+        if let Some(d) = in_primary {
+            let primary_class = self.spec_member_decl_class(d);
+            if noncurrent && self.template_member_conflicts_with_specs(tmpl, name, primary_class) {
+                return NameClass::Dependent;
+            }
+            return primary_class;
+        }
+        if let Some(c) = self.classify_in_dependent_bases(p, name, depth) {
+            if noncurrent && self.template_member_conflicts_with_specs(tmpl, name, c) {
+                return NameClass::Dependent;
+            }
+            return c;
+        }
+        if noncurrent {
+            match self.query_template_spec_members(tmpl, name) {
+                Some(PatternMemberSpecClass::Unique { class, .. }) => return class,
+                Some(PatternMemberSpecClass::Conflict) => return NameClass::Dependent,
+                None => {}
+            }
+        } else if let Some(d) = self.specialization_member(tmpl, name) {
+            return self.spec_member_decl_class(d);
+        }
+        // A member template of a class template specialization
+        // whose definition is not instantiated yet (`TO<int>::FSS`
+        // named by an alias template's pattern, LLVM's
+        // `TrailingObjects::FixedSizeStorage`): classified in the
+        // member template it was instantiated from, as for
+        // `TO<int>::FSS<T>::name` (WP-730).
+        match self.ast.instantiated_from(tmpl) {
+            Some(from)
+                if from != tmpl
+                    && self.ast.definition(p).is_none()
+                    && self.kind_of(from) == DeclKind::ClassTemplate =>
+            {
+                self.classify_template_member_in(from, name, depth)
+            }
+            _ => NameClass::Dependent,
         }
     }
 
@@ -15624,6 +15669,517 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Walks up from a member `ClassTemplate` `tmpl_first` to its enclosing
+    /// primary `ClassTemplate` (if `tmpl_first` is declared inside a class
+    /// template's pattern, at any member-class nesting depth) and the member
+    /// path leading down to `tmpl_first` (e.g. `[X]` for `W<N>::X`, or
+    /// `[Mid, X]` for `W<N>::Mid::X`; WP-4197).
+    fn enclosing_pattern_template_for_member_template(
+        &self,
+        tmpl_first: DeclId,
+    ) -> Option<(DeclId, Vec<Symbol>)> {
+        if self.kind_of(tmpl_first) != DeclKind::ClassTemplate {
+            return None;
+        }
+        let mut path = vec![self.ast.decls.get(tmpl_first).name().as_ident()?];
+        let mut cur = tmpl_first;
+        for _ in 0..64 {
+            let parent = self.ast.decls.get(cur).ctx()?;
+            if self.kind_of(parent) != DeclKind::CXXRecord {
+                return None;
+            }
+            if let Some(t) = self.ast.described_template(self.ast.first(parent))
+                && self.kind_of(t) == DeclKind::ClassTemplate
+            {
+                path.reverse();
+                return Some((self.ast.first(t), path));
+            }
+            path.push(self.ast.decls.get(parent).name().as_ident()?);
+            cur = parent;
+        }
+        None
+    }
+
+    /// Collects specialized definitions of the member `ClassTemplate` reached
+    /// along `path` from an outer specialization record `spec_rec_def` (WP-4197).
+    fn collect_member_template_spec_defs(
+        &self,
+        spec_rec_def: DeclId,
+        path: &[Symbol],
+        is_outer_explicit_or_partial: bool,
+        out: &mut Vec<DeclId>,
+    ) {
+        use kiln_ast::templates::SpecKind;
+        let Some((&last_seg, parents)) = path.split_last() else { return };
+        let mut cur = spec_rec_def;
+        let mut outer_spec = is_outer_explicit_or_partial;
+        for &seg in parents {
+            let Some(m) = self
+                .lookup_qualified(cur, seg, LookupKind::Ordinary)
+                .decls
+                .into_iter()
+                .map(|d| self.ast.strip_shadow(d))
+                .find(|&d| self.kind_of(d) == DeclKind::CXXRecord)
+            else {
+                return;
+            };
+            let m_first = self.ast.first(m);
+            outer_spec |= self
+                .ast
+                .member_spec_info(m_first)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
+            let Some(m_def) = self.ast.definition(m_first) else { return };
+            cur = m_def;
+        }
+        let Some(sm) = self
+            .lookup_qualified(cur, last_seg, LookupKind::Ordinary)
+            .decls
+            .into_iter()
+            .map(|d| self.ast.strip_shadow(d))
+            .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+        else {
+            return;
+        };
+        let sm_first = self.ast.first(sm);
+        if outer_spec
+            && let Some(pdef) = self
+                .ast
+                .template_info(sm_first)
+                .and_then(|i| i.pattern)
+                .and_then(|p| self.ast.definition(p))
+        {
+            out.push(pdef);
+        }
+        let t = &self.ast.templates;
+        for &s in t.specs_of(sm_first) {
+            kiln_ast::expr::note_search_steps(1);
+            if self
+                .ast
+                .spec_info(s)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                && let Some(def) = self.ast.definition(s)
+            {
+                out.push(def);
+            }
+        }
+        for &pi in t.partials_of(sm_first) {
+            kiln_ast::expr::note_search_steps(1);
+            if let Some(p) = t.partial(pi).map(|x| x.partial)
+                && let Some(def) = self.ast.definition(p)
+            {
+                out.push(def);
+            }
+        }
+    }
+
+    /// Merges one specialized class definition's scanned members into
+    /// `TemplateSpecState` (WP-4133, WP-4197).
+    fn merge_template_spec_def(
+        state: &mut TemplateSpecState,
+        def: DeclId,
+        entries: Vec<(Symbol, NameClass)>,
+        bases: Vec<DeclId>,
+        has_dep: bool,
+    ) {
+        if !state.indexed_defs.insert(def) {
+            return;
+        }
+        if has_dep {
+            state.has_dep_base = true;
+        } else {
+            for b in bases {
+                if !state.inherited_bases.contains(&b) {
+                    state.inherited_bases.push(b);
+                }
+            }
+        }
+        for (name, class) in entries {
+            match state.members.entry(name) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(PatternMemberSpecClass::Unique { class, owner_ctx: def });
+                }
+                std::collections::hash_map::Entry::Occupied(mut o) => match *o.get() {
+                    PatternMemberSpecClass::Unique { class: prev, owner_ctx } => {
+                        if owner_ctx == def {
+                            *o.get_mut() = PatternMemberSpecClass::Unique { class, owner_ctx: def };
+                        } else if !same_name_class_kind(prev, class) {
+                            *o.get_mut() = PatternMemberSpecClass::Conflict;
+                        }
+                    }
+                    PatternMemberSpecClass::Conflict => {}
+                },
+            }
+        }
+    }
+
+    /// Collects newly-added explicit and partial specialization definitions for
+    /// `tmpl_first` (and, when `outer` is `Some`, through its enclosing class
+    /// template) starting from the recorded scan cursors.
+    fn collect_new_template_spec_defs(
+        &self,
+        tmpl_first: DeclId,
+        outer: Option<&(DeclId, Vec<Symbol>)>,
+        (spec_start, partial_start, outer_spec_start, outer_partial_start): (
+            usize,
+            usize,
+            usize,
+            usize,
+        ),
+    ) -> Vec<DeclId> {
+        use kiln_ast::templates::SpecKind;
+        let t = &self.ast.templates;
+        let mut to_index = Vec::new();
+        for &s in &t.specs_of(tmpl_first)[spec_start..] {
+            kiln_ast::expr::note_search_steps(1);
+            if self
+                .ast
+                .spec_info(s)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                && let Some(def) = self.ast.definition(s)
+            {
+                to_index.push(def);
+            }
+        }
+        for &pi in &t.partials_of(tmpl_first)[partial_start..] {
+            kiln_ast::expr::note_search_steps(1);
+            if let Some(p) = t.partial(pi).map(|x| x.partial)
+                && let Some(def) = self.ast.definition(p)
+            {
+                to_index.push(def);
+            }
+        }
+        if let Some((outer_first, path)) = outer {
+            for &s in &t.specs_of(*outer_first)[outer_spec_start..] {
+                kiln_ast::expr::note_search_steps(1);
+                let Some(def) = self.ast.definition(s) else { continue };
+                let is_explicit = self
+                    .ast
+                    .spec_info(s)
+                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
+                self.collect_member_template_spec_defs(def, path, is_explicit, &mut to_index);
+            }
+            for &pi in &t.partials_of(*outer_first)[outer_partial_start..] {
+                kiln_ast::expr::note_search_steps(1);
+                let Some(p) = t.partial(pi).map(|x| x.partial) else { continue };
+                let Some(def) = self.ast.definition(p) else { continue };
+                self.collect_member_template_spec_defs(def, path, true, &mut to_index);
+            }
+        }
+        to_index
+    }
+
+    /// Ensures the incremental [`TemplateSpecMemberIndex`] for `tmpl_first` has
+    /// scanned all explicit and partial specializations recorded so far (both
+    /// direct and, for a member class template, through specializations of its
+    /// enclosing class template; WP-4133, WP-4197).
+    fn ensure_template_spec_index(&self, tmpl_first: DeclId) {
+        let t = &self.ast.templates;
+        let specs_len = t.specs_of(tmpl_first).len();
+        let partials_len = t.partials_of(tmpl_first).len();
+        let outer = self.enclosing_pattern_template_for_member_template(tmpl_first);
+        let (outer_specs_len, outer_partials_len) = match &outer {
+            Some((ot, _)) => (t.specs_of(*ot).len(), t.partials_of(*ot).len()),
+            None => (0, 0),
+        };
+        let (
+            already_tracked,
+            specs_scanned,
+            partials_scanned,
+            outer_specs_scanned,
+            outer_partials_scanned,
+        ) = {
+            let memo = self.classify_memo.borrow();
+            match memo.template_spec_members.by_template.get(&tmpl_first) {
+                Some(st) => (
+                    true,
+                    st.specs_scanned,
+                    st.partials_scanned,
+                    st.outer_specs_scanned,
+                    st.outer_partials_scanned,
+                ),
+                None => (false, 0, 0, 0, 0),
+            }
+        };
+        let reset = specs_scanned > specs_len
+            || partials_scanned > partials_len
+            || outer_specs_scanned > outer_specs_len
+            || outer_partials_scanned > outer_partials_len;
+        let starts = if reset {
+            (0, 0, 0, 0)
+        } else {
+            (specs_scanned, partials_scanned, outer_specs_scanned, outer_partials_scanned)
+        };
+        if !reset && starts == (specs_len, partials_len, outer_specs_len, outer_partials_len) {
+            if !already_tracked {
+                let mut memo = self.classify_memo.borrow_mut();
+                let _ = memo.template_spec_members.by_template.entry(tmpl_first).or_default();
+            }
+            return;
+        }
+        let to_index = self.collect_new_template_spec_defs(tmpl_first, outer.as_ref(), starts);
+        let unindexed: Vec<DeclId> = if reset {
+            to_index
+        } else {
+            let memo = self.classify_memo.borrow();
+            match memo.template_spec_members.by_template.get(&tmpl_first) {
+                Some(st) => to_index.into_iter().filter(|d| !st.indexed_defs.contains(d)).collect(),
+                None => to_index,
+            }
+        };
+        let scanned_defs: Vec<_> = unindexed
+            .into_iter()
+            .map(|def| {
+                let (entries, bases, has_dep) = self.scan_spec_member_def(def);
+                (def, entries, bases, has_dep)
+            })
+            .collect();
+        let mut memo = self.classify_memo.borrow_mut();
+        let state = memo.template_spec_members.by_template.entry(tmpl_first).or_default();
+        if reset {
+            *state = TemplateSpecState::default();
+        }
+        for (def, entries, bases, has_dep) in scanned_defs {
+            Self::merge_template_spec_def(state, def, entries, bases, has_dep);
+        }
+        state.specs_scanned = specs_len;
+        state.partials_scanned = partials_len;
+        state.outer_specs_scanned = outer_specs_len;
+        state.outer_partials_scanned = outer_partials_len;
+    }
+
+    /// Maps a completed specialized `CXXRecord` definition `r` to every
+    /// `ClassTemplate` whose [`TemplateSpecMemberIndex`] should record `r`
+    /// (both its own template and, for a member-template specialization, the
+    /// pattern member template it was instantiated from; WP-4133, WP-4197).
+    fn template_spec_targets_for_record(&self, r: DeclId) -> Vec<DeclId> {
+        use kiln_ast::templates::SpecKind;
+        let first = self.ast.first(r);
+        let mut targets = Vec::new();
+        let mut push_chain = |mut t: DeclId| {
+            for _ in 0..8 {
+                let tf = self.ast.first(t);
+                if self.kind_of(tf) != DeclKind::ClassTemplate {
+                    break;
+                }
+                if !targets.contains(&tf) {
+                    targets.push(tf);
+                }
+                match self.ast.instantiated_from(tf) {
+                    Some(from) if from != tf => t = from,
+                    _ => break,
+                }
+            }
+        };
+        if let Some((_, info)) = self.ast.spec_info(first)
+            && info.kind == SpecKind::ExplicitSpecialization
+        {
+            push_chain(info.template);
+        } else if let Some((_, info)) = self.ast.partial_spec_info(first) {
+            push_chain(info.template);
+        } else if let Some(t) = self.ast.described_template(first)
+            && self.kind_of(t) == DeclKind::ClassTemplate
+        {
+            // Member class template defined inside an explicit/partial
+            // specialization of an enclosing class template.
+            let mut path = Vec::new();
+            if let Some(seg) = self.ast.decls.get(t).name().as_ident() {
+                path.push(seg);
+                let mut cur = t;
+                let mut base_pattern: Option<DeclId> = None;
+                for _ in 0..64 {
+                    let Some(parent) = self.ast.decls.get(cur).ctx() else { break };
+                    if self.kind_of(parent) != DeclKind::CXXRecord {
+                        break;
+                    }
+                    let pfirst = self.ast.first(parent);
+                    if let Some((_, s)) = self.ast.spec_info(pfirst)
+                        && s.kind == SpecKind::ExplicitSpecialization
+                    {
+                        base_pattern = self
+                            .ast
+                            .template_info(self.ast.first(s.template))
+                            .and_then(|i| i.pattern)
+                            .and_then(|p| self.ast.definition(p));
+                        break;
+                    }
+                    if let Some((_, p)) = self.ast.partial_spec_info(pfirst) {
+                        base_pattern = self
+                            .ast
+                            .template_info(self.ast.first(p.template))
+                            .and_then(|i| i.pattern)
+                            .and_then(|pat| self.ast.definition(pat));
+                        break;
+                    }
+                    if let Some((_, m)) = self.ast.member_spec_info(pfirst)
+                        && m.kind == SpecKind::ExplicitSpecialization
+                    {
+                        base_pattern = self.ast.definition(self.ast.first(m.instantiated_from));
+                        break;
+                    }
+                    let Some(pseg) = self.ast.decls.get(parent).name().as_ident() else { break };
+                    path.push(pseg);
+                    cur = parent;
+                }
+                if let Some(mut ctx) = base_pattern {
+                    path.reverse();
+                    if let Some((&last_seg, parents)) = path.split_last() {
+                        let mut ok = true;
+                        for &seg in parents {
+                            let Some(next) = self
+                                .lookup_qualified(ctx, seg, LookupKind::Ordinary)
+                                .decls
+                                .into_iter()
+                                .map(|d| self.ast.strip_shadow(d))
+                                .find(|&d| self.kind_of(d) == DeclKind::CXXRecord)
+                                .and_then(|d| self.ast.definition(d))
+                            else {
+                                ok = false;
+                                break;
+                            };
+                            ctx = next;
+                        }
+                        if ok
+                            && let Some(pt) = self
+                                .lookup_qualified(ctx, last_seg, LookupKind::Ordinary)
+                                .decls
+                                .into_iter()
+                                .map(|d| self.ast.strip_shadow(d))
+                                .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+                        {
+                            push_chain(pt);
+                        }
+                    }
+                }
+            }
+        }
+        targets
+    }
+
+    /// Incrementally updates [`ClassifyMemo::template_spec_members`] when a
+    /// specialized class definition completes (WP-4133, WP-4197).
+    fn note_template_spec_defined(&mut self, r: DeclId) {
+        if self.classify_memo.borrow().template_spec_members.by_template.is_empty() {
+            return;
+        }
+        let targets = self.template_spec_targets_for_record(r);
+        if targets.is_empty() {
+            return;
+        }
+        let tracked: Vec<DeclId> = {
+            let memo = self.classify_memo.borrow();
+            targets
+                .into_iter()
+                .filter(|t| {
+                    memo.template_spec_members
+                        .by_template
+                        .get(t)
+                        .is_some_and(|st| !st.indexed_defs.contains(&r))
+                })
+                .collect()
+        };
+        if tracked.is_empty() {
+            return;
+        }
+        let (entries, bases, has_dep) = self.scan_spec_member_def(r);
+        let mut memo = self.classify_memo.borrow_mut();
+        for t in tracked {
+            if let Some(state) = memo.template_spec_members.by_template.get_mut(&t) {
+                Self::merge_template_spec_def(state, r, entries.clone(), bases.clone(), has_dep);
+            }
+        }
+    }
+
+    /// Queries the aggregated specialized classification of `(tmpl, name)` from
+    /// [`ClassifyMemo::template_spec_members`] in O(1) amortized time
+    /// (WP-4133, WP-4197).
+    fn query_template_spec_members(
+        &self,
+        tmpl: DeclId,
+        name: Symbol,
+    ) -> Option<PatternMemberSpecClass> {
+        let tmpl_first = self.ast.first(tmpl);
+        if self.kind_of(tmpl_first) != DeclKind::ClassTemplate {
+            return None;
+        }
+        let t = &self.ast.templates;
+        let has_own = !t.specs_of(tmpl_first).is_empty() || !t.partials_of(tmpl_first).is_empty();
+        let has_outer = self
+            .enclosing_pattern_template_for_member_template(tmpl_first)
+            .is_some_and(|(ot, _)| !t.specs_of(ot).is_empty() || !t.partials_of(ot).is_empty());
+        if !has_own && !has_outer && self.defining.is_empty() {
+            return None;
+        }
+        self.ensure_template_spec_index(tmpl_first);
+        let (mut agg, bases, has_dep) = {
+            let memo = self.classify_memo.borrow();
+            let st = memo.template_spec_members.by_template.get(&tmpl_first)?;
+            let agg = st.members.get(&name).copied();
+            (agg, st.inherited_bases.clone(), st.has_dep_base)
+        };
+        if has_dep {
+            return Some(PatternMemberSpecClass::Conflict);
+        }
+        let mut merge = |c: NameClass, owner: DeclId| -> bool {
+            match agg {
+                None => {
+                    agg = Some(PatternMemberSpecClass::Unique { class: c, owner_ctx: owner });
+                }
+                Some(PatternMemberSpecClass::Unique { class: prev, owner_ctx }) => {
+                    if owner_ctx != owner && !same_name_class_kind(prev, c) {
+                        agg = Some(PatternMemberSpecClass::Conflict);
+                    }
+                }
+                Some(PatternMemberSpecClass::Conflict) => {}
+            }
+            matches!(agg, Some(PatternMemberSpecClass::Conflict))
+        };
+        for bdef in bases {
+            if let Some(d) =
+                self.lookup_qualified(bdef, name, LookupKind::Ordinary).decls.first().copied()
+                && merge(self.spec_member_decl_class(d), bdef)
+            {
+                return Some(PatternMemberSpecClass::Conflict);
+            }
+        }
+        for &open_r in &self.defining {
+            if self.template_spec_targets_for_record(open_r).contains(&tmpl_first)
+                && let Some(d) =
+                    self.lookup_qualified(open_r, name, LookupKind::Ordinary).decls.first().copied()
+            {
+                let _ = merge(self.spec_member_decl_class(d), open_r);
+            }
+        }
+        agg
+    }
+
+    /// Whether any explicit or partial specialization of `tmpl` (including
+    /// specializations of a member class template reached through enclosing
+    /// template specializations) defines `name` with a different [`NameClass`]
+    /// kind than `primary_class` (WP-4133, WP-4197).
+    fn template_member_conflicts_with_specs(
+        &self,
+        tmpl: DeclId,
+        name: Symbol,
+        primary_class: NameClass,
+    ) -> bool {
+        match self.query_template_spec_members(tmpl, name) {
+            None => false,
+            Some(PatternMemberSpecClass::Conflict) => true,
+            Some(PatternMemberSpecClass::Unique { class, .. }) => {
+                !same_name_class_kind(primary_class, class)
+            }
+        }
+    }
+
+    /// True if `tmpl` is a non-current `ClassTemplate` whose explicit or
+    /// partial specializations declare a member named `name` (e.g. overriding
+    /// a member template, alias template, typedef, or nested class; WP-4197).
+    pub fn template_spec_declares(&self, tmpl: DeclId, name: Symbol) -> bool {
+        self.kind_of(tmpl) == DeclKind::ClassTemplate
+            && !self.may_name_current_instantiation(tmpl)
+            && self.query_template_spec_members(tmpl, name).is_some()
+    }
+
     /// `sizeof(name)` for the parser's lookahead: `name` names a variable
     /// or a type that is complete and not dependent.
     pub fn lookahead_sizeof_name(&self, name: Symbol) -> Option<i128> {
@@ -15863,19 +16419,27 @@ impl Sema<'_, '_> {
     }
 
     fn classify_nested_name_uncached(&self, name: Symbol, qualifier: Option<DeclId>) -> NameClass {
-        if let Some(q) = qualifier.map(|q| self.type_name_qualifier(q))
-            && self.kind_of(q) == DeclKind::CXXRecord
-            && self.enclosing_noncurrent_pattern_template(q).is_some()
-        {
-            // When lookahead walks through a member class of a non-current
-            // class template's pattern (`O<0+1>::Regular::Inner::val`) and
-            // `Inner` is not declared in the primary pattern (or is also
-            // declared in a specialized definition of `Regular`), do not
-            // arbitrarily commit to one specialization's `Inner`; leave it
-            // `Dependent` so `template_scope_end` / `annotate_scope_at`
-            // resolves the real specialization (WP-4149).
-            let in_pattern = !self.lookup_qualified(q, name, LookupKind::Ordinary).decls.is_empty();
-            if !in_pattern || self.query_pattern_member_specs(q, name).is_some() {
+        if let Some(q) = qualifier.map(|q| self.type_name_qualifier(q)) {
+            if self.kind_of(q) == DeclKind::CXXRecord
+                && self.enclosing_noncurrent_pattern_template(q).is_some()
+            {
+                // When lookahead walks through a member class of a non-current
+                // class template's pattern (`O<0+1>::Regular::Inner::val`) and
+                // `Inner` is not declared in the primary pattern (or is also
+                // declared in a specialized definition of `Regular`), do not
+                // arbitrarily commit to one specialization's `Inner`; leave it
+                // `Dependent` so `template_scope_end` / `annotate_scope_at`
+                // resolves the real specialization (WP-4149).
+                let in_pattern =
+                    !self.lookup_qualified(q, name, LookupKind::Ordinary).decls.is_empty();
+                if !in_pattern || self.query_pattern_member_specs(q, name).is_some() {
+                    return NameClass::Dependent;
+                }
+            } else if self.template_spec_declares(q, name) {
+                // Similarly, when lookahead walks through a non-current class
+                // template (`W<0+1>::template X<1+1>::Inner::name` or
+                // `O<0+1>::Inner::name`) whose explicit/partial specializations
+                // declare `name`, defer to real scope annotation (WP-4197).
                 return NameClass::Dependent;
             }
         }

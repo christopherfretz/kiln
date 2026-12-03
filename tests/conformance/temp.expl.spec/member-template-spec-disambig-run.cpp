@@ -1,0 +1,123 @@
+// [dcl.ambig.res]/1, [temp.expl.spec]/1: disambiguation when an explicit or
+// partial specialization of a class template, member class template, CWG 727
+// class-scope specialization, outer explicit specialization, member alias
+// template, or nested specialization disagrees with its primary pattern.
+// WP-4197.
+//@ std: c++20
+//@ expect: run
+//@ exit: 0
+
+// 1. Out-of-line explicit specialization of member class template:
+//    primary has type `name`, spec `W1<1>::X<2>` has value `name`.
+template<int N> struct W1 {
+  template<int M> struct X { using name = int; };
+};
+template<> template<> struct W1<1>::X<2> { static constexpr int name = 7; };
+
+int v1_kw(W1<0 + 1>::template X<1 + 1>::name);
+int v1_nokw(W1<0 + 1>::X<1 + 1>::name);
+
+// 2. Reverse direction: primary has value `name`, spec `W2<1>::X<2>` has type.
+template<int N> struct W2 {
+  template<int M> struct X { static constexpr int name = 9; };
+};
+template<> template<> struct W2<1>::X<2> { using name = int; };
+
+int f2_kw(W2<0 + 1>::template X<1 + 1>::name);
+int f2_kw(int x) { return x + 10; }
+int f2_nokw(W2<0 + 1>::X<1 + 1>::name);
+int f2_nokw(int x) { return x + 20; }
+
+// 3. Direct top-level class template, both directions.
+template<int M> struct TopVal { using name = int; };
+template<> struct TopVal<2> { static constexpr int name = 11; };
+int v3(TopVal<1 + 1>::name);
+
+template<int M> struct TopType { static constexpr int name = 12; };
+template<> struct TopType<2> { using name = int; };
+int f3(TopType<1 + 1>::name);
+int f3(int x) { return x + 30; }
+
+// 4. Member class template partial specialization (out-of-line).
+template<int N> struct WPartial {
+  template<class T> struct X { using name = int; };
+};
+template<int N> template<class T> struct WPartial<N>::X<T*> {
+  static constexpr int name = 13;
+};
+int v4(WPartial<0 + 1>::template X<int*>::name);
+
+// 5. Class-scope explicit specialization (CWG 727).
+template<int N> struct WCwg727 {
+  template<int M> struct X { using name = int; };
+  template<> struct X<2> { static constexpr int name = 15; };
+};
+int v5(WCwg727<0 + 1>::template X<1 + 1>::name);
+
+// 6. Explicit specialization of outer class template defining its own member template.
+template<int N> struct WOuter {
+  template<int M> struct X { using name = int; };
+};
+template<> struct WOuter<1> {
+  template<int M> struct X { static constexpr int name = 17; };
+};
+int v6(WOuter<0 + 1>::template X<1 + 1>::name);
+
+// 7. Member alias template overridden in explicit specialization of outer template.
+template<int M> struct AliasType { using name = int; };
+template<int M> struct AliasVal { static constexpr int name = 19; };
+template<int N> struct WAlias {
+  template<int M> using X = AliasType<M>;
+};
+template<> struct WAlias<1> {
+  template<int M> using X = AliasVal<M>;
+};
+int v7(WAlias<0 + 1>::template X<1 + 1>::name);
+
+// 8. Nested member class inside specialized member class template.
+template<int N> struct WInner {
+  template<int M> struct X { struct Inner { using name = int; }; };
+};
+template<> template<> struct WInner<1>::X<2> {
+  struct Inner { static constexpr int name = 21; };
+};
+int v8(WInner<0 + 1>::template X<1 + 1>::Inner::name);
+
+// 9. Two-level nested specialization (extending an already-annotated scope):
+//    `P<N>::Regular::New` is a value in primary, a member class template in
+//    `P<3>::Regular`, and `P<3>::Regular::New<2>` overrides `T` from type to value.
+template<int N> struct Deep { struct Regular; };
+template<int N> struct Deep<N>::Regular { static const int New = 1; };
+template<> struct Deep<3>::Regular {
+  template<int M> struct New { using T = int; };
+};
+template<> struct Deep<3>::Regular::New<2> { static constexpr int T = 23; };
+int v9(Deep<1 + 2>::Regular::New<1 + 1>::T);
+
+// 10. Primary still selected when specialization does not match.
+int f10(W1<0 + 1>::template X<2 + 2>::name);
+int f10(int x) { return x + 40; }
+
+int main() {
+  if (v1_kw != 7) return 1;
+  if (v1_nokw != 7) return 2;
+  if (f2_kw(5) != 15) return 3;
+  if (f2_nokw(5) != 25) return 4;
+  if (v3 != 11) return 5;
+  if (f3(5) != 35) return 6;
+  if (v4 != 13) return 7;
+  if (v5 != 15) return 8;
+  if (v6 != 17) return 9;
+  if (v7 != 19) return 10;
+  if (v8 != 21) return 11;
+  if (v9 != 23) return 12;
+  if (f10(5) != 45) return 13;
+
+  // Also verify block-scope disambiguation.
+  int lv1(W1<0 + 1>::template X<1 + 1>::name);
+  if (lv1 != 7) return 14;
+  int lv9(Deep<1 + 2>::Regular::New<1 + 1>::T);
+  if (lv9 != 23) return 15;
+
+  return 0;
+}

@@ -402,3 +402,36 @@ fn member_class_spec_lookahead_scaling() {
         elapsed.as_secs_f64()
     );
 }
+
+/// WP-4133 / WP-4197: N explicit specializations of a class template or member
+/// class template with N computed-arg uses — both batched and interleaved, and
+/// both when specializations agree and when they conflict with the primary —
+/// must scale linearly in N (`TemplateSpecMemberIndex`, never rescanning
+/// `specs_of` / `partials_of` per use).
+#[test]
+fn template_spec_lookahead_scaling() {
+    assert_linear("explicit class template specs x computed uses", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "template<> struct X<{i}> {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int v{i}(X<{i} + 0>::name);");
+        }
+        s
+    });
+
+    assert_linear("interleaved member template specs x computed uses", 100, false, |n| {
+        let mut s = String::from(
+            "template<int N> struct W { template<int M> struct X { using name = int; }; };\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<> template<> struct W<{i}>::X<1> {{ static const int name = {i}; }};"
+            );
+            let _ = writeln!(s, "int v{i}(W<{i} + 0>::template X<1 + 0>::name);");
+        }
+        s
+    });
+}

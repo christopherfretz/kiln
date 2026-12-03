@@ -1700,6 +1700,10 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4061 | class-scope variable template specialization replay consumes an outer explicit specialization head | WP-4049 | done (#1098) |
 | WP-4070 | sema: diagnose too few template<> headers on member class/variable template explicit specializations | WP-4061 | done (#1105) |
 | WP-4103 | sema: member class explicit specialization of forward-declared member class exposes member templates and members to lookup | WP-4070 | done (#1120) |
+| WP-4133 | parse,sema: template-id vs comparison expression disambiguation when primary class/member templates and explicit specializations disagree on template vs value members (`P<1+2>::Regular::New < 3 > c`) | WP-4103 | done |
+| WP-4196 | parse: pre-annotate unresolved specialization and `decltype` scopes in `new (...)` type-id vs placement disambiguation (`new (O<1+1>::Regular::name)(6)`) | WP-4149 | done |
+| WP-4197 | parse,sema: index explicit and partial specializations of class templates and member class templates for lookahead conflict detection and extend pre-annotated nested scopes (`W<0+1>::template X<1+1>::name`) | WP-4149 | done |
+| WP-4198 | parse,sema: recover cleanly past failed pre-annotated scopes in parameter-vs-initializer and `new (...)` disambiguation without spurious follow-on errors (`S a(Inc<0+1>::x, 1);`) | WP-4149 | done |
 | WP-4104 | diagnose missing empty template heads on ordinary members of nested class template specializations | WP-4070 | done (#1122) |
 | WP-4182 | preserve definition-time allocation written references when class template argument deduction succeeds in a value-dependent expression | WP-4104 | done (#1140) |
 | WP-4189 | record alias deduction-guide substitutions and check alias deducibility | WP-4182 | done (#1146) |
