@@ -825,6 +825,106 @@ fn dependencies() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn file_aliases_preserve_pragma_once_guards_and_include_spelling() {
+    let d = scratch("include-aliases");
+    let files = [
+        (
+            "once.h",
+            "#pragma once\nONCE(__FILE__, __INCLUDE_LEVEL__, __LINE__)\n\
+             #line 73 \"reported.h\"\nRENAMED(__FILE__, __INCLUDE_LEVEL__, __LINE__)\n",
+        ),
+        (
+            "guarded.h",
+            "#ifndef TEST_FILE_GUARD\n#define TEST_FILE_GUARD\n\
+             GUARDED(__FILE__, __INCLUDE_LEVEL__, __LINE__)\n#endif\n",
+        ),
+        ("plain.h", "PLAIN(__FILE__, __INCLUDE_LEVEL__, __LINE__)\n"),
+        ("nested.h", "#include \"plain.h\"\n"),
+        (
+            "aliases.cpp",
+            "#include \"once-sym.h\"\n#include \"once-hard.h\"\n#include \"once.h\"\n\
+             #include \"guarded-sym.h\"\n#include \"guarded-hard.h\"\n#include \"guarded.h\"\n\
+             #undef TEST_FILE_GUARD\n#include \"guarded-hard.h\"\n#include \"guarded.h\"\n\
+             #include \"plain.h\"\n#include \"nested.h\"\n",
+        ),
+    ];
+    for (name, contents) in files {
+        std::fs::write(d.join(name), contents).unwrap();
+    }
+    for stem in ["once", "guarded"] {
+        let original = format!("{stem}.h");
+        std::os::unix::fs::symlink(&original, d.join(format!("{stem}-sym.h"))).unwrap();
+        std::fs::hard_link(d.join(original), d.join(format!("{stem}-hard.h"))).unwrap();
+    }
+
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run = |program: &Path, flags: &[&str]| {
+        std::process::Command::new(program)
+            .args(["-std=c++26", "aliases.cpp"])
+            .args(flags)
+            .current_dir(&d)
+            .output()
+    };
+    let output = |result: std::process::Output| {
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let pp = output(run(&kiln, &["-E", "-P"]).unwrap());
+    assert_eq!(
+        pp.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        [
+            r#"ONCE("./once-sym.h", 1, 2)"#,
+            r#"RENAMED("reported.h", 1, 73)"#,
+            r#"GUARDED("./guarded-sym.h", 1, 3)"#,
+            r#"GUARDED("./guarded-sym.h", 1, 3)"#,
+            r#"PLAIN("./plain.h", 1, 1)"#,
+            r#"PLAIN("./plain.h", 2, 1)"#,
+        ]
+    );
+    let record = output(run(&kiln, &["-E", "-P", "-fkiln-dump-pp-record"]).unwrap());
+    let includes = |outcome: &str| {
+        record.lines().filter(|l| l.starts_with("inc ") && l.contains(outcome)).count()
+    };
+    assert_eq!(includes("skipped-once file once-sym.h"), 2, "{record}");
+    assert_eq!(includes("skipped-guard file guarded-sym.h"), 3, "{record}");
+    assert_eq!(includes("entered file guarded-sym.h"), 2, "{record}");
+    assert_eq!(includes("entered file plain.h"), 2, "{record}");
+    let deps = output(run(&kiln, &["-M"]).unwrap());
+    assert_eq!(
+        deps.split_whitespace().filter(|&word| word != "\\").collect::<Vec<_>>(),
+        [
+            "aliases.o:",
+            "aliases.cpp",
+            "once-sym.h",
+            "once-hard.h",
+            "once.h",
+            "guarded-sym.h",
+            "guarded-hard.h",
+            "guarded.h",
+            "plain.h",
+            "nested.h",
+        ]
+    );
+    for (oracle, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        let cxx = Path::new(oracle);
+        for flags in [&["-E", "-P"][..], &["-M"][..]] {
+            let want = match run(cxx, flags) {
+                Ok(want) => want,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => panic!("{oracle} {flags:?}: {e}"),
+            };
+            let mut kiln_flags = flags.to_vec();
+            kiln_flags.push(compat);
+            let got = output(run(&kiln, &kiln_flags).unwrap());
+            assert_eq!(got, output(want), "{oracle} {flags:?}");
+        }
+    }
+}
+
 /// The search block of a `-v` run (`ignoring ...` lines, both
 /// `#include ... search starts here:` headers and the directories): from the
 /// line after `<name> -cc1 version` through `End of search list.`.
@@ -2298,6 +2398,71 @@ fn compile_thread_spawn_failure_is_diagnosed() {
         "{err}"
     );
     assert!(err.ends_with("(lower it with -fkiln-stack-size=)\n"), "{err}");
+}
+
+#[cfg(target_os = "linux")]
+fn capped_compile(mib: u32) -> std::process::Command {
+    use std::process::{Command, Stdio};
+
+    let kib = (u64::from(mib) * 1024).to_string();
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        r#"ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec "$@""#,
+        "kiln-mem-limit",
+        &kib,
+        env!("CARGO_BIN_EXE_kiln"),
+        "-std=c++26",
+        "-fsyntax-only",
+        "-fno-crash-diagnostics",
+    ])
+    .stdin(Stdio::null());
+    cmd
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
+    let dir = scratch("capped-constexpr-stack");
+    let src = dir.join("depth.cpp");
+    std::fs::write(
+        &src,
+        "constexpr int down(int n) { return n ? 1 + down(n - 1) : 0; }\n\
+         static_assert(down(4096) == 4096);\n",
+    )
+    .unwrap();
+    let compile = |stack: Option<&str>| {
+        capped_compile(768).arg("-fconstexpr-depth=8192").args(stack).arg(&src).output().unwrap()
+    };
+    let default = compile(None);
+    let explicit = compile(Some("-fkiln-stack-size=1G"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(default.status.success(), "{}", String::from_utf8_lossy(&default.stderr));
+    assert_eq!(explicit.status.code(), Some(70), "{}", String::from_utf8_lossy(&explicit.stderr));
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("with a 1073741824-byte stack"),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_thread_caps_oversized_constexpr_allocation() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../xtask/fixtures/memory-adaptive/over-cap.cpp");
+    // The harness adds 86 MiB for the adaptive stack to a 256 MiB budget.
+    let out = capped_compile(342)
+        .env("MALLOC_ARENA_MAX", "1")
+        .args(["-fconstexpr-memory=4294967296", "-fconstexpr-steps=67108864"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.signal().is_some(), "{stderr}");
+    assert!(stderr.contains("memory allocation of 480000000 bytes failed"), "{stderr}");
 }
 
 /// The debug information flags end to end (spec/driver.md "Debug

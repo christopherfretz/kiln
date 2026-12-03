@@ -1163,10 +1163,11 @@ fn stage1a_gadgets_and_negative_twins() {
         let fv_layout = FriendView::new(&u.ast, &cf_layout).unwrap();
         assert_eq!(fv_layout.binding(frs[3], None).unwrap_err().why, "-F:layout");
 
-        // A text edit needs PP1 evidence before any friend lookup.
+        // A text edit needs fresh preprocessing evidence before any friend lookup.
         let u_no_refs =
             parse_raw("namespace A { struct C { friend void f(int); }; } namespace B { }", false);
         let c = u_no_refs.decl("A", "C");
+        assert!(u_no_refs.ast.decl_extent(c).is_none());
         let cf_no = NsCounterfactual {
             add: &[(NsRef::Real(u_no_refs.ns("B")), c)],
             remove: &[(NsRef::Real(u_no_refs.ns("A")), c)],
@@ -1174,7 +1175,7 @@ fn stage1a_gadgets_and_negative_twins() {
         };
         assert_eq!(
             FriendView::new(&u_no_refs.ast, &cf_no).unwrap_err(),
-            NsViewError::NotPlainText(c)
+            NsViewError::MacroStateUnknown
         );
     }
 

@@ -113,7 +113,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-felide-constructors`, `-fno-elide-constructors` | Optional copy elision (`CodegenOptions::elide_constructors`, spec/codegen.md "Elidable copies"; WP-1484). On by default; off, from C++17, a named return value is copied or moved into the return slot and the elidable copies of a temporary are made, as clang does (guaranteed elision is not affected; constant evaluation always elides). Before C++17 it also makes the copy of every temporary that may be elided there (`S s = S();`, `return S();`, an argument, a thrown object; sema builds them as elidable constructor calls, spec/sema-class.md §5.5; WP-1503). Ignored in C. The last one wins |
 | `-fkiln-new-bound-check`, `-fno-kiln-new-bound-check` | kiln: whether an invalid run-time array bound of a new-expression throws `std::bad_array_new_length` (or yields null for a non-throwing allocation function) without calling the allocation function, [expr.new]/8 (`CodegenOptions::bad_array_new_length`, spec/codegen.md "Invalid bound"; WP-1460). On by default from C++11; off (and always before C++11) the allocation function is passed `SIZE_MAX`, as clang does. The last one wins. Codegen jobs only |
 | `-fkiln-rtti-local-marker`, `-fno-kiln-rtti-local-marker` | kiln: whether the `type_info` name (`_ZTS`) of a type local to the unit starts with GCC's `*`, so that libstdc++ compares its `type_info` by address only (`CodegenOptions::rtti_local_name_marker`, spec/landed/abi/WP-1651.md). Unset, it follows the C++ standard library: on with libstdc++ (`-stdlib=libstdc++`, the default), off with `-stdlib=libc++` (which compares addresses already and would print the `*` in `name()`); the switch is for a library the driver cannot see (`-nostdinc++` with one's own include path). The last one wins. C++ codegen jobs only (C has no `type_info`); not part of a PCH or module file's flags |
-| `-fkiln-stack-size=N[k\|m\|g]` | kiln: the stack reserved for the compiling thread (default 1 GiB; at least 4 MiB; the last valid value wins). Running out is the fatal "kiln: stack exhausted during …" (spec/sema-templates.md §10.3), never a crash |
+| `-fkiln-stack-size=N[k\|m\|g]` | kiln: the stack reserved for the compiling thread (default up to 1 GiB; at least 4 MiB; the last valid value wins). Running out is the fatal "kiln: stack exhausted during …" (spec/sema-templates.md §10.3), never a crash |
 | `-v`, `--verbose`, `--version`, `--help` | see below |
 | `-F <dir>` | accepted; warns `ignoring framework directory '<dir>' (kiln does not search frameworks)` (`drv_framework_dir_ignored`, no `-W` group: `-w` silences it, `-Qunused-arguments` does not) |
 | `-ftime-trace[=<path>]`, `-ftime-trace-granularity=<n>`, `-ftime-trace-verbose` | write a Chrome trace per compiled input where clang writes it (see "Time trace"; WP-1115). Without a compiler job that writes one (`-fsyntax-only`), each spelling is `argument unused during compilation` (`-Wunused-command-line-argument`, silenced by `-Qunused-arguments`), as clang; granularity and verbose are unused without `-ftime-trace`. A granularity that is not an unsigned integer is `invalid integral value '<v>' in '<flag>'` (`drv_invalid_int_value`) |
@@ -3391,8 +3391,11 @@ its functions to bytecode.
   `-E`.
 - Exit status is 0 on success and 1 if any error was reported (clang's
   convention; `-Werror` promotions count).
-- The compile thread's stack (`-fkiln-stack-size=`, default 1 GiB) is
-  reserved before anything else runs. When the thread cannot be created
+- The compile thread's stack is reserved before anything else runs. An
+  explicit `-fkiln-stack-size=` overrides the default. On Linux, the default
+  with a finite soft address-space limit is one quarter of that limit,
+  clamped to 4 MiB–1 GiB. The default is 1 GiB when the limit is unlimited
+  or unavailable. When the thread cannot be created
   (typically a `ulimit -v` cap below the reservation) the driver prints
   `<prog>: error: cannot create the compile thread with a <n>-byte stack:
   <os reason> (lower it with -fkiln-stack-size=)` and exits with status 70

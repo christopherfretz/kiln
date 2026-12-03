@@ -43,7 +43,7 @@
 29:15-29:16  expr  'b' -> b@27:42 in=op_before@27:25
 29:12-29:14  operator  '==' -> (dependent) in=op_before@27:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
 29:12-29:14  operator  '==' def=op_before(type-parameter-0-0, type-parameter-0-0)::operator==@28:8
-29:12-29:14  operator  '==' -> op_before(C, C)::operator==@28:8 spec=op_before<C>@27:25 how=both adl-ns=:: adl-cls=C@25:8 adl-bring=::<-C@25:8 routes=ord(op_before@27:25->op_before(type-parameter-0-0, type-parameter-0-0)::operator==@28:8),adl-ns(::->operator==@26:6) search=operator==:member+member-rev+unqualified+adl(op_after(B, B)::operator==@19:8,operator==@26:6) ne-search=:::()
+29:12-29:14  operator  '==' -> op_before(C, C)::operator==@28:8 spec=op_before<C>@27:25 how=both adl-ns=:: adl-cls=C@25:8 adl-bring=::<-C@25:8 routes=ord(op_before@27:25->op_before(type-parameter-0-0, type-parameter-0-0)::operator==@28:8),adl-ns(::->operator==@26:6) search=operator==:member+member-rev+unqualified+adl(op_after(B, B)::operator==@19:8~operator==@23:6,operator==@26:6) ne-search=:::()
 31:25-31:26  type  'C' -> C@25:8 in=(tu)
 31:15-31:24  spec-target  'op_before' -> op_before@27:25 in=(tu)
 31:28-31:29  type  'C' -> C@25:8 in=(anonymous)@31:29

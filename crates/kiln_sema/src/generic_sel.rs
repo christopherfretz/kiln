@@ -12,7 +12,7 @@ use kiln_ast::QualType;
 use kiln_ast::expr::{ExprDeps, GenericAssoc, GenericControl};
 use kiln_ast::ids::ExprId;
 use kiln_ast::types::TypeFlags;
-use kiln_diag::{DiagId, Severity};
+use kiln_diag::{DiagClass, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -137,13 +137,8 @@ impl Sema<'_, '_> {
                 continue;
             }
             if let Some(d) = self.assoc_type_check(t, a.ty_loc, is_expr) {
-                // clang: the unreachable-association warning never makes
-                // the selection invalid, even as an error (-Werror).
-                let fatal = d.id().is_some_and(|id| {
-                    id != DiagId::sema_unreachable_association
-                        && self.diags.severity_at(id, a.ty_loc) >= Severity::Error
-                });
-                if fatal {
+                // A warning leaves the association eligible for selection.
+                if d.id().is_some_and(|id| id.class() == DiagClass::Error) {
                     type_error = true;
                 }
                 self.emit(d);

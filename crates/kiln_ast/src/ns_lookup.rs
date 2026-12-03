@@ -28,6 +28,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use kiln_source::symbol::Symbol;
+use kiln_source::{FileId, Loc, Span};
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
@@ -156,6 +157,9 @@ pub(crate) mod rule {
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
     /// A declaration's text cannot be cut or pasted as one file run.
     pub const NOT_PLAIN_TEXT: &str = "-layout:plain-text";
+    pub const MACRO_STATE: &str = "-layout:macro-state";
+    pub const POSITION_BUILTIN: &str = "-layout:position-builtin";
+    pub const MACRO_STATE_UNKNOWN: &str = "-layout:macro-state-unknown";
     /// A moved or kept elaborated specifier can change namespace tags.
     pub const ELABORATED_TAG: &str = "-layout:elaborated-tag";
     /// No written-reference table or extent.
@@ -538,6 +542,12 @@ pub enum NsViewError {
     /// file-text run. The source evidence is absent, or a directive,
     /// inclusion or partial macro invocation crosses its extent.
     NotPlainText(DeclId),
+    /// The macro's definition or undefined state differs at an eligible paste.
+    MacroStateDiffers(Symbol),
+    /// The edit would change a counter or an unverified position builtin.
+    PositionBuiltin,
+    /// The unit or a destination lacks reliable preprocessing evidence.
+    MacroStateUnknown,
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -585,6 +595,11 @@ impl std::fmt::Display for NsViewError {
             NsViewError::NotPlainText(d) => {
                 write!(f, "no verified plain file-text run for declaration {}", d.index())
             }
+            NsViewError::MacroStateDiffers(name) => {
+                write!(f, "macro state differs at a paste point for {name:?}")
+            }
+            NsViewError::PositionBuiltin => write!(f, "position-dependent builtin in edited text"),
+            NsViewError::MacroStateUnknown => write!(f, "macro-state history is unavailable"),
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
             }
@@ -1562,6 +1577,7 @@ impl<'a, 'c> View<'a, 'c> {
             v.check_layout_names()?;
         }
         v.check_plain_runs()?;
+        v.check_macro_state(None)?;
         Ok(v)
     }
 
@@ -2314,7 +2330,7 @@ impl<'a, 'c> View<'a, 'c> {
         Some(out)
     }
 
-    fn extent_file_range(&self, span: kiln_source::Span) -> Option<kiln_source::Span> {
+    fn extent_file_range(&self, span: Span) -> Option<Span> {
         match self.layout_evidence() {
             Some(table) => table.file_range(span),
             None => (span.is_valid() && span.lo < span.hi).then_some(span),
@@ -2468,6 +2484,10 @@ impl<'a, 'c> View<'a, 'c> {
     /// PP1 requires complete source evidence before certifying an edit.
     fn check_plain_runs(&self) -> Result<(), NsViewError> {
         let Some(table) = self.layout_evidence() else {
+            if !(self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty()) {
+                tally(rule::MACRO_STATE_UNKNOWN);
+                return Err(NsViewError::MacroStateUnknown);
+            }
             let d = self
                 .cf
                 .add
@@ -2491,6 +2511,278 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// PP2/PP3. The floor is for the lookup tally harness until WP-4076.
+    /// Production checks every placement by passing `None`.
+    fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
+        if self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty() {
+            return Ok(());
+        }
+        let unknown = || {
+            tally(rule::MACRO_STATE_UNKNOWN);
+            NsViewError::MacroStateUnknown
+        };
+        let table = self.layout_evidence().ok_or_else(unknown)?;
+        let history = table.macros.as_ref().ok_or_else(unknown)?;
+        let floor = floor.map_or(Some(0), |at| history.epoch_at(at)).ok_or_else(unknown)?;
+        let has_hazards = !history.kept_hazards.is_empty();
+        let position_error = || {
+            tally(rule::POSITION_BUILTIN);
+            NsViewError::PositionBuiltin
+        };
+        self.check_generated_openings(floor, table, history)?;
+        for (adding, &(at, d)) in
+            self.cf.remove.iter().map(|r| (false, r)).chain(self.cf.add.iter().map(|r| (true, r)))
+        {
+            let d = self.using_of(d).unwrap_or(d);
+            if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let extent = self
+                .ast
+                .decl_extent(d)
+                .and_then(|e| table.plain_run(e.full))
+                .ok_or_else(unknown)?;
+            if !table.check_position_builtins(extent, adding, history) {
+                return Err(position_error());
+            }
+            let names = adding.then(|| table.macro_names(extent, history));
+            if !has_hazards
+                && names.as_ref().map_or(history.counter_sites.is_empty(), |names| names.is_empty())
+            {
+                continue;
+            }
+            let source = history.run_at(extent.lo).ok_or_else(unknown)?;
+            let offset = source.offset_of(extent.lo);
+            let end = source.offset_of(extent.hi);
+            let hazards = history.hazards_after(source.file, offset);
+            let hazard_changes = if adding {
+                hazards.iter().any(|site| extent.lo < site.span.hi && site.span.lo < extent.hi)
+            } else {
+                // A physical cut can also delete an expansion that a
+                // different inclusion still keeps under the view.
+                history.counter_in(source.file, offset, end)
+                    || hazards
+                        .iter()
+                        .any(|site| site.end > offset && self.keeps_position_site(site.span, table))
+            };
+            if hazard_changes {
+                return Err(position_error());
+            }
+            let Some(names) = names else { continue };
+            let scope = self.real_above(self.norm(at));
+            let destination = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
+                .ok_or_else(unknown)?;
+            if destination
+                .hazards
+                .iter()
+                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
+            {
+                return Err(position_error());
+            }
+            let epoch = history.epoch_in(source, extent.lo);
+            for &name in &*names {
+                let wanted = history.state_at(name, epoch);
+                if destination.epochs.iter().any(|&(lo, hi)| {
+                    hi >= floor && !history.state_through(name, lo.max(floor), hi, wanted)
+                }) {
+                    tally(rule::MACRO_STATE);
+                    return Err(NsViewError::MacroStateDiffers(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_generated_openings(
+        &self,
+        floor: u32,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+    ) -> Result<(), NsViewError> {
+        use kiln_source::macro_history::MacroState;
+        for n in self.cf.new_ns {
+            let names = [
+                Some(n.name),
+                history.namespace_macro,
+                if n.inline { history.inline_macro } else { None },
+            ];
+            let names = names.into_iter().flatten().filter(|s| history.events.contains_key(s));
+            let mut names = names.peekable();
+            if names.peek().is_none() && history.kept_hazards.is_empty() {
+                continue;
+            }
+            let scope = self.real_above(self.norm(n.parent));
+            let Some(destination) = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
+            else {
+                tally(rule::MACRO_STATE_UNKNOWN);
+                return Err(NsViewError::MacroStateUnknown);
+            };
+            if destination
+                .hazards
+                .iter()
+                .any(|&(site, latest)| latest >= floor && self.keeps_position_site(site, table))
+            {
+                tally(rule::POSITION_BUILTIN);
+                return Err(NsViewError::PositionBuiltin);
+            }
+            for name in names {
+                if destination.epochs.iter().any(|&(lo, hi)| {
+                    hi >= floor
+                        && !history.state_through(name, lo.max(floor), hi, MacroState::Undefined)
+                }) {
+                    tally(rule::MACRO_STATE);
+                    return Err(NsViewError::MacroStateDiffers(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn keeps_position_site(&self, span: Span, table: &crate::written_refs::NsLayout) -> bool {
+        self.cf.remove.iter().all(|&(_, d)| {
+            let d = self.using_of(d).unwrap_or(d);
+            self.ast
+                .decl_extent(d)
+                .and_then(|e| table.plain_run(e.full))
+                .is_none_or(|extent| span.lo < extent.lo || extent.hi < span.hi)
+        })
+    }
+
+    /// Inclusive ranges of active translation epochs at member boundaries.
+    /// Macro events from suspended files cannot introduce a paste state in
+    /// this opening until control returns to it.
+    fn macro_destination_epochs(
+        &self,
+        scope: DeclId,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+    ) -> Option<crate::written_refs::MacroDestination> {
+        let ast = self.ast;
+        let mut out = crate::written_refs::MacroDestination::default();
+        let mut sensitive_gaps = Vec::new();
+        if scope == ast.tu {
+            let blocks = self.macro_member_spans(scope, table);
+            for run in history.runs.iter().filter(|r| r.main_unit) {
+                let mut include = run.included_from;
+                while include.is_valid() && !Self::inside_macro_member(include, &blocks) {
+                    include = history.run_at(include)?.included_from;
+                }
+                if !include.is_valid() {
+                    Self::macro_gap_epochs(
+                        run.span,
+                        &blocks,
+                        history,
+                        &mut out.epochs,
+                        &mut sensitive_gaps,
+                    );
+                }
+            }
+        } else {
+            for opening in ast.redecls_of(scope) {
+                let body = ast.decl_extent(opening)?.body;
+                if !body.is_valid() || !body.lo.is_file() || !body.hi.is_file() {
+                    return None;
+                }
+                let body = table.file_range(body)?;
+                let end = Loc::from_raw(body.hi.to_raw().checked_sub(1)?);
+                let span = Span::new(body.lo.with_offset(1), end);
+                let blocks = self.macro_member_spans(opening, table);
+                Self::macro_gap_epochs(
+                    span,
+                    &blocks,
+                    history,
+                    &mut out.epochs,
+                    &mut sensitive_gaps,
+                );
+            }
+        }
+        out.epochs.sort_unstable();
+        let mut merged: Vec<(u32, u32)> = Vec::new();
+        for (lo, hi) in out.epochs {
+            match merged.last_mut() {
+                Some((_, end)) if lo <= end.saturating_add(1) => *end = (*end).max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        out.epochs = merged;
+        sensitive_gaps.sort_unstable_by_key(|&(_, base, span)| (base, span.lo, span.hi));
+        for gaps in sensitive_gaps.chunk_by(|a, b| a.1 == b.1) {
+            let (file, base, first) = gaps[0];
+            let start = first.lo.to_raw() - base.to_raw();
+            for site in history.hazards_after(file, start) {
+                // Compare positions in this inclusion to find the latest
+                // paste. The hazardous occurrence may be in another one.
+                let here = base.with_offset(site.end);
+                let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
+                let latest = gaps[end - 1].2.hi.min(here);
+                out.hazards.push((site.span, history.epoch_at(latest)?));
+            }
+        }
+        out.hazards
+            .sort_unstable_by_key(|&(site, epoch)| (site.lo, site.hi, std::cmp::Reverse(epoch)));
+        out.hazards.dedup_by_key(|entry| entry.0);
+        (!out.epochs.is_empty()).then_some(out)
+    }
+
+    fn inside_macro_member(at: Loc, blocks: &[Span]) -> bool {
+        let i = blocks.partition_point(|b| b.lo <= at);
+        i != 0 && at < blocks[i - 1].hi
+    }
+
+    fn macro_member_spans(
+        &self,
+        scope: DeclId,
+        table: &crate::written_refs::NsLayout,
+    ) -> Vec<Span> {
+        let mut spans: Vec<_> = self
+            .ast
+            .members(scope)
+            .filter_map(|member| table.file_range(self.ast.decl_extent(member)?.full))
+            .collect();
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi));
+        let mut merged: Vec<Span> = Vec::new();
+        for span in spans {
+            match merged.last_mut() {
+                Some(prev) if span.lo < prev.hi => prev.hi = prev.hi.max(span.hi),
+                _ => merged.push(span),
+            }
+        }
+        merged
+    }
+
+    fn macro_gap_epochs(
+        span: Span,
+        blocks: &[Span],
+        history: &kiln_source::macro_history::MacroHistory,
+        epochs: &mut Vec<(u32, u32)>,
+        sensitive_gaps: &mut Vec<(FileId, Loc, Span)>,
+    ) {
+        let mut gap = |lo, hi| {
+            let i = history.runs.partition_point(|r| r.span.hi < lo);
+            for run in history.runs[i..].iter().take_while(|r| r.span.lo <= hi) {
+                let lo = lo.max(run.span.lo);
+                let hi = hi.min(run.span.hi);
+                epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
+                if !history.hazards_after(run.file, run.offset_of(lo)).is_empty() {
+                    sensitive_gaps.push((run.file, run.base, Span::new(lo, hi)));
+                }
+            }
+        };
+        let mut lo = span.lo;
+        let start = blocks.partition_point(|b| b.hi <= span.lo);
+        for block in blocks[start..].iter().take_while(|b| b.lo < span.hi) {
+            if lo <= block.lo {
+                gap(lo, block.lo);
+            }
+            lo = lo.max(block.hi);
+        }
+        if lo <= span.hi {
+            gap(lo, span.hi);
+        }
     }
 
     fn elaborated_in<'e>(

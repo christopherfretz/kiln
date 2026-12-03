@@ -994,15 +994,19 @@ impl Sema<'_, '_> {
             self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
-        let r = if decls.len() < 2 {
+        let cur_decls = self.ast.unresolved_decls(e);
+        let r = if decls.is_empty() || cur_decls == decls {
             e
         } else {
             let n = *self.ast.exprs.get(e);
             let nns = self.ast.templates.expr_nns.get(e).copied();
             let targs = self.ast.templates.expr_targs.get(e).copied();
+            let adl = n.aux() != 0;
             let dep = self.overload_set_is_dependent(&decls);
-            self.module_note_overload_set(&decls, n.loc());
-            self.builder().unresolved_lookup_in(name, &decls, false, nns, targs, dep, n.loc())
+            if decls.len() > 1 {
+                self.module_note_overload_set(&decls, n.loc());
+            }
+            self.builder().unresolved_lookup_in(name, &decls, adl, nns, targs, dep, n.loc())
         };
         // The using-shadows the widening lookup found (spec/ast.md §8.8):
         // `legacy::forward<T>` names `std::forward` through `legacy`'s

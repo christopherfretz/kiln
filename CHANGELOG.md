@@ -40,6 +40,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Diagnose non-empty heads matched to implicitly instantiated classes and
   an extra empty head on an ordinary qualified variable.
 
+### Fixed (WP-4077)
+
+- On Linux, Kiln reduces its default compile-thread stack under a finite
+  address-space limit. Memory-capped harnesses allow for that smaller
+  stack and use one glibc allocation arena by default for Kiln
+  compiler and oracle invocations. Explicit stack sizes still take precedence.
+
+### Fixed (WP-4095)
+
+- Emit non-inline constructor, destructor, and conversion specializations
+  even when the defining translation unit has no calls. Preserve inline
+  destructor linkage when a runtime use leaves its body deferred.
+  Diagnose conversion functions explicitly specialized after an
+  instantiating use.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
@@ -50,12 +65,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images retain available candidates even when the set is
   incomplete (spec/ast.md §23).
 
+### Fixed (WP-4114)
+
+- Repeated includes share a source buffer when a filesystem reports
+  different inode numbers for the same canonical path. Symlinks and
+  hard links share include-guard and pragma-once state.
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template
   member's default arguments, including defaults that still await
   instantiation. A specialization after the member's first instantiating
   use is diagnosed.
+
+### Added (WP-4045)
+
+- Namespace lookup views check macro-definition identity at each paste
+  location, including transitive expansions and pasted identifiers.
+  They refuse changed or unavailable macro state and position-dependent
+  builtin expansions that could change the answer. With written
+  references and declaration extents enabled, `Ast::macro_state_at`
+  exposes the original translation's macro state at a file location.
+
+### Fixed (WP-4084)
+
+- C++17 bool increments and the extension converting string literals
+  to `char*` reject the candidate during substitution under any warning
+  mapping. Warning promotions no longer change
+  coroutine promise construction, expansion statement analysis or
+  `_Generic` association checking.
+- A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
+  while the AST error bit follows the command-line warning options.
+
+### Fixed (WP-4083)
+
+- `WrittenRefs::found_at_definition` (and `OperSearch` found sets) now record
+  the visible redeclaration lookup actually saw at that point in
+  `FoundDecl::found` — matching `Route::found` (`spec/ast.md` §18.12.3,
+  §18.16.4) instead of collapsing non-shadow entries to the entity's first
+  declaration. Single function template-ids (`widen_function_template_id_dn`),
+  dependent friend function template specializations, dependent operators, and
+  BMI declaration-image decoding all preserve the visible redeclaration without
+  changing PCH or BMI schemas.
 
 ### Fixed (WP-4075)
 
