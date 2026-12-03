@@ -17,6 +17,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references and declaration extents enabled, `Ast::macro_state_at`
   exposes the original translation's macro state at a file location.
 
+### Fixed (WP-4074)
+
+- Memory-capped `xtask test` compiles with Kiln default to one glibc
+  allocation arena. This keeps unused arena reservations from exhausting
+  the address-space budget in the debug-linkage stress tests.
+
 ### Added (WP-4054)
 
 - `VisibilityQuery::lv` exposes a declaration's computed symbol
