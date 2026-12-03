@@ -8,7 +8,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4162)
+### Added (WP-4162)
 
 - `#pragma unused(...)` is now rejected in contexts where Clang errors:
   class/struct/union bodies (`this pragma cannot appear in <tag> declaration`),
@@ -26,7 +26,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-Werror=used-but-marked-unused`, and `-Weverything`) for `#pragma unused(...)`
   (both when used before and after the pragma) and GNU `unused` attributes
   (`__attribute__((unused))`, `[[gnu::unused]]`), leaving C++17
-  `[[maybe_unused]]` silent.
+  `[[maybe_unused]]` silent and suppressing uses inside functions that are
+  themselves marked `unused` or `maybe_unused` (while still warning inside
+  nested lambdas and local-class methods).
 - Matched Clang 19/22 warning emission order and multi-argument reporting for
   `#pragma unused(...)` (including interleaved syntax and semantic warnings and
   non-deduplicated per-argument warnings on the same pragma line).
