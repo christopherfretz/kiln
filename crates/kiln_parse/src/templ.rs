@@ -450,7 +450,15 @@ impl Parser<'_, '_> {
             return false;
         }
         let i = self.pos() + 1;
-        if let Some((end, _, class, _)) = self.scan_name_at(i) {
+        if let Some((end, _, class, _, qual)) = self.scan_name_qual_at(i) {
+            // When the qualifier is an unresolved specialization scope
+            // (e.g. `O<1+2>::Regular::New<short>`), lookahead cannot tell
+            // whether the final name is a template in the specialization;
+            // let `parse_tag_specifier` parse the qualifier with `template<>`
+            // intact (WP-4103).
+            if qual.is_some_and(|q| self.unresolved_specialization_scope(q)) {
+                return false;
+            }
             // An unqualified name that names nothing but typo-corrects to a
             // class template is that template's explicit specialization
             // (clang's `TNK_Undeclared_template` recovery; WP-2547).

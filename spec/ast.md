@@ -1345,7 +1345,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     elaborated-type-specifier that declares its class (`void f(struct
     S*);`: written elsewhere it may name an existing class instead,
     [basic.lookup.elab]), a class-specifier inside the declaration, or a
-    class of its namespace with no extent: stable only by R0.
+    class of its namespace with no extent: stable only by R0. For a
+    friend view (`FriendView`, §23.8), a non-macro declaring
+    elaborated-type-specifier still passes E2 when the declared name is
+    not in ΔNames (outside the friend's own moved carrier), every
+    enclosing class has no base or has passed rule K′ (and holds no
+    direct member or injected-class-name of that name), and no other
+    namespace-scope declaration, redeclaration, or elaborated use of the
+    tag exists in P′.
 
     Table B, type forms (the written types, sugar included, never the
     canonical type: a function's parameter types as written, a
@@ -10728,7 +10735,7 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     exporter's verified absolute disk path (`ImageFile::path` for
     declaration-image files, `CapsuleFile::disk_path` for replayed module
     files) must both refer to the same regular on-disk file through equal
-    canonical paths or an unambiguous device/inode identity. Both paths
+    canonical paths or an unambiguous hard-link identity. Both paths
     must reach disk content without overlay replacement or removal.
     If the importer runs in another working directory where an
     exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
