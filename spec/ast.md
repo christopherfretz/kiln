@@ -6086,7 +6086,9 @@ a separate table: the main table keeps one entry per written name.
   while the member is being defined. When a name remains dependent after
   its qualifier is rebuilt, the rebuilt type links to the original
   out-of-line occurrence. A later substitution records its outcome at
-  that occurrence.
+  that occurrence. Repeated occurrences of one rebuilt type in the
+  leading type report a miss at substitution when the occurrence
+  rule cannot distinguish them.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and

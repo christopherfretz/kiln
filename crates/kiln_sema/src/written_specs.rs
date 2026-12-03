@@ -66,6 +66,8 @@ pub(crate) struct CurrentInstantiationRefs {
     class: DeclId,
     entries: std::ops::Range<usize>,
     next_type: FxHashMap<QualType, usize>,
+    /// The link for a type rewritten once, or None once that type repeats.
+    relinked_types: FxHashMap<QualType, Option<(Loc, WrittenRefId)>>,
     /// Resolved overload rows waiting for their call's ADL facts.
     calls: FxHashMap<ExprId, WrittenRefId>,
 }
@@ -123,6 +125,7 @@ impl Sema<'_, '_> {
                 class,
                 entries,
                 next_type: FxHashMap::default(),
+                relinked_types: FxHashMap::default(),
                 calls: FxHashMap::default(),
             });
         let result = rebuild(self);
@@ -180,12 +183,30 @@ impl Sema<'_, '_> {
     /// as the written type, even if another declaration used the rebuilt
     /// type before this out-of-line definition.
     pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+        use std::collections::hash_map::Entry;
+
         let rebuilt = rebuilt.without_quals();
-        if rebuilt != original.without_quals()
-            && let Some((at, id)) = self.ci_type_occurrence(original)
-        {
-            self.note_written_loc(WrittenKey::Type(rebuilt), at);
-            self.ast.written_refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
+        if rebuilt == original.without_quals() {
+            return;
+        }
+        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
+        self.note_written_loc(WrittenKey::Type(rebuilt), at);
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        let refs = &mut self.ast.written_refs;
+        match scope.relinked_types.entry(rebuilt) {
+            Entry::Vacant(link) => {
+                link.insert(Some((at, id)));
+                refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
+            }
+            Entry::Occupied(mut link) => {
+                // The leading type's Before scope can locate only its last
+                // occurrence of an identical type. Keep the written
+                // locations so substitution reports a miss at the
+                // definition instead of selecting an earlier declaration.
+                if let Some((previous, id)) = link.get_mut().take() {
+                    refs.forget_pattern_node(PatternNode::Type(rebuilt, previous), id);
+                }
+            }
         }
     }
 

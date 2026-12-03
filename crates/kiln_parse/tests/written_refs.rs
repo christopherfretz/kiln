@@ -6650,6 +6650,37 @@ int read() { return C<int>::value; }\n";
     });
 }
 
+#[test]
+fn repeated_rebuilt_leading_types_keep_a_miss_at_substitution() {
+    let pattern = concat!(
+        "template<class A, class B> struct Pair {};\n",
+        "template<class T> struct C {\n",
+        "  template<class U> struct In { using Z = int; };\n",
+        "  static Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> f();\n",
+        "};\n",
+        "template<class T>\n",
+        "Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> C<T>::f() { return {}; }\n",
+    );
+    let used = format!("{pattern}auto x = C<int>::f();\n");
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(pattern, &opts, 0, |ast, _| {
+            assert!(ast.written_refs.spec_misses().is_empty());
+        });
+        with_ast_options(&used, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one substitution miss: {:?}", refs.spec_misses())
+            };
+            assert_eq!(line_col(sm, miss.at), (7, 71));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (7, 80));
+            let mut hits = refs.specs().filter(|(_, row)| row.spec == miss.spec);
+            assert!(!hits.any(|(_, row)| { sm.span_text(refs.get(row.entry).range) == Some("Z") }));
+        });
+    }
+}
+
 /// Overload resolution in the rebuild resolves the free-function name
 /// on the written pattern as well as its current-instantiation arguments.
 #[test]
