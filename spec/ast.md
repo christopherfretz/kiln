@@ -6052,26 +6052,29 @@ a separate table: the main table keeps one entry per written name.
   These are the exemptions:
 
   - A failed substitution (SFINAE or a hard error).
-  - A discarded trial, including diagnostic trials, partial ordering,
-    and pack sweeps. A distinct instantiation started during a trial
-    still records its resolutions.
+  - A discarded partial-ordering or pack-sweep trial. A distinct
+    instantiation started during a trial still records its resolutions.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
     precisely, both modes report a miss at the partial specialization's
     template-id.
+
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
   substitution.
   **Out-of-line member definitions (WP-4212).** The declarator-id
   establishes the current instantiation for the preceding
-  decl-specifiers. When rebuilding them resolves a qualified name in
-  a leading return type or variable type, including an expression
-  operand such as `decltype(C<T>::n)`, the existing pattern entry
-  names the member found by that lookup. Each written occurrence retains
-  its spelling, qualifier, and enclosing declaration. The lookup is
-  part of the definition, so it contributes no specialization row or
-  miss. A still-dependent name keeps its pattern link for instantiation.
+  decl-specifiers. Rebuilding a leading return or variable type can
+  resolve a qualified member name, including in a `decltype` operand.
+  The existing pattern entry names the selected declaration. It also
+  records a function selected when a call becomes non-dependent during
+  that rebuild. Each entry keeps its spelling, qualifier, and enclosing
+  declaration. These lookups happen at the definition. They produce a
+  `SpecMiss` only when the rebuild cannot record the resolved occurrence,
+  with the declarator's class supplying the enclosing written template
+  while the member is being defined. A still-dependent name keeps its
+  pattern link for instantiation.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and
@@ -10120,6 +10123,8 @@ Which lookup is a row's:
   comparison's two rows at one operator (§18.13) share its lookup.
   While an operator's or `->`'s candidate search runs, the window takes
   no notes (it is not at a name).
+  A name resolved by rebuilding an out-of-line member's leading type
+  gets the mark of the rebuilt lookup (§18.9.1).
 - **Not noted.** Lookups inside an instantiation frame (the parser is
   not at their names) and the table's own re-walks (`written_walk`,
   `fill_written_provenance`). Notes no row took

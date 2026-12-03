@@ -63,8 +63,11 @@ pub(crate) struct AliasGuideScope {
 #[derive(Debug)]
 pub(crate) struct CurrentInstantiationRefs {
     depth: usize,
+    class: DeclId,
     entries: std::ops::Range<usize>,
     next_type: FxHashMap<QualType, usize>,
+    /// Resolved overload rows waiting for their call's ADL facts.
+    calls: FxHashMap<ExprId, WrittenRefId>,
 }
 
 impl Sema<'_, '_> {
@@ -106,6 +109,7 @@ impl Sema<'_, '_> {
     /// by the rebuild still records as it does outside this scope.
     pub(crate) fn with_written_current_instantiation_rebuild<T>(
         &mut self,
+        class: DeclId,
         entries: std::ops::Range<usize>,
         rebuild: impl FnOnce(&mut Self) -> T,
     ) -> T {
@@ -113,20 +117,28 @@ impl Sema<'_, '_> {
             return rebuild(self);
         }
         let depth = self.inst.stack.len();
-        let previous = self
-            .key_scopes
-            .current_instantiation_rebuild
-            .replace(CurrentInstantiationRefs { depth, entries, next_type: FxHashMap::default() });
+        let previous =
+            self.key_scopes.current_instantiation_rebuild.replace(CurrentInstantiationRefs {
+                depth,
+                class,
+                entries,
+                next_type: FxHashMap::default(),
+                calls: FxHashMap::default(),
+            });
         let result = rebuild(self);
         self.key_scopes.current_instantiation_rebuild = previous;
         result
     }
 
     pub(crate) fn in_written_current_instantiation_rebuild(&self) -> bool {
+        self.written_current_instantiation_rebuild().is_some()
+    }
+
+    fn written_current_instantiation_rebuild(&self) -> Option<&CurrentInstantiationRefs> {
         self.key_scopes
             .current_instantiation_rebuild
             .as_ref()
-            .is_some_and(|scope| scope.depth == self.inst.stack.len())
+            .filter(|scope| scope.depth == self.inst.stack.len())
     }
 
     /// Patch the exact written occurrence of an interned type. The rebuild
@@ -375,7 +387,9 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
-        if self.in_written_current_instantiation_rebuild()
+        if self
+            .written_current_instantiation_rebuild()
+            .is_some_and(|scope| scope.entries.contains(&w.index()))
             && let Target::Decl(entity, found) = self.written_target(rebuilt)
         {
             self.resolve_written_ci_name(w, Some(node), entity, found, Some(rebuilt));
@@ -445,7 +459,7 @@ impl Sema<'_, '_> {
         }
         let pending = if let Some(spec) = keys.spec {
             Some(PendingSpec::Row(spec))
-        } else if keys.key.is_none() && !self.in_written_current_instantiation_rebuild() {
+        } else if keys.key.is_none() {
             match self.missing_spec_row(Some(w), true) {
                 MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
                 MissingSpecRow::Exempt(_) => None,
@@ -552,9 +566,6 @@ impl Sema<'_, '_> {
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if self.in_written_current_instantiation_rebuild() {
-            return;
-        }
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
@@ -605,16 +616,21 @@ impl Sema<'_, '_> {
         if pending.is_some() {
             return *pending;
         }
-        let mut partial = frame.entity;
+        let partial = self.written_partial_pattern(frame.entity)?;
+        let at = self.ast.decls.get(partial).loc();
+        at.is_valid().then_some(SpecMiss { spec: partial, at })
+    }
+
+    /// The written partial that an instantiated member partial came from.
+    fn written_partial_pattern(&self, mut partial: DeclId) -> Option<DeclId> {
+        self.ast.partial_spec_info(partial)?;
         while let Some(source) = self.ast.instantiated_from(partial) {
             if self.ast.partial_spec_info(source).is_none() {
                 break;
             }
             partial = source;
         }
-        self.ast.partial_spec_info(partial)?;
-        let at = self.ast.decls.get(partial).loc();
-        at.is_valid().then_some(SpecMiss { spec: partial, at })
+        Some(partial)
     }
 
     fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
@@ -641,6 +657,7 @@ impl Sema<'_, '_> {
         if self.in_written_resolution_trial() {
             return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
         }
+        let rebuild = self.written_current_instantiation_rebuild();
         if !self.ast.written_refs.subst_keys_on()
             && self
                 .inst
@@ -659,13 +676,22 @@ impl Sema<'_, '_> {
             .rev()
             .find_map(|f| self.written_template_owner(f.template))
             .or_else(|| w.and_then(|w| self.lexical_written_template(w)))
+            .or_else(|| rebuild.and_then(|s| self.enclosing_written_template(Some(s.class))))
             .unwrap_or(self.ast.tu);
         MissingSpecRow::Miss(owner)
     }
 
     fn lexical_written_template(&self, w: WrittenRefId) -> Option<DeclId> {
-        let mut decl = self.ast.written_refs.get(w).enclosing;
+        self.enclosing_written_template(self.ast.written_refs.get(w).enclosing)
+    }
+
+    fn enclosing_written_template(&self, mut decl: Option<DeclId>) -> Option<DeclId> {
         while let Some(d) = decl {
+            if let Some(partial) = self.written_partial_pattern(d)
+                && !self.ast.decls.get(partial).has(DeclFlags::IMPLICIT)
+            {
+                return Some(partial);
+            }
             let template =
                 self.template_of(d).or_else(|| self.ast.spec_info(d).map(|(_, i)| i.template));
             if let Some(owner) = template.and_then(|t| self.written_template_owner(t)) {
@@ -839,6 +865,15 @@ impl Sema<'_, '_> {
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let w = spec.map(|p| p.0).or(key.map(|p| p.0))?;
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && scope.entries.contains(&w.index())
+            && let Some(d) = d
+        {
+            scope.calls.insert(x, w);
+            self.resolve_written_ci_name(w, Some(PatternNode::Expr(x)), d, found, Some(x));
+            return Some(WrittenPush::default());
+        }
         // Resolved in a context that is itself a pattern: a row, not a
         // further node.
         self.ast.written_refs.forget_pattern_node(PatternNode::Expr(x), w);
@@ -891,12 +926,23 @@ impl Sema<'_, '_> {
     /// saw `facts`: the entry gets `Adl`/`Both`, the associated set
     /// (§18.7.4, §18.9.4) and its lookup routes (§18.16, WP-3885), in its
     /// key scope's row as well.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "shared lookup facts for pattern, specialization and keyed calls"
+    )]
     pub(crate) fn note_written_spec_call(
         &mut self,
         x: ExprId,
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && let Some(w) = scope.calls.remove(&x)
+        {
+            self.note_written_call_lookup(w, x, name, facts);
+            return;
+        }
         let mut p = WrittenPush {
             spec: self.ast.written_refs.take_spec_last(x),
             key: self.ast.written_refs.take_subst_last(x),
@@ -1059,9 +1105,6 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) -> WrittenPush {
-        if self.in_written_current_instantiation_rebuild() {
-            return WrittenPush::default();
-        }
         let r = *self.ast.written_refs.get(w);
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
@@ -1100,9 +1143,6 @@ impl Sema<'_, '_> {
         adl: Option<AdlSet>,
         routes: Option<RouteSetId>,
     ) -> WrittenPush {
-        if self.in_written_current_instantiation_rebuild() {
-            return WrittenPush::default();
-        }
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };

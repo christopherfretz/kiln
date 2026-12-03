@@ -524,6 +524,9 @@ fn keys_leave_the_corpus_dump_unchanged() {
             let _ = writeln!(failures, "{name}: exit {} / {}:\n{}", off.code, on.code, on.stderr);
             continue;
         }
+        if [&off.stdout, &on.stdout].iter().any(|dump| dump.contains("spec=(translation unit)")) {
+            let _ = writeln!(failures, "{name}: a substitution miss has no template owner");
+        }
         if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,

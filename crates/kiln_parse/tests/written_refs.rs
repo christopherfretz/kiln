@@ -6583,6 +6583,84 @@ fn definition_time_rebuild_resolves_current_instantiation_members() {
     }
 }
 
+#[test]
+fn definition_time_rebuild_uses_the_base_type_occurrence() {
+    let src = "\
+template<class T> struct C { using Type = int; static Type value; };\n\
+template<class T> alignas(sizeof(typename C<T>::Type)) typename C<T>::Type C<T>::value;\n\
+int read() { return C<int>::value; }\n";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let named = |column| {
+            refs.iter()
+                .find(|(_, r)| line_col(sm, r.range.lo) == (2, column))
+                .expect("the written type occurrence")
+                .1
+                .entity
+        };
+        assert!(named(49).is_none(), "an attribute operand has its own lookup context");
+        let entity = named(71).expect("the rebuilt leading type names C::Type");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()), (1, 36));
+    });
+}
+
+/// Overload resolution in the rebuild resolves the free-function name
+/// on the written pattern as well as its current-instantiation arguments.
+#[test]
+fn definition_time_rebuild_resolves_nonmember_calls() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RouteState};
+
+    let src = "\
+int g(int); long g(long);\n\
+namespace ns { int q(int); long q(long); }\n\
+template<class T> struct C {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h(); decltype(ns::q(N)) h2();\n\
+\x20 static decltype(g(N)) sv;\n\
+};\n\
+template<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\n\
+template<class T> decltype(ns::q(C<T>::N)) C<T>::h2() { return 0; }\n\
+template<class T> decltype(g(C<T>::N)) C<T>::sv = 0;\n\
+int run() { C<int> c; return c.h() + c.h2() + C<int>::sv; }\n";
+    let partial = "\
+int g(int); long g(long);\n\
+template<class T> struct C;\n\
+template<class T> struct C<T*> {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h();\n\
+};\n\
+template<class T> decltype(g(C<T*>::N)) C<T*>::h() { return 0; }\n\
+int run() { return C<int*>{}.h(); }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        let check = |ast: &kiln_ast::Ast, sm: &SourceManager, calls: &[[(u32, u32); 2]]| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            for &[position, target] in calls {
+                let (id, entry) = refs
+                    .iter()
+                    .find(|(_, r)| line_col(sm, r.range.lo) == position)
+                    .expect("the written callee");
+                let entity = entry.entity.expect("the selected overload");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), target);
+                assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                assert!(!entry.would_be_dependent());
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                assert_eq!(
+                    refs.routes(id).iter().filter(|r| refs.route_selected(id, r)).count(),
+                    1,
+                );
+                assert!(refs.specs_of(id).next().is_none());
+            }
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            check(ast, sm, &[[(8, 28), (1, 5)], [(9, 32), (2, 20)], [(10, 28), (1, 5)]]);
+        });
+        with_ast_options(partial, &opts, 0, |ast, sm| check(ast, sm, &[[(7, 28), (1, 5)]]));
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal

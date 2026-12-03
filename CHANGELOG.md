@@ -12,7 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Leading return types and variable types in out-of-line member
   definitions record the members found in the current instantiation,
-  including qualified names in `decltype` operands.
+  including qualified names in `decltype` operands and functions
+  selected when a call becomes non-dependent.
 
 ### Fixed (WP-4193)
 

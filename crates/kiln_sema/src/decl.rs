@@ -888,7 +888,7 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.view(base.ty()), TypeView::PackIndexing { .. }) {
             return base;
         }
-        self.with_written_current_instantiation_rebuild(specifier_refs, |s| {
+        self.with_written_current_instantiation_rebuild(qual, specifier_refs, |s| {
             s.rebuild_ci_type(base, qual, d.loc, 0)
         })
     }

@@ -293,9 +293,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A name parsed before an out-of-line member's declarator-id was
-    /// found once the current instantiation was known. Keep the original
-    /// spelling and claim, and record that definition-time lookup.
+    /// Records a lookup resolved while rebuilding an out-of-line member's
+    /// leading type. The written spelling and declaration claim stay on
+    /// the same entry.
     pub(crate) fn resolve_written_ci_name(
         &mut self,
         id: WrittenRefId,
@@ -316,9 +316,11 @@ impl Sema<'_, '_> {
         }
         if let Some(e) = expr {
             self.maybe_mark_would_be_dependent(id, e);
+            self.finish_written_name_lookup(id, e);
+        } else {
+            self.fill_written_provenance(id);
         }
         self.mark_written_ref_now(id);
-        self.fill_written_provenance(id);
     }
 
     fn written_expr_would_be_dependent(
