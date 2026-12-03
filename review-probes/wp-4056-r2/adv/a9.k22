@@ -1,0 +1,5 @@
+def external _Z3usev
+def linkonce_odr _ZN1OIcE1IIsE1hEv
+def linkonce_odr _ZN1OIcE2mtIiEEiv
+gv linkonce_odr _ZN1OIcE1vIiEE
+gv linkonce_odr _ZN1OIlE1cIiEE

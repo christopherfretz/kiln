@@ -1,0 +1,9 @@
+def external _Z3usev
+def linkonce_odr _ZN1A1IIiE1vEv
+def linkonce_odr _ZN1A1IIiEC2Ev
+def linkonce_odr _ZN1A1fIiEEiv
+def linkonce_odr _ZN1PIciE1fIiEEiv
+gv external _ZTVN10__cxxabiv117__class_type_infoE
+gv linkonce_odr _ZTIN1A1IIiEE
+gv linkonce_odr _ZTSN1A1IIiEE
+gv linkonce_odr _ZTVN1A1IIiEE

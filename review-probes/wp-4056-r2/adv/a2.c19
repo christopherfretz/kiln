@@ -1,0 +1,12 @@
+decl _ZN1OIsE1IIiE1hIiEEiv
+decl _ZN1OIsE1IIiE4defdEv
+decl _ZN1OIsE2mtIiEEiv
+def external _Z3usev
+def linkonce_odr _ZN1OIcE1IIiE1hIiEEiv
+def linkonce_odr _ZN1OIcE1IIiE4defdEv
+def weak_odr _ZN1OIlE1IIiE1hIiEEiv
+def weak_odr _ZN1OIlE1IIiE4defdEv
+def weak_odr _ZN1OIlE2mtIiEEiv
+gv external _ZN1OIsE1IIiE1sE
+gv linkonce_odr _ZN1OIcE1IIiE1sE
+gv weak_odr _ZN1OIlE1IIiE1sE

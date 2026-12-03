@@ -1,0 +1,4 @@
+def external _Z3usev
+def linkonce_odr _ZN1OIlE1N1fIsEEiv
+def weak_odr _ZN1OIlE1N1fIcEEiv
+def weak_odr _ZN1OIlE1N1fIiEEiv

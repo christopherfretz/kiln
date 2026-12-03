@@ -1,0 +1,15 @@
+== oracle 22
+SKIP   tests/conformance/temp.explicit/definition-in-reopened-namespace-ir-19.cpp (requires clang<22.0.0; the oracle is clang 22.1.8)
+SKIP   tests/conformance/temp.explicit/emission-explicit-instantiation-defaulted-members-ir-19.cpp (requires clang<22.0.0; the oracle is clang 22.1.8)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-defaulted-ctor-ir-19.cpp (requires clang<22.0.0; the oracle is clang 22.1.8)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-defaulted-virtual-dtor-ir-19.cpp (requires clang<22.0.0; the oracle is clang 22.1.8)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-implicit-virtual-dtor-ir-19.cpp (requires clang<22.0.0; the oracle is clang 22.1.8)
+test result: ok. 1072 passed; 0 failed; 0 xfail; 0 xpass; 13 skipped; 0 errors; 0 killed; 3 compared with gcc; 1085 tests in 55.21s
+== oracle 19
+SKIP   tests/conformance/temp.explicit/definition-in-reopened-namespace-ir.cpp (requires clang>=22.0.0; the oracle is clang 19.1.7)
+SKIP   tests/conformance/temp.explicit/emission-explicit-instantiation-defaulted-members-ir.cpp (requires clang>=22.0.0; the oracle is clang 19.1.7)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-defaulted-ctor-ir.cpp (requires clang>=22.0.0; the oracle is clang 19.1.7)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-defaulted-virtual-dtor-ir.cpp (requires clang>=22.0.0; the oracle is clang 19.1.7)
+SKIP   tests/conformance/temp.explicit/emission-extern-template-implicit-virtual-dtor-ir.cpp (requires clang>=22.0.0; the oracle is clang 19.1.7)
+test result: ok. 1066 passed; 0 failed; 0 xfail; 0 xpass; 19 skipped; 0 errors; 0 killed; 3 compared with gcc; 1085 tests in 32.86s
+done

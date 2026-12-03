@@ -1,0 +1,21 @@
+decl _ZN1OIlE1IIiE1JIdE2jvEv
+decl _ZN1OIlE1IIiE1JIdE2nkEv
+decl _ZN1OIlE1IIiE1kEv
+decl _ZN1OIlE1IIiE2kiEv
+decl _ZN1OIlE1IIiE2vfEv
+decl _ZN1OIlE2mtIiEEiv
+decl _ZN1OIlE2mtIlEEiv
+def external _Z3usev
+def linkonce_odr _ZN1OIlE1IIiE1JIdEC2Ev
+def linkonce_odr _ZN1OIlE1IIiE2tmIiEEiv
+def linkonce_odr _ZN1OIlE1IIiEC2Ev
+gv external _ZN1OIlE1IIiE2siE
+gv external _ZTVN10__cxxabiv117__class_type_infoE
+gv linkonce_odr _ZN1QIlE2ivIiEE
+gv linkonce_odr _ZN1QIlE3nivIiEE
+gv linkonce_odr _ZTIN1OIlE1IIiE1JIdEE
+gv linkonce_odr _ZTIN1OIlE1IIiEE
+gv linkonce_odr _ZTSN1OIlE1IIiE1JIdEE
+gv linkonce_odr _ZTSN1OIlE1IIiEE
+gv linkonce_odr _ZTVN1OIlE1IIiE1JIdEE
+gv linkonce_odr _ZTVN1OIlE1IIiEE

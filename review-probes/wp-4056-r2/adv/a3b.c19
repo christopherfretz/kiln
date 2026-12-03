@@ -1,0 +1,4 @@
+decl _Z3usev
+def external main
+def linkonce_odr _ZN1OIcE1IIiEC2Ev
+gv external _ZTVN1OIcE1IIiEE
