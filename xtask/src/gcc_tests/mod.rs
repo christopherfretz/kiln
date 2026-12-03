@@ -28,6 +28,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::util::CompilerKind;
 use crate::util::process::{self, MemLimit};
 use dg::Action;
 use outcome::{Class, Verdict};
@@ -206,9 +207,10 @@ impl Tool {
             .current_dir(&self.scratch);
         let mut cap = MemLimit::from_mib(2048);
         if self.role == Role::Kiln {
-            cap = cap.map(|m| m.plus(process::kiln_stack_reservation_mib(unit)));
+            cap = cap.map(|m| m.with_kiln_stack(unit));
         }
-        let mut limited = process::limited(&c, cap);
+        let mut limited =
+            process::limited_compiler(&c, cap, CompilerKind::from_version_line(&self.version));
         process::run(&mut limited, Duration::from_secs(60)).is_ok_and(|o| o.success())
     }
 
@@ -405,10 +407,11 @@ impl Tool {
         let mut c = self.command();
         c.args(args).current_dir(dir);
         let limit = match self.role {
-            Role::Kiln => case.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(args))),
+            Role::Kiln => case.mem.map(|m| m.with_kiln_stack(args)),
             _ => case.mem,
         };
-        let mut c = process::limited(&c, limit);
+        let mut c =
+            process::limited_compiler(&c, limit, CompilerKind::from_version_line(&self.version));
         // A spawn failure is retried twice: on the dev host's shared
         // filesystem a burst of spawns once failed with ENOENT for a few
         // seconds (93 cases of a 7572-case run, every compiler alike) and

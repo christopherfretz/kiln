@@ -8086,7 +8086,7 @@ impl Sema<'_, '_> {
             let init = crate::init::Initializer::Paren(vec![e], loc, rparen);
             let tl = self.token_less_rollback_mark();
             let (x, stash) = self.capturing(|s| s.perform_init(ty, init, loc, false));
-            if self.is_err_expr(x) || self.stash_has_error(&stash) {
+            if self.is_err_expr(x) || stash.has_error() {
                 self.rollback_token_less(tl);
                 return self.bad_cast(style, e, ty, loc);
             }

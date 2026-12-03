@@ -128,6 +128,9 @@ impl Preprocessor<'_, '_> {
             self.push_stream(v, true);
             return Some(t);
         }
+        if self.is_position_literal(s.tok.span.lo) {
+            self.macro_history_position_use(Span::new(at.lo, rp.tok.span.hi));
+        }
         let text = destringize(&self.spelling(&s.tok));
         self.record_observed_pragma_op(at, rp.tok.span, &text);
         let old = self.rec_cur;

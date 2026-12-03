@@ -20,11 +20,9 @@ use crate::manager::{FileKey, file_key};
 /// is unlinked, its directory left in place.
 ///
 /// - A replaced or removed file is keyed by the identity of the file its
-///   path names when the entry is added (device and inode on Unix, as
-///   [`SourceManager::load_file`](crate::SourceManager::load_file)
-///   identifies files; the canonical path elsewhere, best-effort), never
-///   by the path's spelling: the same file reached through another
-///   spelling, a symbolic link or a hard link is the entry's file.
+///   path names when the entry is added (device and inode on Unix, or
+///   the canonical path elsewhere). An alternate spelling, symbolic
+///   link or hard link reaches the entry when it has that identity.
 /// - A created file is keyed by the identity of its deepest ancestor
 ///   directory that exists on disk (the anchor) and the path below it:
 ///   two spellings of one created path are one file. The directories

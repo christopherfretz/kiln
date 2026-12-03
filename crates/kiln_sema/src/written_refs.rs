@@ -608,7 +608,6 @@ impl Sema<'_, '_> {
             }
             let decl = self.ast.first(target);
             let f = found.get(i).copied().unwrap_or(d);
-            let f = if f != d && f != target { f } else { decl };
             elems.push(FoundDecl { decl, found: f });
         }
         let s = self.ast.written_refs.intern_found(&elems, how, flags);
@@ -1171,6 +1170,7 @@ impl Sema<'_, '_> {
         id: WrittenRefId,
         fd: DeclId,
         templates: &[DeclId],
+        found: &crate::lookup::Found,
         qualifier: Option<DeclId>,
     ) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
@@ -1187,7 +1187,13 @@ impl Sema<'_, '_> {
             .iter()
             .map(|&t| {
                 let decl = self.ast.first(t);
-                FoundDecl { decl, found: decl }
+                let visible = found
+                    .decls
+                    .iter()
+                    .zip(&found.found)
+                    .find_map(|(&d, &raw)| (self.ast.first(d) == decl).then_some(raw))
+                    .unwrap_or(t);
+                FoundDecl { decl, found: visible }
             })
             .collect();
         let refs = &mut self.ast.written_refs;

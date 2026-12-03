@@ -2956,9 +2956,11 @@ impl Sema<'_, '_> {
                 // the `VAArgExpr`: with the warning off the program is
                 // valid. As an error it marks the node erroneous (the
                 // `ERROR` dependence bit, as a `RecoveryExpr` has), so a
-                // client walking the body sees it (WP-2362).
+                // client walking the body sees it (WP-2362). Use the
+                // command-line mapping for the bit and the location's
+                // mapping for the diagnostic (WP-4084).
                 let id = DiagId::sema_va_arg_not_pod;
-                erroneous = self.diags.severity_at(id, ty_loc) >= kiln_diag::Severity::Error;
+                erroneous = self.diags.severity(id) >= kiln_diag::Severity::Error;
                 let msg = self.diag(id, ty_loc).arg(self.ty_arg(ty));
                 self.emit(msg);
             }

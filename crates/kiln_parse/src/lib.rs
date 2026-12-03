@@ -741,7 +741,14 @@ fn finish_tu<'a, 'sm>(
     let carried_hits = s.carried_hits();
     let (mut ast, oven) = s.into_parts();
     if let Some(sites) = src.preprocessor().take_directive_sites() {
-        ast.written_refs.finish_ns_layout(src.source_manager(), &ast.decl_extents, sites);
+        let macros = src.preprocessor().take_macro_history();
+        ast.written_refs.finish_ns_layout(
+            src.source_manager(),
+            &ast.decls,
+            &ast.decl_extents,
+            sites,
+            macros,
+        );
     }
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling

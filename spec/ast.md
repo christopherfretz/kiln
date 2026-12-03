@@ -918,8 +918,13 @@ pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
-                       NotPlainText(DeclId), Unanswerable(DeclId),
+                       NotPlainText(DeclId), MacroStateDiffers(Symbol),
+                       PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
                        UsingNamesNothing(DeclId) }
+impl Ast {
+    pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState>;
+}
+pub enum MacroState { Undefined, Defined(u32) }
 ```
 
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
@@ -997,11 +1002,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   cannot: a refused using-declaration set is flagged
   (`NsUsingSet::NotRecomputed`), a refused lookup is
   `NsViewError::Unanswerable`, a view that makes the program ill-formed
-  is `NsViewError::UsingNamesNothing`. It never returns a stale or
-  approximated answer unflagged.
+  is `NsViewError::UsingNamesNothing`. Preprocessing checks have the
+  closed refusals below. Every unflagged answer is exact.
 - **Contract.** Let P be the unit and V a view, and P′ any program
   obtained by pasting each added declaration's text anywhere in an
-  opening of its destination and deleting each removed one.
+  member gap of an opening of its destination and deleting each removed
+  one. A namespace created by the view opens at a member gap of its
+  parent. Text inside an existing member belongs to that member's scope.
   "Well-formed" means kiln's own front end accepts the program with no
   error. If P′ is well-formed apart from the outcomes of the queried
   lookups themselves, and the view returns `Ok` with no `NotRecomputed`
@@ -1023,6 +1030,24 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   there, the reported declaration by its text and its ordinal among
   them, a namespace by its path, and `how` by namespace paths and the
   text and namespace of the using-declaration or directive taken.
+- **Pasted text.** The pasted text of an added declaration is its extent's
+  file text. Comments and whitespace may vary if the preprocessing
+  tokens and their whitespace separation are preserved. P′ uses these
+  extents.
+- **Declarative bindings (V-decl).** An answer reads the declarative
+  references of a paste: signatures, using-declarators, using-directives,
+  namespace aliases, specialization and friend targets, and elaborated
+  type specifiers that can declare. It checks that each such reference
+  used in the answer names the image of its original entity at every
+  placement. The answer does not read the bindings of a function body,
+  initializer or default argument.
+- **Requalified pastes.** The same answer holds after inserting namespace
+  qualifiers before the first tokens of written names if every insertion
+  is admissible and exact certification of that paste assigns every
+  requalified reference a written-reference projection verdict of
+  `Same` against the unit. Admissibility and certification of such
+  insertions are separate operations; namespace view lookup currently
+  certifies the original extents and keeps its refusals.
 - **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
   the plain answer, on the plain path (the unit's tables and shadows,
   `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
@@ -1060,12 +1085,53 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
-    A nonempty view without complete source evidence also returns
-    `NotPlainText`. This includes a continued or restored PCH prefix and
-    a unit with an imported declaration image. Empty views still read
-    the finished AST.
-    Macro definitions and position-dependent builtins across paste locations
-    are the separate PP2 and PP3 rules.
+  - Every identifier used by pasted text needs the same macro state as
+    in the original extent at every placement (L-pp, PP2). This includes
+    identifiers spelled in the text, macro names and replacement-list
+    identifiers at every expansion depth, and the identifiers produced
+    by expansion, including `##` results. Two active definitions match
+    by parameter and replacement-token identity ([cpp.replace]/2),
+    including inter-token whitespace separation. A definition may be
+    repeated or restored without changing the state checked. Macro
+    events come from actual preprocessing in translation order,
+    including entering and returning from headers, `#undef` and
+    `pop_macro`. A state entered only in a header while its includer
+    is suspended does not apply to member gaps in that includer.
+    A new namespace is spelled as `namespace name { … }` or
+    `inline namespace name { … }`. Each generated identifier and
+    keyword, including every name in nested generated openings, must be
+    undefined as a macro at every member gap of its parent. Those are
+    the two forms produced by the current view. The refusal is
+    `MacroStateDiffers(name)` (`-layout:macro-state`).
+  - Position-dependent macro expansions (PP3) refuse a cut or paste with
+    `__COUNTER__`. A paste also refuses expansions of `__LINE__`,
+    `__FILE__` and related macros outside verified function bodies.
+    Inside such a body the resulting literal may vary, including when
+    forwarded through a macro. Position-dependent tokens that reach
+    directives, token pastes or an executed `_Pragma` can change
+    preprocessing. The view refuses an edit that moves one of these
+    uses or can shift or delete a kept use in its file, including
+    uses reached through another inclusion of that file. It uses the
+    whole outermost invocation range: `__LINE__` takes its end line,
+    so an edit inside the invocation can shift the expansion even when
+    its start precedes the edit. A cut refuses if it overlaps a counter
+    invocation in any inclusion. Deleting such an expansion affects the
+    entire translation order, including later headers. A position-sensitive
+    invocation spanning file instances leaves the physical-range proof
+    unavailable. The refusal for an affected expansion is `PositionBuiltin`
+    (`-layout:position-builtin`).
+  - A cut or paste without complete macro history returns
+    `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
+    views from continued or restored PCH prefixes and units with an
+    imported declaration image. An empty view still reads the finished
+    AST. With both the written-reference and declaration-extent tables
+    enabled, kiln records a transient per-name event index and source
+    intervals. It caches relevant names by extent and eligible epoch
+    intervals by destination. The evidence is live-only and changes
+    neither snapshot nor module-image formats.
+    `Ast::macro_state_at` reads the original state of a name at a file
+    position, returning `None` for unavailable positions or history.
+    Definition identities can be compared within the AST.
   - Tag-set invariant (L-tag and L-kept). For every name a query reads,
     the namespaces and declarations of its tags must agree with the
     written program at every paste. The view checks this once per name,
@@ -2300,7 +2366,7 @@ architecture enforcing **Invariant I**:
          coincide.
       5. *Identity relation for edited declarations:* an edited class definition
          has no mapped redeclaration unless a separate untouched redeclaration
-         exists (tracked as follow-up gap row `WP-4076` in `docs/BACKLOG.md`).
+         exists (tracked as follow-up gap row `WP-4163` in `docs/BACKLOG.md`).
       6. *Pointer/reference mentions:* require a mapped redeclaration of the
          pointed-to class per the pointer-mention rule above.
       7. **Named non-promise — results never computed under `-fsyntax-only` (A3):**
@@ -7873,11 +7939,12 @@ pattern AST node and the written-reference entry:
   and `found_at_definition` is `Some` with a closed set (`flags == 0`,
   `is_closed()`, `!adl()`, `how == Qualified`) holding every declaration
   qualified lookup found. Each element's `decl` is the first declaration
-  and `found` is the `UsingShadow` when lookup reached it through a
-  using-declaration (`using M::f;` inside `N`), else `decl`; each
-  instantiation's `SpecRef` row selects an element of the set and keeps
-  that `UsingShadow` in `found` when the selected candidate was reached
-  through one.
+  and `found` is the visible declaration lookup saw at that point — the
+  `UsingShadow` when lookup reached it through a using-declaration
+  (`using M::f;` inside `N`), else the visible redeclaration (matching
+  `Route::found`, §18.16.4, WP-4083); each instantiation's `SpecRef` row
+  selects an element of the set and keeps that `UsingShadow` in `found`
+  when the selected candidate was reached through one.
 - **Dependent qualifier** (`T::f(t)`, `B<T>::f(t)` — a
   `DependentScopeDeclRefExpr` storing its nested-name-specifier on the
   node; `this->B<T>::mf(t)` — a `CXXDependentScopeMemberExpr` with its
@@ -7887,10 +7954,13 @@ pattern AST node and the written-reference entry:
 
 #### 18.12.3 The element
 
-`FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`
-and §18.2 do it: `decl` is the entity's first declaration (through a
-using-declaration: what it names), so equal sets intern across
-redeclarations; `found` is the using-shadow lookup found, else `decl`.
+`FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`:
+`decl` is the entity's first declaration (through a using-declaration:
+what it names); `found` is the visible declaration lookup actually saw at
+that point — the `UsingShadow` when found through a using-declaration,
+else the visible redeclaration, without collapsing via `first`, matching
+`Route::found` (§18.16.4, WP-4083). Every element satisfies
+`decl == Ast::first(Ast::strip_shadow(found))`.
 A dependent using-declarator is an element by itself (`decl` its
 `UnresolvedUsingValue`). The elements are in the order overload
 resolution enumerates them (innermost scope first, newest first);
@@ -7949,8 +8019,8 @@ written-reference entry and definition found set directly:
 - The elements `S.decls` (`FoundDecl { decl, found }`) are exactly the
   node's own declarations — `Ast::unresolved_found_pairs(e)` or `cands`
   — normalized by §18.12.3 (`decl` is the entity's first declaration
-  through any using-shadow; `found` is the using-shadow when distinct
-  from the target, else `decl`).
+  through any using-shadow; `found` is the using-shadow when present,
+  else the visible redeclaration lookup saw).
 - `S` carries `ADL` (`S.adl()`) if and only if the node has ADL on:
   every ADL `UnresolvedLookupExpr` and every dependent operator node's
   set has `ADL`, and every non-ADL `UnresolvedLookupExpr` that is a
@@ -8059,12 +8129,13 @@ lines (§18.9.5), sorted by the position of the element's `decl` (the
 main file first):
 
 ```
-<lo>-<hi>  <role>  '<spelling>' def=<decl> [found=<shadow>] [udir=<ns>@<line>:<col>]
+<lo>-<hi>  <role>  '<spelling>' def=<decl> [found=<found>] [udir=<ns>@<line>:<col>]
 ```
 
-`<decl>` and `<shadow>` print as an entity does (§18.6), `udir=` as
-§18.7.5's. The dump through a PCH or a module image equals the dump
-with the source as text.
+`<decl>` and `<found>` print as an entity does (§18.6; `found=` is printed
+whenever `e.found != e.decl`, whether a using-shadow or a visible
+redeclaration, WP-4083), `udir=` as §18.7.5's. The dump through a PCH or a
+module image equals the dump with the source as text.
 
 #### 18.12.6 Cost and carriage
 
@@ -10086,6 +10157,35 @@ visible redeclaration in the lookup scope (for example, an `extern "C"`
 redeclaration in the associated namespace or a block-local `extern`
 function declaration).
 
+**Agreement with `FoundDecl::found` (WP-4083).** `FoundDecl::found` in
+`found_at_definition` (§18.12.3) and in `OperSearch` (§18.13.10) follows
+the exact same rule as `Route::found` (the visible declaration lookup
+actually saw at that point, without collapsing redeclarations via
+`first`). Consequently, wherever both exist for the same entity:
+
+- For every dependent entry with `found_at_definition(id) == Some(S)` and
+  every element `fd` in `S.decls`, `fd.decl == Ast::first(Ast::strip_shadow(fd.found))`.
+- Whenever an `Ordinary` `Route` exists for `fd.decl` — on the pattern's
+  cached `pattern_ord_routes(id, fd.decl)` or on a `SpecRef` / `SubstRef`
+  row of `id` — `FoundDecl::found == Route::found` (when multiple scopes
+  expose distinct redeclarations of the same entity in separate `Ordinary`
+  routes, `FoundDecl::found` equals one of those `Route::found`
+  declarations).
+- Whenever an `OperSearch` ADL `FoundDecl` and an `AdlNamespace` /
+  `AdlFriend` `Route` exist for the same entity on a row,
+  `FoundDecl::found == Route::found` (likewise membership when multiple
+  associated namespaces expose distinct redeclarations).
+
+The invariant is swept over the written-reference corpus, the pinned
+conformance directories, and `<bits/stdc++.h>` by
+`routes_and_bringers_satisfy_invariants` /
+`found_decl_matches_route_found_on_redeclarations` in
+`crates/kiln_parse/tests/written_refs_accounting.rs`, with targeted and
+PCH/BMI round-trip tests in `written_refs.rs`
+(`found_at_definition_records_visible_redeclaration`) and
+`written_refs_carry.rs`
+(`found_decl_redecl_round_trips_through_pch_and_module_image`).
+
 - **C1:** `routes` is non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
   with `ROUTES_COMPLETE` set.
@@ -11054,9 +11154,10 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     buffer's name (`sm.work_dir().join(sm.file_name(file))`) and the
     exporter's verified absolute disk path (`ImageFile::path` for
     declaration-image files, `CapsuleFile::disk_path` for replayed module
-    files) must both refer to the same regular on-disk file (identical
-    `FileKey` — `(dev, ino)` on Unix, canonical path elsewhere — and not
-    overlaid). If the importer runs in another working directory where an
+    files) must both refer to the same regular on-disk file through equal
+    canonical paths or an unambiguous device/inode identity. Both paths
+    must reach disk content without overlay replacement or removal.
+    If the importer runs in another working directory where an
     exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
     the exporter's verified file — including when a decoy or byte-identical
     copy exists at the importer-relative path — `file_matches_disk` fails
