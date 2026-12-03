@@ -4194,7 +4194,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push('E');
             }
             _ if ast.types.options().noexcept_in_type && spec.is_nothrow() => {
-                self.out.push_str("Do")
+                self.out.push_str("Do");
             }
             _ => {}
         }
