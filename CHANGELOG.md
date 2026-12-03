@@ -15,6 +15,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `alignment_of` retains alignment requested by a GNU aligned typedef
   through cv qualifiers, `decltype`, and copies of the reflection value.
 
+### Added (WP-4183)
+
+- `PpRecord::spelled_in` distinguishes file, macro argument,
+  replacement-list, and macro-made spellings. It follows nested argument
+  substitutions and preserves exact byte offsets in source files.
+
 ### Added (WP-4163)
 
 - Written-reference routes cover unqualified namespace names and namespace
