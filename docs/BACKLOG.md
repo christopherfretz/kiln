@@ -1703,6 +1703,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4104 | diagnose missing empty template heads on ordinary members of nested class template specializations | WP-4070 | done (#1122) |
 | WP-4182 | preserve definition-time allocation written references when class template argument deduction succeeds in a value-dependent expression | WP-4104 | done (#1140) |
 | WP-4189 | record alias deduction-guide substitutions and check alias deducibility | WP-4182 | done (#1146) |
+| WP-4215 | record complete written redeclaration targets and the declaration each such entry names | WP-4192 | in progress |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |
 | WP-4071 | codegen: emit linkonce_odr/comdat for implicitly inline constexpr static member variable-template explicit specializations and sibling inline forms | WP-4061 | done (#1110) |
 | WP-4113 | explicit specialization of `static inline` data members (with or without in-class initializer), C++14 `static constexpr` in-class initializer reinit diagnostics, and destructor/special-member explicit specializations after explicit instantiation | WP-4071 | done (#1137) |

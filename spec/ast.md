@@ -5020,7 +5020,7 @@ for written label uses.
 | `SpecTarget` | `spec-target` | `template <> struct [hash]<T> {};` `template class [vector]<int>;` `template void [f](int);` `template void S<int>::[g]();` | 3 |
 | `Concept` | `concept` | `template <[C] T>` `[C] auto x` `{ e } -> [C]`; a concept-id as an expression (`static_assert([C]<int>)`, `requires [C]<T>`) from stage 1 | 1, 3 |
 | `Designator` | `designator` | `{ .[field] = 1 }` `{ .[a].[b] = 1 }` `{ [field]: 1 }` `__builtin_offsetof(S, [a].[b])` | 3 |
-| `Redecl` | `redecl` | `void A::[f]() {}` `int C::[x] = 0;` `struct C::[In] {};` `A::[A]() {}` `A::~[A]() {}` | 3 |
+| `Redecl` | `redecl` | `void A::[f]() {}` `void [f]() {}` after `void f();` `int C::[x] = 0;` `struct C::[In] {};` `A::[A]() {}` `A::~[A]() {}` | 3 |
 | `Operator` | `operator` | `s [+] s` `a [!=] b` (rewritten) `m[[]1]` `f[(]x)` `p[->]m` `m[,] 4` `[++]m`; `[new] T` `[delete] p` `[delete[]] p` `::[new] T` `[co_await] e` (stage 6c) | 6 |
 | `UdSuffix` | `ud-suffix` | `12[_k]` `1.5[_f]` `'x'[_c]` `"ab"[_s]` `R"(r)"[_s]` | 6 |
 | `Label` | `label` | `goto [l];` `&&[l]` `asm goto ("" : : : : [out]);` | WP-3688 |
@@ -5034,6 +5034,34 @@ built-in operators, and implicit references with no written token
 operations, coroutine and structured-binding helpers, the bodies of
 defaulted comparisons; §18.13.1). An operator token that selects a
 function is an `operator` entry (§18.13).
+
+**Declaration targets (WP-4215).** A written declarator-id,
+class-head-name, enum-head-name, friend declarator or type name, explicit
+or partial specialization, or explicit instantiation that redeclares or
+targets an existing entity has exactly one ordinary entry with role `Redecl`,
+`SpecTarget` or `Elaborated`. Its qualifier points to the last
+component of the written nested-name-specifier. An unqualified name has
+no qualifier. A bare leading `::` and a component written as a type
+specifier keep their qualifier conventions in §18.11. This covers every
+written declaration with a
+`decl_qualifier(d)` except a using-declaration, and every occurrence in
+`explicit_inst_qualifiers(d)`. It includes unqualified redeclarations
+such as definitions after forwards, repeated function prototypes and
+repeated `extern` variables.
+
+With written-reference verification and declaration extents enabled,
+kiln checks the row count, qualifier and declared link against the
+declaration and explicit-instantiation qualifier records.
+
+`WrittenRefs::declared(id)` gives the declaration whose name the
+entry records. It names the written redeclaration or specialization,
+the `Friend` declaration for a friend, or the specialization or member
+that keys `explicit_inst_qualifiers` for an explicit instantiation.
+`enclosing` still names the lexical holder (§18.3). The declared link
+is identical with keys enabled and disabled and is carried by PCH
+snapshots and BMI declaration images. A dependent qualified member
+friend such as `friend int legacy::KT<T>::m();` can have `entity = None`
+and `REF_DEPENDENT` while `declared(id)` names its written `Friend`.
 
 Label uses (`RefRole::Label`, WP-3688): `goto l`, `&&l`, and each label
 operand of `asm goto` record a `Label` entry at the label identifier's
@@ -5192,15 +5220,16 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
   `ns-alias`: the target's last component, after its qualifier's
   entries, by the same namespace-only lookup ([namespace.alias]/1); the
   alias's own name is a declaration and has no entry;
-- qualified declarator-ids (`note_declarator_ref` after
+- redeclaring declarator-ids (`note_declarator_ref` after
   `act_on_declarator`, `act_on_member` and function definitions), role
-  `redecl`: the declared name of a declaration whose declarator-id is
-  qualified ([dcl.meaning.general]/2: `void A::B::f() {}`, `int C::x =
+  `redecl`: a declarator-id naming an existing entity in the same scope
+  or through a qualifier ([dcl.meaning.general]/2: `void A::B::f() {}`, `int C::x =
   0;`, `A::A() {}`, `A::~[A]() {}` over the class name after `~`,
   `A::operator int()` over the whole conversion-function-id) names the
   first declaration of the entity it redeclares, after the qualifier's
-  `nns` entries (`Declarator::id_link`); so does a qualified
-  class-head-name of a class or enumeration definition (`struct
+  `nns` entries when qualified (`Declarator::id_link`). So does a
+  class-head-name or enum-head-name in a definition after a prior
+  declaration (`struct
   C::In {};`, `template <> struct S<int>::In {};` naming the member of
   the specialization, [class.pre]/3). A qualified declarator-id that
   matches no declaration (diagnosed) has no entity and `UNRESOLVED`

@@ -19,6 +19,7 @@
 24:45-24:46  member  'p' -> (dependent) in=acme::Other::mt@24:26
 25:44-25:45  expr  'u' -> u@25:32 in=acme::Other::mt2@25:26
 25:46-25:47  member  'p' -> (dependent) in=acme::Other::mt2@25:26
+30:8-30:9  redecl  'C' -> legacy::C@15:8 in=legacy::C@30:8
 31:26-31:30  nns  'acme' -> acme@19:11 q=::31:24 in=legacy::C::@31:32 routes=qual(::->acme@19:11)
 31:32-31:33  elaborated  'g' -> acme::g@20:34 q=31:26 args=31:33-31:34 in=legacy::C::@31:32 routes=qual(acme@19:11->acme::g@20:34)
 31:36-31:37  type  'C' -> legacy::C@15:8 in=(anonymous)@31:37 how=injected
@@ -66,6 +67,7 @@
 53:53-53:54  member  'p' -> outer::inner::E::p@63:7 spec=outer::og<outer::inner::E>@53:34
 57:9-57:14  nns  'inner' -> outer::inner@54:11 in=(anonymous)@57:17 routes=ord(outer@52:11->outer::inner@54:11)
 57:16-57:17  type  'E' -> outer::inner::E@55:8 q=57:9 in=(anonymous)@57:17 routes=qual(outer::inner@54:11->outer::inner::E@55:8)
+59:8-59:9  redecl  'E' -> outer::inner::E@55:8 in=outer::inner::E@59:8
 60:26-60:31  nns  'outer' -> outer@52:11 q=::60:24 in=outer::inner::E::@60:33 routes=qual(::->outer@52:11)
 60:33-60:35  elaborated  'og' -> outer::og@53:34 q=60:26 args=60:35-60:36 in=outer::inner::E::@60:33 routes=qual(outer@52:11->outer::og@53:34)
 60:38-60:39  type  'E' -> outer::inner::E@55:8 in=(anonymous)@60:39 how=injected

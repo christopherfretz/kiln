@@ -4,6 +4,7 @@
 11:40-11:41  nns  'C' -> C@11:17 in=U::x@11:52
 11:43-11:51  type  'duration' -> (dependent) q=11:40 in=U::x@11:52
 11:43-11:51  type  'duration' -> Clk::duration@9:20 spec=U<Clk>@11:27
+12:35-12:37  redecl  'TP' -> TP@10:58 in=TP@12:35
 12:40-12:41  type  'D' -> D@12:26 in=TP::d@12:42
 13:4-13:7  type  'Clk' -> Clk@9:8 in=t@13:9
 13:1-13:3  template  'TP' -> TP@12:35 in=t@13:9

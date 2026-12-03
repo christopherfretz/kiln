@@ -65,6 +65,7 @@
 73:19-73:22  using-directive  'ext' -> ext@11:11 in=using-directive@73:3 routes=ord(::->ext@11:11)
 74:10-74:15  expr  'pickf' -> ext::pickf@12:15 in=block_directive@72:7 udir=ext@73:3 routes=ord(::,udir=ext@73:3->ext::pickf@12:15)
 77:1-77:9  type  'DoubleFn' -> DoubleFn@8:7 in=block_extern@77:10
+78:7-78:12  redecl  'local' -> local@76:5 in=block_extern()::local@78:7
 79:11-79:16  expr  'local' -> block_extern()::local@78:7 in=block_extern@77:10 routes=ord(block_extern@77:10->block_extern()::local@78:7)
 84:13-84:18  type  'Value' -> model::Value@83:8 in=(anonymous)@84:18
 86:13-86:18  nns  'model' -> model@82:11 in=(anonymous)@86:25 routes=ord(::->model@82:11)

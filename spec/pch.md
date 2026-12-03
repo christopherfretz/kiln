@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 239)
+u32 FORMAT_VERSION                      little-endian (now 240)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -167,6 +167,8 @@ so a cache hit after restore can record the deduction guide's rows
 `Sema::optimize_off`, the module frame's saved `optimize_off`,
 `Ast::dependent_libraries`, and the new `#pragma` and
 `-Wused-but-marked-unused` diagnostic ids.
+Version 240 (WP-4215) carries the written-reference table's `declared`
+links to the exact declarations written in the prefix (spec/ast.md §18).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
