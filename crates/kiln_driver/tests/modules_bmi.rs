@@ -2872,7 +2872,8 @@ fn precompile_carried_header_unit(dir: &Path, search: &[&str]) {
 fn live_header_unit_recomputes_constants_after_a_nested_edit() {
     let d = scratch("header-unit-live-nested-edit");
     let dep = d.join("dep.h");
-    std::fs::write(d.join("hu.h"), "#include \"dep.h\"\n").unwrap();
+    std::fs::write(d.join("hu.h"), "#include \"wrapper.h\"\n").unwrap();
+    std::fs::write(d.join("wrapper.h"), "#include \"dep.h\"\n").unwrap();
     let original = "#define DEP 3\ninline constexpr int value = DEP;\n";
     let edited = original.replace('3', "5");
     assert_eq!(original.len(), edited.len());
@@ -2881,16 +2882,36 @@ fn live_header_unit_recomputes_constants_after_a_nested_edit() {
     precompile_carried_header_unit(&d, &[]);
 
     let consumer = d.join("u.cpp");
-    let use_pcm = ["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"];
+    let use_pcm =
+        ["-fsyntax-only", "-fmodule-file=hu.pcm", "-fconstexpr-report=header.json", "u.cpp"];
     std::fs::write(&consumer, "import \"hu.h\";\nstatic_assert(DEP == 3 && value == 3);\n")
         .unwrap();
     ok(&d, &use_pcm);
+    let unchanged = report(&d.join("header.json"));
+    assert!(!unchanged.iter().any(|(loc, _)| loc.contains("dep.h:")), "{unchanged:?}");
+    let mut unverified = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(unverified.stable_header_inputs);
+    unverified.stable_header_inputs = false;
+    std::fs::write(d.join("unverified.pcm"), kiln_pp::bmi::write(&unverified)).unwrap();
+    ok(
+        &d,
+        &[
+            "-fsyntax-only",
+            "-fmodule-file=unverified.pcm",
+            "-fconstexpr-report=header.json",
+            "u.cpp",
+        ],
+    );
+    let unverified = report(&d.join("header.json"));
+    assert!(unverified.iter().any(|(loc, _)| loc.contains("dep.h:")), "{unverified:?}");
 
     std::fs::write(&dep, edited).unwrap();
     std::fs::File::options().write(true).open(&dep).unwrap().set_modified(mtime).unwrap();
     std::fs::write(&consumer, "import \"hu.h\";\nstatic_assert(DEP == 5 && value == 5);\n")
         .unwrap();
     ok(&d, &use_pcm);
+    let changed = report(&d.join("header.json"));
+    assert!(changed.iter().any(|(loc, _)| loc.contains("dep.h:")), "{changed:?}");
 }
 
 #[test]
@@ -2926,6 +2947,97 @@ fn live_header_unit_recomputes_constants_when_lookup_changes() {
         args.extend(["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
         ok(&d, &args);
     }
+}
+
+#[test]
+fn live_header_unit_recomputes_if_counter_can_change_the_dependency_path() {
+    let d = scratch("header-unit-counter-lookups");
+    std::fs::write(
+        d.join("hu.h"),
+        "#if __COUNTER__ == 0\n#include \"a.h\"\n#else\n#include \"b.h\"\n#endif\n\
+         inline constexpr int value = 0 + DEP;\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("a.h"), "#define DEP 3\n").unwrap();
+    std::fs::write(d.join("b.h"), "#define DEP 5\n").unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    std::fs::write(
+        d.join("u.cpp"),
+        "static_assert(__COUNTER__ == 0);\nimport \"hu.h\";\n\
+         static_assert(DEP == 5 && value == 5);\n",
+    )
+    .unwrap();
+    ok(&d, &["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_recomputes_when_the_date_changes_an_include_query() {
+    let d = scratch("header-unit-date-lookup");
+    std::fs::write(d.join("Jan  1 1970"), "#define DEP 7\n").unwrap();
+    std::fs::write(
+        d.join("hu.h"),
+        "#if __has_include(__DATE__)\n#include __DATE__\n#else\n#define DEP 8\n#endif\n\
+         inline constexpr int value = 0 + DEP;\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(DEP == 8 && value == 8);\n")
+        .unwrap();
+    let run = |epoch: &str, args: &[&str]| {
+        let out = Command::new(kilnpp())
+            .arg("-std=c++20")
+            .args(args)
+            .env_remove("KILN_REPRODUCIBLE_TIME")
+            .env("SOURCE_DATE_EPOCH", epoch)
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    run("0", &["-fmodule-header=user", "-fkiln-bmi-kind=2", "hu.h", "-o", "hu.pcm"]);
+    let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(capsule.section(kiln_pp::bmi::SECTION_CONSTS).is_some());
+    assert!(!capsule.stable_header_inputs);
+    run("86400", &["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_recomputes_when_a_remapped_base_file_changes_an_include_query() {
+    let d = scratch("header-unit-base-file-lookup");
+    std::fs::write(
+        d.join("hu.h"),
+        "#define JOIN(a, b) a ## b\n\
+         #if __has_include(JOIN(__BASE_, FILE__))\n#define DEP 8\n#else\n#define DEP 7\n#endif\n\
+         inline constexpr int value = 0 + DEP;\n",
+    )
+    .unwrap();
+    precompile_carried_header_unit(
+        &d,
+        &["-fmacro-prefix-map=./hu.h=missing.h", "-fmacro-prefix-map=hu.h=missing.h"],
+    );
+    let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(!capsule.stable_header_inputs);
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(DEP == 8 && value == 8);\n")
+        .unwrap();
+    ok(&d, &["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_recomputes_when_the_fp_evaluation_method_changes() {
+    let d = scratch("header-unit-fp-eval-lookup");
+    std::fs::write(
+        d.join("hu.h"),
+        "#if __FLT_EVAL_METHOD__ == 0\n#include \"a.h\"\n#else\n#include \"b.h\"\n#endif\n\
+         inline constexpr int value = 0 + DEP;\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("a.h"), "#define DEP 3\n").unwrap();
+    std::fs::write(d.join("b.h"), "#define DEP 5\n").unwrap();
+    precompile_carried_header_unit(&d, &["-ffp-eval-method=source"]);
+    let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(capsule.stable_header_inputs);
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(DEP == 5 && value == 5);\n")
+        .unwrap();
+    ok(&d, &["-ffp-eval-method=double", "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
 }
 
 #[test]
@@ -2981,7 +3093,11 @@ fn captured_header_unit_recomputes_with_parent_inputs() {
             ],
         );
         let replay = report(&d.join("captured.json"));
-        assert!(replay.iter().any(|(loc, _)| loc.contains("dep.h:")), "{replay:?}");
+        assert_eq!(
+            replay.iter().any(|(loc, _)| loc.contains("dep.h:")),
+            captured != 3,
+            "{replay:?}"
+        );
     }
 }
 

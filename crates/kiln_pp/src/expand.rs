@@ -1422,6 +1422,11 @@ impl Preprocessor<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn expand_builtin(&mut self, t: PpTok, b: Builtin) -> Option<PpTok> {
         use std::fmt::Write as _;
+        if b.is_position_sensitive()
+            || matches!(b, Builtin::Date | Builtin::Time | Builtin::Counter)
+        {
+            self.note_varying_header_input();
+        }
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();

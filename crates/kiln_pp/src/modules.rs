@@ -24,6 +24,8 @@ use crate::include::{EmbedData, EmbedRequest, IncludeKind, IncludeRequest, Resol
 use crate::macros::{MacroDef, MacroTable, SymMap};
 use crate::preprocessor::{Frame, Marker, Preprocessor};
 
+pub(crate) mod capsule_inputs;
+
 /// Where module interfaces are found (spec/modules.md §2, §11).
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent command-line switches")]
@@ -351,6 +353,7 @@ pub(crate) struct Recorder {
     embeds: Vec<EmbedEntry>,
     embed_keys: HashSet<EmbedKey>,
     imports: Vec<(String, String)>,
+    varying_header_input: bool,
 }
 
 impl Recorder {
@@ -1541,6 +1544,9 @@ impl Preprocessor<'_, '_> {
             sha: bmi::kiln_sha().to_owned(),
             module,
             kind,
+            stable_header_inputs: kind == UnitKind::HeaderUnit
+                && !rec.varying_header_input
+                && self.features.flt_eval_method() == 0,
             predefines,
             fingerprint: m.opts.fingerprint.clone(),
             imports: rec.imports,
@@ -1549,6 +1555,14 @@ impl Preprocessor<'_, '_> {
             embeds: rec.embeds,
             sections: Vec::new(),
         })
+    }
+
+    /// Records that the producer's lookup sequence can depend on the run.
+    /// This includes expansions reached through pasting and nested headers.
+    pub(crate) fn note_varying_header_input(&mut self) {
+        if let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut()) {
+            rec.varying_header_input = true;
+        }
     }
 
     /// The main unit's module declaration: its key (`M`, `M:P`) and, when
@@ -1773,10 +1787,9 @@ impl Preprocessor<'_, '_> {
             if matches!(ctx, Ctx::Replay(_))
                 || c.files.first().is_none_or(|root| self.sm.text(file) == root.text)
             {
-                // Header-unit replay uses the enclosing unit's dependency
-                // resolutions. Those can differ from the capsule's and
-                // change a constant at the same source location.
-                if !c.includes.is_empty() || !c.embeds.is_empty() || !c.imports.is_empty() {
+                if c.sections.iter().any(|s| s.tag == bmi::SECTION_CONSTS)
+                    && !self.header_carry_inputs_match(&c, &unit, file, ctx)
+                {
                     c.sections.retain(|s| s.tag != bmi::SECTION_CONSTS);
                 }
                 if ctx == Ctx::Main
