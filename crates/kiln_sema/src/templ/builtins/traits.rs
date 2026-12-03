@@ -190,10 +190,17 @@ impl Sema<'_, '_> {
             if !self.check_trait_completeness(t, q, loc) {
                 return None;
             }
+            if table::completeness(t) != Complete::None {
+                self.record_layout_type(q);
+            }
             self.eval_unary_trait(t, q, loc)
         } else if t == TypeTrait::IsLayoutCompatible {
+            self.record_layout_type(args[0].0);
+            self.record_layout_type(args[1].0);
             self.eval_layout_compatible(args[0], args[1])
         } else if t == TypeTrait::IsPointerInterconvertibleBaseOf {
+            self.record_layout_type(args[0].0);
+            self.record_layout_type(args[1].0);
             self.eval_pointer_interconvertible_base(args[0], args[1])
         } else if matches!(
             t,

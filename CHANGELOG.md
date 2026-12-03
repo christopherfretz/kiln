@@ -21,11 +21,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   with `Sema::lookup_qualified_walk`), exact-path edited re-run
   (`kiln_driver::exact_path::run_exact_path` with mandatory
   `ExactPathConfig`), total 1-to-1 old-to-new declaration map
-  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason`, strict
-  cross-pass injectivity, moved-declaration verbatim/signature compatibility
-  checks, inclusion-order disambiguation for twice-included unedited headers,
-  and owner-mapped implicit special members, deduction guides, lambda
-  closures, and unique TU-scope builtins), and annotated plain
+  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason` including
+  structured `ReferentUnmapped { referent, read: ReferentReadKind }`
+  propagating exact `ConstantValue`, `Layout`, `AccessOrSatisfaction`, and
+  `OverloadOutcome` reads transitively, strict cross-pass injectivity, moved-declaration
+  verbatim/signature compatibility checks, inclusion-order disambiguation for
+  twice-included unedited headers, and owner-mapped implicit special members,
+  deduction guides, lambda closures with Itanium numbering checks, and unique
+  TU-scope builtins), and annotated plain
   namespace-qualified lookup on `P'`. Re-parses `P'` under the TU's exact
   configuration through `kiln_source::Overlay`, unconditionally verifies full
   configuration equivalence (expanded `argv`, working directory, resolved

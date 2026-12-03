@@ -25,8 +25,8 @@ use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::DeclKind;
 pub use kiln_ast::exact_map::{
     DeclMap, EditValidationError, FileEdit, FileIdentity, FloorViolation, MappedNsLookupEntry,
-    MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind, NsLookupResult, TextReplacement,
-    UnmappedReason,
+    MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind, NsLookupResult, ReferentReadKind,
+    SemanticRead, TextReplacement, UnmappedReason,
 };
 use kiln_ast::exact_map::{
     ResolvedFileEdit, ResolvedMove, build_file_id_map, file_identity_in_sm, file_identity_of_path,
@@ -170,6 +170,10 @@ pub struct ExactPathConfig {
     /// `std::source_location`, contracts, `std::meta::source_location_of`,
     /// `[[gnu::annotate]]`) recorded during `P` (Rule C-sema).
     sema_pos_reads: Vec<PortablePosRead>,
+    /// Exact semantic reads recorded on `P` (`ConstantValue`, `Layout`,
+    /// `AccessOrSatisfaction`, `OverloadOutcome`) for `DeclMap` `I-reads`
+    /// propagation (WP-3994 r6 MED-1).
+    semantic_reads: Vec<SemanticRead>,
     /// Ordered `#pragma clang diagnostic` / `#pragma GCC diagnostic` state
     /// transition points recorded during `P` (Rule S-state).
     diag_pragma_points: Vec<(Loc, u128)>,
@@ -344,6 +348,7 @@ impl ExactPathConfig {
         let (macro_uses, macro_use_names) = collect_macro_uses(fe);
         let (counter_uses, pp_coord_uses) = collect_builtin_macro_uses(fe);
         let sema_pos_reads = collect_sema_pos_reads(fe);
+        let semantic_reads = fe.semantic_reads.to_vec();
         let diag_pragma_points = fe.diags.pragma_state_digest_points();
         Self {
             driver_mode: a.mode,
@@ -390,6 +395,7 @@ impl ExactPathConfig {
             counter_uses,
             pp_coord_uses,
             sema_pos_reads,
+            semantic_reads,
             diag_pragma_points,
             p_error_count: fe.diags.error_count(),
             p_error_diags: collect_error_multiset(fe.error_diags),
@@ -1442,13 +1448,14 @@ pub fn run_exact_path<R: Send>(
             // Deny by default (symmetric multiset): refuse if P's error
             // diagnostic multiset differs from P's in either direction.
             check_p_prime_error_multiset(p_ast, p_config, fe_prime)?;
-            let decl_map = DeclMap::build(
+            let decl_map = DeclMap::build_with_reads(
                 p_ast,
                 p_sm,
                 fe_prime.ast,
                 fe_prime.sm,
                 &resolved_edits,
                 &resolved_moves,
+                &p_config.semantic_reads,
             );
             if let Some(floor) = edit.paste_floor {
                 validate_paste_floor_in_p_prime(
@@ -3976,6 +3983,7 @@ fn check_exact_path_config(
         counter_uses: _,
         pp_coord_uses: _,
         sema_pos_reads: _,
+        semantic_reads: _,
         diag_pragma_points: _,
         p_error_count: _,
         p_error_diags: _,

@@ -77,6 +77,22 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         let _ = self.sema.ast.decls.set_lifetime_extended_value(t, v);
     }
 
+    fn note_const_read(&mut self, d: DeclId) {
+        self.sema.note_semantic_read(d, kiln_ast::exact_map::ReferentReadKind::ConstantValue);
+    }
+
+    fn note_layout_read(&mut self, ty: QualType) {
+        self.sema.record_layout_type(ty);
+    }
+
+    fn push_const_reader(&mut self, def: DeclId) {
+        self.sema.push_explicit_reader(def);
+    }
+
+    fn pop_const_reader(&mut self) {
+        self.sema.pop_explicit_reader();
+    }
+
     fn srcloc_object_at(&mut self, own: ExprId, at: ExprId) -> Option<ConstValueId> {
         self.sema.srcloc_object_at(own, at)
     }
@@ -156,6 +172,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.note_semantic_read(record, kiln_ast::exact_map::ReferentReadKind::Layout);
         let s = &mut *self.sema;
         kiln_abi::ensure_layout(&mut s.ast, record, &s.abi)
     }
@@ -167,6 +184,8 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         m1: DeclId,
         m2: Option<DeclId>,
     ) -> bool {
+        self.sema.record_layout_type(s1);
+        self.sema.record_layout_type(s2);
         let s = &*self.sema;
         match m2 {
             Some(m2) => {
@@ -179,6 +198,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
+        self.sema.record_layout_type(ty);
         let s = &*self.sema;
         crate::target::size_align(&s.ast, ty, &s.abi)
             .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
@@ -186,12 +206,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).
     fn decl_align(&mut self, d: DeclId) -> u64 {
+        self.sema.note_semantic_read(d, kiln_ast::exact_map::ReferentReadKind::Layout);
         let s = &*self.sema;
         kiln_abi::layout::decl_align(&s.ast, d, &s.abi, false)
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/true)`.
     fn alignof_decl(&mut self, d: DeclId) -> u64 {
+        self.sema.note_semantic_read(d, kiln_ast::exact_map::ReferentReadKind::Layout);
         let s = &*self.sema;
         kiln_abi::layout::decl_align(&s.ast, d, &s.abi, true)
     }

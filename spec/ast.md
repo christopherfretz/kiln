@@ -2175,9 +2175,38 @@ architecture enforcing **Invariant I**:
     `InvalidMoveReason::DiagnosticErrorMismatch` whenever `P'`'s error
     diagnostic count or `(Option<DiagId>, String)` multiset differs from `P`'s
     in either direction.
+  - **Unmapped reasons (`UnmappedReason`) and exact semantic read propagation (`I-reads`, WP-3994 r6):**
+    For a kept declaration, `MAPPED` guarantees that both identity and semantic
+    value are unchanged between `P` and `P'`. `UnmappedReason::ReferentUnmapped
+    { referent: DeclId, read: ReferentReadKind }` is structured with a closed
+    `ReferentReadKind` enum distinguishing:
+    - `Signature`: declared interface (Tier-1 signature, type, or template
+      argument) referenced an unmapped entity (or reached `MAX_DEPTH`).
+    - `ConstantValue`: constant-expression evaluation (`Oven`) read an
+      enumerator, non-local variable, or `constexpr` function/constructor/destructor.
+    - `Layout`: record or declaration layout query (`sizeof`, `alignof`,
+      `__datasizeof`, `offsetof`, layout-sensitive complete-type traits, or
+      base-class layout).
+    - `AccessOrSatisfaction`: member access check (`check_member_access_at`,
+      `is_accessible`, reflection `is_accessible`), concept/constraint
+      satisfaction check (`check_concept` / `check_constraints`, replayed across
+      `sat_cache` hits).
+    - `OverloadOutcome`: overload resolution candidate collection, deduction,
+      viability, or best-viable selection (including access/SFINAE failures
+      deciding candidate viability during overload resolution).
+    Recording is exact (non-snapshotted scratch gated on `decl_extents`): pointer
+    and reference mentions (`S*`, `S&`), `sizeof(S*)`, and unevaluated
+    `decltype` of non-reading pointer members emit no read of `S`'s definition
+    and remain `MAPPED`. Inside `DeclMap::build_with_reads`, a monotone
+    fixed-point pass (`I-reads`) propagates unmapped referents transitively
+    through kept declarations and synthesized template specializations, joint
+    with `I-owner`, `I-sig` (which also verifies Itanium ABI lambda closure
+    `mangling.number` and `mangling.context` on closure `CXXRecord`s), and
+    `I-entity`.
   - **PCH/BMI schema:** wrapping `Sema`'s ambient fields in `Ambient` bumped
     the PCH snapshot `FORMAT_VERSION` (`236 -> 237`); BMI capsule and BMI image
-    formats are unchanged.
+    formats are unchanged. `Ambient`'s exact-path coordinate and semantic-read
+    logs are non-snapshotted scratch.
 
 ##### Namespace paste positions (WP-4046)
 

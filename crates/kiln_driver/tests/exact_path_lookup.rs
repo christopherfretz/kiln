@@ -2963,10 +2963,10 @@ namespace BenchDst {
                         // macro-opened `namespace __cxx11` (`MacroExpansion` -> `OwnerUnmapped` ->
                         // `ReferentUnmapped`). Stage 3 (R wider than forward) restores mapping.
                         assert_eq!(res.single().unwrap().pre_image, None);
-                        assert_eq!(
+                        assert!(matches!(
                             u.decl_map.unmapped_reason(moved),
-                            Some(UnmappedReason::ReferentUnmapped)
-                        );
+                            Some(UnmappedReason::ReferentUnmapped { .. })
+                        ));
                     } else {
                         assert_eq!(res.single().unwrap().pre_image, Some(moved));
                     }

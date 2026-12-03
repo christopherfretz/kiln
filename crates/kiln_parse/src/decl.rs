@@ -203,6 +203,7 @@ impl Parser<'_, '_> {
     /// A declaration at namespace scope ([dcl.pre] declaration).
     pub fn parse_external_declaration(&mut self) {
         let ambient_mark = self.ambient_lead_stack.len();
+        let read_mark = self.s.decl_read_scope_mark();
         if self.mods.is_some() {
             // Modules: directive events first, then the cross-unit
             // deduplication (spec/modules.md §4, §6).
@@ -213,6 +214,7 @@ impl Parser<'_, '_> {
             self.parse_external_declaration_inner();
             self.ext_drop_lead();
             self.ambient_lead_stack.truncate(ambient_mark);
+            self.s.truncate_decl_read_scopes(read_mark);
             self.s.act_on_end_abbreviated();
             self.s.end_ref_mark_notes();
             self.module_after_decl(start);
@@ -227,6 +229,7 @@ impl Parser<'_, '_> {
         self.parse_external_declaration_inner();
         self.ext_drop_lead();
         self.ambient_lead_stack.truncate(ambient_mark);
+        self.s.truncate_decl_read_scopes(read_mark);
         // An abbreviated function template's invented head ends with its
         // declaration ([dcl.fct]/22).
         self.s.act_on_end_abbreviated();

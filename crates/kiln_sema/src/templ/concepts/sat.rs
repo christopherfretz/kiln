@@ -83,9 +83,11 @@ impl Sema<'_, '_> {
     pub(crate) fn check_concept(&mut self, c: DeclId, args: ArgListId, loc: Loc) -> SatId {
         let _t = self.trace_satisfaction(loc);
         let c = self.ast.first(c);
+        self.note_semantic_read(c, kiln_ast::exact_map::ReferentReadKind::AccessOrSatisfaction);
         let key = (c, self.ast.types.canonical_args(args));
         if let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
+            self.replay_sat_reads(key);
             // Checked by an earlier unit of an evaluation session's run:
             // this check reaches it (spec/eval-session.md §5.1 `Sat`).
             if self.eval_replay.is_some() {
@@ -111,6 +113,7 @@ impl Sema<'_, '_> {
         let levels = self.prior_levels(c, depth, &a);
         let printed = self.diags.error_count();
         self.inst.concepts.checking.push(key);
+        self.push_sat_read_capture();
         let s = self.satisfy(c, &[e], &levels, args, loc, Some(key));
         self.inst.concepts.checking.pop();
         let hard_err = !s.ok && s.records.is_empty();
@@ -118,7 +121,9 @@ impl Sema<'_, '_> {
         // Clang 22 caches hard-error satisfaction once a diagnostic was
         // printed; clang 19 re-checks on each use. Never cache a hard error
         // that emitted no diagnostic (e.g. held in a speculative capture).
-        if !hard_err || (self.clang_compat >= 22 && self.diags.error_count() > printed) {
+        let cached = !hard_err || (self.clang_compat >= 22 && self.diags.error_count() > printed);
+        self.pop_sat_read_capture(cached.then_some(key));
+        if cached {
             self.inst.concepts.sat_cache.insert(key, id);
         }
         id
@@ -172,6 +177,7 @@ impl Sema<'_, '_> {
                 && self.inst.concepts.partial_access.is_none());
         if cacheable && let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
+            self.replay_sat_reads(key);
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
             }
@@ -194,6 +200,7 @@ impl Sema<'_, '_> {
         }
         let printed = self.diags.error_count();
         let sfinae_before = self.sfinae_errors();
+        self.push_sat_read_capture();
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
         if cacheable {
             self.inst.concepts.checking.pop();
@@ -210,6 +217,7 @@ impl Sema<'_, '_> {
             // purpose, since the program already fails.
             levels.levels.len() == 1 || self.sfinae_errors() == sfinae_before
         };
+        self.pop_sat_read_capture((cacheable && cache_ok).then_some(key));
         if cacheable && cache_ok {
             self.inst.concepts.sat_cache.insert(key, id);
         }

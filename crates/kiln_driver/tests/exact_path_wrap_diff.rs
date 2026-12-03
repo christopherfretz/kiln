@@ -802,3 +802,187 @@ fn wrap_differential_regions_module_and_header() {
         assert_eq!(r.errors, 0, "{label} must compile cleanly");
     }
 }
+
+/// MED-1 wrap-differential variant: edits a class definition (`private -> public`,
+/// field reorder, `static constexpr` value change, base-class layout change,
+/// in-class NSDMI lambda reorder) while observing EVERY kept declaration that
+/// depends on the class. Asserts ZERO silent escapes: any kept declaration
+/// whose observed value/layout/type changes between `P` and `P'` MUST be
+/// unmapped (`ReferentUnmapped`), while pointer/reference/non-reading negative
+/// controls stay `MAPPED`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wrap_differential_kept_class_dependents_zero_silent_escapes() {
+    use kiln_driver::exact_path::{ReferentReadKind, UnmappedReason};
+
+    struct Case {
+        label: &'static str,
+        code: &'static str,
+        find: &'static str,
+        replace: &'static str,
+        kept_watchers: &'static [(&'static str, DeclKind)],
+        must_stay_mapped: &'static [(&'static str, DeclKind)],
+    }
+
+    let cases = [
+        Case {
+            label: "o1_access_concept",
+            code: concat!(
+                "struct S;\n",
+                "struct S { private: int x; };\n",
+                "template<class T> concept HasX = requires(T t) { t.x; };\n",
+                "constexpr bool k_concept = HasX<S>;\n",
+                "S *neg_ptr = nullptr;\n",
+            ),
+            find: "private:",
+            replace: "public:",
+            kept_watchers: &[("k_concept", DeclKind::Var)],
+            must_stay_mapped: &[("neg_ptr", DeclKind::Var)],
+        },
+        Case {
+            label: "o2_field_reorder_layout",
+            code: concat!(
+                "struct S;\n",
+                "struct S { char a; int b; char c; };\n",
+                "constexpr unsigned long k_sz = sizeof(S);\n",
+                "constexpr unsigned long k_off = __builtin_offsetof(S, b);\n",
+                "constexpr unsigned long k_chain = k_sz + k_off;\n",
+                "S *neg_ptr = nullptr;\n",
+                "struct Box { S *p; };\n",
+                "using neg_decltype = decltype(Box{}.p);\n",
+            ),
+            find: "char a; int b; char c;",
+            replace: "char a; char c; int b;",
+            kept_watchers: &[
+                ("k_sz", DeclKind::Var),
+                ("k_off", DeclKind::Var),
+                ("k_chain", DeclKind::Var),
+            ],
+            must_stay_mapped: &[("neg_ptr", DeclKind::Var), ("neg_decltype", DeclKind::TypeAlias)],
+        },
+        Case {
+            label: "const_fn_value",
+            code: concat!(
+                "struct S;\n",
+                "struct S { static constexpr int v = 3; };\n",
+                "constexpr int read_s() { return S::v * 2; }\n",
+                "constexpr int k_val = read_s();\n",
+                "S *neg_ptr = nullptr;\n",
+            ),
+            find: "v = 3",
+            replace: "v = 11",
+            kept_watchers: &[("read_s", DeclKind::Function), ("k_val", DeclKind::Var)],
+            must_stay_mapped: &[("neg_ptr", DeclKind::Var)],
+        },
+        Case {
+            label: "overload_access_flip",
+            code: concat!(
+                "struct S;\n",
+                "struct S { private: static int f(int); };\n",
+                "template<class T> constexpr auto sel(int) -> decltype(T::f(0), 1) { return 1; }\n",
+                "template<class T> constexpr int sel(...) { return 2; }\n",
+                "constexpr int k_ovl = sel<S>(0);\n",
+                "S *neg_ptr = nullptr;\n",
+            ),
+            find: "private:",
+            replace: "public:",
+            kept_watchers: &[("k_ovl", DeclKind::Var)],
+            must_stay_mapped: &[("neg_ptr", DeclKind::Var)],
+        },
+        Case {
+            label: "base_class_layout",
+            code: concat!(
+                "struct Base { int x; };\n",
+                "struct Derived : Base { char c; };\n",
+                "constexpr unsigned long k_dsz = sizeof(Derived);\n",
+                "constexpr int neg_unrelated = 7;\n",
+            ),
+            find: "int x;",
+            replace: "long long x; long long y;",
+            kept_watchers: &[("k_dsz", DeclKind::Var)],
+            must_stay_mapped: &[("neg_unrelated", DeclKind::Var)],
+        },
+    ];
+
+    let mut silent_escapes: Vec<String> = Vec::new();
+    for case in &cases {
+        let dir = Scratch::new(&format!("med1-wrap-{}", case.label));
+        let main = dir.write("t.cpp", case.code);
+        let cl: Vec<String> = [
+            "-fsyntax-only",
+            "-std=c++20",
+            "--target=x86_64-unknown-linux-gnu",
+            main.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let before_digest = observe_tu(fe);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let start = case.code.find(case.find).unwrap() as u32;
+            let end = start + case.find.len() as u32;
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement::new(start, end, case.replace)],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                let after_digest = observe_tu(u.front_end);
+                assert_ne!(
+                    before_digest, after_digest,
+                    "case {} edit must actually change the TU's observed semantics",
+                    case.label
+                );
+                for &(wname, wkind) in case.kept_watchers {
+                    let wd = named(fe.ast, wkind, wname)[0];
+                    if u.decl_map.get(wd).is_some() {
+                        silent_escapes.push(format!(
+                            "SILENT ESCAPE in {}: kept `{wname}` stayed MAPPED after class edit",
+                            case.label
+                        ));
+                    } else {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(wd),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::ConstantValue
+                                        | ReferentReadKind::Layout
+                                        | ReferentReadKind::AccessOrSatisfaction
+                                        | ReferentReadKind::OverloadOutcome,
+                                    ..
+                                })
+                            ),
+                            "case {} watcher `{wname}` expected ReferentUnmapped, got {:?}",
+                            case.label,
+                            u.decl_map.unmapped_reason(wd)
+                        );
+                    }
+                }
+                for &(nname, nkind) in case.must_stay_mapped {
+                    let nd = named(fe.ast, nkind, nname)[0];
+                    assert!(
+                        u.decl_map.get(nd).is_some(),
+                        "case {} negative control `{nname}` must stay MAPPED, got {:?}",
+                        case.label,
+                        u.decl_map.unmapped_reason(nd)
+                    );
+                }
+            })
+            .unwrap_or_else(|e| panic!("case {} exact_path failed: {e:?}", case.label));
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "case {} must compile cleanly", case.label);
+    }
+
+    assert!(
+        silent_escapes.is_empty(),
+        "MED-1 wrap differential found {} silent escape(s):\n{}",
+        silent_escapes.len(),
+        silent_escapes.join("\n")
+    );
+}

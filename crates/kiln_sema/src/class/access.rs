@@ -535,6 +535,16 @@ impl Sema<'_, '_> {
         naming: DeclId,
         unprivileged: Access,
     ) -> bool {
+        if self.ast.decl_extents.is_on() {
+            use kiln_ast::exact_map::ReferentReadKind;
+            self.note_semantic_read(t.declaring, ReferentReadKind::AccessOrSatisfaction);
+            if naming != t.declaring {
+                self.note_semantic_read(naming, ReferentReadKind::AccessOrSatisfaction);
+            }
+            if let Some(m) = t.member {
+                self.note_semantic_read(m, ReferentReadKind::AccessOrSatisfaction);
+            }
+        }
         // clang returns `AR_accessible` for every check under
         // `-fno-access-control`.
         if unprivileged == Access::Public || !self.access_control {
@@ -673,6 +683,16 @@ impl Sema<'_, '_> {
         distinct: bool,
         reflected: bool,
     ) -> bool {
+        if self.ast.decl_extents.is_on() {
+            use kiln_ast::exact_map::ReferentReadKind;
+            self.note_semantic_read(naming, ReferentReadKind::AccessOrSatisfaction);
+            self.note_semantic_read(found, ReferentReadKind::AccessOrSatisfaction);
+            if let Some(declaring) = self.declaring_class(found)
+                && declaring != naming
+            {
+                self.note_semantic_read(declaring, ReferentReadKind::AccessOrSatisfaction);
+            }
+        }
         // A public member named in its own class is accessible; through a
         // base its access is that along the path ([class.access.base]/1).
         let (decl_access, own_class) = match self.injected_class(found, naming) {

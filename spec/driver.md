@@ -2101,9 +2101,13 @@ lookup on the edited program `P'`:
   `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved, interior, and implicit
   declaration—so rebound, swapped, or split/merged declarations yield
   `UnmappedReason::SignatureChanged` / `UnmappedReason::Ambiguous`,
-  declarations whose signatures depend on an uncorresponded entity yield
-  `UnmappedReason::ReferentUnmapped`, and declarations whose owner failed to
-  map yield `UnmappedReason::OwnerUnmapped`.
+  declarations whose signatures or exact recorded semantic reads
+  (`ReferentReadKind::{Signature, ConstantValue, Layout, AccessOrSatisfaction,
+  OverloadOutcome}`) directly or transitively depend on an unmapped referent
+  yield `UnmappedReason::ReferentUnmapped { referent, read }` (while
+  pointer/reference mentions `S*`/`S&` and non-reading `decltype` stay
+  `MAPPED`), and declarations whose owner failed to map yield
+  `UnmappedReason::OwnerUnmapped`.
 - **Mandatory configuration equivalence, D1–D6 input-drift detection, and PCH refusal:**
   `P'` runs through `run_front_end` with the exact `argv0`, expanded
   `command_line`, `options.environment`, `options.working_directory`, and

@@ -7455,6 +7455,7 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
+        self.record_layout_type(check);
         true
     }
 

@@ -394,6 +394,7 @@ impl Sema<'_, '_> {
             self.emit(self.incomplete_note(d, ty));
             return false;
         }
+        self.record_layout_type(ty);
         *invalid |= self.is_invalid_class(ty);
         let mut cur = ty;
         let mut warned = false;
@@ -426,6 +427,7 @@ impl Sema<'_, '_> {
                     cur = elem;
                 }
                 OffsetofComponent::Field { name, start, end } => {
+                    self.record_layout_type(cur);
                     let Some(next) =
                         self.offsetof_field(loc, cur, name, (start, end), &mut warned, out)
                     else {

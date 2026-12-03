@@ -33,7 +33,10 @@ use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
-use crate::exact_map_equiv::{SigCheck, TypeMemoSlot, certify_decl_pair};
+use crate::exact_map_equiv::{
+    SigCheck, TypeMemoSlot, certify_decl_pair, certify_decl_pair_with_ref,
+    is_predeclared_abi_record,
+};
 use crate::ids::{DeclId, RawId};
 pub use crate::lookup::{LookupKind as NsLookupKind, NsLookupEntry, NsLookupResult};
 use crate::names::{DeclName, DeclNameView, OverloadedOperator};
@@ -360,6 +363,58 @@ impl fmt::Display for FloorViolation {
 
 impl std::error::Error for FloorViolation {}
 
+/// Closed classification of which exact semantic read linked a declaration in
+/// `P` to an unmapped referent declaration (spec/ast.md §4.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReferentReadKind {
+    /// Declared interface (Tier-1 signature, type, or template argument)
+    /// referenced an unmapped entity.
+    Signature,
+    /// Constant-expression evaluation read a declaration's value (`constexpr`
+    /// variable/function, enumerator, or non-type template argument).
+    ConstantValue,
+    /// Record or declaration layout query (`sizeof`, `alignof`, `offsetof`,
+    /// `__datasizeof`, or layout-sensitive type trait).
+    Layout,
+    /// Member access check, concept/constraint satisfaction check, or
+    /// access/member-sensitive type trait.
+    AccessOrSatisfaction,
+    /// Overload resolution or candidate-selection outcome.
+    OverloadOutcome,
+}
+
+impl ReferentReadKind {
+    /// Stable short spelling for deterministic serialization and diagnostics.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Signature => "Signature",
+            Self::ConstantValue => "ConstantValue",
+            Self::Layout => "Layout",
+            Self::AccessOrSatisfaction => "AccessOrSatisfaction",
+            Self::OverloadOutcome => "OverloadOutcome",
+        }
+    }
+}
+
+impl fmt::Display for ReferentReadKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One exact semantic read recorded while checking or evaluating a declaration
+/// in `P` (non-snapshotted exact-path scratch, zero PCH/BMI impact).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SemanticRead {
+    /// The declaration being checked or evaluated when the read occurred.
+    pub reader: DeclId,
+    /// The declaration in `P` whose value, layout, access, or overload outcome
+    /// was read.
+    pub referent: DeclId,
+    /// Which kind of semantic read occurred.
+    pub kind: ReferentReadKind,
+}
+
 /// Why a declaration from `P` has no counterpart in `P'`'s [`DeclMap`]
 /// (spec/ast.md §4.3.3).
 ///
@@ -415,11 +470,20 @@ pub enum UnmappedReason {
     /// moved declaration's signature changed). For tooling clients this is a
     /// semantic finding, distinct from a refusal.
     SignatureChanged,
-    /// The declaration's signature depends on an entity in `P` that has no
-    /// correspondence in `R` (or exceeded the comparator's recursion depth cap
-    /// or named an uncertifiable construct). For tooling clients this is a
-    /// refusal, distinct from [`Self::SignatureChanged`].
-    ReferentUnmapped,
+    /// The declaration's declared interface or recorded semantic read depended
+    /// on an unmapped referent declaration in `P` (or exceeded the Tier-1
+    /// recursion depth cap, in which case `referent` is the declaration itself
+    /// and `read` is [`ReferentReadKind::Signature`]). For kept declarations,
+    /// `MAPPED` guarantees that identity and value are unchanged; any
+    /// declaration that directly or transitively read an unmapped referent
+    /// receives this closed reason.
+    ReferentUnmapped {
+        /// The unmapped referent declaration in `P` that the declaration read
+        /// or referenced.
+        referent: DeclId,
+        /// Which exact read kind connected the declaration to `referent`.
+        read: ReferentReadKind,
+    },
 }
 
 impl UnmappedReason {
@@ -436,14 +500,19 @@ impl UnmappedReason {
             Self::Ambiguous => "Ambiguous",
             Self::OwnerUnmapped => "OwnerUnmapped",
             Self::SignatureChanged => "SignatureChanged",
-            Self::ReferentUnmapped => "ReferentUnmapped",
+            Self::ReferentUnmapped { .. } => "ReferentUnmapped",
         }
     }
 }
 
 impl fmt::Display for UnmappedReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        match *self {
+            Self::ReferentUnmapped { referent, read } => {
+                write!(f, "ReferentUnmapped(decl={}, read={read})", referent.index())
+            }
+            other => f.write_str(other.as_str()),
+        }
     }
 }
 
@@ -990,7 +1059,7 @@ impl DeclMap {
             let _ = writeln!(out, "M {} -> {}", p.index(), pp.index());
         }
         for (&p, &r) in &self.unmapped {
-            let _ = writeln!(out, "U {} {}", p.index(), r.as_str());
+            let _ = writeln!(out, "U {} {r}", p.index());
         }
         out
     }
@@ -1005,13 +1074,31 @@ impl DeclMap {
         edits: &[ResolvedFileEdit],
         moves: &[ResolvedMove],
     ) -> DeclMap {
-        Self::build_with_hooks_and_stats(
+        Self::build_with_reads(old_ast, old_sm, new_ast, new_sm, edits, moves, &[])
+    }
+
+    /// Builds a total, 1-to-1 [`DeclMap`] with exact recorded semantic reads
+    /// from `P` so kept declarations that directly or transitively depended on
+    /// an unmapped referent's value, layout, access/satisfaction, or overload
+    /// outcome are deterministically evicted with
+    /// [`UnmappedReason::ReferentUnmapped`].
+    pub fn build_with_reads(
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        new_ast: &Ast,
+        new_sm: &SourceManager,
+        edits: &[ResolvedFileEdit],
+        moves: &[ResolvedMove],
+        semantic_reads: &[SemanticRead],
+    ) -> DeclMap {
+        Self::build_with_reads_and_hooks(
             old_ast,
             old_sm,
             new_ast,
             new_sm,
             edits,
             moves,
+            semantic_reads,
             BuildTestHooks::default(),
         )
         .0
@@ -1019,11 +1106,7 @@ impl DeclMap {
 
     /// Builds a [`DeclMap`] under test hooks and returns certification stats.
     #[doc(hidden)]
-    #[allow(
-        clippy::too_many_lines,
-        clippy::too_many_arguments,
-        reason = "propose-then-certify DeclMap pipeline"
-    )]
+    #[allow(clippy::too_many_arguments)]
     pub fn build_with_hooks_and_stats(
         old_ast: &Ast,
         old_sm: &SourceManager,
@@ -1031,6 +1114,27 @@ impl DeclMap {
         new_sm: &SourceManager,
         edits: &[ResolvedFileEdit],
         moves: &[ResolvedMove],
+        hooks: BuildTestHooks,
+    ) -> (DeclMap, BuildStats) {
+        Self::build_with_reads_and_hooks(old_ast, old_sm, new_ast, new_sm, edits, moves, &[], hooks)
+    }
+
+    /// Builds a [`DeclMap`] with exact semantic reads under test hooks and
+    /// returns certification stats.
+    #[doc(hidden)]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "propose-then-certify DeclMap pipeline"
+    )]
+    pub fn build_with_reads_and_hooks(
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        new_ast: &Ast,
+        new_sm: &SourceManager,
+        edits: &[ResolvedFileEdit],
+        moves: &[ResolvedMove],
+        semantic_reads: &[SemanticRead],
         hooks: BuildTestHooks,
     ) -> (DeclMap, BuildStats) {
         let old_len = old_ast.decls.len();
@@ -1422,10 +1526,85 @@ impl DeclMap {
         let mut r_fwd = c_fwd;
         let mut r_inv = c_inv;
         let mut entity_poisoned = vec![false; old_len + 1];
+        let mut read_evicted: Vec<Option<(DeclId, ReferentReadKind)>> = vec![None; old_len + 1];
         let mut type_memo = vec![TypeMemoSlot::EMPTY; old_ast.types.len() + 1];
         let mut memo_gen: u32 = 0;
         let mut sweeps: u32 = 0;
         let mut entity_rounds: u32 = 0;
+
+        // Pre-index exact semantic reads + synthesized-specialization pattern
+        // edges for O(V + E) monotone propagation (`I-reads`, WP-3994 r6 MED-1).
+        let mut reads_by_reader: Vec<Vec<(DeclId, ReferentReadKind)>> = Vec::new();
+        let mut dependents_by_ref: Vec<Vec<DeclId>> = Vec::new();
+        if !semantic_reads.is_empty() {
+            reads_by_reader.resize_with(old_len + 1, Vec::new);
+            dependents_by_ref.resize_with(old_len + 1, Vec::new);
+            for &sr in semantic_reads {
+                let r_idx = sr.reader.index() as usize;
+                let ref_idx = sr.referent.index() as usize;
+                if r_idx == 0
+                    || ref_idx == 0
+                    || r_idx > old_len
+                    || ref_idx > old_len
+                    || sr.reader == sr.referent
+                {
+                    continue;
+                }
+                reads_by_reader[r_idx].push((sr.referent, sr.kind));
+            }
+            // Structural dependency edges for synthesized template
+            // specializations & their synthesized members so an edit to a
+            // template pattern invalidates specializations read by kept decls
+            // without false-positiving on unedited templates.
+            for d in old_ast.decls.ids() {
+                if !is_synthesized_decl(old_ast, d) {
+                    continue;
+                }
+                let d_idx = d.index() as usize;
+                if let Some((_, sp)) = old_ast.spec_info(d) {
+                    let t_idx = sp.template.index() as usize;
+                    if t_idx > 0 && t_idx <= old_len && sp.template != d {
+                        reads_by_reader[d_idx].push((sp.template, ReferentReadKind::ConstantValue));
+                    }
+                    if let Some(ti) = old_ast.template_info(sp.template)
+                        && let Some(pat) = ti.pattern
+                    {
+                        let pat_idx = pat.index() as usize;
+                        if pat_idx > 0 && pat_idx <= old_len && pat != d {
+                            reads_by_reader[d_idx].push((pat, ReferentReadKind::ConstantValue));
+                        }
+                    }
+                }
+                if let Some((_, ms)) = old_ast.member_spec_info(d) {
+                    let from_idx = ms.instantiated_from.index() as usize;
+                    if from_idx > 0 && from_idx <= old_len && ms.instantiated_from != d {
+                        reads_by_reader[d_idx]
+                            .push((ms.instantiated_from, ReferentReadKind::ConstantValue));
+                    }
+                    if let Some(ctx) = old_ast.decls.get(d).ctx() {
+                        let c_idx = ctx.index() as usize;
+                        if c_idx > 0 && c_idx <= old_len && ctx != d {
+                            reads_by_reader[d_idx].push((ctx, ReferentReadKind::ConstantValue));
+                        }
+                    }
+                }
+            }
+            for (r_idx, edges) in reads_by_reader.iter_mut().enumerate() {
+                if edges.is_empty() {
+                    continue;
+                }
+                edges.sort_unstable_by_key(|&(referent, kind)| (kind, referent));
+                edges.dedup();
+                let reader = DeclId::new(r_idx as u32);
+                for &(referent, _) in edges.iter() {
+                    dependents_by_ref[referent.index() as usize].push(reader);
+                }
+            }
+            for deps in &mut dependents_by_ref {
+                deps.sort_unstable();
+                deps.dedup();
+            }
+        }
 
         loop {
             // Inner loop: local fixed point for I-owner + template/pattern + I-sig.
@@ -1513,19 +1692,69 @@ impl DeclMap {
 
             // Outer loop: stratified I-entity check on the unique local fixed point.
             let violations = find_entity_violations(old_ast, new_ast, &r_fwd);
-            if violations.is_empty() {
-                break;
+            if !violations.is_empty() {
+                entity_rounds += 1;
+                for old_d in violations {
+                    let idx = old_d.index() as usize;
+                    let new_raw = r_fwd[idx];
+                    if new_raw != 0 {
+                        r_fwd[idx] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        entity_poisoned[idx] = true;
+                    }
+                }
+                continue;
             }
-            entity_rounds += 1;
-            for old_d in violations {
-                let idx = old_d.index() as usize;
-                let new_raw = r_fwd[idx];
-                if new_raw != 0 {
-                    r_fwd[idx] = 0;
-                    r_inv[new_raw as usize] = 0;
-                    entity_poisoned[idx] = true;
+
+            // Stratified I-reads check: propagate unmapped referents through
+            // exact recorded semantic reads (ConstantValue, Layout,
+            // AccessOrSatisfaction, OverloadOutcome) to fixed point.
+            if !reads_by_reader.is_empty() {
+                let mut invalidated = vec![false; old_len + 1];
+                let mut queue: Vec<DeclId> = Vec::new();
+                for d in old_ast.decls.ids() {
+                    let idx = d.index() as usize;
+                    if r_fwd[idx] == 0
+                        && !is_synthesized_decl(old_ast, d)
+                        && !is_immutable_builtin_decl(old_ast, d)
+                    {
+                        invalidated[idx] = true;
+                        queue.push(d);
+                    }
+                }
+                let mut head = 0usize;
+                while head < queue.len() {
+                    let bad_ref = queue[head];
+                    head += 1;
+                    for &reader in &dependents_by_ref[bad_ref.index() as usize] {
+                        let r_idx = reader.index() as usize;
+                        if !invalidated[r_idx] {
+                            invalidated[r_idx] = true;
+                            queue.push(reader);
+                        }
+                    }
+                }
+                let mut evicted_any = false;
+                for d in old_ast.decls.ids() {
+                    let idx = d.index() as usize;
+                    let new_raw = r_fwd[idx];
+                    if new_raw == 0 || !invalidated[idx] {
+                        continue;
+                    }
+                    if let Some(&(referent, kind)) =
+                        reads_by_reader[idx].iter().find(|&&(r, _)| invalidated[r.index() as usize])
+                    {
+                        r_fwd[idx] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        read_evicted[idx] = Some((referent, kind));
+                        evicted_any = true;
+                    }
+                }
+                if evicted_any {
+                    continue;
                 }
             }
+            break;
         }
 
         // -------------------------------------------------------------------
@@ -1581,6 +1810,7 @@ impl DeclMap {
                 &is_explicit_move,
                 &r_fwd,
                 &entity_poisoned,
+                &read_evicted,
                 &mut type_memo,
                 memo_gen,
                 d,
@@ -1595,6 +1825,17 @@ impl DeclMap {
     }
 }
 
+/// True if `d` is an immutable compiler-predeclared declaration (no source
+/// location and implicit, or predeclared ABI record) that cannot be altered by
+/// user source edits.
+fn is_immutable_builtin_decl(ast: &Ast, d: DeclId) -> bool {
+    if d == ast.tu || is_predeclared_abi_record(ast, d) {
+        return true;
+    }
+    let n = ast.decls.get(d);
+    n.has(DeclFlags::IMPLICIT) && !n.loc().is_valid()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn classify_evicted_reason(
     old_ast: &Ast,
@@ -1604,6 +1845,7 @@ fn classify_evicted_reason(
     is_explicit_move: &[bool],
     final_r_fwd: &[u32],
     entity_poisoned: &[bool],
+    read_evicted: &[Option<(DeclId, ReferentReadKind)>],
     type_memo: &mut [TypeMemoSlot],
     memo_gen: u32,
     d: DeclId,
@@ -1616,10 +1858,18 @@ fn classify_evicted_reason(
     if entity_poisoned[idx] {
         return UnmappedReason::Ambiguous;
     }
-    match certify_decl_pair(old_ast, new_ast, final_r_fwd, type_memo, memo_gen, d, cand) {
+    let (sig_check, unmapped_ref) =
+        certify_decl_pair_with_ref(old_ast, new_ast, final_r_fwd, type_memo, memo_gen, d, cand);
+    match sig_check {
         SigCheck::SignatureChanged => UnmappedReason::SignatureChanged,
-        SigCheck::ReferentUnmapped => UnmappedReason::ReferentUnmapped,
+        SigCheck::ReferentUnmapped => UnmappedReason::ReferentUnmapped {
+            referent: unmapped_ref.unwrap_or(d),
+            read: ReferentReadKind::Signature,
+        },
         SigCheck::Equal => {
+            if let Some((referent, read)) = read_evicted[idx] {
+                return UnmappedReason::ReferentUnmapped { referent, read };
+            }
             if let Some(ti) = old_ast.template_info(d)
                 && let Some(pat) = ti.pattern
             {
@@ -1629,13 +1879,16 @@ fn classify_evicted_reason(
                 let pat_new_actual = new_ast.template_info(cand).and_then(|t| t.pattern);
                 let pat_new_mapped = DeclId::from_raw(final_r_fwd[pat.index() as usize]);
                 if pat_new_mapped.is_none() || pat_new_actual != pat_new_mapped {
-                    return UnmappedReason::ReferentUnmapped;
+                    return UnmappedReason::ReferentUnmapped {
+                        referent: pat,
+                        read: ReferentReadKind::Signature,
+                    };
                 }
             }
-            // Under strictly monotone I-sig + I-owner, every evicted candidate
-            // fails I-owner, I-entity, I-sig, or template-pattern coherence;
-            // never mislabel a TU-owned/owner-mapped decl as OwnerUnmapped.
-            UnmappedReason::ReferentUnmapped
+            // Under strictly monotone I-sig + I-owner + I-reads, every evicted
+            // candidate fails one of those checks; never mislabel a TU-owned /
+            // owner-mapped decl as OwnerUnmapped.
+            UnmappedReason::ReferentUnmapped { referent: d, read: ReferentReadKind::Signature }
         }
     }
 }

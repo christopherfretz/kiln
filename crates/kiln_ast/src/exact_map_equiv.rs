@@ -125,11 +125,42 @@ pub(crate) fn certify_decl_pair(
         r_fwd,
         type_memo,
         memo_gen,
+        use_memo: true,
         active_fn: None,
         active_pairs: Vec::new(),
         hit_depth_cap: false,
+        first_unmapped_referent: None,
     };
     eq.decl_compatible(old_d, new_d, 0)
+}
+
+/// Like [`certify_decl_pair`], bypassing the per-sweep type memo so the first
+/// unmapped referent `DeclId` encountered during `I-sig` checking is returned
+/// for deterministic `UnmappedReason::ReferentUnmapped { referent, read }`
+/// reporting.
+pub(crate) fn certify_decl_pair_with_ref(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_d: DeclId,
+    new_d: DeclId,
+) -> (SigCheck, Option<DeclId>) {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: false,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    let check = eq.decl_compatible(old_d, new_d, 0);
+    (check, eq.first_unmapped_referent)
 }
 
 /// Returns the sorted `abi_tag` strings attached directly to declaration `d`
@@ -161,7 +192,7 @@ pub(crate) fn decl_abi_tags<'a>(ast: &'a Ast, d: DeclId) -> Vec<&'a str> {
 /// Restricted to non-TU contexts (`redecl_context(ctx) != tu`) because
 /// TU-scoped implicit builtins can enter `C` via Pass 2 and MUST therefore be
 /// certified strictly through `R` (`same_entity_in_r`).
-fn is_predeclared_abi_record(ast: &Ast, d: DeclId) -> bool {
+pub(crate) fn is_predeclared_abi_record(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     if n.kind() != DeclKind::CXXRecord || !n.has(DeclFlags::IMPLICIT) || n.loc().is_valid() {
         return false;
@@ -210,6 +241,7 @@ struct SemEquiv<'a> {
     r_fwd: &'a [u32],
     type_memo: &'a mut [TypeMemoSlot],
     memo_gen: u32,
+    use_memo: bool,
     /// The function pair currently being compared, so references to its own
     /// `ParmVar`s inside trailing `requires`-clauses or `decltype(param)`
     /// match by parameter index.
@@ -219,6 +251,9 @@ struct SemEquiv<'a> {
     active_pairs: Vec<(DeclId, DeclId)>,
     /// Set if any recursive check hit [`MAX_DEPTH`] during the current call.
     hit_depth_cap: bool,
+    /// First unmapped referent `DeclId` encountered when `same_entity` returns
+    /// [`SigCheck::ReferentUnmapped`].
+    first_unmapped_referent: Option<DeclId>,
 }
 
 macro_rules! seq_check {
@@ -624,13 +659,27 @@ impl SemEquiv<'_> {
 
             // ---- Primary tags & structural scopes ----
             DeclKind::CXXRecord => {
-                let ol = self.old_ast.closure_lambda(old_d).is_some();
-                let nl = self.new_ast.closure_lambda(new_d).is_some();
-                if ol != nl {
-                    return SigCheck::SignatureChanged;
-                }
-                if ol {
-                    return SigCheck::Equal;
+                let ol = self.old_ast.closure_lambda(old_d);
+                let nl = self.new_ast.closure_lambda(new_d);
+                match (ol, nl) {
+                    (Some(ol_id), Some(nl_id)) => {
+                        // Itanium ABI closure numbering (`lambda_mangle`): a
+                        // closure whose per-context mangling number changed
+                        // (e.g. after reordering in-class/template-default
+                        // lambdas) does NOT have the same ABI identity.
+                        let old_m = self.old_ast.exprs.lambdas.get(ol_id).mangling;
+                        let new_m = self.new_ast.exprs.lambdas.get(nl_id).mangling;
+                        if old_m.number != new_m.number {
+                            return SigCheck::SignatureChanged;
+                        }
+                        return match (old_m.context, new_m.context) {
+                            (None, None) => SigCheck::Equal,
+                            (Some(oc), Some(nc)) => self.same_entity(oc, nc, depth + 1),
+                            (Some(_), None) | (None, Some(_)) => SigCheck::SignatureChanged,
+                        };
+                    }
+                    (Some(_), None) | (None, Some(_)) => return SigCheck::SignatureChanged,
+                    (None, None) => {}
                 }
                 if self.old_ast.partial_spec_info(old_d).is_some()
                     || self.new_ast.partial_spec_info(new_d).is_some()
@@ -1028,6 +1077,9 @@ impl SemEquiv<'_> {
             if o_synth != n_synth {
                 return SigCheck::SignatureChanged;
             }
+            if self.first_unmapped_referent.is_none() {
+                self.first_unmapped_referent = Some(old_d);
+            }
             return SigCheck::ReferentUnmapped;
         }
 
@@ -1054,10 +1106,16 @@ impl SemEquiv<'_> {
             if o_synth != n_synth {
                 return SigCheck::SignatureChanged;
             }
+            if self.first_unmapped_referent.is_none() {
+                self.first_unmapped_referent = Some(old_d);
+            }
             return SigCheck::ReferentUnmapped;
         }
 
         // Referenced entity in `P` has no correspondence in `R`: refuse!
+        if self.first_unmapped_referent.is_none() {
+            self.first_unmapped_referent = Some(old_d);
+        }
         SigCheck::ReferentUnmapped
     }
 
@@ -1128,7 +1186,8 @@ impl SemEquiv<'_> {
         }
 
         let memo_idx = oc.ty().raw() as usize;
-        let can_memo = depth <= MEMO_MAX_DEPTH
+        let can_memo = self.use_memo
+            && depth <= MEMO_MAX_DEPTH
             && self.active_fn.is_none()
             && self.active_pairs.is_empty()
             && memo_idx < self.type_memo.len();

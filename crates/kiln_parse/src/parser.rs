@@ -590,6 +590,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let (ep, snap) = self.sample_ambient();
         self.ambient_lead_stack.push((begin, ep, snap));
+        self.s.push_decl_read_scope(begin);
     }
 
     /// Refreshes the innermost pending `ext_lead` ambient sample after
@@ -624,6 +625,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 (end_ep, end_snap)
             };
         let mutated = end_ep != entry_ep && end_snap != entry_snap;
+        self.s.finish_decl_read_scope(decls, begin);
         for &d in decls {
             self.ambient_log.set_primary(d, entry_snap);
             if mutated {
@@ -674,7 +676,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 by_declaration: false,
             });
         }
+        self.s.push_explicit_reader(decl);
         f(self);
+        self.s.pop_explicit_reader();
         let (end_ep, end_snap) = self.sample_ambient();
         if end_ep != start_ep && end_snap != start_snap {
             self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
