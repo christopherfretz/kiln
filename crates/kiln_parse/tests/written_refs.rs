@@ -6630,6 +6630,81 @@ fn definition_time_rebuild_resolves_inherited_leading_type_members() {
 }
 
 #[test]
+fn definition_time_rebuild_skips_unvisited_type_occurrences() {
+    let cases = [
+        (
+            "template<class A, class B> struct P {};\n\
+             template<class T> struct C {\n\
+             \x20 using type = int;\n\
+             \x20 static P<decltype(requires { typename C<T>::type; }), type> f();\n\
+             };\n\
+             template<class T>\n\
+             P<decltype(requires { typename C<T>::type; }), typename C<T>::type> C<T>::f() { return {}; }\n\
+             auto a = C<int>::f();\n",
+            (7, 38),
+            (7, 63),
+            (3, 9),
+        ),
+        (
+            "template<class A, class B> struct P {};\n\
+             template<class T> struct W { using it = int; };\n\
+             template<class T> struct C {\n\
+             \x20 using type = int;\n\
+             \x20 template<class U> using Erase = W<T>;\n\
+             \x20 static P<typename Erase<type>::it, type> f();\n\
+             };\n\
+             template<class T>\n\
+             P<typename C<T>::template Erase<typename C<T>::type>::it, typename C<T>::type> C<T>::f() { return {}; }\n\
+             auto a = C<int>::f();\n",
+            (9, 48),
+            (9, 74),
+            (4, 9),
+        ),
+    ];
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        for (src, skipped, visited, target) in cases {
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let skipped = entry_at(refs, sm, skipped);
+                assert!(refs.get(skipped).entity.is_none());
+                let visited = entry_at(refs, sm, visited);
+                let resolved = refs.get(visited).entity.expect("the later occurrence resolved");
+                assert_eq!(line_col(sm, ast.decls.get(resolved).loc()), target);
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            });
+        }
+    }
+}
+
+#[test]
+fn definition_time_rebuild_accounts_for_ambiguous_type_occurrences() {
+    let src = "template<class A, class B> struct P {};\n\
+        template<class U> using Erase = int;\n\
+        template<class T> struct C {\n\
+        \x20 using type = int;\n\
+        \x20 static P<Erase<type>, type> f();\n\
+        };\n\
+        template<class T>\n\
+        P<Erase<typename C<T>::type>, typename C<T>::type> C<T>::f() { return {}; }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let positions = [(8, 24), (8, 46)];
+            for at in positions {
+                assert!(refs.get(entry_at(refs, sm, at)).entity.is_none());
+            }
+            let misses: Vec<_> = refs.spec_misses().iter().map(|m| line_col(sm, m.at)).collect();
+            assert_eq!(misses, positions);
+            assert!(refs.spec_misses().iter().all(|m| m.spec != ast.tu));
+        });
+    }
+}
+
+#[test]
 fn definition_time_rebuild_uses_the_base_type_occurrence() {
     let src = "\
 template<class T> struct C { using Type = int; static Type value; };\n\
@@ -6651,6 +6726,7 @@ int read() { return C<int>::value; }\n";
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one C++ fixture checks the written occurrence order")]
 fn repeated_leading_types_resolve_at_each_occurrence() {
     let pattern = "template<class A, class B, class C> struct P {};
 struct Input { using Z = int; };

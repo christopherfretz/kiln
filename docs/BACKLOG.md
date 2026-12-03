@@ -1707,6 +1707,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4212 | record current-instantiation member names in out-of-line leading return types, variable types, and decltype operands | WP-4192 | done (#1154) |
 | WP-4231 | written references: account for every repeated dependent type in a leading return type | WP-4212 | done |
+| WP-4226 | record builtin operators selected during an out-of-line leading type rebuild | WP-4212 | done |
+| WP-4227 | keep exact repeated type occurrences when an out-of-line leading type rebuild skips a subtree | WP-4212 | done |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |
 | WP-4071 | codegen: emit linkonce_odr/comdat for implicitly inline constexpr static member variable-template explicit specializations and sibling inline forms | WP-4061 | done (#1110) |
 | WP-4113 | explicit specialization of `static inline` data members (with or without in-class initializer), C++14 `static constexpr` in-class initializer reinit diagnostics, and destructor/special-member explicit specializations after explicit instantiation | WP-4071 | done (#1137) |

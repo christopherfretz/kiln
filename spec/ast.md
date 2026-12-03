@@ -6079,7 +6079,13 @@ a separate table: the main table keeps one entry per written name.
   resolve a qualified member name, including in a `decltype` operand.
   The existing pattern entry names the selected declaration. It also
   records a function selected when a call becomes non-dependent during
-  that rebuild. Each entry keeps its spelling, qualifier, and enclosing
+  that rebuild. A builtin operator selected during the rebuild updates
+  its operator entry and search (WP-4226). If the rebuild leaves a
+  written expression or template argument untouched, its type names
+  cannot supply a later lookup's occurrence (WP-4227). The rebuild
+  pairs its type lookups in order with the remaining occurrences when
+  the counts agree. If they differ, each possible occurrence records a
+  miss. Each entry keeps its spelling, qualifier, and enclosing
   declaration. These lookups happen at the definition. They produce a
   `SpecMiss` only when the rebuild cannot record the resolved occurrence,
   with the declarator's class supplying the enclosing written template

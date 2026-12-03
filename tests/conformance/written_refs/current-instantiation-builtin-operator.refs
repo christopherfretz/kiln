@@ -1,0 +1,35 @@
+12:12-12:13  expr  'K' -> C::K@11:24 in=C::ready@12:19 would-be-dep
+12:10-12:11  template  'I' -> I@8:24 in=C::ready@12:19
+13:12-13:13  expr  'K' -> C::K@11:24 in=C::dependent@13:26 would-be-dep
+13:16-13:17  nns  'T' -> T@10:16 in=C::dependent@13:26
+13:19-13:24  expr  'value' -> (dependent) q=13:16 in=C::dependent@13:26
+13:19-13:24  expr  'value' -> Input::value@9:37 spec=C<Input>@10:26
+13:14-13:15  operator  '*' -> (dependent) in=C::dependent@13:26 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+13:14-13:15  operator  '*' -> (builtin) spec=C<Input>@10:26 how=builtin routes=none
+13:10-13:11  template  'I' -> I@8:24 in=C::dependent@13:26
+15:23-15:24  type  'T' -> T@15:16 in=C::ready@15:40
+15:21-15:22  nns  'C' -> C@10:26 in=C::ready@15:40
+15:27-15:28  expr  'K' -> C::K@11:24 q=15:21 in=C::ready@15:40 would-be-dep
+15:29-15:30  operator  '*' -> (builtin) in=C::ready@15:40 how=builtin routes=none
+15:19-15:20  template  'I' -> I@8:24 in=C::ready@15:40
+15:36-15:37  type  'T' -> T@15:16 in=C::ready@15:40
+15:34-15:35  nns  'C' -> C@10:26 in=C::ready@15:40
+15:40-15:45  redecl  'ready' -> C::ready@12:19 q=15:34 in=C::ready@15:40
+16:23-16:24  type  'T' -> T@16:16 in=C::dependent@16:47
+16:21-16:22  nns  'C' -> C@10:26 in=C::dependent@16:47
+16:27-16:28  expr  'K' -> C::K@11:24 q=16:21 in=C::dependent@16:47 would-be-dep
+16:31-16:32  nns  'T' -> T@16:16 in=C::dependent@16:47
+16:34-16:39  expr  'value' -> (dependent) q=16:31 in=C::dependent@16:47
+16:34-16:39  expr  'value' -> Input::value@9:37 spec=C<Input>::dependent@16:47
+16:29-16:30  operator  '*' -> (dependent) in=C::dependent@16:47 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+16:29-16:30  operator  '*' -> (builtin) spec=C<Input>::dependent@16:47 how=builtin routes=none
+16:19-16:20  template  'I' -> I@8:24 in=C::dependent@16:47
+16:43-16:44  type  'T' -> T@16:16 in=C::dependent@16:47
+16:41-16:42  nns  'C' -> C@10:26 in=C::dependent@16:47
+16:47-16:56  redecl  'dependent' -> C::dependent@13:26 q=16:41 in=C::dependent@16:47
+17:12-17:17  type  'Input' -> Input@9:8 in=a@17:6
+17:10-17:11  nns  'C' -> C@10:26 in=a@17:6
+17:20-17:25  expr  'ready' -> C<Input>::ready@15:40 q=17:10 in=a@17:6
+18:12-18:17  type  'Input' -> Input@9:8 in=b@18:6
+18:10-18:11  nns  'C' -> C@10:26 in=b@18:6
+18:20-18:29  expr  'dependent' -> C<Input>::dependent@16:47 q=18:10 in=b@18:6

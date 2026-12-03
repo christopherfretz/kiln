@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4226, WP-4227)
+
+- A leading type rebuild records a builtin operator on its written
+  definition entry when its operands become concrete.
+- Type lookups in a leading type rebuild keep their written occurrences
+  when the rebuild leaves an expression or template argument untouched.
+
 ### Fixed (WP-4231)
 
 - Substitution records repeated dependent names in a leading return type

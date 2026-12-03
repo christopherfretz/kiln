@@ -15,7 +15,7 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::types::{
     AutoKeyword, BuiltinType, ExcSpec, FuncInfo, ParamAbi, Quals, RefQual, TagKeyword, TypeFlags,
-    TypeView,
+    TypeOfOperand, TypeView,
 };
 use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType, StmtId, StringLitId};
 use kiln_diag::{DiagId, FixIt};
@@ -1097,6 +1097,15 @@ impl Sema<'_, '_> {
         depth: u32,
     ) -> QualType {
         if depth > 32 || !self.is_dependent_type(base) {
+            if self.in_written_current_instantiation_rebuild() {
+                match self.ast.types.view(base.ty()) {
+                    TypeView::Decltype { expr, .. }
+                    | TypeView::TypeOf { operand: TypeOfOperand::Expr(expr), .. } => {
+                        self.skip_written_ci_expr(expr);
+                    }
+                    _ => {}
+                }
+            }
             return base;
         }
         let view = self.ast.types.view(base.ty());
@@ -1390,6 +1399,7 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         let t = match view {
             TypeView::Decltype { expr, .. } => {
+                let written = self.written_ci_type_lookup_mark();
                 let levels = crate::templ::args::MultiLevelArgs::new();
                 let entered = self.act_on_enter_declarator_scope(qual);
                 let r = {
@@ -1398,6 +1408,7 @@ impl Sema<'_, '_> {
                     s.decltype_ty(expr, loc)
                 };
                 self.act_on_exit_declarator_scope(entered);
+                self.skip_written_ci_expr_since(expr, written);
                 r.ok()?
             }
             // `__typeof__(C<X>::N + 1)`, `__typeof__(typename C<X>::T)`,
@@ -1458,8 +1469,10 @@ impl Sema<'_, '_> {
     /// `e` itself when nothing depends or the rebuild fails.
     pub(crate) fn rebuild_ci_expr(&mut self, e: ExprId, qual: DeclId) -> ExprId {
         if !self.ast.exprs.get(e).deps().intersects(kiln_ast::expr::ExprDeps::TYPE_VALUE_INST) {
+            self.skip_written_ci_expr(e);
             return e;
         }
+        let written = self.written_ci_type_lookup_mark();
         let levels = crate::templ::args::MultiLevelArgs::new();
         let entered = self.act_on_enter_declarator_scope(qual);
         let r = {
@@ -1468,6 +1481,7 @@ impl Sema<'_, '_> {
             s.expr(e)
         };
         self.act_on_exit_declarator_scope(entered);
+        self.skip_written_ci_expr_since(e, written);
         r.unwrap_or(e)
     }
 

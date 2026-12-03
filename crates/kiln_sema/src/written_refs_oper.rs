@@ -704,9 +704,52 @@ impl Sema<'_, '_> {
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
-                self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
+                if self.written_ci_contains(w)
+                    && let [OperSel::Builtin(adl, routes, search)] = picks.as_slice()
+                {
+                    self.resolve_written_ci_builtin_oper(
+                        w,
+                        PatternNode::Oper(pattern, slot),
+                        adl.as_ref(),
+                        *routes,
+                        *search,
+                    );
+                } else {
+                    self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
+                }
             }
         }
+    }
+
+    /// A builtin selected during a leading-type rebuild belongs to the
+    /// written definition, where the operator's dependent entry was made.
+    fn resolve_written_ci_builtin_oper(
+        &mut self,
+        w: WrittenRefId,
+        node: PatternNode,
+        adl: Option<&(AdlSet, usize)>,
+        routes: Option<RouteSetId>,
+        search: Option<OperSearch>,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let flags = (refs.get(w).flags & !(REF_DEPENDENT | REF_UNRESOLVED)) | REF_BUILTIN;
+        refs.set_target(w, None, None, flags);
+        refs.set_how(w, RefLookup::Builtin);
+        if let Some((set, _)) = adl {
+            refs.set_adl(w, set.clone());
+        }
+        if let Some(routes) = routes {
+            refs.set_routes(w, routes);
+        }
+        // Plain builtin operands perform no lookup. Replace the
+        // template's deferred operator search with an empty search.
+        if let Some(search) =
+            search.or_else(|| refs.search(w).map(|old| OperSearch::new(old.op, 0)))
+        {
+            refs.set_search(w, search);
+        }
+        refs.forget_pattern_node(node, w);
+        self.mark_written_ref_now(w);
     }
 
     /// One application `r` of the expansion of the fold-expression

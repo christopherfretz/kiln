@@ -17,7 +17,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
@@ -66,11 +66,19 @@ pub(crate) struct CurrentInstantiationRefs {
     class: DeclId,
     entries: std::ops::Range<usize>,
     leading_return: bool,
-    next_type: FxHashMap<QualType, usize>,
+    type_lookups: FxHashMap<QualType, Vec<CiTypeLookup>>,
+    type_lookup_count: usize,
+    skipped: FxHashSet<WrittenRefId>,
     /// The link for a type rewritten once, or None once that type repeats.
     relinked_types: FxHashMap<QualType, Option<(Loc, WrittenRefId)>>,
     /// Resolved overload rows waiting for their call's ADL facts.
     calls: FxHashMap<ExprId, WrittenRefId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CiTypeLookup {
+    Resolve { entity: DeclId, found: Option<DeclId> },
+    Relink(QualType),
 }
 
 impl Sema<'_, '_> {
@@ -127,17 +135,25 @@ impl Sema<'_, '_> {
                 class,
                 entries,
                 leading_return,
-                next_type: FxHashMap::default(),
+                type_lookups: FxHashMap::default(),
+                type_lookup_count: 0,
+                skipped: FxHashSet::default(),
                 relinked_types: FxHashMap::default(),
                 calls: FxHashMap::default(),
             });
         let result = rebuild(self);
+        self.finish_ci_type_lookups();
         self.key_scopes.current_instantiation_rebuild = previous;
         result
     }
 
     pub(crate) fn in_written_current_instantiation_rebuild(&self) -> bool {
         self.written_current_instantiation_rebuild().is_some()
+    }
+
+    pub(crate) fn written_ci_contains(&self, w: WrittenRefId) -> bool {
+        self.written_current_instantiation_rebuild()
+            .is_some_and(|scope| scope.entries.contains(&w.index()))
     }
 
     fn written_current_instantiation_rebuild(&self) -> Option<&CurrentInstantiationRefs> {
@@ -147,37 +163,114 @@ impl Sema<'_, '_> {
             .filter(|scope| scope.depth == self.inst.stack.len())
     }
 
-    /// Find the exact written occurrence of an interned type. The rebuild
-    /// walks types in their written order, including types inside expressions.
-    /// Its cursor is shared by the nested rebuilds and confined to the
-    /// decl-specifiers, so a suffix using the same type cannot supply a row.
-    fn ci_type_occurrence(&mut self, ty: QualType) -> Option<(Loc, WrittenRefId)> {
-        let scope = self.key_scopes.current_instantiation_rebuild.as_mut()?;
-        if scope.depth != self.inst.stack.len() {
-            return None;
+    fn note_ci_type_lookup(&mut self, ty: QualType, lookup: CiTypeLookup) {
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+        {
+            scope.type_lookups.entry(ty.without_quals()).or_default().push(lookup);
+            scope.type_lookup_count += 1;
         }
-        let ty = ty.without_quals();
-        let next = scope.next_type.entry(ty).or_insert(scope.entries.start);
+    }
+
+    pub(crate) fn written_ci_type_lookup_mark(&self) -> Option<usize> {
+        self.written_current_instantiation_rebuild().map(|s| s.type_lookup_count)
+    }
+
+    /// Rebuilding an operand can visit no types in this recording scope,
+    /// for example when its requirements use constraint substitution frames.
+    pub(crate) fn skip_written_ci_expr_since(&mut self, expr: ExprId, mark: Option<usize>) {
+        if mark.is_some() && mark == self.written_ci_type_lookup_mark() {
+            self.skip_written_ci_expr(expr);
+        }
+    }
+
+    /// Type interning discards occurrence identity. The rebuild visits
+    /// matching types in written order, but may leave a subtree untouched.
+    /// Match the visits only when each remaining occurrence has a visit.
+    fn finish_ci_type_lookups(&mut self) {
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
         let refs = &self.ast.written_refs;
-        let matched = refs.iter_range(*next..scope.entries.end).find_map(|(id, _)| {
+        let mut rows = Vec::new();
+        for (ty, lookups) in std::mem::take(&mut scope.type_lookups) {
+            let names: Vec<_> = refs
+                .iter_range(scope.entries.clone())
+                .filter_map(|(id, _)| {
+                    let at = refs.name_lo(id);
+                    (!scope.skipped.contains(&id)
+                        && refs.pattern_entry(PatternNode::Type(ty, at)) == Some(id))
+                    .then_some((id, at))
+                })
+                .collect();
+            let exact = names.len() == lookups.len();
+            let mut lookups = lookups.into_iter();
+            for (id, at) in names {
+                rows.push((id, at, ty, if exact { lookups.next() } else { None }));
+            }
+        }
+        rows.sort_unstable_by_key(|&(id, ..)| id);
+        for (id, at, ty, lookup) in rows {
+            match lookup {
+                Some(CiTypeLookup::Resolve { entity, found }) => self.resolve_written_ci_name(
+                    id,
+                    Some(PatternNode::Type(ty, at)),
+                    entity,
+                    found,
+                    None,
+                ),
+                Some(CiTypeLookup::Relink(rebuilt)) => self.finish_ci_type_link(rebuilt, at, id),
+                None => self.finish_missing_spec_row(Some(id), at, true),
+            }
+        }
+    }
+
+    /// An expression the type rebuild left intact cannot supply the
+    /// occurrence of a type visited later in the declaration.
+    pub(crate) fn skip_written_ci_expr(&mut self, expr: ExprId) {
+        use crate::templ::written::token_cmp;
+
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        if scope.depth != self.inst.stack.len() {
+            return;
+        }
+        let Some(end) = self.ast.exprs.end_loc(expr).filter(|at| at.is_valid()) else { return };
+        let begin = self
+            .ast
+            .templates
+            .expr_begin
+            .get(expr)
+            .copied()
+            .unwrap_or_else(|| self.ast.exprs.get(expr).loc());
+        if !begin.is_valid() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        scope.skipped.extend(refs.iter_range(scope.entries.clone()).filter_map(|(id, _)| {
             let at = refs.name_lo(id);
-            (refs.pattern_entry(PatternNode::Type(ty, at)) == Some(id)).then_some((at, id))
-        });
-        *next = matched.map_or(scope.entries.end, |(_, id)| id.index() + 1);
-        matched
+            (at.is_valid() && !token_cmp(sm, at, begin).is_lt() && !token_cmp(sm, at, end).is_gt())
+                .then_some(id)
+        }));
+    }
+
+    /// The qualifier precedes the member template's argument list and
+    /// the parser appends the template's own row after its arguments.
+    fn skip_written_ci_template_args(&mut self, id: WrittenRefId) {
+        let refs = &self.ast.written_refs;
+        let QualLink::Entry(qual) = refs.get(id).qualifier.link() else { return };
+        if !self.written_ci_contains(qual) {
+            return;
+        }
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() {
+            scope.skipped.extend(refs.iter_range(qual.index() + 1..id.index()).map(|(id, _)| id));
+        }
     }
 
     pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
         let &[entity] = found.decls.as_slice() else { return };
-        if found.ambiguity.is_none()
-            && let Some((at, id)) = self.ci_type_occurrence(ty)
-        {
-            self.resolve_written_ci_name(
-                id,
-                Some(PatternNode::Type(ty.without_quals(), at)),
-                entity,
-                found.found.first().copied(),
-                None,
+        if found.ambiguity.is_none() {
+            self.note_ci_type_lookup(
+                ty,
+                CiTypeLookup::Resolve { entity, found: found.found.first().copied() },
             );
         }
     }
@@ -186,13 +279,15 @@ impl Sema<'_, '_> {
     /// as the written type, even if another declaration used the rebuilt
     /// type before this out-of-line definition.
     pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+        let rebuilt = rebuilt.without_quals();
+        if rebuilt != original.without_quals() {
+            self.note_ci_type_lookup(original, CiTypeLookup::Relink(rebuilt));
+        }
+    }
+
+    fn finish_ci_type_link(&mut self, rebuilt: QualType, at: Loc, id: WrittenRefId) {
         use std::collections::hash_map::Entry;
 
-        let rebuilt = rebuilt.without_quals();
-        if rebuilt == original.without_quals() {
-            return;
-        }
-        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
         self.note_written_loc(WrittenKey::Type(rebuilt), at);
         let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
         let refs = &mut self.ast.written_refs;
@@ -230,10 +325,14 @@ impl Sema<'_, '_> {
         let id = refs.iter_range(scope.entries.clone()).find_map(|(id, r)| {
             (r.role == RefRole::Nns
                 && r.flags & REF_DEPENDENT != 0
+                && !scope.skipped.contains(&id)
                 && locs.binary_search(&refs.name_lo(id)).is_ok())
             .then_some(id)
         });
         if let Some(id) = id {
+            if matches!(key, WrittenKey::Type(_)) {
+                self.skip_written_ci_template_args(id);
+            }
             self.resolve_written_ci_name(id, None, entity, found.found.first().copied(), None);
         }
     }
