@@ -1,13 +1,15 @@
 //! Transient source evidence for namespace views (spec/ast.md §4.3.1).
 
 use super::{RefUdirPath, WrittenRefs};
-use crate::decl::DeclArena;
-use crate::decl_extents::DeclExtents;
+use crate::decl::{ConstexprKind, DeclKind, VarStorage};
+use crate::expr_extent::WrittenExtents;
 use crate::ids::DeclId;
 use crate::names::DeclName;
-use kiln_source::fx::FxHashMap;
-use kiln_source::macro_history::{MacroHistory, MacroState, PositionUse};
-use kiln_source::symbol::Symbol;
+use crate::types::TypeFlags;
+use kiln_lex::LexOptions;
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::macro_history::{MacroHazard, MacroHistory, MacroState, PositionUse};
+use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 use std::sync::{Arc, Mutex};
 
@@ -86,8 +88,14 @@ pub(crate) struct NsLayout {
     runs_known: bool,
     /// Uncarried preprocessing evidence for the current translation.
     pub macros: Option<MacroHistory>,
-    /// Merged file ranges of function bodies with verified braces.
+    /// Merged file ranges of verified safe function bodies (non-`constexpr`,
+    /// non-`consteval`, non-deduced-return, non-lambda, no escaping/asserting
+    /// declarations).
     bodies: Vec<Span>,
+    /// Merged file ranges of verified safe default function argument
+    /// expressions (non-`constexpr`, non-`consteval`, non-lambda, no
+    /// escaping/asserting declarations).
+    default_args: Vec<Span>,
     /// Distinct relevant identifiers, computed once per spelled extent.
     macro_names: Arc<Mutex<FxHashMap<Span, MacroNames>>>,
     /// Eligible original macro epochs, computed once per real namespace.
@@ -185,10 +193,43 @@ impl NsLayout {
             if counter {
                 return false;
             }
-            let i = self.bodies.partition_point(|body| body.lo < span.lo);
-            i != 0 && span.lo < self.bodies[i - 1].hi && span.hi <= self.bodies[i - 1].hi
+            contains_span(&self.bodies, span, true)
         })
     }
+
+    /// Whether a kept shift-sensitive hazard may safely vary its literal value
+    /// without affecting preprocessing, signatures, lookup, or friend bindings:
+    /// a plain (non-preprocessing) `__LINE__` inside a verified safe function
+    /// body or a verified safe default function argument.
+    pub fn is_safe_kept_hazard(&self, site: MacroHazard) -> bool {
+        !site.preprocessing
+            && (contains_span(&self.bodies, site.span, true)
+                || contains_span(&self.default_args, site.span, false))
+    }
+}
+
+fn contains_span(spans: &[Span], span: Span, strict_lo: bool) -> bool {
+    let i = if strict_lo {
+        spans.partition_point(|s| s.lo < span.lo)
+    } else {
+        spans.partition_point(|s| s.lo <= span.lo)
+    };
+    i != 0 && span.lo < spans[i - 1].hi && span.hi <= spans[i - 1].hi
+}
+
+fn merge_spans(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable_by_key(|s| (s.lo, s.hi));
+    let mut merged: Vec<Span> = Vec::new();
+    for span in spans {
+        if let Some(last) = merged.last_mut()
+            && span.lo <= last.hi
+        {
+            last.hi = last.hi.max(span.hi);
+        } else {
+            merged.push(span);
+        }
+    }
+    merged
 }
 
 impl crate::Ast {
@@ -200,6 +241,250 @@ impl crate::Ast {
         let history = self.written_refs.ns_layout.as_deref()?.macros.as_ref()?;
         Some(history.state_at(name, history.epoch_at(at)?))
     }
+
+    /// Builds the transient namespace-view indices for a fresh, completely
+    /// parsed unit.
+    #[doc(hidden)]
+    pub fn finish_ns_layout(
+        &mut self,
+        sm: &SourceManager,
+        interner: &Interner,
+        lex_opts: LexOptions,
+        mut directives: Vec<Loc>,
+        macros: Option<MacroHistory>,
+    ) {
+        let Some(mut table) = self.written_refs.ns_layout.take() else { return };
+        directives.sort_unstable();
+        let mut expansions: Vec<_> = sm
+            .expansion_entries(0)
+            .filter(|entry| entry.parent.is_none())
+            .map(|entry| sm.expansion_span(entry.info.base))
+            .collect();
+        table.runs_known =
+            expansions.iter().all(|s| s.lo.is_file() && s.hi.is_file() && s.lo <= s.hi);
+        if table.runs_known {
+            expansions.sort_unstable_by_key(|span| span.lo);
+            let mut hi = Loc::INVALID;
+            for span in &mut expansions {
+                hi = hi.max(span.hi);
+                span.hi = hi;
+            }
+            for (_, row) in self.decl_extents.iter() {
+                let file = plain_run(sm, row.full, &directives, &expansions);
+                if file != Some(row.full) {
+                    table.runs.insert(row.full, file);
+                }
+            }
+        }
+        let has_positions =
+            macros.as_ref().is_some_and(|h| !h.positions.is_empty() || !h.kept_hazards.is_empty());
+        let has_kept_hazards = macros.as_ref().is_some_and(|h| !h.kept_hazards.is_empty());
+        let (unsafe_any, deduced_ret) =
+            if has_positions { collect_unsafe_functions(self) } else { Default::default() };
+        let mut bodies = Vec::new();
+        let mut darg_exprs = Vec::new();
+        for (d, row) in self.decl_extents.iter() {
+            for span in [row.own, row.full, row.body].into_iter().filter(|s| s.is_valid()) {
+                let file = containing_file_range(sm, span);
+                if file != Some(span) {
+                    table.file_ranges.insert(span, file);
+                }
+            }
+            if !has_positions {
+                continue;
+            }
+            let Some(f) = self.decls.function(d) else { continue };
+            let canonical = self.first(d);
+            if unsafe_any.contains(&canonical) || is_lexically_inside_function(self, d) {
+                continue;
+            }
+            if f.body.is_some()
+                && !deduced_ret.contains(&canonical)
+                && sm.span_text(row.body).is_some_and(|s| s.starts_with('{'))
+            {
+                bodies.push(row.body);
+            }
+            if has_kept_hazards {
+                for p in self.lists.iter::<DeclId>(f.params) {
+                    if let Some(expr) = self.decls.param(p).and_then(|pd| pd.default_arg) {
+                        darg_exprs.push(expr);
+                    }
+                }
+            }
+        }
+        table.bodies = merge_spans(bodies);
+        if !darg_exprs.is_empty() {
+            let written = WrittenExtents::new(self);
+            let mut default_args = Vec::new();
+            for expr in darg_exprs {
+                let Some((first, last)) = written.get(expr) else { continue };
+                let Some(end) =
+                    kiln_lex::token_end_split(sm, interner, last, lex_opts, &self.split_greaters)
+                else {
+                    continue;
+                };
+                let Some(lo) = sm.file_loc_at_macro_start(first) else { continue };
+                let Some(hi) = sm.file_loc_at_macro_end(end) else { continue };
+                if sm.same_entry_distance(lo, hi).is_some_and(|n| n > 0) {
+                    default_args.push(Span::new(lo, hi));
+                }
+            }
+            table.default_args = merge_spans(default_args);
+        }
+        table.macros = macros;
+        finish_compiler_positions(&mut table, sm);
+        table.uses.sort_unstable_by_key(|row| (row.site, row.token));
+        for (i, row) in table.uses.iter().enumerate() {
+            table.by_name.entry(row.name).or_default().push(i as u32);
+        }
+        table.ready = true;
+        self.written_refs.ns_layout = Some(table);
+    }
+}
+
+fn finish_compiler_positions(table: &mut NsLayout, sm: &SourceManager) {
+    let raw_compiler = std::mem::take(&mut table.raw_compiler_positions);
+    if !raw_compiler.is_empty() {
+        let mut spans = Vec::with_capacity(raw_compiler.len());
+        let mut by_file: FxHashMap<FileId, Vec<CompilerHazard>> = FxHashMap::default();
+        for loc in raw_compiler {
+            match compiler_site_range(sm, loc) {
+                Ok(Some((file, start, end, span))) => {
+                    spans.push(span);
+                    by_file.entry(file).or_default().push(CompilerHazard { start, end, span });
+                }
+                Ok(None) => {}
+                Err(()) => table.compiler_positions_unknown = true,
+            }
+        }
+        for sites in by_file.values_mut() {
+            sites.sort_unstable_by_key(|s| (s.end, s.start, s.span.lo, s.span.hi));
+            sites.dedup();
+        }
+        table.compiler_positions = merge_spans(spans);
+        table.compiler_hazards = by_file;
+    }
+    let raw_moved = std::mem::take(&mut table.raw_moved_positions);
+    if !raw_moved.is_empty() {
+        let mut spans = Vec::with_capacity(raw_moved.len());
+        for loc in raw_moved {
+            match compiler_site_range(sm, loc) {
+                Ok(Some((_, _, _, span))) => spans.push(span),
+                Ok(None) => {}
+                Err(()) => table.compiler_positions_unknown = true,
+            }
+        }
+        table.moved_positions = merge_spans(spans);
+    }
+}
+
+/// Walks all declarations once to collect canonical (`ast.first(d)`) function
+/// identities whose body or default arguments must not be exempted from
+/// position-builtin checks:
+/// - `unsafe_any`: `constexpr`, `consteval`, immediate-escalated, lambda
+///   `operator()`, deduction guides, or functions containing an escaping or
+///   compile-time-asserting declaration (`Friend`, `FriendTemplate`,
+///   `StaticAssert`, `ConstevalBlock`, block-scope `Function`, or block-scope
+///   `extern` `Var`) anywhere in their lexical subtree (including via
+///   `closure_owner` for lambdas in default arguments). Disqualifies both
+///   bodies and default arguments.
+/// - `deduced_ret`: functions whose return type was deduced from or still
+///   contains a placeholder (`auto`, `decltype(auto)`). Disqualifies bodies.
+fn collect_unsafe_functions(ast: &crate::Ast) -> (FxHashSet<DeclId>, FxHashSet<DeclId>) {
+    let mut unsafe_any = FxHashSet::default();
+    let mut deduced_ret = FxHashSet::default();
+    let mark_enclosing_fns = |mut cur: Option<DeclId>, out: &mut FxHashSet<DeclId>| {
+        for _ in 0..256 {
+            let Some(c) = cur else { break };
+            if ast.decls.function(c).is_some() {
+                out.insert(ast.first(c));
+                let pat = ast.function_pattern(c);
+                if pat != c {
+                    out.insert(ast.first(pat));
+                }
+            }
+            if let Some(&owner) = ast.decls.cold.closure_owner.get(c)
+                && owner != c
+            {
+                cur = Some(owner);
+                continue;
+            }
+            let next = ast.decls.lexical_ctx(c);
+            if next == Some(c) {
+                break;
+            }
+            cur = next;
+        }
+    };
+    for i in 1..=ast.decls.len() {
+        let d = DeclId::new(u32::try_from(i).unwrap_or(u32::MAX));
+        let n = ast.decls.get(d);
+        let kind = n.kind();
+        match kind {
+            DeclKind::Friend
+            | DeclKind::FriendTemplate
+            | DeclKind::StaticAssert
+            | DeclKind::ConstevalBlock
+            | DeclKind::Function => {
+                mark_enclosing_fns(ast.decls.lexical_ctx(d), &mut unsafe_any);
+            }
+            DeclKind::Var
+                if ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern) =>
+            {
+                mark_enclosing_fns(ast.decls.lexical_ctx(d), &mut unsafe_any);
+            }
+            _ => {}
+        }
+        let Some(f) = ast.decls.function(d) else { continue };
+        let canonical = ast.first(d);
+        let pattern = ast.first(ast.function_pattern(d));
+        let is_lambda_op =
+            n.ctx().and_then(|c| ast.decls.record(c)).is_some_and(|r| r.lambda.is_some());
+        if kind == DeclKind::CXXDeductionGuide
+            || is_lambda_op
+            || f.spec.constexpr_kind() != ConstexprKind::None
+            || f.spec.is_immediate()
+        {
+            unsafe_any.insert(canonical);
+            unsafe_any.insert(pattern);
+        }
+        let has_deduced_return = f.spec.return_deduced()
+            || n.ty()
+                .and_then(|ty| ast.types.proto(ty))
+                .is_some_and(|p| ast.types.flags(p.ret.ty()).contains(TypeFlags::UNDEDUCED))
+            || ast
+                .decls
+                .written_decl_type(d)
+                .and_then(|ty| ast.types.proto(ty))
+                .is_some_and(|p| ast.types.flags(p.ret.ty()).contains(TypeFlags::UNDEDUCED));
+        if has_deduced_return {
+            deduced_ret.insert(canonical);
+            deduced_ret.insert(pattern);
+        }
+    }
+    (unsafe_any, deduced_ret)
+}
+
+fn is_lexically_inside_function(ast: &crate::Ast, d: DeclId) -> bool {
+    let mut cur = ast.decls.lexical_ctx(d);
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        if ast.decls.function(c).is_some() {
+            return true;
+        }
+        if let Some(&owner) = ast.decls.cold.closure_owner.get(c)
+            && owner != c
+        {
+            cur = Some(owner);
+            continue;
+        }
+        let next = ast.decls.lexical_ctx(c);
+        if next == Some(c) {
+            return false;
+        }
+        cur = next;
+    }
+    false
 }
 
 impl WrittenRefs {
@@ -229,7 +514,6 @@ impl WrittenRefs {
             table.uses.push(row);
         }
     }
-
     /// Records a compiler position-sensitive builtin location (WP-4176):
     /// `__builtin_LINE()`, `__builtin_COLUMN()`, `__builtin_FILE()`,
     /// `__builtin_FILE_NAME()`, `__builtin_source_location()`, default
@@ -258,124 +542,11 @@ impl WrittenRefs {
             table.raw_moved_positions.push(at);
         }
     }
-
-    /// Builds the transient indices for a fresh, completely parsed unit.
-    #[doc(hidden)]
-    pub fn finish_ns_layout(
-        &mut self,
-        sm: &SourceManager,
-        decls: &DeclArena,
-        extents: &DeclExtents,
-        mut directives: Vec<Loc>,
-        macros: Option<MacroHistory>,
-    ) {
-        let Some(table) = &mut self.ns_layout else { return };
-        directives.sort_unstable();
-        let mut expansions: Vec<_> = sm
-            .expansion_entries(0)
-            .filter(|entry| entry.parent.is_none())
-            .map(|entry| sm.expansion_span(entry.info.base))
-            .collect();
-        table.runs_known =
-            expansions.iter().all(|s| s.lo.is_file() && s.hi.is_file() && s.lo <= s.hi);
-        if table.runs_known {
-            expansions.sort_unstable_by_key(|span| span.lo);
-            let mut hi = Loc::INVALID;
-            for span in &mut expansions {
-                hi = hi.max(span.hi);
-                span.hi = hi;
-            }
-            for (_, row) in extents.iter() {
-                let file = plain_run(sm, row.full, &directives, &expansions);
-                if file != Some(row.full) {
-                    table.runs.insert(row.full, file);
-                }
-            }
-        }
-        let mut bodies = Vec::new();
-        for (d, row) in extents.iter() {
-            for span in [row.own, row.full, row.body].into_iter().filter(|s| s.is_valid()) {
-                let file = containing_file_range(sm, span);
-                if file != Some(span) {
-                    table.file_ranges.insert(span, file);
-                }
-            }
-            if decls.function(d).is_some_and(|f| f.body.is_some())
-                && sm.span_text(row.body).is_some_and(|s| s.starts_with('{'))
-            {
-                bodies.push(row.body);
-            }
-        }
-        bodies.sort_unstable_by_key(|s| s.lo);
-        for span in bodies {
-            if let Some(last) = table.bodies.last_mut()
-                && span.lo <= last.hi
-            {
-                last.hi = last.hi.max(span.hi);
-            } else {
-                table.bodies.push(span);
-            }
-        }
-        table.macros = macros;
-        let raw_compiler = std::mem::take(&mut table.raw_compiler_positions);
-        if !raw_compiler.is_empty() {
-            let mut spans = Vec::with_capacity(raw_compiler.len());
-            let mut by_file: FxHashMap<FileId, Vec<CompilerHazard>> = FxHashMap::default();
-            for loc in raw_compiler {
-                match compiler_site_range(sm, loc) {
-                    Ok(Some((file, start, end, span))) => {
-                        spans.push(span);
-                        by_file.entry(file).or_default().push(CompilerHazard { start, end, span });
-                    }
-                    Ok(None) => {}
-                    Err(()) => table.compiler_positions_unknown = true,
-                }
-            }
-            for sites in by_file.values_mut() {
-                sites.sort_unstable_by_key(|s| (s.end, s.start, s.span.lo, s.span.hi));
-                sites.dedup();
-            }
-            table.compiler_positions = merge_spans(spans);
-            table.compiler_hazards = by_file;
-        }
-        let raw_moved = std::mem::take(&mut table.raw_moved_positions);
-        if !raw_moved.is_empty() {
-            let mut spans = Vec::with_capacity(raw_moved.len());
-            for loc in raw_moved {
-                match compiler_site_range(sm, loc) {
-                    Ok(Some((_, _, _, span))) => spans.push(span),
-                    Ok(None) => {}
-                    Err(()) => table.compiler_positions_unknown = true,
-                }
-            }
-            table.moved_positions = merge_spans(spans);
-        }
-        table.uses.sort_unstable_by_key(|row| (row.site, row.token));
-        for (i, row) in table.uses.iter().enumerate() {
-            table.by_name.entry(row.name).or_default().push(i as u32);
-        }
-        table.ready = true;
-    }
 }
 
 fn overlaps_any(sorted_disjoint: &[Span], extent: Span) -> bool {
     let i = sorted_disjoint.partition_point(|s| s.hi <= extent.lo);
     sorted_disjoint.get(i).is_some_and(|s| s.lo < extent.hi)
-}
-
-fn merge_spans(mut spans: Vec<Span>) -> Vec<Span> {
-    spans.sort_unstable_by_key(|s| (s.lo, s.hi));
-    let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
-    for span in spans {
-        if let Some(last) = merged.last_mut()
-            && span.lo <= last.hi
-        {
-            last.hi = last.hi.max(span.hi);
-        } else {
-            merged.push(span);
-        }
-    }
-    merged
 }
 
 /// Maps a compiler position-sensitive `Loc` to its physical `(file, start, end)`

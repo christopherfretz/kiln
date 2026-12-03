@@ -8,6 +8,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4178)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now treat effective
+  `rehome_ns` entries as source-text moves of every non-implicit opening of
+  the re-homed namespace (cutting from the original parent and pasting into
+  the effective destination, skipping last-entry-wins no-op re-homes),
+  applying PP1 (`NotPlainText`), PP2 (`MacroStateDiffers`), and PP3
+  (`PositionBuiltin`, covering both preprocessor and compiler position
+  builtins including moved `__PRETTY_FUNCTION__` and kept shifted sites) to
+  re-home-only views as well as combined views (`spec/ast.md` §4.3.1;
+  `PCH: NO, BMI capsule: NO, BMI image: NO`).
+
+### Fixed (WP-4177)
+
+- Refined stationary `__LINE__` and compiler position-builtin checking in
+  counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) so kept sites
+  after an edit no longer over-refuse with `NsViewError::PositionBuiltin`
+  when provably invariant or harmless:
+  - Kept preprocessor (`__LINE__`) and compiler position-builtin hazards
+    shielded by an executed `#line` or GNU linemarker directive in the
+    hazard's own file instance strictly between the edit (cut end or
+    destination's latest eligible paste gap) and the hazard's start are now
+    accepted (`#line` before an edit, `#line __LINE__`, conditional `#line`
+    skipped in another header inclusion, and destination gaps straddling
+    `#line` remain refused).
+  - Kept plain (non-preprocessing) `__LINE__` uses inside verified safe
+    function bodies (braced, non-`constexpr`, non-`consteval`, non-escalated,
+    non-deduced-return, non-lambda, and free of nested `friend`,
+    `static_assert`, `consteval` blocks, or block-scope `extern` declarations)
+    and inside verified safe default function argument expressions
+    (non-`constexpr`, non-`consteval`, non-lambda `ParmVar` default arguments,
+    excluding parameter types, default template arguments, and NSDMIs) are now
+    accepted — including under global-namespace (`::`) destinations — while
+    keeping all soundness-sensitive twins and shiftable top-level sites
+    refused (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Fixed (WP-4176)
 
 - Counterfactual namespace and friend views (`FriendView::new`,

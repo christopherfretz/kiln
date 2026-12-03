@@ -1088,6 +1088,62 @@ fn pp2_pp3_macro_state_and_position_builtins_across_ns_views() {
         assert!(u.qc("B", "f", &cf).ends_with(" own"), "{src}");
         assert_view_matches_move(&u, &cf, NsRef::Real(u.ns("B")), u.id("f"));
     }
+
+    // 8. WP-4177: Kept __LINE__ inside verified safe function bodies, verified safe
+    //    default function arguments, or shielded behind `#line` accepts across all
+    //    namespace views, while soundness negative twins keep refusing.
+    for src in [
+        // Safe non-constexpr function body after cut and paste.
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { int kept() { return __LINE__; } }\n",
+        // Safe non-constexpr default function argument after cut and paste.
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { void kept(int line = __LINE__); }\n",
+        // Kept signature __LINE__ shielded behind `#line 100`.
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B {}\n#line 100\nnamespace C { void kept(char (*)[__LINE__]); }\n",
+    ] {
+        let u = parse(src);
+        let (add, remove) = move_view(&u, "A", "B", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert!(u.qc("B", "moved", &cf).ends_with(" own"), "{src}");
+        assert_view_matches_move(&u, &cf, NsRef::Real(u.ns("B")), u.id("moved"));
+        assert!(resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &[u.sym("B")]).is_ok());
+        assert!(ns_closure(&u.ast, NsRef::Real(u.ns("B")), &cf).is_ok());
+    }
+
+    for src in [
+        // constexpr function body
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { constexpr int kept() { return __LINE__; } }\n",
+        // auto deduced-return function body
+        "template<int N> struct Tag {};\nnamespace A {\nvoid\nmoved();\n}\nnamespace B { auto kept() { return Tag<__LINE__>{}; } }\n",
+        // block-scope extern inside function body
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { void kept() { extern void g(char (*)[__LINE__]); } }\n",
+        // default template argument
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { template<int N = __LINE__> struct kept {}; }\n",
+        // constexpr function default argument
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { constexpr int kept(int l = __LINE__) { return l; } }\n",
+        // __LINE__ in parameter type before default arg
+        "namespace A {\nvoid\nmoved();\n}\nnamespace B { void kept(char (*)[__LINE__] = nullptr); }\n",
+        // `#line 100` before edit
+        "#line 100\nnamespace A {\nvoid\nmoved();\n}\nnamespace B { void kept(char (*)[__LINE__]); }\n",
+    ] {
+        let u = parse(src);
+        let (add, remove) = move_view(&u, "A", "B", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_eq!(
+            lookup_in_namespace(&u.ast, NsRef::Real(u.ns("B")), u.id("moved"), &cf),
+            Err(NsViewError::PositionBuiltin),
+            "{src}"
+        );
+        assert_eq!(
+            resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &[u.sym("B")]),
+            Err(NsViewError::PositionBuiltin),
+            "{src}"
+        );
+        assert_eq!(
+            ns_closure(&u.ast, NsRef::Real(u.ns("B")), &cf),
+            Err(NsViewError::PositionBuiltin),
+            "{src}"
+        );
+    }
 }
 
 const COMPILER_POS_SL_STUB: &str = "\
@@ -1290,5 +1346,136 @@ namespace B { void f(int); }
         let (add, remove) = move_view(&unit, "A", "B", &["moved"]);
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
         assert_all_four_views_accept(&unit, "B", &cf, "unrelated header files");
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp_4177_4178_global_dest_and_rehome_ns_checks() {
+    // 1. WP-4177: Global-namespace (`::`) destination accepts kept `__LINE__` in safe
+    //    function body, safe default argument, and behind `#line` inside a namespace,
+    //    while refusing top-level kept `__LINE__` across all 4 views.
+    {
+        let src = "\
+namespace A { void moved(); }
+int body_line() { return __LINE__; }
+void darg_line(int l = __LINE__);
+namespace Keep {
+#line 100
+void g(char (*)[__LINE__]);
+}
+";
+        let unit = parse(src);
+        let moved = unit.decl("A", "moved");
+        let tu = NsRef::Real(unit.ast.tu);
+        let cf = NsCounterfactual {
+            add: &[(tu, moved)],
+            remove: &[(NsRef::Real(unit.ns("A")), moved)],
+            ..Default::default()
+        };
+        assert_all_four_views_accept(&unit, "Keep", &cf, "global_dest_safe_sites");
+        assert!(unit.qc("", "moved", &cf).ends_with(" own"));
+    }
+    {
+        let src = "void f(char (*)[__LINE__]);\nnamespace A { void moved(); }\n";
+        let unit = parse(src);
+        let moved = unit.decl("A", "moved");
+        let tu = NsRef::Real(unit.ast.tu);
+        let cf = NsCounterfactual {
+            add: &[(tu, moved)],
+            remove: &[(NsRef::Real(unit.ns("A")), moved)],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse_position_builtin(&unit, "A", &cf, "global_dest_top_level");
+    }
+
+    // 2. WP-4178: Re-home-only view without layout evidence refuses MacroStateUnknown.
+    {
+        let src = "namespace A { int f(); }\nnamespace B {}\n";
+        let bare = parse_with(src, false);
+        let cf = NsCounterfactual {
+            rehome_ns: &[(bare.ns("A"), NsRef::Real(bare.ns("B")))],
+            ..Default::default()
+        };
+        assert_eq!(bare.qe("B", "f", &cf), NsViewError::MacroStateUnknown);
+        assert_eq!(
+            kiln_ast::friend_view::FriendView::new(&bare.ast, &cf).unwrap_err(),
+            NsViewError::MacroStateUnknown
+        );
+    }
+
+    // 3. WP-4178: Exact reviewer repro — moving `AA` into `X` shifts line 3 -> line 2,
+    //    turning 1 merged declaration of `f` into 2 distinct overloads in clang++-19!
+    //    Both `__builtin_LINE()` and macro `__LINE__` variants must refuse PositionBuiltin
+    //    (note: `FriendView::new` enforces PP1/PP2/PP3 too, while `FriendView::binding`
+    //    separately refuses all layout edits with `-F:layout`).
+    for (label, tok) in [
+        ("rehome_reviewer_repro_builtin_line", "__builtin_LINE()"),
+        ("rehome_reviewer_repro_macro_line", "__LINE__"),
+    ] {
+        let src = format!(
+            "namespace X {{\n}}\nnamespace AA {{ void f(char (*)[3]); void f(char (*)[{tok}]); }}\n"
+        );
+        let unit = parse(&src);
+        // Baseline without counterfactual: both declarations of `f` merge into 1 entity.
+        let baseline = lookup_in_namespace(
+            &unit.ast,
+            NsRef::Real(unit.ns("AA")),
+            unit.id("f"),
+            &NsCounterfactual::NONE,
+        )
+        .expect("baseline lookup");
+        assert_eq!(baseline.found.len(), 1, "{label}: baseline should have 1 merged f");
+        let cf = NsCounterfactual {
+            rehome_ns: &[(unit.ns("AA"), NsRef::Real(unit.ns("X")))],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse_position_builtin(&unit, "X", &cf, label);
+        assert_eq!(
+            lookup_in_namespace(&unit.ast, NsRef::Real(unit.ns("AA")), unit.id("f"), &cf),
+            Err(NsViewError::PositionBuiltin),
+            "{label}: lookup in AA must also refuse PositionBuiltin"
+        );
+    }
+
+    // 4. WP-4178: Re-home-only view checks PP1, PP2, and PP3 (preprocessor + compiler
+    //    position builtins) across all 4 views and accepts clean plain-text moves.
+    {
+        let src = "namespace A { int f(); }\nnamespace B {}\n";
+        let unit = parse(src);
+        let cf = NsCounterfactual {
+            rehome_ns: &[(unit.ns("A"), NsRef::Real(unit.ns("B")))],
+            ..Default::default()
+        };
+        assert_all_four_views_accept(&unit, "B", &cf, "rehome_clean_move");
+        assert_eq!(unit.qc("B", "A", &cf), "A@1 own");
+    }
+    {
+        let src = "namespace A { void f(char (*)[__builtin_LINE()]); }\nnamespace B {}\n";
+        let unit = parse(src);
+        let cf = NsCounterfactual {
+            rehome_ns: &[(unit.ns("A"), NsRef::Real(unit.ns("B")))],
+            ..Default::default()
+        };
+        assert_all_four_views_refuse_position_builtin(&unit, "B", &cf, "rehome_builtin_line");
+    }
+    {
+        let src = "\
+#define T int
+namespace A { void f(T); }
+#undef T
+#define T long
+namespace B {}
+";
+        let unit = parse(src);
+        let cf = NsCounterfactual {
+            rehome_ns: &[(unit.ns("A"), NsRef::Real(unit.ns("B")))],
+            ..Default::default()
+        };
+        assert_eq!(unit.qe("B", "A", &cf), NsViewError::MacroStateDiffers(unit.sym("T")));
+        assert_eq!(
+            kiln_ast::friend_view::FriendView::new(&unit.ast, &cf).unwrap_err(),
+            NsViewError::MacroStateDiffers(unit.sym("T"))
+        );
     }
 }
