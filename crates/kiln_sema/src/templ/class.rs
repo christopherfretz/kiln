@@ -2513,8 +2513,9 @@ impl Sema<'_, '_> {
         let Some(spec) = self.inst_owner(v) else { return };
         let Some((tmpl, args)) = self.spec_args(spec) else { return };
         let Some(pclass) = self.spec_pattern_class(spec, tmpl) else { return };
-        let mut pairs = self.inst_context_pairs(spec);
-        if pairs.first().is_none_or(|&(_, x)| x != spec) {
+        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
+        let mut pairs = self.inst_context_pairs(ctx);
+        if pairs.iter().all(|&(_, x)| x != spec) {
             pairs.insert(0, (pclass, spec));
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
@@ -2551,7 +2552,6 @@ impl Sema<'_, '_> {
         {
             self.ast.decls.mark_var(v, kiln_ast::decl::VarSpec::new().with_init_style(style));
         }
-        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);

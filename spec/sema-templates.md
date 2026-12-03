@@ -4456,6 +4456,13 @@ WP-070b):
   as requiring a constant initializer, and in pre-C++17 as requiring an
   initializer unless explicitly `inline`;
   `temp.expl.spec/class-scope-var-template-constexpr-uninit-{errors,cxx14-errors}.cpp`).
+  When an enclosing class template is instantiated, `member_explicit_var_spec`
+  defers `inline` (including C++17+ implicitly-inline `constexpr`) class-scope
+  specializations without placeholder or incomplete-array types via
+  `defers_inline_member_init` and `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type specializations such as `template<> inline U u<int>;` are not
+  default-initialized until the specialization itself is used
+  (`temp.expl.spec/class-scope-var-template-dep-uninit-{unused,used}-cxx{14,17,20}*.cpp`).
   Pre-C++17 `static constexpr` data members are not implicitly `inline`,
   so `Substituter::defers_init` only defers `inline` static data members
   (WP-4174, WP-4175): in C++14 an in-class `static constexpr` initializer

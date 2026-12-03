@@ -850,6 +850,10 @@ impl Sema<'_, '_> {
             }
             // clang names the function unqualified here.
             FrameKind::BindingInit => self.decl_name(f.entity),
+            FrameKind::StaticDataMember => match self.ast.spec_info(f.entity) {
+                Some((_, i)) => self.spec_decl_name(i.template, i.print_args),
+                None => self.qualified_decl_name(f.entity),
+            },
             // A local class (or a class nested in one) is named as a
             // declaration, through its function (`f()::L::N`).
             FrameKind::MemberClass => crate::names::sema_names(self)

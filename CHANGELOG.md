@@ -17,7 +17,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   int v<int>;`, `template<> inline const int cv<int>;`) are treated as in-class
   definitions and diagnosed when lacking a required constant/const initializer
   in C++17+ (and in C++14 for explicit `inline constexpr`), matching Clang 19
-  and 22.
+  and 22. Inside class templates, `Substituter::member_explicit_var_spec`
+  defers `inline` (including C++17+ `constexpr`) specializations via
+  `defers_inline_member_init` / `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type uninitialized specializations are accepted when unused and
+  diagnosed on first use.
 - Constant-expression uses of eagerly initialized static data members record
   their point of instantiation on `MemberSpecInfo` so later explicit
   specializations are diagnosed as specialization after instantiation, and
