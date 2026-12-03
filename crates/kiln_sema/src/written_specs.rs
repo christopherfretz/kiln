@@ -775,12 +775,12 @@ impl Sema<'_, '_> {
         let keys = RowKeys {
             spec: spec.and_then(|p| match p.1 {
                 PendingSpec::Row(owner) => Some(owner),
-                _ => None,
+                PendingSpec::Miss(_) => None,
             }),
             key: key.map(|p| p.1).filter(|&k| self.key_scopes.records(k)),
             miss: spec.and_then(|p| match p.1 {
                 PendingSpec::Miss(owner) => Some(owner),
-                _ => None,
+                PendingSpec::Row(_) => None,
             }),
         };
         let naming = naming
