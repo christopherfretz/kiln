@@ -446,6 +446,8 @@ fn memory_limits_with_a_fake_hog() {
     has(&results, "killed-compiler-hog.cpp", "[mem<=9216 MiB]");
     has(&results, "killed-xfail-does-not-mask.cpp", "(memory limit 8192 MiB)");
     has(&results, "killed-compiler-over-budget.cpp", "(memory limit 256 MiB)");
+    has(&results, "killed-compiler-over-budget.cpp", "[mem<=1280 MiB]");
+    has(&results, "killed-compiler-over-budget.cpp", "MemoryError");
     has(&results, "killed-run-binary-over-budget.cpp", "the test binary ran out of memory");
     has(&results, "killed-run-binary-over-budget.cpp", "std::bad_alloc");
     has(&results, "killed-run-binary-over-budget.cpp", "[mem<=256 MiB]");
