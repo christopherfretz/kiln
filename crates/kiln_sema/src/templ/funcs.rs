@@ -1916,8 +1916,8 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// After `template<>`, an out-of-line redeclaration `p` of a
-    /// constructor or destructor of an implicit class template
+    /// After `template<>`, an out-of-line redeclaration `p` of a special
+    /// member or conversion function of an implicit class template
     /// specialization explicitly specializes it ([temp.expl.spec]/1,
     /// §4.5). The head is consumed before the body is parsed.
     pub(crate) fn mark_member_explicit_spec(&mut self, p: DeclId, d: &Declarator) -> bool {
@@ -1929,10 +1929,13 @@ impl Sema<'_, '_> {
         let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
             return true;
         };
-        if self.kind_of(first) == DeclKind::CXXConstructor {
-            if !self.check_member_function_specialization(first, info, d.name_loc()) {
-                return false;
-            }
+        let kind = self.kind_of(first);
+        if matches!(kind, DeclKind::CXXConstructor | DeclKind::CXXConversion)
+            && !self.check_member_function_specialization(first, info, d.name_loc())
+        {
+            return false;
+        }
+        if kind == DeclKind::CXXConstructor {
             self.check_spec_default_args(p, d, first);
         }
         // Clang can defer a runtime destructor's definition even after

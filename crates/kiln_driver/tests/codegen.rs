@@ -239,7 +239,7 @@ fn non_inline_member_specializations_link_across_compilers() {
         r#"#include "Inputs/specialization-inline.h"
 int main() {
   {
-    C<int> c(1);
+    C<int> c;
     if (c.v != 11 || int(c) != 111) return 1;
     c.f();
   }

@@ -2938,13 +2938,21 @@ member templates):
    class instantiation and `spec_args`). Test:
    `temp.expl.spec/member-partial-spec-of-implicit-spec-run.cpp`.
 
-**Constructors and destructors of an implicit instantiation**
+**Special members and conversion functions of an implicit instantiation**
 (`template<> A<int>::A(int) {...}`, [temp.expl.spec]/1): the out-of-line
 redeclaration marks the member specialization explicit
 (`mark_member_explicit_spec`) and consumes the `template<>` head, so the
 block-scope declarations of its body are not under it (`int i(n);` there is
 a local, not an extraneous variable specialization; WP-803,
 `temp.expl.spec/special-member-spec-body-locals-run.cpp`).
+A specialization's own declarations determine whether it is inline
+([temp.expl.spec]/12). The first explicit specialization clears inline
+flags carried by the instantiated member declaration. Constructors and
+conversion functions specialized after a use that instantiates them
+receive the same diagnostic as an ordinary member ([temp.expl.spec]/7).
+A destructor's body can still be deferred after a runtime call. Tests:
+`codegen/member_specialization_inline.cpp` and
+`temp.expl.spec/member-conversion-specialization-after-use.cpp`.
 
 **Member classes and member enumerations of an implicit instantiation**
 ([temp.expl.spec]/1, /5, /7; WP-206), such as `template<> struct

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4095)
+
+- Emit non-inline constructor, destructor, and conversion specializations
+  even when the defining translation unit has no calls. Diagnose conversion
+  functions explicitly specialized after an instantiating use.
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template
