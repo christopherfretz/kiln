@@ -5440,6 +5440,7 @@ impl Sema<'_, '_> {
     /// - `1`: default member initializer
     /// - `2`: member declaration
     /// - `3`: friend declaration
+    /// - `4`: lambda expression
     fn find_non_c_compatible_member(&self, rec: DeclId) -> Option<(u8, Loc)> {
         let r = self.ast.decls.record(rec)?;
         if let Some(&first_base) = self.ast.lists.get(r.bases).first() {
@@ -5447,7 +5448,13 @@ impl Sema<'_, '_> {
         }
         for m in self.ast.decls.members(rec) {
             let n = *self.ast.decls.get(m);
-            if n.has(DeclFlags::INVALID) || n.has(DeclFlags::IMPLICIT) {
+            if n.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if n.kind() == DeclKind::CXXRecord && self.ast.closure_lambda(m).is_some() {
+                return Some((4, n.loc()));
+            }
+            if n.has(DeclFlags::IMPLICIT) {
                 continue;
             }
             let begin = self
@@ -5488,10 +5495,24 @@ impl Sema<'_, '_> {
                         return Some(hit);
                     }
                 }
-                DeclKind::Enum
-                | DeclKind::StaticAssert
-                | DeclKind::Empty
-                | DeclKind::IndirectField => {}
+                DeclKind::Enum => {
+                    // Clang 19 puts a lambda in a member enum's enumerator
+                    // initializer in the enclosing class's DeclContext, so
+                    // `findNonCCompatibleMember` sees it; clang 22 puts it in
+                    // the `EnumDecl` and does not descend into enums.
+                    if self.clang_compat < 22 && self.ast.definition(m) == Some(m) {
+                        for em in self.ast.decls.members(m) {
+                            let en = *self.ast.decls.get(em);
+                            if !en.has(DeclFlags::INVALID)
+                                && en.kind() == DeclKind::CXXRecord
+                                && self.ast.closure_lambda(em).is_some()
+                            {
+                                return Some((4, en.loc()));
+                            }
+                        }
+                    }
+                }
+                DeclKind::StaticAssert | DeclKind::Empty | DeclKind::IndirectField => {}
                 _ => return Some((2, begin)),
             }
         }
