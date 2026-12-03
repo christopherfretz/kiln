@@ -6120,13 +6120,44 @@ a separate table: the main table keeps one entry per written name.
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
   rows, and a client maps it by position, as for the template-head. A
-  covered recording site that substitutes a dependent name and cannot
-  find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
-  "Misses"). A client that relies on "no rows, never substituted"
-  refuses (or falls back to a conservative answer) when `spec_misses()`
-  is not empty; a miss names the specialization whose rows are
-  incomplete and where the name was substituted, so a client may narrow
-  the refusal to the entries of that specialization's template.
+  covered recording site accounts for every concrete resolution (WP-4192).
+  Its primary outcome is a `specs()` row, a substitution-key row when
+  there is no specialization row, or a `SpecMiss` when neither row can
+  be placed. A specialization row may also have a keyed projection
+  (§18.14.3). If a row cannot be placed because there is no specialization
+  key, its miss names the nearest written template. If the recording
+  site cannot identify a written owner, the miss uses the translation
+  unit as its key. A repeated resolution can reuse its existing row.
+  These are the exemptions:
+
+  - A failed substitution (SFINAE or a hard error).
+  - A discarded partial-ordering or pack-sweep trial. A distinct
+    instantiation started during a trial still records its resolutions.
+  - Temporarily, partial-specialization deduction with substitution
+    keys off and a known pattern occurrence. When a successful partial
+    match resolves a name whose written occurrence cannot be located
+    precisely, both modes report a miss at the partial specialization's
+    template-id.
+  - `DefinitionTimeRebuild`: a qualified name in an out-of-line member's
+    leading return type or variable type that resolves during the
+    definition-time rebuild to a member owned by the rebuilt class or
+    by a class nested in it. It records no resolution row and no miss.
+    This temporary silent drop
+    will be removed by WP-4212.
+    Other names that resolve during the rebuild include inherited
+    members and free functions selected by a call whose arguments
+    become non-dependent. Their misses use the enclosing written
+    template. The declarator's class supplies the enclosing template
+    while its definition is being formed.
+
+  An unresolved recovery row for a hard error remains available as in
+  §18.9.3. A still-dependent name can carry its pattern node to the next
+  substitution.
+  A client that relies on "no rows, never substituted" refuses or falls
+  back to a conservative answer when `spec_misses()` is not empty.
+  A miss identifies the affected specialization or written template and
+  the source location, so a client can narrow its refusal. A miss keyed
+  to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -6365,9 +6396,10 @@ instantiation stack (§8.4) from the innermost frame:
 
 Frames inside an instantiation that are not one themselves (a lambda's
 body substitution, a structured binding's initializer) are transparent.
-A frame that is a check, not an instantiation, stops the walk with no
-key, so nothing is recorded: partial specialization matching,
-default-argument checking, and template template argument matching.
+Partial specialization matching, default-argument checking and
+template template argument matching supply no specialization key of
+their own. Covered concrete lookups in these frames use the outcome
+rules in §18.9.1.
 A deduction-guide transform without a guide specialization records its
 resolved alias lookups on the written alias template. This includes a
 source guide whose dependent names resolve while building the alias
@@ -6668,10 +6700,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it finds no pattern node for what it substituted,
-  while the instantiation has a key (§18.9.2) and pattern nodes are not
-  suspended: `spec` the key the row would have had, `at` the name's
-  written occurrence (or the substitution's anchor when it has none).
+  kept once) when it cannot place a concrete resolution in either
+  row table and the substitution has no exemption, with pattern nodes
+  recorded. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the specialization key the row
+  would have had, or the nearest written template if there is none. It
+  is the translation unit when a written owner cannot be identified,
+  printed as `spec=(translation unit)` in the dump.
+  This can be the source template of an instantiated member template.
+  An implicit deduction guide's default argument uses its guide
+  template as described in §18.9.2.
+  `at` is the written occurrence (or the substitution's anchor if no
+  occurrence is available). A translation-unit miss with neither
+  takes the nearest frame's valid point of instantiation, if any.
+  An overload set awaits concrete selection before its pending miss
+  is recorded.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
@@ -9140,8 +9183,12 @@ the keyed table alone shows the opposite: the `spec=` lines of the
 whole corpus unchanged.
 
 Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
-it adds no `specs()` row and removes none. With keys on, the corpus's
-dumps differ from those with keys off only by key lines.
+it adds no `specs()` row and removes none.
+
+Turning keys on leaves the main entries and specialization rows
+unchanged. `spec_misses()` can lose a miss only when a concrete keyed
+row covers the same resolution. A partial-specialization deduction
+with keys off can likewise become a concrete keyed row with keys on.
 
 #### 18.14.9 Tests
 

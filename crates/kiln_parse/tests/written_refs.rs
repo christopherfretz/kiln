@@ -6398,6 +6398,272 @@ int run() {
     });
 }
 
+/// §18.9.1, WP-4192: a concrete lookup gets a row or a miss. A
+/// still-dependent call during guide synthesis and a failed partial
+/// match must not add misses. A successful partial match is a keyed
+/// outcome when enabled and the temporary exemption otherwise.
+#[test]
+fn concrete_guide_and_partial_match_outcomes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SubstKind;
+    const GUIDES: &str =
+        include_str!("../../../tests/conformance/written_refs/spec-concrete-coverage.cpp");
+    const ALIASES: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-ctad-pre-key.cpp");
+    const PARTIAL: &str =
+        include_str!("../../../tests/conformance/written_refs/subst-partial-off.cpp");
+
+    const PARTIAL_MISSING: &str =
+        include_str!("../../../tests/conformance/written_refs/spec-partial-missing-occurrence.cpp");
+
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(GUIDES, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one pre-specialization miss: {:?}", refs.spec_misses());
+            };
+            assert_eq!(line_col(sm, miss.at), (16, 26));
+            assert_eq!(ast.decls.get(miss.spec).kind(), DeclKind::ClassTemplate);
+            assert!(ast.instantiated_from(miss.spec).is_none());
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (15, 28));
+            let resolutions = |line, text| {
+                refs.specs()
+                    .filter(|(_, r)| {
+                        let entry = refs.get(r.entry);
+                        line_col(sm, entry.range.lo).0 == line
+                            && sm.span_text(entry.range) == Some(text)
+                            && r.entity.is_some()
+                    })
+                    .count()
+            };
+            assert_eq!(resolutions(8, "valid"), 2);
+            assert_eq!(resolutions(16, "X"), 1);
+        });
+        with_ast_options(ALIASES, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+            let resolved: Vec<_> = refs
+                .specs()
+                .filter_map(|(_, r)| {
+                    let entry = refs.get(r.entry);
+                    (line_col(sm, entry.range.lo) == (9, 57)).then_some(r)
+                })
+                .collect();
+            let [row] = resolved.as_slice() else {
+                panic!("expected one GA5 resolution: {resolved:?}");
+            };
+            assert!(row.entity.is_some());
+            assert_eq!(ast.decls.get(row.spec).kind(), DeclKind::TypeAliasTemplate);
+            assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), (10, 26));
+        });
+        with_ast_options(PARTIAL_MISSING, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one completed partial match miss: {:?}", refs.spec_misses());
+            };
+            assert_eq!(line_col(sm, miss.at), (8, 26));
+            let owner = ast.decls.get(miss.spec);
+            assert!(ast.partial_spec_info(miss.spec).is_some());
+            assert_eq!(owner.loc(), miss.at);
+        });
+        with_ast_options(PARTIAL, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+            let selects_swap = |entry| sm.span_text(refs.get(entry).range) == Some("swap");
+            assert!(!refs.specs().any(|(_, r)| selects_swap(r.entry)));
+            let concrete = refs
+                .subst_keys()
+                .filter(|(_, key)| key.kind == SubstKind::PartialMatch)
+                .flat_map(|(id, _)| refs.subst_rows(id))
+                .filter(|r| r.entity.is_some() && selects_swap(r.entry))
+                .count();
+            assert_eq!(concrete, usize::from(keys));
+        });
+    }
+}
+
+/// A member's leading return type is rebuilt in the current instantiation
+/// before its declaration is complete. The later concrete substitution
+/// still records the names of that return type.
+#[test]
+fn current_instantiation_rebuild_preserves_later_resolutions() {
+    let src = "\
+struct A { static constexpr int value = 2; };\n\
+template<class T> struct C {\n\
+\x20 static constexpr int N = sizeof(T);\n\
+\x20 decltype(N + T::value) f();\n\
+};\n\
+template<class T> decltype(C<T>::N + T::value) C<T>::f() {\n\
+\x20 return N + T::value;\n\
+}\n\
+int run() { return C<A>{}.f(); }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            let (entry, _) = refs
+                .iter()
+                .find(|(_, r)| line_col(sm, r.range.lo) == (6, 41))
+                .expect("the dependent name in the out-of-line return type");
+            let rows: Vec<_> = refs.specs_of(entry).map(|(_, r)| r).collect();
+            let [row] = rows.as_slice() else { panic!("expected one lookup: {rows:?}") };
+            let decl = row.entity.expect("the real specialization resolves T::value");
+            assert_eq!(line_col(sm, ast.decls.get(decl).loc()), (1, 33));
+        });
+    }
+}
+
+/// WP-4212 will replace these temporary silent drops with resolved pattern entries.
+#[test]
+fn definition_time_rebuild_silently_drops_current_instantiation_members() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let cases = [
+        (
+            "template<class T> struct C { using type = int; type f(); };\n\
+             template<class T> typename C<T>::type C<T>::f() { return 0; }\n\
+             int run() { C<int> c; return c.f(); }\n",
+            (2, 34),
+            "type",
+        ),
+        (
+            "struct A { static constexpr int value = 2; };\n\
+             template<class T> struct C { static constexpr int N = sizeof(T); decltype(N + T::value) h(); };\n\
+             template<class T> decltype(C<T>::N + T::value) C<T>::h() { return 0; }\n\
+             int run() { C<A> c; return c.h(); }\n",
+            (3, 34),
+            "N",
+        ),
+        (
+            "template<class T> struct C { using type = int; static type sm; };\n\
+             template<class T> typename C<T>::type C<T>::sm = 0;\n\
+             int run() { return C<int>::sm; }\n",
+            (2, 34),
+            "type",
+        ),
+    ];
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        for (src, position, name) in cases {
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let (id, entry) = refs
+                    .iter()
+                    .find(|(_, r)| {
+                        line_col(sm, r.range.lo) == position && sm.span_text(r.range) == Some(name)
+                    })
+                    .expect("the current-instantiation member's pattern row");
+                assert!(entry.entity.is_none());
+                assert_ne!(entry.flags & REF_DEPENDENT, 0);
+                assert!(refs.specs_of(id).next().is_none());
+                assert!(
+                    refs.subst_keys()
+                        .all(|(key, _)| { refs.subst_rows(key).iter().all(|row| row.entry != id) })
+                );
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            });
+        }
+    }
+}
+
+/// Calls that become concrete during the rebuild account for their free
+/// functions even though the member arguments themselves are exempt.
+#[test]
+fn definition_time_rebuild_records_nonmember_lookup_misses() {
+    use kiln_ast::decl::DeclKind;
+
+    let src = "\
+int g(int); long g(long);\n\
+namespace ns { int q(int); long q(long); }\n\
+template<class T> struct C {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h(); decltype(ns::q(N)) h2();\n\
+\x20 static decltype(g(N)) sv;\n\
+};\n\
+template<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\n\
+template<class T> decltype(ns::q(C<T>::N)) C<T>::h2() { return 0; }\n\
+template<class T> decltype(g(C<T>::N)) C<T>::sv = 0;\n\
+int run() { C<int> c; return c.h() + c.h2() + C<int>::sv; }\n";
+    let partial = "\
+int g(int); long g(long);\n\
+template<class T> struct C;\n\
+template<class T> struct C<T*> {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h();\n\
+};\n\
+template<class T> decltype(g(C<T*>::N)) C<T*>::h() { return 0; }\n\
+int run() { return C<int*>{}.h(); }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let misses = ast.written_refs.spec_misses();
+            let positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
+            assert_eq!(positions, [(8, 28), (9, 32), (10, 28)]);
+            for miss in misses {
+                let owner = ast.decls.get(miss.spec);
+                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
+                assert_eq!(line_col(sm, owner.loc()), (3, 26));
+            }
+        });
+        with_ast_options(partial, &opts, 0, |ast, sm| {
+            let [miss] = ast.written_refs.spec_misses() else { panic!("expected one miss") };
+            assert_eq!(line_col(sm, miss.at), (7, 28));
+            assert!(ast.partial_spec_info(miss.spec).is_some());
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (3, 26));
+        });
+    }
+}
+
+#[test]
+fn definition_time_rebuild_records_inherited_lookup_misses() {
+    use kiln_ast::decl::DeclKind;
+
+    let src = "\
+template<int> struct I { int x; };\n\
+struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n\
+template<class T> struct C : NB { typename C::In::type a(); I<C::In::Q> c(); };\n\
+template<class T> typename C<T>::In::type C<T>::a() { return 0; }\n\
+template<class T> I<C<T>::In::Q> C<T>::c() { return {}; }\n\
+int run() { C<int> c; return c.a() + c.c().x; }\n";
+    let own = src
+        .replace(
+            "struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n",
+            "",
+        )
+        .replace(
+            "struct C : NB {",
+            "struct C { struct In { static constexpr int Q = 4; using type = int; }; ",
+        );
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let misses = ast.written_refs.spec_misses();
+            let mut positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
+            positions.sort_unstable();
+            assert_eq!(positions, [(4, 34), (4, 38), (5, 27), (5, 31)]);
+            for miss in misses {
+                let owner = ast.decls.get(miss.spec);
+                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
+                assert_eq!(line_col(sm, owner.loc()), (3, 26));
+            }
+        });
+        with_ast_options(&own, &opts, 0, |ast, _| {
+            assert!(
+                ast.written_refs.spec_misses().is_empty(),
+                "{:?}",
+                ast.written_refs.spec_misses()
+            );
+        });
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal
@@ -6475,12 +6741,17 @@ template <class T> int f(T t) { return t.val + (t + t); }
         misses.len() >= 3,
         "expected misses for dropped `t.val`, outer `+`, and inner `+`, got {misses:?}"
     );
-    let miss_locs: Vec<(u32, u32)> = misses.iter().map(|m| line_col(&sm, m.at)).collect();
     // Line 2: `template <class T> int f(T t) { return t.val + (t + t); }`
     // `val` is at col 42, outer `+` at col 46, inner `+` at col 51.
-    assert!(miss_locs.contains(&(2, 42)), "missing `val` expr miss in {miss_locs:?}");
-    assert!(miss_locs.contains(&(2, 46)), "missing outer `+` oper miss in {miss_locs:?}");
-    assert!(miss_locs.contains(&(2, 51)), "missing inner `+` oper miss in {miss_locs:?}");
+    for position in [(2, 42), (2, 46), (2, 51)] {
+        let miss = misses
+            .iter()
+            .find(|m| line_col(&sm, m.at) == position)
+            .unwrap_or_else(|| panic!("missing expression miss at {position:?} in {misses:?}"));
+        assert_ne!(miss.spec, tu.ast.tu, "the function specialization owns this miss");
+        assert!(tu.ast.spec_info(miss.spec).is_some());
+    }
+    let miss_locs: Vec<(u32, u32)> = misses.iter().map(|m| line_col(&sm, m.at)).collect();
 
     // Verify those expression/operator `SpecMiss` entries round-trip through
     // the PCH snapshot `WrittenRefsSection` identically.

@@ -63,16 +63,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   zero PCH/BMI schema changes.
 
 ### Fixed (WP-4156)
+### Fixed (WP-4192)
+
+- Covered concrete template substitutions record a written-reference row
+  or a miss tied to the nearest written template when no row key is
+  available. If the template cannot be identified, the miss names the
+  translation unit.
+
 ### Fixed (WP-4189)
 
 - Alias template deduction guides check the alias's defaults, associated
   constraints and defining type. Successful substitutions contribute
   written-reference rows for the guide specialization.
 
-### Fixed (WP-4182)
+### Fixed (WP-4156)
 
 - A namespace-qualified friend function lookup that finds no declaration
   records a complete empty written-reference route set.
+
 ### Fixed (WP-4187)
 
 - Imports rebuild a header unit from source when its primary header

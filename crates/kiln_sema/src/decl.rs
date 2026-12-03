@@ -948,7 +948,12 @@ impl Sema<'_, '_> {
     /// written before the declarator-id of a member of the class template
     /// `X` names the member of the current instantiation
     /// ([temp.dep.type]/6), as it does inside the class.
-    pub fn rebuild_in_current_instantiation(&mut self, base: QualType, d: &Declarator) -> QualType {
+    pub fn rebuild_in_current_instantiation(
+        &mut self,
+        base: QualType,
+        d: &Declarator,
+        specifier_refs: std::ops::Range<usize>,
+    ) -> QualType {
         let Some(qual) = d.qualifier else { return base };
         if self.kind_of(qual) != DeclKind::CXXRecord {
             return base;
@@ -961,7 +966,9 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.view(base.ty()), TypeView::PackIndexing { .. }) {
             return base;
         }
-        self.rebuild_ci_type(base, qual, d.loc, 0)
+        self.with_written_current_instantiation_rebuild(qual, specifier_refs, |s| {
+            s.rebuild_ci_type(base, qual, d.loc, 0)
+        })
     }
 
     /// [`Sema::rebuild_ci_type`] through an elaborated type and through
@@ -1224,6 +1231,7 @@ impl Sema<'_, '_> {
             }
             _ => self.tag_type(m),
         };
+        self.note_ci_type(base, &found);
         let t = self.ast.types.elaborated(keyword, Some(nns), t);
         self.ast.types.qualify(t, base.quals())
     }
@@ -1258,6 +1266,7 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 let ty = self.ast.decls.get(m).ty()?;
+                self.note_ci_nns(nns, &found);
                 Some(self.ast.types.nns(kiln_ast::types::Nns::Type {
                     prefix: None,
                     ty,
@@ -1301,8 +1310,11 @@ impl Sema<'_, '_> {
                 let outer = self.rebuild_ci_nns_record(prefix, qual, loc, depth + 1)?;
                 let found = self.lookup_qualified(outer, name, LookupKind::Ordinary);
                 let &[m] = found.decls.as_slice() else { return None };
-                (self.kind_of(m) == DeclKind::CXXRecord)
-                    .then(|| self.ast.definition(m).unwrap_or(m))
+                if self.kind_of(m) != DeclKind::CXXRecord {
+                    return None;
+                }
+                self.note_ci_nns(nns, &found);
+                Some(self.ast.definition(m).unwrap_or(m))
             }
             _ => None,
         }
@@ -1347,6 +1359,7 @@ impl Sema<'_, '_> {
         else {
             return None;
         };
+        self.note_ci_type(ty, &found);
         Some(self.ast.types.qualify(t, ty.quals()))
     }
 
