@@ -1924,10 +1924,12 @@ impl<'a> Cg<'a> {
             let n = ast.decls.get(r);
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
-                && ast.is_var_definition(r)
                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
                 && ast.decls.var(r).is_some_and(|v| {
-                    (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
+                    let is_var_tmpl_spec =
+                        matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)));
+                    (ast.is_var_definition(r) || is_var_tmpl_spec)
+                        && (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
                         && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
                 })
         })
