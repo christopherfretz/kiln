@@ -8,17 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4113, WP-4120)
+### Fixed (WP-4113, WP-4120, WP-4174)
 
 - Defer instantiation of initializer-less `static inline` data members in class
   templates (`[temp.inst]/4`), stop deferring non-inline C++14 `static constexpr`
-  in-class initializers, and stop inheriting `constexpr`/`inline` when an
-  explicit specialization replaces a deferred C++17+ `static inline`/`constexpr`
-  definition. Explicit specializations of `static inline` members now compile
-  with Clang-matching IR linkage, duplicate/post-instantiation specializations
-  and C++14 duplicate in-class initializers are diagnosed as in Clang, and
-  unspecialized initializer-less `static inline` members emit `linkonce_odr`
-  definitions.
+  in-class initializers (so C++14 out-of-line definitions without initializer of
+  direct `static constexpr` members of class-scope explicit specializations such
+  as `constexpr int O<char>::I<int>::dc;` emit strong definitions while duplicate
+  initializers are diagnosed, WP-4174), and stop inheriting `constexpr`/`inline`
+  when an explicit specialization replaces a deferred C++17+ `static
+  inline`/`constexpr` definition. Explicit specializations of `static inline`
+  members now compile with Clang-matching IR linkage, duplicate/post-instantiation
+  specializations and C++14 duplicate in-class initializers are diagnosed as in
+  Clang, and unspecialized initializer-less `static inline` members emit
+  `linkonce_odr` definitions.
 - Diagnose explicit specializations of destructors, constructors, conversion
   functions, and `operator=` after explicit (and, for non-destructors,
   implicit) instantiation with Clang's wording and point-of-instantiation
