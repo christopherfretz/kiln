@@ -277,7 +277,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `#pragma unused` diagnostics, and `DiagId::sema_used_but_marked_unused`.
 /// version 240 (WP-4193 on top of 239) the location of each recorded partial
 /// specialization's closing template-argument angle in `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 240;
+/// version 241 (WP-4245) substitution-key completeness accounts (`SubstKey::unaccounted`,
+/// parse-time region spans, member-partial `outer_bound` records, explicit
+/// delegation records, and per-key account metadata in `WrittenRefsSection`,
+/// plus `HeadBuild::region_spans`).
+pub(crate) const FORMAT_VERSION: u32 = 241;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -314,6 +318,7 @@ fn excluded(args: &Args) -> Args {
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
         dump_written_refs: d.dump_written_refs,
+        dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1430,6 +1435,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
+        (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),

@@ -34,6 +34,7 @@ mod test;
 #[cfg(test)]
 mod tier0_tests;
 mod util;
+mod written_refs;
 
 const USAGE: &str = "\
 usage: cargo xtask <command>
@@ -95,6 +96,9 @@ commands:
               (`cargo xtask jobserver --help`; spec/harness.md \"Jobserver\")
   static-gaps check docs/status/static-gaps.md against the gap sites in crates/ (part of
               ci); --sites prints every site (spec/harness.md \"CI\", step 0)
+  written-refs
+              substitution-key completeness census across conformance, libstdc++, and
+              libc++ (`cargo xtask written-refs census --help`; spec/ast.md §18.14)
   guard       CI's misbehaviour checks: `guard trace -- <command>` runs a command under
               strace and fails on any socket or a write outside the target directory;
               `guard risky --base <rev>` annotates the dependency, build-script,
@@ -155,6 +159,7 @@ fn command() -> ExitCode {
         Some("guard") => guard::main(args),
         Some("ci") => ci(args),
         Some("kiln-hod") => kiln_hod::main(args),
+        Some("written-refs") => written_refs::main(args),
         _ => {
             eprint!("{USAGE}");
             ExitCode::FAILURE

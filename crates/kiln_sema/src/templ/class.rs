@@ -525,7 +525,11 @@ impl Sema<'_, '_> {
     /// The type `name<args>` naming a specialization of alias template
     /// `tmpl` ([temp.alias]/2, §4.10): the aliased type with the
     /// arguments substituted, cached per canonical argument list.
-    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
+    #[allow(
+        clippy::result_unit_err,
+        clippy::too_many_lines,
+        reason = "`Err` means already diagnosed; handles caching, delegation and substitution"
+    )]
     pub fn alias_template_type(
         &mut self,
         name: TemplateNameId,
@@ -543,6 +547,14 @@ impl Sema<'_, '_> {
         let dependent = (self.ast.types.arg_list_flags(conv.sugared)
             | self.ast.types.template_name_flags(name))
         .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        if !dependent {
+            self.key_scope_delegate(
+                kiln_ast::written_refs::SubstKind::Alias,
+                tmpl,
+                conv.canonical,
+                0,
+            );
+        }
         if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());

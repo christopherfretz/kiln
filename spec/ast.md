@@ -8897,6 +8897,7 @@ sorted):
 |---|---|---|
 | `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4) |
 | `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied" |
+| `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
 | `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template |
 | `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments |
 | `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); else 0 |
@@ -9159,9 +9160,11 @@ key=alias:A@2:26<n::S>
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
 Arguments print canonical, as §18.9.5's. Every key prints, after the
-entries, in the `keys` block: one line `keys  key=<...> rows=<n>` (with
-` unsatisfied` for an `Unsatisfied` key), then one line per root slot,
-`keys  key=<...> root[<i>]=<text>`, in slot order. The blocks are sorted
+entries, in the `keys` block: one line
+`keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
+`unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
+non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
+root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. The blocks are sorted
 by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
@@ -9175,7 +9178,7 @@ the keyed table, and with keys on it differs only by these lines.
 
 ```
 22:59-22:61  operator  '<<' -> a::operator<<@15:5 key=partial:shl@22:27<a::X, void> how=adl
-keys  key=partial:shl@22:27<a::X, void> rows=3
+keys  key=partial:shl@22:27<a::X, void> rows=3 unaccounted=0
 keys  key=partial:shl@22:27<a::X, void> root[0]=a::X
 keys  key=partial:shl@22:27<a::X, void> root[1]=void_t<decltype(val<a::X>() << val<a::X>())>
 ```
@@ -9305,6 +9308,70 @@ canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
 The root of a key is that of its first completed run (§18.14.3).
+
+#### 18.14.11 Completeness account (WP-4245)
+
+A committed key carries a checkable completeness account so a downstream
+consumer can fail closed whenever any dependent name or sub-substitution
+reached by the match is not covered (`SubstKey::unaccounted() -> Option<u16>`).
+Over-reporting is acceptable; under-reporting is a defect.
+
+- **Parse-time regions (`RegionSpan`, `RegionPart`).** With
+  `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
+  `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
+  `AliasType`, `DefaultArg`, `Constraint`). Off, nothing is recorded or
+  allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
+  (resolving member partials to their written pattern) and
+  `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
+  `outer_bound` records, and keys (including zero-row keys) whose region lost
+  an entry.
+- **Close accounting.** For a committed key `K`,
+  `unaccounted(K) = region_unaccounted + misses + unlinked_delegations`,
+  stored as a saturating `u16` (`0..=0xFFFE`) in `SubstKey`'s two padding
+  bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
+  (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
+  pattern (e.g. imported from a keys-off prefix or a module image whose span
+  was non-contiguous).
+  - **Reach counting (multi-reach).** An entry reached once uses the per-entry
+    qualifying-row rule; an entry reached more than once (multi-element pack
+    expansions such as `typename Ts::X...`, or re-substitution) must have a
+    qualifying row (or positive not-reached mark) for every reach, else it is
+    recorded in `subst_reach_short(K)` and counted as unaccounted.
+  - **Empty pack expansions and probe truncation.** `Substituter::sweep_empty`
+    suspends with `SuspendKind::EmptySweep` (distinct from `SuspendKind::Trial`)
+    so visited recording sites positively mark entries not-reached on the
+    owning recording scope (`subst_not_reached(K)`). When a pack probe in
+    `expand_pattern_impl` finds a pack (`found.is_some()`), the active
+    recording scope's rows, events, delegations, pending overload sets, and
+    misses are truncated back to their pre-probe state so empty expansions
+    keep no probe rows and row sets do not depend on operand order.
+  - **Key-scoped misses.** Concrete resolution misses while a recording key
+    scope owns the lookup increment `scope.misses` (`subst_misses(K)`).
+  - **Explicit delegation records.** Sub-substitutions without a
+    specialization identity (`alias_template_type`, `default_template_arg_in`,
+    `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
+    explicit `SubstDelegation` records persisted on the key
+    (`WrittenRefs::subst_delegations(K)`), joined by record rather than
+    inference. Each delegation is linked when a committed key with its
+    identity exists or when its target's recorded region is provably trivial
+    (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
+    `concept = true`); otherwise it counts as unaccounted.
+  - **Explicit outer-bound records for member partials.** When an enclosing
+    class specialization creates member partial `M`, live qualifying `specs()`
+    rows for entries in the written partial's region are captured as explicit
+    `OuterBoundEntry { entry, spec }` records naming the enclosing class
+    specialization (`WrittenRefs::subst_outer_bound(K)`), so the join to
+    `specs()` is by `DeclId`.
+- **Carriage, verifier, and census.** PCH `FORMAT_VERSION` 241 and BMI
+  `IMAGE_VERSION` 134 carry the account count, region spans (BMI validates
+  contiguity on merge and drops non-contiguous regions to `?`), `outer_bound`
+  records, delegation records, and sparse per-key metadata. Under
+  `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`), the
+  differential verifier independently recomputes committed key accounts from
+  committed tables and checks invariants 1–3. The hidden driver flag
+  `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
+  aggregate completeness counts by kind, role, and reason against tracked
+  baselines in `tests/written_refs_census/`.
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

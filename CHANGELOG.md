@@ -8,6 +8,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4245)
+
+- Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
+  - Parse-time entry-id `RegionSpan` tables (`Args`, `NttpType`, `TtpParams`,
+    `AliasType`, `DefaultArg`, `Constraint`) recorded only when
+    `-fkiln-written-ref-keys` is enabled (zero cost and `subst_mem() == (0, 0)`
+    when off), with `WrittenRefs::subst_region`, `subst_region_spans`, and
+    rollback truncation of regions, `outer_bound`, and zero-row keys whose
+    region lost an entry.
+  - Per-key saturating `u16` `unaccounted` count in `SubstKey` (keeping
+    `size_of::<SubstKey>() == 24`, with `0xFFFF` = no account via
+    `SubstKey::unaccounted()`), multi-reach counting so a silent second
+    element in a pack expansion (`typename Ts::X...`) cannot read as bound,
+    `EmptySweep` not-reached marking, pack-probe truncation in
+    `expand_pattern_impl`, key-scoped misses, persisted explicit delegation
+    records (`SubstDelegation`) with `linked-trivial` classification, and
+    explicit member-partial `OuterBoundEntry { entry, spec }` records naming
+    the enclosing class specialization `DeclId`.
+  - Updated `keys` dump format (`unaccounted=<k>` / `unaccounted=?`, optional
+    `foreign=<f>`), PCH snapshot `FORMAT_VERSION` 241 and BMI `IMAGE_VERSION`
+    134 carriage with contiguity and structural validation, differential
+    verifier checks 1–3 under `KILN_VERIFY_WRITTEN_REFS=1`, hidden driver flag
+    `-fkiln-dump-written-ref-census`, and `cargo xtask written-refs census`
+    with tracked baselines under `tests/written_refs_census/`
+    (`PCH: YES (241), BMI capsule: NO, BMI image: YES (134)`).
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,

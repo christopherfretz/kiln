@@ -168,7 +168,11 @@ so a cache hit after restore can record the deduction guide's rows
 `Ast::dependent_libraries`, and the new `#pragma` and
 `-Wused-but-marked-unused` diagnostic ids. Version 240 (WP-4193) carries the location of
 each recorded partial specialization's closing template argument
-angle (spec/ast.md §18.14.3).
+angle (spec/ast.md §18.14.3). Version 241 (WP-4245) carries substitution-key
+completeness accounts (`SubstKey::unaccounted`), parse-time region spans,
+member-partial `outer_bound` records, explicit delegation records, and
+per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
+(spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

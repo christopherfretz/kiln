@@ -2354,7 +2354,11 @@ impl Sema<'_, '_> {
         r
     }
 
-    #[allow(clippy::too_many_arguments, reason = "mirrors default_template_arg")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "mirrors default_template_arg with delegation and substitution"
+    )]
     fn default_template_arg_in(
         &mut self,
         tmpl: DeclId,
@@ -2378,6 +2382,20 @@ impl Sema<'_, '_> {
         let written_at =
             dependent.then(|| self.inherited_default_loc(tmpl, p)).flatten().unwrap_or(at);
         let a = if dependent {
+            if !self.key_scopes.scopes.is_empty()
+                && !prior.iter().any(|&x| {
+                    self.ast.types.arg_flags(x).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                })
+            {
+                let so_far = self.ast.types.arg_list(prior);
+                let canon = self.ast.types.canonical_args(so_far);
+                self.key_scope_delegate(
+                    kiln_ast::written_refs::SubstKind::DefaultArg,
+                    self.ast.first(tmpl),
+                    canon,
+                    kiln_ast::RawId::raw(p),
+                );
+            }
             if !self.push_inst_frame(FrameKind::DefaultTemplateArg, p, tmpl, loc) {
                 return Err(());
             }

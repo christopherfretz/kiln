@@ -84,6 +84,16 @@ impl Sema<'_, '_> {
         let _t = self.trace_satisfaction(loc);
         let c = self.ast.first(c);
         let key = (c, self.ast.types.canonical_args(args));
+        if !self.key_scopes.scopes.is_empty()
+            && !self.ast.types.arg_list_flags(key.1).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
+            self.key_scope_delegate(
+                kiln_ast::written_refs::SubstKind::Satisfaction,
+                key.0,
+                key.1,
+                0,
+            );
+        }
         if let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
             // Checked by an earlier unit of an evaluation session's run:
@@ -166,6 +176,14 @@ impl Sema<'_, '_> {
                 && self.inst.concepts.member_constraints.contains_key(&tmpl)))
             && self.constraint_has_enclosing_fn(tmpl);
         let key = (tmpl, self.ast.types.canonical_args(shown));
+        if !self.key_scopes.scopes.is_empty() && !self.levels_dependent(levels) {
+            self.key_scope_delegate(
+                kiln_ast::written_refs::SubstKind::Satisfaction,
+                self.ast.first(tmpl),
+                key.1,
+                0,
+            );
+        }
         let cacheable = levels.levels.len() == 1
             || (local_member_fixed
                 && !self.levels_dependent(levels)

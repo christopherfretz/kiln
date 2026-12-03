@@ -737,6 +737,9 @@ impl SyntaxJob<'_> {
         if a.dump_written_refs {
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.dump_written_ref_census {
+            result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
+        }
         if a.decl_extents {
             self.verify_decl_extents(&tu.ast, result);
         }
