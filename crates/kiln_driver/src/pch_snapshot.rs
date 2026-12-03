@@ -275,7 +275,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 239 (WP-4111 + WP-4162 on top of 238) `Sema::optimize_off`, `ModSema::Frame::saved_optimize_off`,
 /// `Ast::dependent_libraries`, `#pragma clang optimize` / `#pragma comment` /
 /// `#pragma unused` diagnostics, and `DiagId::sema_used_but_marked_unused`.
-pub(crate) const FORMAT_VERSION: u32 = 239;
+/// version 240 (WP-4193 on top of 239) the location of each recorded partial
+/// specialization's closing template-argument angle in `WrittenRefsSection`.
+pub(crate) const FORMAT_VERSION: u32 = 240;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
