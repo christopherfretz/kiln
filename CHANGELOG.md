@@ -348,6 +348,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - GNU `__extension__` preserves default-on extension diagnostics and
   substitution failures, matching Clang's overload selection and
   warning controls.
+### Added (WP-4162)
+
+- `#pragma unused(...)` is now rejected in contexts where Clang errors:
+  class/struct/union bodies (`this pragma cannot appear in <tag> declaration`),
+  namespace, linkage-specification, and export bodies (`expected
+  unqualified-id`), enum bodies (`expected identifier`), and non-compound
+  sub-statements (`if`, `else`, `while`, `for`, range-`for`, `do`, `switch`,
+  `case`, `default`, labels: `expected expression`).
+- `#pragma clang optimize off`/`on` and `#pragma comment(lib, ...)` inside
+  in-class member function bodies, default arguments, and NSDMIs now execute
+  eagerly during lexing/capture (matching Clang 19/22) rather than waiting
+  until after the class closes, fixing `optnone` application on sibling/nested
+  members and `!llvm.dependent-libraries` lexical ordering.
+- Implemented default-off `-Wused-but-marked-unused` (`'<name>' was marked
+  unused but was used`, enabled by `-Wused-but-marked-unused`,
+  `-Werror=used-but-marked-unused`, and `-Weverything`) for `#pragma unused(...)`
+  (both when used before and after the pragma) and GNU `unused` attributes
+  (`__attribute__((unused))`, `[[gnu::unused]]`), leaving C++17
+  `[[maybe_unused]]` silent and suppressing uses inside functions that are
+  themselves marked `unused` or `maybe_unused` (while still warning inside
+  nested lambdas and local-class methods).
+- Matched Clang 19/22 warning emission order and multi-argument reporting for
+  `#pragma unused(...)` (including interleaved syntax and semantic warnings and
+  non-deduplicated per-argument warnings on the same pragma line).
+
 ### Added (WP-4111)
 
 - `#pragma clang optimize off` / `on` (and `_Pragma("clang optimize ...")`)

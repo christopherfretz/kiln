@@ -344,12 +344,23 @@ pub struct Parser<'a, 'sm> {
     pub(crate) fp_intrin: bool,
 }
 
-/// A queued `#pragma unused(...)` pragma waiting for its token `before`
-/// (WP-4111).
-pub(crate) struct UnusedPragma {
-    pub(crate) before: Loc,
-    pub(crate) loc: Loc,
-    pub(crate) idents: Vec<(Symbol, Loc)>,
+/// A queued `#pragma unused(...)` pragma or syntax diagnostic waiting for its
+/// token `before` (WP-4111, WP-4162).
+pub(crate) enum UnusedPragma {
+    /// Valid `#pragma unused(id1, ...)` to apply at a TU or compound-statement
+    /// position (and reject in invalid contexts).
+    Apply { before: Loc, loc: Loc, idents: Vec<(Symbol, Loc)> },
+    /// Syntax warning queued behind an earlier `Apply` at the same `before`
+    /// token so warnings emit in Clang's source order.
+    Diag { before: Loc, id: DiagId, loc: Loc, what: Option<&'static str> },
+}
+
+impl UnusedPragma {
+    pub(crate) fn before(&self) -> Loc {
+        match self {
+            Self::Apply { before, .. } | Self::Diag { before, .. } => *before,
+        }
+    }
 }
 
 /// A `decltype(e)` parsed ahead as a nested-name-specifier
@@ -624,6 +635,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub(crate) fn end_prefix(&mut self) {
         self.handle_events(usize::MAX);
         self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
+        self.take_unused_pragmas();
         self.flush_unused_pragmas();
     }
 

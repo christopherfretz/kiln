@@ -46,10 +46,10 @@ impl Parser<'_, '_> {
         let fp_outer = self.s.fp_pragma_state();
         let eval_outer = self.fp_eval_pragma();
         self.take_fp_pragmas(FpAt::Compound);
-        self.take_unused_pragmas();
         let mut stmts = Vec::new();
         self.parse_local_labels(&mut stmts);
         while !self.at(Punct::RBrace) && !self.at_eof() {
+            self.take_unused_pragmas();
             self.in_stmt_expr = stmt_expr;
             if let Some(s) = self.parse_statement() {
                 stmts.push(s);
@@ -135,6 +135,9 @@ impl Parser<'_, '_> {
     /// labels a null statement (C++23 [stmt.label]).
     fn parse_labeled_sub(&mut self, in_stmt_expr: bool) -> StmtId {
         let loc = self.loc();
+        if self.reject_unused_pragmas_expected("expression") {
+            return self.s.act_on_null_stmt(loc);
+        }
         if self.at(Punct::RBrace) {
             return self.s.act_on_null_stmt(loc);
         }
@@ -149,7 +152,9 @@ impl Parser<'_, '_> {
             return None;
         }
         self.take_fp_pragmas(FpAt::Statement);
-        self.take_unused_pragmas();
+        if self.reject_unused_pragmas_expected("expression") {
+            return None;
+        }
         // Loop-hint pragmas before the statement (clang
         // `ParsePragmaLoopHint`): attributes of it, before any `[[...]]`.
         let (mut hints, hints_at) = match self.take_loop_hints() {

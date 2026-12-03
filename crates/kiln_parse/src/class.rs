@@ -733,7 +733,7 @@ impl Parser<'_, '_> {
                 self.s.act_on_end_abbreviated();
             }
             self.take_fp_pragmas(FpAt::Class(self.class_key_name()));
-            self.take_unused_pragmas();
+            self.reject_unused_pragmas_in_class();
             // For an outermost class, defer pragmas appearing between `}` (or
             // trailing GNU attributes) and `;` until after complete-class
             // contexts finish replaying, matching Clang 19/22.
@@ -1429,7 +1429,7 @@ impl Parser<'_, '_> {
     /// templates): parses one and returns true, or returns false.
     /// The class-key of the class being defined, as clang's
     /// `err_pragma_misplaced_in_decl` names it.
-    fn class_key_name(&self) -> &'static str {
+    pub(crate) fn class_key_name(&self) -> &'static str {
         let tag = self.late.last().and_then(|c| self.s.ast.decls.record(c.record));
         match tag.map(|r| r.tag) {
             Some(kiln_ast::decl::TagKind::Class) => "class",
@@ -1449,7 +1449,9 @@ impl Parser<'_, '_> {
             self.emit(d);
             return true;
         }
-        self.take_unused_pragmas();
+        if self.reject_unused_pragmas_in_class() {
+            return true;
+        }
         if self.take_fp_pragmas(FpAt::Class(self.class_key_name())) {
             return true;
         }
