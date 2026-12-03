@@ -11678,7 +11678,10 @@ impl Sema<'_, '_> {
                 && !self.is_invalid_decl(p)
             {
                 let t = self.qualified_decl_name(p);
-                let n = self.diag(DiagId::note_nontemplate_decl_here, self.ast.decls.get(p).loc());
+                let n = self.diag(
+                    DiagId::note_nontemplate_decl_here,
+                    self.ast.decls.get(self.ast.latest(p)).loc(),
+                );
                 let d = self.diag(DiagId::sema_explicit_inst_nontemplate_type, template_loc).arg(t);
                 self.emit(d.with_note(n));
             }

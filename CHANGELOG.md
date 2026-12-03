@@ -57,6 +57,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template specializations.
 - Diagnose non-empty heads matched to implicitly instantiated classes and
   an extra empty head on an ordinary qualified variable.
+### Fixed (WP-4138)
+
+- Three residuals in out-of-line member definitions of class-scope explicit
+  specializations (CWG 727), matching Clang 19 & 22 on x86_64 and aarch64:
+  - C++14 out-of-line `constexpr` static data member redeclarations
+    (`constexpr int O<char>::I<int>::c;`) now instantiate the non-inline
+    in-class initializer with the class definition (`defers_init` defers
+    only `inline` static data members) and emit strong `dso_local constant`
+    definitions, while C++17+ redundant out-of-line redeclarations preserve
+    `linkonce_odr` linkage (`has_written_out_of_class_member_def` requires
+    `is_var_definition`).
+  - Direct `__attribute__((visibility("default")))` on out-of-line
+    definitions of members of instantiated nested classes inside a
+    class-scope explicit specialization with a hidden template argument
+    (`O<H>::I<int>::N::n`, `N::g`, `N::Deep::d/h`, `N::OutDeep`) now
+    suppresses the enclosing template-argument visibility (`default`),
+    while direct members of `I<int>` (`sdm`, `f`, `I()`) and members of
+    out-of-line `OutN` (`OutN::on`, `OutN::og`) remain `hidden`.
+  - `[extern] template struct O<char>::I<int>::OutN;` is now diagnosed as
+    `explicit instantiation of non-templated type` after its out-of-line
+    definition and `explicit instantiation of undefined member class`
+    before it (with `note: non-templated declaration is here` pointing to
+    the latest declaration).
+
 ### Fixed (WP-4100, WP-4101)
 
 - Out-of-line variable template definitions on concrete class-scope explicit
@@ -103,6 +127,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   destructor linkage when a runtime use leaves its body deferred.
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
+>>>>>>> origin/main
 
 ### Fixed (WP-4103)
 
