@@ -1,9 +1,9 @@
 // The GNU dialect makes the VLA extension default-off. The large
 // decimal literal still has a default-on diagnostic.
-//@ std: gnu++17
+//@ std: c++17
 //@ expect: compile-fail
 //@ strict-diags
-//@ args: -Werror -Werror=vla-cxx-extension -Werror=gnu-statement-expression
+//@ args: -std=gnu++17 -Werror -Werror=vla-cxx-extension -Werror=gnu-statement-expression
 //@ diag: 13:28 error "integer literal is too large to be represented in a signed integer type, interpreting as unsigned"
 __extension__ int zero[0];
 int f(int n) {
