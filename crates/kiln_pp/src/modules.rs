@@ -1526,6 +1526,10 @@ impl Preprocessor<'_, '_> {
         let rec = m.record.take()?;
         let (module, Some(kind)) = m.main_unit.clone()? else { return None };
         let predefines = m.builtin_file.map(|b| self.sm.text(b).to_owned()).unwrap_or_default();
+        let fingerprint = m.opts.fingerprint.clone();
+        // Command-line forced includes use the predefines buffer, without
+        // a physical includer in the log.
+        let forced_inputs = rec.includes.iter().any(|e| e.key.includer == bmi::INCLUDER_NONE);
         let files = rec
             .files
             .iter()
@@ -1544,11 +1548,16 @@ impl Preprocessor<'_, '_> {
             sha: bmi::kiln_sha().to_owned(),
             module,
             kind,
-            stable_header_inputs: kind == UnitKind::HeaderUnit
+            header_input_digest: if kind == UnitKind::HeaderUnit
                 && !rec.varying_header_input
-                && self.features.flt_eval_method() == 0,
+                && !forced_inputs
+            {
+                self.header_input_digest()
+            } else {
+                None
+            },
             predefines,
-            fingerprint: m.opts.fingerprint.clone(),
+            fingerprint,
             imports: rec.imports,
             files,
             includes: rec.includes,

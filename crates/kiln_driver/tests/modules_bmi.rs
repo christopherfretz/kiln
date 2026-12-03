@@ -2890,8 +2890,8 @@ fn live_header_unit_recomputes_constants_after_a_nested_edit() {
     let unchanged = report(&d.join("header.json"));
     assert!(!unchanged.iter().any(|(loc, _)| loc.contains("dep.h:")), "{unchanged:?}");
     let mut unverified = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
-    assert!(unverified.stable_header_inputs);
-    unverified.stable_header_inputs = false;
+    assert!(unverified.header_input_digest.is_some());
+    unverified.header_input_digest = None;
     std::fs::write(d.join("unverified.pcm"), kiln_pp::bmi::write(&unverified)).unwrap();
     ok(
         &d,
@@ -3005,8 +3005,51 @@ fn live_header_unit_recomputes_with_changed_command_line_macros() {
     let d = scratch("header-unit-changed-command-line-macros");
     std::fs::write(d.join("hu.h"), "inline constexpr int value = 0 + DEP;\n").unwrap();
     precompile_carried_header_unit(&d, &["-DDEP=1"]);
-    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 2);\n").unwrap();
-    ok(&d, &["-DDEP=2", "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+    // Direct replay keeps the producer's predefines. The enclosing
+    // configuration still has to agree before it can reuse constants.
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 1);\n").unwrap();
+    for (flag, recompute) in [("-DDEP=1", false), ("-DDEP=2", true), ("-UDEP", true)] {
+        ok(
+            &d,
+            &[
+                flag,
+                "-fsyntax-only",
+                "-fmodule-file=hu.pcm",
+                "-fconstexpr-report=header.json",
+                "u.cpp",
+            ],
+        );
+        let evaluations = report(&d.join("header.json"));
+        assert_eq!(
+            evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")),
+            recompute,
+            "{flag}: {evaluations:?}"
+        );
+    }
+}
+
+#[test]
+fn live_header_unit_recomputes_with_forced_include() {
+    let d = scratch("header-unit-forced-include");
+    std::fs::write(d.join("forced.h"), "#define DEP 5\n").unwrap();
+    std::fs::write(d.join("hu.h"), "inline constexpr int value = 0 + DEP;\n").unwrap();
+    precompile_carried_header_unit(&d, &["-include", "forced.h"]);
+    let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(capsule.header_input_digest.is_none());
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 5);\n").unwrap();
+    ok(
+        &d,
+        &[
+            "-include",
+            "forced.h",
+            "-fsyntax-only",
+            "-fmodule-file=hu.pcm",
+            "-fconstexpr-report=header.json",
+            "u.cpp",
+        ],
+    );
+    let evaluations = report(&d.join("header.json"));
+    assert!(evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")), "{evaluations:?}");
 }
 
 #[test]
@@ -3028,7 +3071,8 @@ fn live_header_unit_recomputes_only_for_overlapping_known_header_units() {
     ] {
         let source = format!("{first_import}import \"hu.h\";\nstatic_assert(value == 5);\n");
         std::fs::write(d.join("u.cpp"), source).unwrap();
-        let mut args = vec!["-fsyntax-only", "-fmodule-file=hu.pcm", "-fconstexpr-report=header.json"];
+        let mut args =
+            vec!["-fsyntax-only", "-fmodule-file=hu.pcm", "-fconstexpr-report=header.json"];
         args.extend(extra_flags);
         args.push("u.cpp");
         ok(&d, &args);
@@ -3044,6 +3088,8 @@ fn live_header_unit_recomputes_only_for_overlapping_known_header_units() {
 #[test]
 fn live_header_unit_recomputes_if_counter_can_change_the_dependency_path() {
     let d = scratch("header-unit-counter-lookups");
+    // WP-4208 tracks finer evidence for a counter that cannot affect the
+    // input tree. This counter determines which source is entered.
     std::fs::write(
         d.join("hu.h"),
         "#if __COUNTER__ == 0\n#include \"a.h\"\n#else\n#include \"b.h\"\n#endif\n\
@@ -3088,7 +3134,7 @@ fn live_header_unit_recomputes_when_the_date_changes_an_include_query() {
     run("0", &["-fmodule-header=user", "-fkiln-bmi-kind=2", "hu.h", "-o", "hu.pcm"]);
     let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
     assert!(capsule.section(kiln_pp::bmi::SECTION_CONSTS).is_some());
-    assert!(!capsule.stable_header_inputs);
+    assert!(capsule.header_input_digest.is_none());
     run("86400", &["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
 }
 
@@ -3107,7 +3153,7 @@ fn live_header_unit_recomputes_when_a_remapped_base_file_changes_an_include_quer
         &["-fmacro-prefix-map=./hu.h=missing.h", "-fmacro-prefix-map=hu.h=missing.h"],
     );
     let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
-    assert!(!capsule.stable_header_inputs);
+    assert!(capsule.header_input_digest.is_none());
     std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(DEP == 8 && value == 8);\n")
         .unwrap();
     ok(&d, &["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
@@ -3126,7 +3172,7 @@ fn live_header_unit_recomputes_when_the_fp_evaluation_method_changes() {
     std::fs::write(d.join("b.h"), "#define DEP 5\n").unwrap();
     precompile_carried_header_unit(&d, &["-ffp-eval-method=source"]);
     let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
-    assert!(capsule.stable_header_inputs);
+    assert!(capsule.header_input_digest.is_some());
     std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(DEP == 5 && value == 5);\n")
         .unwrap();
     ok(&d, &["-ffp-eval-method=double", "-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);

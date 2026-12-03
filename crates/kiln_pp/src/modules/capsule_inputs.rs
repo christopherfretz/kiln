@@ -6,7 +6,7 @@ use std::path::Path;
 use kiln_source::fx::FxHashSet;
 use kiln_source::{FileId, SourceManager, Span};
 
-use super::{Ctx, Replay};
+use super::{Ctx, ModState, Replay};
 use crate::bmi::{Capsule, CapsuleFile, INCLUDER_NONE, IncludeHit, IncludeKey};
 use crate::include::{IncludeRequest, ResolvedInclude};
 use crate::preprocessor::Preprocessor;
@@ -148,6 +148,29 @@ fn replayed_includes_match(
 }
 
 impl Preprocessor<'_, '_> {
+    pub(super) fn header_input_digest(&self) -> Option<u64> {
+        // Conservatively require the target's ordinary FP evaluation method.
+        if self.features.flt_eval_method() != 0 {
+            return None;
+        }
+        let features = self.features.header_input_digest()?;
+        let conditions = match self.evaluator.as_deref() {
+            Some(evaluator) => Some(evaluator.header_input_digest()?),
+            None => None,
+        };
+        let options = (
+            self.opts.lex_options(),
+            self.opts.keep_macro_comments,
+            self.opts.max_include_depth,
+            self.opts.parser_pragmas,
+            self.opts.char8,
+            self.opts.suppress_include_not_found,
+            self.sm.source_path_style(),
+        );
+        let inputs = (features, conditions, options);
+        Some(kiln_source::hash::content_hash(format!("header inputs {inputs:?}").as_bytes()))
+    }
+
     pub(super) fn header_carry_inputs_match(
         &mut self,
         c: &Capsule,
@@ -157,10 +180,21 @@ impl Preprocessor<'_, '_> {
     ) -> bool {
         // Import records have paths but no content witnesses, and embed
         // records have bytes but no source identities. Neither proves reuse.
-        if !c.stable_header_inputs
-            || self.features.flt_eval_method() != 0
+        if c.header_input_digest.is_none()
             || !c.imports.is_empty()
             || !c.embeds.is_empty()
+            || c.header_input_digest != self.header_input_digest()
+        {
+            return false;
+        }
+        let Some(m) = &self.modules else { return false };
+        let replay = match ctx {
+            Ctx::Replay(i) => m.replays.get(i),
+            _ => None,
+        };
+        let builtin = replay.map_or(m.builtin_file, |r| r.builtin);
+        if c.predefines != builtin.map_or("", |id| self.sm.text(id))
+            || overlapping_header_unit(self.sm, c, unit, m)
         {
             return false;
         }
@@ -170,27 +204,51 @@ impl Preprocessor<'_, '_> {
         if !live_file_matches(self.sm, &c.files[0], main) {
             return false;
         }
-        let Some(m) = &self.modules else { return false };
-        let replay = match ctx {
-            Ctx::Replay(i) => m.replays.get(i),
-            _ => None,
-        };
-        let builtin = replay.map_or(m.builtin_file, |r| r.builtin);
-        // The include log also contains lookups from nested, source-built
-        // header units. They use the enclosing unit's predefines and can
-        // pick up a supplied or previously built unit in this invocation.
-        let other_header = |name: &str| name != unit && name.starts_with('"');
-        if c.predefines != builtin.map_or("", |id| self.sm.text(id))
-            || m.built.keys().any(|name| name.starts_with('"'))
-            || m.opts.module_files.iter().any(|(name, _)| other_header(name))
-            || m.replays.iter().any(|r| r.imports.iter().any(|(name, _)| other_header(name)))
-        {
-            return false;
-        }
         if let Some(r) = replay {
             replayed_includes_match(self.sm, c, main, r)
         } else {
             self.resolver.capsule_includes_match(self.sm, c, main)
         }
     }
+}
+
+/// A source-built nested unit can now be reused or supplied as a module
+/// file. Only another unit named by this capsule's files or lookups can
+/// change its inputs this way.
+fn overlapping_header_unit(
+    sm: &SourceManager,
+    capsule: &Capsule,
+    unit: &str,
+    m: &ModState,
+) -> bool {
+    let work_dir = sm.work_dir();
+    let canonical = |path: &Path| {
+        work_dir.canonicalize(path).unwrap_or_else(|_| work_dir.join(path).into_owned())
+    };
+    let mapped = m
+        .opts
+        .module_files
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain(m.replays.iter().flat_map(|r| r.imports.iter().map(|(name, _)| name.as_str())))
+        .filter(|&name| name != unit)
+        .filter_map(|name| name.strip_prefix('"'))
+        .map(|path| canonical(Path::new(path)));
+    let built = m
+        .built
+        .keys()
+        .filter_map(|name| m.header_files.get(name))
+        .filter_map(|&(file, _)| sm.disk_path(file))
+        .map(|path| canonical(&path));
+    let known: FxHashSet<_> = mapped.chain(built).collect();
+    if known.is_empty() {
+        return false;
+    }
+    capsule
+        .files
+        .iter()
+        .map(|f| f.disk_path.as_str())
+        .chain(capsule.includes.iter().filter_map(|e| e.hit.as_ref()?.path.as_deref()))
+        .filter(|path| !path.is_empty())
+        .any(|path| known.contains(&canonical(Path::new(path))))
 }

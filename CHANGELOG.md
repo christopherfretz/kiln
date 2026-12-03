@@ -11,8 +11,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4188)
 
 - Replay of a prebuilt header unit recomputes constants when its
-  dependency inputs have changed or cannot be verified. A matching
-  recorded include tree still reuses the carried results.
+  dependency inputs or preprocessing configuration have changed or
+  cannot be verified. Capsule format 3 adds the header-input digest.
+  The reader still accepts format 2 and recomputes its carried header-unit
+  constants. A matching configuration and include tree reuse the results.
 
 ### Fixed (WP-4187)
 

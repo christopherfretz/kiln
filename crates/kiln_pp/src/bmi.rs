@@ -27,8 +27,9 @@ use crate::include::IncludeKind;
 pub const MAGIC: [u8; 8] = *b"KILNBMI\0";
 /// The first 4 bytes of a clang module file (an AST file).
 pub const CLANG_MAGIC: [u8; 4] = *b"CPCH";
-/// The layout version this writer produces. Version 3 (WP-4188) adds input
-/// evidence for header-unit constant reuse; the reader also accepts version 2.
+/// The layout version this writer produces. Version 3 (WP-4188) adds an
+/// optional input digest for header-unit constant reuse; the reader also
+/// accepts version 2.
 pub const FORMAT_VERSION: u32 = 3;
 const FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE: u32 = 2;
 /// The kind byte of a source capsule.
@@ -200,9 +201,10 @@ pub struct Capsule {
     pub module: String,
     /// The unit's kind.
     pub kind: UnitKind,
-    /// The header-unit producer observed no run-varying preprocessing input.
-    /// Older capsules have no evidence and read back with this flag clear.
-    pub stable_header_inputs: bool,
+    /// The header unit's feature-query and lexical configuration, when
+    /// its producer observed no run-varying preprocessing input. Older
+    /// capsules carry no evidence.
+    pub header_input_digest: Option<u64>,
     /// The `<built-in>` buffer of the compile that wrote it.
     pub predefines: String,
     /// The flags fingerprint: (key, effective flag spelling) pairs.
@@ -664,7 +666,7 @@ pub fn write(c: &Capsule) -> Vec<u8> {
     w.str(&c.sha);
     w.str(&c.module);
     w.u8(c.kind.code());
-    w.bool(c.stable_header_inputs);
+    w.opt_u64(c.header_input_digest);
     w.str(&c.predefines);
     w.pairs(&c.fingerprint);
     w.pairs(&c.imports);
@@ -1102,9 +1104,9 @@ pub fn read_from(src: &mut dyn io::Read, len: u64) -> Result<Capsule, BmiError> 
 /// been read.
 fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
     let h = header(r)?;
-    let stable_header_inputs =
-        if format == FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE { false } else { r.bool()? };
-    if stable_header_inputs && h.kind != UnitKind::HeaderUnit {
+    let header_input_digest =
+        if format == FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE { None } else { r.opt_u64()? };
+    if header_input_digest.is_some() && h.kind != UnitKind::HeaderUnit {
         return corrupt("header input evidence on a named module");
     }
     let predefines = r.str()?;
@@ -1186,7 +1188,7 @@ fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
         sha: h.sha,
         module: h.module,
         kind: h.kind,
-        stable_header_inputs,
+        header_input_digest,
         predefines,
         fingerprint,
         imports,
@@ -1234,7 +1236,7 @@ mod tests {
             sha: "abc".to_owned(),
             module: "m:p".to_owned(),
             kind: UnitKind::InterfacePartition,
-            stable_header_inputs: false,
+            header_input_digest: None,
             predefines: "#define __kiln__ 1\n".to_owned(),
             fingerprint: vec![("std".into(), "-std=c++20".into())],
             imports: vec![("n".into(), "n.pcm".into())],
@@ -1332,17 +1334,18 @@ mod tests {
         let mut c = sample2();
         c.module = "\"/proj/h.h".to_owned();
         c.kind = UnitKind::HeaderUnit;
-        c.stable_header_inputs = true;
+        c.header_input_digest = Some(0x7654_3210_fedc_ba98);
         let bytes = write(&c);
         assert_eq!(read(&bytes), Ok(c.clone()));
 
         let flag = PREFIX_LEN + 3 * 4 + c.version.len() + c.sha.len() + c.module.len() + 1;
         let mut previous = bytes[..bytes.len() - 8].to_vec();
-        assert_eq!(previous.remove(flag), 1);
+        assert_eq!(previous[flag], 1);
+        previous.drain(flag..flag + 9);
         previous[8..12].copy_from_slice(&FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE.to_le_bytes());
         previous.extend_from_slice(&checksum(&previous).to_le_bytes());
         assert_eq!(peek(&previous).unwrap().kind, UnitKind::HeaderUnit);
-        c.stable_header_inputs = false;
+        c.header_input_digest = None;
         assert_eq!(read(&previous), Ok(c));
     }
 
