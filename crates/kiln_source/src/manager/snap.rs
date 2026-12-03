@@ -21,6 +21,7 @@
 //! | `alloc` | state | as data (the allocation frontiers) |
 //! | `last_file`, `prev_file`, `last_expansion` | transient | lookup hints, restored as 0 |
 //! | `guarded` | state | as data |
+//! | `empty_macros`, `macro_output`, `restored_file_end` | transient | source-only macro evidence starts empty, the restored file frontier comes from `alloc` |
 //! | `macro_prefix_map` | configuration | not stored: the consumer sets it from its own command line (validated by the snapshot's configuration fingerprint) |
 //! | `source_path_style` | configuration | not stored, as `macro_prefix_map` |
 //! | `work_dir` | configuration | not stored, as `macro_prefix_map` (relative lazy buffer paths resolve against `work_dir` on demand) |
@@ -253,6 +254,9 @@ impl Snap for SourceManager {
             overlay_dirs: _,
             overlay_failures: _,
             range_boundaries: _,
+            empty_macros: _,
+            macro_output: _,
+            restored_file_end: _,
             partial_bases,
         } = self;
         presumed_names.put(w);
@@ -279,6 +283,8 @@ impl Snap for SourceManager {
         let gcc_names: Mutex<FxHashMap<FileId, Box<str>>> = timed(r, "SourceManager.gcc_names")?;
         let alloc: Mutex<Alloc> = timed(r, "SourceManager.alloc")?;
         let partial_bases: RwLock<Vec<u32>> = timed(r, "SourceManager.partial_bases")?;
+        let restored_file_end =
+            alloc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next_file;
         let sm = SourceManager {
             files,
             ranges,
@@ -300,6 +306,9 @@ impl Snap for SourceManager {
             overlay_dirs: Mutex::new(super::DirCache::default()),
             overlay_failures: super::LoadFailures::default(),
             range_boundaries: RwLock::new(super::RangeBoundaryIndex::default()),
+            empty_macros: RwLock::new(Vec::new()),
+            macro_output: RwLock::default(),
+            restored_file_end: u32::try_from(restored_file_end).unwrap_or(u32::MAX),
             partial_bases,
         };
         if let Err(why) =
