@@ -759,6 +759,13 @@ pub struct SourceManager {
     /// cross-file macro checks ([`Self::has_inclusion_or_embed_in`],
     /// [`Self::has_cross_file_macro_in`]).
     range_boundaries: RwLock<RangeBoundaryIndex>,
+    /// Directly empty macro invocations allocate no expansion location.
+    /// The preprocessor records these when it keeps a preprocessing record.
+    empty_macros: RwLock<Vec<Span>>,
+    /// Outermost invocation starts for macros that produced parser tokens.
+    macro_output: RwLock<crate::fx::FxHashSet<Loc>>,
+    /// The first file location after the prefix of a restored snapshot.
+    restored_file_end: u32,
     /// Sorted raw base [`Loc`]s (`FileRange::start` or expansion `Entry::base`)
     /// recreated from a partial location table (a BMI declaration image or
     /// preprocessor-state record, [`crate::image_locs::Locs::build_rooted`]).
@@ -938,6 +945,9 @@ impl SourceManager {
             overlay_dirs: Mutex::new(DirCache::default()),
             overlay_failures: LoadFailures::default(),
             range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
+            empty_macros: RwLock::new(Vec::new()),
+            macro_output: RwLock::default(),
+            restored_file_end: 0,
             partial_bases: RwLock::new(Vec::new()),
         }
     }
@@ -1921,6 +1931,38 @@ impl SourceManager {
         self.ranges.push(FileRange { start: start as u32, len, file, included_from });
         alloc.next_file = end;
         Ok(Loc(start as u32))
+    }
+
+    /// Whether a file location belongs to a restored snapshot prefix.
+    pub fn is_snapshot_prefix_loc(&self, at: Loc) -> bool {
+        at.is_file() && at.to_raw() < self.restored_file_end
+    }
+
+    /// Records a macro invocation which produced no location entry.
+    #[doc(hidden)]
+    pub fn record_empty_macro(&self, span: Span) {
+        self.empty_macros.write().unwrap_or_else(PoisonError::into_inner).push(span);
+    }
+
+    /// Reads the invocations which produced no location entry.
+    #[doc(hidden)]
+    pub fn empty_macro_invocations(&self) -> Vec<Span> {
+        self.empty_macros.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Marks an outer invocation that delivered a token to the parser.
+    #[doc(hidden)]
+    pub fn record_macro_output(&self, loc: Loc) {
+        let at = self.expansion_loc(loc);
+        if at.is_file() {
+            self.macro_output.write().unwrap_or_else(PoisonError::into_inner).insert(at);
+        }
+    }
+
+    /// Outer invocation sites that delivered tokens to the parser.
+    #[doc(hidden)]
+    pub fn macro_output_sites(&self) -> crate::fx::FxHashSet<Loc> {
+        self.macro_output.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The location of the `#include` that entered the inclusion holding

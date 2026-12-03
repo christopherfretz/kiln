@@ -1886,6 +1886,11 @@ impl PpRecord {
             .map(|(i, _)| CondIx(i as u32))
     }
 
+    /// The primary source file of this record, if one was entered.
+    pub fn main_file(&self) -> Option<FileId> {
+        self.main_file
+    }
+
     /// Every inclusion directive, in the order met.
     pub fn incs(&self) -> &[Inclusion] {
         &self.incs
