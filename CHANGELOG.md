@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4096)
+
+- Alias-declarations directly naming an unqualified anonymous class or
+  enumeration (`using UA = struct { ... };`, `using UE = enum { ... };`) now
+  confer the alias name for linkage purposes (`[dcl.typedef]/9`) in namespace
+  scope, class scope, class templates, and local scope, matching Clang 19 and
+  22 mangling (`_ZN2UA1fEv`, `_ZN1O2UB1gEv`, `_Z3foo2UE`, `_Z3barN1O3UBEE`)
+  and local unnamed tag discriminator numbering.
+- Implemented Clang's on-by-default `-Wnon-c-typedef-for-linkage` extension
+  warning (P1766R1) with exact diagnostic wording, fix-it hint, and reason/name
+  notes for both `typedef` and `using` declarations.
+
 ### Added (WP-4046)
 
 - `kiln_driver::placement_admissible` checks whether a source offset is

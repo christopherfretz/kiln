@@ -270,7 +270,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 235 (WP-3861) `TemplState::dependent_member_specs`.
 /// version 236 (WP-3933) `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`) for
 /// definition-resolved template-pattern expression and mem-initializer entries.
-pub(crate) const FORMAT_VERSION: u32 = 236;
+pub(crate) const FORMAT_VERSION: u32 = 237;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

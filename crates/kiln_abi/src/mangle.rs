@@ -220,7 +220,9 @@ fn unnamed_tag_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if !matches!(ast.names.view(n.name()), DeclNameView::Empty) {
         return None;
     }
-    if ast.decls.typedef_for_anon(d).is_some() || ast.closure_lambda(d).is_some() {
+    if ast.closure_lambda(d).is_some()
+        || (is_record_kind(ck) && ast.decls.typedef_for_anon(d).is_some())
+    {
         return None;
     }
     Some(c)
@@ -2309,6 +2311,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let r = ast.first(r);
             if local_tag_key(ast, r).is_some() {
                 let i = self.anon.local_tag(ast, r);
+                push_discriminator(&mut self.out, i);
+            } else if ast.decls.typedef_for_anon(r).is_some() && unnamed_tag_ctx(ast, r).is_some() {
+                let i = self.anon.unnamed_tag(ast, r);
                 push_discriminator(&mut self.out, i);
             }
             return;

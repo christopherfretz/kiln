@@ -32,6 +32,15 @@ use crate::templ::TemplateDeclKind;
 /// `inline` written on it, if any (`A::inline B`).
 type NamespaceName = (Symbol, Loc, Option<Loc>);
 
+/// Result of parsing a type-id along with any tag declared by its
+/// decl-specifiers and any direct unqualified anonymous tag eligible for
+/// `[dcl.typedef]/9` linkage naming of an alias-declaration.
+struct ParsedTypeId {
+    ty: QualType,
+    declared_tag: Option<DeclId>,
+    anon_tag: Option<(DeclId, TagKeyword)>,
+}
+
 /// True for a keyword that can begin a type-specifier-seq ([dcl.type]).
 pub(crate) fn is_type_specifier_kw(k: Kw) -> bool {
     matches!(
@@ -820,7 +829,9 @@ impl Parser<'_, '_> {
             } else {
                 TagSite::Alias
             });
-            let Some(ty) = self.parse_type_id_into(Some(&mut attrs), DeclSite::Alias) else {
+            let Some(ParsedTypeId { ty, declared_tag, anon_tag }) =
+                self.parse_type_id_with_tag(Some(&mut attrs), DeclSite::Alias)
+            else {
                 self.skip_to_semi();
                 return Vec::new();
             };
@@ -837,7 +848,7 @@ impl Parser<'_, '_> {
             let d = if self.s.alias_declares_nothing(ty) {
                 None
             } else {
-                Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc))
+                Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc, anon_tag))
             };
             if let Some(d) = d {
                 self.s.ast.clause_extents.bind_attrs_range(
@@ -860,7 +871,9 @@ impl Parser<'_, '_> {
                 self.emit(e.arg("alias declaration").arg("';'"));
             }
             self.expect_semi_after("alias declaration");
-            return d.into_iter().collect();
+            let mut decls: Vec<DeclId> = declared_tag.into_iter().collect();
+            decls.extend(d);
+            return decls;
         }
         if self.eat_kw(Kw::Enum).is_some() {
             return self.parse_using_enum();
@@ -5559,6 +5572,19 @@ impl Parser<'_, '_> {
         out: Option<&mut Vec<AttrId>>,
         site: DeclSite,
     ) -> Option<QualType> {
+        self.parse_type_id_with_tag(out, site).map(|p| p.ty)
+    }
+
+    /// [`Self::parse_type_id_into`], also returning any tag declared by its
+    /// decl-specifiers (`ds.tag` when `ds.tag_declares`) and, when the
+    /// type-id directly names an unqualified anonymous tag with no
+    /// declarator chunks, `(tag, keyword)` for `[dcl.typedef]/9` linkage
+    /// naming of an alias-declaration.
+    fn parse_type_id_with_tag(
+        &mut self,
+        out: Option<&mut Vec<AttrId>>,
+        site: DeclSite,
+    ) -> Option<ParsedTypeId> {
         let warn_mode = !std::mem::take(&mut self.named_cast_type_id);
         let keep_attrs = self.type_id_attrs.take();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
@@ -5608,7 +5634,7 @@ impl Parser<'_, '_> {
             // "unknown type name" or "cannot be defined in" was reported:
             // the type-id is clang's invalid type, so a cast or trait of it
             // says nothing more (WP-186, WP-946).
-            return Some(QualType::ERROR);
+            return Some(ParsedTypeId { ty: QualType::ERROR, declared_tag: None, anon_tag: None });
         }
         // Set after the declarator's own type-ids were parsed.
         self.type_id_spec_loc = ds.type_loc.unwrap_or(Loc::INVALID);
@@ -5625,7 +5651,12 @@ impl Parser<'_, '_> {
             .collect();
         attrs.extend(d.attrs.iter().copied());
         let ty = self.s.act_on_type_id_decl_attrs(ty, &attrs);
-        Some(self.s.check_qualified_fn_type(ty, &ds, &d))
+        let ty = self.s.check_qualified_fn_type(ty, &ds, &d);
+        let declared_tag = ds.tag.filter(|_| ds.tag_declares);
+        let anon_tag = declared_tag
+            .filter(|_| d.chunks.is_empty() && ds.cv.is_empty() && ds.atomic_qual.is_none())
+            .map(|t| (t, ds.keyword));
+        Some(ParsedTypeId { ty, declared_tag, anon_tag })
     }
 
     /// Whether the current token starts a name qualified by a
