@@ -481,6 +481,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(f);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pdef, f);
             sub.map_params(&pp, &fp);
             // A definition after the declaration: its own written types.
             sub.redecl_written_types(f, pdef);

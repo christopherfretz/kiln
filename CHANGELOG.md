@@ -28,6 +28,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and out-of-line specializations while preserving exact mangling and linkage
   for matching templates.
 
+### Fixed (WP-4086)
+
+- `FriendView::binding` now answers for non-macro declaring
+  elaborated-type-specifiers in friend signatures (such as `friend void
+  f(struct Tag3*);` with no bases or K′-cleared bases) when the declared
+  name is not in ΔNames, no enclosing class directly holds the name, and
+  no other namespace-scope declaration, redeclaration, or elaborated use
+  of the tag exists in the edited unit; other declaring cases keep
+  refusing `-A:E2` (and base-held tags keep refusing `-C:K-base-found`).
+
+### Fixed (WP-4097)
+
+- Local classes inside generic lambdas (and function or member function
+  templates) now resolve unevaluated uses of enclosing parameters,
+  parameter packs, init-captures, local variables, and enclosing local
+  classes cleanly during on-demand member instantiation (later
+  `constexpr` or `auto`-return methods, default arguments, NSDMIs,
+  exception specifications, and contracts) instead of hitting the
+  `member '...' of 'operator()' was not instantiated` internal error.
+- Parsing a lambda expression (or consteval block) inside a class body
+  (such as a `static constexpr` member initializer or `decltype([...])`
+  field) now isolates the parser's delayed class-member queue so local
+  classes inside the lambda replay their complete-class contexts while
+  the lambda's parameters are still in scope.
+
+### Fixed (WP-4104, WP-4105)
+
+- Diagnose missing empty template heads on ordinary members of nested class
+  template specializations.
+- Diagnose non-empty heads matched to implicitly instantiated classes and
+  an extra empty head on an ordinary qualified variable.
+
 ### Fixed (WP-4100, WP-4101)
 
 - Out-of-line variable template definitions on concrete class-scope explicit
@@ -74,7 +106,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   destructor linkage when a runtime use leaves its body deferred.
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
->>>>>>> origin/main
 
 ### Added (WP-4058)
 
