@@ -7,15 +7,15 @@
 // WP-4055.
 //@ expect: compile-fail
 //@ strict-diags
-//@ diag: 47 error "no type named 'ClassFresh' in the global namespace"
-//@ diag: 48 error "no type named 'DefFresh' in the global namespace"
-//@ diag: 49 error "no type named 'InitFresh' in the global namespace"
-//@ diag: 50 error "no type named 'CtorLocal' in namespace 'n'"
-//@ diag: 51 error "no type named 'CtorLocal' in the global namespace"
-//@ diag: 52 error "no type named 'MemLocal' in namespace 'n'"
-//@ diag: 53 error "no type named 'MemLocal' in the global namespace"
-//@ diag: 54 error "no type named 'FreeLocal' in namespace 'n'"
-//@ diag: 55 error "no type named 'FreeLocal' in the global namespace"
+//@ diag: 47 error "no struct named 'ClassFresh' in the global namespace"
+//@ diag: 48 error "no struct named 'DefFresh' in the global namespace"
+//@ diag: 49 error "no struct named 'InitFresh' in the global namespace"
+//@ diag: 50 error "no struct named 'CtorLocal' in namespace 'n'"
+//@ diag: 51 error "no struct named 'CtorLocal' in the global namespace"
+//@ diag: 52 error "no struct named 'MemLocal' in namespace 'n'"
+//@ diag: 53 error "no struct named 'MemLocal' in the global namespace"
+//@ diag: 54 error "no struct named 'FreeLocal' in namespace 'n'"
+//@ diag: 55 error "no struct named 'FreeLocal' in the global namespace"
 
 namespace n {
 struct C;
@@ -44,12 +44,12 @@ void n::g() {
   (void)p;
 }
 
-::ClassFresh *bad1 = nullptr;
-::DefFresh *bad2 = nullptr;
-::InitFresh *bad3 = nullptr;
-n::CtorLocal *bad4 = nullptr;
-::CtorLocal *bad5 = nullptr;
-n::MemLocal *bad6 = nullptr;
-::MemLocal *bad7 = nullptr;
-n::FreeLocal *bad8 = nullptr;
-::FreeLocal *bad9 = nullptr;
+struct ::ClassFresh *bad1 = nullptr;
+struct ::DefFresh *bad2 = nullptr;
+struct ::InitFresh *bad3 = nullptr;
+struct n::CtorLocal *bad4 = nullptr;
+struct ::CtorLocal *bad5 = nullptr;
+struct n::MemLocal *bad6 = nullptr;
+struct ::MemLocal *bad7 = nullptr;
+struct n::FreeLocal *bad8 = nullptr;
+struct ::FreeLocal *bad9 = nullptr;
