@@ -502,7 +502,7 @@ impl Sema<'_, '_> {
         };
         let mut sub = Substituter::new(self, &args);
         if let Some(scope) = scope {
-            sub.with_written_scope(scope, subst);
+            sub.with_partial_written_scope(scope, subst);
         } else {
             subst(&mut sub);
         }

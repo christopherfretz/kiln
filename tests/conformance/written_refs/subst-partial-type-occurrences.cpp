@@ -33,3 +33,19 @@ static_assert(TS<S>::matched);
 template <class T, class = void> constexpr bool pv = false;
 template <class T> constexpr bool pv<T, void_t<typename T::X>> = true;
 static_assert(pv<S> && !pv<Missing>);
+
+// One occurrence is substituted inside an expression's own source scope.
+template<class T, int = sizeof(int), class = void> struct ExprFirst {};
+template<class T>
+struct ExprFirst<T, sizeof(typename T::X), void_t<typename T::X>> {
+  static constexpr bool matched = true;
+};
+
+template<class T, class = void, int = sizeof(int)> struct TypeFirst {};
+template<class T>
+struct TypeFirst<T, void_t<typename T::X>, sizeof(typename T::X)> {
+  static constexpr bool matched = true;
+};
+
+static_assert(ExprFirst<S>::matched);
+static_assert(TypeFirst<S>::matched);

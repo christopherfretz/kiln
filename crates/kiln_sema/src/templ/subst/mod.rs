@@ -186,6 +186,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// The occurrence rule of the declaration whose type is being
     /// substituted (§5.8; [`Substituter::with_written_scope`]).
     pub(crate) written_scope: Option<crate::templ::written::WrittenScope>,
+    /// Substituting the source arguments of a partial specialization.
+    in_partial_head: bool,
     /// The occurrences an *after* `written_scope` has used, per dependent
     /// type: a type the declarator writes again (`T::type (*f)(T::type)`)
     /// resolves to its next occurrence (§5.8).
@@ -297,6 +299,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             dtor_template_name: false,
             nns_template_id: false,
             written_scope: None,
+            in_partial_head: false,
             written_used: std::cell::RefCell::default(),
             written_guessed: std::cell::RefCell::default(),
             expansions: Vec::new(),
@@ -328,6 +331,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Substitutes one partial specialization's written argument list.
+    pub(crate) fn with_partial_written_scope<T>(
+        &mut self,
+        scope: crate::templ::written::WrittenScope,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let was_in_head = std::mem::replace(&mut self.in_partial_head, true);
+        let result = self.with_written_scope(scope, f);
+        self.in_partial_head = was_in_head;
+        result
+    }
+
     /// Runs `f` with `scope` as the declaration-level occurrence rule
     /// (§5.8), restoring the previous one.
     pub(crate) fn with_written_scope<T>(
@@ -335,9 +350,38 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         scope: crate::templ::written::WrittenScope,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        use crate::templ::written::WrittenSide;
         let saved = self.written_scope.replace(scope);
-        let used = self.written_used.take();
+        let mut used = self.written_used.take();
         let r = f(self);
+        // A nested expression (such as sizeof) consumes its own type
+        // occurrences. Those proven to belong to the enclosing partial
+        // head must also advance that head's cursor.
+        if self.in_partial_head
+            && scope.side == WrittenSide::After
+            && scope.limit.is_valid()
+            && saved.is_some_and(|outer| {
+                outer.side == WrittenSide::After
+                    && outer.bound <= scope.bound
+                    && scope.limit <= outer.limit
+            })
+        {
+            for (&key, &at) in self.written_used.borrow().iter() {
+                if let WrittenKey::Type(q) = key
+                    && scope.bound <= at
+                    && at <= scope.limit
+                    && self
+                        .sema
+                        .ast
+                        .written_refs
+                        .pattern_entry(PatternNode::Type(q.without_quals(), at))
+                        .is_some()
+                {
+                    let prev = used.entry(key).or_insert(at);
+                    *prev = (*prev).max(at);
+                }
+            }
+        }
         self.written_scope = saved;
         let _ = self.written_used.replace(used);
         r
@@ -617,6 +661,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let found = if let Some(p) = prev {
             let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
             let l = self.sema.written_loc_in(key, loc, Some(next));
+            if self.in_partial_head
+                && sc.limit.is_valid()
+                && remember
+                && (l < next.bound || l > sc.limit)
+            {
+                self.written_guessed.borrow_mut().insert(loc);
+                return loc;
+            }
             // None after the previous one: it stays.
             let l = if l > p { l } else { p };
             self.unguess(l);

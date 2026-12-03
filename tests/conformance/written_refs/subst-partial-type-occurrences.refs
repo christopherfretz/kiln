@@ -58,6 +58,34 @@
 35:15-35:17  expr  'pv' -> pv@34:35 found=pv@33:49 in=static_assert@35:1
 35:28-35:35  type  'Missing' -> Missing@10:8 in=static_assert@35:1
 35:25-35:27  expr  'pv' -> pv@33:49 found=pv@33:49 in=static_assert@35:1
+40:18-40:19  type  'T' -> T@39:16 in=ExprFirst@40:8
+40:37-40:38  nns  'T' -> T@39:16 in=ExprFirst@40:8
+40:40-40:41  type  'X' -> (dependent) q=40:37 in=ExprFirst@40:8
+40:40-40:41  type  'X' -> S::X@8:18 key=partial:ExprFirst@40:8<S, 4, void>
+40:60-40:61  nns  'T' -> T@39:16 in=ExprFirst@40:8
+40:63-40:64  type  'X' -> (dependent) q=40:60 in=ExprFirst@40:8
+40:63-40:64  type  'X' -> S::X@8:18 key=partial:ExprFirst@40:8<S, 4, void>
+40:44-40:50  template  'void_t' -> void_t@7:27 in=ExprFirst@40:8
+40:8-40:17  spec-target  'ExprFirst' -> ExprFirst@38:59 in=ExprFirst@40:8
+46:18-46:19  type  'T' -> T@45:16 in=TypeFirst@46:8
+46:37-46:38  nns  'T' -> T@45:16 in=TypeFirst@46:8
+46:40-46:41  type  'X' -> (dependent) q=46:37 in=TypeFirst@46:8
+46:40-46:41  type  'X' -> S::X@8:18 key=partial:TypeFirst@46:8<S, void, 4>
+46:21-46:27  template  'void_t' -> void_t@7:27 in=TypeFirst@46:8
+46:60-46:61  nns  'T' -> T@45:16 in=TypeFirst@46:8
+46:63-46:64  type  'X' -> (dependent) q=46:60 in=TypeFirst@46:8
+46:63-46:64  type  'X' -> S::X@8:18 key=partial:TypeFirst@46:8<S, void, 4>
+46:8-46:17  spec-target  'TypeFirst' -> TypeFirst@44:59 in=TypeFirst@46:8
+50:25-50:26  type  'S' -> S@8:8 in=static_assert@50:1
+50:15-50:24  nns  'ExprFirst' -> ExprFirst@38:59 in=static_assert@50:1
+50:29-50:36  expr  'matched' -> ExprFirst<S>::matched@41:25 q=50:15 in=static_assert@50:1
+51:25-51:26  type  'S' -> S@8:8 in=static_assert@51:1
+51:15-51:24  nns  'TypeFirst' -> TypeFirst@44:59 in=static_assert@51:1
+51:29-51:36  expr  'matched' -> TypeFirst<S>::matched@47:25 q=51:15 in=static_assert@51:1
+keys  key=partial:ExprFirst@40:8<S, 4, void> rows=2
+keys  key=partial:ExprFirst@40:8<S, 4, void> root[0]=S
+keys  key=partial:ExprFirst@40:8<S, 4, void> root[1]=sizeof(typename S::X)
+keys  key=partial:ExprFirst@40:8<S, 4, void> root[2]=void_t<typename S::X>
 keys  key=partial:HS@21:27<S, void> rows=1
 keys  key=partial:HS@21:27<S, void> root[0]=S
 keys  key=partial:HS@21:27<S, void> root[1]=void_t<typename S::X>
@@ -74,6 +102,10 @@ keys  key=partial:TS@28:8<S, void, void, void> root[0]=S
 keys  key=partial:TS@28:8<S, void, void, void> root[1]=void_t<typename S::X>
 keys  key=partial:TS@28:8<S, void, void, void> root[2]=void_t<typename S::X>
 keys  key=partial:TS@28:8<S, void, void, void> root[3]=void_t<typename S::X>
+keys  key=partial:TypeFirst@46:8<S, void, 4> rows=2
+keys  key=partial:TypeFirst@46:8<S, void, 4> root[0]=S
+keys  key=partial:TypeFirst@46:8<S, void, 4> root[1]=void_t<typename S::X>
+keys  key=partial:TypeFirst@46:8<S, void, 4> root[2]=sizeof(typename S::X)
 keys  key=partial:pv@34:35<S, void> rows=1
 keys  key=partial:pv@34:35<S, void> root[0]=S
 keys  key=partial:pv@34:35<S, void> root[1]=void_t<typename S::X>
