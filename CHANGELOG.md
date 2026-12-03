@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4211, WP-4122, WP-4144)
+
+- **WP-4211:** Itanium mangling now encodes both value-dependent (`noexcept(noexcept(T()))` -> `DO nxcvS2__E`) and non-dependent instantiation-dependent (`noexcept(sizeof(void_t<typename T::X>*) > 0)` -> `DO gtstPvLi0EE`) `noexcept(...)` function types while preserving canonical `Nothrow` / throwing type identity, and skips canonicalization and substitution matching for non-dependent instantiation-dependent types (such as `void_t<typename T::X>*` in `Tn Pv LPv0E`) to match clang 19 and 22.
+- **WP-4122:** User-written instantiated member functions of alias- or typedef-named unnamed local classes inside function templates, generic lambdas, and member functions of class templates now mangle the local class as `Ut_` (or `$_N` when internal) while passing `L{}` to a template, implicit special members, and nested lambdas keep `1L`, matching clang 19 and 22.
+- **WP-4144:** Named-module functions and template patterns whose own signature has unique-external/internal linkage (such as private module fragment functions taking anonymous-namespace parameter types) no longer receive a `W<module>` prefix; dynamic global variable initializers in named module units are deferred after top-level declarations so internal `$_N` lambda ordinals match clang 22; and `wp4117_mixed_link_with_clang22` logs a visible skip notice when `clang++-22` is unavailable.
+
 ### Fixed (WP-4191)
 
 - Instantiation-dependent but non-dependent alias specializations (CWG 1558,

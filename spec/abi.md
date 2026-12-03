@@ -1084,6 +1084,20 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
+- **Alias- and typedef-named unnamed local classes in templates**
+  (`suppressed_local_anon_tag`, WP-4122): when clang instantiates a
+  function template, generic lambda, or member function of a class
+  template containing `using L = struct { ... };` or
+  `typedef struct { ... } L;`, it hands the local class's user-written
+  inline member functions to `HandleInlineFunctionDefinition` before
+  instantiating the sibling alias/typedef that sets
+  `TypedefNameForAnonDecl`. Those user-written instantiated member
+  functions (and members of classes nested in `L`) therefore mangle `L`
+  as `Ut_` / `Ut<n>_` (or `$_N` when internal), whereas passing `L{}` to
+  a template, implicit special members (`C2`/`aS`/`D2`), nested lambdas,
+  non-template functions, and class-template members see `1L` (plus the
+  shared unnamed-tag discriminator `_<n>` when another unnamed local tag
+  precedes `L`). Checked by `tests/mangle/local_anon_class_template.cpp`.
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`
@@ -1633,6 +1647,18 @@ trip through llvm-cxxfilt / c++filt),
 `tests/conformance/temp.over.link/expression-kinds-two-units-run.cpp`,
 `crates/kiln_driver/tests/codegen.rs::unmangleable_kinds_are_clangs_errors`.
 
+- **Dependent and instantiation-dependent `noexcept(...)` and alias-template
+  NTTP types** (WP-4211): in C++17+, `Mangler::function_type` encodes
+  both value-dependent `ExcSpec::DependentNoexcept` (via `expr_origin`)
+  and non-dependent instantiation-dependent `ExcSpec::NoexceptExpr`
+  (preserving canonical `Nothrow`/throwing type identity) as
+  `DO <expression> E`. `Mangler::ty` and `member_pointer` desugar outer
+  sugar and skip canonicalization when the resulting node is
+  `INSTANTIATION_DEPENDENT` and not `DEPENDENT`, pushing an unmatchable
+  `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
+  nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
+  Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
 `tests/mangle/constraints.cpp` (86 symbols, both triples):
@@ -1885,7 +1911,15 @@ a named module has module linkage, not internal (P2788).
 (not emitted yet). Tested differentially against clang by
 `crates/kiln_codegen/tests/mangle_vs_clang.rs` over
 `tests/mangle/modules.cpp` and `tests/mangle/module_partition.cpp`
-(target-neutral; no `check-x86_64` golden is needed).
+(target-neutral; no `check-x86_64` golden is needed). Unique-external
+entities whose own type mentions an anonymous-namespace or no-linkage
+type (including functions and function/variable template patterns in
+private module fragments, WP-4144) also omit the module prefix, whereas
+a module-linkage template instantiated with such a type argument keeps
+it; and in named module units, dynamic global variable initializer
+functions (`__cxx_global_var_init`) are deferred until after top-level
+declarations and before `emit_deferred` so internal `$_N` lambda
+ordinals match clang 22 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`).
 
 ### 8.20 Landed (WP-373): standard abbreviations, tagged inline namespaces
 - **Standard abbreviations** (Itanium `<substitution>`, clang
