@@ -30,6 +30,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ends in repeated slashes. Header search removes one trailing slash
   when it realizes each directory. GCC source-location builtins use the
   directory's requested spelling.
+### Fixed (WP-4182)
+
+- A `new` expression whose value-dependent initializer deduces a fixed
+  class type uses the definition-time allocation written-reference row.
 
 ### Fixed (WP-4124, WP-4125)
 
