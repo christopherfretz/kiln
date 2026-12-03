@@ -207,13 +207,8 @@ pub fn run(
     let cases = sources(dir)?;
     let next = AtomicUsize::new(0);
     let summary = Mutex::new(Summary::default());
-    let cap = cap.map(|c| {
-        if kind == CompilerKind::Kiln {
-            c.plus(process::kiln_stack_reservation_mib::<&str>(&[]))
-        } else {
-            c
-        }
-    });
+    let cap =
+        cap.map(|c| if kind == CompilerKind::Kiln { c.with_kiln_stack::<&str>(&[]) } else { c });
     std::thread::scope(|s| {
         for worker in 0..jobs.clamp(1, cases.len().max(1)) {
             let (next, summary, cases) = (&next, &summary, &cases);

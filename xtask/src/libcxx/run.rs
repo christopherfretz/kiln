@@ -995,7 +995,7 @@ fn pch_prefix(
     c.env("KILN_LLVM_DIR", &cfg.llvm_dir);
     c.current_dir(scratch).env("TMPDIR", test_tmpdir(cfg, scratch));
     let args: Vec<_> = c.get_args().map(std::ffi::OsStr::to_os_string).collect();
-    let limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)));
+    let limit = cfg.mem.map(|m| m.with_kiln_stack(&args));
     let m = match process::run_measured(
         &c,
         &cfg.probe,
@@ -1158,7 +1158,7 @@ fn execute(
         let compiling = stage != Stage::Run;
         let limit = if compiling {
             let args: Vec<_> = cmd.get_args().map(std::ffi::OsStr::to_os_string).collect();
-            cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)))
+            cfg.mem.map(|m| m.with_kiln_stack(&args))
         } else {
             cfg.mem
         };
@@ -1341,7 +1341,7 @@ fn execute_script(
         let compiling = stage != Stage::Run;
         let limit = if compiling {
             let words: Vec<&str> = expanded.split_whitespace().collect();
-            cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&words)))
+            cfg.mem.map(|m| m.with_kiln_stack(&words))
         } else {
             cfg.mem
         };

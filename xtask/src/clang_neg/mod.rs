@@ -370,7 +370,7 @@ fn run_case(cfg: &Config, job: &Job<'_>, idx: usize) -> CaseResult {
         return r;
     }
     let args = kiln_args(&job.cfg, &orig_dir, &copy);
-    let limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)));
+    let limit = cfg.mem.map(|m| m.with_kiln_stack(&args));
     let mut cmd = Command::new(&cfg.kiln);
     cmd.args(&args).arg(&copy).current_dir(&dir);
     r.status = match process::run_measured(

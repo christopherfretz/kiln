@@ -1302,11 +1302,7 @@ fn prepare(
     }
     // kiln reserves its compiling thread's stack up front; the cap is on top.
     let cap = cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln && !run {
-            l.plus(process::kiln_stack_reservation_mib(&flags))
-        } else {
-            l
-        }
+        if s.id.kind == CompilerKind::Kiln && !run { l.with_kiln_stack(&flags) } else { l }
     });
     let kind = if run { CompilerKind::Other } else { s.id.kind };
     Ok(Prepared { cmd, flags, cap, kind, report, inst_report })
@@ -1337,13 +1333,9 @@ fn measure_slice(cx: &Ctx<'_>, e: &Entry, spec: &BenchSpec, hash: &str, s: &Subj
     if cx.verbose {
         eprintln!("  $ {}", Shown(&cmd));
     }
-    let cap = cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln {
-            l.plus(process::kiln_stack_reservation_mib(&c.args))
-        } else {
-            l
-        }
-    });
+    let cap = cx
+        .mem_limit
+        .map(|l| if s.id.kind == CompilerKind::Kiln { l.with_kiln_stack(&c.args) } else { l });
     let flags = slice::shown_flags(&c.args, &cx.layout.root);
     let none = Reports { constexpr: None, inst: false };
     sample(cx, e, spec, s, &cmd, cap, s.id.kind, none, (flags, hash))

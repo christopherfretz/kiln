@@ -634,9 +634,8 @@ impl Job<'_> {
             }
         }
         util::isolate_caches(&mut cmd);
-        let stack = process::kiln_stack_reservation_mib(&self.file.args);
-        let mut cmd =
-            process::limited_compiler(&cmd, t.mem_limit.map(|l| l.plus(stack)), CompilerKind::Kiln);
+        let cap = t.mem_limit.map(|l| l.with_kiln_stack(&self.file.args));
+        let mut cmd = process::limited_compiler(&cmd, cap, CompilerKind::Kiln);
         let out = process::run(&mut cmd, Duration::from_secs(600));
         let ok = out.as_ref().is_ok_and(process::Output::success);
         let capped = out.as_ref().is_ok_and(process::Output::out_of_memory);

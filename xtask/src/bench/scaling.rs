@@ -166,13 +166,8 @@ fn measure(
         cmd.arg(flag);
     }
     cmd.arg(&file).current_dir(scratch);
-    let cap = cap.map(|c| {
-        if kind == CompilerKind::Kiln {
-            c.plus(process::kiln_stack_reservation_mib(&spec.args))
-        } else {
-            c
-        }
-    });
+    let cap =
+        cap.map(|c| if kind == CompilerKind::Kiln { c.with_kiln_stack(&spec.args) } else { c });
     let rss_file = scratch.join("rss.txt");
     let mut p = Point { n, wall_ms: f64::INFINITY, ..Point::default() };
     for _ in 0..runs.max(1) {

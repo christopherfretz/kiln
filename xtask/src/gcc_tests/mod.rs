@@ -207,7 +207,7 @@ impl Tool {
             .current_dir(&self.scratch);
         let mut cap = MemLimit::from_mib(2048);
         if self.role == Role::Kiln {
-            cap = cap.map(|m| m.plus(process::kiln_stack_reservation_mib(unit)));
+            cap = cap.map(|m| m.with_kiln_stack(unit));
         }
         let mut limited =
             process::limited_compiler(&c, cap, CompilerKind::from_version_line(&self.version));
@@ -407,7 +407,7 @@ impl Tool {
         let mut c = self.command();
         c.args(args).current_dir(dir);
         let limit = match self.role {
-            Role::Kiln => case.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(args))),
+            Role::Kiln => case.mem.map(|m| m.with_kiln_stack(args)),
             _ => case.mem,
         };
         let mut c =

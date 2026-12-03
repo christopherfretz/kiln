@@ -9538,25 +9538,24 @@ instantiation report has no row for what follows the fatal).
   frame. With less than 1 MiB remaining, the fatal error is "kiln:
   stack exhausted during template instantiation; reduce nesting or raise
   -fkiln-stack-size", followed by the instantiation stack.
-- The sema thread is spawned with `-fkiln-stack-size`, default 256 MiB.
-  This is reserved address space; pages are committed lazily.
-- `stress/template-depth-1024.cpp` asserts that depth 1024 of the worst
-  bench pattern uses less than ¼ of the default stack.
+- The sema thread uses the stack selected by the driver or
+  `-fkiln-stack-size`. This reserves address space and commits pages
+  lazily.
 
 *Landed (WP-086).*
 - `kiln_sema::stack_guard`: `StackGuard { base, size }` is installed per
   thread (`StackGuard::install(size)`, a thread-local) by the driver's
   `main` on the compiling thread; a thread without one (unit tests,
   library callers) never trips. The red zone is 1 MiB (`RED_ZONE`).
-- **Default 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below), not
-  256 MiB: one instantiation level of the `R<N>::v` chain costs up to
-  ~300 KiB in a debug build, so 256 MiB does not reach the default depth
-  1024 there. `-fkiln-stack-size=N[K|M|G]` (last valid one wins; values
-  below 4 MiB are raised to 4 MiB; a malformed value is
-  `drv_invalid_value`). On Linux a finite soft address-space limit reduces
-  the default to one quarter of the limit, clamped to 4 MiB–1 GiB. The
-  driver test exercises 4,096 nested constexpr calls under a 768 MiB cap
-  with the default stack and `-fconstexpr-depth=8192`.
+- **Default up to 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below). On
+  Linux a finite soft address-space limit selects one quarter of the
+  limit, clamped to 4 MiB–1 GiB. An unlimited or unavailable limit uses
+  1 GiB. The last valid `-fkiln-stack-size=N[K|M|G]` overrides the default.
+  Values below 4 MiB are raised to 4 MiB and a malformed value is
+  `drv_invalid_value`. The `R<1023>::v` chain compiles with a 64 MiB stack
+  in a debug build. The driver test exercises 4,096 nested constexpr
+  calls under a 768 MiB cap with the default stack and
+  `-fconstexpr-depth=8192`.
 - The fatal is `sema_stack_exhausted`: "kiln: stack exhausted during
   {parsing|template instantiation|constant evaluation}; reduce nesting
   or raise -fkiln-stack-size", where the phase is the checking site:
@@ -9577,7 +9576,8 @@ instantiation report has no row for what follows the fatal).
   frame push or the Oven entry for `N - 1` trips first depends on frame
   sizes). Both are `skip(clang)`: clang stops at its
   bracket depth (256) and its own depth/stack handling instead.
-- With the default 1 GiB, 50,000 parentheses parse without a trip
+- With an unlimited address space and the default 1 GiB stack, 50,000
+  parentheses parse without a trip
   (debug 0.11 s); depth 100000 hits `-ftemplate-depth` in release and
   the guard (during constant evaluation, at depth ~22,500) in debug.
 - The native stack each depth limit costs per level (instantiation
@@ -10209,10 +10209,9 @@ first instead of emitting them (§5.7).
     (default 10, 0 = all) and `-fkiln-instantiation-report[=all|json|text]`
     (the report goes to stderr; timing only with the flag);
     `ArgError::InvalidFlagValue` maps to `drv_invalid_value`;
-  - `main` runs the compile on a thread with a 1 GiB reserved stack.
-    *WP-086:* this is now the Q4 sema thread, sized by
-    `-fkiln-stack-size` (default 1 GiB) with `StackGuard` installed
-    (§10.3).
+  - `main` runs the compile on the Q4 sema thread with `StackGuard`
+    installed. Its stack defaults to up to 1 GiB and
+    `-fkiln-stack-size` overrides it (§10.3).
 - `kiln_diag`: the instantiation notes, `sema_template_recursion_depth`
   (fatal), the undefined-template, arity, argument-kind, nested-name and
   `typename` errors, appended at the end of the tables.
@@ -12062,9 +12061,9 @@ Each question has a recommendation (R).
    256 MiB reserved stack, plus `StackGuard` with a 1 MiB red zone. The
    alternative is a `stacker`-style segmented stack, which needs `unsafe`
    in a dependency and conflicts with the unsafe policy.
-   **Decided (WP-086):** the dedicated thread and `StackGuard` as
-   recommended, with a **1 GiB** default: a debug build needs more than
-   256 MiB for depth 1024, and the reservation costs only address space.
+   **Decided (WP-086, WP-4077):** the dedicated thread and `StackGuard`
+   with a default of up to 1 GiB. A finite Linux address-space limit
+   reduces the reservation (§10.3).
 5. **Q5: Oven reentrancy (R-OVEN-1) and `EvalKind::Constraint`.** **R:**
    the Oven owner confirms that nested evaluation from bridge callbacks
    works (`ensure_body(…, &mut Oven)`). Otherwise fall back to "no

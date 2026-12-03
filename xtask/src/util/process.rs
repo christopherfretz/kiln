@@ -12,6 +12,7 @@
 //! [`run_step`] runs a cargo step the same way, but without a timeout or a
 //! jobserver token, and is stopped with `SIGTERM` before `SIGKILL`.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -124,10 +125,10 @@ impl MemLimit {
         (mib > 0).then_some(Self { mib })
     }
 
-    /// The cap raised by `extra_mib` (saturating).
+    /// The compile budget plus the stack Kiln reserves under this cap.
     #[must_use]
-    pub fn plus(self, extra_mib: u64) -> Self {
-        Self { mib: self.mib.saturating_add(extra_mib) }
+    pub fn with_kiln_stack<S: AsRef<OsStr>>(self, args: &[S]) -> Self {
+        Self { mib: self.mib.saturating_add(kiln_stack_reservation_mib(self.mib, args)) }
     }
 
     /// `cmd` run under this cap: same program, arguments, working directory
@@ -281,8 +282,6 @@ pub fn limited_compiler(cmd: &Command, limit: Option<MemLimit>, kind: CompilerKi
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 mod arena_tests {
-    use std::ffi::OsStr;
-
     use super::*;
 
     fn arena_max(cmd: &Command) -> Option<(&OsStr, Option<&OsStr>)> {
@@ -321,10 +320,9 @@ mod arena_tests {
     }
 }
 
-/// The stack allowance added to the cap of Kiln compiles: the last valid
-/// `-fkiln-stack-size=N[K|M|G]` in `args`, else 1 GiB. Kiln can reserve a
-/// smaller default under a finite limit (spec/sema-templates.md Q4).
-pub fn kiln_stack_reservation_mib<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> u64 {
+/// The stack allowance of a Kiln compile, in MiB. Explicit flags use
+/// the same minimum and last-valid rule as the driver's stack parser.
+fn kiln_stack_reservation_mib<S: AsRef<OsStr>>(budget: u64, args: &[S]) -> u64 {
     const DEFAULT_MIB: u64 = 1024;
     const MIN_MIB: u64 = 4;
     let parse = |v: &str| -> Option<u64> {
@@ -342,7 +340,16 @@ pub fn kiln_stack_reservation_mib<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> u64 
         .rev()
         .filter_map(|a| a.as_ref().to_str()?.strip_prefix("-fkiln-stack-size="))
         .find_map(parse)
-        .unwrap_or(DEFAULT_MIB)
+        .unwrap_or_else(|| {
+            // On Linux the driver reserves a quarter of the combined
+            // cap. One third of the compile budget is that same share,
+            // rounded up to match the harness's MiB cap.
+            if cfg!(target_os = "linux") {
+                budget.div_ceil(3).clamp(MIN_MIB, DEFAULT_MIB)
+            } else {
+                DEFAULT_MIB
+            }
+        })
 }
 
 /// Did a process that ended with `status` and wrote `stderr` fail because an
@@ -1383,7 +1390,6 @@ mod tests {
         assert_eq!(MemLimit::from_mib(0), None);
         let o = run(&mut limited(&c, None), Duration::from_secs(10)).unwrap();
         assert!(o.stdout_str().ends_with("|unlimited\n"), "{}", o.stdout_str());
-        assert_eq!(MemLimit { mib: 10 }.plus(1024), MemLimit { mib: 1034 });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1456,25 +1462,30 @@ mod tests {
 
     #[test]
     fn kiln_stack_reservation() {
-        assert_eq!(kiln_stack_reservation_mib::<&str>(&[]), 1024);
-        assert_eq!(kiln_stack_reservation_mib(&["-O2", "-fkiln-stack-size=8M"]), 8);
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=2G"]), 2048);
+        let small_default = if cfg!(target_os = "linux") { 86 } else { 1024 };
+        let min_default = if cfg!(target_os = "linux") { 4 } else { 1024 };
+        let below_max = if cfg!(target_os = "linux") { 1023 } else { 1024 };
+        let capped = |mib| MemLimit { mib };
+        assert_eq!(capped(256).with_kiln_stack::<&str>(&[]).mib, 256 + small_default);
+        assert_eq!(capped(1).with_kiln_stack::<&str>(&[]).mib, 1 + min_default);
+        assert_eq!(capped(3069).with_kiln_stack::<&str>(&[]).mib, 3069 + below_max);
+        assert_eq!(capped(3070).with_kiln_stack::<&str>(&[]).mib, 4094);
+        assert_eq!(capped(8192).with_kiln_stack::<&str>(&[]).mib, 9216);
+        assert_eq!(capped(u64::MAX).with_kiln_stack::<&str>(&[]).mib, u64::MAX);
+        assert_eq!(capped(256).with_kiln_stack(&["-O2", "-fkiln-stack-size=8M"]).mib, 264);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=2G"]).mib, 2304);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=100k"]).mib, 260);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=5242881"]).mib, 262);
+        // The last valid one wins, as in Kiln; an invalid one is skipped.
         assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=100k"]),
-            4,
-            "raised to the minimum"
-        );
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=5242881"]), 6, "rounded up");
-        // The last valid one wins, as in kiln; an invalid one is skipped.
-        assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=64M", "-fkiln-stack-size=x"]),
-            64
+            capped(256).with_kiln_stack(&["-fkiln-stack-size=64M", "-fkiln-stack-size=x"]).mib,
+            320
         );
         assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=64M", "-fkiln-stack-size=32M"]),
-            32
+            capped(256).with_kiln_stack(&["-fkiln-stack-size=64M", "-fkiln-stack-size=32M"]).mib,
+            288
         );
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=0"]), 1024);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=0"]).mib, 256 + small_default);
     }
 
     #[test]

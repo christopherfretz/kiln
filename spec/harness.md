@@ -1633,10 +1633,13 @@ has an **address-space cap** (`RLIMIT_AS`), on by default:
   unchanged and independent.
 - **Kiln's stack allowance.** The cap for Kiln as the compiler under
   test or the oracle is the budget plus the stack allowance. The allowance
-  is the command's last valid `-fkiln-stack-size=` (rounded up to MiB, with
-  a minimum of 4 MiB), or 1024 MiB by default. Under a finite Linux
-  address-space limit, Kiln may reserve a smaller default stack
-  (`spec/sema-templates.md` §10.3). Test binaries get the bare cap.
+  is the command's last valid `-fkiln-stack-size=`, rounded up to MiB
+  with a minimum of 4 MiB. Otherwise on Linux the allowance is one
+  third of the capped compile's budget, rounded up to MiB and clamped
+  to 4–1024 MiB. This matches the driver's default reservation of one
+  quarter of the combined cap, within MiB rounding
+  (`spec/sema-templates.md` §10.3). Other platforms retain the 1024 MiB
+  default allowance. Test binaries get the bare cap.
 - **glibc arenas** (WP-4074, WP-4077). On Linux with glibc, the harness
   defaults `MALLOC_ARENA_MAX` to 1 for capped Kiln compiler and oracle
   invocations in conformance, external, GCC, libc++, libstdc++, Kiln Hod,

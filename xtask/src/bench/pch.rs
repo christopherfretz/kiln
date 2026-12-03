@@ -494,13 +494,7 @@ fn source_hash(root: &Path, case: &Case, v: Variant) -> Result<String, String> {
 }
 
 fn cap_for(cx: &Ctx<'_>, s: &Subject, args: &[String]) -> Option<process::MemLimit> {
-    cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln {
-            l.plus(process::kiln_stack_reservation_mib(args))
-        } else {
-            l
-        }
-    })
+    cx.mem_limit.map(|l| if s.id.kind == CompilerKind::Kiln { l.with_kiln_stack(args) } else { l })
 }
 
 /// One unmeasured compile: `Ok(stderr)` on success, `Err(why)` otherwise.

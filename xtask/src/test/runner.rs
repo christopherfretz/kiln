@@ -1222,7 +1222,7 @@ impl Test<'_> {
             return Some(cap);
         }
         let args: Vec<_> = cmd.get_args().collect();
-        Some(cap.plus(process::kiln_stack_reservation_mib(&args)))
+        Some(cap.with_kiln_stack(&args))
     }
 
     /// Runs a compiler (`who`, for messages) under its cap, once. Failing to

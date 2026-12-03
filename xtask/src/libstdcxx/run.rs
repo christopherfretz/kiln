@@ -179,7 +179,7 @@ pub fn run_header(cfg: &Config, header: &str, index: usize) -> HeaderResult {
         .args(cfg.common_flags())
         .arg(&src);
     let kiln_args: Vec<_> = kiln.get_args().map(std::ffi::OsStr::to_os_string).collect();
-    let kiln_limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&kiln_args)));
+    let kiln_limit = cfg.mem.map(|m| m.with_kiln_stack(&kiln_args));
     let k = compile(cfg, kiln, &dir, kiln_limit, cfg.kiln_kind);
     let c = cfg.clang.as_ref().map(|clang| {
         let mut cmd = Command::new(clang);
