@@ -7540,6 +7540,7 @@ constant and never look at the operand.
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |
+| default arguments (`CXXDefaultArgExpr`) and default member initializers (`CXXDefaultInitExpr`) ([expr.call], [except.spec]/6) | yes (WP-4216): both `resolve_operand_exc_specs` and `can_throw` descend into `ast.default_arg_expr` / `ast.default_init_expr`, covering conversions, temporaries, destructors of default-argument temporaries, `__LINE__`-dependent default arguments, nested default arguments, and aggregate default member initializers (`tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`) |
 
 The operands of nested `sizeof`, `alignof` and `noexcept` are not
 looked at (they are unevaluated). An erroneous operand gives an error

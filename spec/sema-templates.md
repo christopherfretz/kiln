@@ -7382,11 +7382,25 @@ For `template<> R f<args>(params)` or `template<> R f(params)`, and for
      specification matches `noexcept(false)`. The check comes after the
      after-instantiation check (§4.5).
    Tests: `tests/conformance/temp.explicit/exception-spec-match.cpp`,
-   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`.
-   Left: a friend whose noexcept-specifier waits for the end of its
-   class is not compared, where clang checks it later. Instantiating an
-   explicit instantiation definition does not instantiate a pending
-   specification, which clang does in `InstantiateFunctionDefinition`.
+   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`,
+   `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`,
+   `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`.
+   (WP-4234a/b) When a friend naming a specialization has a late-parsed
+   `noexcept(...)`, `declare_friend_spec` / `instantiate_friend_spec` resolves
+   the specialization's exception specification before befriending it (with
+   delayed-access checks matching `access_start()` so an outer declaration's
+   delay point never swallows the instantiation's access checks), and
+   `act_on_friend_exception_spec` compares the replayed specification against
+   it at the end of the class. A qualified friend declaration naming a member
+   function also delays its parenthesized `noexcept(...)` to the befriending
+   class's complete-class context (re-entering a namespace qualifier's scope
+   for `[basic.lookup.unqual]/6` lookup while keeping `ctx` on the class), and
+   `check_delayed_exc_equiv` resolves a pending uninstantiated specification on
+   the befriended member only once the delayed specification is replayed after
+   friendship has been granted.
+   Left: instantiating an explicit instantiation definition does not
+   instantiate a pending specification, which clang does in
+   `InstantiateFunctionDefinition`.
 3. Take the most specialized of those that succeed (§6.7).
 4. If none or several remain, the errors are clang's: "no function
    template matches function template specialization 'f'" and
