@@ -12,7 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Covered concrete template substitutions record a written-reference row
   or a miss tied to the nearest written template when no row key is
-  available.
+  available. If the template cannot be identified, the miss names the
+  translation unit.
 
 ### Fixed (WP-4189)
 

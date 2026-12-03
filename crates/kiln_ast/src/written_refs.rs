@@ -1687,10 +1687,8 @@ pub const SPEC_BUILTIN: u8 = 32;
 pub enum PendingSpec {
     /// Record a row for this specialization.
     Row(DeclId),
-    /// Record a miss for this written template if no key row covers it.
+    /// Record a miss with this key if no substitution row covers it.
     Miss(DeclId),
-    /// The recording context has yet to establish a written owner.
-    Unowned,
 }
 
 /// A per-specialization row a recording site could not place
@@ -1702,7 +1700,8 @@ pub enum PendingSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
     /// The row's specialization key (§18.9.2), or the nearest written
-    /// template when no specialization key exists.
+    /// template when no specialization key exists. The translation unit
+    /// is the key when the recording site cannot identify a written owner.
     pub spec: DeclId,
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
@@ -4395,7 +4394,11 @@ impl WrittenRefs {
             .iter()
             .map(|m| {
                 let mut l = format!("spec-miss  {} spec=", pos(m.at));
-                Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                if m.spec == ast.tu {
+                    l.push_str("(translation unit)");
+                } else {
+                    Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                }
                 l.push('\n');
                 l
             })

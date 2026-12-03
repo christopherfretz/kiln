@@ -502,8 +502,8 @@ mod tests {
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
     use kiln_ast::written_refs::{
-        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SubstKind, SubstRef, WrittenRef,
-        WrittenRefId,
+        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SubstKind, SubstRef,
+        WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId};
     use kiln_source::{Loc, Span};
@@ -554,6 +554,28 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
+        }
+    }
+
+    #[test]
+    fn a_concrete_resolution_without_a_written_owner_marks_the_unit() {
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let tu = s.ast.tu;
+                let at = Loc::from_raw(5);
+                let poi = Loc::from_raw(9);
+                assert!(s.push_inst_frame(FrameKind::DefaultArgChecking, tu, tu, poi));
+                s.note_written_spec_miss(at, false);
+                assert!(s.ast.written_refs.spec_misses().is_empty());
+                s.note_written_spec_miss(at, true);
+                s.note_written_spec_miss(Loc::INVALID, true);
+                s.pop_inst_frame();
+                assert_eq!(
+                    s.ast.written_refs.spec_misses(),
+                    &[SpecMiss { spec: tu, at }, SpecMiss { spec: tu, at: poi }]
+                );
+            });
         }
     }
 

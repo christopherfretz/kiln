@@ -44,14 +44,15 @@ enum SpecExemption {
     FailedSubstitution,
     DiscardedTrial,
     PartialSpecDeductionWithoutKeys,
+    /// Temporary silent drop for a current-instantiation member name in
+    /// an out-of-line definition's leading type (WP-4212).
+    DefinitionTimeRebuild,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum MissingSpecRow {
     Miss(DeclId),
     Exempt(SpecExemption),
-    DefinitionTimeRebuild,
-    NoWrittenOwner,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -373,8 +374,7 @@ impl Sema<'_, '_> {
         } else if keys.key.is_none() {
             match self.missing_spec_row(Some(w), true) {
                 MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
-                MissingSpecRow::Exempt(_) | MissingSpecRow::DefinitionTimeRebuild => None,
-                MissingSpecRow::NoWrittenOwner => Some(PendingSpec::Unowned),
+                MissingSpecRow::Exempt(_) => None,
             }
         } else {
             None
@@ -544,13 +544,25 @@ impl Sema<'_, '_> {
     }
 
     fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
+        let at = if owner == self.ast.tu && !at.is_valid() {
+            self.inst
+                .stack
+                .frames
+                .iter()
+                .rev()
+                .map(|f| f.poi)
+                .find(|at| at.is_valid())
+                .unwrap_or(at)
+        } else {
+            at
+        };
         self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
         self.capture_written_memo_miss(at);
     }
 
     fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
         if self.in_written_current_instantiation_rebuild() {
-            return MissingSpecRow::DefinitionTimeRebuild;
+            return MissingSpecRow::Exempt(SpecExemption::DefinitionTimeRebuild);
         }
         if !concrete {
             return MissingSpecRow::Exempt(SpecExemption::FailedSubstitution);
@@ -568,7 +580,7 @@ impl Sema<'_, '_> {
         {
             return MissingSpecRow::Exempt(SpecExemption::PartialSpecDeductionWithoutKeys);
         }
-        if let Some(owner) = self
+        let owner = self
             .inst
             .stack
             .frames
@@ -576,10 +588,8 @@ impl Sema<'_, '_> {
             .rev()
             .find_map(|f| self.written_template_owner(f.template))
             .or_else(|| w.and_then(|w| self.lexical_written_template(w)))
-        {
-            return MissingSpecRow::Miss(owner);
-        }
-        MissingSpecRow::NoWrittenOwner
+            .unwrap_or(self.ast.tu);
+        MissingSpecRow::Miss(owner)
     }
 
     fn lexical_written_template(&self, w: WrittenRefId) -> Option<DeclId> {
@@ -601,16 +611,9 @@ impl Sema<'_, '_> {
             MissingSpecRow::Exempt(
                 SpecExemption::FailedSubstitution
                 | SpecExemption::DiscardedTrial
-                | SpecExemption::PartialSpecDeductionWithoutKeys,
-            )
-            | MissingSpecRow::DefinitionTimeRebuild => {}
-            MissingSpecRow::NoWrittenOwner => {
-                debug_assert!(
-                    false,
-                    "covered substitution at {at:?} has no written template: {w:?}, {:?}",
-                    self.inst.stack.frames.last().map(|f| f.kind)
-                );
-            }
+                | SpecExemption::PartialSpecDeductionWithoutKeys
+                | SpecExemption::DefinitionTimeRebuild,
+            ) => {}
         }
     }
 
