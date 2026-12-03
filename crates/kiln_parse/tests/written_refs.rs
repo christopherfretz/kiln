@@ -6522,6 +6522,60 @@ int run() { return C<A>{}.f(); }\n";
     }
 }
 
+/// WP-4212 will replace these temporary silent drops with resolved pattern entries.
+#[test]
+fn definition_time_rebuild_silently_drops_current_instantiation_members() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let cases = [
+        (
+            "template<class T> struct C { using type = int; type f(); };\n\
+             template<class T> typename C<T>::type C<T>::f() { return 0; }\n\
+             int run() { C<int> c; return c.f(); }\n",
+            (2, 34),
+            "type",
+        ),
+        (
+            "struct A { static constexpr int value = 2; };\n\
+             template<class T> struct C { static constexpr int N = sizeof(T); decltype(N + T::value) h(); };\n\
+             template<class T> decltype(C<T>::N + T::value) C<T>::h() { return 0; }\n\
+             int run() { C<A> c; return c.h(); }\n",
+            (3, 34),
+            "N",
+        ),
+        (
+            "template<class T> struct C { using type = int; static type sm; };\n\
+             template<class T> typename C<T>::type C<T>::sm = 0;\n\
+             int run() { return C<int>::sm; }\n",
+            (2, 34),
+            "type",
+        ),
+    ];
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        for (src, position, name) in cases {
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let (id, entry) = refs
+                    .iter()
+                    .find(|(_, r)| {
+                        line_col(sm, r.range.lo) == position && sm.span_text(r.range) == Some(name)
+                    })
+                    .expect("the current-instantiation member's pattern row");
+                assert!(entry.entity.is_none());
+                assert_ne!(entry.flags & REF_DEPENDENT, 0);
+                assert!(refs.specs_of(id).next().is_none());
+                assert!(
+                    refs.subst_keys()
+                        .all(|(key, _)| { refs.subst_rows(key).iter().all(|row| row.entry != id) })
+                );
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            });
+        }
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal
@@ -6599,12 +6653,17 @@ template <class T> int f(T t) { return t.val + (t + t); }
         misses.len() >= 3,
         "expected misses for dropped `t.val`, outer `+`, and inner `+`, got {misses:?}"
     );
-    let miss_locs: Vec<(u32, u32)> = misses.iter().map(|m| line_col(&sm, m.at)).collect();
     // Line 2: `template <class T> int f(T t) { return t.val + (t + t); }`
     // `val` is at col 42, outer `+` at col 46, inner `+` at col 51.
-    assert!(miss_locs.contains(&(2, 42)), "missing `val` expr miss in {miss_locs:?}");
-    assert!(miss_locs.contains(&(2, 46)), "missing outer `+` oper miss in {miss_locs:?}");
-    assert!(miss_locs.contains(&(2, 51)), "missing inner `+` oper miss in {miss_locs:?}");
+    for position in [(2, 42), (2, 46), (2, 51)] {
+        let miss = misses
+            .iter()
+            .find(|m| line_col(&sm, m.at) == position)
+            .unwrap_or_else(|| panic!("missing expression miss at {position:?} in {misses:?}"));
+        assert_ne!(miss.spec, tu.ast.tu, "the function specialization owns this miss");
+        assert!(tu.ast.spec_info(miss.spec).is_some());
+    }
+    let miss_locs: Vec<(u32, u32)> = misses.iter().map(|m| line_col(&sm, m.at)).collect();
 
     // Verify those expression/operator `SpecMiss` entries round-trip through
     // the PCH snapshot `WrittenRefsSection` identically.

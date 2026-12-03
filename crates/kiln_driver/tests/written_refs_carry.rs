@@ -19,6 +19,7 @@
 
 mod scratch;
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -437,9 +438,56 @@ fn without_key_lines(dump: &str) -> String {
     out
 }
 
-/// spec/ast.md §18.14.8: the sub-switch `-fkiln-written-ref-keys`
-/// changes no line of the dump but its own, on every compiling file of
-/// the corpus: with keys on, the only lines added are key lines.
+/// Compare the ordinary dump byte for byte, allowing a miss to disappear
+/// only if an actual concrete keyed row names its occurrence and owner.
+fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
+    let plain_on = without_key_lines(on);
+    if plain_on == off {
+        return Ok(());
+    }
+
+    let still_missing: HashSet<_> =
+        plain_on.lines().filter(|l| l.starts_with("spec-miss  ")).collect();
+    let mut plain_off = String::with_capacity(off.len());
+    for line in off.lines() {
+        if let Some((at, owner)) =
+            line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
+            && !still_missing.contains(line)
+        {
+            if !on.lines().any(|l| keyed_row_covers_miss(l, at, owner)) {
+                return Err(format!(
+                    "miss disappeared without a matching concrete keyed row: {line}"
+                ));
+            }
+        } else {
+            plain_off.push_str(line);
+            plain_off.push('\n');
+        }
+    }
+    if plain_off != plain_on {
+        return Err("the ordinary dump changed".to_owned());
+    }
+    Ok(())
+}
+
+fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
+    if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
+        return false;
+    }
+    let Some((row, key)) = line.split_once(" key=") else { return false };
+    let Some((_, target)) = row.split_once(" -> ") else { return false };
+    if matches!(target, "(dependent)" | "(unresolved)") {
+        return false;
+    }
+    // The key's kind precedes the owner and its arguments follow it.
+    key.split_once(':')
+        .and_then(|(_, key)| key.strip_prefix(owner))
+        .is_some_and(|args| args.starts_with('<'))
+}
+
+/// spec/ast.md §18.14.8: observing substitution keys preserves the main
+/// entries and ordinary specialization rows on every compiling corpus file.
+/// A miss can disappear only when a concrete key covers the same resolution.
 #[test]
 fn keys_leave_the_corpus_dump_unchanged() {
     let dir = scratch("keys-corpus");
@@ -476,10 +524,10 @@ fn keys_leave_the_corpus_dump_unchanged() {
             let _ = writeln!(failures, "{name}: exit {} / {}:\n{}", off.code, on.code, on.stderr);
             continue;
         }
-        if without_key_lines(&on.stdout) != off.stdout {
+        if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,
-                "{name}: the dump with keys differs\n--- off\n{}--- on\n{}",
+                "{name}: {problem}\n--- off\n{}--- on\n{}",
                 off.stdout, on.stdout
             );
         }
@@ -487,6 +535,31 @@ fn keys_leave_the_corpus_dump_unchanged() {
     }
     assert!(failures.is_empty(), "{failures}");
     assert!(checked >= 40, "only {checked} corpus files were compared");
+}
+
+/// Pin the comparison's sole exception with a concrete row in the dump
+/// format. The corpus also contains misses that persist in both modes.
+#[test]
+fn keys_can_cover_only_a_matching_miss() {
+    let ordinary = "5:17-5:21  type  'type' -> (dependent) in=P@5:8\n\
+                    5:17-5:21  type  'type' -> A::type@7:18 spec=P<A>@5:8\n";
+    let off = format!("spec-miss  5:17 spec=P@5:8\n{ordinary}");
+    let row = "5:17-5:21  type  'type' -> A::type@7:18 key=partial:P@5:8<A, void>\n";
+    let on = format!("{ordinary}{row}");
+    assert_eq!(compare_keys_dump(&off, &on), Ok(()));
+
+    for unrelated in [
+        row.replace("5:17-5:21", "5:16-5:20"),
+        row.replace("partial:P@5:8", "partial:P@5:9"),
+        row.replace("A::type@7:18", "(dependent)"),
+        row.replace("A::type@7:18", "(unresolved)"),
+        "keys  key=partial:P@5:8<A, void> rows=0\n".to_owned(),
+    ] {
+        assert!(compare_keys_dump(&off, &format!("{ordinary}{unrelated}")).is_err());
+    }
+    let changed = on.replace("spec=P<A>@5:8", "spec=P<B>@5:8");
+    assert!(compare_keys_dump(&off, &changed).is_err());
+    assert!(compare_keys_dump(ordinary, &off).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\

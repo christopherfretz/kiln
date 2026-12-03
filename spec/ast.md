@@ -6046,23 +6046,34 @@ a separate table: the main table keeps one entry per written name.
   there is no specialization row, or a `SpecMiss` when neither row can
   be placed. A specialization row may also have a keyed projection
   (§18.14.3). If a row cannot be placed because there is no specialization
-  key, its miss names the nearest written template. A repeated resolution
-  can reuse its existing row. The exemptions are a failed substitution
-  (SFINAE or a hard error), a discarded diagnostic-only trial, and,
-  temporarily, partial-specialization deduction with substitution keys
-  off. This temporary exemption applies only when the pattern
-  occurrence is known. When a successful partial match resolves a name
-  whose written occurrence cannot be located precisely, both modes
-  report a miss at the partial specialization's template-id.
+  key, its miss names the nearest written template. If the recording
+  site cannot identify a written owner, the miss uses the translation
+  unit as its key. A repeated resolution can reuse its existing row.
+  These are the exemptions:
+
+  - A failed substitution (SFINAE or a hard error).
+  - A discarded trial, including diagnostic trials, partial ordering,
+    and pack sweeps. A distinct instantiation started during a trial
+    still records its resolutions.
+  - Temporarily, partial-specialization deduction with substitution
+    keys off and a known pattern occurrence. When a successful partial
+    match resolves a name whose written occurrence cannot be located
+    precisely, both modes report a miss at the partial specialization's
+    template-id.
+  - `DefinitionTimeRebuild`: a qualified name in an out-of-line member's
+    leading return type or variable type that resolves to a member of
+    the current instantiation during the definition-time rebuild. It
+    records no resolution row and no miss. This temporary silent drop
+    will be removed by WP-4212.
+
   An unresolved recovery row for a hard error remains available as in
-  §18.9.3. A rebuild that stays dependent carries its pattern node to
-  the next substitution. An out-of-line member's declaration is rebuilt
-  in the current instantiation at definition time. This carries dependent
-  nodes forward for any later substitution.
+  §18.9.3. A still-dependent name can carry its pattern node to the next
+  substitution.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and
-  the source location, so a client can narrow its refusal.
+  the source location, so a client can narrow its refusal. A miss keyed
+  to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -6609,13 +6620,17 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   row table and the substitution has no exemption, with pattern nodes
   recorded. This includes a missing pattern node or the absence of a
   usable row key (WP-4192). `spec` is the specialization key the row
-  would have had, or the nearest written template if there is none.
+  would have had, or the nearest written template if there is none. It
+  is the translation unit when a written owner cannot be identified,
+  printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
   An implicit deduction guide's default argument uses its guide
   template as described in §18.9.2.
   `at` is the written occurrence (or the substitution's anchor if no
-  occurrence is available). An overload set awaits concrete selection
-  before its pending miss is recorded.
+  occurrence is available). A translation-unit miss with neither
+  takes the nearest frame's valid point of instantiation, if any.
+  An overload set awaits concrete selection before its pending miss
+  is recorded.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
