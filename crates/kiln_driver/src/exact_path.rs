@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_ast::Ast;
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::DeclKind;
 pub use kiln_ast::exact_map::{
     DeclMap, EditValidationError, FileEdit, FileIdentity, FloorViolation, MappedNsLookupEntry,
     MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind, NsLookupResult, TextReplacement,
@@ -31,14 +33,16 @@ use kiln_ast::exact_map::{
     is_before_in_tu, validate_and_apply_replacements, validate_paste_floor_in_p,
     validate_paste_floor_in_p_prime,
 };
-use kiln_ast::ids::DeclId;
+use kiln_ast::ids::{AttrId, DeclId, RawId as _, StringLitId};
 use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
 use kiln_lex::{Interner, LexOptions, Lexer, TokKind};
 use kiln_parse::ParseOptions;
 use kiln_pp::{LookupLog, MacroDefDigest, ObservedBuiltinMacroKind, ObservedDirectiveKind};
+pub use kiln_sema::AmbientField;
 use kiln_sema::target::Target;
-use kiln_sema::{OrderedPragmaEvent, PragmaStateEvent, PragmaStateSnapshot};
+use kiln_sema::{AmbientLog, ModulePhase, OrderedPragmaEvent};
+use kiln_source::symbol::Symbol;
 use kiln_source::{DirCache, FileId, Loc, Overlay, Resolved, SourceManager, SourcePathStyle};
 
 use crate::args::DriverMode;
@@ -137,12 +141,10 @@ pub struct ExactPathConfig {
     /// [`FileIdentity`], file-local byte span, kind, active/taken state, and
     /// 128-bit payload digest.
     observed_directives: Vec<ObservedDirectiveEntry>,
-    /// Declaration-affecting `STATE` pragma transition log recorded during `P`
-    /// (`#pragma pack`, `#pragma options align`, `#pragma ms_struct`,
-    /// `#pragma GCC visibility`, namespace visibility attributes,
-    /// `#pragma clang attribute`, `#pragma clang section`, FP pragmas),
-    /// compared at source vs destination of every [`MovedDecl`].
-    pragma_state_log: Vec<PragmaStateEvent>,
+    /// Declaration-entry/exit ambient-state log recorded during `P` (Rule
+    /// A-sample), compared at every entry of every [`MovedDecl`] (Rule A-equal)
+    /// and checked for ambient mutations by moved declarations (Rule A-inert).
+    ambient_log: AmbientLog,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order during `P`.
     ordered_pragmas: Vec<OrderedPragmaEvent>,
@@ -346,7 +348,7 @@ impl ExactPathConfig {
             fixed_date_time: fe.pp.date_time().cloned().unwrap_or_else(current_utc_date_time),
             timestamp_expansions: collect_timestamp_expansions(fe),
             observed_directives: collect_observed_directives(fe),
-            pragma_state_log: fe.pragma_state_log.to_vec(),
+            ambient_log: fe.ambient_log.clone(),
             ordered_pragmas: fe.ordered_pragmas.to_vec(),
             macro_events,
             macro_uses,
@@ -573,7 +575,7 @@ type LineFileUsesMap = BTreeMap<FileIdentity, Vec<(u32, Loc, LineFileMacroKind)>
 
 fn collect_macro_uses(fe: &FrontEnd<'_, '_>) -> (MacroUsesMap, Vec<String>) {
     let id_map = build_file_id_map(fe.sm);
-    let mut name_to_idx: HashMap<kiln_source::symbol::Symbol, u32> = HashMap::new();
+    let mut name_to_idx: HashMap<Symbol, u32> = HashMap::new();
     let mut names: Vec<String> = Vec::new();
     let mut by_file: MacroUsesMap = BTreeMap::new();
     for u in fe.pp.observed_macro_uses() {
@@ -718,6 +720,50 @@ pub struct MacroBindingMismatch {
     pub target: MacroBindingState,
 }
 
+/// Closed component of a moved declaration's enclosing lexical context that
+/// differed between `P` and `P'` (spec/ast.md §4.3.3, Rule A-chain).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LexicalContextComponent {
+    /// Translation-unit module region (none, global module fragment, purview of
+    /// module `M` + partition, or private module fragment).
+    ModuleRegion,
+    /// Enclosing `export` declaration (`export { ... }` or `export namespace`).
+    Export,
+    /// Enclosing linkage specification (`extern "C"` / `extern "C++"`).
+    LinkageSpec,
+    /// Attribute list on an enclosing namespace definition (`visibility`,
+    /// `type_visibility`, `abi_tag`, `deprecated`, ...).
+    NamespaceAttributes,
+    /// `inline` modifier on an enclosing namespace definition.
+    InlineNamespace,
+    /// Unnamed namespace (`namespace { ... }`) vs named namespace.
+    UnnamedNamespace,
+    /// Any other enclosing non-namespace declaration scope.
+    EnclosingScope,
+}
+
+impl LexicalContextComponent {
+    /// Stable lowercase identifier for structured diagnostics and reports.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ModuleRegion => "module_region",
+            Self::Export => "export",
+            Self::LinkageSpec => "linkage_spec",
+            Self::NamespaceAttributes => "namespace_attributes",
+            Self::InlineNamespace => "inline_namespace",
+            Self::UnnamedNamespace => "unnamed_namespace",
+            Self::EnclosingScope => "enclosing_scope",
+        }
+    }
+}
+
+impl fmt::Display for LexicalContextComponent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Closed, structured reason why an edit or moved declaration was refused with
 /// [`ExactPathError::InvalidMove`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -730,10 +776,26 @@ pub enum InvalidMoveReason {
     /// The `P'` error diagnostic multiset differed from `P`'s in either
     /// direction.
     DiagnosticErrorMismatch,
-    /// Active declaration-affecting `STATE` pragma (or system-header status)
-    /// differed between the moved declaration's source in `P` and destination
-    /// in `P'`.
-    PragmaStateMismatch,
+    /// Active ambient state (including pragma stacks, module visibility, or
+    /// system-header status) differed at an entry of a moved declaration
+    /// between `P` and `P'` (Rule A-equal).
+    AmbientStateMismatch {
+        /// Closed ambient-state field that differed.
+        field: AmbientField,
+    },
+    /// A moved declaration itself mutated ambient state in `P` or `P'` (Rule
+    /// A-inert), which would alter later kept declarations.
+    MovedDeclChangesAmbientState {
+        /// Closed ambient-state field mutated by the moved declaration.
+        field: AmbientField,
+    },
+    /// Enclosing lexical block chain (with plain namespace names erased) or
+    /// TU module region differed between source in `P` and destination in `P'`
+    /// (Rule A-chain).
+    LexicalContextMismatch {
+        /// Closed lexical-context component that differed.
+        component: LexicalContextComponent,
+    },
     /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) either
     /// lies between the moved declaration's source and destination in TU order
     /// or names an identifier the moved declaration declares.
@@ -1167,16 +1229,23 @@ pub fn run_exact_path<R: Send>(
                 &edited_meta,
             )?;
             validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
-            // Certify that every moved declaration lands under the exact same
-            // active `STATE` pragma state (pack, options align, ms_struct,
-            // GCC visibility, namespace visibility attributes, clang attribute
-            // expanded-token digest, clang section, file-scope FP pragmas) and
-            // system-header state (`#pragma GCC system_header`) as in P.
-            check_moved_pragma_states(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
             // Certify that no `ORDERED` pragma (`#pragma weak`,
             // `#pragma redefine_extname`) lies between a moved declaration's
             // source and destination or names an identifier it declares.
             check_moved_ordered_pragmas(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
+            // Rules A-chain, A-inert, and A-equal: enclosing lexical context
+            // (with plain namespace names erased) + TU module region,
+            // declaration ambient inertness, and sampled ambient-state +
+            // system-header equality across every entry of every moved decl.
+            check_moved_ambient_and_lexical(
+                p_ast,
+                p_sm,
+                p_config,
+                fe_prime,
+                &resolved_edits,
+                &edited_meta,
+                &resolved_moves,
+            )?;
             // Deny-by-default macro-environment and `__COUNTER__` check, plus
             // closed counted notes for `__LINE__`/`__FILE__`/`__BASE_FILE__`.
             let line_file_notes =
@@ -1525,16 +1594,247 @@ fn check_p_prime_error_multiset(
     Ok(())
 }
 
-/// Active declaration-affecting pragma state immediately before `loc` in
-/// translation-unit source order.
-fn pragma_state_at(sm: &SourceManager, log: &[PragmaStateEvent], loc: Loc) -> PragmaStateSnapshot {
-    let mut active = PragmaStateSnapshot::default();
-    for ev in log {
-        if is_before_in_tu(sm, ev.loc, loc) {
-            active = ev.state.clone();
+/// One semantically active enclosing lexical block frame along a declaration's
+/// lexical chain (plain named namespaces with no attributes/`inline` are erased
+/// so moves across namespaces of any nesting depth remain `Ok`; spec/ast.md
+/// §4.3.3, Rule A-chain).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LexicalFrame {
+    /// Non-plain namespace block (carries `inline`, unnamed, or attributes).
+    Namespace { inline: bool, unnamed: bool, attrs: Vec<(u16, u32, u32, Option<Vec<u8>>)> },
+    /// `extern "C"` / `extern "C++"` linkage specification.
+    LinkageSpec { lang: Option<kiln_ast::decl::LinkageLang> },
+    /// `export { ... }` / `export <decl>`.
+    Export,
+    /// Any other enclosing declaration scope (class, enum, function, requires-body).
+    OtherScope(DeclKind),
+}
+
+/// Translation-unit module region for Rule A-chain (spec/ast.md §4.3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ModuleRegion {
+    None,
+    GlobalModuleFragment,
+    Purview {
+        module: Option<String>,
+        partition: Option<String>,
+        kind: kiln_ast::modules::UnitKind,
+    },
+    PrivateFragment {
+        module: Option<String>,
+        partition: Option<String>,
+        kind: kiln_ast::modules::UnitKind,
+    },
+}
+
+/// Portable digest of all semantic attributes attached to namespace `ns`
+/// (zero `Loc`/`AttrId` values).
+fn portable_namespace_attrs(ast: &Ast, ns: DeclId) -> Vec<(u16, u32, u32, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(ns)) {
+        let n = ast.attrs.get(a);
+        let (a_val, b_val, bytes) =
+            if n.kind == AttrKind::VISIBILITY || n.kind == AttrKind::TYPE_VISIBILITY {
+                if n.a == u32::MAX {
+                    continue;
+                }
+                (n.a, n.b, None)
+            } else if n.kind == AttrKind::ABI_TAG {
+                let s = if n.a != 0 {
+                    Some(ast.symbols().as_str(Symbol::from_index(n.a)).as_bytes().to_vec())
+                } else {
+                    None
+                };
+                (0, 0, s)
+            } else if n.kind == AttrKind::DEPRECATED || n.kind == AttrKind::UNAVAILABLE {
+                let msg = StringLitId::from_raw(n.a).map(|s| ast.strings.bytes(s).to_vec());
+                (0, 0, msg)
+            } else {
+                (0, 0, None)
+            };
+        out.push((n.kind.0, a_val, b_val, bytes));
+    }
+    out
+}
+
+/// Walks outwards from `decl` through its enclosing lexical contexts, matching
+/// exhaustively on [`DeclKind`] (zero wildcard arm) so any new block-like kind
+/// must be classified for Rule A-chain.
+fn build_lexical_chain(
+    ast: &Ast,
+    ambient_log: &AmbientLog,
+    decl: DeclId,
+) -> (ModuleRegion, Vec<LexicalFrame>) {
+    let mut frames = Vec::new();
+    let mut cur = ast.decls.lexical_ctx(decl);
+    while let Some(d) = cur {
+        let node = ast.decls.get(d);
+        match node.kind() {
+            DeclKind::TranslationUnit => break,
+            DeclKind::Namespace => {
+                let inline =
+                    ast.decls.namespace(d).is_some_and(kiln_ast::decl::NamespaceData::is_inline);
+                let unnamed = node.name() == DeclName::EMPTY;
+                let attrs = portable_namespace_attrs(ast, d);
+                if inline || unnamed || !attrs.is_empty() {
+                    frames.push(LexicalFrame::Namespace { inline, unnamed, attrs });
+                }
+            }
+            DeclKind::LinkageSpec => {
+                let lang = ast.decls.scope(d).and_then(kiln_ast::decl::ScopeData::linkage_lang);
+                frames.push(LexicalFrame::LinkageSpec { lang });
+            }
+            DeclKind::Export => {
+                frames.push(LexicalFrame::Export);
+            }
+            kind @ (DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum
+            | DeclKind::Function
+            | DeclKind::CXXMethod
+            | DeclKind::CXXConstructor
+            | DeclKind::CXXDestructor
+            | DeclKind::CXXConversion
+            | DeclKind::CXXDeductionGuide
+            | DeclKind::RequiresExprBody) => {
+                frames.push(LexicalFrame::OtherScope(kind));
+            }
+            DeclKind::NamespaceAlias
+            | DeclKind::Empty
+            | DeclKind::FileScopeAsm
+            | DeclKind::UsingDirective
+            | DeclKind::Using
+            | DeclKind::UsingEnum
+            | DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow
+            | DeclKind::UsingPack
+            | DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename
+            | DeclKind::UnresolvedUsingIfExists
+            | DeclKind::Typedef
+            | DeclKind::TypeAlias
+            | DeclKind::EnumConstant
+            | DeclKind::Field
+            | DeclKind::IndirectField
+            | DeclKind::AccessSpec
+            | DeclKind::Friend
+            | DeclKind::FriendTemplate
+            | DeclKind::Var
+            | DeclKind::ParmVar
+            | DeclKind::ImplicitParam
+            | DeclKind::Binding
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+            | DeclKind::ClassTemplate
+            | DeclKind::FunctionTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::Concept
+            | DeclKind::BuiltinTemplate
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::ImplicitConceptSpecialization
+            | DeclKind::LifetimeExtendedTemporary
+            | DeclKind::TemplateParamObject
+            | DeclKind::StaticAssert
+            | DeclKind::Label
+            | DeclKind::ContractResultName
+            | DeclKind::ConstevalBlock => {}
+        }
+        cur = ast.decls.lexical_ctx(d);
+    }
+    frames.reverse();
+    let ms = &ambient_log.snapshot(ambient_log.primary_snap_idx(decl)).module_state;
+    let region = match ms.phase {
+        ModulePhase::Start => ModuleRegion::None,
+        ModulePhase::Gmf => ModuleRegion::GlobalModuleFragment,
+        ModulePhase::Purview => ModuleRegion::Purview {
+            module: ms.module.clone(),
+            partition: ms.partition.clone(),
+            kind: ms.unit_kind,
+        },
+        ModulePhase::Private => ModuleRegion::PrivateFragment {
+            module: ms.module.clone(),
+            partition: ms.partition.clone(),
+            kind: ms.unit_kind,
+        },
+    };
+    (region, frames)
+}
+
+/// Identifies the first [`LexicalContextComponent`] where two lexical chains
+/// differ, or `None` if identical.
+fn first_lexical_diff(
+    src: &(ModuleRegion, Vec<LexicalFrame>),
+    dst: &(ModuleRegion, Vec<LexicalFrame>),
+) -> Option<LexicalContextComponent> {
+    if src.0 != dst.0 {
+        return Some(LexicalContextComponent::ModuleRegion);
+    }
+    if src.1 == dst.1 {
+        return None;
+    }
+    let has_export = |v: &[LexicalFrame]| v.iter().any(|f| matches!(f, LexicalFrame::Export));
+    if has_export(&src.1) != has_export(&dst.1) {
+        return Some(LexicalContextComponent::Export);
+    }
+    let linkage_of = |v: &[LexicalFrame]| -> Vec<Option<kiln_ast::decl::LinkageLang>> {
+        v.iter()
+            .filter_map(|f| match f {
+                LexicalFrame::LinkageSpec { lang } => Some(*lang),
+                _ => None,
+            })
+            .collect()
+    };
+    if linkage_of(&src.1) != linkage_of(&dst.1) {
+        return Some(LexicalContextComponent::LinkageSpec);
+    }
+    let inline_count = |v: &[LexicalFrame]| {
+        v.iter().filter(|f| matches!(f, LexicalFrame::Namespace { inline: true, .. })).count()
+    };
+    if inline_count(&src.1) != inline_count(&dst.1) {
+        return Some(LexicalContextComponent::InlineNamespace);
+    }
+    let unnamed_count = |v: &[LexicalFrame]| {
+        v.iter().filter(|f| matches!(f, LexicalFrame::Namespace { unnamed: true, .. })).count()
+    };
+    if unnamed_count(&src.1) != unnamed_count(&dst.1) {
+        return Some(LexicalContextComponent::UnnamedNamespace);
+    }
+    fn ns_attrs(v: &[LexicalFrame]) -> Vec<&[(u16, u32, u32, Option<Vec<u8>>)]> {
+        v.iter()
+            .filter_map(|f| match f {
+                LexicalFrame::Namespace { attrs, .. } if !attrs.is_empty() => {
+                    Some(attrs.as_slice())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    if ns_attrs(&src.1) != ns_attrs(&dst.1) {
+        return Some(LexicalContextComponent::NamespaceAttributes);
+    }
+    // Same counts in different nesting order (e.g. `export` inside vs outside
+    // `extern "C"` or differing non-namespace enclosing scope).
+    for (a, b) in src.1.iter().zip(dst.1.iter()) {
+        if a != b {
+            return Some(match (a, b) {
+                (LexicalFrame::Export, _) | (_, LexicalFrame::Export) => {
+                    LexicalContextComponent::Export
+                }
+                (LexicalFrame::LinkageSpec { .. }, _) | (_, LexicalFrame::LinkageSpec { .. }) => {
+                    LexicalContextComponent::LinkageSpec
+                }
+                (LexicalFrame::Namespace { .. }, _) | (_, LexicalFrame::Namespace { .. }) => {
+                    LexicalContextComponent::NamespaceAttributes
+                }
+                (LexicalFrame::OtherScope(_), _) => LexicalContextComponent::EnclosingScope,
+            });
         }
     }
-    active
+    Some(LexicalContextComponent::EnclosingScope)
 }
 
 /// Enumerates every file-range base `Loc` in `sm` grouped by [`FileIdentity`].
@@ -1562,24 +1862,102 @@ fn file_range_bases_in_sm(sm: &SourceManager) -> BTreeMap<FileIdentity, Vec<Loc>
     out
 }
 
-/// Verifies that every moved declaration's destination in `P'` is under the
-/// exact same active declaration-affecting `STATE` pragma state (`#pragma pack`,
-/// `#pragma options align`, `#pragma ms_struct`, `#pragma GCC visibility`,
-/// namespace visibility attributes, `#pragma clang attribute` expanded token
-/// digest, `#pragma clang section`, file-scope FP pragmas) and system-header
-/// status (`#pragma GCC system_header`) as its original location in `P`.
-fn check_moved_pragma_states(
+/// Collects declarations with an extent falling inside `(file, [start, end])`,
+/// returning `(DeclId, start_offset, DeclKind, optional_ident_name)`.
+fn decls_in_file_span(
+    ast: &Ast,
+    sm: &SourceManager,
+    id_map: &BTreeMap<FileId, FileIdentity>,
+    target_file: &FileIdentity,
+    start: u32,
+    end: u32,
+) -> Vec<(DeclId, u32, DeclKind, Option<String>)> {
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        let Ok(fr) = ast.decl_extents.decl_file_range(d, sm) else {
+            continue;
+        };
+        if id_map.get(&fr.file) != Some(target_file) {
+            continue;
+        }
+        if fr.start >= start && fr.end <= end {
+            let n = ast.decls.get(d);
+            let name = n.name().as_ident().map(|s| ast.symbols().as_str(s).to_owned());
+            out.push((d, fr.start, n.kind(), name));
+        }
+    }
+    out
+}
+
+/// Enforces Rules **A-chain**, **A-inert**, and **A-equal** (plus system-header
+/// region equality) across every moved declaration and every edit span
+/// (spec/ast.md §4.3.3).
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive A-chain + A-inert + A-equal certification over moved declarations"
+)]
+fn check_moved_ambient_and_lexical(
     p_ast: &Ast,
     p_sm: &SourceManager,
     p_config: &ExactPathConfig,
     fe_prime: &FrontEnd<'_, '_>,
+    resolved_edits: &[ResolvedFileEdit],
+    edited_meta: &BTreeMap<FileIdentity, EditedFileMeta>,
     moves: &[ResolvedMove],
 ) -> Result<(), ExactPathError> {
+    let p_id_map = build_file_id_map(p_sm);
+    let pp_id_map = build_file_id_map(fe_prime.sm);
+
+    // Rule A-inert (non-DeclId mutations such as dropped `typedef __float128 _Float128;`):
+    // if an edit's removed span in P or inserted span in P' contains a recorded
+    // declaration-driven ambient mutation, refuse immediately.
+    for &(loc, field) in &p_config.ambient_log.decl_mutations {
+        if let Some((fid, off)) = p_sm.offset_of(loc)
+            && let Some(ident) = p_id_map.get(&fid)
+        {
+            for re in resolved_edits {
+                if &re.file == ident
+                    && re.replacements.iter().any(|r| r.start <= off && off < r.end)
+                {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: moves.first().map_or(p_ast.tu, |m| m.decl),
+                        reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                        detail: format!(
+                            "edited span removes a declaration that mutates ambient state `{field}`"
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    for &(loc, field) in &fe_prime.ambient_log.decl_mutations {
+        if let Some((fid, off)) = fe_prime.sm.offset_of(loc)
+            && let Some(ident) = pp_id_map.get(&fid)
+            && let Some(meta) = edited_meta.get(ident)
+            && meta.inserted_spans.iter().any(|&(s, e)| s <= off && off < e)
+        {
+            return Err(ExactPathError::InvalidMove {
+                decl: moves.first().map_or(p_ast.tu, |m| m.decl),
+                reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                detail: format!(
+                    "edited span inserts a declaration that mutates ambient state `{field}`"
+                ),
+            });
+        }
+    }
+
     if moves.is_empty() {
         return Ok(());
     }
+
     let pp_bases = file_range_bases_in_sm(fe_prime.sm);
     for m in moves {
+        let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm) else {
+            continue;
+        };
+        let Some(orig_file) = p_id_map.get(&orig_fr.file).cloned() else {
+            continue;
+        };
         let Some(ext) = p_ast.decl_extents.get(m.decl) else {
             continue;
         };
@@ -1587,35 +1965,174 @@ fn check_moved_pragma_states(
         if !orig_loc.is_file() {
             continue;
         }
-        let orig_state = pragma_state_at(p_sm, &p_config.pragma_state_log, orig_loc);
+
+        // Check Rule A-inert for every declaration inside `m`'s source extent in P
+        // and target extent in P', plus any non-DeclId decl_mutation inside them.
+        let p_in_move =
+            decls_in_file_span(p_ast, p_sm, &p_id_map, &orig_file, orig_fr.start, orig_fr.end);
+        for &(pd, _, _, _) in &p_in_move {
+            if let Some(field) = p_config.ambient_log.changed_by_decl(pd) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                    detail: format!(
+                        "moved declaration mutates ambient state `{field}` in P (Rule A-inert)"
+                    ),
+                });
+            }
+        }
+        for &(loc, field) in &p_config.ambient_log.decl_mutations {
+            if let Some((fid, off)) = p_sm.offset_of(loc)
+                && p_id_map.get(&fid) == Some(&orig_file)
+                && orig_fr.start <= off
+                && off < orig_fr.end
+            {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                    detail: format!(
+                        "moved declaration contains a side effect mutating ambient state `{field}` in P (Rule A-inert)"
+                    ),
+                });
+            }
+        }
+
+        let pp_in_move = decls_in_file_span(
+            fe_prime.ast,
+            fe_prime.sm,
+            &pp_id_map,
+            &m.target_file,
+            m.target_start,
+            m.target_end,
+        );
+        for &(ppd, _, _, _) in &pp_in_move {
+            if let Some(field) = fe_prime.ambient_log.changed_by_decl(ppd) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                    detail: format!(
+                        "moved declaration mutates ambient state `{field}` in P' (Rule A-inert)"
+                    ),
+                });
+            }
+        }
+        for &(loc, field) in &fe_prime.ambient_log.decl_mutations {
+            if let Some((fid, off)) = fe_prime.sm.offset_of(loc)
+                && pp_id_map.get(&fid) == Some(&m.target_file)
+                && m.target_start <= off
+                && off < m.target_end
+            {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::MovedDeclChangesAmbientState { field },
+                    detail: format!(
+                        "moved declaration contains a side effect mutating ambient state `{field}` in P' (Rule A-inert)"
+                    ),
+                });
+            }
+        }
+
+        // Locate primary counterpart `d'` in `P'` inside the moved target span.
+        let p_kind = p_ast.decls.get(m.decl).kind();
+        let p_name =
+            p_ast.decls.get(m.decl).name().as_ident().map(|s| p_ast.symbols().as_str(s).to_owned());
+        let primary_pp = pp_in_move
+            .iter()
+            .filter(|&&(_, _, k, ref nm)| k == p_kind && nm == &p_name)
+            .min_by_key(|&&(_, s, _, _)| s.saturating_sub(m.target_start))
+            .map(|&(d, _, _, _)| d);
+
+        // Rule A-chain: compare enclosing lexical context chain (plain
+        // namespace names erased) + TU module region.
+        if let Some(pp_decl) = primary_pp {
+            let src_chain = build_lexical_chain(p_ast, &p_config.ambient_log, m.decl);
+            let dst_chain = build_lexical_chain(fe_prime.ast, fe_prime.ambient_log, pp_decl);
+            if let Some(component) = first_lexical_diff(&src_chain, &dst_chain) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: m.decl,
+                    reason: InvalidMoveReason::LexicalContextMismatch { component },
+                    detail: format!(
+                        "enclosing lexical context `{component}` differs between source ({src_chain:?}) and destination ({dst_chain:?})"
+                    ),
+                });
+            }
+        }
+
+        // Region flag treated as ambient (spec/ast.md §4.3.3): system-header status.
         let orig_sys = p_sm.is_in_system_header(orig_loc);
-        let Some(bases) = pp_bases.get(&m.target_file) else {
-            continue;
-        };
-        for &base in bases {
-            let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+        if let Some(bases) = pp_bases.get(&m.target_file) {
+            for &base in bases {
+                let Some(target_loc) = fe_prime.sm.loc_in_range_of(base, m.target_start) else {
+                    continue;
+                };
+                let target_sys = fe_prime.sm.is_in_system_header(target_loc);
+                if orig_sys != target_sys {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: m.decl,
+                        reason: InvalidMoveReason::AmbientStateMismatch {
+                            field: AmbientField::SystemHeader,
+                        },
+                        detail: format!(
+                            "system-header state differs between moved declaration's source ({orig_sys}) and destination ({target_sys})"
+                        ),
+                    });
+                }
+            }
+        }
+
+        // Rule A-equal: compare entry ambient-state sequences for the moved
+        // declaration (and every matched nested declaration inside the move).
+        if let Some(pp_decl) = primary_pp {
+            compare_ambient_sequences(
+                m.decl,
+                m.decl,
+                pp_decl,
+                &p_config.ambient_log,
+                fe_prime.ambient_log,
+            )?;
+        }
+        for &(pd, p_start, k, ref nm) in &p_in_move {
+            if pd == m.decl {
                 continue;
-            };
-            let target_state = pragma_state_at(fe_prime.sm, fe_prime.pragma_state_log, target_loc);
-            if orig_state != target_state {
-                return Err(ExactPathError::InvalidMove {
-                    decl: m.decl,
-                    reason: InvalidMoveReason::PragmaStateMismatch,
-                    detail: format!(
-                        "active pragma state differs between moved declaration's source and destination (source={orig_state:?}, target={target_state:?})"
-                    ),
-                });
             }
-            let target_sys = fe_prime.sm.is_in_system_header(target_loc);
-            if orig_sys != target_sys {
-                return Err(ExactPathError::InvalidMove {
-                    decl: m.decl,
-                    reason: InvalidMoveReason::PragmaStateMismatch,
-                    detail: format!(
-                        "system-header state (#pragma GCC system_header) differs between moved declaration's source ({orig_sys}) and destination ({target_sys})"
-                    ),
-                });
+            let rel = p_start.saturating_sub(orig_fr.start);
+            if let Some(&(ppd, _, _, _)) = pp_in_move.iter().find(|&&(_, s, pk, ref pnm)| {
+                pk == k && pnm == nm && s.saturating_sub(m.target_start) == rel
+            }) {
+                compare_ambient_sequences(
+                    m.decl,
+                    pd,
+                    ppd,
+                    &p_config.ambient_log,
+                    fe_prime.ambient_log,
+                )?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn compare_ambient_sequences(
+    moved_decl: DeclId,
+    p_decl: DeclId,
+    pp_decl: DeclId,
+    p_log: &AmbientLog,
+    pp_log: &AmbientLog,
+) -> Result<(), ExactPathError> {
+    let p_seq = p_log.entry_sequence(p_decl);
+    let pp_seq = pp_log.entry_sequence(pp_decl);
+    let len = p_seq.len().max(pp_seq.len());
+    for i in 0..len {
+        let p_snap = p_seq.get(i).map_or_else(|| p_seq[0].1, |x| x.1);
+        let pp_snap = pp_seq.get(i).map_or_else(|| pp_seq[0].1, |x| x.1);
+        if let Some(field) = p_snap.first_diff(pp_snap) {
+            return Err(ExactPathError::InvalidMove {
+                decl: moved_decl,
+                reason: InvalidMoveReason::AmbientStateMismatch { field },
+                detail: format!(
+                    "ambient state `{field}` differs at declaration entry #{i} between P and P'"
+                ),
+            });
         }
     }
     Ok(())
@@ -2543,7 +3060,7 @@ fn check_exact_path_config(
         fixed_date_time: _,
         timestamp_expansions: _,
         observed_directives: _,
-        pragma_state_log: _,
+        ambient_log: _,
         ordered_pragmas: _,
         macro_events: _,
         macro_uses: _,

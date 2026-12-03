@@ -202,6 +202,7 @@ impl Parser<'_, '_> {
 
     /// A declaration at namespace scope ([dcl.pre] declaration).
     pub fn parse_external_declaration(&mut self) {
+        let ambient_mark = self.ambient_lead_stack.len();
         if self.mods.is_some() {
             // Modules: directive events first, then the cross-unit
             // deduplication (spec/modules.md §4, §6).
@@ -211,6 +212,7 @@ impl Parser<'_, '_> {
             self.ext_lead();
             self.parse_external_declaration_inner();
             self.ext_drop_lead();
+            self.ambient_lead_stack.truncate(ambient_mark);
             self.s.act_on_end_abbreviated();
             self.s.end_ref_mark_notes();
             self.module_after_decl(start);
@@ -224,6 +226,7 @@ impl Parser<'_, '_> {
         self.ext_lead();
         self.parse_external_declaration_inner();
         self.ext_drop_lead();
+        self.ambient_lead_stack.truncate(ambient_mark);
         // An abbreviated function template's invented head ends with its
         // declaration ([dcl.fct]/22).
         self.s.act_on_end_abbreviated();
@@ -271,8 +274,11 @@ impl Parser<'_, '_> {
             self.leave_extension(true);
             return;
         }
-        if self.take_fp_pragmas(FpAt::File) && (self.at(Punct::RBrace) || self.at_eof()) {
-            return;
+        if self.take_fp_pragmas(FpAt::File) {
+            if self.at(Punct::RBrace) || self.at_eof() {
+                return;
+            }
+            self.refresh_ext_lead_ambient();
         }
         if self.at_attrs_before_asm() {
             self.parse_asm_decl_attrs(false);
@@ -497,10 +503,6 @@ impl Parser<'_, '_> {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
-        let has_ns_vis = opened.iter().any(|&ns| self.s.namespace_has_visibility_attr(ns));
-        if has_ns_vis {
-            self.record_pragma_state(open);
-        }
         if self.ext_on() {
             let kws = std::iter::once(inline_loc).filter(|_| names.is_empty());
             let kws = kws.chain(names.iter().map(|x| x.2));
@@ -516,9 +518,6 @@ impl Parser<'_, '_> {
         let end = self.loc();
         for &ns in opened.iter().rev() {
             self.s.pop_namespace_visibility(ns, end);
-        }
-        if has_ns_vis {
-            self.record_pragma_state_closing(end, &opened);
         }
         let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
@@ -1394,7 +1393,11 @@ impl Parser<'_, '_> {
                         && self.s.diags.sm().is_in_system_header(loc) =>
                 {
                     if k == Kw::StdFloat128 && ds.base == TypeSpecKind::Float128 {
-                        self.s.glibc_float128_alias = true;
+                        self.s.set_glibc_float128_alias(true);
+                        self.record_decl_ambient_mutation(
+                            loc,
+                            kiln_sema::AmbientField::GlibcFloat128Alias,
+                        );
                     }
                     self.bump();
                     break;

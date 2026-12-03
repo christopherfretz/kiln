@@ -111,11 +111,24 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 
 use crate::Sema;
 
-/// The class of a [`Sema`] field in a snapshot (the module docs).
+/// The class of a [`Sema`] field in a snapshot and exact-path census (spec/sema.md).
+///
+/// Snapshot `state` is split into four sub-classes (`StateEntity`, `StateAmbient`,
+/// `StateOrder`, `StateDiag`) so every new persistent field on `Sema` must be
+/// classified explicitly for position-dependent semantics before it compiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldClass {
-    /// Written.
-    State,
+    /// Written state owned by or keyed by a declaration, type, or expression (input N).
+    StateEntity,
+    /// Written ambient state set by a directive or side effect and read by later
+    /// unrelated declarations (input A; lives behind `Sema::ambient`).
+    StateAmbient,
+    /// Written state that numbers or accumulates in translation order (audited in
+    /// the spec/sema.md `order` field table).
+    StateOrder,
+    /// Written diagnostic-only state ("already warned" memos, re-warn tables,
+    /// diagnostic spellings/locations, error-recovery state).
+    StateDiag,
     /// Set by the consumer from its options; in the fingerprint.
     Configuration,
     /// At rest at the snapshot point; not written.
@@ -130,43 +143,97 @@ pub enum FieldClass {
     OwnedRoot,
 }
 
+/// Compile-time exhaustive census helper: verifies that every field of `$ty` is
+/// assigned to one of the explicit snapshot/exact-path classes (`entity`,
+/// `ambient`, `order`, `diag`, `configuration`, `transient`, `scratch`,
+/// `rebuilt`, `reference`, `owned_root`). Adding an unclassified field to `$ty`
+/// fails to compile.
+///
+/// ```compile_fail
+/// struct Demo { a: u32, unclassified: u32 }
+/// fn check(d: &Demo) {
+///     kiln_sema::__assert_exhaustive_state_census!(d, Demo {
+///         entity: [a],
+///         ambient: [],
+///         order: [],
+///         diag: [],
+///         configuration: [],
+///         transient: [],
+///         scratch: [],
+///         rebuilt: [],
+///         reference: [],
+///         owned_root: [],
+///     });
+/// }
+/// ```
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __assert_exhaustive_state_census {
+    ($val:expr, $ty:path {
+        entity: [$($e:ident),* $(,)?],
+        ambient: [$($a:ident),* $(,)?],
+        order: [$($r:ident),* $(,)?],
+        diag: [$($d:ident),* $(,)?],
+        configuration: [$($c:ident),* $(,)?],
+        transient: [$($t:ident),* $(,)?],
+        scratch: [$($x:ident),* $(,)?],
+        rebuilt: [$($b:ident),* $(,)?],
+        reference: [$($f:ident),* $(,)?],
+        owned_root: [$($o:ident),* $(,)?],
+    }) => {
+        let $ty {
+            $($e: _,)*
+            $($a: _,)*
+            $($r: _,)*
+            $($d: _,)*
+            $($c: _,)*
+            $($t: _,)*
+            $($x: _,)*
+            $($b: _,)*
+            $($f: _,)*
+            $($o: _,)*
+        } = $val;
+    };
+}
+
 /// Every `Sema` field by class; `$mac` gets the lists. The single place
-/// that classifies a field: the destructures below come from it.
+/// that classifies a field: the destructures below come from it, so an
+/// unclassified field on `Sema` is a compile error.
 macro_rules! sema_fields {
     ($mac:ident) => {
         $mac! {
-            state: [layout_cache, sections, clang_sections, no_sanitize_not_global,
-                attr_spellings, traits, reverted_traits, exc_disabled_seen, exc_disabled_pattern,
-                consteval_only_pattern, consteval_only_inits, immediate_vars, early_odr_uses,
-                default_leaves, call_recovery, nns_start, no_builtin_pending, redecl_index,
-                explicit_memo, glibc_float128_alias, cfg_out, inferred_noreturn,
-                gsl_inferred_pointers, pack, ms_struct_pragma, fp_pragma, scopes,
-                volatile_assigns, imm, invalid_defining, local_externs, c_param_tags,
-                dropped_qualified_locals, vis_stack, weak_pending, extname_pending, pragma_attrs,
-                missing_typename_fns, extern_c,
-                global_ops, braced_args, unowned_params, decomp_written, written_tl_patterns,
-                binding_packs, shadow_ctor, binding_pack_elems, refs_minus_assign, attr_macros,
-                declared_returns, handler_type_locs, type_spec_locs, inline_fn_begin_locs,
-                ref_locs, inner_chunk_locs, pending_chunk_loc, constexpr_begin_locs,
-                friend_fn_decls, virt_spec_locs, delayed_bodies,
-                constinit_locs, ref_usable, auto_referent, empty_loop_bodies, group_placeholders,
-                va_list_type, int128_typedefs, ext_vector_typedefs, splice_fast, meta_subst, ovl,
-                failures, designator_rewarn, null_deref_rewarn, null_compare_rewarn,
-                vararg_recheck, diagnose_if_recheck, any_diagnose_if, null_deref_seen,
-                implicit_declared, special, dependent_access, std_meta_ns, access_failed,
-                access_checks, constant_outer_cleanups, vtable_uses, vtables_used, vtable_finals,
-                module_vtables, synth_noted, delegating, c_tentatives, undefined_used,
-                undefined_used_seen, typo_count, typo_exprs, dropped_typos, cond_typo_at,
-                pending_cond_typo, expr_errors, delete_cxx26, unparsed_exc, delayed_exc_equiv,
-                unparsed_default_args, uninstantiated_exc, dyn_exc_rparen, implicit_exc_dtors,
-                uninstantiated_annots, annot_of_attr, annot_copyable, member_refs, splice_objects, elided_ctors,
-                declarator_type_invalid,
-                declspec_restrict_error, friend_late_exc, member_friends, inherited_defaults,
-                inherited_aligned, inh_ctors, inh_ctor_base, anon_namespaces, has_contracts,
-                post_param_diagnosed, post_param_pattern_locs, friend_pattern_prev, templ, inst,
-                abstract_noted, long_double_reported, srcloc, meta_names, meta_members, meta_packed_elems, lambda_packs,
-                lambda_mangle,
-                size_t_sugar, signed_size_t_sugar, ptrdiff_t_sugar, modules],
+            entity: [layout_cache, consteval_only_pattern, consteval_only_inits,
+                immediate_vars, early_odr_uses, default_leaves, redecl_index, explicit_memo,
+                inferred_noreturn, gsl_inferred_pointers, scopes, volatile_assigns, imm,
+                invalid_defining, local_externs, c_param_tags, dropped_qualified_locals,
+                missing_typename_fns, extern_c, global_ops, braced_args, unowned_params,
+                decomp_written, written_tl_patterns, binding_packs, binding_pack_elems,
+                declared_returns, friend_fn_decls, virt_spec_locs, delayed_bodies, ref_usable,
+                auto_referent, group_placeholders, va_list_type, int128_typedefs, meta_subst,
+                ovl, implicit_declared, special, dependent_access, std_meta_ns,
+                constant_outer_cleanups, vtable_uses, vtables_used, vtable_finals,
+                module_vtables, delegating, c_tentatives, delete_cxx26, unparsed_exc,
+                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc,
+                implicit_exc_dtors, uninstantiated_annots, annot_of_attr, annot_copyable,
+                member_refs, splice_objects, elided_ctors, friend_late_exc, member_friends,
+                inherited_defaults, inherited_aligned, inh_ctors, inh_ctor_base,
+                friend_pattern_prev, templ, inst, srcloc, meta_names, meta_members,
+                meta_packed_elems, lambda_packs, size_t_sugar, signed_size_t_sugar,
+                ptrdiff_t_sugar, modules],
+            ambient: [ambient],
+            order: [sections, ext_vector_typedefs, lambda_mangle, anon_namespaces,
+                typo_count, failures, access_checks, splice_fast, cfg_out, has_contracts],
+            diag: [no_sanitize_not_global, attr_spellings, traits, exc_disabled_seen,
+                exc_disabled_pattern, call_recovery, nns_start, no_builtin_pending,
+                shadow_ctor, refs_minus_assign, attr_macros, handler_type_locs,
+                type_spec_locs, inline_fn_begin_locs, ref_locs, inner_chunk_locs,
+                pending_chunk_loc, constexpr_begin_locs, constinit_locs, empty_loop_bodies,
+                designator_rewarn, null_deref_rewarn, null_compare_rewarn, vararg_recheck,
+                diagnose_if_recheck, any_diagnose_if, null_deref_seen, access_failed,
+                synth_noted, undefined_used, undefined_used_seen, typo_exprs, dropped_typos,
+                cond_typo_at, pending_cond_typo, expr_errors, declarator_type_invalid,
+                declspec_restrict_error, post_param_diagnosed, post_param_pattern_locs,
+                abstract_noted, long_double_reported, dyn_exc_rparen],
             configuration: [target, abi, exceptions, rtti, access_control, reflection, coro_aligned_allocation,
                 lax_vector_conversions, range_lifetime_extension, gnu, lex_opts, gnu89_inline, c,
                 clang_compat, cf_protection_branch, sve, sve_vector_bits, aarch64_cpu_valid,
@@ -216,11 +283,15 @@ macro_rules! sema_fields {
 /// The classification as data (for the configuration fingerprint and the
 /// tests).
 macro_rules! field_table {
-    (state: [$($s:ident),*], configuration: [$($c:ident),*], transient: [$($t:ident),*],
+    (entity: [$($e:ident),*], ambient: [$($a:ident),*], order: [$($r:ident),*], diag: [$($d:ident),*],
+     configuration: [$($c:ident),*], transient: [$($t:ident),*],
      scratch: [$($x:ident),*], rebuilt: [$($b:ident),*], reference: [$($f:ident),*],
      owned_root: [$($o:ident),*],) => {
         &[
-            $((stringify!($s), FieldClass::State),)*
+            $((stringify!($e), FieldClass::StateEntity),)*
+            $((stringify!($a), FieldClass::StateAmbient),)*
+            $((stringify!($r), FieldClass::StateOrder),)*
+            $((stringify!($d), FieldClass::StateDiag),)*
             $((stringify!($c), FieldClass::Configuration),)*
             $((stringify!($t), FieldClass::Transient),)*
             $((stringify!($x), FieldClass::Scratch),)*
@@ -431,7 +502,21 @@ fn get_oven(r: &mut Reader<'_>, into: &mut kiln_oven::Oven) -> Result<(), SnapEr
 }
 
 macro_rules! root_impl {
-    (state: [$($s:ident),*], configuration: [$($c:ident),*], transient: [$($t:ident),*],
+    (entity: [$($e:ident),*], ambient: [$($a:ident),*], order: [$($r:ident),*], diag: [$($d:ident),*],
+     configuration: [$($c:ident),*], transient: [$($t:ident),*],
+     scratch: [$($x:ident),*], rebuilt: [$($b:ident),*], reference: [$($f:ident),*],
+     owned_root: [$($o:ident),*],) => {
+        root_impl!(@emit
+            state: [$($e,)* $($a,)* $($r,)* $($d,)*],
+            configuration: [$($c),*],
+            transient: [$($t),*],
+            scratch: [$($x),*],
+            rebuilt: [$($b),*],
+            reference: [$($f),*],
+            owned_root: [$($o),*],
+        );
+    };
+    (@emit state: [$($s:ident),* $(,)?], configuration: [$($c:ident),*], transient: [$($t:ident),*],
      scratch: [$($x:ident),*], rebuilt: [$($b:ident),*], reference: [$($f:ident),*],
      owned_root: [$($o:ident),*],) => {
         impl<'a, 'sm> Sema<'a, 'sm> {

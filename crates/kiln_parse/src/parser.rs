@@ -125,9 +125,16 @@ pub struct Parser<'a, 'sm> {
     /// The deprecation delay level of the member-declaration being
     /// parsed, closed by its first declarator ([`Sema::begin_delayed_deprecation`]).
     pub(crate) member_depr: Option<usize>,
-    /// Active `#pragma` state transitions recorded when §19 declaration
-    /// extents are enabled (WP-3994; transient, never snapshotted).
-    pub(crate) pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (WP-3994, Rule A-sample; transient, never snapshotted).
+    pub(crate) ambient_log: kiln_sema::AmbientLog,
+    /// Last sampled `Sema::ambient_epoch()` for O(1) Rule A-sample fast path.
+    pub(crate) ambient_last_epoch: u64,
+    /// Snapshot index in `ambient_log.snapshots` for `ambient_last_epoch`.
+    pub(crate) ambient_last_snap: u32,
+    /// Open declaration-entry samples `(begin_loc, entry_epoch, entry_snap)`
+    /// pushed at declaration entry and consumed by `ext_finish`.
+    pub(crate) ambient_lead_stack: Vec<(Loc, u64, u32)>,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (WP-3994; transient,
     /// never snapshotted).
@@ -457,7 +464,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         // A restored snapshot's reverted trait keywords stay identifiers
         // (WP-1721).
-        for &t in &s.reverted_traits {
+        for &t in s.reverted_traits() {
             kw.revert_trait(t);
         }
         s.set_std(std);
@@ -535,7 +542,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             loop_hints: Vec::new(),
             fp_pragmas: Vec::new(),
             fp_intrin: false,
-            pragma_state_log: Vec::new(),
+            ambient_log: kiln_sema::AmbientLog::default(),
+            ambient_last_epoch: 0,
+            ambient_last_snap: 0,
+            ambient_lead_stack: Vec::new(),
             ordered_pragmas: Vec::new(),
             attr_pragma_entry_digests: HashMap::new(),
         };
@@ -546,35 +556,149 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         p
     }
 
-    /// Records the current declaration-affecting pragma state from [`Sema`]
-    /// at `loc` when §19 declaration extents are enabled (zero overhead when off).
-    pub(crate) fn record_pragma_state(&mut self, loc: Loc) {
-        self.record_pragma_state_closing(loc, &[]);
+    /// Samples the current ambient state in O(1) when `Sema::ambient_epoch()`
+    /// has not moved (Rule A-sample). Only computes `Ambient::portable()` when
+    /// the epoch changed.
+    #[inline]
+    pub(crate) fn sample_ambient(&mut self) -> (u64, u32) {
+        let ep = self.s.ambient_epoch();
+        if ep != self.ambient_last_epoch {
+            let snap = self.s.ambient_snapshot(&self.attr_pragma_entry_digests);
+            let idx = if let Some(pos) = self.ambient_log.snapshots.iter().position(|s| s == &snap)
+            {
+                u32::try_from(pos).unwrap_or(u32::MAX)
+            } else {
+                let idx = u32::try_from(self.ambient_log.snapshots.len()).unwrap_or(u32::MAX);
+                self.ambient_log.snapshots.push(snap);
+                idx
+            };
+            self.ambient_last_epoch = ep;
+            self.ambient_last_snap = idx;
+        }
+        (self.ambient_last_epoch, self.ambient_last_snap)
     }
 
-    /// Like [`Self::record_pragma_state`], excluding `closing_namespaces`
-    /// currently being closed at `}` before `act_on_finish_namespace` pops
-    /// `Sema::ctx`.
-    ///
-    /// When a pragma executes during a late-parsed replay (e.g. a member
-    /// function body replayed at the enclosing class's closing `}`, WP-4062),
-    /// its effective position in the TU timeline is the outer stream's
-    /// interrupted token (`replay[0].cur`), not the pragma's raw token offset
-    /// inside the skipped body.
-    pub(crate) fn record_pragma_state_closing(&mut self, loc: Loc, closing_namespaces: &[DeclId]) {
-        if !self.s.ast.decl_extents.is_on() {
+    /// Records the ambient state at declaration entry token `begin` when §19
+    /// declaration extents are enabled.
+    #[inline]
+    pub(crate) fn note_ambient_entry(&mut self, begin: Loc) {
+        if !self.ext_on() || !begin.is_valid() {
             return;
         }
-        let effective_loc = self
-            .replay
-            .first()
-            .map_or(loc, |r| if r.cur.span.lo.is_valid() { r.cur.span.lo } else { loc });
-        if let Some(ev) = self.s.snapshot_pragma_state(
-            effective_loc,
-            closing_namespaces,
-            &self.attr_pragma_entry_digests,
-        ) {
-            self.pragma_state_log.push(ev);
+        let (ep, snap) = self.sample_ambient();
+        self.ambient_lead_stack.push((begin, ep, snap));
+    }
+
+    /// Refreshes the innermost pending `ext_lead` ambient sample after
+    /// declaration-leading file-scope FP pragmas are applied.
+    #[inline]
+    pub(crate) fn refresh_ext_lead_ambient(&mut self) {
+        if !self.ext_on() {
+            return;
+        }
+        if let Some(lead) = self.ext_lead {
+            let (ep, snap) = self.sample_ambient();
+            if let Some(entry) = self.ambient_lead_stack.iter_mut().rev().find(|e| e.0 == lead) {
+                entry.1 = ep;
+                entry.2 = snap;
+            }
+        }
+    }
+
+    /// Completes Rule A-sample / Rule A-inert recording for `decls` whose
+    /// declaration began at `begin`.
+    pub(crate) fn finish_ambient_for_decls(&mut self, decls: &[DeclId], begin: Loc) {
+        if !self.ext_on() || decls.is_empty() {
+            return;
+        }
+        let (end_ep, end_snap) = self.sample_ambient();
+        let (entry_ep, entry_snap) =
+            if let Some(pos) = self.ambient_lead_stack.iter().rposition(|e| e.0 == begin) {
+                let (_, ep, snap) = self.ambient_lead_stack[pos];
+                self.ambient_lead_stack.truncate(pos + 1);
+                (ep, snap)
+            } else {
+                (end_ep, end_snap)
+            };
+        let mutated = end_ep != entry_ep && end_snap != entry_snap;
+        for &d in decls {
+            self.ambient_log.set_primary(d, entry_snap);
+            if mutated {
+                self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                    decl: d,
+                    part: kiln_sema::AmbientPart::Primary,
+                    snapshot: end_snap,
+                    before_snapshot: entry_snap,
+                    by_declaration: true,
+                });
+            }
+            if let Some(t) = self.s.ast.described_template(d) {
+                self.ambient_log.set_primary(t, entry_snap);
+                if mutated {
+                    self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                        decl: t,
+                        part: kiln_sema::AmbientPart::Primary,
+                        snapshot: end_snap,
+                        before_snapshot: entry_snap,
+                        by_declaration: true,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Runs `f` for late-parsed `part` of `decl`, recording an entry sample if
+    /// the ambient snapshot differs from `decl`'s primary entry and a
+    /// `by_declaration` exit sample if `f` mutated ambient state.
+    pub(crate) fn with_late_ambient(
+        &mut self,
+        decl: DeclId,
+        part: kiln_sema::AmbientPart,
+        f: impl FnOnce(&mut Self),
+    ) {
+        if !self.ext_on() {
+            f(self);
+            return;
+        }
+        let (start_ep, start_snap) = self.sample_ambient();
+        let primary_snap = self.ambient_log.primary_snap_idx(decl);
+        if start_snap != primary_snap {
+            self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                decl,
+                part,
+                snapshot: start_snap,
+                before_snapshot: primary_snap,
+                by_declaration: false,
+            });
+        }
+        f(self);
+        let (end_ep, end_snap) = self.sample_ambient();
+        if end_ep != start_ep && end_snap != start_snap {
+            self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                decl,
+                part,
+                snapshot: end_snap,
+                before_snapshot: start_snap,
+                by_declaration: true,
+            });
+        }
+    }
+
+    /// Records a non-pragma ambient mutation performed directly at `loc` (e.g.
+    /// dropped glibc `typedef __float128 _Float128;` or reverted trait keyword)
+    /// so Rule A-inert catches moves even when the declaration has no `DeclId`.
+    pub(crate) fn record_decl_ambient_mutation(
+        &mut self,
+        loc: Loc,
+        field: kiln_sema::AmbientField,
+    ) {
+        if !self.ext_on() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(loc);
+        let at = if exp.is_file() { exp } else { loc };
+        if at.is_file() {
+            self.ambient_log.decl_mutations.push((at, field));
         }
     }
 
@@ -589,12 +713,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if !self.s.ast.decl_extents.is_on() {
             return;
         }
-        let effective_loc = self
-            .replay
-            .first()
-            .map_or(loc, |r| if r.cur.span.lo.is_valid() { r.cur.span.lo } else { loc });
-        let exp = self.sm.expansion_loc(effective_loc);
-        let at = if exp.is_file() { exp } else { effective_loc };
+        let exp = self.sm.expansion_loc(loc);
+        let at = if exp.is_file() { exp } else { loc };
         if !at.is_file() {
             return;
         }
@@ -677,19 +797,19 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         (self.s, self.src.into_inner())
     }
 
-    /// Like [`Self::finish`], also returning the exact-path pragma-state and
+    /// Like [`Self::finish`], also returning the exact-path ambient-state and
     /// ordered-pragma logs after draining EOF-trailing events.
     pub(crate) fn finish_with_exact_logs(
         mut self,
     ) -> (
         Sema<'a, 'sm>,
         TokenSource<'a, 'sm>,
-        Vec<kiln_sema::PragmaStateEvent>,
+        kiln_sema::AmbientLog,
         Vec<kiln_sema::OrderedPragmaEvent>,
     ) {
         self.handle_events(usize::MAX);
         self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
-        (self.s, self.src.into_inner(), self.pragma_state_log, self.ordered_pragmas)
+        (self.s, self.src.into_inner(), self.ambient_log, self.ordered_pragmas)
     }
 
     /// The end of a snapshot prefix ([`crate::parse_prefix`]): handles the
@@ -750,10 +870,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             late,
             late_fn,
             member_depr,
-            // Exact-path pragma logs (WP-3994): omitted from PCH snapshots;
-            // unreachable on the exact path today because `-include-pch` is
-            // refused at `run_exact_path` entry (`ExactPathError::PchRefused`).
-            pragma_state_log: _,
+            // Exact-path ambient/pragma logs (WP-3994): omitted from PCH
+            // snapshots; unreachable on the exact path today because
+            // `-include-pch` is refused at `run_exact_path` entry.
+            ambient_log: _,
+            ambient_last_epoch: _,
+            ambient_last_snap: _,
+            ambient_lead_stack: _,
             ordered_pragmas: _,
             attr_pragma_entry_digests: _,
             #[cfg(test)]
@@ -1192,13 +1315,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// identifier for the rest of the translation unit (clang
     /// `TryKeywordIdentFallback(true)`, with its warning).
     pub(crate) fn revert_trait_keyword(&mut self, s: Symbol) {
-        let d = self
-            .s
-            .diag(DiagId::parse_keyword_as_ident, self.loc())
-            .arg(self.spelling_of(&self.tok()));
+        let loc = self.loc();
+        let d = self.s.diag(DiagId::parse_keyword_as_ident, loc).arg(self.spelling_of(&self.tok()));
         self.emit(d);
         self.kw.revert_trait(s);
-        self.s.reverted_traits.push(s);
+        self.s.revert_trait_keyword(s);
+        self.record_decl_ambient_mutation(loc, kiln_sema::AmbientField::RevertedTraits);
     }
 
     /// The identifier (not a keyword) `t` is.

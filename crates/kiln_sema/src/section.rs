@@ -113,7 +113,7 @@ impl Sema<'_, '_> {
     pub fn act_on_pragma_clang_section(&mut self, kind: ClangSectionKind, loc: Loc, name: &[u8]) {
         let slot = kind as usize;
         if name.is_empty() {
-            self.clang_sections.0[slot] = None;
+            self.ambient_mut().clang_sections.0[slot] = None;
             return;
         }
         let flags = match kind {
@@ -144,7 +144,7 @@ impl Sema<'_, '_> {
             self.sections.insert(name.into(), SectionInfo { decl: None, pragma: Some(loc), flags });
         }
         let lit = self.ast.strings.intern(kiln_ast::strings::StringEncoding::Ordinary, name);
-        self.clang_sections.0[slot] = Some((lit, loc));
+        self.ambient_mut().clang_sections.0[slot] = Some((lit, loc));
     }
 
     /// clang `FinalizeDeclaration`: variable `v`, just declared, takes
@@ -152,8 +152,8 @@ impl Sema<'_, '_> {
     /// definition with static or thread storage duration without a
     /// `section` attribute, outside a template instantiation.
     pub(crate) fn clang_section_var(&mut self, v: DeclId) {
-        if self.clang_sections.0.iter().all(Option::is_none)
-            || self.inst.stack.in_instantiation_record()
+        if self.inst.stack.in_instantiation_record()
+            || self.ambient().clang_sections.0.iter().all(Option::is_none)
             || self.ast.section_of(v).is_some()
         {
             return;
@@ -173,9 +173,12 @@ impl Sema<'_, '_> {
             ClangSectionKind::Rodata,
             ClangSectionKind::Relro,
         ];
-        let attrs: Vec<AttrId> = kinds
+        let active: Vec<(ClangSectionKind, (StringLitId, Loc))> = kinds
             .iter()
-            .filter_map(|&k| self.clang_sections.0[k as usize].map(|s| (k, s)))
+            .filter_map(|&k| self.ambient().clang_sections.0[k as usize].map(|s| (k, s)))
+            .collect();
+        let attrs: Vec<AttrId> = active
+            .into_iter()
             .map(|(k, (lit, loc))| self.ast.attrs.push(clang_section_attr(k, lit, loc)))
             .collect();
         self.builder().append_attrs(v, &attrs);
@@ -186,13 +189,14 @@ impl Sema<'_, '_> {
     /// the current `#pragma clang section text` section unless it has a
     /// `section` attribute.
     pub fn act_on_function_definition_declarator(&mut self, f: DeclId) {
-        let Some((lit, loc)) = self.clang_sections.0[ClangSectionKind::Text as usize] else {
+        if self.inst.stack.in_instantiation_record() {
+            return;
+        }
+        let Some((lit, loc)) = self.ambient().clang_sections.0[ClangSectionKind::Text as usize]
+        else {
             return;
         };
-        if self.inst.stack.in_instantiation_record()
-            || !self.ast.decls.get(f).kind().is_function()
-            || self.ast.section_of(f).is_some()
-        {
+        if !self.ast.decls.get(f).kind().is_function() || self.ast.section_of(f).is_some() {
             return;
         }
         let a = self.ast.attrs.push(clang_section_attr(ClangSectionKind::Text, lit, loc));

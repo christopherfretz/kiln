@@ -5436,7 +5436,7 @@ impl Writer<'_, '_, '_> {
         // module file keeps the revert per identifier; the image does not
         // carry it, so the importer replays the unit (spec/parse.md §1,
         // "Trait keywords"; WP-1721).
-        if !s.reverted_traits.is_empty() {
+        if !s.reverted_traits().is_empty() {
             return Err("a trait keyword reverted to an identifier");
         }
         // S6: a unit with imports, or a partition, is entered by replaying

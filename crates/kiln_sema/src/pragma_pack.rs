@@ -11,12 +11,6 @@
 //! error ("not supported on this target", `hasAlignMac68kSupport` is
 //! Darwin-only), and `power` is `native` (only AIX differs).
 
-use std::collections::HashMap;
-
-use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::DeclKind;
-use kiln_ast::fp::FpOverride;
-use kiln_ast::ids::{AttrId, DeclId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -77,11 +71,11 @@ pub(crate) enum AlignMode {
 /// One value of the stack (clang `AlignPackInfo` on kiln's targets).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 pub(crate) struct PackValue {
-    mode: AlignMode,
+    pub(crate) mode: AlignMode,
     /// Set by `#pragma pack` (clang `IsPackAttr`).
-    pack_attr: bool,
+    pub(crate) pack_attr: bool,
     /// The pack value in bytes (0: none).
-    n: u16,
+    pub(crate) n: u16,
 }
 
 impl PackValue {
@@ -151,60 +145,6 @@ impl PackStack {
     }
 }
 
-/// Portable snapshot of the active declaration-affecting pragma state at a
-/// point in a translation unit (comparable across `P` and `P'`; WP-3994).
-/// Portable snapshot of every declaration-affecting `STATE` pragma in effect
-/// at a translation-unit location (spec/ast.md §4.3.3, WP-3994).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PragmaStateSnapshot {
-    /// Active `#pragma pack` / `#pragma options align` top value:
-    /// `(align_mode_tag, pack_attr, max_align_bytes)`.
-    pub pack: (u8, bool, u16),
-    /// Active `#pragma ms_struct` state.
-    pub ms_struct: bool,
-    /// Active `#pragma GCC visibility` top (`Some(0=default, 1=hidden, 2=protected)`
-    /// or `None` when none / suspended by a namespace visibility attribute).
-    pub pragma_visibility: Option<u32>,
-    /// Enclosing namespace visibility attributes from outermost to innermost:
-    /// `(visibility, type_visibility)` for each enclosing namespace definition
-    /// carrying a visibility attribute. Distinguishes "no pragma, plain
-    /// namespace" from "inside `namespace __attribute__((visibility(...))) N`".
-    pub namespace_visibility: Vec<(Option<u32>, Option<u32>)>,
-    /// Active `#pragma clang attribute` pushed entries in stack order:
-    /// `(namespace, attr_name, match_rules, expanded_tokens_digest)`.
-    pub clang_attrs: Vec<(Option<String>, String, Vec<u16>, u128)>,
-    /// Active `#pragma clang section` names `(bss, data, rodata, relro, text)`.
-    pub clang_sections: [Option<Vec<u8>>; 5],
-    /// Active file-scope floating-point pragma override (`#pragma STDC FENV_ROUND`,
-    /// `#pragma STDC FP_CONTRACT`, `#pragma STDC FENV_ACCESS`,
-    /// `#pragma STDC CX_LIMITED_RANGE`, `#pragma clang fp`, `#pragma float_control`).
-    pub fp: FpOverride,
-}
-
-impl Default for PragmaStateSnapshot {
-    fn default() -> Self {
-        Self {
-            pack: (0, false, 0),
-            ms_struct: false,
-            pragma_visibility: None,
-            namespace_visibility: Vec::new(),
-            clang_attrs: Vec::new(),
-            clang_sections: [None, None, None, None, None],
-            fp: FpOverride::NONE,
-        }
-    }
-}
-
-/// One pragma-state transition observed during parsing, ordered in
-/// translation-unit source order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PragmaStateEvent {
-    /// Expansion location of the pragma or namespace-visibility boundary.
-    pub loc: Loc,
-    /// Active declaration-affecting pragma state immediately after this event.
-    pub state: PragmaStateSnapshot,
-}
-
 /// Kind of an `ORDERED` pragma whose relative position against declarations or
 /// named identifiers affects declaration semantics (spec/ast.md §4.3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,91 +179,6 @@ pub struct OrderedPragmaEvent {
 }
 
 impl Sema<'_, '_> {
-    /// Returns `true` if namespace definition `ns` carries a checked
-    /// `visibility` or `type_visibility` attribute.
-    #[must_use]
-    pub fn namespace_has_visibility_attr(&self, ns: DeclId) -> bool {
-        self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(ns)).any(|a| {
-            let n = self.ast.attrs.get(a);
-            (n.kind == AttrKind::VISIBILITY || n.kind == AttrKind::TYPE_VISIBILITY)
-                && n.a != crate::visibility::UNCHECKED
-        })
-    }
-
-    /// Captures a portable snapshot of the current declaration-affecting
-    /// `STATE` pragma state at `loc` (pure read-only query; zero fields on
-    /// `Sema` so PCH/BMI snapshot schemas stay unchanged).
-    ///
-    /// `closing_namespaces` lists namespace definitions currently being closed
-    /// at `}` (so their visibility attributes are excluded even before
-    /// `act_on_finish_namespace` pops `self.ctx`). `attr_digests` supplies the
-    /// macro-expanded token digest recorded by the parser for each
-    /// `#pragma clang attribute` entry keyed by `entry.name_loc`.
-    pub fn snapshot_pragma_state(
-        &self,
-        loc: Loc,
-        closing_namespaces: &[DeclId],
-        attr_digests: &HashMap<Loc, u128>,
-    ) -> Option<PragmaStateEvent> {
-        let sm = self.diags.sm();
-        let exp = sm.expansion_loc(loc);
-        let at = if exp.is_file() { exp } else { loc };
-        if !at.is_file() {
-            return None;
-        }
-        let clang_sections = std::array::from_fn(|i| {
-            self.clang_sections.0[i].map(|(lit, _)| self.ast.strings.bytes(lit).to_vec())
-        });
-        let mut clang_attrs = Vec::new();
-        for g in &self.pragma_attrs {
-            let ns = g.namespace.map(|s| self.ast.symbols().as_str(s).to_owned());
-            for e in &g.entries {
-                let rules: Vec<u16> = e.rules.iter().map(|&r| r as u16).collect();
-                let digest = attr_digests.get(&e.name_loc).copied().unwrap_or(0);
-                clang_attrs.push((ns.clone(), e.name.clone(), rules, digest));
-            }
-        }
-        let mut namespace_visibility = Vec::new();
-        let mut cur = Some(self.ctx);
-        while let Some(d) = cur {
-            if d == self.ast.tu {
-                break;
-            }
-            if !closing_namespaces.contains(&d)
-                && self.ast.decls.get(d).kind() == DeclKind::Namespace
-            {
-                let mut vis = None;
-                let mut type_vis = None;
-                for a in self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(d)) {
-                    let n = self.ast.attrs.get(a);
-                    if n.a == crate::visibility::UNCHECKED {
-                        continue;
-                    }
-                    if n.kind == AttrKind::VISIBILITY {
-                        vis = Some(n.a);
-                    } else if n.kind == AttrKind::TYPE_VISIBILITY {
-                        type_vis = Some(n.a);
-                    }
-                }
-                if vis.is_some() || type_vis.is_some() {
-                    namespace_visibility.push((vis, type_vis));
-                }
-            }
-            cur = self.ast.decls.get(d).ctx();
-        }
-        namespace_visibility.reverse();
-        let state = PragmaStateSnapshot {
-            pack: (self.pack.current.mode as u8, self.pack.current.pack_attr, self.pack.current.n),
-            ms_struct: self.ms_struct_pragma,
-            pragma_visibility: self.vis_stack.last().and_then(|top| top.map(|(v, _)| v)),
-            namespace_visibility,
-            clang_attrs,
-            clang_sections,
-            fp: self.fp_pragma_state(),
-        };
-        Some(PragmaStateEvent { loc: at, state })
-    }
-
     /// `#pragma pack(...)` at `loc` (its `pack` token), parsed by the
     /// parser (clang `PragmaPackHandler`) into `action`, the label and the
     /// alignment; clang's `ActOnPragmaPack`.
@@ -334,7 +189,7 @@ impl Sema<'_, '_> {
         label: Option<&str>,
         align: Option<PackAlignArg>,
     ) {
-        let mode = self.pack.current.mode;
+        let mode = self.ambient().pack.current.mode;
         let mut n = 0u16;
         if let Some(a) = align {
             // pack(0) is pack() for the value; any other value must be
@@ -351,7 +206,7 @@ impl Sema<'_, '_> {
             }
         }
         if action.show {
-            let shown = match self.pack.current.max_field_align() {
+            let shown = match self.ambient().pack.current.max_field_align() {
                 0 => 8,
                 v => v,
             };
@@ -363,13 +218,13 @@ impl Sema<'_, '_> {
                 let d = self.diag(DiagId::sema_pragma_pack_pop_identifier_and_alignment, loc);
                 self.emit(d);
             }
-            if self.pack.stack.is_empty() {
+            if self.ambient().pack.stack.is_empty() {
                 let d =
                     self.diag(DiagId::sema_pragma_pop_failed, loc).arg("pack").arg("stack empty");
                 self.emit(d);
             }
         }
-        self.pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
+        self.ambient_mut().pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
     }
 
     /// `#pragma options align=k` / `#pragma align=k` at `loc` (the
@@ -386,9 +241,9 @@ impl Sema<'_, '_> {
                 return;
             }
             OptionsAlign::Reset => {
-                let cur = self.pack.current;
+                let cur = self.ambient().pack.current;
                 let pop = PackAction { pop: true, ..PackAction::default() };
-                if !self.pack.stack.is_empty() {
+                if !self.ambient().pack.stack.is_empty() {
                     (pop, AlignMode::Native)
                 } else if cur.mode != AlignMode::Native || cur.pack_attr {
                     (PackAction::default(), AlignMode::Native)
@@ -401,7 +256,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        self.pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
+        self.ambient_mut().pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
     }
 
     /// The end of the translation unit: every push without its pop
@@ -409,8 +264,9 @@ impl Sema<'_, '_> {
     /// first; when the value in effect is the default, the innermost
     /// also notes the pragma that reset it.
     pub(crate) fn diagnose_unterminated_pragma_pack(&mut self) {
-        let reset = (self.pack.current == PackValue::default()).then_some(self.pack.current_loc);
-        let slots: Vec<Loc> = self.pack.stack.iter().rev().map(|s| s.push_loc).collect();
+        let reset = (self.ambient().pack.current == PackValue::default())
+            .then_some(self.ambient().pack.current_loc);
+        let slots: Vec<Loc> = self.ambient().pack.stack.iter().rev().map(|s| s.push_loc).collect();
         for (i, push) in slots.into_iter().enumerate() {
             let mut d = self.diag(DiagId::sema_pragma_pack_no_pop_eof, push);
             if i == 0

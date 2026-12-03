@@ -97,3 +97,4 @@ pub use search::{
     Characteristic, DirGroup, DropReason, DroppedDir, HeaderFs, MemoryFs, OverlayFs, RealFs,
     SearchDir, SearchDirSpec, SearchList, join_path, parent_dir,
 };
+pub use snap::{PP_SNAPSHOT_FIELDS, PpFieldClass};

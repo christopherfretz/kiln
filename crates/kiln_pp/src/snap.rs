@@ -53,6 +53,92 @@ use crate::Preprocessor;
 use crate::macros::{AttrMacro, MacroDef, MacroTable, SymMap};
 use crate::preprocessor::Frame;
 
+/// The snapshot and exact-path census class of a [`Preprocessor`] field
+/// (spec/pp.md "Snapshots", spec/ast.md §4.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpFieldClass {
+    /// Written state owned by or keyed by a file or buffer (input N).
+    StateEntity,
+    /// Written ambient state (macros, counter, poison, include guards, diag pushes).
+    StateAmbient,
+    /// Written state that records translation-order facts (directory spellings, preamble flags).
+    StateOrder,
+    /// Written diagnostic-only state (`include_limit_reached`).
+    StateDiag,
+    /// Set by the consumer from its options / trait objects.
+    Configuration,
+    /// At rest at the snapshot point; not written.
+    Transient,
+    /// Reused buffers or exact-path transient observation logs; not written.
+    Scratch,
+    /// Rebuilt by the consumer from restored interner / files.
+    Rebuilt,
+    /// Carried apart from the `Preprocessor` root (`record`).
+    CarriedApart,
+}
+
+/// Every [`Preprocessor`] field by class; `$mac` gets the lists so adding an
+/// unclassified field fails to compile here.
+macro_rules! pp_fields {
+    ($mac:ident) => {
+        $mac! {
+            entity: [scratch, embed_bufs, main_file, predef_file, modules],
+            ambient: [macros, pushed, poisoned, once_files, guards, entered, import_entered,
+                counter, diag_pushes, attr_macros, attr_live, attr_macro_gen],
+            order: [gcc_dirs, unit_first_hash, unit_pre_directive],
+            diag: [include_limit_reached],
+            configuration: [sm, diags, interner, opts, lex_opts, resolver, evaluator, nested_eval,
+                features, callbacks, observers, comment_handler, state_hooks, builtin_lits, shadow],
+            transient: [frames, markers, pending, if_ndef, include_depth, disable_expand, in_args,
+                arg_preexpand, parsing_if, va_scope, in_directive, dir_eod, quiet_lex,
+                imacros_discard, dir_hash, dir_end, fp_eval_pragma, name_gate, rec_cur,
+                rec_builtin, rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at,
+                rec_hu, pending_dir_obs, pending_dir_digest_override],
+            scratch: [pool, arg_pool, paste_buf, timestamp_expansions, observed_directives,
+                observed_macro_events, observed_macro_uses, observed_builtin_uses,
+                directive_sites],
+            rebuilt: [syms, dirs, date_time, time_zone, module_lines],
+            carried_apart: [record],
+        }
+    };
+}
+
+macro_rules! pp_field_table {
+    (entity: [$($e:ident),*], ambient: [$($a:ident),*], order: [$($r:ident),*], diag: [$($d:ident),*],
+     configuration: [$($c:ident),*], transient: [$($t:ident),*], scratch: [$($x:ident),*],
+     rebuilt: [$($b:ident),*], carried_apart: [$($k:ident),*],) => {
+        &[
+            $((stringify!($e), PpFieldClass::StateEntity),)*
+            $((stringify!($a), PpFieldClass::StateAmbient),)*
+            $((stringify!($r), PpFieldClass::StateOrder),)*
+            $((stringify!($d), PpFieldClass::StateDiag),)*
+            $((stringify!($c), PpFieldClass::Configuration),)*
+            $((stringify!($t), PpFieldClass::Transient),)*
+            $((stringify!($x), PpFieldClass::Scratch),)*
+            $((stringify!($b), PpFieldClass::Rebuilt),)*
+            $((stringify!($k), PpFieldClass::CarriedApart),)*
+        ]
+    };
+}
+
+/// Every [`Preprocessor`] field with its snapshot and exact-path census class.
+pub const PP_SNAPSHOT_FIELDS: &[(&str, PpFieldClass)] = pp_fields!(pp_field_table);
+
+macro_rules! pp_assert_exhaustive {
+    (entity: [$($e:ident),*], ambient: [$($a:ident),*], order: [$($r:ident),*], diag: [$($d:ident),*],
+     configuration: [$($c:ident),*], transient: [$($t:ident),*], scratch: [$($x:ident),*],
+     rebuilt: [$($b:ident),*], carried_apart: [$($k:ident),*],) => {
+        fn assert_pp_census_exhaustive(pp: &Preprocessor<'_, '_>) {
+            let Preprocessor {
+                $($e: _,)* $($a: _,)* $($r: _,)* $($d: _,)*
+                $($c: _,)* $($t: _,)* $($x: _,)* $($b: _,)* $($k: _,)*
+            } = pp;
+        }
+    };
+}
+
+pp_fields!(pp_assert_exhaustive);
+
 /// Adds `field` to a decoding error's path.
 fn at<T>(field: &'static str, r: Result<T, SnapError>) -> Result<T, SnapError> {
     r.map_err(|e| e.within(field))
@@ -262,6 +348,7 @@ impl Preprocessor<'_, '_> {
     #[allow(clippy::too_many_lines, reason = "exhaustive field-by-field Preprocessor snapshot")]
     pub fn snap_put(&self, w: &mut Writer) -> Result<(), String> {
         self.snap_ready()?;
+        assert_pp_census_exhaustive(self);
         let Preprocessor {
             sm: _,
             diags: _,

@@ -402,9 +402,12 @@ pub struct ParsedTu {
     /// token the parser split as its pieces. For
     /// [`continue_preprocessed`], the tokens after the prefix.
     pub token_table: Option<TokenTable>,
-    /// Declaration-affecting pragma-state transition log recorded when §19
-    /// declaration extents are enabled (empty otherwise; WP-3994).
-    pub pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (default empty otherwise; WP-3994, Rule A-sample).
+    pub ambient_log: kiln_sema::AmbientLog,
+    /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
+    /// instantiation frame was active (counted, not asserted, in r5).
+    pub ambient_in_inst_reads: u64,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
@@ -702,7 +705,8 @@ fn finish_tu<'a, 'sm>(
     main: &str,
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
-    let (mut s, mut src, pragma_state_log, ordered_pragmas) = p.finish_with_exact_logs();
+    let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
+    let ambient_in_inst_reads = s.ambient_in_inst_reads();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
@@ -763,7 +767,8 @@ fn finish_tu<'a, 'sm>(
         image_census,
         tokens,
         token_table,
-        pragma_state_log,
+        ambient_log,
+        ambient_in_inst_reads,
         ordered_pragmas,
     };
     (tu, src.into_preprocessor())

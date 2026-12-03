@@ -469,7 +469,7 @@ impl Sema<'_, '_> {
             return Err(e);
         }
         // `#pragma pack` where the block is does not apply.
-        let pack = std::mem::take(&mut self.pack);
+        let pack = std::mem::take(&mut self.ambient_mut().pack);
         let saved = self.ctx;
         self.act_on_start_record_definition(r);
         for d in &specs {
@@ -479,7 +479,7 @@ impl Sema<'_, '_> {
         self.lend_oven(oven, |s| s.act_on_finish_record_definition(r, false));
         oven.note_injected_completion(self.ast.first(r));
         self.ctx = saved;
-        self.pack = pack;
+        self.ambient_mut().pack = pack;
         oven.put_dms_buf(specs);
         Ok(cls)
     }

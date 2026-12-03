@@ -12702,7 +12702,7 @@ impl Sema<'_, '_> {
     pub fn act_on_start_record_definition(&mut self, r: DeclId) {
         // clang's `AddAlignmentAttributesForRecord`: the `#pragma pack`
         // value in effect where the definition begins.
-        let pack = self.pack.current.max_field_align();
+        let pack = self.ambient().pack.current.max_field_align();
         if pack != 0 {
             let _ = self.ast.decls.cold.record_pack.insert(r, pack);
         }

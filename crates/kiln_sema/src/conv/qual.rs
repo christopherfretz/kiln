@@ -280,13 +280,14 @@ pub(crate) fn is_function_conversion(s: &mut Sema<'_, '_>, from: QualType, to: Q
         exc = ExcSpec::None;
         changed = true;
     }
-    if !changed && !s.glibc_float128_alias {
+    let glibc_f128 = s.ambient().glibc_float128_alias;
+    if !changed && !glibc_f128 {
         return false;
     }
     let mut ret = pf.ret();
     let mut params = s.ast.types.params(&pf).to_vec();
     let mut to = to;
-    if s.glibc_float128_alias {
+    if glibc_f128 {
         if let Some((r, p)) = f128_spelled_as_vendor(s, ret, &params) {
             (ret, params) = (r, p);
             changed = true;

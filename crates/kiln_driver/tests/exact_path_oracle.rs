@@ -31,9 +31,10 @@ use kiln_ast::types::{
     write_type,
 };
 use kiln_driver::exact_path::{
-    CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit,
-    FloorViolation, InvalidMoveReason, LineFileMacroKind, MacroBindingState, MovedDecl,
-    MovedLineFileNote, TextReplacement, UnmappedReason, run_exact_path,
+    AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
+    FileEdit, FloorViolation, InvalidMoveReason, LexicalContextComponent, LineFileMacroKind,
+    MacroBindingState, MovedDecl, MovedLineFileNote, TextReplacement, UnmappedReason,
+    run_exact_path,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_source::SourceManager;
@@ -2814,9 +2815,10 @@ fn stage1_attack_reverse_move_and_ns_mechanisms() {
             },
         );
     }
-    // 2d. Inline namespace member moved out rebinds kept `void g(T)`.
+    // 2d. Inline namespace member moved out (into another inline namespace M so
+    //     Rule A-chain holds) rebinds kept `void g(T)`.
     {
-        let code = "struct T {};\nnamespace N {\ninline namespace V1 {\nstruct T {};\n}\nvoid g(T);\n}\nnamespace M {\n}\n";
+        let code = "struct T {};\nnamespace N {\ninline namespace V1 {\nstruct T {};\n}\nvoid g(T);\n}\ninline namespace M {\n}\n";
         run_stage1_case(
             "rebind-via-inline-ns",
             code,
@@ -5052,6 +5054,7 @@ fn stage1_review_extern_c_macro_wrapper_and_pseudo_destructor() {
         "extern \"C\" {\n",
         "void moved_out_of_c(int);\n",
         "}\n",
+        "namespace N { int plain_moved = 7; }\n",
         "namespace M {\n",
         "int stay = 1;\n",
         "}\n",
@@ -5067,13 +5070,23 @@ fn stage1_review_extern_c_macro_wrapper_and_pseudo_destructor() {
         let c_lib_fn = named(p_ast, DeclKind::Function, "c_lib_fn")[0];
         let destroy_tmpl = named(p_ast, DeclKind::FunctionTemplate, "destroy_at_like")[0];
         let moved_c = named(p_ast, DeclKind::Function, "moved_out_of_c")[0];
+        let plain_moved = named(p_ast, DeclKind::Var, "plain_moved")[0];
         let m_open = find_ns_openings(p_ast, "M");
         let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
-        let edit = build_move_edit(p_ast, p_sm, &main, moved_c, paste_at);
-        let moves_set: BTreeSet<DeclId> = [moved_c].into_iter().collect();
 
-        let ok =
-            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        // 1. Plain move confirms macro-wrapped `extern "C"` header decl and
+        //    `CXXPseudoDestructorExpr` template both map cleanly.
+        let edit_plain = build_move_edit(p_ast, p_sm, &main, plain_moved, paste_at);
+        let moves_set: BTreeSet<DeclId> = [plain_moved].into_iter().collect();
+        let ok = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit_plain,
+            |u| {
                 u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
                 assert!(
                     check_decl_map_oracle(
@@ -5098,15 +5111,30 @@ fn stage1_review_extern_c_macro_wrapper_and_pseudo_destructor() {
                     "destroy_at_like with CXXPseudoDestructorExpr must map, got {:?}",
                     u.decl_map.unmapped_reason(destroy_tmpl)
                 );
-                // Function moved OUT of `extern "C"` into C++ linkage MUST be SignatureChanged!
-                assert_eq!(
-                    u.decl_map.unmapped_reason(moved_c),
-                    Some(UnmappedReason::SignatureChanged),
-                    "moving extern \"C\" function into C++ linkage must be SignatureChanged"
-                );
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(ok.report.errors, 0);
+
+        // 2. Function moved OUT of `extern "C"` into plain C++ namespace M
+        //    refuses under Rule A-chain (`LexicalContextMismatch { LinkageSpec }`).
+        let edit_c = build_move_edit(p_ast, p_sm, &main, moved_c, paste_at);
+        let err =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit_c, |_| ())
+                .expect_err("moving extern \"C\" function out of linkage spec MUST refuse");
+        assert!(
+            matches!(
+                err,
+                ExactPathError::InvalidMove {
+                    decl,
+                    reason: InvalidMoveReason::LexicalContextMismatch {
+                        component: LexicalContextComponent::LinkageSpec
+                    },
+                    ..
+                } if decl == moved_c
+            ),
+            "expected LexicalContextMismatch(LinkageSpec), got {err:?}"
+        );
     })
     .unwrap();
     assert_eq!(r.errors, 0);
@@ -6033,11 +6061,11 @@ fn stage2_r4_h1_fp_pragmas_and_positive_control() {
                     err,
                     ExactPathError::InvalidMove {
                         decl,
-                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        reason: InvalidMoveReason::AmbientStateMismatch { field: AmbientField::FpPragma },
                         ..
                     } if decl == target
                 ),
-                "[{label}] expected PragmaStateMismatch for {target:?}, got {err:?}"
+                "[{label}] expected AmbientStateMismatch(FpPragma) for {target:?}, got {err:?}"
             );
         })
         .unwrap();
@@ -6118,11 +6146,13 @@ fn stage2_r4_h2_namespace_visibility_attribute() {
                     err,
                     ExactPathError::InvalidMove {
                         decl,
-                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        reason: InvalidMoveReason::LexicalContextMismatch {
+                            component: LexicalContextComponent::NamespaceAttributes
+                        },
                         ..
                     } if decl == f
                 ),
-                "expected PragmaStateMismatch for namespace visibility, got {err:?}"
+                "expected LexicalContextMismatch(NamespaceAttributes) for namespace visibility, got {err:?}"
             );
         })
         .unwrap();
@@ -6203,11 +6233,13 @@ fn stage2_r4_h3_clang_attribute_macro_expanded_digest() {
                     err,
                     ExactPathError::InvalidMove {
                         decl,
-                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        reason: InvalidMoveReason::AmbientStateMismatch {
+                            field: AmbientField::ClangAttribute
+                        },
                         ..
                     } if decl == v
                 ),
-                "expected PragmaStateMismatch for macro-expanded clang attribute, got {err:?}"
+                "expected AmbientStateMismatch(ClangAttribute) for macro-expanded clang attribute, got {err:?}"
             );
         })
         .unwrap();
@@ -6973,11 +7005,13 @@ fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
                     err,
                     ExactPathError::InvalidMove {
                         decl,
-                        reason: InvalidMoveReason::PragmaStateMismatch,
+                        reason: InvalidMoveReason::AmbientStateMismatch {
+                            field: AmbientField::SystemHeader
+                        },
                         ..
                     } if decl == s_decl
                 ),
-                "expected PragmaStateMismatch for system_header, got {err:?}"
+                "expected AmbientStateMismatch(SystemHeader) for system_header, got {err:?}"
             );
         })
         .unwrap();
@@ -7030,4 +7064,343 @@ fn stage2_r4_system_header_and_low1_symmetric_error_multiset() {
         .unwrap();
         assert_eq!(r.errors, 1);
     }
+}
+
+/// Stage-2 r5 Rule A-chain: M1 (GMF -> purview), M2 (`export namespace`), M3
+/// (`export { namespace }`), S6/S6w (attributed namespace), inline/unnamed
+/// namespaces refuse with closed `LexicalContextMismatch`, while plain moves
+/// between different namespaces and matching blocks remain `Ok`.
+#[test]
+fn stage2_r5_a_chain_modules_and_lexical_context() {
+    // M1: global module fragment -> module purview refuses with ModuleRegion.
+    {
+        let dir = Scratch::new("s2-r5-m1");
+        let code = concat!(
+            "module;\n",
+            "namespace N { int f() { return 1; } }\n",
+            "export module M;\n",
+            "namespace N { }\n",
+        );
+        let main = dir.write("m1.cppm", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "N", 1);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("M1 GMF -> purview MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::LexicalContextMismatch {
+                            component: LexicalContextComponent::ModuleRegion
+                        },
+                        ..
+                    } if decl == f
+                ),
+                "[M1] expected LexicalContextMismatch(ModuleRegion), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // M2 (`export namespace N`) and M3 (`export { namespace N { ... } }`) -> plain `namespace N`.
+    for (label, code) in [
+        (
+            "M2",
+            concat!(
+                "export module M;\n",
+                "export namespace N { int f() { return 1; } }\n",
+                "namespace N { }\n",
+            ),
+        ),
+        (
+            "M3",
+            concat!(
+                "export module M;\n",
+                "export { namespace N { int f() { return 1; } } }\n",
+                "namespace N { }\n",
+            ),
+        ),
+    ] {
+        let dir = Scratch::new(&format!("s2-r5-{label}"));
+        let main = dir.write("m.cppm", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "N", 1);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("export -> non-export MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::LexicalContextMismatch {
+                            component: LexicalContextComponent::Export
+                        },
+                        ..
+                    } if decl == f
+                ),
+                "[{label}] expected LexicalContextMismatch(Export), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Plain move between two plain blocks of DIFFERENT namespaces (and nested -> single) stays Ok.
+    {
+        let dir = Scratch::new("s2-r5-plain-diff-ns");
+        let code = concat!(
+            "namespace A { namespace B { int f() { return 42; } } }\n",
+            "namespace C { }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "C", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect("plain move across different namespaces must succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Inline namespace -> plain namespace refuses with InlineNamespace.
+    {
+        let dir = Scratch::new("s2-r5-inline-ns");
+        let code = concat!("inline namespace V1 { int f() { return 1; } }\n", "namespace V2 { }\n");
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let f = named(fe.ast, DeclKind::Function, "f")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, f, "V2", 0);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("inline -> plain namespace MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::LexicalContextMismatch {
+                            component: LexicalContextComponent::InlineNamespace
+                        },
+                        ..
+                    } if decl == f
+                ),
+                "expected LexicalContextMismatch(InlineNamespace), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r5 Rule A-sample: late-parsed inline member body `#pragma pack(2)`
+/// (S20 refuses moving `Q` across `O`; S20b push+pop stays `Ok`).
+#[test]
+fn stage2_r5_a_sample_late_parse_s20_and_s20b() {
+    // S20: `#pragma pack(2)` inside late-parsed `O::f()` leaks to `Q`; moving `Q` before `O` refuses.
+    {
+        let dir = Scratch::new("s2-r5-s20");
+        let code = concat!(
+            "namespace N { }\n",
+            "namespace N {\n",
+            "struct O {\n",
+            "  void f() {\n",
+            "#pragma pack(2)\n",
+            "  }\n",
+            "  struct I { char c; int i; };\n",
+            "};\n",
+            "struct Q { char c; int q; };\n",
+            "}\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let q = named(fe.ast, DeclKind::CXXRecord, "Q")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, q, "N", 0);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("S20: moving Q across late-parsed #pragma pack(2) MUST refuse");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::AmbientStateMismatch { field: AmbientField::Pack },
+                        ..
+                    } if decl == q
+                ),
+                "[S20] expected AmbientStateMismatch(Pack), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // S20b: balanced `#pragma pack(push, 2)` + `#pragma pack(pop)` in `O::f()` leaves `Q` at default pack -> Ok.
+    {
+        let dir = Scratch::new("s2-r5-s20b");
+        let code = concat!(
+            "namespace N { }\n",
+            "namespace N {\n",
+            "struct O {\n",
+            "  void f() {\n",
+            "#pragma pack(push, 2)\n",
+            "#pragma pack(pop)\n",
+            "  }\n",
+            "  struct I { char c; int i; };\n",
+            "};\n",
+            "struct Q { char c; int q; };\n",
+            "}\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let q = named(fe.ast, DeclKind::CXXRecord, "Q")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, q, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(u.decl_map.get(q).is_some(), "Q must map in S20b");
+                },
+            )
+            .expect("S20b: balanced push+pop pack in late-parsed body should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r5 Rule A-inert: moving a declaration that sets
+/// `glibc_float128_alias` inside a system region refuses with
+/// `MovedDeclChangesAmbientState { field: GlibcFloat128Alias }`.
+#[test]
+fn stage2_r5_a_inert_glibc_float128_alias() {
+    let dir = Scratch::new("s2-r5-a-inert-f128");
+    let hdr = dir.write(
+        "sys_f128.h",
+        concat!(
+            "#pragma GCC system_header\n",
+            "namespace Outer { }\n",
+            "namespace Outer {\n",
+            "namespace Inner { typedef __float128 _Float128; }\n",
+            "}\n",
+            "void use_f128(_Float128);\n",
+        ),
+    );
+    let main = dir.write("t.cpp", "#include \"sys_f128.h\"\n");
+    let cl: Vec<String> = [
+        "-fsyntax-only",
+        "-std=c++20",
+        "--target=x86_64-unknown-linux-gnu",
+        main.to_str().unwrap(),
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let inner = named(fe.ast, DeclKind::Namespace, "Inner")[0];
+        let edit = move_into_ns_edit(fe.ast, fe.sm, &hdr, inner, "Outer", 0);
+        let err =
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("moving decl setting glibc_float128_alias MUST refuse with A-inert");
+        assert!(
+            matches!(
+                err,
+                ExactPathError::InvalidMove {
+                    decl,
+                    reason: InvalidMoveReason::MovedDeclChangesAmbientState {
+                        field: AmbientField::GlibcFloat128Alias
+                    },
+                    ..
+                } if decl == inner
+            ),
+            "expected MovedDeclChangesAmbientState(GlibcFloat128Alias), got {err:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
 }

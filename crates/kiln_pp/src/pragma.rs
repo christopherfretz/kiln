@@ -235,12 +235,12 @@ enum PpBuiltinPragma {
 /// (spec/ast.md §4.3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PpPragmaExactClass {
-    /// Position-independent or diagnostics-only (error/fatal changes still
-    /// caught by the symmetric error-multiset gate).
+    /// Position-independent or message-only; does not mutate ambient PP state.
     Inert,
-    /// Mutates the active macro table (`push_macro`/`pop_macro`), tracked via
-    /// `observed_macro_events`.
+    /// Mutates the active macro table or poison set (`push_macro`/`pop_macro`/`poison`).
     MacroState,
+    /// Mutates active diagnostic severity mappings (`#pragma GCC/clang diagnostic`; Rule S-state).
+    DiagState,
     /// Marks the rest of the file as a system header (`SourceManager::file_kind`),
     /// compared at source vs destination of every moved declaration.
     SystemHeaderState,
@@ -253,12 +253,11 @@ impl PpBuiltinPragma {
             Self::Once
             | Self::MarkRegion
             | Self::Message
-            | Self::Poison
             | Self::Dependency
             | Self::MacroAnnotation(_)
-            | Self::Diagnostic
             | Self::GccMessage(_) => PpPragmaExactClass::Inert,
-            Self::PushMacro | Self::PopMacro => PpPragmaExactClass::MacroState,
+            Self::PushMacro | Self::PopMacro | Self::Poison => PpPragmaExactClass::MacroState,
+            Self::Diagnostic => PpPragmaExactClass::DiagState,
             Self::SystemHeader => PpPragmaExactClass::SystemHeaderState,
         }
     }
@@ -357,7 +356,13 @@ impl Preprocessor<'_, '_> {
         first: &PpTok,
         second: Option<&PpTok>,
     ) {
-        let _class = kind.exact_class();
+        #[cfg(debug_assertions)]
+        let class = kind.exact_class();
+        #[cfg(debug_assertions)]
+        let (macros_len_before, pushed_len_before, poisoned_len_before, diag_pushes_before) =
+            (self.macros.len(), self.pushed.len(), self.poisoned.len(), self.diag_pushes);
+        #[cfg(not(debug_assertions))]
+        let _ = kind.exact_class();
         match kind {
             PpBuiltinPragma::Once => {
                 self.pragma_eod("pragma once");
@@ -389,6 +394,14 @@ impl Preprocessor<'_, '_> {
                 let sec = second.unwrap_or(first);
                 self.pragma_message(sec, Some("GCC"), mk);
             }
+        }
+        #[cfg(debug_assertions)]
+        if class == PpPragmaExactClass::Inert {
+            debug_assert_eq!(
+                (self.macros.len(), self.pushed.len(), self.poisoned.len(), self.diag_pushes),
+                (macros_len_before, pushed_len_before, poisoned_len_before, diag_pushes_before),
+                "an INERT preprocessor pragma ({kind:?}) must not mutate ambient PP state"
+            );
         }
     }
 

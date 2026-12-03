@@ -186,7 +186,11 @@ pub(crate) fn classify(
                 // accepted without semantic effect by Kiln.
                 (ns, s) if ParsedIgnoredPragma::from_scoped(ns, s).is_some() => {
                     let kind = ParsedIgnoredPragma::from_scoped(ns, s).expect("matched above");
-                    let _class = kind.exact_class();
+                    debug_assert_eq!(
+                        kind.exact_class(),
+                        PragmaExactClass::Inert,
+                        "ParsedIgnoredPragma ({kind:?}) must be Inert"
+                    );
                     None
                 }
                 ("clang", "section") => clang_section(cx, &rest[1..], end),
@@ -216,7 +220,11 @@ pub(crate) fn classify(
         "nounroll_and_jam" => unroll_hint(cx, "nounroll_and_jam", start, loc, rest, end),
         s if ParsedIgnoredPragma::from_top_level(s).is_some() => {
             let kind = ParsedIgnoredPragma::from_top_level(s).expect("matched above");
-            let _class = kind.exact_class();
+            debug_assert_eq!(
+                kind.exact_class(),
+                PragmaExactClass::Inert,
+                "ParsedIgnoredPragma ({kind:?}) must be Inert"
+            );
             None
         }
         "options" => options_align(cx, loc, rest, end, true),
@@ -679,20 +687,18 @@ impl Parser<'_, '_> {
             self.module_event(e);
             return;
         }
-        let _exact_class = classify_event_for_exact_path(&e);
+        let exact_class = classify_event_for_exact_path(&e);
+        let epoch_before = self.s.ambient_epoch();
         match e {
             Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => {}
             Event::PragmaPack { loc, action, label, align } => {
                 self.s.act_on_pragma_pack(loc, action, label.as_deref(), align);
-                self.record_pragma_state(loc);
             }
             Event::PragmaOptionsAlign { loc, kind } => {
                 self.s.act_on_pragma_options_align(kind, loc);
-                self.record_pragma_state(loc);
             }
-            Event::PragmaMsStruct { loc, on } => {
+            Event::PragmaMsStruct { loc: _, on } => {
                 self.s.act_on_pragma_ms_struct(on);
-                self.record_pragma_state(loc);
             }
             Event::LoopHints { before, hints } => {
                 // Applied when the statement at `before` is parsed (`INERT`).
@@ -702,12 +708,11 @@ impl Parser<'_, '_> {
                     self.loop_hints.push((before, hints));
                 }
             }
-            // `STATE`: recorded in `take_fp_pragmas` when applied at `FpAt::File`.
+            // `STATE`: applied through `Sema::ambient_mut` at `FpAt::File`.
             Event::FpPragma { before, pragma } => self.queue_fp_pragma(before, pragma),
             Event::PragmaClangSection(entries) => {
                 for (kind, loc, name) in entries {
                     self.s.act_on_pragma_clang_section(kind, loc, &name);
-                    self.record_pragma_state(loc);
                 }
             }
             // clang's `ActOnPragmaVisibility`; sema applies the pushed
@@ -715,7 +720,6 @@ impl Parser<'_, '_> {
             Event::Visibility { loc, push: Some(v) } => {
                 if VISIBILITIES.contains(&v.as_str()) {
                     self.s.act_on_pragma_visibility(Some(&v), loc);
-                    self.record_pragma_state(loc);
                 } else {
                     let d = self.s.diag(DiagId::sema_unknown_visibility, loc).arg(v);
                     self.emit(d);
@@ -723,7 +727,6 @@ impl Parser<'_, '_> {
             }
             Event::Visibility { loc, push: None } => {
                 self.s.act_on_pragma_visibility(None, loc);
-                self.record_pragma_state(loc);
             }
             Event::PragmaWeak { name, loc, target: None } => {
                 self.s.act_on_pragma_weak(name, loc);
@@ -742,10 +745,15 @@ impl Parser<'_, '_> {
                 );
             }
             Event::PragmaAttribute(p) => {
-                let loc = p.loc;
                 self.act_on_attr_pragma(p);
-                self.record_pragma_state(loc);
             }
+        }
+        if exact_class == Some(PragmaExactClass::Inert) {
+            debug_assert_eq!(
+                self.s.ambient_epoch(),
+                epoch_before,
+                "an INERT event must not move the ambient epoch"
+            );
         }
     }
 }

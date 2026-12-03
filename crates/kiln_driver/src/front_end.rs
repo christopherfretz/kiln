@@ -265,9 +265,12 @@ pub struct FrontEnd<'r, 'sm> {
     pub consulted: &'r [Consulted],
     /// The lookup log, when `record_lookups` was set.
     pub lookups: Option<&'r LookupLog>,
-    /// Declaration-affecting pragma-state transition log recorded when §19
-    /// declaration extents are enabled (empty otherwise; WP-3994).
-    pub pragma_state_log: &'r [kiln_sema::PragmaStateEvent],
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (default empty otherwise; WP-3994, Rule A-sample).
+    pub ambient_log: &'r kiln_sema::AmbientLog,
+    /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
+    /// instantiation frame was active.
+    pub ambient_in_inst_reads: u64,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
@@ -638,7 +641,8 @@ impl Hooks<'_> {
             token_table: unit.tu.token_table.as_ref(),
             consulted: &consulted,
             lookups: lookups.as_ref(),
-            pragma_state_log: &unit.tu.pragma_state_log,
+            ambient_log: &unit.tu.ambient_log,
+            ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
             ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,

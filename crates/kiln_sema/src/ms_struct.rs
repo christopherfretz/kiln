@@ -24,13 +24,13 @@ use crate::Sema;
 impl Sema<'_, '_> {
     /// `#pragma ms_struct on|off|reset`.
     pub fn act_on_pragma_ms_struct(&mut self, on: bool) {
-        self.ms_struct_pragma = on;
+        self.ambient_mut().ms_struct_pragma = on;
     }
 
     /// `{` of class `r`'s definition: the implicit `ms_struct` of an
     /// active `#pragma ms_struct on`.
     pub(crate) fn ms_struct_from_pragma(&mut self, r: DeclId) {
-        if !self.ms_struct_pragma {
+        if !self.ambient().ms_struct_pragma {
             return;
         }
         let loc = self.ast.decls.get(r).loc();
