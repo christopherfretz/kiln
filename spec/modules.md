@@ -154,13 +154,16 @@ and pushes the unit's file. When that file ends, the importer's state is
 restored and `Marker::UnitEnd` is queued. The unit's tokens therefore reach
 the parser between the two markers.
 
-**Header units** ([cpp.import]/5, [module.import]/5). A live import
-replays a supplied header-unit module file when its primary text
-matches the source (§11.6). Otherwise the header is built as an
-implicit header unit in-process:
-no `-fmodule-header` is needed. When it ends, the macros it defined (all definitions whose location is outside
-`<built-in>`) become visible in the importer at the import, and are
-re-applied on every later import of the same header. An `#include` of an
+**Header units** ([cpp.import]/5, [module.import]/5). A live import that
+has to build a header unit compares the primary text of a supplied
+module file with the source (§11.6). It replays the file when the text
+matches, or builds an implicit header unit in-process when the text
+differs or no module file was supplied. No `-fmodule-header` is needed.
+A preceding named-module import can already have built the header unit
+from recorded text, in which case the live import reuses it (WP-4194).
+When the unit ends, the macros it defined (all definitions whose
+location is outside `<built-in>`) become visible in the importer at
+the import, and are re-applied on every later import of the same header. An `#include` of an
 importable header stays a textual include: the include-to-import
 translation of [cpp.include]/10 is implementation-defined and not done.
 
@@ -1279,10 +1282,14 @@ compared with the recorded one. Either way an unchanged file keeps one
 `FileId` (so the unit and an importer that includes the same header share
 the `FileId` that §6 dedup and `#pragma once` key on); a changed or
 missing file is added as a virtual buffer under the recorded path, which
-keeps the build hermetic when headers have changed or moved. A live
-header-unit import checks the primary buffer against its supplied
-capsule before replay (§11.6). The replayed unit enters its own `<built-in>` buffer, holding the recorded
-predefines, instead of the importer's. A request missing from the log
+keeps the build hermetic when headers have changed or moved. The
+size-only admission can miss a same-size edit. A textual include
+after a named-module import can then read the recorded text of a
+header included in the module's global module fragment. Clang 22
+reads the current text in that case (WP-4195). A live header-unit
+import checks the primary buffer when it builds the unit (§11.6).
+The replayed unit enters its own `<built-in>` buffer, holding the
+recorded predefines, instead of the importer's. A request missing from the log
 (possible only for a hand-made file) is "file not found". The resolver of
 the enclosing named-module unit also serves header units nested in a
 capsule unit. Diagnostic suggestions (`missing '#include <h>'`, §5) still
@@ -1465,16 +1472,22 @@ clang's spellings (spec/driver.md, "Modules"):
   in-memory buffer (`SourceManager::add_virtual`, `FileOrigin::Virtual`)
   is keyed by `"` plus its name as given, with no file-system call: its
   name is not a host path, so no host file of that name, nor a module
-  file built from one, stands for it. For a live import, kiln compares
-  the primary header buffer already read by import resolution with the
-  capsule's primary text (WP-4187). A buffer previously admitted by
-  size alone is verified against the disk file before use in a live
-  import. Matching text allows replay, with
-  the module file as the dependency. A mismatch rebuilds the header
-  unit from current source. This also applies to same-size edits, and
-  dependency output includes the source and the module file consulted.
+  file built from one, stands for it. When a live import builds a
+  header unit, kiln compares the primary header buffer already read by
+  import resolution with the capsule's primary text (WP-4187). It first
+  verifies a buffer previously admitted by size alone against the disk
+  file. Matching text allows replay, with the module file as the
+  dependency. A mismatch silently rebuilds the unit from current source
+  with the importer's `-D`, `-I` and `-std` options. This applies to
+  same-size edits and size changes. Clang reports a fatal error for a
+  size change. After a rebuild, dependency output includes the source
+  and the module file consulted.
   A named module that uses the header-unit capsule records it among
-  its imports. Replay of a named capsule uses its recorded input state.
+  its imports. Named capsule replay uses its recorded input state.
+  If a named-module import comes first and loads a stale header unit,
+  a subsequent direct import reuses that unit. If the direct import
+  comes first, it can rebuild the header unit and the subsequent
+  named replay can mix the rebuilt and recorded layouts (WP-4194).
   `-fmodule-header` with an input that is not a header follows clang's
   driver (WP-1801): a source (`.cpp`, `-x c`, `-`, `.S`) has no
   precompile phase, so it is preprocessed, to `-o` or standard output,
