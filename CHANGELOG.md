@@ -16,16 +16,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   function's signature. Parameter references inside that encoding now use
   the corresponding `fL` level.
 
-### Fixed (WP-4050)
+### Added (WP-4046)
 
-- Lambdas in instantiated default arguments of inline function templates
-  use the enclosing specialization's Itanium closure numbering. The
-  numbered callbacks can be shared across translation units. An explicit
-  member specialization and its inherited defaults share one numbering
-  stream. In-class friend template defaults retain per-parameter names.
-  Internal names also share the function's redeclaration counter. An
-  early use of an explicit specialization's out-of-class default keeps
-  an internal name so it links with a definition-first translation unit.
+- `kiln_driver::placement_admissible` checks whether a source offset is
+  a namespace member boundary suitable for a paste. It returns the
+  opening and neighbouring members, or a closed refusal reason.
+
+### Fixed (WP-4074)
+
+- Memory-capped `xtask test` compiles with Kiln default to one glibc
+  allocation arena. This keeps unused arena reservations from exhausting
+  the address-space budget in the debug-linkage stress tests.
 
 ### Added (WP-4054)
 
