@@ -2463,6 +2463,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.static_member_def_alignment(d, pdef);
             // [class.static.data]/3: the initializer is in the scope of
             // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);

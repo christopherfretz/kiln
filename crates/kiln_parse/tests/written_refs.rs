@@ -1407,7 +1407,7 @@ fn out_of_line_static_member_alignas() {
   using Type = int;
   static constexpr int Boundary = 32;
   static Type size;
-  static int type, expr;
+  static int type, expr, macro_attr, double_attr;
 };
 template<class T>
 alignas(sizeof(typename C<T>::Type)) typename C<T>::Type C<T>::size;
@@ -1416,6 +1416,14 @@ alignas(typename C<T>::Type) alignas(typename C<T>::Type) int C<T>::type;
 template<class T>
 alignas(C<T>::Boundary) int C<T>::expr;
 int read() { return C<int>::size + C<int>::type + C<int>::expr; }
+#define TYPE_OPERAND(T) typename C<T>::Type
+template<class T>
+alignas(TYPE_OPERAND(T)) alignas(typename C<T>::Type) int C<T>::macro_attr;
+int read_macro() { return C<int>::macro_attr; }
+#define TYPE_PAIR(Operand) alignas(Operand) alignas(Operand)
+template<class T>
+TYPE_PAIR(typename C<T>::Type) int C<T>::double_attr;
+int read_double() { return C<int>::double_attr; }
 ";
     let (off, _, _) = run_keys(src, false);
     let (on, _, _) = run_keys(src, true);
@@ -1429,6 +1437,10 @@ int read() { return C<int>::size + C<int>::type + C<int>::expr; }
             "10:24-10:28  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
             "10:53-10:57  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
             "12:15-12:23  expr  'Boundary' -> C<int>::Boundary@3:24 spec=C<int>::expr@5:20",
+            "14:40-14:44  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "16:49-16:53  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
         ],
         "{off}"
     );
