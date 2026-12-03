@@ -1617,7 +1617,7 @@ fn constexpr_static_member_var_template_spec_ir_linkage() {
     expect_global(&m14, "_ZN1MIcE1sE", LlvmLinkage::External, false);
 }
 
-const CLASS_SCOPE_NESTED_STATIC_CXX17_PLUS_SRC: &str = r"
+const CLASS_SCOPE_NESTED_STATIC_CXX17_PLUS_SRC: &str = r#"
 template <class T> struct O {
   template <class U> struct I;
   template <> struct I<int> {
@@ -1638,6 +1638,8 @@ template <class T> struct O {
     struct Ool;
     static const int dx = 7;
     static int dz;
+    static constexpr int dc_after_use = 5;
+    static constexpr int dc_redef = 5;
     template <class V> static constexpr int vt = 1;
     template <class V> static constexpr int vt_unused = 1;
     template <class V> static constexpr int ivt = 1;
@@ -1646,6 +1648,8 @@ template <class T> struct O {
     template <class V> static constexpr int cwg_vt = 1;
     template <> static constexpr int cwg_vt<long> = 15;
     template <> static constexpr int cwg_vt<short> = 16;
+    template <class V> static inline int cwg_inline_uninit = 1;
+    template <> inline int cwg_inline_uninit<long>;
   };
 };
 
@@ -1668,9 +1672,14 @@ struct O<char>::I<int>::Ool {
 };
 constexpr int O<char>::I<int>::Ool::x;
 
-// Control: direct members of I<int> remain strong definitions.
+// Control: direct members of I<int> remain strong definitions; in C++17+ a
+// redundant out-of-line redecl after use keeps linkonce_odr while a redefining
+// out-of-line constexpr definition gets weak_odr + comdat (WP-4174).
 const int O<char>::I<int>::dx;
 int O<char>::I<int>::dz;
+static_assert(O<char>::I<int>::dc_after_use == 5, "");
+constexpr int O<char>::I<int>::dc_after_use;
+constexpr int O<char>::I<int>::dc_redef = 5;
 
 // Control: non-template class static members.
 struct PlainS {
@@ -1698,6 +1707,8 @@ const int *use_ptrs() {
       &O<char>::I<int>::Nn::x_const_def,
       &O<char>::I<int>::Ool::x,
       &O<char>::I<int>::dx,
+      &O<char>::I<int>::dc_after_use,
+      &O<char>::I<int>::dc_redef,
       &PlainS::x,
       &PlainS::y,
       &O<char>::I<int>::vt<long>,
@@ -1708,10 +1719,13 @@ const int *use_ptrs() {
   };
   return ps[0];
 }
-int *use_mut() { return &O<char>::I<int>::dz; }
-";
+int *use_mut() {
+  static int *ps[] = {&O<char>::I<int>::dz, &O<char>::I<int>::cwg_inline_uninit<long>};
+  return ps[0];
+}
+"#;
 
-const CLASS_SCOPE_NESTED_STATIC_CXX14_SRC: &str = r"
+const CLASS_SCOPE_NESTED_STATIC_CXX14_SRC: &str = r#"
 template <class T> struct O {
   template <class U> struct I;
   template <> struct I<int> {
@@ -1725,6 +1739,10 @@ template <class T> struct O {
     struct Ool;
     static const int dx = 7;
     static int dz;
+    static constexpr int dc = 5;
+    static constexpr int dc_const = 6;
+    static constexpr int dc_after_use = 7;
+    static constexpr int dc_unused = 8;
     template <class V> static constexpr int vt = 1;
   };
 };
@@ -1737,6 +1755,11 @@ struct O<char>::I<int>::Ool {
 constexpr int O<char>::I<int>::Ool::x;
 const int O<char>::I<int>::dx;
 int O<char>::I<int>::dz;
+constexpr int O<char>::I<int>::dc;
+const int O<char>::I<int>::dc_const;
+static_assert(O<char>::I<int>::dc_after_use == 7, "");
+constexpr int O<char>::I<int>::dc_after_use;
+constexpr int O<char>::I<int>::dc_unused;
 struct PlainS {
   static constexpr int x = 7;
   static const int y = 8;
@@ -1751,6 +1774,9 @@ const int *use_ptrs() {
       &O<char>::I<int>::Nn::Nnn::w_decl,
       &O<char>::I<int>::Ool::x,
       &O<char>::I<int>::dx,
+      &O<char>::I<int>::dc,
+      &O<char>::I<int>::dc_const,
+      &O<char>::I<int>::dc_after_use,
       &PlainS::x,
       &PlainS::y,
       &O<char>::I<int>::vt<long>,
@@ -1758,7 +1784,7 @@ const int *use_ptrs() {
   return ps[0];
 }
 int *use_mut() { return &O<char>::I<int>::dz; }
-";
+"#;
 
 #[test]
 fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
@@ -1808,6 +1834,8 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
         expect_def(&m, std, "_ZN1OIcE1IIiE3Ool1xE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN1OIcE1IIiE2dxE", LlvmLinkage::External, false);
         expect_def(&m, std, "_ZN1OIcE1IIiE2dzE", LlvmLinkage::External, false);
+        expect_def(&m, std, "_ZN1OIcE1IIiE12dc_after_useE", LlvmLinkage::LinkOnceOdr, true);
+        expect_def(&m, std, "_ZN1OIcE1IIiE8dc_redefE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN6PlainS1xE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN6PlainS1yE", LlvmLinkage::External, false);
         // Bug 3: constexpr static member variable template explicit specializations in I<int>.
@@ -1819,9 +1847,11 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
         expect_def(&m, std, "_ZN1OIcE1IIiE2Nn3nvtIlEE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN1OIcE1IIiE6cwg_vtIlEE", LlvmLinkage::LinkOnceOdr, true);
         expect_omitted(&m, std, "_ZN1OIcE1IIiE6cwg_vtIsEE");
+        expect_def(&m, std, "_ZN1OIcE1IIiE17cwg_inline_uninitIlEE", LlvmLinkage::LinkOnceOdr, true);
     }
 
-    // C++14: declaration-only Nn::x stays external decl; Ool/PlainS/vt stay strong External.
+    // C++14: declaration-only Nn::x stays external decl; direct constexpr I<int> members
+    // and Ool/PlainS/vt stay strong External (WP-4159, WP-4174).
     let m14 = emit_module_for_std(CLASS_SCOPE_NESTED_STATIC_CXX14_SRC, Std::Cxx14);
     expect_decl(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2Nn12x_const_declE");
     expect_decl(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2Nn12y_const_declE");
@@ -1829,6 +1859,10 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE3Ool1xE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dxE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dzE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dcE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE8dc_constE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE12dc_after_useE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE9dc_unusedE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN6PlainS1xE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN6PlainS1yE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2vtIlEE", LlvmLinkage::External, false);

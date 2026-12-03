@@ -4448,6 +4448,27 @@ WP-070b):
   rejected as an explicit specialization after instantiation
   (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
   `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
+  In-class explicit specializations of static member variable templates
+  (`template<> constexpr int v<int>;`, CWG 727) are not
+  `is_member_spec_declaration` (WP-4175): they follow the ordinary
+  in-class static member rules (`inline`/`constexpr` defines, so an
+  uninitialized scalar `constexpr` specialization is rejected in C++17+
+  as requiring a constant initializer, and in pre-C++17 as requiring an
+  initializer unless explicitly `inline`;
+  `temp.expl.spec/class-scope-var-template-constexpr-uninit-{errors,cxx14-errors}.cpp`).
+  Pre-C++17 `static constexpr` data members are not implicitly `inline`,
+  so `Substituter::defers_init` only defers `inline` static data members
+  (WP-4174, WP-4175): in C++14 an in-class `static constexpr` initializer
+  is instantiated eagerly with the class (just like `static const`), so
+  an out-of-line definition without an initializer of a direct member of
+  a class-scope explicit specialization (`constexpr int
+  O<char>::I<int>::dc;`) is accepted as a strong definition, while
+  supplying a duplicate initializer on an out-of-line definition or
+  explicit specialization (`template<> constexpr int A<int>::k = 7;`) is
+  rejected as already initialized (and specializing after a
+  constant-expression use is rejected as specialization after
+  instantiation; `temp.expl.spec/class-scope-direct-constexpr-member-cxx14-{ir,errors}.cpp`,
+  `temp.expl.spec/static-constexpr-member-spec-reinit-{cxx14-errors,cxx17-run}.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,

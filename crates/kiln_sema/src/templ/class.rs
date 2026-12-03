@@ -2178,6 +2178,18 @@ impl Sema<'_, '_> {
             // end-of-TU drain, in queue order; WP-186).
             self.queue_instantiation(v, loc);
         } else if constant {
+            let first = self.ast.first(v);
+            if self.ast.decls.var(first).is_some_and(|x| x.init.is_some())
+                && let Some((i, _)) = self.ast.member_spec_info(first)
+            {
+                self.ast.templates.update_member_spec(i, |m| {
+                    if m.kind == SpecKind::ImplicitInstantiation
+                        && m.point_of_instantiation == Loc::INVALID
+                    {
+                        m.point_of_instantiation = loc;
+                    }
+                });
+            }
             self.instantiate_static_member_def(v, loc);
             if !self.inst.member_defs.contains(&v) {
                 self.record_ref_var_inst(v);

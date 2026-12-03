@@ -83,11 +83,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .copied()
                 .find(|&r| self.ast.is_var_definition(r))
-                .or_else(|| {
-                    redecls.iter().copied().find(|&r| {
-                        self.is_member_spec_declaration(r) && !self.ast.is_in_class_static(r)
-                    })
-                })
+                .or_else(|| redecls.iter().copied().find(|&r| self.is_member_spec_declaration(r)))
                 .unwrap_or(first);
             let n = *self.ast.decls.get(at);
             let msg = match kind {

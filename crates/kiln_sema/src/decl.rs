@@ -10173,6 +10173,7 @@ impl Sema<'_, '_> {
             && self.std < kiln_lex::Std::Cxx17
             && !self.inst.deferring_init
             && self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr() && x.init.is_none())
+            && !self.ast.is_var_definition(v)
             && (self.ast.is_in_class_static(v) || self.ast.is_member_spec_declaration(v))
         {
             // clang words it "declaration of constexpr static data member

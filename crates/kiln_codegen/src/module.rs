@@ -1992,16 +1992,18 @@ impl<'a> Cg<'a> {
         }
         ast.redecls_of(first).find(|&r| {
             let n = ast.decls.get(r);
+            let defines = ast.is_var_definition(r)
+                || ast.spec_info(r).is_some_and(|(_, i)| {
+                    i.kind == SpecKind::ImplicitInstantiation && !ast.is_in_class_static(i.from)
+                });
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
-                && ast.decls.var(r).is_some_and(|v| {
-                    let is_var_tmpl_spec =
-                        matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)));
-                    (ast.is_var_definition(r) || is_var_tmpl_spec)
-                        && (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
-                        && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                })
+                && defines
+                && ast
+                    .decls
+                    .var(r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
     }
 
