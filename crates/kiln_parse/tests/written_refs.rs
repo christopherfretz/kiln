@@ -6594,6 +6594,15 @@ template<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\n\
 template<class T> decltype(ns::q(C<T>::N)) C<T>::h2() { return 0; }\n\
 template<class T> decltype(g(C<T>::N)) C<T>::sv = 0;\n\
 int run() { C<int> c; return c.h() + c.h2() + C<int>::sv; }\n";
+    let partial = "\
+int g(int); long g(long);\n\
+template<class T> struct C;\n\
+template<class T> struct C<T*> {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h();\n\
+};\n\
+template<class T> decltype(g(C<T*>::N)) C<T*>::h() { return 0; }\n\
+int run() { return C<int*>{}.h(); }\n";
     for keys in [false, true] {
         let opts =
             ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
@@ -6606,6 +6615,12 @@ int run() { C<int> c; return c.h() + c.h2() + C<int>::sv; }\n";
                 assert_eq!(owner.kind(), DeclKind::ClassTemplate);
                 assert_eq!(line_col(sm, owner.loc()), (3, 26));
             }
+        });
+        with_ast_options(partial, &opts, 0, |ast, sm| {
+            let [miss] = ast.written_refs.spec_misses() else { panic!("expected one miss") };
+            assert_eq!(line_col(sm, miss.at), (7, 28));
+            assert!(ast.partial_spec_info(miss.spec).is_some());
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (3, 26));
         });
     }
 }
