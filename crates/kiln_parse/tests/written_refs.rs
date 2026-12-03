@@ -6576,6 +6576,40 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
     }
 }
 
+/// Calls that become concrete during the rebuild account for their free
+/// functions even though the member arguments themselves are exempt.
+#[test]
+fn definition_time_rebuild_records_nonmember_lookup_misses() {
+    use kiln_ast::decl::DeclKind;
+
+    let src = "\
+int g(int); long g(long);\n\
+namespace ns { int q(int); long q(long); }\n\
+template<class T> struct C {\n\
+\x20 static constexpr int N = 1;\n\
+\x20 decltype(g(N)) h(); decltype(ns::q(N)) h2();\n\
+\x20 static decltype(g(N)) sv;\n\
+};\n\
+template<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\n\
+template<class T> decltype(ns::q(C<T>::N)) C<T>::h2() { return 0; }\n\
+template<class T> decltype(g(C<T>::N)) C<T>::sv = 0;\n\
+int run() { C<int> c; return c.h() + c.h2() + C<int>::sv; }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let misses = ast.written_refs.spec_misses();
+            let positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
+            assert_eq!(positions, [(8, 28), (9, 32), (10, 28)]);
+            for miss in misses {
+                let owner = ast.decls.get(miss.spec);
+                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
+                assert_eq!(line_col(sm, owner.loc()), (3, 26));
+            }
+        });
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal

@@ -6052,9 +6052,8 @@ a separate table: the main table keeps one entry per written name.
   These are the exemptions:
 
   - A failed substitution (SFINAE or a hard error).
-  - A discarded trial, including diagnostic trials, partial ordering,
-    and pack sweeps. A distinct instantiation started during a trial
-    still records its resolutions.
+  - A discarded partial-ordering or pack-sweep trial. A distinct
+    instantiation started during a trial still records its resolutions.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
@@ -6065,6 +6064,11 @@ a separate table: the main table keeps one entry per written name.
     the current instantiation during the definition-time rebuild. It
     records no resolution row and no miss. This temporary silent drop
     will be removed by WP-4212.
+    Other names that resolve during the rebuild, such as free functions
+    selected by a call whose arguments become non-dependent, record a
+    miss keyed to the enclosing written template. The declarator's
+    class supplies the enclosing template while its definition is being
+    formed.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
