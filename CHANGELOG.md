@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4070)
+
+- Diagnose missing `template<>` heads on out-of-line specializations of
+  member class and variable templates. The qualifier's implicit class
+  specializations and the member template each require a head.
+
 ### Added (WP-4046)
 
 - `kiln_driver::placement_admissible` checks whether a source offset is
