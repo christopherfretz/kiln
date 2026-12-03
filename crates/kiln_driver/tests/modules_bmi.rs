@@ -2858,6 +2858,115 @@ fn header_unit_module_files() {
     );
 }
 
+fn precompile_carried_header_unit(dir: &Path, search: &[&str]) {
+    use kiln_pp::bmi;
+
+    let mut args = search.to_vec();
+    args.extend(["-fmodule-header=user", "-fkiln-bmi-kind=2", "hu.h", "-o", "hu.pcm"]);
+    ok(dir, &args);
+    let capsule = bmi::read_file(&dir.join("hu.pcm")).unwrap();
+    assert!(capsule.section(bmi::SECTION_CONSTS).is_some(), "kind-2 constant results");
+}
+
+#[test]
+fn live_header_unit_recomputes_constants_after_a_nested_edit() {
+    let d = scratch("header-unit-live-nested-edit");
+    let dep = d.join("dep.h");
+    std::fs::write(d.join("hu.h"), "#include \"dep.h\"\n").unwrap();
+    let original = "#define DEP 3\ninline constexpr int value = DEP;\n";
+    let edited = original.replace('3', "5");
+    assert_eq!(original.len(), edited.len());
+    std::fs::write(&dep, original).unwrap();
+    let mtime = std::fs::metadata(&dep).unwrap().modified().unwrap();
+    precompile_carried_header_unit(&d, &[]);
+
+    let consumer = d.join("u.cpp");
+    let use_pcm = ["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"];
+    std::fs::write(&consumer, "import \"hu.h\";\nstatic_assert(DEP == 3 && value == 3);\n")
+        .unwrap();
+    ok(&d, &use_pcm);
+
+    std::fs::write(&dep, edited).unwrap();
+    std::fs::File::options().write(true).open(&dep).unwrap().set_modified(mtime).unwrap();
+    std::fs::write(&consumer, "import \"hu.h\";\nstatic_assert(DEP == 5 && value == 5);\n")
+        .unwrap();
+    ok(&d, &use_pcm);
+}
+
+#[test]
+fn live_header_unit_recomputes_constants_when_lookup_changes() {
+    let search = ["-Iearlier", "-Ilater"];
+    for (name, directives, fallback) in [
+        ("shadowed-include", "#include <dep.h>\n", Some("#define DEP 3\n")),
+        (
+            "new-has-include-hit",
+            "#if __has_include(<dep.h>)\n#define DEP 5\n#else\n#define DEP 3\n#endif\n",
+            None,
+        ),
+    ] {
+        let d = scratch(name);
+        for path in ["earlier", "later"] {
+            std::fs::create_dir(d.join(path)).unwrap();
+        }
+        if let Some(text) = fallback {
+            std::fs::write(d.join("later/dep.h"), text).unwrap();
+        }
+        // The left operand keeps the initializer's cache key in the primary file.
+        let source = format!("{directives}inline constexpr int value = 0 + DEP;\n");
+        std::fs::write(d.join("hu.h"), source).unwrap();
+        precompile_carried_header_unit(&d, &search);
+
+        std::fs::write(d.join("earlier/dep.h"), "#define DEP 5\n").unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            "import \"hu.h\";\nstatic_assert(DEP == 5 && value == 5);\n",
+        )
+        .unwrap();
+        let mut args = search.to_vec();
+        args.extend(["-fsyntax-only", "-fmodule-file=hu.pcm", "u.cpp"]);
+        ok(&d, &args);
+    }
+}
+
+#[test]
+fn source_only_header_unit_reuses_carried_constants() {
+    let d = scratch("header-unit-carried-constants");
+    std::fs::write(d.join("hu.h"), "inline constexpr int value = 3;\n").unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 3);\n").unwrap();
+
+    ok(&d, &["-fsyntax-only", "-fconstexpr-report=live.json", "u.cpp"]);
+    let live = report(&d.join("live.json"));
+    assert!(live.iter().any(|(loc, _)| loc.contains("hu.h:")), "{live:?}");
+    ok(&d, &["-fsyntax-only", "-fmodule-file=hu.pcm", "-fconstexpr-report=carried.json", "u.cpp"]);
+    let carried = report(&d.join("carried.json"));
+    assert!(!carried.iter().any(|(loc, _)| loc.contains("hu.h:")), "{carried:?}");
+}
+
+#[test]
+fn captured_header_unit_reuses_carried_constants_with_includes() {
+    let d = scratch("header-unit-captured-constants");
+    let dep = d.join("dep.h");
+    std::fs::write(&dep, "inline constexpr int nested = 3;\n").unwrap();
+    std::fs::write(d.join("hu.h"), "#include \"dep.h\"\n").unwrap();
+    precompile_carried_header_unit(&d, &[]);
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr int value = nested;\n",
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "-fmodule-file=hu.pcm", "m.cppm", "-o", "m.pcm"]);
+
+    std::fs::write(&dep, "inline constexpr int nested = 5;\n").unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 3);\n").unwrap();
+    ok(
+        &d,
+        &["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fconstexpr-report=captured.json", "u.cpp"],
+    );
+    let carried = report(&d.join("captured.json"));
+    assert!(!carried.iter().any(|(loc, _)| loc.contains("dep.h:")), "{carried:?}");
+}
+
 #[test]
 fn a_rebuilt_header_unit_is_recorded_as_source() {
     let d = scratch("header-unit-rebuilt-inputs");
