@@ -446,7 +446,8 @@ fn memory_limits_with_a_fake_hog() {
     has(&results, "killed-compiler-hog.cpp", "[mem<=9216 MiB]");
     has(&results, "killed-xfail-does-not-mask.cpp", "(memory limit 8192 MiB)");
     has(&results, "killed-compiler-over-budget.cpp", "(memory limit 256 MiB)");
-    has(&results, "killed-compiler-over-budget.cpp", "[mem<=1280 MiB]");
+    let cap = if cfg!(target_os = "linux") { 342 } else { 1280 };
+    has(&results, "killed-compiler-over-budget.cpp", &format!("[mem<={cap} MiB]"));
     has(&results, "killed-compiler-over-budget.cpp", "MemoryError");
     has(&results, "killed-run-binary-over-budget.cpp", "the test binary ran out of memory");
     has(&results, "killed-run-binary-over-budget.cpp", "std::bad_alloc");
@@ -474,6 +475,15 @@ fn memory_limits_with_a_fake_hog() {
     let results = execute(&o).unwrap();
     assert_eq!(status(&results, "pass-run-binary-fits.cpp"), Some(Status::Killed));
     has(&results, "pass-run-binary-fits.cpp", "(memory limit 256 MiB)");
+
+    if cfg!(target_os = "linux") {
+        o.mem_limit_mib = 0;
+        o.filter = None;
+        o.paths = vec![root.join("xtask/fixtures/memory-adaptive/over-cap.cpp")];
+        let results = execute(&o).unwrap();
+        assert_eq!(status(&results, "over-cap.cpp"), Some(Status::Killed));
+        has(&results, "over-cap.cpp", "256 MiB address-space cap + 86 MiB kiln stack allowance");
+    }
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
