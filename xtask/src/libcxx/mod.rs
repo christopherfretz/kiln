@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::util::process::{self, MemLimit, RssProbe};
-use crate::util::{Profile, build_kiln_with, repo_root, target_dir};
+use crate::util::{CompilerKind, Profile, build_kiln_with, repo_root, target_dir};
 use directives::{Kind, LocalCfg};
 use run::{Config, Job, LibcxxTree, Outcome, TestResult};
 
@@ -704,7 +704,7 @@ impl Setup {
         })
     }
 
-    /// The run configuration of `compiler` (`clang`: clang mode). Probes
+    /// The run configuration of `compiler` (Clang enables self-check mode). Probes
     /// the compiler's warning flags in a scratch file next to `scratch`;
     /// `tmp` is the run's `TMPDIR` root (`run::tmp_root`). For a cross
     /// target the tree's archives are linked from a directory next to
@@ -713,7 +713,7 @@ impl Setup {
         &self,
         root: &Path,
         compiler: &Path,
-        clang: bool,
+        compiler_kind: CompilerKind,
         scratch: &Path,
         tmp: &Path,
         limits: &Limits,
@@ -724,8 +724,10 @@ impl Setup {
             }
             (t, _) => t.clone(),
         };
+        let clang = compiler_kind == CompilerKind::Clang;
         Ok(Config {
             kiln: compiler.to_path_buf(),
+            compiler_kind,
             clang,
             libcxx_include: self.toolchain.libcxx_include(),
             checkout: self.checkout.clone(),
@@ -746,6 +748,7 @@ impl Setup {
                 &self.toolchain.llvm_dir(),
                 &scratch.with_extension("warnings"),
                 limits.mem,
+                compiler_kind,
                 limits.compile_timeout,
             ),
             scratch: scratch.to_path_buf(),
@@ -802,7 +805,7 @@ pub struct SyntaxCompiles {
 pub fn syntax_compiles(
     root: &Path,
     compiler: &Path,
-    clang: bool,
+    compiler_kind: CompilerKind,
     tag: &str,
     rels: &[String],
     scratch: &Path,
@@ -826,7 +829,7 @@ pub fn syntax_compiles(
         keep: false,
         pch_diff: None,
     };
-    let cfg = setup.config(root, compiler, clang, scratch, scratch, &limits)?;
+    let cfg = setup.config(root, compiler, compiler_kind, scratch, scratch, &limits)?;
     let out = tests
         .iter()
         .enumerate()
@@ -887,7 +890,7 @@ fn execute(opts: &Options) -> Result<bool, String> {
         let tmp_dir = std::env::temp_dir();
         let mem = MemLimit::from_mib(opts.mem_limit_mib);
         let clang = match &opts.compiler {
-            Some(c) => crate::util::identify(c)?.kind == crate::util::CompilerKind::Clang,
+            Some(c) => crate::util::identify(c)?.kind == CompilerKind::Clang,
             None => false,
         };
         for (p, rel) in &tests {
@@ -940,8 +943,12 @@ fn execute(opts: &Options) -> Result<bool, String> {
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     // Clang mode: the harness self-check (spec/libcxx.md "Clang mode").
-    let clang = opts.compiler.is_some()
-        && crate::util::identify(&kiln)?.kind == crate::util::CompilerKind::Clang;
+    let compiler_kind = if opts.compiler.is_some() {
+        crate::util::identify(&kiln)?.kind
+    } else {
+        CompilerKind::Kiln
+    };
+    let clang = compiler_kind == CompilerKind::Clang;
     // `$KILN_LIBCXX_TIMEOUT_SCALE`: an executor slower than the host
     // stretches both run limits alike (spec/libcxx.md "Cross targets").
     let scale = features::timeout_scale()?;
@@ -956,7 +963,7 @@ fn execute(opts: &Options) -> Result<bool, String> {
     if clang && opts.pch_diff.is_some() {
         return Err("--pch-diff runs kiln only (its producer and consumer flags)".to_owned());
     }
-    let cfg = setup.config(&root, &kiln, clang, &scratch, &tmp, &limits)?;
+    let cfg = setup.config(&root, &kiln, compiler_kind, &scratch, &tmp, &limits)?;
     let jobs: Vec<Job<'_>> = tests
         .iter()
         .enumerate()
@@ -1215,7 +1222,10 @@ fn libcpp_version(cfg: &Config) -> String {
         .arg(&src)
         .env("TMPDIR", &dir)
         .env("KILN_LLVM_DIR", &cfg.llvm_dir);
-    let out = process::run(&mut process::limited(&cmd, cfg.mem), cfg.compile_timeout);
+    let out = process::run(
+        &mut process::limited_compiler(&cmd, cfg.mem, cfg.compiler_kind),
+        cfg.compile_timeout,
+    );
     let _ = std::fs::remove_file(&src);
     let _ = std::fs::remove_dir(&dir);
     out.ok()

@@ -2,7 +2,7 @@
 //!
 //! The front end (parser, sema and the Oven, which the parser reaches
 //! through sema) runs on one thread whose stack size the driver chooses
-//! (`-fkiln-stack-size`, default 1 GiB). Template instantiation, the
+//! (`-fkiln-stack-size`, default up to 1 GiB). Template instantiation, the
 //! parser's nesting and the substituter recurse natively, so a program can
 //! ask for more stack than there is. [`StackGuard`] turns that into the
 //! fatal diagnostic "kiln: stack exhausted during …" instead of a crash.

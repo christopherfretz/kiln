@@ -151,9 +151,11 @@ under `pp-compare: text`) and refreshed by `cargo xtask test --update`.
 **Resource limits.** Every compiler, oracle and test-binary process runs
 under an address-space cap (`RLIMIT_AS`): 8192 MiB by default
 (`--mem-limit <MiB>`, `0` disables it), lowered per test by `mem<=N`. kiln
-invocations get kiln's stack reservation (1 GiB by default) on top, so a
-budget measures what the compile allocates. A process that runs out of
-memory under the cap makes the test **KILLED**, a failure that `xfail`
+invocations get a stack allowance on top. On Linux, the default allowance
+is one third of the budget, rounded up to a MiB and clamped to 4 MiB–1 GiB.
+An explicit stack size overrides the default. A budget therefore measures
+what the compile allocates. A process that runs out of memory under the cap
+makes the test **KILLED**, a failure that `xfail`
 cannot mask, counted in the summary line. A runaway compile (the AST
 dumper cycle of 2026-10-31 OOM-killed the whole container twice) thus dies
 alone. `cargo xtask bench` caps its measured compiles the same way. The
