@@ -6484,6 +6484,39 @@ fn concrete_guide_and_partial_match_outcomes() {
     }
 }
 
+/// A member's leading return type is rebuilt in the current instantiation
+/// before its declaration is complete. The later concrete substitution
+/// still records the names of that return type.
+#[test]
+fn current_instantiation_rebuild_preserves_later_resolutions() {
+    let src = "\
+struct A { static constexpr int value = 2; };\n\
+template<class T> struct C {\n\
+\x20 static constexpr int N = sizeof(T);\n\
+\x20 decltype(N + T::value) f();\n\
+};\n\
+template<class T> decltype(C<T>::N + T::value) C<T>::f() {\n\
+\x20 return N + T::value;\n\
+}\n\
+int run() { return C<A>{}.f(); }\n";
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            let (entry, _) = refs
+                .iter()
+                .find(|(_, r)| line_col(sm, r.range.lo) == (6, 41))
+                .expect("the dependent name in the out-of-line return type");
+            let rows: Vec<_> = refs.specs_of(entry).map(|(_, r)| r).collect();
+            let [row] = rows.as_slice() else { panic!("expected one lookup: {rows:?}") };
+            let decl = row.entity.expect("the real specialization resolves T::value");
+            assert_eq!(line_col(sm, ast.decls.get(decl).loc()), (1, 33));
+        });
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal

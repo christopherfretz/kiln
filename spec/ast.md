@@ -6049,13 +6049,16 @@ a separate table: the main table keeps one entry per written name.
   key, its miss names the nearest written template. A repeated resolution
   can reuse its existing row. The exemptions are a failed substitution
   (SFINAE or a hard error), a discarded diagnostic-only trial, and,
-  temporarily, partial-specialization deduction with substitution keys off
-  and a known pattern occurrence. If the occurrence cannot be located
-  precisely, a concrete lookup during matching records a miss at the
-  written partial specialization's template-id in both modes.
+  temporarily, partial-specialization deduction with substitution keys
+  off. This temporary exemption applies only when the pattern
+  occurrence is known. When a successful partial match resolves a name
+  whose written occurrence cannot be located precisely, both modes
+  report a miss at the partial specialization's template-id.
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A rebuild that stays dependent carries its pattern node to
-  the next substitution.
+  the next substitution. An out-of-line member's declaration is rebuilt
+  in the current instantiation at definition time. This carries dependent
+  nodes forward for any later substitution.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and
@@ -6298,9 +6301,10 @@ instantiation stack (§8.4) from the innermost frame:
 
 Frames inside an instantiation that are not one themselves (a lambda's
 body substitution, a structured binding's initializer) are transparent.
-A frame that is a check, not an instantiation, stops the walk with no
-key, so nothing is recorded: partial specialization matching,
-default-argument checking, and template template argument matching.
+Partial specialization matching, default-argument checking and
+template template argument matching supply no specialization key of
+their own. Covered concrete lookups in these frames use the outcome
+rules in §18.9.1.
 A deduction-guide transform without a guide specialization records its
 resolved alias lookups on the written alias template. This includes a
 source guide whose dependent names resolve while building the alias
@@ -6604,6 +6608,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   usable row key (WP-4192). `spec` is the specialization key the row
   would have had, or the nearest written template if there is none.
   This can be the source template of an instantiated member template.
+  An implicit deduction guide's default argument uses its guide
+  template as described in §18.9.2.
   `at` is the written occurrence (or the substitution's anchor if no
   occurrence is available). An overload set awaits concrete selection
   before its pending miss is recorded.

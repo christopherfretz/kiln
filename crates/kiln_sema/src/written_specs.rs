@@ -50,6 +50,7 @@ enum SpecExemption {
 enum MissingSpecRow {
     Miss(DeclId),
     Exempt(SpecExemption),
+    DefinitionTimeRebuild,
     NoWrittenOwner,
 }
 
@@ -93,7 +94,31 @@ impl Sema<'_, '_> {
         result
     }
 
+    /// Rebuilding an out-of-line member's type in the current instantiation
+    /// works on its definition-time pattern. A separate instantiation started
+    /// by the rebuild still records as it does outside this scope.
+    pub(crate) fn with_written_current_instantiation_rebuild<T>(
+        &mut self,
+        rebuild: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if !self.records_written_refs() {
+            return rebuild(self);
+        }
+        let depth = self.inst.stack.len();
+        let previous = self.key_scopes.current_instantiation_rebuild.replace(depth);
+        let result = rebuild(self);
+        self.key_scopes.current_instantiation_rebuild = previous;
+        result
+    }
+
+    pub(crate) fn in_written_current_instantiation_rebuild(&self) -> bool {
+        self.key_scopes.current_instantiation_rebuild == Some(self.inst.stack.len())
+    }
+
     fn written_spec_context(&self) -> Option<WrittenSpecContext> {
+        if self.in_written_current_instantiation_rebuild() {
+            return None;
+        }
         self.written_spec_context_with(self.alias_guide_scope)
     }
 
@@ -348,7 +373,7 @@ impl Sema<'_, '_> {
         } else if keys.key.is_none() {
             match self.missing_spec_row(Some(w), true) {
                 MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
-                MissingSpecRow::Exempt(_) => None,
+                MissingSpecRow::Exempt(_) | MissingSpecRow::DefinitionTimeRebuild => None,
                 MissingSpecRow::NoWrittenOwner => Some(PendingSpec::Unowned),
             }
         } else {
@@ -453,6 +478,9 @@ impl Sema<'_, '_> {
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        if self.in_written_current_instantiation_rebuild() {
+            return;
+        }
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
@@ -521,6 +549,9 @@ impl Sema<'_, '_> {
     }
 
     fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
+        if self.in_written_current_instantiation_rebuild() {
+            return MissingSpecRow::DefinitionTimeRebuild;
+        }
         if !concrete {
             return MissingSpecRow::Exempt(SpecExemption::FailedSubstitution);
         }
@@ -571,7 +602,8 @@ impl Sema<'_, '_> {
                 SpecExemption::FailedSubstitution
                 | SpecExemption::DiscardedTrial
                 | SpecExemption::PartialSpecDeductionWithoutKeys,
-            ) => {}
+            )
+            | MissingSpecRow::DefinitionTimeRebuild => {}
             MissingSpecRow::NoWrittenOwner => {
                 debug_assert!(
                     false,

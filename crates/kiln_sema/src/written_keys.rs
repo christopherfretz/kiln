@@ -90,6 +90,8 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    /// The instantiation depth of the active definition-time rebuild.
+    pub(crate) current_instantiation_rebuild: Option<usize>,
     /// The declaration images being built (§18.14.5): a match their
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
@@ -108,6 +110,7 @@ impl KeyScopes {
         self.scopes.is_empty()
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
+            && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
     }
 
@@ -396,7 +399,7 @@ impl Sema<'_, '_> {
     /// entity. Any other frame gives none. `None` after one bool test
     /// when keys are off or no scope is open.
     fn written_key_owner(&self) -> Option<KeyScopeId> {
-        if self.key_scopes.scopes.is_empty() {
+        if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
         let mut sat_of: Option<DeclId> = None;
