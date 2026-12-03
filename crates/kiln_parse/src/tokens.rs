@@ -41,8 +41,8 @@ pub enum Event {
         action: kiln_sema::pragma_pack::PackAction,
         /// The label of `push` / `pop`.
         label: Option<String>,
-        /// The alignment, if one is given.
-        align: Option<kiln_sema::pragma_pack::PackAlignArg>,
+        /// The alignment token, if one is given.
+        align: Option<Token>,
     },
     /// `#pragma options align=k` / `#pragma align=k`.
     PragmaOptionsAlign {
@@ -457,7 +457,6 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     interner: self.pp.interner(),
                     sm: self.pp.source_manager(),
                     lex_opts: self.pp.lex_options(),
-                    macros: self.pp.macros(),
                 };
                 if let Some(e) = classify(&cx, span, start, eod, &tokens) {
                     self.events.push_back((next, e));

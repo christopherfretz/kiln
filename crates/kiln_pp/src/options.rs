@@ -266,10 +266,15 @@ pub struct PpOptions {
     /// directives are consumed and imports performed (spec/modules.md).
     pub modules: Option<crate::ModuleOptions>,
     /// The parser runs on this stream: pragmas whose parser handlers expand
-    /// macros in clang (`pack`, `clang attribute`, and the loop hints
+    /// macros in clang (`pack`, `weak`, `options align`, `align`,
+    /// `redefine_extname`, `ms_struct`, `float_control`, `STDC FENV_ROUND`,
+    /// `clang attribute`, `clang fp`, `clang optimize`,
+    /// `clang max_tokens_here`, `clang max_tokens_total`, and the loop hints
     /// `unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`,
-    /// `GCC unroll`, `GCC nounroll`, `clang loop`) macro-expand their tokens;
-    /// `-E` keeps them unexpanded (spec/parse.md "Loop hints").
+    /// `GCC unroll`, `GCC nounroll`, `clang loop`) macro-expand their tokens
+    /// lazily, stopping where clang's handler stops so unconsumed trailing
+    /// tokens are discarded unexpanded; `-E` keeps them unexpanded
+    /// (spec/parse.md "Loop hints").
     pub parser_pragmas: bool,
     /// `-f[no-]char8_t`: a `u8` character literal in `#if` is unsigned
     /// as `char8_t` (`None`: from C++20 on).
