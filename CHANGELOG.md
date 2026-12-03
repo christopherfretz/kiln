@@ -16,6 +16,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   function's signature. Parameter references inside that encoding now use
   the corresponding `fL` level.
 
+### Fixed (WP-4050)
+
+- Lambdas in instantiated default arguments of inline function templates
+  use the enclosing specialization's Itanium closure numbering. The
+  numbered callbacks can be shared across translation units. An explicit
+  member specialization and its inherited defaults share one numbering
+  stream. In-class friend template defaults retain per-parameter names.
+  Internal names also share the function's redeclaration counter. An
+  early use of an explicit specialization's out-of-class default keeps
+  an internal name so it links with a definition-first translation unit.
+
+### Fixed (WP-4032 stage 0)
+
+- Namespace lookup views refuse a new namespace when an inline enclosing
+  namespace already finds the same name as a namespace. The differential
+  harness now checks views that create and populate namespaces.
+- Check moved and kept elaborated type specifiers before answering
+  lookups that depend on namespace tags. The differential harness checks
+  both ends of every opening, including moves of a tag with its carrier.
+- Report `NotPlainText` when a declaration's text crosses a file or macro
+  boundary or contains a preprocessing directive.
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class

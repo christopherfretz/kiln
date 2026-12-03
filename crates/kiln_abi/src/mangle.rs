@@ -2821,7 +2821,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if func.is_none() && !(self.marker_check && anon_marker_provable(ast, d, parent)) {
             self.no_marker = true;
         }
-        let n = self.anon.id(ast.first(d), func);
+        let n = self.anon.id(ast.first(d), func.map(|f| ast.first(f)));
         self.source_name(&format!("$_{n}"));
     }
 
