@@ -282,7 +282,15 @@ clang's `CodeGenModule` pipeline:
    `tests/conformance/ext.gnu.constructor/local-class-ctor-dtor-used-run.cpp`,
    `tests/conformance/module.interface/local-class-ctor-used-run.cpp`,
    `tests/conformance/cpp.include/pch-local-class-forced-run.cpp`,
-   `tests/codegen/local_class_forced_emit.cpp`).
+   `tests/codegen/local_class_forced_emit.cpp`). Similarly, in
+   `emit_global_var_def`, internal-linkage variables owned by an imported
+   named-module unit (or by a header unit reached only through one) are
+   deferred to first use rather than eagerly emitted even when
+   `var_must_emit` holds, unless also parsed by the main unit through a
+   shared header (`ModuleTable::is_merged_into_main`; spec/modules.md §7,
+   WP-4143), while non-internal inline variables and implicit
+   instantiations keep their eager comdat-keyed guarded initializer
+   (WP-1653).
 4. **`emit_deferred`** (clang `EmitDeferred`): deferred vtables first,
    then `to_emit`, recursing depth-first into the names each definition
    newly references.

@@ -8,6 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4143)
+
+- Importers and module implementation units no longer re-emit or re-run
+  dynamic initializers, destructors, or thread-local initializers of
+  internal-linkage variables (`static`, anonymous-namespace, GMF `const`,
+  `static inline`, `static thread_local`, internal structured bindings,
+  and inline static data members of internal classes) owned by an imported
+  named-module interface or partition unit (or by a header unit reached
+  only through an imported named-module unit). Such variables are now
+  deferred to first use in importers unless also parsed by the main unit
+  via a shared header, while non-internal inline variables and implicit
+  instantiations keep their comdat-keyed guarded once-only initialization
+  and direct header-unit imports keep clang 22's per-importer semantics.
+  Named-module `_ZGIW` liveness propagation also accounts for header units
+  imported by a named module so importers still invoke `_ZGIW` when the
+  module's only dynamic initializers originate in an imported header unit.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
