@@ -1186,7 +1186,10 @@ relocatable tree, unpacked anywhere as `<prefix>` (WP-927):
   `crates/kiln_driver/tests/install_layout.rs`.
 - **LLVM:** the installation "LLVM discovery" (below) selects
   (`Toolchain::llvm`, a `llvm::LlvmSelection`). This is where kiln's
-  tools and libc++'s headers are found. Its major (`Toolchain::llvm_major`;
+  tools and libc++'s headers are found. `Toolchain::clang_driver()` returns
+  `<llvm>/bin/clang++` of the selected installation, or `None` if there is
+  none (WP-4219; the same path `find_tool(Tool::Linker)` returns). Its major
+  (`Toolchain::llvm_major`;
   22 when none was found, `llvm::DEFAULT_LLVM_MAJOR`) selects the IR that
   differs between LLVM 19 and 22 (spec/codegen.md, coroutines and §6).
 - **GCC:** clang 19/22 `GCCInstallationDetector::init`. The prefix is
@@ -1250,6 +1253,23 @@ toolchain's (clang 19 `Linux::AddClangCXXStdlibIncludeArgs` followed by
 `-nostdinc` drops all of them. `-cxx-isystem` applies only to C++. The
 list is realized by `kiln_pp::SearchList::build` (`spec/pp.md` "Header
 search"), which drops nonexistent and duplicate directories.
+
+**Search directory origins (WP-4218) and `kiln_driver::search_list`
+(WP-4220).** Each requested directory (`SearchDirSpec::origin`), realized
+directory (`SearchDir::origin`), and entry of the lookup log's search list
+(`LookupLog::list_origins`, one per entry in `LookupLog::list`) records its
+`kiln_pp::SearchDirOrigin`: `User` for directories from the command line,
+`CxxStdlib` for step 1 (libstdc++ or libc++), `ResourceDir` for step 2
+(`<resource>/include-clang22` and `<resource>/include`), `System` for step
+3's non-extern-C system directories (`<sysroot>/usr/local/include` and
+`<gcc>/../../../../<triple>/include`), and `ExternCSystem` for step 3's
+extern-C system directories (`<sysroot>/usr/include/<multiarch>`,
+`<sysroot>/include`, `<sysroot>/usr/include`).
+`kiln_driver::search_list(&args) -> kiln_pp::SearchList` builds the
+realized search list (with these origins) directly from parsed `Args`,
+using the driver's own `toolchain_of` and the same builder implementation
+used by compile jobs; C++ vs C mode follows the first input's language
+(`Args::input_lang`), else `-std=`, else `Args::mode`.
 
 `Toolchain::cxx_stdlib_dirs(lib)` exposes the ordered C++ standard
 library paths in step 1, with their driver spelling, before header search
@@ -1669,6 +1689,33 @@ The `<built-in>` buffer is `kiln_pp::build_predefines(base, cfg, -D/-U)`.
   `__KILN_PATCH__` (WP-927), the components of the version ("Version"). kiln
   defines `__clang__` and the clang version macros exactly as clang 19 does,
   so headers take their clang paths.
+
+**Parity with `clang++-N -E -dM` (WP-4221).** For `-fclang-compat=N`
+(`19` or `22`), `kiln++ -E -dM` matches `clang++-N -E -dM` except for
+these intended classes:
+
+- GCC 14's P1467 extended-float limit macros (`__BFLT16_*`,
+  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), plus
+  from C++23 under default libstdc++ the P1467 alias macros
+  (`__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`, `__STDCPP_FLOAT64_T__`,
+  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`);
+- `__cpp_*` feature-test macros match `clang++-22`'s set at every compat
+  level (`docs/STANDARD_SUPPORT.md`), omitting P2786's removed
+  `__cpp_trivial_relocatability`, and in `-std=c++26` defining kiln's
+  C++26-ahead macros (`__cpp_consteval >= 202606L`,
+  `__cpp_constexpr_exceptions >= 202411L`, `__cpp_contracts >= 202502L`,
+  `__cpp_expansion_statements >= 202506L`, `__cpp_impl_reflection >= 202603L`,
+  `__cpp_template_parameters >= 202502L` (`-fclang-compat=22` only),
+  `__cpp_trivial_union >= 202603L`);
+- `__KILN__` / `__KILN_MAJOR__` / `__KILN_MINOR__` / `__KILN_PATCH__`;
+- `__VERSION__`, plus host point-release or package-revision differences in
+  `__clang_version__`, `__clang_minor__`, and `__clang_patchlevel__` against
+  kiln's pinned values (`19.1.7 (3+b1)` for `-fclang-compat=19`,
+  `22.1.8 (1~deb13u4)` for `-fclang-compat=22`).
+
+Pinned by `predefines_match_clang_except_intended_classes` in
+`crates/kiln_driver/tests/driver.rs` across `-std=c++17`, `-std=c++20`,
+`-std=c++23`, and `-std=c++26` against `clang++-19` and `clang++-22`.
 
 The layout follows clang:
 

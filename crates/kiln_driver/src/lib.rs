@@ -896,6 +896,28 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
     tc
 }
 
+/// The realized header search list of parsed command-line `args` (WP-4220):
+/// resolves the toolchain through [`toolchain_of`] and builds the
+/// [`kiln_pp::SearchList`] (with each directory's [`kiln_pp::SearchDirOrigin`],
+/// WP-4218) using the same implementation as driver jobs (`spec/driver.md`
+/// "Toolchain").
+///
+/// The C++ vs C mode follows the first input's language ([`Args::input_lang`])
+/// when an input is present, else `-std=` when recognized, else [`Args::mode`].
+pub fn search_list(args: &Args) -> kiln_pp::SearchList {
+    let dsm = SourceManager::new();
+    let diag_opts = DiagOptions::default();
+    let drv = make_engine(&dsm, &diag_opts, SharedWriter::new(io::sink()), None);
+    let tc = toolchain_of(args, &drv);
+    let cplusplus = args
+        .inputs
+        .first()
+        .map(|i| args.input_lang(i) == Lang::Cxx)
+        .or_else(|| args.std.as_deref().and_then(LangStd::parse).map(|s| s.cplusplus))
+        .unwrap_or(args.mode == args::DriverMode::Gxx);
+    pp_cmd::build_search_list(args, &tc, cplusplus, None)
+}
+
 /// The hidden `-fkiln-crash-for-testing=` (spec/driver.md "Internal
 /// compiler errors"); per thread, so set (or cleared) on every run.
 pub(crate) fn crash_for_testing(args: &Args) {

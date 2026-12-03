@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use kiln_snap::Snap;
 
 use crate::resolver::{LIST_AFTER_MISSES, Listing, listable};
-use crate::search::{Characteristic, DroppedDir, HeaderFs, SearchList, join_path};
+use crate::search::{Characteristic, DroppedDir, HeaderFs, SearchDirOrigin, SearchList, join_path};
 
 /// What kind of lookup a [`Lookup`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Snap)]
@@ -114,6 +114,9 @@ pub struct LookupLog {
     /// the directories each lookup searched before its result, which it
     /// did not find the name in.
     pub list: Vec<u32>,
+    /// The origin of each directory in [`LookupLog::list`] (WP-4218):
+    /// one entry per directory in `list`, in the same order.
+    pub list_origins: Vec<SearchDirOrigin>,
     /// The position in [`LookupLog::list`] where `<...>` lookups start.
     pub angled_start: u32,
     /// The producer's `--embed-dir` list, in order, as indices into
@@ -152,6 +155,7 @@ impl Recorder {
     /// use.
     pub(crate) fn start(&mut self, list: &SearchList, embed_dirs: &[String]) {
         self.log.list = list.dirs().iter().map(|d| self.dir(&d.path)).collect();
+        self.log.list_origins = list.dirs().iter().map(|d| d.origin).collect();
         self.log.angled_start = u32::try_from(list.angled_start()).unwrap_or(u32::MAX);
         self.log.embed_dirs = embed_dirs.iter().map(|d| self.dir(d)).collect();
         self.log.dropped = list.dropped().to_vec();
@@ -211,6 +215,13 @@ impl LookupLog {
         };
         for &d in &self.list {
             bad("search list", d)?;
+        }
+        if self.list_origins.len() != self.list.len() {
+            return Err(format!(
+                "its lookup log has {} search-list origins for {} directories",
+                self.list_origins.len(),
+                self.list.len()
+            ));
         }
         for &d in &self.embed_dirs {
             bad("--embed-dir list", d)?;

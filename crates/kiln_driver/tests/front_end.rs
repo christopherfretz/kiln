@@ -20,7 +20,7 @@ use kiln_driver::front_end::{
     Consulted, ConsultedKind, Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport,
     content_digest, run_front_end, std_config,
 };
-use kiln_pp::{DirGroup, DropReason, DroppedDir, Found, LookupForm, LookupLog};
+use kiln_pp::{DirGroup, DropReason, DroppedDir, Found, LookupForm, LookupLog, SearchDirOrigin};
 use kiln_sema::Oven;
 use kiln_source::{FileOrigin, Overlay};
 
@@ -961,6 +961,79 @@ fn lookup_log_names_a_nonexistent_toolchain_directory() {
         (DirGroup::System, true, DropReason::Nonexistent, None, 1, 1)
     );
     assert!(log.dropped.iter().all(|d| d.toolchain), "{:?}", log.dropped);
+}
+
+/// WP-4218 + WP-4220: `kiln++ -x c++ -fsyntax-only empty.cpp` with and without
+/// `-nobuiltininc` differ by `<resource>/include-clang22` and
+/// `<resource>/include`, both marked `SearchDirOrigin::ResourceDir`; user,
+/// C++ stdlib, system, and extern-C system origins are recorded in
+/// `LookupLog::list_origins` and match `kiln_driver::search_list`.
+#[test]
+fn lookup_log_records_search_dir_origins() {
+    let s = Scratch::new("search-dir-origins");
+    let user_i = s.path("inc");
+    let user_sys = s.path("sys");
+    std::fs::create_dir(&user_i).unwrap();
+    std::fs::create_dir(&user_sys).unwrap();
+    let empty = s.write("empty.cpp", b"");
+
+    let base_cl = ["-x", "c++", "-fsyntax-only", "-I", &user_i, "-isystem", &user_sys, &empty];
+    let nobuiltin_cl = [
+        "-x",
+        "c++",
+        "-fsyntax-only",
+        "-nobuiltininc",
+        "-I",
+        &user_i,
+        "-isystem",
+        &user_sys,
+        &empty,
+    ];
+    let (with_bi, e1) = lookup_log(&base_cl, None);
+    let (without_bi, e2) = lookup_log(&nobuiltin_cl, None);
+    assert_eq!((e1, e2), (0, 0));
+    assert_eq!(with_bi.validate(), Ok(()));
+    assert_eq!(without_bi.validate(), Ok(()));
+
+    let pairs = |log: &LookupLog| -> Vec<(String, SearchDirOrigin)> {
+        assert_eq!(log.list.len(), log.list_origins.len());
+        log.list
+            .iter()
+            .zip(&log.list_origins)
+            .map(|(&idx, &origin)| (log.dirs[idx as usize].clone(), origin))
+            .collect()
+    };
+    let p_with = pairs(&with_bi);
+    let p_without = pairs(&without_bi);
+
+    // Every entry in `kiln_driver::search_list` matches `LookupLog` 1-for-1.
+    let args = kiln_driver::args::Args::parse(&argv(&base_cl));
+    let sl = kiln_driver::search_list(&args);
+    let p_sl: Vec<(String, SearchDirOrigin)> =
+        sl.dirs().iter().map(|d| (d.path.clone(), d.origin)).collect();
+    assert_eq!(p_with, p_sl);
+
+    // `-nobuiltininc` drops exactly the `ResourceDir` entries:
+    // `<resource>/include-clang22` and `<resource>/include`.
+    let diff: Vec<&(String, SearchDirOrigin)> =
+        p_with.iter().filter(|e| !p_without.contains(e)).collect();
+    assert_eq!(diff.len(), 2, "expected 2 resource dirs in diff: {diff:?}");
+    assert!(diff[0].0.ends_with("/include-clang22"), "{diff:?}");
+    assert_eq!(diff[0].1, SearchDirOrigin::ResourceDir);
+    assert!(diff[1].0.ends_with("/include"), "{diff:?}");
+    assert_eq!(diff[1].1, SearchDirOrigin::ResourceDir);
+    assert!(!p_without.iter().any(|(_, o)| *o == SearchDirOrigin::ResourceDir));
+
+    // User `-I` and `-isystem` are marked `User`, and toolchain dirs carry
+    // their exact origins.
+    assert!(p_with.contains(&(user_i.clone(), SearchDirOrigin::User)));
+    assert!(p_with.contains(&(user_sys.clone(), SearchDirOrigin::User)));
+    assert!(p_with.iter().any(|(_, o)| *o == SearchDirOrigin::ExternCSystem));
+    assert!(
+        p_with
+            .iter()
+            .any(|(p, o)| p.ends_with("/usr/include") && *o == SearchDirOrigin::ExternCSystem)
+    );
 }
 
 /// The module probes of the lookup log (WP-3276), as (name, found).

@@ -169,8 +169,9 @@ so a cache hit after restore can record the deduction guide's rows
 `-Wused-but-marked-unused` diagnostic ids. Version 240 (WP-4193) carries the location of
 each recorded partial specialization's closing template argument
 angle (spec/ast.md §18.14.3).
-Version 241 (WP-4215) carries the written-reference table's `declared`
-links to the exact declarations written in the prefix (spec/ast.md §18).
+Version 241 (WP-4215 + WP-4218) carries the written-reference table's `declared`
+links to the exact declarations written in the prefix (spec/ast.md §18) and
+`LookupLog::list_origins` (`SearchDirOrigin` per search-list entry).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

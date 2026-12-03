@@ -93,5 +93,5 @@ pub use record::{
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{
     Characteristic, DirGroup, DropReason, DroppedDir, HeaderFs, MemoryFs, OverlayFs, RealFs,
-    SearchDir, SearchDirSpec, SearchList, join_path, parent_dir,
+    SearchDir, SearchDirOrigin, SearchDirSpec, SearchList, join_path, parent_dir,
 };
