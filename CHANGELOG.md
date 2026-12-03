@@ -75,6 +75,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and include-guard checks at the `#` of `#elif*`/`#else`/`#endif` evaluate
   against the preceding conditional branch that the paste lands in
   (`spec/ast.md` §4.3.1). Zero PCH/BMI schema change.
+### Fixed (WP-4188)
+
+- Replay of a prebuilt header unit recomputes constants when its
+  dependency inputs or preprocessing configuration have changed or
+  cannot be verified. Capsule format 3 adds the header-input digest.
+  The reader still accepts format 2 and recomputes its carried header-unit
+  constants. A matching configuration and include tree reuse the results.
 
 ### Fixed (WP-4156)
 ### Fixed (WP-4212)

@@ -1324,20 +1324,24 @@ All integers are little-endian. A file is:
 
 ```
 magic      8 bytes   "KILNBMI\0"
-format     u32       2 (since WP-3875: each file entry carries path, disk_path, text)
+format     u32       3 (header-unit input evidence, WP-4188)
 kind       u8        1 = source capsule, 2 = capsule plus sections (§11.11)
 header     version string, sha string, module key, unit kind (u8)
-body       predefines, fingerprint, imports, files, include log, embed log
+body       optional header-input digest (u64), predefines, fingerprint, imports, files,
+           include log, embed log
 sections   kind 2 only: u32 count (at least 1), then per section
            u32 tag and its bytes (u32 length), tags strictly increasing
 checksum   u64       FNV-1a 64 of every preceding byte
 ```
 
-A kind-1 file has no section list and is byte for byte what it was before
-kind 2 existed; the reader accepts both kinds, and the format version
-stays 1. Tag 1 is the carried constant results (§11.11); tag 0 and
+A kind-1 file has no section list. Kind 2 adds that list. Tag 1 is the
+carried constant results (§11.11); tag 0 and
 unknown tags are "corrupt" (a newer kiln writes a newer kiln version,
 which is a version mismatch before any section is read).
+The header-input digest is present only for a header unit with stable
+preprocessing inputs (§11.6). A named module leaves it absent. The
+reader also accepts format 2, whose body has no optional digest field.
+A format-2 header unit has no evidence and recomputes constants on import.
 
 A string is a `u32` byte length and UTF-8; a list is a `u32` count and its
 elements; an optional value is a `u8` tag (0 absent, 1 present) and the
@@ -1501,8 +1505,45 @@ clang's spellings (spec/driver.md, "Modules"):
   same-size edits and size changes. Clang reports a fatal error for a
   size change. After a rebuild, dependency output includes the source
   and the module file consulted.
+  Header-unit replay resolves nested inclusions, include queries,
+  embeds, and imports in the enclosing unit's input context. Replay
+  keeps carried constants when the recorded include and include-query
+  results match that context, including the selected files, their text,
+  and the lookup characteristics (WP-4188). The check uses the active
+  search for a live importer and the recorded lookup log for a named
+  capsule. A changed or unverified input causes recomputation. Even with
+  no recorded lookups, reuse requires byte-identical predefines,
+  including the effective command-line `-D` and `-U` directives, and
+  equal header-input digests. The digest covers the resolved feature-test
+  flags (including sanitizer mode and coverage), per-function builtin
+  switches, target builtins and their enabled features, host-call
+  availability, floating-point evaluation method, condition evaluation,
+  and the lexer options, including trigraphs, dollars and digraphs.
+  Providers without comparable inputs do not certify reuse. A forced
+  inclusion from the predefines buffer (`-include` or `-imacros`)
+  also prevents reuse. The producer
+  omits the digest on any expansion of `__DATE__`, `__TIME__`,
+  `__TIMESTAMP__`, `__BASE_FILE__`, `__FILE__`, `__FILE_NAME__`,
+  `__LINE__`, `__INCLUDE_LEVEL__`, or `__COUNTER__`.
+  This includes names affected by `-fmacro-prefix-map` through the file
+  builtins, expansions reached through token pasting, and expansions in
+  nested source headers. The record covers any use of those builtins
+  because their expansions can change which lookups execute. Both runs
+  must also have `__FLT_EVAL_METHOD__` equal to zero, so the evidence
+  covers the value used by floating-point configuration queries. A version-2
+  header unit or a unit without a digest recomputes its constants. Embed
+  records lack file identities, and import records lack content
+  witnesses, so these dependencies also cause recomputation. Another
+  supplied, recorded, or built header unit causes recomputation when
+  its canonical disk path matches a capsule input file or recorded
+  lookup target. A unit built from recorded fallback text uses the
+  producer's recorded disk path for this check. An unrelated header
+  unit does not affect reuse.
   A named module that uses the header-unit capsule records it among
-  its imports. Named capsule replay uses its recorded input state.
+  its imports. Named capsule replay uses the inputs captured by the
+  named module. Those inputs can differ from the header-unit capsule's
+  producer inputs, including when the named module was built after a
+  nested file changed.
   If a named-module import comes first and loads a stale header unit,
   a subsequent direct import reuses that unit. If the direct import
   comes first, it can rebuild the header unit and the subsequent
@@ -2119,17 +2160,21 @@ section travels inside the module file, whose fingerprint (§11.4) and
 kiln version are checked before any section is read. So a result is used
 only under the same `-std=`, target, exceptions, RTTI, `char`
 signedness, `char8_t`, sized deallocation, freestanding, reflection
-flags, `-fclang-compat=` and kiln build, and with the writer's
-predefines and file texts (the replay is hermetic, §11.2). The kiln
-version check covers the Oven: a kiln that evaluates differently is a
-different version. Two things outside the fingerprint are deliberately
-the writer's, as with clang's BMI, which stores evaluated values:
+flags, `-fclang-compat=` and kiln build. Named capsule replay uses the
+writer's predefines and file texts (§11.2). Header units resolve
+dependencies in the enclosing unit's context. Their carried results
+apply only with the format-3 preprocessing digest and verification of
+the other inputs described in §11.6. The kiln version
+check covers the Oven. A kiln that evaluates differently is a different
+version. Two inputs outside the fingerprint remain part of a reused
+result, as with clang's evaluated BMI values:
 
 - the evaluation limits (`-fconstexpr-steps=`, `-fconstexpr-depth=`): a
   result the writer computed is used even if the importer's limit is
   lower;
-- `__DATE__` / `__TIME__`: a carried value derived from them keeps the
-  writer's.
+- `__DATE__` / `__TIME__`: a reused value derived from them keeps the
+  writer's result. A value recomputed during header-unit replay uses
+  the spellings provided by that replay.
 
 #### What is carried (the writer)
 
