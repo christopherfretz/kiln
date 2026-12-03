@@ -1449,15 +1449,29 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> bool {
         let m = self.ast.first(p);
-        if !self.at_explicit_head() || self.ast.member_spec_info(m).is_none() {
+        let Some((_, info)) = self.ast.member_spec_info(m) else {
+            return false;
+        };
+        // A member class of a class-scope explicit specialization that was
+        // defined out-of-line at namespace scope (`struct O<char>::I<int>::OutN
+        // { ... };`) is a non-templated type in clang, not an instantiation
+        // ([temp.explicit]/3).
+        let written_direct = info.kind != SpecKind::ExplicitSpecialization
+            && self.ast.has_written_out_of_class_member_def(m)
+            && self
+                .ast
+                .decls
+                .get(m)
+                .ctx()
+                .is_some_and(|c| self.ast.class_scope_specialization_pattern(c).is_some());
+        if !self.at_explicit_head() || written_direct {
             return false;
         }
         let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return false };
-        let inst_loc = ext.unwrap_or(template_loc);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        self.explicit_member_class_inst(m, ext.is_some(), inst_loc, qual_nns, name_loc);
+        self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
         true
     }
 
@@ -1469,13 +1483,18 @@ impl Sema<'_, '_> {
     fn explicit_member_class_inst(
         &mut self,
         m: DeclId,
-        declaration: bool,
-        inst_loc: Loc,
+        ext: Option<Loc>,
+        template_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
+        let declaration = ext.is_some();
+        let inst_loc = ext.unwrap_or(template_loc);
         let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
+        if self.ast.has_written_out_of_class_member_def(m) {
+            return;
+        }
         match (info.kind, declaration) {
             // [temp.explicit]/8 (clang: no effect); a repeated
             // declaration is harmless.
@@ -1511,6 +1530,24 @@ impl Sema<'_, '_> {
         }
         let fresh = self.ast.definition(m).is_none();
         if !self.instantiate_class(m, name_loc, false) {
+            if self.ast.definition(m).is_none()
+                && !self.ast.decls.get(m).has(DeclFlags::INVALID)
+                && let Some(pattern) = self.ast.instantiated_from(m)
+                && self.ast.definition(pattern).is_none()
+                && let Some(class) = self.ast.decls.get(m).ctx()
+            {
+                let name = self.decl_name(m);
+                let note = self
+                    .diag(DiagId::note_forward_declaration, self.ast.decls.get(pattern).loc())
+                    .arg(format!("'{name}'"));
+                let d = self
+                    .diag(DiagId::sema_explicit_inst_undefined_member, template_loc)
+                    .arg(0u8)
+                    .arg(name)
+                    .arg(self.decl_ty_str(self.tag_type(class)))
+                    .with_note(note);
+                self.emit(d);
+            }
             return;
         }
         // Clang's direct member-class path sets the class's instantiation

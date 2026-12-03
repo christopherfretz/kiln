@@ -652,9 +652,16 @@ impl Sema<'_, '_> {
         naming_class: Option<DeclId>,
     ) -> WrittenPush {
         let r = *self.ast.written_refs.get(w);
-        let routes = entity.and_then(|d| {
-            self.unqualified_function_name(&r, d)
-                .map(|name| self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
+        // An object-dependent qualifier can name a namespace in the
+        // pattern but resolve to a class in this instantiation.
+        let routes =
+            if naming_class.is_none() { self.qualified_pattern_routes(w, entity) } else { None };
+        let routes = routes.or_else(|| {
+            entity.and_then(|d| {
+                self.unqualified_function_name(&r, d).map(|name| {
+                    self.pattern_function_name_routes(w, self.winner_lookup_key(d), name)
+                })
+            })
         });
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }

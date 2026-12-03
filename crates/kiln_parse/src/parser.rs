@@ -2330,7 +2330,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             let require_complete = !self.peek_is(1, Punct::Star);
             let qual = e.and_then(|e| self.s.act_on_nested_name_splice(e, loc, require_complete));
-            let link = self.s.ast.written_refs.specifier_link(loc);
+            let link = if let Some((ns, _)) = qual
+                && matches!(
+                    self.s.ast.decls.get(ns).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                self.s.ast.written_refs.specifier_link_in_namespace(loc, ns)
+            } else {
+                self.s.ast.written_refs.specifier_link(loc)
+            };
             self.decltype_scope =
                 Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
             return true;

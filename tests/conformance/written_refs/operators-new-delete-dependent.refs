@@ -17,7 +17,7 @@ spec-miss  73:39 spec=v<1>@73:26
 30:49-30:52  operator  'new' -> operator new[]@? spec=make_n<int>@30:23 how=qualified
 31:20-31:21  type  'T' -> T@31:17 in=gmake@31:23
 31:46-31:47  type  'T' -> T@31:17 in=gmake@31:23
-31:42-31:45  operator  'new' -> (dependent) q=::31:40 in=gmake@31:23
+31:42-31:45  operator  'new' -> (dependent) q=::31:40 in=gmake@31:23 routes=incomplete
 31:42-31:45  operator  'new' -> operator new@? spec=gmake<C>@31:23
 32:30-32:31  type  'T' -> T@32:17 in=p@32:33
 32:45-32:46  expr  'p' -> p@32:33 in=kill@32:25
@@ -31,7 +31,7 @@ spec-miss  73:39 spec=v<1>@73:26
 33:40-33:48  operator  'delete[]' -> operator delete[]@? spec=kill_n<int>@33:25 how=qualified
 34:31-34:32  type  'T' -> T@34:17 in=p@34:34
 34:48-34:49  expr  'p' -> p@34:34 in=gkill@34:25
-34:41-34:47  operator  'delete' -> (dependent) q=::34:39 in=gkill@34:25
+34:41-34:47  operator  'delete' -> (dependent) q=::34:39 in=gkill@34:25 routes=incomplete
 34:41-34:47  operator  'delete' -> operator delete@? spec=gkill<C>@34:25
 35:20-35:21  type  'T' -> T@35:17 in=place@35:23
 35:38-35:39  type  'T' -> T@35:17 in=v@35:40
