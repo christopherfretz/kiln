@@ -783,11 +783,9 @@ internal-linkage variables once per importing translation unit, as clang 22
 does. GNU `alias` / `ifunc` target lookup (`deferred_visible_to_alias`)
 ignores deferred definitions owned solely by an imported named-module unit
 (not merged into unit 0) when attached to the named module
-(`Ast::module_attachment(d).is_some()`) or having internal linkage, as well
-as dynamically-initialized internal-linkage variables of header units reached
-only through an imported named-module unit; global-module non-internal inline
-entities (from a module's global module fragment or `extern "C"` /
-`extern "C++"` linkage specifications) and constant-initialized transitive
+(`Ast::module_attachment(d).is_some()`) or having internal linkage;
+global-module non-internal inline entities (from a module's global module
+fragment or `extern "C"` / `extern "C++"` linkage specifications) and
 header-unit statics remain visible to `alias` / `ifunc`, matching clang 19
 and 22 (WP-4165). Compiling the module unit itself emits everything, its
 global module fragment included.

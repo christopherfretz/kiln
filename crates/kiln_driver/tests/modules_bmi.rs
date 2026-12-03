@@ -4923,9 +4923,19 @@ const WP4165_ALIAS_CASES: &[(&str, &str, bool)] = &[
         false,
     ),
     (
-        "trans_hu_stat_unused",
-        "import ma;\nextern int a __attribute__((alias(\"thu_stat_dyn_sym\")));\n",
-        false,
+        "trans_hu_stat_dyn_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL12thu_stat_dyn\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_dtor_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL15thu_dtor_unused\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_used_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL15thu_used_unused\")));\n",
+        true,
     ),
     (
         "named_inl_odr_used_before",
@@ -5005,8 +5015,11 @@ const WP4165_SHARED_H: &str = "#pragma once\n\
     inline int gmf_var = 2;\n";
 
 const WP4165_THU_H: &str = "#pragma once\nint thu_ext();\n\
+    struct ThuDtor { constexpr ThuDtor(int x) : v(x) {} ~ThuDtor() {} int v; };\n\
     inline int thu_inl = 42;\nstatic int thu_stat = 9;\n\
-    static int thu_stat_dyn asm(\"thu_stat_dyn_sym\") = thu_ext();\n";
+    static int thu_stat_dyn = thu_ext();\n\
+    static ThuDtor thu_dtor_unused{5};\n\
+    static int thu_used_unused __attribute__((used)) = 11;\n";
 
 const WP4165_MA_CPPM: &str = "module;\n#include \"shared.h\"\nexport module ma;\n\
     import \"thu.h\";\nexport inline int inl_const = 42;\n\
@@ -5021,11 +5034,10 @@ const WP4165_MA_CPPM: &str = "module;\n#include \"shared.h\"\nexport module ma;\
 
 /// WP-4165: GNU `__attribute__((alias(...)))` / `ifunc` targeting unused
 /// imported named-module deferred variables/functions attached to the named
-/// module or having internal linkage, or dynamically-initialized transitive
-/// header-unit internal variables, is rejected as undefined unless odr-used or
-/// merged into unit 0; global-module non-internal inline entities (GMF and
-/// `extern "C"` / `extern "C++"`) and constant-initialized transitive
-/// header-unit statics are accepted, matching clang 19 and 22.
+/// module or having internal linkage is rejected as undefined unless odr-used
+/// or merged into unit 0; global-module non-internal inline entities (GMF and
+/// `extern "C"` / `extern "C++"`) and header-unit statics (constant, dynamic,
+/// non-trivial destructor, and `used`) are accepted, matching clang 19 and 22.
 #[test]
 fn wp4165_alias_to_imported_deferred_matches_clang() {
     let dir = scratch("wp4165-alias-imported");

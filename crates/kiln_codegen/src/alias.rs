@@ -225,34 +225,16 @@ impl Cg<'_> {
     /// In clang 19 and 22, declarations owned solely by an imported
     /// named-module unit (not also parsed by unit 0 through a shared header)
     /// that are attached to the named module (`module_attachment(d).is_some()`)
-    /// or have internal linkage — as well as dynamically-initialized
-    /// internal-linkage variables of header units reached only through an
-    /// imported named-module unit — are never placed in the importer's
+    /// or have internal linkage are never placed in the importer's
     /// `DeferredDecls`: an alias or ifunc targeting their mangled name is
     /// rejected as undefined unless this TU otherwise odr-uses and emits them.
     /// Global-module non-internal inline entities (from a module's global
     /// module fragment or `extern "C"` / `extern "C++"` linkage specifications)
-    /// and constant-initialized header-unit statics remain visible (WP-4165).
+    /// and header-unit statics remain visible (WP-4165).
     pub(crate) fn deferred_visible_to_alias(&self, d: DeclId) -> bool {
-        if self.owned_by_imported_unit(d)
+        !(self.owned_by_imported_unit(d)
             && !self.ast.modules.is_merged_into_main(d)
-            && (self.ast.module_attachment(d).is_some() || mangle::is_internal_symbol(self.ast, d))
-        {
-            return false;
-        }
-        if self.ast.decls.get(d).kind() == DeclKind::Var
-            && self.imported_transitive_header_internal_var(d)
-            && (self.var_must_emit(d)
-                || self
-                    .ast
-                    .decls
-                    .var(d)
-                    .and_then(|v| v.init)
-                    .is_some_and(|e| self.folds.get(e).is_none()))
-        {
-            return false;
-        }
-        true
+            && (self.ast.module_attachment(d).is_some() || mangle::is_internal_symbol(self.ast, d)))
     }
 
     /// A deferred definition whose symbol is `target` (clang
