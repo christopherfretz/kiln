@@ -26,6 +26,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   early use of an explicit specialization's out-of-class default keeps
   an internal name so it links with a definition-first translation unit.
 
+### Fixed (WP-4070)
+
+- Diagnose missing `template<>` heads on out-of-line specializations of
+  member class and variable templates. The qualifier's implicit class
+  specializations and the member template each require a head.
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier

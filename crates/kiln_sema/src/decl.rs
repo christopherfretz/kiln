@@ -4264,7 +4264,7 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let head = self.take_template_head(d.qualifier);
+        let head = self.take_declarator_template_head(d);
         if self.check_template_in_local_class(false, ds.lead_cxx11.unwrap_or(ds.loc)) {
             return None;
         }

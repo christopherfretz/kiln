@@ -268,7 +268,8 @@ impl Sema<'_, '_> {
                     inst_loc: ext.unwrap_or(template_loc),
                 }
             }
-        } else if self.templ.explicit_spec.take().is_some() {
+        } else if self.has_explicit_spec_head() {
+            self.templ.explicit_spec = None;
             if self.templ.explicit_spec_c_linkage {
                 self.templ.spec_headers.clear();
                 return Err(());
@@ -276,7 +277,7 @@ impl Sema<'_, '_> {
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
-            let _ = self.check_extra_spec_headers(qualifier, 0);
+            let _ = self.check_extra_spec_headers(qualifier, 0, Some(range));
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
             if self.check_template_c_linkage(Loc::INVALID) {
