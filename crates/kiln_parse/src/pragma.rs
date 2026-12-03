@@ -71,10 +71,12 @@ pub(crate) fn classify(
     cx: &PragmaCx<'_, '_>,
     span: Span,
     start: Loc,
+    eod: Loc,
     tokens: &[Token],
 ) -> Option<Event> {
-    // Where clang reports a missing token: the end of the last one.
-    let end = tokens.last().map_or(span.hi, |t| t.span.hi);
+    // Where clang reports a missing token: the `Eod` token's location
+    // (falling back to the end of the last token if `eod` is invalid).
+    let end = if eod.is_valid() { eod } else { tokens.last().map_or(span.hi, |t| t.span.hi) };
     let first = tokens.first();
     let Some(name) = cx.word(first) else {
         cx.report(DiagId::pp_unknown_pragma, first.map_or(end, |t| t.span.lo));
