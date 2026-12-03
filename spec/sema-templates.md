@@ -5967,7 +5967,13 @@ formed it:
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
     instantiation itself keeps the first declaration's types,
-    spec/ast.md §18.9.1). A variable template's specialization does the
+    spec/ast.md §18.9.1). For function specializations, `written_types_of`
+    checks access in `friend_template_access_ctx(key)` (matching
+    `get_function_spec_signature` and `instantiate_exception_spec`,
+    WP-4145) and temporarily maps each redeclaration's own parameters onto
+    `key`'s so a friend redeclaration's trailing return type naming a
+    parameter and private member (e.g. `-> decltype(t.secret)`) succeeds
+    without a spurious miss. A variable template's specialization does the
     same for the template's other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is

@@ -7582,3 +7582,292 @@ UnusedNx<n::S> w16;
         assert_eq!((used, unused), (15, 1));
     });
 }
+
+/// Parses `src` as C++20 with written refs both with keys off and keys on,
+/// asserts zero diagnostics, zero `spec_misses`, and identical `specs()` rows,
+/// and returns `(ast_on, sm_on, dump_on)` for further entry-level assertions.
+fn parse_written_refs_keys_parity(name: &str, src: &str) -> (kiln_ast::Ast, SourceManager, String) {
+    let run = |keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "{name} keys={keys} errors: {:?}",
+            sink.diagnostics()
+                .iter()
+                .map(|d| (line_col(&sm, d.span.lo), &d.message))
+                .collect::<Vec<_>>()
+        );
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "{name} keys={keys}: unexpected spec_misses: {:?}\n{dump}",
+            tu.ast.written_refs.spec_misses()
+        );
+        (tu.ast, sm, dump)
+    };
+    let (ast_off, sm_off, dump_off) = run(false);
+    let (ast_on, sm_on, dump_on) = run(true);
+    let spec_sig = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+        ast.written_refs
+            .specs()
+            .map(|(_, s)| {
+                let entry_lc = line_col(sm, ast.written_refs.get(s.entry).range.lo);
+                let ent_lc = s.entity.map(|e| line_col(sm, ast.decls.get(e).loc()));
+                let spec_lc = line_col(sm, ast.decls.get(s.spec).loc());
+                (entry_lc, ent_lc, spec_lc, s.flags)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        spec_sig(&ast_off, &sm_off),
+        spec_sig(&ast_on, &sm_on),
+        "{name}: specs() differed between keys off and keys on:\nOFF:\n{dump_off}\nON:\n{dump_on}"
+    );
+    (ast_on, sm_on, dump_on)
+}
+
+/// WP-4146 (origin WP-3920, also fixes WP-3964): a lambda's constrained
+/// deduced trailing return type (`-> C<typename T::X> auto` / `decltype(auto)`,
+/// generic or non-generic, called or uncalled) preserves written placeholder
+/// constraint arguments through `begin_lambda_body` -> `dependent_auto`,
+/// recording exact `SpecRef` rows with zero `spec_misses` and identical
+/// `specs()` with keys on and off.
+#[test]
+fn lambda_constrained_deduced_return_type_spec_refs() {
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n {
+  struct S : Base { struct X { int m; }; };
+  struct A { struct Y { int m; }; int m = 0; };
+}
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, class U, class V> concept C2 = sizeof(U) + sizeof(V) > 0;
+template <class T> int fl_gen() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1) + l(2L); }
+template <class T> int fl_nongeneric() { auto l = []() -> C<typename T::X> auto { return 0; }; return l(); }
+template <class T> int fl_decltype() { auto l = [](auto x) -> C<typename T::X> decltype(auto) { return x; }; return l(1); }
+template <class T> int fl_uncalled() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; (void)l; return 0; }
+template <class T> int fl_both() { auto l = [](C<typename T::X> auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+template <class T> int fl_two_level() { auto l = []<class U>(U x) -> C2<typename T::X, typename U::Y> auto { return x.m; }; return l(n::A{}); }
+template <class T> int fl_unused() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+template <class T> using ViaAlias = decltype([](auto x) -> C<typename T::X> auto { return x; });
+template <class T, class Enable = void> struct PM {};
+template <class T> struct PM<T, decltype((void)[](auto x) -> C<typename T::X> auto { return x; })> { static constexpr int v = 1; };
+int r = fl_gen<n::S>() + fl_nongeneric<n::S>() + fl_decltype<n::S>() + fl_uncalled<n::S>() + fl_both<n::S>() + fl_two_level<n::S>() + PM<n::S>::v;
+ViaAlias<n::S> va;
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4146.cpp", src);
+    let t = &ast_on.written_refs;
+    let (mut x_used, mut y_used, mut x_unused) = (0usize, 0usize, 0usize);
+    for (id, r) in t.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        let lc = line_col(&sm_on, r.range.lo);
+        let text = sm_on.span_text(r.range).unwrap_or("");
+        let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+        match (lc.0, text) {
+            (8..=13 | 15, "X") => {
+                x_used += 1;
+                assert!(!rows.is_empty(), "line {} col {}: missing SpecRef\n{dump_on}", lc.0, lc.1);
+                for s in rows {
+                    let e = s.entity.expect("resolved X");
+                    assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 3, "{dump_on}");
+                }
+            }
+            (13, "Y") => {
+                y_used += 1;
+                assert!(!rows.is_empty(), "line 13: missing SpecRef for Y\n{dump_on}");
+                for s in rows {
+                    let e = s.entity.expect("resolved Y");
+                    assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 4, "{dump_on}");
+                }
+            }
+            (14, "X") => {
+                x_unused += 1;
+                assert!(rows.is_empty(), "line 14: unused template must have 0 rows\n{dump_on}");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((x_used, y_used, x_unused), (8, 1, 1), "{dump_on}");
+
+    // With keys on, partial specialization matching (`PM<n::S>`, line 17) must
+    // also record a keyed `SubstRef` row for `X` -> `n::S::X`.
+    let pm_x = t
+        .iter()
+        .find(|(_, r)| {
+            line_col(&sm_on, r.range.lo).0 == 17 && sm_on.span_text(r.range) == Some("X")
+        })
+        .expect("partial-spec lambda X")
+        .0;
+    let keyed_pm_x = t.subst_keys().flat_map(|(k, _)| t.subst_rows(k)).any(|sr| {
+        sr.entry == pm_x
+            && sr.entity.is_some_and(|e| line_col(&sm_on, ast_on.decls.get(e).loc()).0 == 3)
+    });
+    assert!(
+        keyed_pm_x,
+        "expected keyed SubstRef for PM<n::S>'s lambda return constraint\n{dump_on}"
+    );
+}
+
+/// WP-4145 (origin WP-3919): `Substituter::written_types_of` checks access in
+/// the specialization's own context (matching `get_function_spec_signature`)
+/// and maps each redeclaration's own parameters onto `key`'s, so a qualified
+/// friend function template with a private member in its trailing return type
+/// records `SpecRef` rows with zero `spec_misses` and identical `specs()` with
+/// keys on and off.
+#[test]
+fn qualified_friend_trailing_return_private_member_no_spec_miss() {
+    let src = "\
+namespace legacy {
+  template <class T> auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+  template <class T> auto peek_param(const typename T::Self &t) -> decltype(t.secret) { return t.secret; }
+  template <class T> int peek_noexcept(const T &t) noexcept(noexcept(t.secret)) { return t.secret; }
+  template <class T> int peek_req(const T &t) requires requires { t.secret; } { return t.secret; }
+}
+struct Helper {
+  template <class T> static auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+};
+namespace acme {
+  class Mine {
+    using Self = Mine;
+    int secret = 1;
+    template <class T> friend auto legacy::peek(const T &t) -> decltype(t.secret);
+    template <class T> friend auto legacy::peek_param(const typename T::Self &t) -> decltype(t.secret);
+    template <class T> friend int legacy::peek_noexcept(const T &t) noexcept(noexcept(t.secret));
+    template <class T> friend int legacy::peek_req(const T &t) requires requires { t.secret; };
+    template <class T> friend auto Helper::peek(const T &t) -> decltype(t.secret);
+  };
+}
+int call() {
+  acme::Mine m;
+  return legacy::peek(m)
+    + legacy::peek_param<acme::Mine>(m)
+    + legacy::peek_noexcept(m)
+    + legacy::peek_req(m)
+    + Helper::peek(m);
+}
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4145.cpp", src);
+    let t = &ast_on.written_refs;
+    for line in [2u32, 3, 8, 14, 15, 18] {
+        let entries: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| {
+                line_col(&sm_on, r.range.lo).0 == line && sm_on.span_text(r.range) == Some("secret")
+            })
+            .collect();
+        assert!(!entries.is_empty(), "line {line}: expected secret entry\n{dump_on}");
+        for (id, _) in entries {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            assert!(!rows.is_empty(), "line {line}: missing SpecRef for secret\n{dump_on}");
+            for s in rows {
+                let e = s.entity.expect("resolved secret");
+                assert_eq!(
+                    line_col(&sm_on, ast_on.decls.get(e).loc()).0,
+                    13,
+                    "line {line}: expected acme::Mine::secret\n{dump_on}"
+                );
+            }
+        }
+    }
+    let friend_self = t
+        .iter()
+        .find(|(_, r)| {
+            line_col(&sm_on, r.range.lo).0 == 15 && sm_on.span_text(r.range) == Some("Self")
+        })
+        .expect("friend Self entry")
+        .0;
+    let self_rows: Vec<_> = t.specs_of(friend_self).map(|(_, s)| *s).collect();
+    assert!(!self_rows.is_empty(), "line 15: missing SpecRef for friend Self\n{dump_on}");
+    assert_eq!(
+        line_col(&sm_on, ast_on.decls.get(self_rows[0].entity.expect("Self")).loc()).0,
+        12,
+        "acme::Mine::Self\n{dump_on}"
+    );
+}
+
+/// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
+/// bases register their pattern nodes in `resolve_written_mem_init` and
+/// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,
+/// recording exact `SpecRef` rows (direct, out-of-line, template-id, virtual,
+/// pack expansion, qualified `UnresolvedUsing`) with zero `spec_misses` and
+/// identical `specs()` with keys on and off.
+#[test]
+fn dependent_base_mem_initializer_spec_refs() {
+    let src = "\
+struct Bx {};
+struct T1 {
+  struct Bx { Bx(int) {} };
+  template <class U> struct TBx { TBx(int) {} };
+};
+struct T2 {
+  struct Bx { Bx(int) {} };
+};
+template <class T> struct S : T::Bx { S() : T::Bx(1) {} };
+template <class T> struct S2 : T::Bx { S2(); };
+template <class T> S2<T>::S2() : T::Bx(1) {}
+template <class T> struct S3 : T::template TBx<int> { S3() : T::template TBx<int>(1) {} };
+template <class T> struct S4 : virtual T::Bx { S4() : T::Bx(1) {} };
+template <class... Ts> struct S5 : Ts::Bx... { S5() : Ts::Bx(1)... {} };
+template <class T> struct S6 : T, T::Bx { using typename T::Bx; S6() : S6::Bx(1) {} };
+template <class T> struct S_unused : T::Bx { S_unused() : T::Bx(1) {} };
+S<T1> s1;
+S2<T1> s2;
+S3<T1> s3;
+S4<T1> s4;
+S5<T1, T2> s5;
+S6<T1> s6;
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4147.cpp", src);
+    let t = &ast_on.written_refs;
+    let mem_init_on = |line: u32, spelling: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::MemInit
+                    && line_col(&sm_on, r.range.lo).0 == line
+                    && sm_on.span_text(r.range) == Some(spelling)
+            })
+            .unwrap_or_else(|| panic!("no MemInit '{spelling}' on line {line}\n{dump_on}"))
+            .0
+    };
+
+    for line in [9u32, 11, 13, 15] {
+        let id = mem_init_on(line, "Bx");
+        let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+        assert_eq!(rows.len(), 1, "line {line}: expected 1 SpecRef for MemInit Bx\n{dump_on}");
+        let e = rows[0].entity.expect("resolved Bx");
+        assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 3, "line {line}\n{dump_on}");
+    }
+    let id_tbx = mem_init_on(12, "TBx");
+    let tbx_rows: Vec<_> = t.specs_of(id_tbx).map(|(_, s)| *s).collect();
+    assert_eq!(tbx_rows.len(), 1, "line 12: expected 1 SpecRef for MemInit TBx\n{dump_on}");
+    assert_eq!(
+        line_col(&sm_on, ast_on.decls.get(tbx_rows[0].entity.expect("TBx")).loc()).0,
+        4,
+        "T1::TBx\n{dump_on}"
+    );
+    let id_pack = mem_init_on(14, "Bx");
+    let mut pack_lines: Vec<u32> = t
+        .specs_of(id_pack)
+        .map(|(_, s)| line_col(&sm_on, ast_on.decls.get(s.entity.expect("pack Bx")).loc()).0)
+        .collect();
+    pack_lines.sort_unstable();
+    assert_eq!(pack_lines, vec![3, 7], "line 14: expected T1::Bx and T2::Bx\n{dump_on}");
+    let id_unused = mem_init_on(16, "Bx");
+    assert_eq!(t.specs_of(id_unused).count(), 0, "line 16: unused template\n{dump_on}");
+}

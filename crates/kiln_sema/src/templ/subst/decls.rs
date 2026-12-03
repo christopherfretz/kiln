@@ -1447,29 +1447,61 @@ impl Substituter<'_, '_, '_> {
         let Some(mark) = self.sema.written_spec_mark() else { return };
         let frame = self.sema.inst.stack.frames.last_mut().map(|f| f.sfinae.replace(true));
         self.sema.push_sfinae_state();
+        // Check access in the specialization's own context (matching
+        // `get_function_spec_signature`, WP-4145): a friend redeclaration's
+        // trailing return type (`decltype(t.secret)`) needs the friendship
+        // granted to `key`, which the enclosing namespace context lacks.
+        let saved_access = self
+            .sema
+            .kind_of(key)
+            .is_function()
+            .then(|| self.sema.access_ctx.replace(self.sema.friend_template_access_ctx(key)));
         let loc = self.sema.ast.decls.get(pdef).loc();
         let t = self.decl_ty(pdef);
         let ok = if let TypeView::Function(p) = self.sema.ast.types.view(t.ty()) {
+            // Map this redeclaration's own parameters onto `key`'s so a
+            // trailing return type naming them resolves directly without
+            // re-substituting parameter types under the return scope.
+            let pp = self.params_of(pdef);
+            let fp = self.params_of(key);
+            let saved_locals: Vec<_> =
+                pp.iter().map(|&q| (q, self.locals.get(&q).copied())).collect();
+            self.map_params(&pp, &fp);
             let (ret_scope, _) = self.ret_written_scope(pdef, p.info().trailing_return(), loc);
             let r = self.sema.templ.conv_written_ret.get(&pdef).copied().unwrap_or(p.ret());
             let ret = self.with_written_scope(ret_scope, |s| s.ty(r, loc)).is_ok();
-            ret && self.params_of(pdef).into_iter().all(|q| {
-                let at = self.sema.ast.decls.get(q).loc();
-                let pd = self.sema.ast.decls.param(q).copied();
-                let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
-                let scope = self.decl_written_scope(q, at);
-                let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
-                self.with_written_scope(scope, |s| {
-                    match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
-                        Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
-                        None => s.ty(t, at).is_ok(),
+            let params_ok = ret
+                && pp.into_iter().all(|q| {
+                    let at = self.sema.ast.decls.get(q).loc();
+                    let pd = self.sema.ast.decls.param(q).copied();
+                    let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
+                    let scope = self.decl_written_scope(q, at);
+                    let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
+                    self.with_written_scope(scope, |s| {
+                        match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
+                            Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                            None => s.ty(t, at).is_ok(),
+                        }
+                    })
+                });
+            for (q, old) in saved_locals {
+                match old {
+                    Some(v) => {
+                        let _ = self.locals.insert(q, v);
                     }
-                })
-            })
+                    None => {
+                        let _ = self.locals.remove(&q);
+                    }
+                }
+            }
+            params_ok
         } else {
             let scope = self.decl_written_scope(pdef, loc);
             self.with_written_scope(scope, |s| s.ty(t, loc)).is_ok()
         };
+        if let Some(old) = saved_access {
+            self.sema.access_ctx = old;
+        }
         let st = self.sema.pop_sfinae_state();
         if let (Some(old), Some(f)) = (frame, self.sema.inst.stack.frames.last_mut()) {
             f.sfinae = old;
