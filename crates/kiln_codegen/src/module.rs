@@ -1907,8 +1907,10 @@ impl<'a> Cg<'a> {
             let n = ast.decls.get(r);
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
+                && ast.is_var_definition(r)
                 && ast.decls.var(r).is_some_and(|v| {
-                    v.init.is_some() && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
+                    (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
+                        && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
                 })
         })
     }

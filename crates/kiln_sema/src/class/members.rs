@@ -299,7 +299,63 @@ impl Sema<'_, '_> {
                             self.hold_after_def(std::mem::take(&mut tls), false);
                         }
                     }
-                    if !compatible {
+                    if compatible {
+                        let replaced_deferred = if self.has_explicit_spec_head() {
+                            let r = self.act_on_explicit_member_var_spec(p, loc);
+                            if r.is_none() {
+                                invalid = true;
+                            }
+                            r
+                        } else {
+                            Some(false)
+                        };
+                        if let Some(replaced_deferred) = replaced_deferred {
+                            if let Some(def) = prev_def.filter(|_| !spec_decl) {
+                                let msg = self
+                                    .diag(DiagId::sema_redefinition, loc)
+                                    .arg(sym_str(self, name));
+                                let msg = self.note_prev(msg, def, true);
+                                tls.push(msg);
+                                self.hold_after_def(std::mem::take(&mut tls), true);
+                                invalid = true;
+                                attr_prev = Some(p);
+                            } else {
+                                prev_ok = Some(p);
+                                let pspec =
+                                    self.ast.decls.var(p).map(|x| x.spec).unwrap_or_default();
+                                if replaced_deferred {
+                                    // Replacing a deferred C++17+ inline/constexpr
+                                    // in-class definition: the explicit specialization
+                                    // does not inherit `constexpr` or `inline` from
+                                    // the template's in-class declaration; only its
+                                    // own `inline` or `constexpr` makes it inline.
+                                    if pspec.is_constexpr() && !spec.is_constexpr() {
+                                        self.ast.decls.clear_var_constexpr(self.ast.first(p));
+                                    }
+                                    if spec.is_constexpr()
+                                        && self.implies_inline_static()
+                                        && !spec.is_inline()
+                                    {
+                                        spec = spec.with_inline(true).with_inline_implied(true);
+                                    }
+                                } else {
+                                    if pspec.is_constexpr() {
+                                        spec = spec.with_constexpr(true);
+                                    }
+                                    // Inherited, or implied by `constexpr` from C++17
+                                    // (an explicit specialization of a member whose
+                                    // in-class declaration is not inline yet): not
+                                    // written here unless `inline` is (clang
+                                    // `isInlineSpecified`, WP-1517).
+                                    let implied = pspec.is_inline()
+                                        || (spec.is_constexpr() && self.implies_inline_static());
+                                    if implied && !spec.is_inline() {
+                                        spec = spec.with_inline(true).with_inline_implied(true);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                         let msg = self
                             .diag(DiagId::sema_redefinition_different_type, loc)
                             .arg(sym_str(self, name))
@@ -311,34 +367,6 @@ impl Sema<'_, '_> {
                         // Its attributes are still checked after the
                         // definition (WP-1840).
                         attr_prev = Some(p);
-                    } else if let Some(def) = prev_def.filter(|_| !spec_decl) {
-                        let msg =
-                            self.diag(DiagId::sema_redefinition, loc).arg(sym_str(self, name));
-                        let msg = self.note_prev(msg, def, true);
-                        tls.push(msg);
-                        self.hold_after_def(std::mem::take(&mut tls), true);
-                        invalid = true;
-                        attr_prev = Some(p);
-                    } else if self.has_explicit_spec_head()
-                        && !self.act_on_explicit_member_var_spec(p, loc)
-                    {
-                        invalid = true;
-                    } else {
-                        prev_ok = Some(p);
-                        let pspec = self.ast.decls.var(p).map(|x| x.spec).unwrap_or_default();
-                        if pspec.is_constexpr() {
-                            spec = spec.with_constexpr(true);
-                        }
-                        // Inherited, or implied by `constexpr` from C++17
-                        // (an explicit specialization of a member whose
-                        // in-class declaration is not inline yet): not
-                        // written here unless `inline` is (clang
-                        // `isInlineSpecified`, WP-1517).
-                        let implied = pspec.is_inline()
-                            || (spec.is_constexpr() && self.implies_inline_static());
-                        if implied && !spec.is_inline() {
-                            spec = spec.with_inline(true).with_inline_implied(true);
-                        }
                     }
                 }
                 Some(p) => {

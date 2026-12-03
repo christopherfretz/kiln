@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4113, WP-4120)
+
+- Defer instantiation of initializer-less `static inline` data members in class
+  templates (`[temp.inst]/4`), stop deferring non-inline C++14 `static constexpr`
+  in-class initializers, and stop inheriting `constexpr`/`inline` when an
+  explicit specialization replaces a deferred C++17+ `static inline`/`constexpr`
+  definition. Explicit specializations of `static inline` members now compile
+  with Clang-matching IR linkage, duplicate/post-instantiation specializations
+  and C++14 duplicate in-class initializers are diagnosed as in Clang, and
+  unspecialized initializer-less `static inline` members emit `linkonce_odr`
+  definitions.
+- Diagnose explicit specializations of destructors, constructors, conversion
+  functions, and `operator=` after explicit (and, for non-destructors,
+  implicit) instantiation with Clang's wording and point-of-instantiation
+  notes.
+- Match Clang's class-scope explicit specialization lookup for conversion
+  functions and special members (CWG 727), diagnosing unmatched class-scope
+  and out-of-line specializations while preserving exact mangling and linkage
+  for matching templates.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
