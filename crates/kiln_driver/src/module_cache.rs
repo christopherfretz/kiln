@@ -463,7 +463,7 @@ impl StdCache {
         a.verbose = false;
         let source_text = source.display().to_string();
         let log = Log::default();
-        let size = a.templ.stack_size.unwrap_or(kiln_sema::stack_guard::DEFAULT_STACK_SIZE);
+        let size = a.templ.stack_size.unwrap_or_else(crate::templ_opts::default_stack_size);
         let result = std::thread::scope(|s| {
             let spawned = std::thread::Builder::new()
                 .name("kiln-module-cache".into())

@@ -212,7 +212,7 @@ fn cpp_include_file_identity_by_device_and_inode() {
         let link = dir.0.join("link.h");
         std::os::unix::fs::symlink(&a, &link).unwrap();
         assert_eq!(sm.load_file(&link).unwrap(), fa);
-        // A hard link is the same file too (WP-820: no canonicalization).
+        // The device and inode match even though the canonical paths differ.
         let hard = dir.0.join("hard.h");
         fs::hard_link(&a, &hard).unwrap();
         assert_eq!(sm.load_regular_file(&hard).unwrap(), fa);

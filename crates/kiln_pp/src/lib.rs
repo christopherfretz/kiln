@@ -33,6 +33,7 @@ mod ifeval;
 mod include;
 mod localtime;
 mod lookups;
+mod macro_history;
 mod macros;
 mod modules;
 mod name_gate;

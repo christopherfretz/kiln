@@ -321,6 +321,7 @@ impl Preprocessor<'_, '_> {
             state_hooks: _,
             record: _,
             directive_sites: _,
+            macro_history: _,
             rec_cur: _,
             rec_builtin: _,
             rec_pragma: _,

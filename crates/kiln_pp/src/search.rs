@@ -503,12 +503,11 @@ fn read_names(path: &Path) -> Option<Vec<String>> {
 /// name header search builds stays as written (spec/driver.md "Working
 /// directory").
 ///
-/// Every query is one system call or a short fixed sequence (clang's
-/// `FileManager`): a directory is one `stat`; a header is one `open`
-/// (a miss stops there), one `fstat` of the descriptor (identity by
-/// device and inode) and its reads; a directory listing is one `open`,
-/// its `getdents` and a `close`. Nothing is canonicalized. A run with an
-/// [`Overlay`] uses [`OverlayFs`] instead.
+/// A directory query uses one `stat`. A header load opens the file,
+/// identifies it through the source manager, and reads any fresh buffer
+/// from that descriptor (spec/source.md "`SourceManager` API"). A
+/// directory listing opens the directory, reads its entries and closes
+/// it. An [`Overlay`] uses [`OverlayFs`].
 #[derive(Clone, Debug, Default)]
 pub struct RealFs {
     work_dir: WorkDir,

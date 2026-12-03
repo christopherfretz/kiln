@@ -37,7 +37,7 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, SubstFailedKind};
-use kiln_diag::{Diag, DiagId};
+use kiln_diag::{Diag, DiagClass, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -79,6 +79,13 @@ pub(crate) struct Stash {
     pub(crate) diags: Vec<Diag>,
     /// The capture's serial number (0: none, nothing filed with it).
     pub(crate) serial: u32,
+}
+
+impl Stash {
+    /// Whether the capture holds a diagnostic of class `Error`.
+    pub(crate) fn has_error(&self) -> bool {
+        self.diags.iter().any(|d| d.id().is_some_and(|id| id.class() == DiagClass::Error))
+    }
 }
 
 impl std::ops::Deref for Stash {
