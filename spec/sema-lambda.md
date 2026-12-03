@@ -660,17 +660,26 @@ body is still being parsed and across nested `template for` / generic
 lambdas / inline lambdas inside `requires { ... }`). When
 `member_constraint_locals` is absent (for example after
 loading a completed inline function from a PCH),
-`Substituter::seed_enclosing_params` (also unwrapping `RequiresExprBody`)
-records enclosing `(pattern_fn, inst_fn, target_child)` triples lazily and
-`map_enclosing_locals` expands them on demand by `(kind, name, loc)` with
-ambiguity rejection, reading `InstFrame::subst_locals` while instantiating
-and walking the attached body along the lexical scope path to
-`target_child` (`collect_locals_for_target`, including `RequiresExpr`
+`Substituter::seed_enclosing_params` (which delegates to
+`Substituter::seed_enclosing_from`, also called on the on-demand
+instantiation paths for function and member definitions, NSDMIs, lazy
+default arguments, exception specifications, and contracts; WP-4097)
+walks `(pat, inst)` outward in lockstep (unwrapping `RequiresExprBody`),
+registers enclosing class pairs in `Substituter::pairs`, maps enclosing
+function parameters (handling a pack in any position, multiple packs,
+and retained packs) and lambda init-captures (`map_init_captures_pair`,
+first mapping wins so inner bindings stay), and records enclosing
+`(pattern_fn, inst_fn, target_child)` triples lazily in `enclosing_fns`.
+`map_enclosing_locals` expands those triples on demand by `(kind, name,
+loc)` with ambiguity rejection, reading `InstFrame::subst_locals` while
+instantiating and walking the attached body along the lexical scope path
+to `target_child` (`collect_locals_for_target`, including `RequiresExpr`
 requirements) once complete (tests
 `expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
 `stmt.expand/requires-enclosing-local{,-fail}.cpp`,
 `stmt.expand/requires-expansion-var-{run,fail}.cpp`,
-`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`).
+`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`,
+`expr.prim.lambda/generic-lambda-unevaluated-enclosing-param-*.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

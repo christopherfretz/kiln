@@ -1825,9 +1825,17 @@ the first lex in a skipped group and at a split `>>`).
      marked invalid).
   3. **Body:** the function definition as at namespace scope (§4).
   Then `act_on_finish_class_contexts(r)`. A nested class finishes its
-  definition at its own `}` but replays with the outermost class. The
-  exact call sequences are the `#[cfg(test)]` trace tests in `class.rs`
-  (§10).
+  definition at its own `}` but replays with the outermost class. A
+  lambda (`parse_lambda_expr`) or `consteval` block
+  (`parse_consteval_block`) written inside a class body (for example in
+  a `static constexpr` initializer or a `decltype([...])` field type)
+  saves and clears both `late` and `late_fn`, giving it its own
+  delayed-member queue: local classes inside it replay at their own
+  closing `}` before the lambda or block scope closes rather than with
+  the outermost class, and the lambda's declarator never delays default
+  arguments or `noexcept` onto an enclosing member declarator
+  (WP-4097). The exact call sequences are the `#[cfg(test)]` trace
+  tests in `class.rs` (§10).
 - **Ctor-initializers** (`parse_mem_initializer`, [class.base.init]):
   `mem-initializer-id ( expression-list ) | braced-init-list [...]`,
   separated by `,` (a missing one between two initializers is `missing
