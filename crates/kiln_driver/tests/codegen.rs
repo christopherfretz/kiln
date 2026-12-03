@@ -215,6 +215,67 @@ fn compile_and_link() {
     );
 }
 
+/// Non-inline member specializations in a defining TU with no calls of
+/// its own provide the same symbols to callers of either compiler.
+#[test]
+fn non_inline_member_specializations_link_across_compilers() {
+    if !tools() {
+        return;
+    }
+    let d = scratch("member-spec-link");
+    std::fs::create_dir(d.join("Inputs")).unwrap();
+    std::fs::write(
+        d.join("Inputs/specialization-inline.h"),
+        include_str!("../../../tests/codegen/Inputs/specialization-inline.h"),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("definitions.cpp"),
+        include_str!("../../../tests/codegen/member_specialization_inline.cpp"),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("caller.cpp"),
+        r#"#include "Inputs/specialization-inline.h"
+int main() {
+  {
+    C<int> c(1);
+    if (c.v != 11 || int(c) != 111) return 1;
+    c.f();
+  }
+  return destroyed == 12 ? 0 : 2;
+}
+"#,
+    )
+    .unwrap();
+    let compilers = [("kiln", kilnpp()), ("clang", PathBuf::from("clang++-19"))];
+    for (name, compiler) in &compilers {
+        for file in ["definitions", "caller"] {
+            let object = format!("{file}-{name}.o");
+            let out = Command::new(compiler)
+                .current_dir(&d)
+                .args(["-std=c++26", "-c", &format!("{file}.cpp"), "-o", &object])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{object}: {}", text(&out.stderr));
+        }
+    }
+    for (definitions, _) in &compilers {
+        for (caller, _) in &compilers {
+            let definition_object = format!("definitions-{definitions}.o");
+            let caller_object = format!("caller-{caller}.o");
+            let out = Command::new("clang++-19")
+                .current_dir(&d)
+                .args([&definition_object, &caller_object, "-o", "prog"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{definitions}/{caller}: {}", text(&out.stderr));
+            let run = Command::new(d.join("prog")).output().unwrap();
+            assert_eq!(run.status.code(), Some(0), "{definitions}/{caller}");
+        }
+    }
+}
+
 #[test]
 fn driver_errors_and_warnings() {
     let d = setup("diag");
