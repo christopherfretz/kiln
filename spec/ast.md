@@ -2126,6 +2126,84 @@ architecture enforcing **Invariant I**:
     in either direction.
   Zero PCH/BMI schema change.
 
+##### Namespace paste positions (WP-4046)
+
+`kiln_driver::placement_admissible(ast, sm, pp, file, offset)` checks a
+decoded byte offset using the declaration extents (§19) and preprocessing
+record of the finished unit. A structure-only record is sufficient.
+`FrontEnd::placement_admissible(file, offset)` reads the same evidence
+from the run and returns `NoRecord` when the run omitted the record.
+The caller supplies a newline on each side of the paste, checks that the
+opening is an opening of the destination, and checks any placement floor.
+
+```rust
+pub struct Placement { pub opening: DeclId, pub prev: Option<DeclId>, pub next: Option<DeclId> }
+pub enum PlacementReason {
+    NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
+    InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
+    InsideLinkageOrExport, OpeningSpansFiles, UnknownText, NoRecord,
+}
+```
+
+The position must satisfy each step in order.
+
+1. The file was entered from source (`NotInUnit` for an absent file,
+   `NotEditable` for precompiled inputs). Exactly one entered instance
+   has live text at the offset. A position in no live instance gives
+   `SkippedGroup`, and a position in several gives `MultipleInstances`.
+2. If more than one inclusion directive resolved to the file, including
+   skipped inclusions, the position lies in the file's recognized include
+   guard group or a `#pragma once` took effect in that file. Otherwise
+   it is `OutsideIncludeGuard`.
+3. The position is outside the strict interior of the outermost macro
+   invocation. Its start and end are available boundary positions.
+4. The position belongs to the innermost namespace opening whose body
+   contains it, including the positions just after its opening brace
+   and just before its closing brace. A nested namespace definition
+   selects its innermost component. A top-level include recursively
+   shares the translation-unit opening. An opening whose braces span
+   instances, or text entered from inside a namespace or declaration,
+   gives `OpeningSpansFiles`. A linkage or export block and every
+   namespace opening inside it give `InsideLinkageOrExport`, including
+   when all of that namespace's openings share one wrapper. A later
+   widening can admit positions with independently verified linkage
+   and export context.
+5. A position strictly inside the full extent of a lexical member of
+   that opening gives `NotMemberBoundary`. Macro-made declarations
+   use the invocation range, and the namespace's own header belongs
+   to its parent opening.
+6. Lex the gap from the preceding member's end to the next member's
+   start, or to the opening's boundaries. A position in a comment
+   or at a line comment's newline gives `InsideComment`. A position
+   from a preprocessing directive's `#` through its logical ending
+   newline gives `InsideDirective`. The gap may contain whitespace,
+   comments, directives, empty declarations, skipped text and macro
+   invocations that expand to nothing. Unaccounted live tokens, unknown
+   text or invalid text boundaries give `UnknownText`. A gap that
+   contains a module declaration without a recorded member extent also
+   gives `UnknownText`. A missing or unusable preprocessing record,
+   including a truncated record or an exhausted location space, gives
+   `NoRecord`.
+
+`opening` is the actual opening's declaration or the translation unit.
+`prev` and `next` are the neighbouring lexical members, including members
+read through a header at its inclusion directive in the queried file.
+A template member is identified by its template declaration. Members
+that share a macro invocation or declarator group retain their order.
+The unit-level index builds lazily in O(n log n) for n namespace-scope
+member extents; it also folds included members up the include stack once
+per opening and entry. Each physical member row takes 12 bytes. Within
+each opening and instance the rows are sorted by start. Lookup uses
+binary searches over member, inclusion, scope and macro positions, an
+include-stack walk, and raw lexing of the gap. The source manager tracks
+macro output and invocations with no expansion entry to identify empty
+invocations. This evidence and the index are transient.
+
+See `crates/kiln_driver/tests/placement.rs` for boundary, comment,
+directive, macro, guard, inclusion and inactive conditional cases. The
+exact-path certification counterpart to the inactive-paste test awaits
+WP-3994.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -12769,18 +12847,36 @@ visibility. A declaration of internal linkage (`Ast::linkage`) answers
 default. The rule (attributes on the declaration, its pattern, its class
 and enclosing namespaces, `#pragma GCC visibility`, template arguments,
 static locals and local classes of inline functions) is spec/codegen.md
-§8. `VisibilityQuery` keeps a memo for many questions; code generation
-holds one per module (`Cg::vis`) and adds what is its own: a declaration
-that is not a definition keeps only an explicit visibility
-(`Cg::decl_visibility`), a symbol of local linkage is made default, and
-`dso_local`.
+§8. `VisibilityQuery` keeps a memo for many questions.
+`VisibilityQuery::lv(d) -> Lv` exposes the visibility and its
+`explicit` flag. The flag says that the resulting visibility came from
+an attribute or a pragma. It can be inherited through a class, namespace,
+template argument or variable type. For example, with
+`struct [[gnu::visibility("hidden")]] H {};`, the specializations
+`tfn<H>` and `TS<H>` and the declaration `extern H hvar;` get
+hidden visibility with `explicit = true`. For every declaration,
+`lv(d).vis == visibility(d)`.
+Internal linkage and inactive queries return default visibility with
+`explicit = false`.
 
-What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); and, within a
-cycle (a closure type naming its own owner variable), the answer may depend
-on which declaration was asked first, as in code generation. (Specializations
-with TU-local template arguments now have `Linkage::Internal` from
-`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
+`lv` answers per declaration. A function first declared in
+`namespace [[gnu::visibility("hidden")]] NA` gets `Hidden` with
+`explicit = true`. Its redeclaration in a plain reopening of `NA`
+gets `Default` with `explicit = false`. Codegen follows clang and
+uses the latest declaration here. Query the declaration of interest.
+
+Code generation holds a query per module (`Cg::vis`). For a declaration
+without a definition, it applies the computed visibility only when
+`explicit` is true (`Cg::decl_visibility`). A client can use
+`lv(d).vis` when `lv(d).explicit` is true and `Visibility::Default`
+otherwise for the same choice. Codegen also makes a symbol of local
+linkage default and decides `dso_local`.
+
+Within a cycle (a closure type naming its own owner variable), the
+answer may depend on which declaration was queried first, as in code
+generation. Specializations with TU-local template arguments have
+`Linkage::Internal` from `Ast::linkage` (§4.5, §29.4, WP-3899) and
+answer `Visibility::Default`.
 
 ### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /15-16; WP-3899)
 

@@ -37,6 +37,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   deterministic, and introduces zero PCH/BMI schema changes (spec/ast.md
   §4.3.2–§4.3.3, spec/driver.md "Exact-path edited re-run").
 
+### Added (WP-4046)
+
+- `kiln_driver::placement_admissible` checks whether a source offset is
+  a namespace member boundary suitable for a paste. It returns the
+  opening and neighbouring members, or a closed refusal reason.
+
+### Fixed (WP-4074)
+
+- Memory-capped `xtask test` compiles with Kiln default to one glibc
+  allocation arena. This keeps unused arena reservations from exhausting
+  the address-space budget in the debug-linkage stress tests.
+
+### Added (WP-4054)
+
+- `VisibilityQuery::lv` exposes a declaration's computed symbol
+  visibility and whether an attribute or pragma supplied it.
+
 ### Fixed (WP-4032 stage 0)
 
 - Namespace lookup views refuse a new namespace when an inline enclosing

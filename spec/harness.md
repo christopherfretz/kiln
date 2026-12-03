@@ -1639,12 +1639,19 @@ has an **address-space cap** (`RLIMIT_AS`), on by default:
   valid `-fkiln-stack-size=`, else 1024 MiB. A budget therefore measures
   what the compile allocates, and `mem<=512` is usable. Test binaries get
   the bare cap.
+- **glibc arenas** (WP-4074). On Linux with glibc, the harness defaults
+  `MALLOC_ARENA_MAX` to 1 for capped invocations of Kiln as the compiler
+  under test. glibc's extra arenas can reserve 64 MiB of virtual address
+  space apiece and exhaust `RLIMIT_AS` while using little resident memory.
+  A command or inherited `MALLOC_ARENA_MAX` setting takes precedence
+  over the harness default. glibc's own `arena_max` tunable keeps its
+  precedence. The cap and stack allowance retain the limits above.
 - **Mechanism.** `std::process::Command` has no rlimit API and the harness
   is `#![forbid(unsafe_code)]` (no `pre_exec`), so the command is run as
   `sh -c 'ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec
   "$@"' kiln-mem-limit <KiB> <program> <args...>`, with the original
-  working directory and environment (core dumps go off in the same shell,
-  below). `exec` keeps the pid, so timeouts, process-group kills and
+  working directory and the prepared child environment (core dumps go
+  off in the same shell, below). `exec` keeps the pid, so timeouts, process-group kills and
   peak-RSS measurement are unaffected, and children inherit the cap. If the
   cap cannot be set (a lower hard limit), the wrapper exits 125 and the test
   is an **ERROR**.

@@ -275,6 +275,13 @@ impl<'a> Lexer<'a> {
         self.comments.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
+    /// Starts lexing a subrange with the line-start state established by
+    /// the source preceding it.
+    #[doc(hidden)]
+    pub fn set_start_of_line(&mut self, at_start: bool) {
+        self.at_line_start = at_start;
+    }
+
     /// The options in effect.
     pub fn options(&self) -> &LexOptions {
         &self.opts
