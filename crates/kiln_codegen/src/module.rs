@@ -4741,6 +4741,16 @@ impl<'a> Cg<'a> {
         if self.opts.clang_compat < 22 && self.opts.cxx_modules {
             m.add_named_metadata("llvm.linker.options", &[]);
         }
+        // `#pragma comment(lib, "...")` (ELF; WP-4111): `!llvm.dependent-libraries`
+        // (after `!llvm.linker.options`, before `!llvm.module.flags`).
+        if !self.ast.dependent_libraries.is_empty() {
+            let mut nodes = Vec::with_capacity(self.ast.dependent_libraries.len());
+            for &lit in &self.ast.dependent_libraries {
+                let s = m.md_string(self.ast.strings.bytes(lit));
+                nodes.push(m.md_tuple(&[Some(s)]));
+            }
+            m.add_named_metadata("llvm.dependent-libraries", &nodes);
+        }
         // clang `CodeGenModule::Release`: the DWARF version (whenever one
         // was given), then the debug metadata version (spec/codegen.md
         // "Debug information").
