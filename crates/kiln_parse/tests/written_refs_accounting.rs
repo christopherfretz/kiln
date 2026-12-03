@@ -232,11 +232,21 @@ fn preprocessor<'a, 'd>(
     main: FileId,
     host: Option<&Host>,
 ) -> Preprocessor<'a, 'd> {
-    let opts = parse_options(host);
+    preprocessor_with_options(sm, engine, interner, main, host, &parse_options(host))
+}
+
+fn preprocessor_with_options<'a, 'd>(
+    sm: &'a SourceManager,
+    engine: &'d DiagEngine<'a>,
+    interner: &'a Interner,
+    main: FileId,
+    host: Option<&Host>,
+    opts: &ParseOptions,
+) -> Preprocessor<'a, 'd> {
     let mut ppo = PpOptions::new(opts.std);
     ppo.predefines = match host {
         Some(h) => h.predefines.clone(),
-        None => x86_64_predefines(&opts),
+        None => x86_64_predefines(opts),
     };
     ppo.char8 = opts.char8;
     ppo.reflection = opts.reflection;
@@ -2098,12 +2108,13 @@ fn pattern_nodes_join_definition_sets() {
 }
 
 /// What [`verify_routes_and_bringers_in`] checked in one TU: the ADL sets,
-/// the complete route sets, the rows of unqualified function names and operators
-/// selecting a non-member function (P), and the violations.
+/// the complete route sets, the rows requiring a route set (P), incomplete
+/// namespace-qualified route sets, and the violations.
 struct RouteCheck {
     adl: usize,
     routes: usize,
     presence: usize,
+    incomplete_qualified: Vec<String>,
     found_decl: usize,
     bad: Vec<String>,
 }
@@ -2118,9 +2129,10 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
 /// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
 /// unqualified function name, operator, or literal operator that selects
-/// a non-member function has a route set (WP-3962). Allocation and
-/// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside
-/// P. `host`: parse with the host's libstdc++ (`-std=c++26`).
+/// a non-member function has a route set (WP-3962), as does every
+/// resolved namespace-qualified name (WP-4142). Allocation and
+/// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
+/// `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
     clippy::too_many_lines,
     reason = "checks all six route invariants across all four row tables"
@@ -2132,7 +2144,7 @@ fn verify_routes_and_bringers_in(
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
-        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, Route, RouteKind,
+        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, RouteState,
         SUBST_DEPENDENT,
     };
 
@@ -2141,8 +2153,14 @@ fn verify_routes_and_bringers_in(
     let main = sm.add_virtual(&name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_ref_keys: true, ..parse_options(host) };
-    let pp = preprocessor(&sm, &engine, &interner, main, host);
+    let defaults = parse_options(host);
+    let reflection = defaults.reflection
+        || src.lines().any(|line| {
+            line.strip_prefix("//@ args:")
+                .is_some_and(|args| args.split_whitespace().any(|flag| flag == "-freflection"))
+        });
+    let opts = ParseOptions { written_ref_keys: true, reflection, ..defaults };
+    let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
@@ -2272,28 +2290,26 @@ fn verify_routes_and_bringers_in(
     };
 
     let mut presence_checked = 0usize;
+    let mut incomplete_qualified = Vec::new();
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
                               class_lookup: bool,
-                              present: bool| {
+                              state: RouteState| {
         let r = refs.get(w);
-        let Some(e) = entity else { return };
         // Allocation and deallocation keywords select functions through
         // [expr.new]/[expr.delete]. An explicit operator-function-id such
         // as `::operator new` has the Expr role.
         let allocation_syntax = r.role == RefRole::Operator
-            && ast.decls.get(e).name().as_operator().is_some_and(|o| {
-                use kiln_ast::names::OverloadedOperator as OO;
-                matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
-            });
-        let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
-            && !allocation_syntax
-            && is_nonmember_fn(entity);
-        let name = r.role == RefRole::Expr
-            && r.qualifier.link() == QualLink::None
-            && r.flags & REF_MEMBER == 0
-            && is_nonmember_fn(entity);
+            && if let Some(e) = entity {
+                ast.decls.get(e).name().as_operator().is_some_and(|o| {
+                    use kiln_ast::names::OverloadedOperator as OO;
+                    matches!(o, OO::New | OO::Delete | OO::ArrayNew | OO::ArrayDelete)
+                })
+            } else {
+                sm.span_text(r.range)
+                    .is_some_and(|text| text.starts_with("new") || text.starts_with("delete"))
+            };
         let qualified = !class_lookup
             && !allocation_syntax
             && r.flags & REF_MEMBER == 0
@@ -2302,13 +2318,31 @@ fn verify_routes_and_bringers_in(
                 QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
                     ast.decls.get(ast.resolve_alias(d)).kind() == DeclKind::Namespace
                 }),
-                QualLink::None | QualLink::Specifier => false,
+                QualLink::Specifier => refs.specifier_namespace(w).is_some(),
+                QualLink::None => false,
             };
+        if qualified && state == RouteState::Incomplete {
+            let at = sm.line_col(sm.spelling_loc(r.range.lo)).map_or_else(
+                || "unknown position".to_owned(),
+                |lc| format!("{}:{}:{}", sm.file_name(lc.file), lc.line, lc.col),
+            );
+            let spelling = sm.span_text(r.range).unwrap_or("");
+            incomplete_qualified.push(format!("{at}: {label} {:?} {spelling:?}", r.role));
+        }
+
+        let Some(e) = entity else { return };
+        let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
+            && !allocation_syntax
+            && is_nonmember_fn(entity);
+        let name = r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && is_nonmember_fn(entity);
         if !oper && !name && !qualified {
             return;
         }
         presence_checked += 1;
-        if !present {
+        if state == RouteState::NotInScope {
             let what = if qualified {
                 "namespace-qualified reference"
             } else if name {
@@ -2329,13 +2363,7 @@ fn verify_routes_and_bringers_in(
         }
     };
     for (id, r) in refs.iter() {
-        check_presence(
-            &format!("entry#{id:?}"),
-            id,
-            r.entity,
-            false,
-            refs.route_set_id(id).is_some(),
-        );
+        check_presence(&format!("entry#{id:?}"), id, r.entity, false, refs.route_state(id));
     }
     for (id, r) in refs.specs() {
         check_presence(
@@ -2343,7 +2371,7 @@ fn verify_routes_and_bringers_in(
             r.entry,
             r.entity,
             r.naming_class.is_some(),
-            r.routes.is_some(),
+            refs.spec_route_state(r),
         );
     }
     for (kid, _) in refs.subst_keys() {
@@ -2354,7 +2382,7 @@ fn verify_routes_and_bringers_in(
                     r.entry,
                     r.entity,
                     r.naming_class.is_some(),
-                    r.routes.is_some(),
+                    refs.subst_route_state(r),
                 );
             }
         }
@@ -2767,6 +2795,7 @@ fn verify_routes_and_bringers_in(
         adl: adl_checked,
         routes: route_checked,
         presence: presence_checked,
+        incomplete_qualified,
         found_decl: found_decl_checked,
         bad,
     })
@@ -2842,6 +2871,17 @@ fn routes_and_bringers_satisfy_invariants() {
     );
 }
 
+/// P checks the two namespace splices and the qualified using-directive.
+#[test]
+fn route_presence_checks_reflected_namespace_specifiers() {
+    let src = include_str!("../../../tests/conformance/written_refs/qualified-route-splice.cpp");
+    let c = verify_routes_and_bringers_in(Path::new("qualified-route-splice.cpp"), src, None)
+        .expect("the reflection fixture compiles");
+    assert_eq!(c.presence, 3);
+    assert!(c.incomplete_qualified.is_empty(), "{}", c.incomplete_qualified.join("\n"));
+    assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
+}
+
 /// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
 /// spec/ast.md §18.16.1, WP-3959) over a TU parsed with the host's
 /// libstdc++: `<bits/stdc++.h>`, or the source in `KILN_REFS_TU`.
@@ -2855,14 +2895,20 @@ fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
         .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
     let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
     eprintln!(
-        "route invariants: {} ADL sets | {} complete route sets | {} rows checked for route presence | {} FoundDecl/Route pairs | {} violations",
+        "route invariants: {} ADL sets | {} complete route sets | {} rows checked for route presence | {} FoundDecl/Route pairs | {} incomplete namespace-qualified rows | {} violations",
         c.adl,
         c.routes,
         c.presence,
         c.found_decl,
+        c.incomplete_qualified.len(),
         c.bad.len()
     );
     assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
+    assert!(
+        c.incomplete_qualified.is_empty(),
+        "incomplete namespace-qualified rows:\n{}",
+        c.incomplete_qualified.join("\n")
+    );
 }
 
 /// The presence invariant P (spec/ast.md §18.16.1, WP-3959) on

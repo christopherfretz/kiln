@@ -12,6 +12,7 @@
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
 //! | `route_sets`, `route_names`, `route_items`, `udir_chains`, `udir_chain_items`, `qual_paths` | state: interned lookup routes and their directive and namespace paths (§18.16.4) |
 //! | `route_index`, `udir_chain_index`, `qual_path_index` | rebuilt from the route and path pools |
+//! | `route_selection_keys` | rebuilt from the declaration arena when the translation unit is finished |
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
@@ -37,11 +38,12 @@ use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT,
-    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec,
-    SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection,
-    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
+    RefLead, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -310,6 +312,7 @@ impl WrittenRefs {
                     let link = e.qualifier.link();
                     (!l.colon.is_valid() || link == QualLink::Global)
                         && (!l.spec.is_valid() || link == QualLink::Specifier)
+                        && (l.spec_namespace.is_none() || l.spec.is_valid())
                         && (!l.close.is_valid() || e.role == RefRole::Operator)
                         && l.langle.is_valid() == l.rangle.is_valid()
                 }
@@ -404,6 +407,7 @@ impl WrittenRefs {
             route_names: s.route_names,
             route_items: s.route_items,
             route_index,
+            route_selection_keys: FxHashMap::default(),
             udir_chains: s.udir_chains,
             udir_chain_items: s.udir_chain_items,
             udir_chain_index,
@@ -542,7 +546,7 @@ impl WrittenRefs {
         }
         let mut route_index = HashMap::with_capacity(s.route_sets.len());
         for (i, r) in s.route_sets.iter().enumerate() {
-            if r.flags & !ROUTES_COMPLETE != 0 {
+            if r.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != 0 {
                 return Err("a route set with unknown flags");
             }
             let nlo = r.names_start as usize;
@@ -728,6 +732,7 @@ impl Ast {
         let checked = self
             .check_ids(&sub)
             .and_then(|()| self.check_ref_udir_paths(&s))
+            .and_then(|()| self.check_specifier_namespaces(&s))
             .and_then(|()| self.check_qual_path_decls(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
@@ -765,6 +770,17 @@ impl WrittenRefs {
 }
 
 impl Ast {
+    fn check_specifier_namespaces(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if s.leads
+            .iter()
+            .filter_map(|l| l.spec_namespace)
+            .any(|d| d != self.tu && self.decls.get(d).kind() != DeclKind::Namespace)
+        {
+            return Err("a written-reference splice specifier target that is not a namespace");
+        }
+        Ok(())
+    }
+
     /// An independently recorded complete path names only directives,
     /// with no repeated declaration. Validate each shared chain once.
     /// Called after the carried declaration IDs have been range checked.
@@ -1472,6 +1488,28 @@ mod tests {
         let bytes = put(&bad);
         let mut rd = Reader::new(&bytes);
         assert!(new_ast().get_written_refs(&mut rd, (true, false), 0).is_err());
+    }
+
+    #[test]
+    fn namespace_splice_specifier_leads_round_trip_and_reject_non_namespaces() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        ast.written_refs.set_on(true);
+        let (_, ns) = ast.using_directive_scopes(dirs[0]).unwrap();
+        let splice = ast.written_refs.specifier_link_in_namespace(Loc::from_raw(8), ns);
+        let id = ast.written_refs.push(entry(splice)).unwrap();
+        let plain = ast.written_refs.specifier_link(Loc::from_raw(9));
+        let other = ast.written_refs.push(entry(plain)).unwrap();
+
+        let (mut back, _) = ast_with_reference_directives();
+        let bytes = put(&ast);
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.specifier_namespace(id), Some(ns));
+        assert_eq!(back.written_refs.specifier_lo(id), Some(Loc::from_raw(8)));
+        assert_eq!(back.written_refs.specifier_namespace(other), None);
+
+        ast.written_refs.set_specifier_namespace(id, dirs[0]);
+        let bytes = put(&ast);
+        assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
     }
 
     /// An AST with one argument list (`<>`), for keys (ids are

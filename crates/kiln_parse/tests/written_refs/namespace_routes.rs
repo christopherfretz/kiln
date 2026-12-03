@@ -4,11 +4,12 @@ use std::fmt::Write as _;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::types::TypeNames as _;
-use kiln_ast::written_refs::{QualStep, Route, RouteKind, RouteState, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, QualStep, Route, RouteKind, RouteState, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
+use kiln_parse::ParseOptions;
 use kiln_source::SourceManager;
 
-use super::{line_col, with_ast, with_ast_errors, with_keys};
+use super::{line_col, with_ast, with_ast_errors, with_ast_options, with_keys};
 
 fn name(ast: &Ast, decl: DeclId) -> String {
     let mut result = String::new();
@@ -347,7 +348,101 @@ fn qualified_redeclaration_reports_its_raw_selected_declaration() {
         let entity = entry.entity.expect("the canonical tag");
         assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, 43);
         assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, 44);
-        assert_eq!(entry.found, Some(route.found));
+        assert!(entry.found.is_none());
         assert!(refs.route_selected(id, route));
+    });
+}
+
+#[test]
+fn namespace_splices_keep_distinct_routes_and_selection() {
+    let src = include_str!("../../../../tests/conformance/written_refs/qualified-route-splice.cpp");
+    let opts = ParseOptions { reflection: true, written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        for (line, selected) in [(14, 8), (15, 9)] {
+            let id = row(ast, sm, line, "f");
+            assert_eq!(refs.get(id).qualifier.link(), QualLink::Specifier);
+            let scope = refs.specifier_namespace(id).expect("namespace splice scope");
+            assert_eq!(name(ast, scope), "legacy");
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let routes = refs.routes(id);
+            assert_eq!(routes.len(), 2);
+            assert_ne!(routes[0].found, routes[1].found);
+            for route in routes {
+                qualified(ast, route, "legacy", &["udir:d"]);
+                let candidate = line_col(sm, ast.decls.get(route.found).loc()).0;
+                assert_eq!(refs.route_selected(id, route), candidate == selected);
+            }
+        }
+        let id = row(ast, sm, 17, "v");
+        assert_eq!(refs.get(id).qualifier.link(), QualLink::Specifier);
+        assert!(refs.specifier_namespace(id).is_none());
+        assert_eq!(refs.route_state(id), RouteState::NotInScope);
+    });
+}
+
+#[test]
+fn qualified_friend_class_templates_keep_namespace_lookup_routes() {
+    let src = include_str!("../../../../tests/conformance/written_refs/qualified-route-friend.cpp");
+    with_ast(src, |ast, sm| {
+        for (line, spelling, path) in [(16, "MB", &[][..]), (17, "IB", &["inline:d::v1"][..])] {
+            let id = row(ast, sm, line, spelling);
+            let route = only_route(ast, id);
+            qualified(ast, route, "d", path);
+            assert!(ast.written_refs.route_selected(id, route));
+        }
+    });
+}
+
+#[test]
+fn ambiguous_tag_and_failed_qualified_name_have_no_selected_route() {
+    let src = include_str!(
+        "../../../../tests/conformance/written_refs/qualified-route-ambiguous-tag.cpp"
+    );
+    with_ast_errors(src, 3, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 14, "T");
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let routes = refs.routes(id);
+        assert_eq!(routes.len(), 2);
+        for (candidate, edge) in [("l1::T", "udir:l1"), ("r1::T", "udir:r1")] {
+            let route = routes.iter().find(|r| name(ast, r.found) == candidate).unwrap();
+            qualified(ast, route, "l2", &[edge]);
+            assert!(!refs.route_selected(id, route));
+        }
+
+        for (line, spelling) in [(15, "missing"), (16, "absent")] {
+            let missing = row(ast, sm, line, spelling);
+            assert!(refs.get(missing).entity.is_none());
+            assert_eq!(refs.route_state(missing), RouteState::Complete);
+            assert!(refs.routes(missing).is_empty());
+        }
+    });
+}
+
+#[test]
+fn mixed_tag_ambiguity_keeps_the_non_type_candidate() {
+    let src = r"namespace L { struct X {}; }
+namespace R { void X(); }
+namespace Q { using namespace L; using namespace R; }
+Q::X ambiguous;
+struct Q::X elaborated;
+";
+    with_ast_errors(src, 1, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 4, "X");
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let candidates = refs.routes(id);
+        assert_eq!(candidates.len(), 2);
+        for (candidate, edge) in [("L::X", "udir:L"), ("R::X", "udir:R")] {
+            let route = candidates.iter().find(|r| name(ast, r.found) == candidate).unwrap();
+            qualified(ast, route, "Q", &[edge]);
+            assert!(!refs.route_selected(id, route));
+        }
+
+        let elaborated = row(ast, sm, 5, "X");
+        let route = only_route(ast, elaborated);
+        qualified(ast, route, "Q", &["udir:L"]);
+        assert!(refs.route_selected(elaborated, route));
     });
 }

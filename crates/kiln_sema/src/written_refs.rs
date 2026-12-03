@@ -11,8 +11,8 @@ use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
     QualLink, QualPath, QualStep, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route,
-    RouteKind, RouteSetId, WrittenRef, WrittenRefId,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
+    RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -716,7 +716,7 @@ impl Sema<'_, '_> {
         keep_udir: bool,
     ) {
         let r = self.ast.written_refs.get(id);
-        let Some(ns) = self.written_namespace_qualifier(r) else { return };
+        let Some(ns) = self.written_namespace_qualifier(id, r) else { return };
         let unresolved = r.entity.is_none();
         if let Some(x) = expr
             && let Some(p) = self.written_walk_prov.exprs.remove(&x)
@@ -934,6 +934,11 @@ impl Sema<'_, '_> {
             None => (None, None, REF_UNRESOLVED),
         };
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        if flags == REF_UNRESOLVED
+            && let Some((name, Some(_))) = lookup
+        {
+            self.note_empty_qualified_type_routes(id, DeclName::ident(name));
+        }
         // A dependent typename-specifier or template-id is rebuilt from
         // its interned type, found again by where its name is written
         // (stage 4, spec/ast.md §18.9.4).
@@ -957,6 +962,25 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_pattern_node(PatternNode::Type(t, range.lo), id);
         }
         Some(id)
+    }
+
+    /// A type-name whose lookup itself found nothing has an empty route
+    /// set. An error after finding a candidate needs the original lookup
+    /// result to say any more.
+    fn note_empty_qualified_type_routes(&mut self, id: WrittenRefId, name: DeclName) {
+        let Some(ns) = self.written_namespace_qualifier(id, self.ast.written_refs.get(id)) else {
+            return;
+        };
+        if self.ast.written_refs.routes_complete(id) {
+            return;
+        }
+        self.lmarks.suspend(true);
+        let (found, p) =
+            self.lookup_qualified_walk(ns, name, crate::lookup::LookupKind::Ordinary, true);
+        self.lmarks.suspend(false);
+        if found.is_empty() {
+            self.record_qualified_routes(id, ns, &p);
+        }
     }
 
     /// The mem-initializer-id recorded as `w` resolved as `id`
@@ -2230,7 +2254,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_how(id, how);
         }
         self.set_written_udir(id, udir);
-        if self.written_namespace_qualifier(&r).is_some()
+        if self.written_namespace_qualifier(id, &r).is_some()
             && self.ast.written_refs.route_set_id(id).is_none()
         {
             let name = r
@@ -2242,7 +2266,6 @@ impl Sema<'_, '_> {
             let set = self.ast.written_refs.intern_routes(&names, &[], 0);
             self.ast.written_refs.set_routes(id, set);
         }
-        self.note_qualified_route_found(id);
     }
 
     pub(crate) fn set_written_udir(&mut self, id: WrittenRefId, udir: WrittenUdir) {
@@ -2272,7 +2295,7 @@ impl Sema<'_, '_> {
                 RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base | RefRole::MemInit
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
-        let qual_ns = self.written_namespace_qualifier(r);
+        let qual_ns = self.written_namespace_qualifier(id, r);
         if !may_inject && !may_udir && qual_ns.is_none() {
             return None;
         }
@@ -2292,7 +2315,15 @@ impl Sema<'_, '_> {
             }
             _ => crate::lookup::LookupKind::Ordinary,
         };
-        let (found, p) = self.written_walk(r, name, kind)?;
+        let specifier = r.qualifier.link() == QualLink::Specifier;
+        let (found, p) = if specifier {
+            if r.role == RefRole::Redecl || self.ast.written_refs.routes_complete(id) {
+                return None;
+            }
+            self.lookup_qualified_walk(qual_ns?, name, kind, true)
+        } else {
+            self.written_walk(r, name, kind)?
+        };
         // A class template's injected-class-name is found as its pattern
         // ([temp.local]/1).
         let class_key = class.map(|c| self.ast.first(c));
@@ -2308,6 +2339,11 @@ impl Sema<'_, '_> {
             && r.found.is_none_or(|raw| found.found.contains(&raw))
         {
             self.record_qualified_routes(id, ns, &p);
+        }
+        if specifier {
+            // Before namespace splices carried lookup scopes, this re-walk
+            // could never supply their legacy using-directive provenance.
+            return None;
         }
         let injected = may_inject
             && p.in_class
@@ -2365,7 +2401,7 @@ impl Sema<'_, '_> {
 
     /// A namespace-qualified row's actual lookup context. The written
     /// reference still names its alias; paths start at the aliased namespace.
-    fn written_namespace_qualifier(&self, r: &WrittenRef) -> Option<DeclId> {
+    fn written_namespace_qualifier(&self, id: WrittenRefId, r: &WrittenRef) -> Option<DeclId> {
         if r.flags & REF_MEMBER != 0 {
             return None;
         }
@@ -2374,7 +2410,8 @@ impl Sema<'_, '_> {
             QualLink::Entry(q) => {
                 self.written_qualifier_scope(self.ast.written_refs.get(q).entity?)?
             }
-            QualLink::None | QualLink::Specifier => return None,
+            QualLink::Specifier => self.ast.written_refs.specifier_namespace(id)?,
+            QualLink::None => return None,
         };
         matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
             .then(|| self.ast.first(ns))
@@ -2428,7 +2465,11 @@ impl Sema<'_, '_> {
         if !complete {
             routes.clear();
         }
-        let flags = if complete { ROUTES_COMPLETE } else { 0 };
+        let flags = if complete {
+            ROUTES_COMPLETE | if p.qualified_ambiguous { ROUTES_AMBIGUOUS } else { 0 }
+        } else {
+            0
+        };
         let set = self.ast.written_refs.intern_routes(&[*name], &routes, flags);
         self.ast.written_refs.set_routes(id, set);
     }
@@ -2443,52 +2484,6 @@ impl Sema<'_, '_> {
             .map_or_else(|| self.winner_lookup_key(d), |t| self.ast.first(t))
     }
 
-    /// The raw candidate a resolved name selected from a qualified set.
-    /// Prefer known raw identity. A canonical entity alone proves the
-    /// selection only if its candidate has one distinct raw declaration.
-    pub(crate) fn qualified_route_found(
-        &self,
-        set: RouteSetId,
-        entity: DeclId,
-        found: Option<DeclId>,
-    ) -> Option<DeclId> {
-        let refs = &self.ast.written_refs;
-        if refs.route_flags_of(set) & ROUTES_COMPLETE == 0 {
-            return None;
-        }
-        let candidates = || {
-            refs.routes_of(set)
-                .iter()
-                .filter_map(|r| matches!(r.kind, RouteKind::Qualified { .. }).then_some(r.found))
-        };
-        let exact = found.unwrap_or(entity);
-        if candidates().any(|raw| raw == exact) {
-            return Some(exact);
-        }
-        // A shadow is direct evidence of the route lookup used. Preserve
-        // it when the recorded candidates cannot verify that exact ID.
-        if found.is_some_and(|d| {
-            matches!(self.kind_of(d), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
-        }) {
-            return None;
-        }
-        let key = self.qualified_route_key(entity);
-        let mut matching = candidates().filter(|&raw| self.qualified_route_key(raw) == key);
-        let raw = matching.next()?;
-        matching.all(|other| raw == other).then_some(raw)
-    }
-
-    fn note_qualified_route_found(&mut self, id: WrittenRefId) {
-        let refs = &self.ast.written_refs;
-        let r = refs.get(id);
-        if r.role != RefRole::UsingDecl
-            && let (Some(set), Some(entity)) = (refs.route_set_id(id), r.entity)
-            && let Some(raw) = self.qualified_route_found(set, entity, r.found)
-        {
-            self.ast.written_refs.set_route_found(id, raw);
-        }
-    }
-
     /// A qualified specialization's candidate set is the definition's
     /// set, never a re-lookup in the instantiation context.
     pub(crate) fn qualified_pattern_routes(
@@ -2496,7 +2491,7 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         entity: Option<DeclId>,
     ) -> Option<RouteSetId> {
-        self.written_namespace_qualifier(self.ast.written_refs.get(w))?;
+        self.written_namespace_qualifier(w, self.ast.written_refs.get(w))?;
         let set = self.ast.written_refs.route_set_id(w);
         if let Some(set) = set
             && entity.is_none_or(|e| {
@@ -2897,9 +2892,8 @@ impl Sema<'_, '_> {
             return;
         };
         let lo = self.ast.exprs.get(early).loc();
-        let Some(id) = self.ast.written_refs.repoint(lo, old, new, found) else { return };
-        self.note_qualified_route_found(id);
-        if self.winner_lookup_key(old) != self.winner_lookup_key(new)
+        if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
+            && self.winner_lookup_key(old) != self.winner_lookup_key(new)
             && let Some(name) = self.unqualified_function_name(self.ast.written_refs.get(id), new)
         {
             let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
@@ -3013,11 +3007,11 @@ impl Sema<'_, '_> {
         flags: u8,
     ) -> Option<WrittenRefId> {
         let id = self.push_written_ref_row(range, entity, found, role, qualifier, flags)?;
-        let ns = self.written_namespace_qualifier(self.ast.written_refs.get(id));
+        let ns = self.written_namespace_qualifier(id, self.ast.written_refs.get(id));
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
         if let (Some(ns), Some(p)) = (ns, captured) {
             self.record_qualified_routes(id, ns, &p);
-            let udir = entity.and_then(|d| {
+            let udir = entity.filter(|_| qualifier.link() != QualLink::Specifier).and_then(|d| {
                 let (name, _) = p.qualified.as_ref()?;
                 let raw = found.unwrap_or(d);
                 let key = self.ast.first(self.ast.strip_shadow(raw));

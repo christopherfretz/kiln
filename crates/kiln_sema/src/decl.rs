@@ -11181,7 +11181,8 @@ impl Sema<'_, '_> {
             // using-directives ([namespace.udir]/6): ambiguous, recovering
             // with the last tag found (clang `err_ambiguous_reference`).
             (Some(q), TagUse::Reference) => {
-                let found = self.lookup_qualified_written_tag(q, n, nloc);
+                let found =
+                    self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
                     // clang lists these candidates latest-nominated first.
                     let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
@@ -12616,7 +12617,7 @@ impl Sema<'_, '_> {
         // never namespaces nominated by using-directives; a class qualifier
         // searches only that class itself, never base classes (WP-3806).
         let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            self.lookup_in(q, n, LookupKind::All)
+            self.lookup_in_written_namespace(q, DeclName::ident(n), LookupKind::All, nloc)
         } else if self.kind_of(q) == DeclKind::CXXRecord {
             let def = self.ast.definition(q).unwrap_or(q);
             self.lookup_in(def, n, LookupKind::All)
@@ -15402,6 +15403,15 @@ impl Sema<'_, '_> {
         };
         let ambiguous = self.is_ambiguous_lookup(&found);
         if ambiguous && !self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+            if let Some(q) = qualifier
+                && self.records_namespace_lookup(q, loc)
+            {
+                // A recovered type's normal re-walk filters out non-types,
+                // which can hide the candidates that caused this ambiguity.
+                self.lmarks.suspend(true);
+                self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Ordinary, loc);
+                self.lmarks.suspend(false);
+            }
             self.diagnose_ambiguous_reference(
                 DeclName::ident(name),
                 &found.decls,

@@ -2421,6 +2421,7 @@ impl Sema<'_, '_> {
                 let e = self.recover_err(&[], loc);
                 let e = self.mark_expr_error(e);
                 self.emit_delayed_typo(msg, e);
+                self.note_expr_walk_prov(e, walk_prov);
                 return e;
             }
             let msg = self.diag(Self::undeclared_use_id(name), loc).arg(text);

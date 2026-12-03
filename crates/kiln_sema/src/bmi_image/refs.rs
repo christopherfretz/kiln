@@ -35,11 +35,11 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefLookup,
-    RefQualifier, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome, SubstRef,
-    TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
+    REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
+    ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RootSlot, RootTag, Route,
+    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
+    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome,
+    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
     WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
@@ -63,7 +63,7 @@ const ENTRY_BYTES: usize = 9 * 4 + 4;
 const SPEC_BYTES: usize = 8 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
-const LEAD_BYTES: usize = 8 * 4;
+const LEAD_BYTES: usize = 9 * 4;
 const FOUND_SET_BYTES: usize = 2 + 4;
 const FOUND_ROW_BYTES: usize = 2 * 4;
 /// The smallest group: its count and two declarations.
@@ -114,7 +114,7 @@ enum QualStepRec {
 }
 
 /// One interned route set (spec/ast.md §18.16, WP-3885): `flags`
-/// (`ROUTES_COMPLETE`), looked-up names `(kind, val)` where `kind` 0 is an
+/// (`ROUTES_COMPLETE`, `ROUTES_AMBIGUOUS`), names `(kind, val)` where `kind` 0 is an
 /// identifier index in `route_strings`, 1 is an `OverloadedOperator as u8`,
 /// 2 is a literal-operator ud-suffix index in `route_strings`, and `routes`.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -241,7 +241,8 @@ pub(super) struct RefsRec {
     nodes: Vec<NodeRec>,
     udirs: Vec<[u32; 3]>,
     spec_ord_routes: Vec<[u32; 3]>,
-    leads: Vec<[u32; 8]>,
+    /// Entry, seven source offsets, and an optional splice namespace word.
+    leads: Vec<[u32; 9]>,
     found_sets: Vec<FoundRec>,
     found_rows: Vec<[u32; 2]>,
     groups: Vec<Vec<u32>>,
@@ -679,6 +680,7 @@ impl Writer<'_, '_, '_> {
     }
 
     fn ref_leads(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        const UNCARRIED: &str = "a splice specifier namespace the image does not carry";
         for l in self.s.ast.written_refs.leads() {
             let entry = map[l.entry.index()];
             if entry != NONE {
@@ -686,7 +688,11 @@ impl Writer<'_, '_, '_> {
                 let (spec, close) = (self.ref_loc(l.spec)?, self.ref_loc(l.close)?);
                 let (langle, rangle) = (self.ref_loc(l.langle)?, self.ref_loc(l.rangle)?);
                 let expr = self.ref_loc(l.expr)?;
-                out.leads.push([entry, colon, tilde, spec, close, langle, rangle, expr]);
+                let ns = match l.spec_namespace {
+                    Some(d) => self.ref_word(d).ok_or(UNCARRIED)?,
+                    None => NONE,
+                };
+                out.leads.push([entry, colon, tilde, spec, close, langle, rangle, expr, ns]);
             }
         }
         Ok(())
@@ -1619,7 +1625,7 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
         base_ok && bringers_ok
     });
     let ok_route_sets = t.route_sets.iter().all(|rs| {
-        rs.flags & !ROUTES_COMPLETE == 0
+        rs.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) == 0
             && rs.names.iter().all(|&(kind, val)| match kind {
                 0 | 2 => val < nstr,
                 1 => u8::try_from(val).ok().and_then(OverloadedOperator::from_u8).is_some(),
@@ -1753,14 +1759,22 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         t.spec_ord_routes.iter().all(|&[entry, d, rs]| entry < ne && word_ok(d) && rs < nrs);
     // By entry, once each; a `::` only on an entry after a leading `::`,
     // a specifier's token only on an entry after a specifier, a closing
-    // token only on an `operator` entry.
+    // token only on an `operator` entry. A splice target must be a namespace.
+    let namespace = |word: u32| {
+        word == LEX_TU
+            || img
+                .decls
+                .get(word as usize)
+                .is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
+    };
     let ok_leads = t.leads.windows(2).all(|w| w[0][0] < w[1][0])
-        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle, _]| {
+        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle, _, ns]| {
             entry < ne && {
                 let e = &t.entries[entry as usize];
                 let qual = e.words[5];
                 (colon == NONE || qual == Q_GLOBAL)
                     && (spec == NONE || qual == Q_SPEC)
+                    && (ns == NONE || (spec != NONE && namespace(ns)))
                     && (close == NONE || e.role == RefRole::Operator as u8)
                     && (langle == NONE) == (rangle == NONE)
             }
@@ -2023,7 +2037,7 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
         }
     }
     for l in &t.leads {
-        offs.extend(l[1..].iter().copied().filter(|&o| o != NONE));
+        offs.extend(l[1..8].iter().copied().filter(|&o| o != NONE));
     }
     for r in &t.token_less {
         if r.words[1] != NONE {
@@ -2159,7 +2173,7 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.note_pattern_ord_routes(pushed[entry as usize], d, *rs);
             }
         }
-        self.image_leads(t, &pushed, &loc);
+        self.image_leads(t, &pushed, &loc, &dec);
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
@@ -2624,13 +2638,23 @@ impl Sema<'_, '_> {
     /// token, the `]` or `)` closing an `operator` entry (§18.13), and
     /// the expression's location of an entry whose range was mapped into
     /// one location space (§18.2.1).
-    fn image_leads(&mut self, t: &RefsRec, pushed: &[WrittenRefId], loc: &dyn Fn(u32) -> Loc) {
-        for &[entry, colon, tilde, spec, close, langle, rangle, expr] in &t.leads {
+    fn image_leads(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        loc: &dyn Fn(u32) -> Loc,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        for &[entry, colon, tilde, spec, close, langle, rangle, expr, ns] in &t.leads {
             let some = |o: u32| (o != NONE).then(|| loc(o));
             let id = pushed[entry as usize];
             self.ast.written_refs.set_lead(id, some(colon), some(tilde), some(close));
             if let Some(s) = some(spec) {
                 self.ast.written_refs.set_specifier_lo(id, s);
+            }
+            if let Some(ns) = dec(ns) {
+                let ns = self.ast.first(ns);
+                self.ast.written_refs.set_specifier_namespace(id, ns);
             }
             if let (Some(l), Some(r)) = (some(langle), some(rangle)) {
                 self.ast.written_refs.set_args(id, l, r);
@@ -2809,8 +2833,8 @@ mod tests {
             udirs: vec![[1, 1, 0]],
             spec_ord_routes: vec![[1, 1, 0]],
             leads: vec![
-                [1, NONE, 4, NONE, NONE, NONE, NONE, NONE],
-                [2, NONE, NONE, 0, NONE, NONE, NONE, NONE],
+                [1, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+                [2, NONE, NONE, 0, NONE, NONE, NONE, NONE, 0],
             ],
             found_sets: vec![FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] }],
             found_rows: vec![[1, 0]],
@@ -2972,10 +2996,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines, reason = "table of 57 corruption cases")]
+    #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 60] = [
+        let corrupt: [Corrupt; 63] = [
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3011,8 +3035,11 @@ mod tests {
             ("lead of no entry", |t| t.leads[1][0] = 4),
             ("a `::` on an entry without one", |t| t.leads[0][1] = 4),
             ("a specifier on an entry without one", |t| t.leads[0][3] = 4),
+            ("a namespace off a specifier", |t| t.leads[0][8] = LEX_TU),
+            ("a specifier target that is not a namespace", |t| t.leads[1][8] = 1),
+            ("a namespace with no specifier token", |t| t.leads[1][3] = NONE),
             ("leads out of order", |t| {
-                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE]);
+                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE]);
             }),
             ("a closing token on an entry that is no operator", |t| t.leads[0][4] = 4),
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),

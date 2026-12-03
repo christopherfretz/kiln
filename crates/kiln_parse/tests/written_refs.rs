@@ -231,13 +231,22 @@ fn with_ast(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
 
 /// Parses a translation unit and checks how many errors it produced.
 fn with_ast_errors(src: &str, errors: u32, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, errors, check);
+}
+
+fn with_ast_options(
+    src: &str,
+    opts: &ParseOptions,
+    errors: u32,
+    check: impl FnOnce(&kiln_ast::Ast, &SourceManager),
+) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), errors, "number of errors in the source");
     check(&tu.ast, &sm);
 }

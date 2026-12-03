@@ -139,6 +139,8 @@ pub(crate) struct WalkProvenance {
     /// A qualified namespace lookup's name and its final raw candidates.
     /// The candidates follow the actual lookup's order and retain shadows.
     pub qualified: Option<(DeclName, Vec<DeclId>)>,
+    /// The qualified result found distinct entities that are not an overload set.
+    pub qualified_ambiguous: bool,
     /// Each declaration a nominated namespace contributed in the scope
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
@@ -503,7 +505,7 @@ impl Sema<'_, '_> {
         let found = self.lookup_in_dn(ctx, name, kind);
         if !found.is_empty() || self.ast.lookup.has_no_using_directives() {
             if record_qualified {
-                p.qualified = Some((name, found.found.clone()));
+                self.keep_qualified_candidates(&mut p, name, kind, &found);
             }
             return (found, p);
         }
@@ -547,23 +549,64 @@ impl Sema<'_, '_> {
         }
         let found = self.filter(v, kind);
         if record_qualified {
-            p.qualified = Some((name, found.found.clone()));
+            self.keep_qualified_candidates(&mut p, name, kind, &found);
         }
         (found, p)
     }
 
-    /// Keep the original qualified tag reference lookup until the
-    /// parser records the written name.
-    pub(crate) fn lookup_qualified_written_tag(
+    fn keep_qualified_candidates(
+        &self,
+        p: &mut WalkProvenance,
+        name: DeclName,
+        kind: LookupKind,
+        found: &Found,
+    ) {
+        p.qualified = Some((name, found.found.clone()));
+        p.qualified_ambiguous = match kind {
+            LookupKind::Namespace | LookupKind::Nested => {
+                self.is_ambiguous_namespace_scope_lookup(found)
+            }
+            // An All lookup can legitimately name a tag and a function together.
+            LookupKind::All => false,
+            _ => {
+                found.decls.len() > 1
+                    && found.decls.iter().any(|&d| {
+                        let kind = self.kind_of(self.ast.strip_shadow(d));
+                        !kind.is_function() && kind != DeclKind::FunctionTemplate
+                    })
+                    && self.is_ambiguous_lookup(found)
+            }
+        };
+    }
+
+    /// Keep the original qualified name lookup until the parser records the written name.
+    pub(crate) fn lookup_qualified_written(
         &mut self,
         ctx: DeclId,
-        name: Symbol,
+        name: DeclName,
+        kind: LookupKind,
         loc: kiln_source::Loc,
     ) -> Found {
         let record = self.records_namespace_lookup(ctx, loc);
-        let (found, p) =
-            self.lookup_qualified_walk(ctx, DeclName::ident(name), LookupKind::Tag, record);
+        let (found, p) = self.lookup_qualified_walk(ctx, name, kind, record);
         if record {
+            self.written_walk_prov.declarators.insert(loc, p);
+        }
+        found
+    }
+
+    /// Keep the direct namespace lookup of a qualified friend template.
+    pub(crate) fn lookup_in_written_namespace(
+        &mut self,
+        ctx: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+        loc: kiln_source::Loc,
+    ) -> Found {
+        let found = self.lookup_in_dn(ctx, name, kind);
+        if self.records_namespace_lookup(ctx, loc) {
+            let mut p = WalkProvenance { scope: Some(ctx), ..Default::default() };
+            self.keep_qualified_candidates(&mut p, name, kind, &found);
             self.written_walk_prov.declarators.insert(loc, p);
         }
         found
@@ -583,17 +626,11 @@ impl Sema<'_, '_> {
             return;
         }
         self.lmarks.suspend(true);
-        let found = self.lookup_in_dn(ctx, name, kind);
+        self.lookup_in_written_namespace(ctx, name, kind, loc);
         self.lmarks.suspend(false);
-        let p = WalkProvenance {
-            scope: Some(ctx),
-            qualified: Some((name, found.found)),
-            ..Default::default()
-        };
-        self.written_walk_prov.declarators.insert(loc, p);
     }
 
-    fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {
+    pub(crate) fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {
         self.records_written_refs()
             && self.inst.stack.is_empty()
             && loc.is_valid()

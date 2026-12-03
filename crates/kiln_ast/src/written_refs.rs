@@ -100,6 +100,8 @@ pub struct RefLead {
     /// whose `operator` a macro spells while its next token is written in
     /// the file (spec/ast.md §18.2.1, §18.11.1).
     pub expr: Loc,
+    /// The namespace nominated by a resolved splice specifier.
+    pub spec_namespace: Option<DeclId>,
 }
 
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
@@ -554,6 +556,9 @@ impl AdlSet {
 /// computed exactly. Never set when a required route is unknown.
 pub const ROUTES_COMPLETE: u8 = 1;
 
+/// Lookup reported an ambiguity. A recovery declaration cannot select a route.
+pub const ROUTES_AMBIGUOUS: u8 = 2;
+
 /// One lookup route by which a written name was found (spec/ast.md §18.16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct Route {
@@ -563,12 +568,6 @@ pub struct Route {
     pub found: DeclId,
     /// Which lookup mechanism found `found`.
     pub kind: RouteKind,
-}
-
-impl Route {
-    fn selects(&self, entity: Option<DeclId>, found: Option<DeclId>) -> bool {
-        entity.is_some_and(|entity| self.found == found.unwrap_or(entity))
-    }
 }
 
 /// How a [`Route`] found its declaration (spec/ast.md §18.16, WP-3885).
@@ -674,6 +673,42 @@ impl crate::Ast {
     /// The namespace steps by which `route` reached its found declaration.
     pub fn qual_steps(&self, route: &Route) -> &[QualStep] {
         self.written_refs.qual_steps(route)
+    }
+
+    /// Indexes declaration identities for route selection in a finished
+    /// unit. The same declarations serve after a PCH or image restore.
+    pub fn build_route_selection_keys(&mut self) {
+        let refs = &self.written_refs;
+        if refs.route_items.is_empty() {
+            return;
+        }
+        let recorded =
+            refs.extra.iter().filter(|(_, extra)| extra.routes.is_some()).filter_map(|(&id, _)| {
+                let r = refs.get(id);
+                r.found.or(r.entity)
+            });
+        let specs =
+            refs.specs.iter().filter(|r| r.routes.is_some()).filter_map(|r| r.found.or(r.entity));
+        let substs = refs
+            .subst
+            .rows
+            .iter()
+            .filter(|r| r.routes.is_some())
+            .filter_map(|r| r.found.or(r.entity));
+        let mut keys = FxHashMap::default();
+        for raw in
+            refs.route_items.iter().map(|r| r.found).chain(recorded).chain(specs).chain(substs)
+        {
+            let d = self.strip_shadow(raw);
+            let template = self
+                .described_template(d)
+                .or_else(|| self.spec_info(d).map(|(_, info)| info.template));
+            let key = self.first(template.unwrap_or(d));
+            if raw != key {
+                keys.insert(raw, key);
+            }
+        }
+        self.written_refs.route_selection_keys = keys;
     }
 
     /// The inhabiting scope and nominated namespace of a `QualStep::Udir`.
@@ -1312,6 +1347,9 @@ pub struct WrittenRefs {
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
     route_index: HashMap<RouteSetKey, RouteSetId>,
+    /// Selection keys that differ from their raw declaration. Rebuilt from
+    /// the declaration arena when the translation unit is finished.
+    route_selection_keys: FxHashMap<DeclId, DeclId>,
     /// The interned using-directive chains of `Ordinary` routes (§18.16.4,
     /// WP-3961), by `UdirChainId` index: runs of `udir_chain_items`.
     udir_chains: Vec<UdirChainRec>,
@@ -1403,6 +1441,8 @@ pub struct WrittenRefs {
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
     colons: Vec<Loc>,
+    /// Namespace splice targets keyed by their parse-time specifier link.
+    specifier_namespaces: FxHashMap<usize, DeclId>,
     /// The declarator groups whose shared names have entries with
     /// [`REF_GROUP`] (§18.3.1), sorted by their first declaration: runs
     /// of `group_decls`.
@@ -2142,9 +2182,11 @@ impl WrittenRefs {
         if !self.on {
             return None;
         }
-        let tok = r.qualifier.colon().and_then(|k| self.colons.get(k).copied());
-        let spec = r.qualifier.link() == QualLink::Specifier;
-        match r.qualifier.link() {
+        let link = r.qualifier;
+        let key = link.colon();
+        let qualifier = link.link();
+        let tok = key.and_then(|k| self.colons.get(k).copied());
+        match qualifier {
             QualLink::Global => r.qualifier = RefQualifier::GLOBAL,
             QualLink::Specifier => r.qualifier = RefQualifier::SPECIFIER,
             QualLink::None | QualLink::Entry(_) => {}
@@ -2153,7 +2195,12 @@ impl WrittenRefs {
         self.push_mark(w);
         let id = WrittenRefId::from_index(self.entries.len() - 1);
         if let Some(c) = tok {
-            let (colon, spec) = if spec { (Loc::INVALID, c) } else { (c, Loc::INVALID) };
+            let (colon, spec, spec_namespace) = if qualifier == QualLink::Specifier {
+                let ns = key.and_then(|k| self.specifier_namespaces.get(&k).copied());
+                (Loc::INVALID, c, ns)
+            } else {
+                (c, Loc::INVALID, None)
+            };
             let none = Loc::INVALID;
             let l = RefLead {
                 entry: id,
@@ -2164,6 +2211,7 @@ impl WrittenRefs {
                 langle: none,
                 rangle: none,
                 expr: none,
+                spec_namespace,
             };
             self.leads.push(l);
         }
@@ -2195,6 +2243,16 @@ impl WrittenRefs {
         }
         self.colons.push(first);
         RefQualifier(GLOBAL_BIT | SPEC_BIT | k)
+    }
+
+    /// The qualifier link of a resolved namespace splice at `first`.
+    /// Entries following the specifier record the namespace `ns`.
+    pub fn specifier_link_in_namespace(&mut self, first: Loc, ns: DeclId) -> RefQualifier {
+        let link = self.specifier_link(first);
+        if let Some(key) = link.colon() {
+            self.specifier_namespaces.insert(key, ns);
+        }
+        link
     }
 
     /// Notes that entry `id` names a destructor whose `~` is at `tilde`
@@ -2237,6 +2295,11 @@ impl WrittenRefs {
         self.lead_mut(id).spec = first;
     }
 
+    /// Sets a carried entry's resolved namespace splice target (§18.10).
+    pub fn set_specifier_namespace(&mut self, id: WrittenRefId, ns: DeclId) {
+        self.lead_mut(id).spec_namespace = Some(ns);
+    }
+
     /// Sets the `<` and `>` of the template argument list after entry
     /// `id`, a friend function template specialization's name.
     pub fn set_args(&mut self, id: WrittenRefId, langle: Loc, rangle: Loc) {
@@ -2268,6 +2331,7 @@ impl WrittenRefs {
                 langle: none,
                 rangle: none,
                 expr: none,
+                spec_namespace: None,
             };
             self.leads.insert(at, l);
         }
@@ -2320,6 +2384,12 @@ impl WrittenRefs {
     /// one whose token was not recorded).
     pub fn specifier_lo(&self, id: WrittenRefId) -> Option<Loc> {
         self.lead(id).map(|l| l.spec).filter(|l| l.is_valid())
+    }
+
+    /// The namespace nominated by a resolved splice specifier before
+    /// `id`, or `None` if the specifier has no recorded namespace.
+    pub fn specifier_namespace(&self, id: WrittenRefId) -> Option<DeclId> {
+        self.lead(id)?.spec_namespace
     }
 
     /// The `<` and `>` of the template argument list written after entry
@@ -2405,14 +2475,6 @@ impl WrittenRefs {
         r.flags = flags;
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
-        }
-    }
-
-    /// Records the verified raw declaration of an already selected route.
-    pub fn set_route_found(&mut self, id: WrittenRefId, raw: DeclId) {
-        let r = &mut self.entries[id.index()];
-        if let Some(entity) = r.entity {
-            r.found = (raw != entity).then_some(raw);
         }
     }
 
@@ -2727,15 +2789,35 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
 
-    /// Whether `route` from [`Self::routes`] names the declaration selected
-    /// by `id`, before a using-shadow is stripped. A row with no selected
-    /// entity has no selected route.
+    /// Whether `route` from [`Self::routes`] reaches the entity selected by
+    /// `id` in the finished unit. Ambiguity and unresolved names select
+    /// no route. An exact raw declaration takes precedence when available.
     pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
         let r = self.get(id);
-        route.selects(r.entity, r.found)
+        self.selects_route(self.route_set_id(id), r.entity, r.found, route)
     }
 
-    /// The route flags of entry `id` ([`ROUTES_COMPLETE`], else 0).
+    fn selects_route(
+        &self,
+        set: Option<RouteSetId>,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        route: &Route,
+    ) -> bool {
+        let (Some(set), Some(entity)) = (set, entity) else { return false };
+        if self.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
+            return false;
+        }
+        let selected = found.unwrap_or(entity);
+        if route.found == selected {
+            return true;
+        }
+        let key = |d| self.route_selection_keys.get(&d).copied().unwrap_or(d);
+        key(route.found) == key(selected)
+            && !self.routes_of(set).iter().any(|r| r.found == selected)
+    }
+
+    /// The route flags of entry `id` ([`ROUTES_COMPLETE`], [`ROUTES_AMBIGUOUS`]).
     pub fn route_flags(&self, id: WrittenRefId) -> u8 {
         self.route_set_id(id).map_or(0, |s| self.route_flags_of(s))
     }
@@ -3348,7 +3430,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a per-specialization entry.
     pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
-        route.selects(r.entity, r.found)
+        self.selects_route(r.routes, r.entity, r.found, route)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
@@ -3959,6 +4041,7 @@ impl WrittenRefs {
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
         let colon = size_of::<Loc>() as u64;
+        let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
         let (prov_live, prov_reserved) = self.provenance_mem();
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
@@ -3975,6 +4058,7 @@ impl WrittenRefs {
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.colons.len() as u64 * colon
+                + self.specifier_namespaces.len() as u64 * spec_ns
                 + prov_live
                 + spec_live
                 + found_live
@@ -3988,6 +4072,7 @@ impl WrittenRefs {
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.colons.capacity() as u64 * colon
+                + self.specifier_namespaces.capacity() as u64 * spec_ns
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
@@ -4051,6 +4136,7 @@ impl WrittenRefs {
         let rname = size_of::<DeclName>() as u64;
         let ritem = size_of::<Route>() as u64;
         let rkey = (size_of::<(RouteSetKey, RouteSetId)>() as u64) * 2;
+        let selection = (size_of::<(DeclId, DeclId)>() as u64) * 2;
         let rlists = self.route_names.len() as u64 * rname
             + self.route_items.len() as u64 * ritem
             + self.udir_chain_items.len() as u64 * 4;
@@ -4067,6 +4153,7 @@ impl WrittenRefs {
             + lists
             + self.route_sets.len() as u64 * rset
             + self.route_index.len() as u64 * rkey
+            + self.route_selection_keys.len() as u64 * selection
             + self.udir_chains.len() as u64 * rchain
             + self.udir_chain_index.len() as u64 * chain_key_bytes
             + self.qual_paths.len() as u64 * qpath
@@ -4082,6 +4169,7 @@ impl WrittenRefs {
             + self.route_names.capacity() as u64 * rname
             + self.route_items.capacity() as u64 * ritem
             + self.route_index.capacity() as u64 * rkey
+            + self.route_selection_keys.capacity() as u64 * selection
             + self.udir_chains.capacity() as u64 * rchain
             + self.udir_chain_items.capacity() as u64 * 4
             + self.udir_chain_index.capacity() as u64 * chain_key_bytes
@@ -5096,9 +5184,8 @@ mod tests {
     }
 
     /// Stage 6 (spec/ast.md §18.13, WP-2820): the two roles round trip by
-    /// byte, the closing token of a `[`/`(` entry is kept beside it (the
-    /// lead row grows to 20 bytes, the entry stays 28) and the rewritten
-    /// and reversed flags print on the entry's line.
+    /// byte. The lead row keeps the closing token of a `[`/`(` entry,
+    /// and the rewritten and reversed flags print on the entry's line.
     #[test]
     fn operator_entries_keep_their_close_and_flags() {
         for r in RefRole::ALL {
@@ -5121,7 +5208,7 @@ mod tests {
         let mut out = String::new();
         dump_rewrite_flags(REF_REWRITTEN | REF_REVERSED, &mut out);
         assert_eq!(out, " rewritten reversed");
-        assert_eq!(size_of::<RefLead>(), 32);
+        assert_eq!(size_of::<RefLead>(), 36);
         assert_eq!(size_of::<WrittenRef>(), 28);
     }
 
@@ -5341,6 +5428,36 @@ mod tests {
         assert_eq!(table.intern_qual_steps(&[]), QualPath::EMPTY);
         let route = Route { found: DeclId::new(5), kind: RouteKind::Qualified { ns, path } };
         assert_eq!(table.qual_steps(&route), &steps);
+    }
+
+    #[test]
+    fn route_selection_prefers_raw_declarations_and_ignores_ambiguity() {
+        let mut refs = WrittenRefs::default();
+        refs.set_on(true);
+        let first = DeclId::new(2);
+        let later = DeclId::new(3);
+        let ns = DeclId::new(4);
+        let id = refs.push(WrittenRef { entity: Some(first), ..entry(None) }).unwrap();
+        refs.route_selection_keys.insert(later, first);
+        let earlier_route =
+            Route { found: first, kind: RouteKind::Qualified { ns, path: QualPath::EMPTY } };
+        let later_route = Route { found: later, ..earlier_route };
+        let routes = [earlier_route, later_route];
+
+        let redeclared = refs.intern_routes(&[], &[later_route], ROUTES_COMPLETE);
+        refs.set_routes(id, redeclared);
+        assert!(refs.route_selected(id, &later_route));
+        assert_eq!(refs.get(id).found, None);
+
+        let selected = refs.intern_routes(&[], &routes, ROUTES_COMPLETE);
+        refs.set_routes(id, selected);
+        assert!(refs.route_selected(id, &earlier_route));
+        assert!(!refs.route_selected(id, &later_route));
+
+        let ambiguous = refs.intern_routes(&[], &routes, ROUTES_COMPLETE | ROUTES_AMBIGUOUS);
+        refs.set_routes(id, ambiguous);
+        assert!(refs.routes_complete(id));
+        assert!(refs.routes(id).iter().all(|r| !refs.route_selected(id, r)));
     }
 
     fn spec_row(entry: WrittenRefId, spec: u32, entity: u32) -> SpecRef {

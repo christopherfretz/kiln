@@ -7141,8 +7141,8 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
-(32 bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr, spec_namespace }`
+(36 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
@@ -7152,8 +7152,9 @@ of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 template specialization's name (WP-3008), and the location of the
 name's expression when `range` was mapped into one location space and
 starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
-absent. A cold side table, sorted by entry, holds a row only for the
-entries that have one:
+absent. `spec_namespace` also records the resolved namespace of a splice
+specifier (§18.16.4, WP-4142). A cold side table, sorted by entry,
+holds a row only for entries with this information.
 
 - `global_colon(id)`: the `::` of entry `id`, whose qualifier is
   `GLOBAL` (the first component of `::a::b`, or `f` of `::f`);
@@ -7163,6 +7164,8 @@ entries that have one:
   `id`, whose qualifier is `SPECIFIER`: the `decltype` keyword of
   `decltype(s)::m`, the `[:` of `[: r :]::m` and of
   `typename [: r :]<A>::m`, the `template` of `template [: r :]<A>::m`;
+- `specifier_namespace(id)`: the namespace named by a resolved splice
+  specifier before `id`;
 - `template_args(id)`: the `<` and `>` after entry `id`, a friend
   function template specialization's name (`friend void f<>(T);`), both
   or neither; a dependent friend's match waits for each specialization,
@@ -9414,7 +9417,8 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified non-call expression selecting a non-member function,
   such as `&f` or a function-to-pointer conversion;
 - a namespace-qualified name, including intermediate qualifier components
-  and the terminal name ([namespace.qual]/2, WP-4142);
+  and the terminal name, also when a splice names the namespace
+  ([namespace.qual]/2, WP-4142);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -9451,7 +9455,8 @@ and the `Ast::token_less_route_state` forwarder) answers
 - `NotInScope`: no route set for a lookup outside the scope above,
   such as a class-qualified name or a non-call member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a member or built-in winner, C1);
+  of them (empty for a member or built-in winner, or for a namespace
+  lookup that found no declaration, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -9525,24 +9530,32 @@ qualifier. If the qualifier names an alias, the route starts at its
 target and the qualifier row still names the alias. The translation
 unit is the starting namespace of a component after a leading `::`,
 including when a file-scope using-directive made that component visible.
-The path ends in
-the namespace whose lookup table holds `found`, including its
+For a component after a namespace splice such as `[:r:]::f`,
+`WrittenRefs::specifier_namespace(id)` records the namespace named by
+the splice independently of the lookup result. The path ends in the
+namespace whose lookup table holds `Route::found`, including its
 `UsingShadow` when present. An empty path means the declaration was
-found in `ns` itself. Every found declaration in an overload or
-ambiguous set has its own route. Qualifier components and terminal
+found in `ns` itself. Each declaration retained by lookup in an overload
+or ambiguous set has its own route. Qualifier components and terminal
 names each record the lookup of that component. A component looked up
-in a class is outside this rule. Unknown paths make the set incomplete.
+in a class is outside this rule. A lookup miss, including a failed
+qualified redeclaration lookup, has a complete empty route set.
+Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
 specialization or substitution retains those routes when the selected
 declaration is from that set.
 
 `WrittenRefs::route_selected(id, &Route)` is true when the route names
-the declaration selected by the row. It compares the raw `found` ID
-where present, including a using-shadow. A dependent or ambiguous row
-with no selected entity reports false for every route. The corresponding
-queries for specialization and substitution rows are
-`spec_route_selected` and `subst_route_selected`.
+the entity selected by the row. A route to the exact raw declaration
+takes precedence when available, including a selected using-shadow.
+Otherwise the query compares declaration identities across
+redeclarations, looking through shadows and relating a specialization
+to the template found by lookup. The row's existing `found` value stays
+as specified in §18.7. A dependent row without a selected entity and any
+ambiguous lookup report false for every route, even when parsing chose a
+recovery declaration. The corresponding queries for specialization and
+substitution rows are `spec_route_selected` and `subst_route_selected`.
 
 An `Ordinary` route retains its `scope` and `udir` description. Its
 `path` records the ordered namespace steps, including the directives
@@ -9707,13 +9720,18 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** a qualified namespace route set is non-empty when namespace
-  lookup found a declaration. For the other route sets, `routes` is
+- **C1:** a complete qualified namespace route set is non-empty when
+  namespace lookup found a declaration, and empty for a miss.
+  For the other route sets, `routes` is
   non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
   with `ROUTES_COMPLETE` set.
-- **C2:** a qualified route set records the first verified path for every
-  found declaration in discovery order. An ordinary or ADL route set
+- **C2:** a qualified route set records one verified path to each raw
+  declaration that lookup retained. When lookup coalesces declarations
+  of the same entity from several nominated namespaces, it keeps the
+  declaration contributed by the last such directive in its walk.
+  The path is conservative: it certifies that declaration and makes
+  no claim about discarded paths. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
@@ -9755,6 +9773,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   the row has no set, which by §18.16.1 is never a hole. Because every
   in-scope row has a set, C1–C4 apply to every complete in-scope row
   rather than to whichever rows happened to get one.
+  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous namespace lookup.
+  A complete ambiguous set records the candidates reached by lookup
+  and gives no selected route.
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).

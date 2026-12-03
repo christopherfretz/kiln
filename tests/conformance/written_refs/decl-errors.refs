@@ -1,8 +1,8 @@
 14:7-14:12  nns  'space' -> space@13:11 in=(tu)
-14:14-14:21  using-decl  'missing' -> (unresolved) q=14:7 in=(tu) routes=incomplete
+14:14-14:21  using-decl  'missing' -> (unresolved) q=14:7 in=(tu) routes=none
 15:17-15:24  using-directive  'nowhere' -> (unresolved) in=(tu)
 16:15-16:20  nns  'space' -> space@13:11 in=(tu)
-16:22-16:26  ns-alias  'gone' -> (unresolved) q=16:15 in=(tu) routes=incomplete
+16:22-16:26  ns-alias  'gone' -> (unresolved) q=16:15 in=(tu) routes=none
 17:6-17:11  nns  'space' -> space@13:11 in=space::absent@17:13
 17:13-17:19  redecl  'absent' -> (unresolved) q=17:6 in=space::absent@17:13 routes=none
 18:1-18:6  nns  'space' -> space@13:11 in=r@18:12
