@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4157)
+
+- The driver toolchain API exposes the selected libc++ include base and the
+  ordered C++ standard library include paths for either library.
+- `Toolchain::try_llvm_dir` returns a typed LLVM discovery error with display
+  text when no installation is selected.
+
 ### Fixed (WP-4100, WP-4101)
 
 - Out-of-line variable template definitions on concrete class-scope explicit
