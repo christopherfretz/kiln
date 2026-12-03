@@ -1399,6 +1399,53 @@ fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem:
     (t.dump(&tu.ast, &sm, Some(file)), t.subst_mem(), row)
 }
 
+/// [dcl.align], [temp.inst]/4: alignment operands on the out-of-line
+/// definition are separate from the type and belong to the member instance.
+#[test]
+fn out_of_line_static_member_alignas() {
+    let src = "template<class T> struct C {
+  using Type = int;
+  static constexpr int Boundary = 32;
+  static Type size;
+  static int type, expr, macro_attr, double_attr;
+};
+template<class T>
+alignas(sizeof(typename C<T>::Type)) typename C<T>::Type C<T>::size;
+template<class T>
+alignas(typename C<T>::Type) alignas(typename C<T>::Type) int C<T>::type;
+template<class T>
+alignas(C<T>::Boundary) int C<T>::expr;
+int read() { return C<int>::size + C<int>::type + C<int>::expr; }
+#define TYPE_OPERAND(T) typename C<T>::Type
+template<class T>
+alignas(TYPE_OPERAND(T)) alignas(typename C<T>::Type) int C<T>::macro_attr;
+int read_macro() { return C<int>::macro_attr; }
+#define TYPE_PAIR(Operand) alignas(Operand) alignas(Operand)
+template<class T>
+TYPE_PAIR(typename C<T>::Type) int C<T>::double_attr;
+int read_double() { return C<int>::double_attr; }
+";
+    let (off, _, _) = run_keys(src, false);
+    let (on, _, _) = run_keys(src, true);
+    assert_eq!(off, on);
+    assert!(!off.contains("spec-miss"), "{off}");
+    let rows: Vec<_> = off.lines().filter(|row| row.contains(" spec=")).collect();
+    assert_eq!(
+        rows,
+        [
+            "8:31-8:35  type  'Type' -> C<int>::Type@2:9 spec=C<int>::size@4:15",
+            "10:24-10:28  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
+            "10:53-10:57  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
+            "12:15-12:23  expr  'Boundary' -> C<int>::Boundary@3:24 spec=C<int>::expr@5:20",
+            "14:40-14:44  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "16:49-16:53  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
+        ],
+        "{off}"
+    );
+}
+
 /// Substitution keys, stage 0 (spec/ast.md §18.14.7): with the table on
 /// and keys off, a parse that instantiates templates, satisfies
 /// constraints and expands an alias template allocates nothing for keys

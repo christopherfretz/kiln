@@ -8,6 +8,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4225)
+
+- Instantiating an out-of-line static data member definition applies its
+  alignment specifiers and records dependent lookups at the written operands.
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,
