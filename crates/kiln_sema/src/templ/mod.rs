@@ -1545,6 +1545,28 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         friend: bool,
     ) -> Option<TemplateParamListId> {
+        self.take_template_head_matching(qualifier, friend, None)
+    }
+
+    /// A variable template-id being specialized needs its own head in
+    /// addition to the heads matched to the declarator's qualifier.
+    pub(crate) fn take_declarator_template_head(
+        &mut self,
+        d: &crate::declspec::Declarator,
+    ) -> Option<TemplateParamListId> {
+        let spec_target = d
+            .spec_id
+            .as_ref()
+            .and_then(|s| (self.kind_of(s.template) == DeclKind::VarTemplate).then_some(s.range));
+        self.take_template_head_matching(d.qualifier, false, spec_target)
+    }
+
+    fn take_template_head_matching(
+        &mut self,
+        qualifier: Option<DeclId>,
+        friend: bool,
+        spec_target: Option<kiln_source::Span>,
+    ) -> Option<TemplateParamListId> {
         self.templ.cur = None;
         self.templ.head_mismatch = false;
         self.templ.local_template = false;
@@ -1569,7 +1591,7 @@ impl Sema<'_, '_> {
         }
         open.reverse();
         let written = open.iter().filter(|&&i| !self.templ.heads[i].invented).count();
-        let extra_diagnosed = self.check_extra_spec_headers(qualifier, written);
+        let extra_diagnosed = self.check_extra_spec_headers(qualifier, written, spec_target);
         if open.is_empty() {
             return None;
         }
@@ -1805,15 +1827,16 @@ impl Sema<'_, '_> {
     /// A `template<>` left over when the qualifier names (or is nested in)
     /// an explicit specialization adds "'template<>' header not required
     /// for explicitly-specialized class ..." at that specialization.
-    /// Returns whether it diagnosed; only the case where an extra header
-    /// is a `template<>` is handled here (extra non-empty heads alone are
-    /// [`Self::take_template_head`]'s), and a `template<>` meeting a class
-    /// template, or a non-empty head an implicit specialization, is left
-    /// to the other checks.
+    /// Reports missing lists for a class or variable template-id at
+    /// `spec_target`, including the declaration's own list. Returns
+    /// whether it diagnosed. Extra non-empty heads alone are diagnosed
+    /// by [`Self::take_template_head`]. A head of the wrong kind for a
+    /// qualifier is left to the other checks.
     pub(crate) fn check_extra_spec_headers(
         &mut self,
         qualifier: Option<DeclId>,
         written: usize,
+        spec_target: Option<kiln_source::Span>,
     ) -> bool {
         if self.inst.stack.len() != self.templ.explicit_depth {
             return false;
@@ -1826,10 +1849,8 @@ impl Sema<'_, '_> {
         }
         let total = n + written;
         let mut consumed = 0;
-        for slot in self.scope_slots(qualifier) {
-            if consumed == total {
-                break;
-            }
+        let mut slots = self.scope_slots(qualifier).into_iter();
+        for slot in slots.by_ref().take(total) {
             let empty = consumed < n;
             match slot {
                 ScopeSlot::Empty(_) if !empty => return false,
@@ -1839,6 +1860,23 @@ impl Sema<'_, '_> {
         }
         if written == 0 {
             self.templ.spec_own_header = Some(consumed < total);
+            if consumed == total
+                && !self.templ.explicit_spec_c_linkage
+                && let Some(target) = spec_target
+            {
+                // Each unmatched implicit class needs an empty head,
+                // as does the member template named by the declaration.
+                let remaining = slots.take_while(|s| matches!(s, ScopeSlot::Empty(_))).count();
+                for _ in 0..=remaining {
+                    let d = self
+                        .diag(DiagId::sema_template_spec_needs_header, target.lo)
+                        .range(target)
+                        .fixit(FixIt::insert(empties[0], "template<> "))
+                        .allow_duplicate();
+                    self.emit(d);
+                }
+                return true;
+            }
         }
         // Extra headers: `consumed .. total - 1`; only those with a
         // `template<>` among them (`consumed < n`) are handled here.
@@ -2098,7 +2136,7 @@ impl Sema<'_, '_> {
     /// one at namespace scope, not after `template<>` or an explicit
     /// instantiation's `template` (those forms are matched elsewhere).
     fn checks_member_spec_headers(&self) -> bool {
-        self.templ.explicit_spec.is_none()
+        !self.has_explicit_spec_head()
             && self.templ.explicit_inst.is_none()
             && self.templ.member_spec.is_none()
             && matches!(self.kind_of(self.ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
@@ -2661,7 +2699,12 @@ impl Sema<'_, '_> {
 
     /// True between `template<>` and the declaration it introduces.
     pub fn has_explicit_spec_head(&self) -> bool {
+        // Qualifier lookup can replay a member specialization. The
+        // written lists still belong to the declaration at this depth.
         self.templ.explicit_spec.is_some()
+            || (self.inst.stack.len() == self.templ.explicit_depth
+                && self.templ.member_spec.is_none()
+                && !self.templ.spec_headers.is_empty())
     }
 
     /// The parser is about to hand sema a function declarator followed
