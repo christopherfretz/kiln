@@ -1176,7 +1176,19 @@ impl Parser<'_, '_> {
         // decl-specifier: (its position, the token index after it, its
         // attributes).
         let mut trailing: Option<(Loc, usize, Vec<AttrId>)> = None;
+        let record_type_refs = ctx == DeclaratorContext::File && self.s.records_written_refs();
+        let mut before_specifier = (None, self.s.ast.written_refs.len());
         loop {
+            if record_type_refs {
+                // The preceding iteration consumed a specifier. Keep the
+                // names of the base type apart from surrounding attributes
+                // that can spell the same interned dependent type.
+                let end = self.s.ast.written_refs.len();
+                if ds.base_loc != before_specifier.0 {
+                    ds.type_specifier_refs = before_specifier.1..end;
+                }
+                before_specifier = (ds.base_loc, end);
+            }
             let loc = self.loc();
             // clang `ParseDeclarationSpecifiers`: libstdc++'s `static const
             // bool __is_signed;` reverts that trait keyword.
@@ -6315,7 +6327,7 @@ impl Parser<'_, '_> {
             QualType::ERROR
         } else {
             let t = self.s.type_from_declspec_at(ds, d.name_loc());
-            self.s.rebuild_in_current_instantiation(t, d)
+            self.s.rebuild_in_current_instantiation(t, d, ds.type_specifier_refs.clone())
         }
     }
 

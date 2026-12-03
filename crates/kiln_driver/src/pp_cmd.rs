@@ -700,21 +700,27 @@ impl Job<'_> {
             // WP-558: the NEON builtins answer from the enabled features.
             let enabled = crate::features::resolve(a, &self.toolchain.target).0.enabled();
             features = features.map(|f| {
-                f.with_target_builtins(kiln_pp::TargetBuiltins {
-                    prefix: kiln_ast::decl::builtin::neon::PREFIX,
-                    required: kiln_ast::decl::builtin::neon::required_features,
-                    enabled,
-                })
+                f.with_keyed_target_builtins(
+                    kiln_pp::TargetBuiltins {
+                        prefix: kiln_ast::decl::builtin::neon::PREFIX,
+                        required: kiln_ast::decl::builtin::neon::required_features,
+                        enabled,
+                    },
+                    "kiln-neon",
+                )
             });
         } else {
             // WP-630: and the x86 ones.
             let enabled = crate::features::resolve(a, &self.toolchain.target).0.x86_enabled();
             features = features.map(|f| {
-                f.with_target_builtins(kiln_pp::TargetBuiltins {
-                    prefix: kiln_ast::decl::builtin::x86::PREFIX,
-                    required: kiln_ast::decl::builtin::x86::required_features,
-                    enabled,
-                })
+                f.with_keyed_target_builtins(
+                    kiln_pp::TargetBuiltins {
+                        prefix: kiln_ast::decl::builtin::x86::PREFIX,
+                        required: kiln_ast::decl::builtin::x86::required_features,
+                        enabled,
+                    },
+                    "kiln-x86",
+                )
             });
         }
         features
@@ -1367,6 +1373,10 @@ impl StagedFeatures {
 }
 
 impl kiln_pp::FeatureQueries for StagedFeatures {
+    fn header_input_digest(&self) -> Option<u64> {
+        Some(kiln_source::hash::fnv1a64_extend(self.0.header_input_digest()?, b"StagedFeatures"))
+    }
+
     fn has_feature(&self, name: &str) -> bool {
         self.0.has_feature(name)
     }
