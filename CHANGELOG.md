@@ -44,6 +44,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - A diagnostic pragma affects reporting for a non-POD `__builtin_va_arg`
   while the AST error bit follows the command-line warning options.
 
+### Fixed (WP-4083)
+
+- `WrittenRefs::found_at_definition` (and `OperSearch` found sets) now record
+  the visible redeclaration lookup actually saw at that point in
+  `FoundDecl::found` — matching `Route::found` (`spec/ast.md` §18.12.3,
+  §18.16.4) instead of collapsing non-shadow entries to the entity's first
+  declaration. Single function template-ids (`widen_function_template_id_dn`),
+  dependent friend function template specializations, dependent operators, and
+  BMI declaration-image decoding all preserve the visible redeclaration without
+  changing PCH or BMI schemas.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

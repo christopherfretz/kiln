@@ -7406,11 +7406,12 @@ pattern AST node and the written-reference entry:
   and `found_at_definition` is `Some` with a closed set (`flags == 0`,
   `is_closed()`, `!adl()`, `how == Qualified`) holding every declaration
   qualified lookup found. Each element's `decl` is the first declaration
-  and `found` is the `UsingShadow` when lookup reached it through a
-  using-declaration (`using M::f;` inside `N`), else `decl`; each
-  instantiation's `SpecRef` row selects an element of the set and keeps
-  that `UsingShadow` in `found` when the selected candidate was reached
-  through one.
+  and `found` is the visible declaration lookup saw at that point — the
+  `UsingShadow` when lookup reached it through a using-declaration
+  (`using M::f;` inside `N`), else the visible redeclaration (matching
+  `Route::found`, §18.16.4, WP-4083); each instantiation's `SpecRef` row
+  selects an element of the set and keeps that `UsingShadow` in `found`
+  when the selected candidate was reached through one.
 - **Dependent qualifier** (`T::f(t)`, `B<T>::f(t)` — a
   `DependentScopeDeclRefExpr` storing its nested-name-specifier on the
   node; `this->B<T>::mf(t)` — a `CXXDependentScopeMemberExpr` with its
@@ -7420,10 +7421,13 @@ pattern AST node and the written-reference entry:
 
 #### 18.12.3 The element
 
-`FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`
-and §18.2 do it: `decl` is the entity's first declaration (through a
-using-declaration: what it names), so equal sets intern across
-redeclarations; `found` is the using-shadow lookup found, else `decl`.
+`FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`:
+`decl` is the entity's first declaration (through a using-declaration:
+what it names); `found` is the visible declaration lookup actually saw at
+that point — the `UsingShadow` when found through a using-declaration,
+else the visible redeclaration, without collapsing via `first`, matching
+`Route::found` (§18.16.4, WP-4083). Every element satisfies
+`decl == Ast::first(Ast::strip_shadow(found))`.
 A dependent using-declarator is an element by itself (`decl` its
 `UnresolvedUsingValue`). The elements are in the order overload
 resolution enumerates them (innermost scope first, newest first);
@@ -7482,8 +7486,8 @@ written-reference entry and definition found set directly:
 - The elements `S.decls` (`FoundDecl { decl, found }`) are exactly the
   node's own declarations — `Ast::unresolved_found_pairs(e)` or `cands`
   — normalized by §18.12.3 (`decl` is the entity's first declaration
-  through any using-shadow; `found` is the using-shadow when distinct
-  from the target, else `decl`).
+  through any using-shadow; `found` is the using-shadow when present,
+  else the visible redeclaration lookup saw).
 - `S` carries `ADL` (`S.adl()`) if and only if the node has ADL on:
   every ADL `UnresolvedLookupExpr` and every dependent operator node's
   set has `ADL`, and every non-ADL `UnresolvedLookupExpr` that is a
@@ -7592,12 +7596,13 @@ lines (§18.9.5), sorted by the position of the element's `decl` (the
 main file first):
 
 ```
-<lo>-<hi>  <role>  '<spelling>' def=<decl> [found=<shadow>] [udir=<ns>@<line>:<col>]
+<lo>-<hi>  <role>  '<spelling>' def=<decl> [found=<found>] [udir=<ns>@<line>:<col>]
 ```
 
-`<decl>` and `<shadow>` print as an entity does (§18.6), `udir=` as
-§18.7.5's. The dump through a PCH or a module image equals the dump
-with the source as text.
+`<decl>` and `<found>` print as an entity does (§18.6; `found=` is printed
+whenever `e.found != e.decl`, whether a using-shadow or a visible
+redeclaration, WP-4083), `udir=` as §18.7.5's. The dump through a PCH or a
+module image equals the dump with the source as text.
 
 #### 18.12.6 Cost and carriage
 
@@ -9618,6 +9623,35 @@ the selected entity is a function template specialization), or the
 visible redeclaration in the lookup scope (for example, an `extern "C"`
 redeclaration in the associated namespace or a block-local `extern`
 function declaration).
+
+**Agreement with `FoundDecl::found` (WP-4083).** `FoundDecl::found` in
+`found_at_definition` (§18.12.3) and in `OperSearch` (§18.13.10) follows
+the exact same rule as `Route::found` (the visible declaration lookup
+actually saw at that point, without collapsing redeclarations via
+`first`). Consequently, wherever both exist for the same entity:
+
+- For every dependent entry with `found_at_definition(id) == Some(S)` and
+  every element `fd` in `S.decls`, `fd.decl == Ast::first(Ast::strip_shadow(fd.found))`.
+- Whenever an `Ordinary` `Route` exists for `fd.decl` — on the pattern's
+  cached `pattern_ord_routes(id, fd.decl)` or on a `SpecRef` / `SubstRef`
+  row of `id` — `FoundDecl::found == Route::found` (when multiple scopes
+  expose distinct redeclarations of the same entity in separate `Ordinary`
+  routes, `FoundDecl::found` equals one of those `Route::found`
+  declarations).
+- Whenever an `OperSearch` ADL `FoundDecl` and an `AdlNamespace` /
+  `AdlFriend` `Route` exist for the same entity on a row,
+  `FoundDecl::found == Route::found` (likewise membership when multiple
+  associated namespaces expose distinct redeclarations).
+
+The invariant is swept over the written-reference corpus, the pinned
+conformance directories, and `<bits/stdc++.h>` by
+`routes_and_bringers_satisfy_invariants` /
+`found_decl_matches_route_found_on_redeclarations` in
+`crates/kiln_parse/tests/written_refs_accounting.rs`, with targeted and
+PCH/BMI round-trip tests in `written_refs.rs`
+(`found_at_definition_records_visible_redeclaration`) and
+`written_refs_carry.rs`
+(`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** `routes` is non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
