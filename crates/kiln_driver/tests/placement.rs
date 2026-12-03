@@ -52,19 +52,22 @@ fn with_unit(
     with_source_unit(&sm, code, headers, scope, inspect);
 }
 
-fn with_source_unit(
+fn with_source_unit_opts(
     sm: &SourceManager,
     code: &str,
     headers: &[(&str, &str)],
     scope: PpRecordScope,
+    std_ver: Std,
+    trigraphs: bool,
     inspect: impl FnOnce(Unit<'_>),
 ) {
     let i = Arc::new(Interner::new());
     let main = sm.add_virtual("placements.cpp", code.to_owned()).unwrap();
     let sink = MemorySink::new();
     let engine = DiagEngine::new(sm, &DiagOptions::default(), sink.clone());
-    let opts = ParseOptions { decl_extents: true, ..Default::default() };
-    let mut po = PpOptions::new(Std::Cxx26);
+    let opts = ParseOptions { std: std_ver, decl_extents: true, ..Default::default() };
+    let mut po = PpOptions::new(std_ver);
+    po.trigraphs = trigraphs;
     po.pp_record = true;
     po.pp_record_scope = scope;
     po.parser_pragmas = true;
@@ -84,6 +87,16 @@ fn with_source_unit(
     );
     assert_eq!(engine.error_count(), 0, "{code}: {:?}", sink.take());
     inspect(Unit { ast: &tu.ast, sm, pp: pp.record().unwrap(), main });
+}
+
+fn with_source_unit(
+    sm: &SourceManager,
+    code: &str,
+    headers: &[(&str, &str)],
+    scope: PpRecordScope,
+    inspect: impl FnOnce(Unit<'_>),
+) {
+    with_source_unit_opts(sm, code, headers, scope, Std::Cxx26, false, inspect);
 }
 
 fn with_structure(code: &str, headers: &[(&str, &str)], inspect: impl FnOnce(Unit<'_>)) {
@@ -791,9 +804,101 @@ line */
 }
 
 #[test]
+fn wp4223_eof_line_splice_spellings_refused() {
+    let spellings: &[(&str, &str)] = &[
+        ("bare_backslash", "\\"),
+        ("backslash_space", "\\ "),
+        ("backslash_tab", "\\\t"),
+        ("backslash_vtab", "\\\x0B"),
+        ("backslash_ff", "\\\x0C"),
+        ("backslash_cr", "\\\r"),
+        ("backslash_space_cr", "\\ \r"),
+    ];
+    for &(label, suffix) in spellings {
+        let dir_src = format!("#define D 1 {suffix}");
+        with_structure(&dir_src, &[], |u| {
+            assert!(u.at(0).is_ok(), "{label}: directive start");
+            assert_eq!(u.at(dir_src.len()), Err(R::InsideDirective), "{label}: directive EOF");
+        });
+        let dir_comment_src = format!("#define D 1 // c {suffix}");
+        with_structure(&dir_comment_src, &[], |u| {
+            assert!(u.at(0).is_ok(), "{label}: dir+comment start");
+            assert_eq!(
+                u.at(dir_comment_src.len()),
+                Err(R::InsideComment),
+                "{label}: dir+comment EOF",
+            );
+        });
+        let comment_src = format!("int x;\n// c {suffix}");
+        with_structure(&comment_src, &[], |u| {
+            assert_eq!(u.at(comment_src.len()), Err(R::InsideComment), "{label}: comment EOF");
+        });
+    }
+
+    // Trigraph `??/ ` splices when trigraphs are enabled (`-trigraphs`) and does not when off.
+    let dir_tri = "#define D 1 ??/ ";
+    let comment_tri = "int x;\n// c ??/ ";
+    let sm14 = SourceManager::new();
+    with_source_unit_opts(&sm14, dir_tri, &[], PpRecordScope::Structure, Std::Cxx14, true, |u| {
+        assert!(u.at(0).is_ok());
+        assert_eq!(u.at(dir_tri.len()), Err(R::InsideDirective));
+    });
+    let sm14c = SourceManager::new();
+    with_source_unit_opts(
+        &sm14c,
+        comment_tri,
+        &[],
+        PpRecordScope::Structure,
+        Std::Cxx14,
+        true,
+        |u| {
+            assert_eq!(u.at(comment_tri.len()), Err(R::InsideComment));
+        },
+    );
+    let sm20 = SourceManager::new();
+    with_source_unit_opts(&sm20, dir_tri, &[], PpRecordScope::Structure, Std::Cxx20, false, |u| {
+        assert!(u.at(0).is_ok());
+        assert!(u.at(dir_tri.len()).is_ok());
+    });
+    let sm20c = SourceManager::new();
+    with_source_unit_opts(
+        &sm20c,
+        comment_tri,
+        &[],
+        PpRecordScope::Structure,
+        Std::Cxx20,
+        false,
+        |u| {
+            assert!(u.at(comment_tri.len()).is_ok());
+        },
+    );
+}
+
+fn strip_paste_marker(tokens: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    let mut removed = 0usize;
+    while i < tokens.len() {
+        if i + 1 < tokens.len() && tokens[i] == "int" && tokens[i + 1] == "paste_marker;" {
+            removed += 1;
+            i += 2;
+        } else {
+            out.push(tokens[i].clone());
+            i += 1;
+        }
+    }
+    assert_eq!(removed, 1, "expected exactly one paste_marker in {tokens:?}");
+    out
+}
+
+#[test]
 fn wp4223_admitted_directive_pastes_match_clang_preprocess() {
     let dir = scratch::scratch("placement-wp4223-clang-pp");
-    let headers = [("a.h", "int a1;\n"), ("b.h", "int b1;\n")];
+    let headers = [
+        ("a.h", "int a1;\n"),
+        ("b.h", "int b1;\n"),
+        ("g.h", "#ifndef G_H\n#define G_H\nint g1;\n#endif\n"),
+    ];
     for (name, text) in headers {
         std::fs::write(dir.join(name), text).unwrap();
     }
@@ -805,16 +910,29 @@ fn wp4223_admitted_directive_pastes_match_clang_preprocess() {
 
     let cases: &[(&str, &str)] = &[
         ("adjacent_includes", "namespace legacy {\n#include \"a.h\"\n#include \"b.h\"\n}\n"),
-        ("adjacent_defines", "namespace N {\n#define A 1\n#define B 2\n}\n"),
+        ("adjacent_defines", "namespace N {\n#define A 1\n#define B 2\nint s = A + B;\n}\n"),
         ("if_else_endif", "namespace N {\n#if 1\nint x;\n#else\nint y;\n#endif\n}\n"),
-        ("indented_hash", "namespace N {\n  #include \"a.h\"\n\t#define K 1\n}\n"),
+        ("dead_group", "namespace N {\n#if 0\nint dead;\n#endif\nint live;\n}\n"),
+        ("include_guard", "#ifndef GUARD\n#define GUARD\nint guarded;\n#endif\n"),
+        ("indented_hash", "namespace N {\n  #include \"a.h\"\n\t#define K 1\nint k = K;\n}\n"),
         ("continuation", "namespace N {\n#define F(x) \\\n  x\nint z = F(1);\n}\n"),
         ("trailing_block_comment", "namespace N {\n#define C 1 /* ok */\nint v = C;\n}\n"),
         ("start_and_eof_no_nl", "#include \"a.h\"\n#define TAIL 1"),
         ("include_at_eof_no_nl", "#include \"a.h\""),
+        ("eof_splice_dir_space", "int x;\n#define S 1 \\ "),
+        ("eof_splice_comment_space", "int x;\n// comment \\ "),
     ];
 
     for &(label, src) in cases {
+        let orig_kiln = preprocess_with_kiln(src, &headers);
+        let orig_clangs: Vec<(&str, Vec<String>)> = clangs
+            .iter()
+            .map(|&cc| (cc, preprocess_with_clang(cc, dir.as_ref(), src).unwrap()))
+            .collect();
+        for (cc, orig_clang) in &orig_clangs {
+            assert_eq!(orig_kiln, *orig_clang, "{label}: original kiln -E != {cc} -E");
+        }
+
         with_structure(src, &headers, |u| {
             let mut checked = 0usize;
             for at in 0..=src.len() {
@@ -841,15 +959,21 @@ fn wp4223_admitted_directive_pastes_match_clang_preprocess() {
                 });
 
                 let kiln_toks = preprocess_with_kiln(&edited, &headers);
-                assert!(
-                    kiln_toks.windows(2).any(|w| w == ["int", "paste_marker;"]),
-                    "{label} offset {at}: paste_marker lost in kiln -E: {kiln_toks:?}\n{edited}",
+                assert_eq!(
+                    strip_paste_marker(&kiln_toks),
+                    orig_kiln,
+                    "{label} offset {at}: paste altered surrounding kiln -E tokens\n{edited}",
                 );
-                for cc in &clangs {
+                for (cc, orig_clang) in &orig_clangs {
                     let clang_toks = preprocess_with_clang(cc, dir.as_ref(), &edited).unwrap();
                     assert_eq!(
                         kiln_toks, clang_toks,
                         "{label} offset {at}: kiln -E != {cc} -E\n{edited}",
+                    );
+                    assert_eq!(
+                        strip_paste_marker(&clang_toks),
+                        *orig_clang,
+                        "{label} offset {at}: paste altered surrounding {cc} -E tokens\n{edited}",
                     );
                 }
             }

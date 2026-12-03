@@ -342,9 +342,16 @@ fn check_gap(
 }
 
 /// Whether inserting a leading `\n` at `offset` would form a Phase-2 line
-/// splice with a trailing `\` (or trigraph `??/`) immediately before `offset`.
+/// splice with a trailing `\` (or trigraph `??/`), optionally followed by
+/// horizontal/vertical whitespace (` `, `\t`, `\v`, `\f`) and/or a lone `\r`.
 fn precedes_line_splice(text: &str, offset: usize, trigraphs: bool) -> bool {
-    let prefix = &text.as_bytes()[..offset];
+    let mut prefix = &text.as_bytes()[..offset];
+    if let Some(rest) = prefix.strip_suffix(b"\r") {
+        prefix = rest;
+    }
+    while let [rest @ .., b' ' | b'\t' | 0x0B | 0x0C] = prefix {
+        prefix = rest;
+    }
     prefix.ends_with(b"\\") || (trigraphs && prefix.ends_with(b"??/"))
 }
 

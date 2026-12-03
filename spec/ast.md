@@ -1929,7 +1929,12 @@ The position must satisfy each step in order.
    directive's `#` and its logical end (`Eod`, after any `\` line
    continuations), between the `\r` and `\n` of its CRLF terminator, or
    at a directive's EOF end immediately after a `\` (or trigraph `??/`)
-   line-splice prefix gives `InsideDirective` (WP-4223). Under the
+   line-splice prefix gives `InsideDirective` (WP-4223). A trailing
+   line-splice prefix includes any trailing spaces, tabs, `\v`, or `\f`,
+   optionally followed by a lone `\r`, after the `\` (or `??/` when
+   trigraphs are enabled), matching the lexer's Phase-2 splice rule so a
+   paste's leading `\n` cannot be spliced into a directive or `//` comment
+   at EOF. Under the
    newline-on-each-side paste contract (`\n<paste>\n`), both the
    directive's `#` itself (`at == start`, keeping `#` intact on its own
    line after `<paste>`) and its logical end before the terminating
