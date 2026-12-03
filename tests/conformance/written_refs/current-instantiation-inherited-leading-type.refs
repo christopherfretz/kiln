@@ -1,0 +1,29 @@
+7:30-7:32  base  'NB' -> NB@6:8 in=C@7:26
+7:44-7:45  nns  'C' -> C@7:26 in=C::a@7:56 how=injected
+7:47-7:49  nns  'In' -> NB::In@6:20 q=7:44 in=C::a@7:56
+7:51-7:55  type  'type' -> NB::In::type@6:59 q=7:47 in=C::a@7:56
+7:63-7:64  nns  'C' -> C@7:26 in=C::c@7:73 how=injected
+7:66-7:68  nns  'In' -> NB::In@6:20 q=7:63 in=C::c@7:73
+7:70-7:71  expr  'Q' -> NB::In::Q@6:46 q=7:66 in=C::c@7:73 would-be-dep
+7:61-7:62  template  'I' -> I@5:22 in=C::c@7:73
+8:30-8:31  type  'T' -> T@8:16 in=C::a@8:49
+8:28-8:29  nns  'C' -> C@7:26 in=C::a@8:49
+8:34-8:36  nns  'In' -> NB::In@6:20 q=8:28 in=C::a@8:49
+8:38-8:42  type  'type' -> NB::In::type@6:59 q=8:34 in=C::a@8:49
+8:45-8:46  type  'T' -> T@8:16 in=C::a@8:49
+8:43-8:44  nns  'C' -> C@7:26 in=C::a@8:49
+8:49-8:50  redecl  'a' -> C::a@7:56 q=8:43 in=C::a@8:49
+9:23-9:24  type  'T' -> T@9:16 in=C::c@9:40
+9:21-9:22  nns  'C' -> C@7:26 in=C::c@9:40
+9:27-9:29  nns  'In' -> NB::In@6:20 q=9:21 in=C::c@9:40
+9:31-9:32  expr  'Q' -> NB::In::Q@6:46 q=9:27 in=C::c@9:40 would-be-dep
+9:19-9:20  template  'I' -> I@5:22 in=C::c@9:40
+9:36-9:37  type  'T' -> T@9:16 in=C::c@9:40
+9:34-9:35  nns  'C' -> C@7:26 in=C::c@9:40
+9:40-9:41  redecl  'c' -> C::c@7:73 q=9:34 in=C::c@9:40
+10:13-10:14  template  'C' -> C@7:26 in=c@10:20
+10:30-10:31  expr  'c' -> c@10:20 in=run@10:5
+10:32-10:33  member  'a' -> C<int>::a@8:49 in=run@10:5
+10:38-10:39  expr  'c' -> c@10:20 in=run@10:5
+10:40-10:41  member  'c' -> C<int>::c@9:40 in=run@10:5
+10:44-10:45  member  'x' -> I<4>::x@5:30 in=run@10:5

@@ -33,27 +33,174 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ambiguous `operator new` errors on error-typed operands, matching Clang's
   single diagnostic (WP-4198).
 
+### Fixed (WP-4178)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now treat effective
+  `rehome_ns` entries as source-text moves of every non-implicit opening of
+  the re-homed namespace (cutting from the original parent and pasting into
+  the effective destination, skipping last-entry-wins no-op re-homes),
+  applying PP1 (`NotPlainText`), PP2 (`MacroStateDiffers`), and PP3
+  (`PositionBuiltin`, covering both preprocessor and compiler position
+  builtins including moved `__PRETTY_FUNCTION__` and kept shifted sites) to
+  re-home-only views as well as combined views (`spec/ast.md` §4.3.1;
+  `PCH: NO, BMI capsule: NO, BMI image: NO`).
+
+### Fixed (WP-4177)
+
+- Refined stationary `__LINE__` and compiler position-builtin checking in
+  counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) so kept sites
+  after an edit no longer over-refuse with `NsViewError::PositionBuiltin`
+  when provably invariant or harmless:
+  - Kept preprocessor (`__LINE__`) and compiler position-builtin hazards
+    shielded by an executed `#line` or GNU linemarker directive in the
+    hazard's own file instance strictly between the edit (cut end or
+    destination's latest eligible paste gap) and the hazard's start are now
+    accepted (`#line` before an edit, `#line __LINE__`, conditional `#line`
+    skipped in another header inclusion, and destination gaps straddling
+    `#line` remain refused).
+  - Kept plain (non-preprocessing) `__LINE__` uses inside verified safe
+    function bodies (braced, non-`constexpr`, non-`consteval`, non-escalated,
+    non-deduced-return, non-lambda, and free of nested `friend`,
+    `static_assert`, `consteval` blocks, or block-scope `extern` declarations)
+    and inside verified safe default function argument expressions
+    (non-`constexpr`, non-`consteval`, non-lambda `ParmVar` default arguments,
+    excluding parameter types, default template arguments, and NSDMIs) are now
+    accepted — including under global-namespace (`::`) destinations — while
+    keeping all soundness-sensitive twins and shiftable top-level sites
+    refused (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
+### Fixed (WP-4176)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now check
+  compiler position-sensitive builtins (`__builtin_LINE()`,
+  `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+  `__builtin_source_location()` / `std::source_location::current()`,
+  caller-site default-argument and default-member-initializer uses,
+  `std::meta::source_location_of`, and `__PRETTY_FUNCTION__` moved across
+  namespaces or formatting unnamed tags/lambdas), refusing moved or
+  edit-shifted sites (including same-line column shifts and repeated
+  headers) with `NsViewError::PositionBuiltin`
+  (`-layout:position-builtin`) while accepting sites strictly before all
+  edits or in unrelated files. Evidence is transient in `NsLayout` with
+  zero PCH/BMI schema changes.
+### Fixed (WP-4223)
+
+- `placement_admissible` (`crates/kiln_driver/src/placement.rs`,
+  `crates/kiln_ast/src/ns_placement.rs`) now admits preprocessing-directive
+  boundary offsets under its newline-on-each-side paste contract: both the
+  directive's `#` (`at == start`, fixing adjacent `#include`/`#define`/
+  `#if`/`#endif` pairs and indented or file-start directives) and its logical
+  end before the terminating newline or at EOF without a trailing `\` splice
+  prefix (`at == end`, after `\` line continuations and trailing `/* ... */`
+  block comments; trailing `//` comments remain refused as `InsideComment`
+  and splitting CRLF `\r\n` remains refused as `InsideDirective`). Liveness
+  and include-guard checks at the `#` of `#elif*`/`#else`/`#endif` evaluate
+  against the preceding conditional branch that the paste lands in
+  (`spec/ast.md` §4.3.1). Zero PCH/BMI schema change.
+### Fixed (WP-4188)
+
+- Replay of a prebuilt header unit recomputes constants when its
+  dependency inputs or preprocessing configuration have changed or
+  cannot be verified. Capsule format 3 adds the header-input digest.
+  The reader still accepts format 2 and recomputes its carried header-unit
+  constants. A matching configuration and include tree reuse the results.
+### Fixed (WP-4180)
+
+- After an explicit instantiation declaration (`extern template struct A<int>;` or
+  `extern template ... var<int>;`), constant-initialized `static constexpr` /
+  `const` / reference static data members and variable template specializations
+  now emit `available_externally constant` (matching Clang 19 and 22, including
+  `available_externally` `_ZGR` temporaries for constant-initialized references
+  and union initializer retyping, while preserving `external` for mutable,
+  non-trivially destructed, dynamically initialized, and initializer-less
+  out-of-line C++14 definitions and `extern_weak` for weak members).
+- Suppress implicit instantiation of non-constant in-class `static inline` data
+  member initializers (`Sema::instantiate_static_member_init`) and variable
+  template specialization initializers (`Sema::instantiate_var_spec_init`) under
+  an explicit instantiation declaration (`[temp.explicit]/12`), and teach
+  `Cg::tls_defined_here` / `Cg::uses_thread_wrapper` about explicit instantiation
+  declarations, `constexpr` TLS, and pending (`held`) instantiations so
+  `static inline thread_local` members and `thread_local` variable templates
+  under `extern template` are accessed through `linkonce_odr hidden` `_ZTW`
+  wrappers calling `extern_weak` `_ZTH` initializers (matching Clang 19 and 22
+  and fixing silent omission of dynamic TLS initialization/destruction across
+  translation units).
+- Zero PCH/BMI schema change.
+
 ### Fixed (WP-4156)
+### Fixed (WP-4212)
+
+- Leading return types and variable types in out-of-line member
+  definitions record the members found in the current instantiation,
+  including qualified names in `decltype` operands and functions
+  selected when a call becomes non-dependent.
+
+### Fixed (WP-4193)
+
+- Keyed partial-specialization matches record each resolved occurrence
+  in the written template-id, including repeated types that also
+  appear in the specialization's body.
+
+### Fixed (WP-4192)
+
+- Covered concrete template substitutions record a written-reference row
+  or a miss tied to the nearest written template when no row key is
+  available. If the template cannot be identified, the miss names the
+  translation unit.
+
 ### Fixed (WP-4189)
 
 - Alias template deduction guides check the alias's defaults, associated
   constraints and defining type. Successful substitutions contribute
   written-reference rows for the guide specialization.
 
-### Fixed (WP-4182)
+### Fixed (WP-4156)
 
 - A namespace-qualified friend function lookup that finds no declaration
   records a complete empty written-reference route set.
+
 ### Fixed (WP-4187)
 
 - Imports rebuild a header unit from source when its primary header
   differs from a supplied module file, including same-size edits.
+### Fixed (WP-4210)
+
+- Instantiation-dependent non-type template parameter types in class and
+  variable template partial-specialization heads (CWG 1558, `[temp.alias]`,
+  `[temp.spec.partial.match]`, such as `void_t<typename T::Nope> *P`, empty and
+  non-empty NTTP packs `void_t<typename T::Nope> *...Ps`, pack-expansion NTTPs,
+  and member partial specializations) are now substituted during partial
+  specialization matching (`deduce_partial`). Failing substitutions SFINAE-reject
+  the partial specialization and fall back to the primary template, matching
+  clang 19/22 (and GCC 16.1 outside NTTP packs), and valid matches record keyed `PartialMatch`
+  written-reference rows through the ordinary substitution path.
+
+### Fixed (WP-4191)
+
+- Instantiation-dependent but non-dependent alias specializations (CWG 1558,
+  `[temp.alias]`, such as `void_t<typename T::Nope>`) are now substituted in
+  template-head non-type parameter types (class, variable, alias, member
+  function, concept, deduction guide, deduced NTTPs, and trailing empty NTTP
+  packs on function templates), `noexcept(...)` specifiers (function templates,
+  class template members, function pointer types, and lambdas), and
+  `explicit(...)` specifiers (whether evaluating to `true` or `false` at
+  template definition time). SFINAE now removes failing candidates, invalid
+  head/`noexcept`/`explicit` specializations are rejected matching clang 19/22
+  and GCC 16.1, `alignas(...)` and base-specifier rejections follow
+  `[temp.alias]` and GCC 16.1 with an explanatory note (`instantiation-dependent
+  <alignas|base-specifier> operand is substituted per CWG 1558 (clang accepts
+  this)`), and written-reference rows arrive through the ordinary substitution
+  path.
 
 ### Added (WP-4183)
 
 - `PpRecord::spelled_in` distinguishes file, macro argument,
   replacement-list, and macro-made spellings. It follows nested argument
   substitutions and preserves exact byte offsets in source files.
+
 ### Fixed (WP-4113, WP-4120, WP-4174)
 
 - Defer instantiation of initializer-less `static inline` data members in class
@@ -303,6 +450,53 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - GNU `__extension__` preserves default-on extension diagnostics and
   substitution failures, matching Clang's overload selection and
   warning controls.
+### Added (WP-4162)
+
+- `#pragma unused(...)` is now rejected in contexts where Clang errors:
+  class/struct/union bodies (`this pragma cannot appear in <tag> declaration`),
+  namespace, linkage-specification, and export bodies (`expected
+  unqualified-id`), enum bodies (`expected identifier`), and non-compound
+  sub-statements (`if`, `else`, `while`, `for`, range-`for`, `do`, `switch`,
+  `case`, `default`, labels: `expected expression`).
+- `#pragma clang optimize off`/`on` and `#pragma comment(lib, ...)` inside
+  in-class member function bodies, default arguments, and NSDMIs now execute
+  eagerly during lexing/capture (matching Clang 19/22) rather than waiting
+  until after the class closes, fixing `optnone` application on sibling/nested
+  members and `!llvm.dependent-libraries` lexical ordering.
+- Implemented default-off `-Wused-but-marked-unused` (`'<name>' was marked
+  unused but was used`, enabled by `-Wused-but-marked-unused`,
+  `-Werror=used-but-marked-unused`, and `-Weverything`) for `#pragma unused(...)`
+  (both when used before and after the pragma) and GNU `unused` attributes
+  (`__attribute__((unused))`, `[[gnu::unused]]`), leaving C++17
+  `[[maybe_unused]]` silent and suppressing uses inside functions that are
+  themselves marked `unused` or `maybe_unused` (while still warning inside
+  nested lambdas and local-class methods).
+- Matched Clang 19/22 warning emission order and multi-argument reporting for
+  `#pragma unused(...)` (including interleaved syntax and semantic warnings and
+  non-deduplicated per-argument warnings on the same pragma line).
+
+### Added (WP-4111)
+
+- `#pragma clang optimize off` / `on` (and `_Pragma("clang optimize ...")`)
+  now macro-expands its operand during compilation, validates arguments with
+  Clang's diagnostics, and applies implicit `optnone` (`noinline optnone` in
+  LLVM IR) to subsequent function definitions — free functions, in-class and
+  out-of-line member functions, explicitly defaulted members, lambdas, and
+  template patterns at point of definition (inherited by specializations on
+  instantiation) — silently skipping functions with `always_inline`,
+  `minsize`, or existing `optnone`. Open `optimize off` state carries across
+  PCH boundaries (both snapshot and replay PCH; `FORMAT_VERSION` 239).
+- `#pragma comment` (ELF) and `#pragma unused` (and their `_Pragma(...)`
+  forms) now macro-expand their operands during compilation while keeping
+  standalone `-E` output unexpanded: `#pragma comment(lib, ...)` emits
+  `!llvm.dependent-libraries` (carried across PCH), `#pragma comment` with
+  `linker`/`compiler`/`user`/`exestr` warns ignored without expanding further
+  operands, and `#pragma unused(...)` attaches implicit `unused` to in-scope
+  variables/parameters (including in delayed member function bodies) to
+  suppress `-Wunused-*`.
+- `#pragma omp` and `_Pragma("omp ...")` no longer macro-expand during
+  compilation without `-fopenmp` (matching Clang's `__COUNTER__` and macro
+  side-effect behavior), while continuing to expand under standalone `-E`.
 
 ### Fixed (WP-4100, WP-4101)
 

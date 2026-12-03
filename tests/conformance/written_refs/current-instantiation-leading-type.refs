@@ -1,0 +1,94 @@
+10:30-10:34  base  'Base' -> Base@9:8 in=C@10:26
+11:9-11:13  nns  'Base' -> Base@9:8 in=C::T0@11:15 how=injected
+11:15-11:17  using-decl  'T0' -> Base::T0@9:21 q=11:9 in=C::T0@11:15
+12:9-12:13  nns  'Base' -> Base@9:8 in=C::N@12:15 how=injected
+12:15-12:16  using-decl  'N' -> Base::N@9:54 q=12:9 in=C::N@12:15
+15:3-15:5  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 in=C::plain@15:6
+16:12-16:18  nns  'Nested' -> C::Nested@13:10 in=C::nested@16:23
+16:20-16:22  type  'T1' -> C::Nested::T1@13:25 q=16:12 in=C::nested@16:23
+17:10-17:12  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 in=C::value@17:13
+18:18-18:19  type  'T' -> T@10:16 in=C::repeated@18:69
+18:16-18:17  nns  'C' -> C@10:26 in=C::repeated@18:69 how=injected
+18:22-18:23  type  'R' -> C::R@14:9 q=18:16 in=C::repeated@18:69
+18:43-18:44  type  'T' -> T@10:16 in=C::repeated@18:69
+18:41-18:42  nns  'C' -> C@10:26 in=C::repeated@18:69 how=injected
+18:47-18:48  type  'R' -> C::R@14:9 q=18:41 in=C::repeated@18:69
+18:62-18:63  type  'T' -> T@10:16 in=C::repeated@18:69
+18:60-18:61  nns  'C' -> C@10:26 in=C::repeated@18:69 how=injected
+18:66-18:67  type  'R' -> C::R@14:9 q=18:60 in=C::repeated@18:69
+18:3-18:6  template  'Mix' -> Mix@7:42 in=C::repeated@18:69
+18:78-18:79  type  'R' -> C::R@14:9 in=(anonymous)@18:79
+19:12-19:13  expr  'N' -> Base::N@9:54 found=C::N@12:15 in=C::expression@19:26 would-be-dep
+19:16-19:17  nns  'T' -> T@10:16 in=C::expression@19:26
+19:19-19:24  expr  'value' -> (dependent) q=19:16 in=C::expression@19:26
+19:19-19:24  expr  'value' -> Input::value@8:37 spec=C<Input>@10:26
+19:14-19:15  operator  '+' -> (dependent) in=C::expression@19:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:14-19:15  operator  '+' -> (builtin) spec=C<Input>@10:26 how=builtin routes=none
+21:30-21:31  type  'T' -> T@21:16 in=C::plain@21:43
+21:28-21:29  nns  'C' -> C@10:26 in=C::plain@21:43
+21:34-21:36  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 q=21:28 in=C::plain@21:43
+21:39-21:40  type  'T' -> T@21:16 in=C::plain@21:43
+21:37-21:38  nns  'C' -> C@10:26 in=C::plain@21:43
+21:43-21:48  redecl  'plain' -> C::plain@15:6 q=21:37 in=C::plain@21:43
+22:30-22:31  type  'T' -> T@22:16 in=C::nested@22:51
+22:28-22:29  nns  'C' -> C@10:26 in=C::nested@22:51
+22:34-22:40  nns  'Nested' -> C::Nested@13:10 q=22:28 in=C::nested@22:51
+22:42-22:44  type  'T1' -> C::Nested::T1@13:25 q=22:34 in=C::nested@22:51
+22:47-22:48  type  'T' -> T@22:16 in=C::nested@22:51
+22:45-22:46  nns  'C' -> C@10:26 in=C::nested@22:51
+22:51-22:57  redecl  'nested' -> C::nested@16:23 q=22:45 in=C::nested@22:51
+23:30-23:31  type  'T' -> T@23:16 in=C::value@23:43
+23:28-23:29  nns  'C' -> C@10:26 in=C::value@23:43
+23:34-23:36  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 q=23:28 in=C::value@23:43
+23:39-23:40  type  'T' -> T@23:16 in=C::value@23:43
+23:37-23:38  nns  'C' -> C@10:26 in=C::value@23:43
+23:43-23:48  redecl  'value' -> C::value@17:13 q=23:37 in=C::value@23:43
+25:16-25:17  type  'T' -> T@24:16 in=C::repeated@26:7
+25:14-25:15  nns  'C' -> C@10:26 in=C::repeated@26:7
+25:20-25:21  type  'R' -> C::R@14:9 q=25:14 in=C::repeated@26:7
+25:41-25:42  type  'T' -> T@24:16 in=C::repeated@26:7
+25:39-25:40  nns  'C' -> C@10:26 in=C::repeated@26:7
+25:45-25:46  type  'R' -> C::R@14:9 q=25:39 in=C::repeated@26:7
+25:60-25:61  type  'T' -> T@24:16 in=C::repeated@26:7
+25:58-25:59  nns  'C' -> C@10:26 in=C::repeated@26:7
+25:64-25:65  type  'R' -> C::R@14:9 q=25:58 in=C::repeated@26:7
+25:1-25:4  template  'Mix' -> Mix@7:42 in=C::repeated@26:7
+26:3-26:4  type  'T' -> T@24:16 in=C::repeated@26:7
+26:1-26:2  nns  'C' -> C@10:26 in=C::repeated@26:7
+26:27-26:28  type  'T' -> T@24:16 in=(anonymous)@26:32
+26:25-26:26  nns  'C' -> C@10:26 in=(anonymous)@26:32 how=injected
+26:31-26:32  type  'R' -> C::R@14:9 q=26:25 in=(anonymous)@26:32
+26:7-26:15  redecl  'repeated' -> C::repeated@18:69 q=26:1 in=C::repeated@26:7
+27:30-27:31  type  'T' -> T@27:16 in=C::expression@27:54
+27:28-27:29  nns  'C' -> C@10:26 in=C::expression@27:54
+27:34-27:35  expr  'N' -> Base::N@9:54 found=C::N@12:15 q=27:28 in=C::expression@27:54 would-be-dep
+27:38-27:39  nns  'T' -> T@27:16 in=C::expression@27:54
+27:41-27:46  expr  'value' -> (dependent) q=27:38 in=C::expression@27:54
+27:41-27:46  expr  'value' -> Input::value@8:37 spec=C<Input>::expression@27:54
+27:36-27:37  operator  '+' -> (dependent) in=C::expression@27:54 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+27:36-27:37  operator  '+' -> (builtin) spec=C<Input>::expression@27:54 how=builtin routes=none
+27:50-27:51  type  'T' -> T@27:16 in=C::expression@27:54
+27:48-27:49  nns  'C' -> C@10:26 in=C::expression@27:54
+27:54-27:64  redecl  'expression' -> C::expression@19:26 q=27:48 in=C::expression@27:54
+29:5-29:10  type  'Input' -> Input@8:8 in=c@29:12
+29:3-29:4  template  'C' -> C@10:26 in=c@29:12
+30:3-30:4  expr  'c' -> c@29:12 in=run@28:5
+30:5-30:13  member  'repeated' -> C<Input>::repeated@26:7 in=run@28:5
+31:10-31:11  expr  'c' -> c@29:12 in=run@28:5
+31:12-31:17  member  'plain' -> C<Input>::plain@21:43 in=run@28:5
+31:22-31:23  expr  'c' -> c@29:12 in=run@28:5
+31:24-31:30  member  'nested' -> C<Input>::nested@22:51 in=run@28:5
+31:35-31:36  expr  'c' -> c@29:12 in=run@28:5
+31:37-31:42  member  'value' -> C<Input>::value@17:13 in=run@28:5
+31:45-31:46  expr  'c' -> c@29:12 in=run@28:5
+31:47-31:57  member  'expression' -> C<Input>::expression@27:54 in=run@28:5
+token-less  18:25  builtin-conversion -> (builtin) in=C@10:26 spec=C<Input>@10:26 how=builtin
+token-less  21:60  builtin-conversion -> (builtin) in=C::plain@15:6 spec=C<Input>::plain@21:43 how=builtin
+token-less  22:69  builtin-conversion -> (builtin) in=C::nested@16:23 spec=C<Input>::nested@22:51 how=builtin
+token-less  23:51  builtin-conversion -> (builtin) in=C::value@23:43 spec=C<Input>::value@17:13 how=builtin
+token-less  25:23  builtin-conversion -> (builtin) in=C::repeated@18:69 spec=C<Input>::repeated@26:7 how=builtin
+token-less  30:14  builtin-conversion -> (builtin) in=run@28:5 how=builtin
+token-less  31:17  builtin-conversion -> (builtin) in=run@28:5 how=builtin
+token-less  31:37  builtin-conversion -> (builtin) in=run@28:5 how=builtin
+token-less  31:43  builtin-conversion -> (builtin) in=run@28:5 how=builtin
+token-less  31:57  builtin-conversion -> (builtin) in=run@28:5 how=builtin

@@ -527,6 +527,7 @@ impl Substituter<'_, '_, '_> {
                     trace: None,
                     key_scope: 0,
                     subst_locals: Vec::new(),
+                    cwg1558_clang_notes: Vec::new(),
                 });
                 Some(saved)
             }

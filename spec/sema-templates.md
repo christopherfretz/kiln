@@ -1564,12 +1564,53 @@ asks exactly one of:
   its arguments) is checked when parsed, as clang does.
 - *instantiation-dependent* (`Sema::is_instantiation_dependent_type`,
   either bit): the type mentions a template parameter or a template's
-  local, so substitution must still visit it and its sugar. Only the
-  bookkeeping for a re-substituted pattern asks it: written locations
-  (§5.8, `note_written_loc`, `begin_loc`, `note_ref_loc`,
-  `type_spec_locs`, a trailing `->`), a declared type kept for the next
-  substitution (`subst/decls.rs`), and the non-type template parameter
-  types `ttarg*.rs` substitutes.
+  local, so substitution must still visit it and its sugar. Alongside
+  the bookkeeping for a re-substituted pattern (written locations §5.8,
+  `note_written_loc`, `begin_loc`, `note_ref_loc`, `type_spec_locs`, a
+  trailing `->`, declared types kept in `subst/decls.rs`, and the
+  non-type template parameter types `ttarg*.rs` substitutes), CWG 1558
+  (WP-4191) requires substituting instantiation-dependent constructs
+  whose canonical type or value is already known:
+  - non-type template parameter types in class, variable, alias,
+    function, member, concept, and deduction-guide heads (`args.rs`
+    `nttp_type`, `nttp_arg_param_type`, `nttp_type_pending`,
+    `default_param_is_dependent`), including deduced non-type parameters
+    and trailing empty non-type parameter packs during function template
+    deduction (`deduce_call.rs`, skipping pack-expansion parameter types
+    carrying `UNEXPANDED_PACK`) and class/variable template
+    partial-specialization matching (`order.rs`
+    `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
+    `PartialMatch` key scope for non-pack, empty/non-empty pack, and
+    pack-expansion NTTP parameter types, WP-4210);
+  - `noexcept(expr)` specifiers whose operand is instantiation-dependent
+    (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
+    `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
+    local,lambda}.rs`, and `decl.rs` `rebuild_ci_type`): the canonical
+    exception specification remains `Nothrow` / `None`, while the
+    sugared function type carries `TypeFlags::INSTANTIATION_DEPENDENT`
+    (via `TypeContext::function_with_flags`) so pointer-to-function
+    types and deferred member/function specifications still substitute
+    the operand;
+  - `explicit(expr)` specifiers whose operand is instantiation-dependent
+    (`templ/funcs.rs` `explicit_pending`, `subst/decls.rs`
+    `function_spec_explicit` and member constructor/conversion
+    substitution), including expressions that evaluated to `false` at
+    template definition time;
+  - `alignas(...)` and base-specifier operands that are
+    instantiation-dependent without being type- or value-dependent
+    (such as `alignas(sizeof(I *))`, `alignas(I *)`, `B<sizeof(I *)>`,
+    and `BT<I *>`) substitute per CWG 1558 and GCC 16.1; when
+    substitution diagnoses an error in one of these shapes (which clang
+    19 and 22 prematurely fold and accept), `Sema::emit` attaches an
+    explanatory note (`cwg1558_clang_notes`: `instantiation-dependent
+    <alignas|base-specifier> operand is substituted per CWG 1558 (clang
+    accepts this)`; pinned in
+    `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
+  Written-reference rows for dependent names inside these constructs
+  arrive through the ordinary substitution path
+  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`,
+  and `written_refs::cwg1558_partial_spec_head_rows_from_substitution`
+  for `PartialMatch` keyed rows in partial-specialization heads).
 - *value-dependent* (`Sema::expr_is_value_dependent`, [temp.dep.constexpr]):
   an expression's value is unknown; constant evaluation, narrowing and
   `static_assert` wait for it. A value-dependent template argument makes

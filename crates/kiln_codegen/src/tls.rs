@@ -90,10 +90,13 @@ impl Cg<'_> {
     }
 
     /// Whether this translation unit defines `first` (an imported module
-    /// unit's non-discardable definition belongs to that unit).
+    /// unit's non-discardable definition belongs to that unit, and an
+    /// explicit instantiation declaration is defined elsewhere).
     fn tls_defined_here(&self, first: DeclId) -> bool {
-        self.tls_var_def(first)
-            .is_some_and(|def| self.discardable_var(def) || !self.owned_by_imported_unit(def))
+        !self.is_explicit_inst_declaration(first)
+            && self
+                .tls_var_def(first)
+                .is_some_and(|def| self.discardable_var(def) || !self.owned_by_imported_unit(def))
     }
 
     /// Whether thread-local variable `d` is `thread_local` (clang
@@ -117,7 +120,9 @@ impl Cg<'_> {
         if !ast.types.is_reference(ty) && self.var_destructed_class(first, ty).is_some() {
             return true;
         }
-        if ast.decls.var(ast.latest(first)).is_some_and(|v| v.spec.is_constinit()) {
+        if ast.redecls_of(first).any(|r| {
+            ast.decls.var(r).is_some_and(|v| v.spec.is_constinit() || v.spec.is_constexpr())
+        }) {
             return false;
         }
         // clang `isEmittedWithConstantInitializer`: the initializer of a
@@ -126,14 +131,29 @@ impl Cg<'_> {
         if ast.is_weak_decl(first) || ast.is_selectany(first) {
             return true;
         }
+        // An end-of-TU pending instantiation has not been handed to codegen
+        // yet when earlier functions reference it (clang emits the call
+        // through `_ZTW` before `PerformPendingInstantiations` instantiates
+        // the initializer).
+        if self.held.contains(&first) {
+            return true;
+        }
+        let init = ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init));
+        if self.is_explicit_inst_declaration(first) {
+            // Under `extern template`, only a variable whose initializer was
+            // instantiated (e.g. a `const` integral member or constant
+            // reference) and is trivially or constantly initialized is known
+            // not to need dynamic initialization.
+            return match init {
+                None => true,
+                Some(i) => !ast.is_trivial_default_construction(i) && self.folds.get(i).is_none(),
+            };
+        }
         if self.tls_var_def(first).is_none() {
             return true;
         }
-        let init = ast
-            .redecls_of(first)
-            .find_map(|r| ast.decls.var(r).and_then(|v| v.init))
-            .filter(|&i| !ast.is_trivial_default_construction(i));
-        init.is_some_and(|i| self.folds.get(i).is_none())
+        init.filter(|&i| !ast.is_trivial_default_construction(i))
+            .is_some_and(|i| self.folds.get(i).is_none())
     }
 
     /// `Builder.CreateThreadLocalAddress(g)` in the current function:
@@ -281,7 +301,11 @@ impl Cg<'_> {
         }
         let wrappers = self.gi.tls_wrappers.clone();
         for (first, w) in wrappers {
-            let init = unordered.iter().find(|x| x.0 == first).map(|x| x.1).or(tls_init);
+            let init = if self.var_instantiation_linkage(first).is_some() {
+                unordered.iter().find(|x| x.0 == first).map(|x| x.1)
+            } else {
+                tls_init
+            };
             self.emit_tls_wrapper_body(first, w, init)?;
         }
         Ok(())

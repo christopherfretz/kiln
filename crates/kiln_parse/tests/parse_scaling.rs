@@ -450,3 +450,79 @@ fn template_spec_lookahead_scaling() {
         s
     });
 }
+
+/// WP-4133 / WP-4197: many class templates or member class templates deriving
+/// from one N-member base or from levels of an N-deep base chain must scale
+/// linearly in both steps and memory (`SharedSpecBaseIndex`, never copying a
+/// base's members per template).
+#[test]
+fn template_spec_shared_base_scaling() {
+    assert_linear("many templates sharing one N-member base", 100, false, |n| {
+        let mut s = String::from("struct Big {\n  static const int name = 7;\n");
+        for i in 0..n {
+            let _ = writeln!(s, "  static const int m{i} = {i};");
+        }
+        s.push_str("};\n");
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using name = int; }};\n\
+                 template<> struct T{i}<0> : Big {{}};\n\
+                 int v{i}(T{i}<0 + 0>::name);"
+            );
+        }
+        s
+    });
+
+    assert_linear("many templates deriving from levels of an N-deep base chain", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int name = 1; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using name = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::name v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear(
+        "many member class templates deriving from levels of an N-deep base chain",
+        100,
+        false,
+        |n| {
+            let mut s = String::from("struct B0 { static const int name = 1; };\n");
+            for i in 1..n {
+                let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+            }
+            for i in 0..n {
+                let _ = writeln!(
+                    s,
+                    "template<int N> struct W{i} {{ template<int M> struct X {{ using name = int; }}; }};\n\
+                     template<> template<> struct W{i}<1>::X<1> : B{i} {{}};\n\
+                     W{i}<0 + 0>::template X<0 + 0>::name v{i} = {i};"
+                );
+            }
+            s
+        },
+    );
+
+    assert_linear("shared base chain with many specs of one template", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int name = 1; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        let _ = writeln!(s, "template<int N> struct X {{ using name = int; }};");
+        for i in 1..=n {
+            let _ = writeln!(s, "template<> struct X<{i}> : B{} {{}};", n - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "X<0 + 0>::name v{i} = {i};");
+        }
+        s
+    });
+}

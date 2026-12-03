@@ -622,10 +622,10 @@ impl Substituter<'_, '_, '_> {
                     out.into_iter().map(|t| self.sema.adjust_param_type(t)).collect();
                 self.check_volatile_params(q, &out, at);
                 let exc = match self.sema.ast.types.exc_spec(&p) {
-                    ExcSpec::NoexceptExpr {
-                        expr,
-                        value: kiln_ast::types::NoexceptValue::Dependent(_),
-                    } => {
+                    ExcSpec::NoexceptExpr { expr, value }
+                        if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
+                            || self.needs_rebuild(expr) =>
+                    {
                         let e = self.expr(expr)?;
                         self.sema.act_on_noexcept_spec(e, loc, loc)
                     }
@@ -667,7 +667,7 @@ impl Substituter<'_, '_, '_> {
                     }
                     other => other,
                 };
-                Ok(self.sema.ast.types.function(ret, &out, info, exc))
+                Ok(self.sema.fn_type(ret, &out, info, exc))
             }
             TypeView::Typedef { decl, underlying } => {
                 // A member typedef of the pattern: the instantiated
