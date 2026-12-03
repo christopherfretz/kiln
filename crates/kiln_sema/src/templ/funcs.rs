@@ -1914,8 +1914,8 @@ impl Sema<'_, '_> {
             return;
         }
         self.templ.explicit_spec = None;
-        let Some((i, info)) = self.ast.member_spec_info(self.ast.first(p)).map(|(i, x)| (i, *x))
-        else {
+        let first = self.ast.first(p);
+        let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
             return;
         };
         if info.kind == SpecKind::ImplicitInstantiation {
@@ -1923,6 +1923,11 @@ impl Sema<'_, '_> {
                 x.kind = SpecKind::ExplicitSpecialization;
                 x.point_of_instantiation = Loc::INVALID;
             });
+            // [temp.expl.spec]/12: only the specialization's own
+            // declarations determine whether it is inline. Clear the
+            // pattern's flags before the new declaration inherits any.
+            let spec = self.fn_spec(first).with_inline(false).with_implicit_inline(false);
+            self.ast.decls.respecify_function(first, spec);
         }
     }
 
