@@ -8,7 +8,7 @@ use kiln_ast::strings::StringEncoding;
 use kiln_ast::types::{
     AutoKeyword, ExcSpec, Quals, RefQual, TagKeyword, TypeAttrKind, UnaryTransformKind,
 };
-use kiln_ast::written_refs::{RefQualifier, RefRole};
+use kiln_ast::written_refs::{RefQualifier, RefRole, WrittenRefId};
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::{DiagId, FixIt};
 use kiln_lex::{Punct, Std, TokFlags, TokKind};
@@ -1294,12 +1294,14 @@ impl Parser<'_, '_> {
                 }
             }
             if self.at(Punct::ColonColon) || self.ident().is_some() {
+                let previous_type_name = self.last_tname;
                 if ds.has_type_specifier()
                     || self.at_special_declarator(ctx, ds.friend.is_some())
                     || !self.parse_type_name_spec(&mut ds, ctx)
                 {
                     break;
                 }
+                self.note_friend_type_specifier(&mut ds, previous_type_name);
                 continue;
             }
             // A splice-type-specifier without `typename` in a type-only
@@ -1481,6 +1483,7 @@ impl Parser<'_, '_> {
                 }
                 Kw::Typename => {
                     self.typename_pack_index = None;
+                    let previous_type_name = self.last_tname;
                     let ty = self.parse_typename_specifier_in(Some(ctx));
                     if std::mem::take(&mut self.typename_failed) {
                         if ctx == DeclaratorContext::Block
@@ -1513,6 +1516,7 @@ impl Parser<'_, '_> {
                     if ty.is_none() {
                         ds.invalid = true;
                     }
+                    self.note_friend_type_specifier(&mut ds, previous_type_name);
                     if let Err(e) =
                         ds.set_base(TypeSpecKind::Named, Some(ty.unwrap_or(QualType::ERROR)), loc)
                     {
@@ -2193,6 +2197,14 @@ impl Parser<'_, '_> {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Retains the terminal name of a type specifier until the friend
+    /// declaration is known to declare a type or a function.
+    fn note_friend_type_specifier(&self, ds: &mut DeclSpec, previous: Option<WrittenRefId>) {
+        if ds.friend.is_some() && !ds.invalid && self.last_tname != previous {
+            ds.friend_written_ref = self.last_tname;
         }
     }
 
@@ -3170,6 +3182,7 @@ impl Parser<'_, '_> {
                 // specialization's row on its pattern node (§18.9.4).
                 let id =
                     self.s.note_written_decl_name(name_span, None, RefRole::Elaborated, link, true);
+                ds.friend_written_ref = id;
                 if let (Some(id), Some(t)) = (id, ds.named) {
                     self.s.note_written_type_node(id, t, name_span.lo);
                 }
@@ -3195,7 +3208,10 @@ impl Parser<'_, '_> {
         // class template defined out of line) takes no declarator.
         let templated = !nested && keyword != TagKeyword::Enum && self.s.in_template_declaration();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
+        let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
         let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
+        let instantiation =
+            explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
         }
@@ -3220,13 +3236,19 @@ impl Parser<'_, '_> {
             let existed = (first.index() <= m.decls).then_some(first);
             let has_qual = link != RefQualifier::NONE;
             let role = match use_ {
-                TagUse::Definition if has_qual => Some(RefRole::Redecl),
+                TagUse::Definition if has_qual || existed.is_some() => Some(RefRole::Redecl),
                 TagUse::Definition => None,
+                _ if instantiation.is_some() => Some(RefRole::SpecTarget),
                 _ if has_qual || existed.is_some() => Some(RefRole::Elaborated),
                 _ => None,
             };
             if let Some(role) = role {
-                self.s.note_written_decl_name(name_span, existed, role, link, false);
+                let id = self.s.note_written_decl_name(name_span, existed, role, link, false);
+                if use_ == TagUse::Friend {
+                    ds.friend_written_ref = id;
+                } else if let Some(id) = id {
+                    self.s.ast.written_refs.set_declared(id, instantiation.unwrap_or(d));
+                }
             }
             if let Some(q) = qmark
                 && use_ != TagUse::Friend
@@ -3498,6 +3520,7 @@ impl Parser<'_, '_> {
         let nested = Self::nested_tag_context(ctx);
         let templated = !nested && self.s.in_template_declaration();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
+        let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
         let r = self.s.act_on_class_template_id_tag(
             keyword,
             tmpl,
@@ -3514,12 +3537,21 @@ impl Parser<'_, '_> {
             // a template-id naming a specialization (spec/ast.md §18.4).
             let role = match use_ {
                 TagUse::Definition | TagUse::Declaration => RefRole::SpecTarget,
+                TagUse::Friend if r.is_ok() => RefRole::Elaborated,
                 _ => RefRole::Template,
             };
             let lookup = Some((self.s.ast.decls.get(tmpl).name().as_ident(), qualifier));
             let lookup = lookup.and_then(|(n, q)| n.map(|n| (n, q)));
             let range = self.token_span_at(name_loc);
-            self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
+            let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
+            if role == RefRole::Elaborated {
+                ds.friend_written_ref = id;
+            } else if role == RefRole::SpecTarget
+                && let (Some(id), Ok((Some(d), _))) = (id, &r)
+            {
+                let owner = if explicit_instantiation { self.s.ast.first(*d) } else { *d };
+                self.s.ast.written_refs.set_declared(id, owner);
+            }
             if let (Some(q), Ok((Some(d), _)), RefRole::SpecTarget) = (qmark, &r, role) {
                 self.s.ast.written_refs.claim(q, *d);
             }

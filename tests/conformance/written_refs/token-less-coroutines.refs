@@ -9,6 +9,7 @@
 15:36-15:48  type  'promise_type' -> VoidTask::promise_type@93:10 spec=std::coroutine_traits<VoidTask, aw_ns::AdlAw>@14:39
 18:20-18:36  spec-target  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@18:20
 19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:20 in=std::coroutine_handle<>::from_address@19:27 how=injected
+22:27-22:43  redecl  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@22:27
 22:46-22:62  base  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@22:27 how=injected
 23:10-23:26  type  'coroutine_handle' -> std::coroutine_handle@22:27 in=std::coroutine_handle::from_address@23:27 how=injected
 29:22-29:25  nns  'std' -> std@13:11 in=(anonymous)@29:45 routes=ord(::->std@13:11)

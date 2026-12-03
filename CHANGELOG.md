@@ -12,6 +12,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Instantiating an out-of-line static data member definition applies its
   alignment specifiers and records dependent lookups at the written operands.
+### Added (WP-4215)
+
+- Written references expose the declaration behind redeclaration,
+  specialization, instantiation and friend target entries.
+- Redeclaration entries also cover unqualified function and variable
+  declarations and definitions, and class and enum definitions after a
+  forward declaration.
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,

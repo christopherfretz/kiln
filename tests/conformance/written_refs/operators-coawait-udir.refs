@@ -5,6 +5,7 @@
 11:36-11:48  type  'promise_type' -> Task<u_before::UAw>::promise_type@45:10 spec=std::coroutine_traits<Task<u_before::UAw>, int *>@10:39
 14:20-14:36  spec-target  'coroutine_handle' -> std::coroutine_handle@13:34 in=std::coroutine_handle@14:20
 15:10-15:26  type  'coroutine_handle' -> std::coroutine_handle@14:20 in=std::coroutine_handle<>::from_address@15:27 how=injected
+18:27-18:43  redecl  'coroutine_handle' -> std::coroutine_handle@13:34 in=std::coroutine_handle@18:27
 18:46-18:62  base  'coroutine_handle' -> std::coroutine_handle@13:34 in=std::coroutine_handle@18:27 how=injected
 19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:27 in=std::coroutine_handle::from_address@19:27 how=injected
 25:22-25:25  nns  'std' -> std@9:11 in=(anonymous)@25:45 routes=ord(::->std@9:11)

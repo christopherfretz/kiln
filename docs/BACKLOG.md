@@ -1709,6 +1709,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4182 | preserve definition-time allocation written references when class template argument deduction succeeds in a value-dependent expression | WP-4104 | done (#1140) |
 | WP-4189 | record alias deduction-guide substitutions and check alias deducibility | WP-4182 | done (#1146) |
 | WP-4192 | account for concrete substitution lookups with a specialization row, keyed row or miss | WP-4189 | done (#1150) |
+| WP-4215 | record complete written redeclaration targets and the declaration each such entry names | WP-4192 | done (#1163) |
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4212 | record current-instantiation member names in out-of-line leading return types, variable types, and decltype operands | WP-4192 | done (#1154) |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |

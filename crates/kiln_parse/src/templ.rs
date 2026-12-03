@@ -1888,7 +1888,12 @@ impl Parser<'_, '_> {
                 self.set_decltype_scope(qual, loc);
             }
         } else if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
-            return self.parse_splice_type();
+            // A bare splice has no terminal type name. Preserve the
+            // cursor across names parsed inside its operand.
+            let previous_type_name = self.last_tname;
+            let ty = self.parse_splice_type();
+            self.last_tname = previous_type_name;
+            return ty;
         }
         let Ok(qual) = self.parse_nested_name_nns() else {
             // clang annotates the whole (invalid) typename-specifier: the

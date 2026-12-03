@@ -79,6 +79,7 @@ const SEARCH_ROW_BYTES: usize = 2 * 4;
 /// Entry or candidate key, then the smallest path (the fail-closed tag).
 const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
+const DECLARED_BYTES: usize = 2 * 4;
 
 /// One argument-dependent set: namespace count, class count, the
 /// concatenated declaration words (`namespaces || classes || enums`),
@@ -275,6 +276,8 @@ pub(super) struct RefsRec {
     /// (WP-4004), by entry index or (entry, declaration word).
     ref_paths: Vec<(u32, UdirPathRec)>,
     pattern_paths: Vec<(u32, u32, UdirPathRec)>,
+    /// A written declaration's entry and exact declaration record (WP-4215), by entry.
+    declared: Vec<[u32; 2]>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -590,7 +593,12 @@ impl Writer<'_, '_, '_> {
                 adl,
                 routes,
             ];
-            map[id.index()] = out.entries.len() as u32;
+            let entry = out.entries.len() as u32;
+            map[id.index()] = entry;
+            if let Some(d) = t.declared(id) {
+                let decl = self.recs.get(&d).copied().ok_or(UNCARRIED)?;
+                out.declared.push([entry, decl]);
+            }
             out.entries.push(EntryRec {
                 words,
                 role: r.role as u8,
@@ -599,6 +607,28 @@ impl Writer<'_, '_, '_> {
                 how: r.how as u8,
             });
         }
+        let spec_map = self.ref_specs(&map, &mut memos, &mut out)?;
+        self.ref_nodes(&map, &mut memos, &mut out)?;
+        self.ref_paths(&map, &mut memos, &mut out)?;
+        let mut found_memo = FxHashMap::default();
+        self.ref_found(&map, &mut found_memo, &mut out)?;
+        self.ref_groups(&mut out)?;
+        self.ref_leads(&map, &mut out)?;
+        self.ref_keys(&map, &mut memos, &mut out);
+        self.ref_token_less(&mut memos, &mut out)?;
+        self.ref_friend_heads(&map, &mut out)?;
+        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
+        self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    fn ref_specs(
+        &self,
+        map: &[u32],
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> W<FxHashMap<SpecRefId, u32>> {
+        let t = &self.s.ast.written_refs;
         let mut spec_map: FxHashMap<SpecRefId, u32> = FxHashMap::default();
         for (sid, s) in t.specs() {
             let entry = map[s.entry.index()];
@@ -606,11 +636,11 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             let adl = match s.adl {
-                Some(a) => self.ref_set(a, &mut memos, &mut out),
+                Some(a) => self.ref_set(a, memos, out),
                 None => Some(NONE),
             };
             let routes = match s.routes {
-                Some(rs) => self.ref_route_set(rs, &mut memos, &mut out),
+                Some(rs) => self.ref_route_set(rs, memos, out),
                 None => Some(NONE),
             };
             let words = (|| {
@@ -639,18 +669,7 @@ impl Writer<'_, '_, '_> {
                 out.spec_misses.push([spec, self.ref_loc(m.at)?]);
             }
         }
-        self.ref_nodes(&map, &mut memos, &mut out)?;
-        self.ref_paths(&map, &mut memos, &mut out)?;
-        let mut found_memo = FxHashMap::default();
-        self.ref_found(&map, &mut found_memo, &mut out)?;
-        self.ref_groups(&mut out)?;
-        self.ref_leads(&map, &mut out)?;
-        self.ref_keys(&map, &mut memos, &mut out);
-        self.ref_token_less(&mut memos, &mut out)?;
-        self.ref_friend_heads(&map, &mut out)?;
-        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
-        self.img.refs = Refs::Table(Box::new(out));
-        Ok(())
+        Ok(spec_map)
     }
 
     fn ref_paths(&self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
@@ -1277,7 +1296,12 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         b.u32(decl);
         path.encode(&mut b);
     }
-    // A recorded table is never empty (its six counts): the length
+    b.len(t.declared.len());
+    for &[entry, decl] in &t.declared {
+        b.u32(entry);
+        b.u32(decl);
+    }
+    // A recorded table always includes its list counts: the length
     // tells it from the table off.
     w.len(b.0.len());
     w.0.extend_from_slice(&b.0);
@@ -1550,6 +1574,9 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     for _ in 0..r.count(PATTERN_PATH_BYTES)? {
         t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(&mut r)?));
     }
+    for _ in 0..r.count(DECLARED_BYTES)? {
+        t.declared.push([r.u32()?, r.u32()?]);
+    }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
     }
@@ -1815,6 +1842,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && TokenLessRole::from_u8(r.role).is_some()
             && RefLookup::from_u8(r.how).is_some()
     });
+    let ok_declared = t.declared.windows(2).all(|w| w[0][0] < w[1][0])
+        && t.declared.iter().all(|&[entry, decl]| {
+            (decl as usize) < img.decls.len()
+                && t.entries
+                    .get(entry as usize)
+                    .and_then(|e| RefRole::from_u8(e.role))
+                    .is_some_and(RefRole::supports_declared)
+        });
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -1830,6 +1865,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && search_ok(t, nf, ns)
         && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
         && ref_paths_ok(img, t, &word_ok, ne)
+        && ok_declared
     {
         Ok(())
     } else {
@@ -2151,6 +2187,9 @@ impl Sema<'_, '_> {
             {
                 self.ast.written_refs.set_routes(id, *rs);
             }
+        }
+        for &[entry, decl] in &t.declared {
+            self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);
@@ -2906,6 +2945,21 @@ mod tests {
         let skipped = decode_with(&on, false).expect("skipped");
         assert_eq!(skipped.refs, Refs::Skipped);
         assert_eq!(Image { refs: Refs::Off, ..skipped }, decode(&off).expect("off"));
+    }
+
+    #[test]
+    fn declared_links_round_trip_and_validate() {
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries[3].role = RefRole::Redecl as u8;
+        t.declared = vec![[3, 1]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        for rows in [vec![[3, 1], [3, 1]], vec![[4, 1]], vec![[3, LEX_TU]], vec![[0, 1]]] {
+            table(&mut img).declared = rows;
+            let bytes = encode(&img);
+            assert!(decode(&bytes).is_err());
+            assert!(decode_with(&bytes, false).is_ok());
+        }
     }
 
     fn with_ref_paths() -> Image {

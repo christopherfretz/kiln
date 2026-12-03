@@ -150,6 +150,11 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named.take()
     }
 
+    /// The specialization just named by a written explicit instantiation.
+    pub fn explicit_inst_named(&self) -> Option<DeclId> {
+        self.templ.explicit_inst_named
+    }
+
     /// The explicit instantiation being parsed names `d`; its first
     /// declaration, the row's key, is returned.
     pub(crate) fn note_explicit_inst_named(&mut self, d: DeclId) -> DeclId {
@@ -218,6 +223,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation ended.
     pub fn act_explicit_inst_end(&mut self) {
         self.templ.explicit_inst = None;
+        self.templ.explicit_inst_named = None;
         self.templ.typo_corrected = None;
     }
 
@@ -1473,6 +1479,7 @@ impl Sema<'_, '_> {
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
         self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
+        self.note_explicit_inst_named(m);
         true
     }
 
