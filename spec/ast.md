@@ -1965,6 +1965,10 @@ The position must satisfy each step in order.
    `NotEditable` for precompiled inputs). Exactly one entered instance
    has live text at the offset. A position in no live instance gives
    `SkippedGroup`, and a position in several gives `MultipleInstances`.
+   A paste at the `#` of a continuing or closing conditional directive
+   (`#elif`, `#elifdef`, `#elifndef`, `#else`, `#endif`) lands at the end
+   of the branch that directive closes and is checked for liveness and
+   include-guard membership against that preceding branch (WP-4223).
 2. If more than one inclusion directive resolved to the file, including
    skipped inclusions, the position lies in the file's recognized include
    guard group or a `#pragma once` took effect in that file. Otherwise
@@ -1987,13 +1991,29 @@ The position must satisfy each step in order.
    use the invocation range, and the namespace's own header belongs
    to its parent opening.
 6. Lex the gap from the preceding member's end to the next member's
-   start, or to the opening's boundaries. A position in a comment
-   or at a line comment's newline gives `InsideComment`. A position
-   from a preprocessing directive's `#` through its logical ending
-   newline gives `InsideDirective`. The gap may contain whitespace,
-   comments, directives, empty declarations, skipped text and macro
-   invocations that expand to nothing. Unaccounted live tokens, unknown
-   text or invalid text boundaries give `UnknownText`. A gap that
+   start, or to the opening's boundaries. A position in a comment, at a
+   line comment's newline, or at EOF immediately after a line comment
+   ending in a `\` (or trigraph `??/`) line-splice prefix gives
+   `InsideComment`. A position strictly between a preprocessing
+   directive's `#` and its logical end (`Eod`, after any `\` line
+   continuations), between the `\r` and `\n` of its CRLF terminator, or
+   at a directive's EOF end immediately after a `\` (or trigraph `??/`)
+   line-splice prefix gives `InsideDirective` (WP-4223). A trailing
+   line-splice prefix includes any trailing spaces, tabs, `\v`, or `\f`,
+   optionally followed by a lone `\r`, after the `\` (or `??/` when
+   trigraphs are enabled), matching the lexer's Phase-2 splice rule so a
+   paste's leading `\n` cannot be spliced into a directive or `//` comment
+   at EOF. Under the
+   newline-on-each-side paste contract (`\n<paste>\n`), both the
+   directive's `#` itself (`at == start`, keeping `#` intact on its own
+   line after `<paste>`) and its logical end before the terminating
+   newline or at EOF without a trailing line-splice prefix (`at == end`,
+   unless refused as `InsideComment` by a trailing `//` comment; a
+   trailing `/* ... */` block comment ends before `end`, so `at == end`
+   is admissible) are admissible boundary positions. The gap may contain
+   whitespace, comments, directives, empty declarations, skipped text and
+   macro invocations that expand to nothing. Unaccounted live tokens,
+   unknown text or invalid text boundaries give `UnknownText`. A gap that
    contains a module declaration without a recorded member extent also
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
@@ -6149,13 +6169,49 @@ a separate table: the main table keeps one entry per written name.
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
   rows, and a client maps it by position, as for the template-head. A
-  covered recording site that substitutes a dependent name and cannot
-  find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
-  "Misses"). A client that relies on "no rows, never substituted"
-  refuses (or falls back to a conservative answer) when `spec_misses()`
-  is not empty; a miss names the specialization whose rows are
-  incomplete and where the name was substituted, so a client may narrow
-  the refusal to the entries of that specialization's template.
+  covered recording site accounts for every concrete resolution (WP-4192).
+  Its primary outcome is a `specs()` row, a substitution-key row when
+  there is no specialization row, or a `SpecMiss` when neither row can
+  be placed. A specialization row may also have a keyed projection
+  (§18.14.3). If a row cannot be placed because there is no specialization
+  key, its miss names the nearest written template. If the recording
+  site cannot identify a written owner, the miss uses the translation
+  unit as its key. A repeated resolution can reuse its existing row.
+  These are the exemptions:
+
+  - A failed substitution (SFINAE or a hard error).
+  - A discarded partial-ordering or pack-sweep trial. A distinct
+    instantiation started during a trial still records its resolutions.
+  - Temporarily, partial-specialization deduction with substitution
+    keys off and a known pattern occurrence. When a successful partial
+    match resolves a name whose written occurrence cannot be located
+    precisely, both modes report a miss at the partial specialization's
+    template-id.
+
+  An unresolved recovery row for a hard error remains available as in
+  §18.9.3. A still-dependent name can carry its pattern node to the next
+  substitution.
+  **Out-of-line member definitions (WP-4212).** The declarator-id
+  establishes the current instantiation for the preceding
+  decl-specifiers. Rebuilding a leading return or variable type can
+  resolve a qualified member name, including in a `decltype` operand.
+  The existing pattern entry names the selected declaration. It also
+  records a function selected when a call becomes non-dependent during
+  that rebuild. Each entry keeps its spelling, qualifier, and enclosing
+  declaration. These lookups happen at the definition. They produce a
+  `SpecMiss` only when the rebuild cannot record the resolved occurrence,
+  with the declarator's class supplying the enclosing written template
+  while the member is being defined. When a name remains dependent after
+  its qualifier is rebuilt, the rebuilt type links to the original
+  out-of-line occurrence. A later substitution records its outcome at
+  that occurrence. Repeated occurrences of one rebuilt type in the
+  leading type report a miss at substitution when the occurrence
+  rule cannot distinguish them.
+  A client that relies on "no rows, never substituted" refuses or falls
+  back to a conservative answer when `spec_misses()` is not empty.
+  A miss identifies the affected specialization or written template and
+  the source location, so a client can narrow its refusal. A miss keyed
+  to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -6394,9 +6450,10 @@ instantiation stack (§8.4) from the innermost frame:
 
 Frames inside an instantiation that are not one themselves (a lambda's
 body substitution, a structured binding's initializer) are transparent.
-A frame that is a check, not an instantiation, stops the walk with no
-key, so nothing is recorded: partial specialization matching,
-default-argument checking, and template template argument matching.
+Partial specialization matching, default-argument checking and
+template template argument matching supply no specialization key of
+their own. Covered concrete lookups in these frames use the outcome
+rules in §18.9.1.
 A deduction-guide transform without a guide specialization records its
 resolved alias lookups on the written alias template. This includes a
 source guide whose dependent names resolve while building the alias
@@ -6697,10 +6754,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it finds no pattern node for what it substituted,
-  while the instantiation has a key (§18.9.2) and pattern nodes are not
-  suspended: `spec` the key the row would have had, `at` the name's
-  written occurrence (or the substitution's anchor when it has none).
+  kept once) when it cannot place a concrete resolution in either
+  row table and the substitution has no exemption, with pattern nodes
+  recorded. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the specialization key the row
+  would have had, or the nearest written template if there is none. It
+  is the translation unit when a written owner cannot be identified,
+  printed as `spec=(translation unit)` in the dump.
+  This can be the source template of an instantiated member template.
+  An implicit deduction guide's default argument uses its guide
+  template as described in §18.9.2.
+  `at` is the written occurrence (or the substitution's anchor if no
+  occurrence is available). A translation-unit miss with neither
+  takes the nearest frame's valid point of instantiation, if any.
+  An overload set awaits concrete selection before its pending miss
+  is recorded.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
@@ -9011,6 +9079,17 @@ without an instantiation frame of its own: it runs suspended and records
 nothing. A repeated match of one (partial specialization, arguments)
 opens `Skip`.
 
+Class and variable partial specializations substitute their written
+argument list with an occurrence scope bounded by the template-id
+(WP-4193). The substitution consumes repeated occurrences of an
+interned dependent type in written order, including types written
+inside expression arguments. A spelling in the body, base list or
+requires-clause cannot supply an argument's row. The
+scope leaves the key's argument roots and the body's separate
+`specs()` rows intact. PCH snapshots and declaration images carry
+the bound when the producer records written references; a missing
+occurrence still yields the §18.9.1 miss when the match succeeds.
+
 Where each kind's scope opens and closes (stage 1 opens `PartialMatch`
 only):
 
@@ -9169,8 +9248,12 @@ the keyed table alone shows the opposite: the `spec=` lines of the
 whole corpus unchanged.
 
 Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
-it adds no `specs()` row and removes none. With keys on, the corpus's
-dumps differ from those with keys off only by key lines.
+it adds no `specs()` row and removes none.
+
+Turning keys on leaves the main entries and specialization rows
+unchanged. `spec_misses()` can lose a miss only when a concrete keyed
+row covers the same resolution. A partial-specialization deduction
+with keys off can likewise become a concrete keyed row with keys on.
 
 #### 18.14.9 Tests
 
@@ -10173,6 +10256,8 @@ Which lookup is a row's:
   comparison's two rows at one operator (§18.13) share its lookup.
   While an operator's or `->`'s candidate search runs, the window takes
   no notes (it is not at a name).
+  A name resolved by rebuilding an out-of-line member's leading type
+  gets the mark of the rebuilt lookup (§18.9.1).
 - **Not noted.** Lookups inside an instantiation frame (the parser is
   not at their names) and the table's own re-walks (`written_walk`,
   `fill_written_provenance`). Notes no row took

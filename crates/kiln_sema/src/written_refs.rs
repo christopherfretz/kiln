@@ -295,6 +295,36 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records a lookup resolved while rebuilding an out-of-line member's
+    /// leading type. The written spelling and declaration claim stay on
+    /// the same entry.
+    pub(crate) fn resolve_written_ci_name(
+        &mut self,
+        id: WrittenRefId,
+        node: Option<PatternNode>,
+        entity: DeclId,
+        found: Option<DeclId>,
+        expr: Option<ExprId>,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let r = *refs.get(id);
+        if r.flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let found = found.filter(|&d| d != entity);
+        refs.set_target(id, Some(entity), found, r.flags & !(REF_DEPENDENT | REF_UNRESOLVED));
+        if let Some(node) = node {
+            refs.forget_pattern_node(node, id);
+        }
+        if let Some(e) = expr {
+            self.maybe_mark_would_be_dependent(id, e);
+            self.finish_written_name_lookup(id, e);
+        } else {
+            self.fill_written_provenance(id);
+        }
+        self.mark_written_ref_now(id);
+    }
+
     fn written_expr_would_be_dependent(
         &self,
         e: ExprId,
