@@ -23,6 +23,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Diagnose conversion functions explicitly specialized after an
   instantiating use.
 
+### Fixed (WP-4103)
+
+- Parser lookahead and specialization-scope annotation now resolve members
+  and member templates declared inside explicit member class
+  specializations (including when the primary template only forward-declares
+  the member class, defines it differently, or nests it across multiple
+  member-class levels) and inside explicit/partial class template
+  specializations. Both qualified type/member lookups (in declarations,
+  parameters, `sizeof`, functional casts, and template arguments) and
+  explicit/partial specializations of those member templates now resolve
+  against the specialization's definition rather than the primary pattern.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the

@@ -155,6 +155,41 @@ pub enum NameClass {
     Dependent,
 }
 
+/// A simple type parsed read-only during parser lookahead to match an
+/// already-defined class template specialization without instantiating.
+#[derive(Clone, Debug)]
+pub enum LookaheadType {
+    /// An existing type (`QualType`: builtin, record, enum, typedef/alias).
+    Exact(QualType),
+    /// `pointee * [const] [volatile]`.
+    Pointer {
+        /// Pointee type.
+        pointee: Box<Self>,
+        /// CV-qualifiers on the pointer itself.
+        quals: Quals,
+    },
+    /// `pointee &`.
+    LValueRef(Box<Self>),
+    /// `pointee &&`.
+    RValueRef(Box<Self>),
+    /// CV-qualified inner type.
+    Qualified {
+        /// Underlying type.
+        inner: Box<Self>,
+        /// CV-qualifiers applied to `inner`.
+        quals: Quals,
+    },
+}
+
+/// A simple template argument parsed read-only during parser lookahead.
+#[derive(Clone, Debug)]
+pub enum LookaheadArg {
+    /// An integer or boolean non-type template argument value.
+    Int(i128),
+    /// A type template argument.
+    Type(LookaheadType),
+}
+
 /// An attribute argument.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AttrArg {
@@ -14834,24 +14869,189 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// The definition of the explicit specialization of class template
-    /// `tmpl` whose arguments are the integers `vals`, for the parser's
-    /// lookahead (`Parser::lookahead_explicit_spec`).
-    pub fn explicit_spec_for_int_args(&self, tmpl: DeclId, vals: &[i128]) -> Option<DeclId> {
-        use kiln_ast::templates::SpecKind;
-        use kiln_ast::types::ArgView;
+    /// Whether class template `tmpl` has any recorded specializations yet
+    /// (fast O(1) guard for the parser's lookahead).
+    pub fn has_class_specs(&self, tmpl: DeclId) -> bool {
+        !self.ast.templates.specs_of(self.ast.first(tmpl)).is_empty()
+    }
+
+    /// The definition of an already-defined specialization of class template
+    /// `tmpl` whose canonical arguments match `lookahead_args`, for the
+    /// parser's read-only lookahead (`Parser::lookahead_existing_spec`,
+    /// WP-4103). Matches both explicit specializations (`template<> struct
+    /// O<int> { ... };`) and already-instantiated specializations (e.g.
+    /// `O<int>` whose member `O<int>::Regular` is explicitly specialized).
+    pub fn existing_spec_for_lookahead_args(
+        &self,
+        tmpl: DeclId,
+        lookahead_args: &[LookaheadArg],
+    ) -> Option<DeclId> {
         let types = &self.ast.types;
         let first = self.ast.first(tmpl);
         let s = self.ast.templates.specs_of(first).iter().copied().find(|&s| {
             let Some((_, i)) = self.ast.spec_info(s) else { return false };
+            if self.ast.definition(s).is_none() {
+                return false;
+            }
             let args = types.args(types.canonical_args(i.args));
-            i.kind == SpecKind::ExplicitSpecialization
-                && args.len() == vals.len()
-                && args.iter().zip(vals).all(|(a, &v)| {
-                    matches!(a.view(), ArgView::Value { value, .. } if self.const_int(value) == Some(v))
-                })
+            args.len() == lookahead_args.len()
+                && args
+                    .iter()
+                    .zip(lookahead_args)
+                    .all(|(&a, expected)| self.matches_lookahead_arg(a, expected))
         })?;
         self.ast.definition(s)
+    }
+
+    fn matches_lookahead_arg(
+        &self,
+        actual: kiln_ast::types::TemplateArg,
+        expected: &LookaheadArg,
+    ) -> bool {
+        use kiln_ast::types::ArgView;
+        match (actual.view(), expected) {
+            (ArgView::Value { value, .. }, LookaheadArg::Int(v)) => {
+                self.const_int(value) == Some(*v)
+            }
+            (ArgView::Type(ty), LookaheadArg::Type(lt)) => {
+                self.matches_lookahead_type(ty, lt, Quals::NONE)
+            }
+            _ => false,
+        }
+    }
+
+    fn matches_lookahead_type(
+        &self,
+        actual: QualType,
+        expected: &LookaheadType,
+        extra_quals: Quals,
+    ) -> bool {
+        let actual = self.ast.types.canonical(actual);
+        match expected {
+            LookaheadType::Qualified { inner, quals } => {
+                self.matches_lookahead_type(actual, inner, extra_quals | *quals)
+            }
+            LookaheadType::Exact(ty) => {
+                let mut exp = self.ast.types.canonical(*ty);
+                if !extra_quals.is_empty() {
+                    if self.ast.types.is_array(exp) {
+                        return false;
+                    }
+                    if !self.ast.types.is_reference(exp) {
+                        let q = exp.quals() | extra_quals;
+                        exp = QualType::new(exp.ty(), q.bits());
+                    }
+                }
+                actual == exp
+            }
+            LookaheadType::Pointer { pointee, quals } => {
+                actual.quals() == (*quals | extra_quals)
+                    && matches!(
+                        self.ast.types.view(actual.ty()),
+                        TypeView::Pointer(p)
+                            if self.matches_lookahead_type(p, pointee, Quals::NONE)
+                    )
+            }
+            LookaheadType::LValueRef(pointee) => {
+                actual.quals().is_empty()
+                    && matches!(
+                        self.ast.types.view(actual.ty()),
+                        TypeView::LValueRef(p)
+                            if self.matches_lookahead_type(p, pointee, Quals::NONE)
+                    )
+            }
+            LookaheadType::RValueRef(pointee) => {
+                actual.quals().is_empty()
+                    && matches!(
+                        self.ast.types.view(actual.ty()),
+                        TypeView::RValueRef(p)
+                            if self.matches_lookahead_type(p, pointee, Quals::NONE)
+                    )
+            }
+        }
+    }
+
+    /// When `q` is a member class of a non-current class template's primary
+    /// pattern (e.g. `D<N>::Regular` or `B<T>::Mid::Regular`) and `name` was
+    /// not found in `q` itself (for example `q` is only forward-declared),
+    /// looks `name` up in the corresponding member class of each recorded
+    /// specialization and partial specialization of the enclosing template
+    /// (analogous to [`Self::specialization_member`] for `X<args>::name`).
+    /// Returns `None` if no specialization defines `name` or if two
+    /// specializations disagree on its [`NameClass`] kind, so the parser's
+    /// `template_scope_end` / `annotate_template_scope` resolves the real
+    /// specialization instead (WP-4103).
+    fn classify_pattern_member_in_specs(&self, q: DeclId, name: Symbol) -> Option<NameClass> {
+        if self.kind_of(q) != DeclKind::CXXRecord {
+            return None;
+        }
+        let mut path = Vec::new();
+        let mut cur = q;
+        let mut tmpl = None;
+        for _ in 0..64 {
+            let seg = self.ast.decls.get(cur).name().as_ident()?;
+            path.push(seg);
+            let parent = self.ast.decls.get(cur).ctx()?;
+            if self.kind_of(parent) != DeclKind::CXXRecord {
+                return None;
+            }
+            if let Some(t) = self.ast.described_template(self.ast.first(parent))
+                && self.kind_of(t) == DeclKind::ClassTemplate
+            {
+                if self.may_name_current_instantiation(t) {
+                    return None;
+                }
+                tmpl = Some(t);
+                break;
+            }
+            cur = parent;
+        }
+        let tmpl = tmpl?;
+        path.reverse();
+        let first = self.ast.first(tmpl);
+        let t = &self.ast.templates;
+        let specs = t.specs_of(first).iter().copied();
+        let partials = t.partials_of(first).iter().filter_map(|&i| t.partial(i).map(|p| p.partial));
+        let mut found_class: Option<NameClass> = None;
+        for s in specs.chain(partials) {
+            let Some(mut ctx) = self.ast.definition(s) else { continue };
+            let mut ok = true;
+            for &seg in &path {
+                let Some(next) = self
+                    .lookup_qualified(ctx, seg, LookupKind::Ordinary)
+                    .decls
+                    .into_iter()
+                    .find(|&d| self.kind_of(self.ast.strip_shadow(d)) == DeclKind::CXXRecord)
+                    .and_then(|d| self.ast.definition(self.ast.strip_shadow(d)))
+                else {
+                    ok = false;
+                    break;
+                };
+                ctx = next;
+            }
+            if !ok {
+                continue;
+            }
+            let Some(d) =
+                self.lookup_qualified(ctx, name, LookupKind::Ordinary).decls.first().copied()
+            else {
+                continue;
+            };
+            let k = self.kind_of(self.ast.strip_shadow(d));
+            let c = match k {
+                DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate => NameClass::TypeTemplate(d),
+                DeclKind::VarTemplate => NameClass::VarTemplate(d),
+                DeclKind::FunctionTemplate => NameClass::FunctionTemplate(d),
+                _ if is_type_kind(k) => NameClass::Type(QualType::DEPENDENT, d),
+                _ => NameClass::Value(d),
+            };
+            match found_class {
+                None => found_class = Some(c),
+                Some(prev) if same_name_class_kind(prev, c) => {}
+                Some(_) => return None,
+            }
+        }
+        found_class
     }
 
     /// `sizeof(name)` for the parser's lookahead: `name` names a variable
@@ -14999,9 +15199,13 @@ impl Sema<'_, '_> {
         if found.decls.is_empty()
             && let Some(q) = qualifier
             && self.kind_of(q) == DeclKind::CXXRecord
-            && self.has_dependent_bases(q)
         {
-            return NameClass::Dependent;
+            if self.has_dependent_bases(q) {
+                return NameClass::Dependent;
+            }
+            if let Some(c) = self.classify_pattern_member_in_specs(q, name) {
+                return c;
+            }
         }
         self.classify_found(&found)
     }
@@ -17517,5 +17721,18 @@ fn is_global_alloc_op(op: Option<OverloadedOperator>) -> bool {
                 | OverloadedOperator::Delete
                 | OverloadedOperator::ArrayDelete
         )
+    )
+}
+
+/// Whether two [`NameClass`] results agree on their syntactic kind for
+/// lookahead disambiguation across multiple specializations of a member class.
+fn same_name_class_kind(a: NameClass, b: NameClass) -> bool {
+    matches!(
+        (a, b),
+        (NameClass::Type(..), NameClass::Type(..))
+            | (NameClass::TypeTemplate(_), NameClass::TypeTemplate(_))
+            | (NameClass::VarTemplate(_), NameClass::VarTemplate(_))
+            | (NameClass::FunctionTemplate(_), NameClass::FunctionTemplate(_))
+            | (NameClass::Value(_), NameClass::Value(_))
     )
 }
