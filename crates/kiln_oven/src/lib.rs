@@ -573,25 +573,6 @@ pub trait SemaBridge {
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         let _ = (t, v);
     }
-    /// Exact-path semantic-read hook: records that constant evaluation read
-    /// declaration `d` (enumerator, non-local variable, or `constexpr`
-    /// function/constructor/destructor). Default no-op when recording is off.
-    fn note_const_read(&mut self, d: DeclId) {
-        let _ = d;
-    }
-    /// Exact-path semantic-read hook: records that constant evaluation queried
-    /// the layout (`sizeof`/`alignof`/`__datasizeof`/`offsetof`) of type `ty`.
-    fn note_layout_read(&mut self, ty: QualType) {
-        let _ = ty;
-    }
-    /// Exact-path semantic-read hook: opens an explicit reader scope for
-    /// function `def` while compiling its bytecode body so reads inside `def`
-    /// are attributed to `def`.
-    fn push_const_reader(&mut self, def: DeclId) {
-        let _ = def;
-    }
-    /// Closes the reader scope opened by [`Self::push_const_reader`].
-    fn pop_const_reader(&mut self) {}
     /// The type `t&` (interned in the bridge's AST): the type of the
     /// address a glvalue immediate invocation's value is frozen as
     /// ([`Oven::evaluate`], WP-640). A bridge without a mutable AST

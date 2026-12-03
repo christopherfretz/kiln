@@ -91,6 +91,7 @@ mod internal_linkage;
 mod jump_scope;
 mod kind_conflict;
 pub mod lambda;
+mod layout;
 pub mod literal;
 mod literal_op;
 mod local_friend;
@@ -208,6 +209,7 @@ pub use kiln_oven::{
 pub use kiln_oven::{HostCalls, HostError, HostOut};
 pub use modules::{ModuleAmbientSnapshot, ModulePhase};
 pub use never_constant::BuiltinQuery;
+pub use oven_bridge::EvalAnswer;
 pub use pragma_pack::{OrderedPragmaEvent, OrderedPragmaKind};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
 pub use scope::ScopeKind;
@@ -277,13 +279,10 @@ pub struct Sema<'a, 'sm> {
     /// The full target description (layout for `sizeof`/`alignof`,
     /// spec/abi.md).
     pub abi: Target,
-    /// The class layouts computed for the deallocation-function lookup of
-    /// virtual destructors ([`Sema::complete_class_align`]), kept between
-    /// classes so a class lattice is laid out once rather than once per
-    /// class (WP-450). It holds complete classes only (a class still being
-    /// defined is laid out over it but not kept, WP-428), and a complete
-    /// class's layout never changes within the TU.
-    pub(crate) layout_cache: kiln_abi::LayoutCache,
+    /// The sealed class layout cache ([`layout::SealedLayoutCache`]),
+    /// accessible exclusively through [`layout`] so every layout query (hit or
+    /// miss) records its answer into the active reader's `layout_digest`.
+    pub(crate) layout_cache: layout::SealedLayoutCache,
     /// The named sections seen, each with the first declaration placed in
     /// it and its flags (clang `ASTContext::SectionInfos`; [`section`]).
     pub(crate) sections: kiln_source::fx::FxHashMap<Box<[u8]>, section::SectionInfo>,
@@ -1640,7 +1639,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             diags,
             target,
             abi,
-            layout_cache: kiln_abi::LayoutCache::default(),
+            layout_cache: layout::SealedLayoutCache::default(),
             sections: kiln_source::fx::FxHashMap::default(),
             ambient: ambient::Ambient::default(),
             no_sanitize_not_global: kiln_source::fx::FxHashMap::default(),

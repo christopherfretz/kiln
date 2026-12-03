@@ -96,7 +96,6 @@ impl Sema<'_, '_> {
         }
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         cand.ics = start..start;
-        self.push_ovl_read_scope();
         if nargs > nparams && !variadic {
             cand.viable = false;
             cand.failure =
@@ -168,7 +167,6 @@ impl Sema<'_, '_> {
             // viable.
             self.candidate_enable_if(&mut cand, set, &params, oper_fn, explicit_obj);
         }
-        self.pop_ovl_read_scope();
         cand.ics.end = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         set.params = params;
         set.cands.push(cand);
@@ -519,22 +517,6 @@ impl Sema<'_, '_> {
     /// ambiguity.
     pub(crate) fn best_viable(&self, set: &mut OverloadCandidateSet) -> OvlOutcome {
         let r = self.best_viable_of(set);
-        if self.ast.decl_extents.is_on() {
-            use kiln_ast::exact_map::ReferentReadKind;
-            for c in &set.cands {
-                if let Some(f) = c.decl {
-                    self.note_semantic_read(f, ReferentReadKind::OverloadOutcome);
-                    if let Some(ctx) = self.ast.decls.get(f).ctx()
-                        && self.ast.decls.get(ctx).kind() == DeclKind::CXXRecord
-                    {
-                        self.note_semantic_read(ctx, ReferentReadKind::OverloadOutcome);
-                    }
-                }
-                if c.decl != Some(c.found) {
-                    self.note_semantic_read(c.found, ReferentReadKind::OverloadOutcome);
-                }
-            }
-        }
         #[cfg(feature = "op-stats")]
         {
             let win = match r {

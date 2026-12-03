@@ -24,9 +24,9 @@ use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::DeclKind;
 pub use kiln_ast::exact_map::{
-    DeclMap, EditValidationError, FileEdit, FileIdentity, FloorViolation, MappedNsLookupEntry,
-    MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind, NsLookupResult, ReferentReadKind,
-    SemanticRead, TextReplacement, UnmappedReason,
+    AnswerLog, DeclAnswers, DeclMap, EditValidationError, FileEdit, FileIdentity, FloorViolation,
+    MappedNsLookupEntry, MappedNsLookupResult, MovedDecl, NsLookupEntry, NsLookupKind,
+    NsLookupResult, ReferentReadKind, TextReplacement, UnmappedReason, UnmappedReferent,
 };
 use kiln_ast::exact_map::{
     ResolvedFileEdit, ResolvedMove, build_file_id_map, file_identity_in_sm, file_identity_of_path,
@@ -170,10 +170,9 @@ pub struct ExactPathConfig {
     /// `std::source_location`, contracts, `std::meta::source_location_of`,
     /// `[[gnu::annotate]]`) recorded during `P` (Rule C-sema).
     sema_pos_reads: Vec<PortablePosRead>,
-    /// Exact semantic reads recorded on `P` (`ConstantValue`, `Layout`,
-    /// `AccessOrSatisfaction`, `OverloadOutcome`) for `DeclMap` `I-reads`
-    /// propagation (WP-3994 r6 MED-1).
-    semantic_reads: Vec<SemanticRead>,
+    /// Per-declaration semantic answer log recorded on `P` (`R-value`,
+    /// `R-layout`, `R-sat`) for `DeclMap` `R-equal` comparison (WP-3994 r7).
+    answers: AnswerLog,
     /// Ordered `#pragma clang diagnostic` / `#pragma GCC diagnostic` state
     /// transition points recorded during `P` (Rule S-state).
     diag_pragma_points: Vec<(Loc, u128)>,
@@ -348,7 +347,7 @@ impl ExactPathConfig {
         let (macro_uses, macro_use_names) = collect_macro_uses(fe);
         let (counter_uses, pp_coord_uses) = collect_builtin_macro_uses(fe);
         let sema_pos_reads = collect_sema_pos_reads(fe);
-        let semantic_reads = fe.semantic_reads.to_vec();
+        let answers = fe.answers.clone();
         let diag_pragma_points = fe.diags.pragma_state_digest_points();
         Self {
             driver_mode: a.mode,
@@ -395,7 +394,7 @@ impl ExactPathConfig {
             counter_uses,
             pp_coord_uses,
             sema_pos_reads,
-            semantic_reads,
+            answers,
             diag_pragma_points,
             p_error_count: fe.diags.error_count(),
             p_error_diags: collect_error_multiset(fe.error_diags),
@@ -1179,6 +1178,10 @@ pub struct ExactPathUnit<'r, 'sm> {
     /// coordinate builtins + semantic coordinate reads, whether or not their
     /// value changed).
     pub coordinate_read_count: u64,
+    /// Per-unit count of unmapped declarations with
+    /// [`UnmappedReason::ReferentUnmapped`] whose referent is
+    /// [`UnmappedReferent::Unattributed`].
+    pub unattributed_referent_count: u32,
 }
 
 impl ExactPathUnit<'_, '_> {
@@ -1249,6 +1252,10 @@ pub struct ExactPathReport<R> {
     /// coordinate builtins + semantic coordinate reads, whether or not their
     /// value changed).
     pub coordinate_read_count: u64,
+    /// Per-unit count of unmapped declarations with
+    /// [`UnmappedReason::ReferentUnmapped`] whose referent is
+    /// [`UnmappedReferent::Unattributed`].
+    pub unattributed_referent_count: u32,
 }
 
 /// Re-parses the edited program `P'` under the exact same TU configuration as
@@ -1448,14 +1455,15 @@ pub fn run_exact_path<R: Send>(
             // Deny by default (symmetric multiset): refuse if P's error
             // diagnostic multiset differs from P's in either direction.
             check_p_prime_error_multiset(p_ast, p_config, fe_prime)?;
-            let decl_map = DeclMap::build_with_reads(
+            let decl_map = DeclMap::build_with_answers(
                 p_ast,
                 p_sm,
                 fe_prime.ast,
                 fe_prime.sm,
                 &resolved_edits,
                 &resolved_moves,
-                &p_config.semantic_reads,
+                &p_config.answers,
+                fe_prime.answers,
             );
             if let Some(floor) = edit.paste_floor {
                 validate_paste_floor_in_p_prime(
@@ -1470,12 +1478,14 @@ pub fn run_exact_path<R: Send>(
                 )
                 .map_err(ExactPathError::FloorViolation)?;
             }
+            let unattributed_referent_count = decl_map.unattributed_referent_count();
             let unit = ExactPathUnit {
                 front_end: fe_prime,
                 decl_map: &decl_map,
                 line_file_notes: &line_file_notes,
                 kept_line_shifts: &kept_line_shifts,
                 coordinate_read_count,
+                unattributed_referent_count,
             };
             let value = f(&unit);
             Ok::<(R, DeclMap, Vec<MovedLineFileNote>, Vec<KeptLineShift>, u64), ExactPathError>((
@@ -1525,12 +1535,15 @@ pub fn run_exact_path<R: Send>(
         first_error: raw.first_error,
         overlay_failures: raw.overlay_failures,
     };
+    let unattributed_referent_count =
+        decl_map.as_ref().map_or(0, DeclMap::unattributed_referent_count);
     Ok(ExactPathReport {
         report,
         decl_map,
         line_file_notes,
         kept_line_shifts,
         coordinate_read_count,
+        unattributed_referent_count,
     })
 }
 
@@ -3983,7 +3996,7 @@ fn check_exact_path_config(
         counter_uses: _,
         pp_coord_uses: _,
         sema_pos_reads: _,
-        semantic_reads: _,
+        answers: _,
         diag_pragma_points: _,
         p_error_count: _,
         p_error_diags: _,

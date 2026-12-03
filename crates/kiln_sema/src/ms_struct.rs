@@ -143,7 +143,7 @@ impl Sema<'_, '_> {
         if !self.ast.is_ms_struct(r) {
             return false;
         }
-        let Some((bytes, _)) = crate::target::size_align(&self.ast, ty, self.abi()) else {
+        let Some((bytes, _)) = self.query_type_size_align_ref(ty) else {
             return false;
         };
         let bits = bytes * 8;

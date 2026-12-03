@@ -83,50 +83,35 @@ impl Sema<'_, '_> {
     pub(crate) fn check_concept(&mut self, c: DeclId, args: ArgListId, loc: Loc) -> SatId {
         let _t = self.trace_satisfaction(loc);
         let c = self.ast.first(c);
-        self.note_semantic_read(c, kiln_ast::exact_map::ReferentReadKind::AccessOrSatisfaction);
         let key = (c, self.ast.types.canonical_args(args));
-        if let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
-            self.inst.concepts.counters.cache_hits += 1;
-            self.replay_sat_reads(key);
-            // Checked by an earlier unit of an evaluation session's run:
-            // this check reaches it (spec/eval-session.md §5.1 `Sat`).
-            if self.eval_replay.is_some() {
-                self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
+        self.query_sat_cached(key, true, loc, c, args, |s| {
+            if s.inst.concepts.checking.contains(&key) {
+                let d =
+                    s.diag(DiagId::sema_constraint_depends_on_self, loc).arg(s.spec_name(c, args));
+                s.emit(d);
+                let id = s.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
+                return (id, false);
             }
-            return id;
-        }
-        if self.inst.concepts.checking.contains(&key) {
-            let d = self
-                .diag(DiagId::sema_constraint_depends_on_self, loc)
-                .arg(self.spec_name(c, args));
-            self.emit(d);
-            return self.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
-        }
-        self.inst.concepts.counters.count += 1;
-        let Some(e) = self.ast.template_info(c).and_then(|i| i.constraint) else {
-            let id = self.inst.concepts.push(Satisfaction { ok: true, records: Vec::new() });
-            self.inst.concepts.sat_cache.insert(key, id);
-            return id;
-        };
-        let depth = self.template_param_depth(c);
-        let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
-        let levels = self.prior_levels(c, depth, &a);
-        let printed = self.diags.error_count();
-        self.inst.concepts.checking.push(key);
-        self.push_sat_read_capture();
-        let s = self.satisfy(c, &[e], &levels, args, loc, Some(key));
-        self.inst.concepts.checking.pop();
-        let hard_err = !s.ok && s.records.is_empty();
-        let id = self.inst.concepts.push(s);
-        // Clang 22 caches hard-error satisfaction once a diagnostic was
-        // printed; clang 19 re-checks on each use. Never cache a hard error
-        // that emitted no diagnostic (e.g. held in a speculative capture).
-        let cached = !hard_err || (self.clang_compat >= 22 && self.diags.error_count() > printed);
-        self.pop_sat_read_capture(cached.then_some(key));
-        if cached {
-            self.inst.concepts.sat_cache.insert(key, id);
-        }
-        id
+            s.inst.concepts.counters.count += 1;
+            let Some(e) = s.ast.template_info(c).and_then(|i| i.constraint) else {
+                let id = s.inst.concepts.push(Satisfaction { ok: true, records: Vec::new() });
+                return (id, true);
+            };
+            let depth = s.template_param_depth(c);
+            let a: Vec<TemplateArg> = s.ast.types.args(args).to_vec();
+            let levels = s.prior_levels(c, depth, &a);
+            let printed = s.diags.error_count();
+            s.inst.concepts.checking.push(key);
+            let sat = s.satisfy(c, &[e], &levels, args, loc, Some(key));
+            s.inst.concepts.checking.pop();
+            let hard_err = !sat.ok && sat.records.is_empty();
+            let id = s.inst.concepts.push(sat);
+            // Clang 22 caches hard-error satisfaction once a diagnostic was
+            // printed; clang 19 re-checks on each use. Never cache a hard error
+            // that emitted no diagnostic (e.g. held in a speculative capture).
+            let cached = !hard_err || (s.clang_compat >= 22 && s.diags.error_count() > printed);
+            (id, cached)
+        })
     }
 
     /// Checks the associated constraints of template `tmpl` (or of a
@@ -175,53 +160,43 @@ impl Sema<'_, '_> {
             || (local_member_fixed
                 && !self.levels_dependent(levels)
                 && self.inst.concepts.partial_access.is_none());
-        if cacheable && let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
-            self.inst.concepts.counters.cache_hits += 1;
-            self.replay_sat_reads(key);
-            if self.eval_replay.is_some() {
-                self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
+        self.query_sat_cached(key, cacheable, loc, tmpl, shown, |s| {
+            // A constraint whose satisfaction needs itself (a constructor
+            // template constrained on `__is_constructible` of its own class,
+            // asked for the same arguments) is unsatisfied, as in clang's
+            // `err_constraint_depends_on_self`, instead of recursing forever.
+            if cacheable && s.inst.concepts.checking.contains(&key) {
+                let d = s
+                    .diag(DiagId::sema_constraint_depends_on_self, s.expr_loc(exprs[0]))
+                    .arg(s.expr_text_as_written(exprs[0]));
+                s.emit(d);
+                let id = s.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
+                return (id, false);
             }
-            return id;
-        }
-        // A constraint whose satisfaction needs itself (a constructor
-        // template constrained on `__is_constructible` of its own class,
-        // asked for the same arguments) is unsatisfied, as in clang's
-        // `err_constraint_depends_on_self`, instead of recursing forever.
-        if cacheable && self.inst.concepts.checking.contains(&key) {
-            let d = self
-                .diag(DiagId::sema_constraint_depends_on_self, self.expr_loc(exprs[0]))
-                .arg(self.expr_text_as_written(exprs[0]));
-            self.emit(d);
-            return self.inst.concepts.push(Satisfaction { ok: false, records: Vec::new() });
-        }
-        self.inst.concepts.counters.count += 1;
-        if cacheable {
-            self.inst.concepts.checking.push(key);
-        }
-        let printed = self.diags.error_count();
-        let sfinae_before = self.sfinae_errors();
-        self.push_sat_read_capture();
-        let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
-        if cacheable {
-            self.inst.concepts.checking.pop();
-        }
-        let hard_err = !s.ok && s.records.is_empty();
-        let id = self.inst.concepts.push(s);
-        // Clang 22 caches hard-error satisfaction once a diagnostic was
-        // printed; clang 19 re-checks on each use. Never cache a hard error
-        // that emitted no diagnostic (e.g. held in a speculative capture).
-        let cache_ok = if hard_err {
-            self.clang_compat >= 22 && self.diags.error_count() > printed
-        } else {
-            // A non-hard satisfaction that printed an error is cached on
-            // purpose, since the program already fails.
-            levels.levels.len() == 1 || self.sfinae_errors() == sfinae_before
-        };
-        self.pop_sat_read_capture((cacheable && cache_ok).then_some(key));
-        if cacheable && cache_ok {
-            self.inst.concepts.sat_cache.insert(key, id);
-        }
-        id
+            s.inst.concepts.counters.count += 1;
+            if cacheable {
+                s.inst.concepts.checking.push(key);
+            }
+            let printed = s.diags.error_count();
+            let sfinae_before = s.sfinae_errors();
+            let sat = s.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
+            if cacheable {
+                s.inst.concepts.checking.pop();
+            }
+            let hard_err = !sat.ok && sat.records.is_empty();
+            let id = s.inst.concepts.push(sat);
+            // Clang 22 caches hard-error satisfaction once a diagnostic was
+            // printed; clang 19 re-checks on each use. Never cache a hard error
+            // that emitted no diagnostic (e.g. held in a speculative capture).
+            let cache_ok = if hard_err {
+                s.clang_compat >= 22 && s.diags.error_count() > printed
+            } else {
+                // A non-hard satisfaction that printed an error is cached on
+                // purpose, since the program already fails.
+                levels.levels.len() == 1 || s.sfinae_errors() == sfinae_before
+            };
+            (id, cache_ok)
+        })
     }
 
     /// clang's `CheckConstraintSatisfaction` time-trace event (spec/driver.md

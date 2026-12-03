@@ -4882,7 +4882,7 @@ impl Sema<'_, '_> {
         if !kiln_abi::asm::is_valid_register_name(arch, &name) {
             self.emit(self.diag(DiagId::sema_asm_unknown_register_name, loc).arg(name));
         } else if !self.in_local_scope() && !self.is_dependent_type(ty) {
-            let bits = target::size_align(&self.ast, ty, self.abi()).map(|(s, _)| s * 8);
+            let bits = self.query_type_size_align_ref(ty).map(|(s, _)| s * 8);
             let size = bits.map(|b| kiln_abi::asm::global_register_size_mismatch(arch, &name, b));
             let unreserved =
                 self.clang_compat >= 22 && !kiln_abi::asm::global_register_reserved_22(arch, &name);
@@ -14866,7 +14866,7 @@ impl Sema<'_, '_> {
         if self.is_dependent_type(ty) || self.ast.types.is_reference(ty) {
             return None;
         }
-        let (size, _) = target::size_align(&self.ast, ty, &self.abi)?;
+        let (size, _) = self.query_type_size_align_ref(ty)?;
         Some(i128::from(size))
     }
 

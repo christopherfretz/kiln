@@ -1967,9 +1967,11 @@ impl Parser<'_, '_> {
         let wmark = self.member_ref_mark;
         self.member_ref_mark = self.s.written_ref_mark();
         // The member's first token (spec/ast.md §19.3).
+        let read_mark = self.s.decl_read_scope_mark();
         self.ext_lead();
         self.parse_member_declaration_inner();
         self.ext_drop_lead();
+        self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
         self.member_depr = saved;
         self.s.end_delayed_deprecation_to(level, None);

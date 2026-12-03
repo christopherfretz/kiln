@@ -1218,7 +1218,6 @@ impl Oven {
         let std_construct =
             is_std_named(ast, def, "construct_at") || is_std_named(ast, def, "__construct_at");
         let base_obj = self.funcs[idx as usize].base_obj;
-        b.push_const_reader(def);
         let mut c = Compiler::new(self, b);
         c.base_obj = base_obj;
         c.std_ice = std_ice;
@@ -1326,7 +1325,6 @@ impl Oven {
         }
         let end = c.o.code.len();
         let nregs = c.end_unit();
-        c.b.pop_const_reader();
         let this_reg = c.this_reg;
         let memo = c.o.budget.memo_entries > 0
             && !c.uses_cc
@@ -4844,11 +4842,9 @@ impl Compiler<'_> {
                 if let Some(v) = ast.decls.enumerator(d).and_then(|x| x.value) {
                     let bits = ast.consts.scalar(v).and_then(|s| scalar_bits(&s)).unwrap_or(0);
                     let (w, s) = int_of(self.kind(ty)).unwrap_or((64, true));
-                    self.b.note_const_read(d);
                     self.konst(dst, crate::arith::canon(bits, w, s));
                     self.emit_note_rejected(rej);
                 } else if ast.decls.get(d).kind().is_function() {
-                    self.b.note_const_read(d);
                     let f = self.o.func_index(self.b.ast(), d);
                     self.konst(dst, u128::from(fn_ptr(f)));
                     self.emit_note_rejected(rej);
@@ -4868,11 +4864,9 @@ impl Compiler<'_> {
                 let rej = self.o.eval_rejected_member(self.b.ast(), e);
                 self.emit_note_rejected(rej);
                 let ast = self.ast();
-                let ed = ast.exprs.decl(e);
-                let v = ast.decls.enumerator(ed).and_then(|x| x.value);
+                let v = ast.decls.enumerator(ast.exprs.decl(e)).and_then(|x| x.value);
                 let bits = v.and_then(|v| ast.consts.scalar(v)).and_then(|s| scalar_bits(&s));
                 let base = ast.exprs.operand(e);
-                self.b.note_const_read(ed);
                 let m = self.next;
                 if self.node(e).has(kiln_ast::expr::ExprFlags::ARROW) {
                     self.rv(base);
@@ -4889,15 +4883,9 @@ impl Compiler<'_> {
                 self.trap(e, "");
             }
             ExprKind::OffsetOfExpr if self.ast().exprs.offsetof_layout(e).is_some() => {
-                if let Some((qt, _)) = self.ast().exprs.offsetof_designator(e) {
-                    self.b.note_layout_read(qt);
-                }
                 self.offsetof_steps(e, dst, ty);
             }
             ExprKind::OffsetOfExpr => {
-                if let Some((qt, _)) = self.ast().exprs.offsetof_designator(e) {
-                    self.b.note_layout_read(qt);
-                }
                 let v = u128::from(self.ast().exprs.offsetof_value(e));
                 let (w, s) = int_of(self.kind(ty)).unwrap_or((64, false));
                 self.konst(dst, crate::arith::canon(v, w, s));
@@ -5075,7 +5063,6 @@ impl Compiler<'_> {
         if matches!(kind, TraitKind::SizeOf | TraitKind::DataSizeOf) && is_vla(ast, q) {
             return self.throw_invalid(e);
         }
-        self.b.note_layout_read(q);
         // `alignof e` naming a variable or data member is that
         // declaration's alignment (clang `GetAlignOfExpr`): an `alignas`
         // on it counts.
@@ -6677,7 +6664,6 @@ impl Compiler<'_> {
                 } else {
                     self.o.global_index(self.b.ast(), d)
                 };
-                self.b.note_const_read(d);
                 let r = self.reg();
                 self.emit_at(Op::GlobalAddr, 0, &[r, g], e);
                 if is_reference_var(self.b.ast(), d) {

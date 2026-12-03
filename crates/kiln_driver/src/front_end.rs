@@ -274,9 +274,10 @@ pub struct FrontEnd<'r, 'sm> {
     /// Rule C-sema semantic coordinate reads logged when §19 declaration
     /// extents are enabled (empty otherwise; WP-3994).
     pub pos_reads: &'r [kiln_sema::PosRead],
-    /// Exact semantic reads recorded while checking declarations when §19
-    /// declaration extents are enabled (spec/ast.md §4.3.3, WP-3994 r6 MED-1).
-    pub semantic_reads: &'r [kiln_ast::exact_map::SemanticRead],
+    /// Per-declaration semantic answer log recorded while checking
+    /// declarations when §19 declaration extents are enabled
+    /// (spec/ast.md §4.3.3, WP-3994 r7).
+    pub answers: &'r kiln_ast::exact_map::AnswerLog,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
@@ -650,7 +651,7 @@ impl Hooks<'_> {
             ambient_log: &unit.tu.ambient_log,
             ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
             pos_reads: &unit.tu.pos_reads,
-            semantic_reads: &unit.tu.semantic_reads,
+            answers: &unit.tu.answers,
             ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,

@@ -278,12 +278,12 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return false;
         }
-        let Some((size, align)) = crate::target::size_align(&self.ast, first_ty, self.abi()) else {
+        let Some((size, align)) = self.query_type_size_align_ref(first_ty) else {
             return false;
         };
         for &f in &fields {
             let Some(ty) = self.ast.decls.get(f).ty() else { return false };
-            let Some((fs, fa)) = crate::target::size_align(&self.ast, ty, self.abi()) else {
+            let Some((fs, fa)) = self.query_type_size_align_ref(ty) else {
                 return false;
             };
             if fs != size || fa > align {

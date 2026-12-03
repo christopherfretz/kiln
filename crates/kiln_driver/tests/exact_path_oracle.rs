@@ -3437,14 +3437,14 @@ fn stage1_attack_mutual_refs_referent_unmapped_depth_cap_and_tier3() {
                     Some(UnmappedReason::ReferentUnmapped {
                         referent,
                         read: kiln_driver::exact_path::ReferentReadKind::Signature,
-                    }) if referent == mac_t
+                    }) if referent == kiln_driver::exact_path::UnmappedReferent::Decl(mac_t)
                 ));
                 assert!(matches!(
                     map.unmapped_reason(ue),
                     Some(UnmappedReason::ReferentUnmapped {
                         referent,
                         read: kiln_driver::exact_path::ReferentReadKind::Signature,
-                    }) if referent == edit_t
+                    }) if referent == kiln_driver::exact_path::UnmappedReferent::Decl(edit_t)
                 ));
                 assert!(map.get(pk).is_some(), "unaffected pure_kept must stay mapped");
             },
@@ -5054,16 +5054,32 @@ fn stage1_review_tier3_default_arg_and_enumerator_rebind_on_unmoved() {
         },
         |p_ast, _, map| {
             let u_fn = named(p_ast, DeclKind::Function, "u")[0];
+            let e_enum = named(p_ast, DeclKind::Enum, "E")[0];
             let k_enum = named(p_ast, DeclKind::EnumConstant, "k")[0];
-            // STAGE-H: flip to assert stage-H verdict Changed for `val` written-ref
-            // inside `u`'s default argument and `k`'s enumerator initializer.
+            // STAGE-H: `u`'s unevaluated default argument stays mapped here until
+            // written-ref projection checks it; under r7 `R-equal` + stored-value
+            // comparison, `E` is evicted as `ReferentUnmapped(ConstantValue)` because
+            // its enumerator `k` changed value from `2` to `1`, cascading `OwnerUnmapped`
+            // to `k`.
             assert!(
                 map.get(u_fn).is_some(),
                 "Tier 3: unmoved decl with rebound default argument stays mapped in Stage 1/2"
             );
             assert!(
-                map.get(k_enum).is_some(),
-                "Tier 3: unmoved enumerator with rebound initializer stays mapped in Stage 1/2"
+                matches!(
+                    map.unmapped_reason(e_enum),
+                    Some(UnmappedReason::ReferentUnmapped {
+                        read: kiln_ast::exact_map::ReferentReadKind::ConstantValue,
+                        ..
+                    })
+                ),
+                "r7: enum `E` whose enumerator value changed (2 -> 1) is evicted: {:?}",
+                map.unmapped_reason(e_enum)
+            );
+            assert_eq!(
+                map.unmapped_reason(k_enum),
+                Some(UnmappedReason::OwnerUnmapped),
+                "r7: enumerator `k` cascades OwnerUnmapped from evicted enum `E`"
             );
         },
     );
@@ -7555,7 +7571,21 @@ fn stage2_r5_rule_c_probes_l1_to_l7_and_t1_t2_c5() {
                 &edit,
                 |u| {
                     assert!(u.decl_map.get(x).is_some());
-                    assert!(u.decl_map.get(k).is_some());
+                    // Under r7 R-equal + stored-value comparison, `k` (`constexpr int k = __LINE__`)
+                    // changed constant value from 3 to 2 due to the line shift, so it is evicted
+                    // as ReferentUnmapped(ConstantValue) while `kept_line_shifts` still reports
+                    // the shift.
+                    assert!(
+                        matches!(
+                            u.decl_map.unmapped_reason(k),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: kiln_ast::exact_map::ReferentReadKind::ConstantValue,
+                                ..
+                            })
+                        ),
+                        "L1: `k` changed constant value (3 -> 2), expected ReferentUnmapped(ConstantValue), got {:?}",
+                        u.decl_map.unmapped_reason(k)
+                    );
                     assert!(u.line_file_notes.is_empty());
                     assert_eq!(u.coordinate_read_count, 1);
                     assert_eq!(u.kept_line_shifts.len(), 1);
@@ -9009,7 +9039,7 @@ fn stage2_r6_high1_function_name_hidden_positions() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn stage2_r6_med1_referent_unmapped_reads() {
-    use kiln_driver::exact_path::ReferentReadKind;
+    use kiln_driver::exact_path::{ReferentReadKind, UnmappedReferent};
 
     // Helper: replace exact substring `from` with `to` in `t.cpp`.
     let replace_once = |path: &Path, src: &str, from: &str, to: &str| -> ExactPathEdit {
@@ -9159,7 +9189,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     assert_eq!(
                         u.decl_map.unmapped_reason(sz),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: s_def,
+                            referent: UnmappedReferent::Decl(s_def),
                             read: ReferentReadKind::Layout,
                         }),
                         "O2: sizeof(S) must be ReferentUnmapped(Layout)"
@@ -9167,7 +9197,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     assert_eq!(
                         u.decl_map.unmapped_reason(off),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: s_def,
+                            referent: UnmappedReferent::Decl(s_def),
                             read: ReferentReadKind::Layout,
                         }),
                         "O2: offsetof(S, b) must be ReferentUnmapped(Layout)"
@@ -9175,7 +9205,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     assert_eq!(
                         u.decl_map.unmapped_reason(k2),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: sz,
+                            referent: UnmappedReferent::Decl(sz),
                             read: ReferentReadKind::ConstantValue,
                         }),
                         "transitive k2 reading sz must be ReferentUnmapped(ConstantValue)"
@@ -9183,7 +9213,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     assert_eq!(
                         u.decl_map.unmapped_reason(k3),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: k2,
+                            referent: UnmappedReferent::Decl(k2),
                             read: ReferentReadKind::ConstantValue,
                         }),
                         "transitive k3 reading k2 must be ReferentUnmapped(ConstantValue)"
@@ -9269,14 +9299,14 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     assert_eq!(
                         u.decl_map.unmapped_reason(c1),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: get_val,
+                            referent: UnmappedReferent::Decl(get_val),
                             read: ReferentReadKind::ConstantValue,
                         })
                     );
                     assert_eq!(
                         u.decl_map.unmapped_reason(c2),
                         Some(UnmappedReason::ReferentUnmapped {
-                            referent: get_val,
+                            referent: UnmappedReferent::Decl(get_val),
                             read: ReferentReadKind::ConstantValue,
                         })
                     );
@@ -9290,7 +9320,10 @@ fn stage2_r6_med1_referent_unmapped_reads() {
         assert_eq!(r.errors, 0);
     }
 
-    // (4) Overload outcome flipping because of access -> `ReferentUnmapped { OverloadOutcome }`.
+    // (4) Overload outcome flipping because of access:
+    //     - `constexpr int chosen = pick<S>(0);` flips value `2 -> 1` -> `ReferentUnmapped(ConstantValue)`.
+    //     - Non-`constexpr` `int run_chosen()` reports the changed overload selection via
+    //       written-reference projection (`pick(...)` -> `pick(int)`), replacing r6 `OverloadOutcome`.
     {
         let dir = Scratch::new("s2-r6-med1-overload-access");
         let code = concat!(
@@ -9299,6 +9332,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
             "template<class T> constexpr auto pick(int) -> decltype(T::probe(0), 1) { return 1; }\n",
             "template<class T> constexpr int pick(...) { return 2; }\n",
             "constexpr int chosen = pick<S>(0);\n",
+            "int run_chosen() { return pick<S>(0); }\n",
             "S *untouched_ptr = nullptr;\n",
         );
         let main = dir.write("t.cpp", code);
@@ -9306,10 +9340,30 @@ fn stage2_r6_med1_referent_unmapped_reads() {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let mut opts = opts_with_extents();
+        opts.written_refs = true;
+        let r = run_front_end("kiln++", &cl, opts.clone(), |fe| {
             let cfg = ExactPathConfig::from_front_end(fe);
             let chosen = named(fe.ast, DeclKind::Var, "chosen")[0];
+            let run_chosen = named(fe.ast, DeclKind::Function, "run_chosen")[0];
             let untouched_ptr = named(fe.ast, DeclKind::Var, "untouched_ptr")[0];
+            let before_pick_tmpl = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(_, wr)| {
+                    if wr.enclosing != Some(run_chosen) {
+                        return None;
+                    }
+                    let e = wr.entity?;
+                    let tmpl = fe.ast.spec_info(e).map_or(e, |(_, sp)| sp.template);
+                    let name = fe
+                        .ast
+                        .names
+                        .simple_spelling(fe.ast.decls.get(tmpl).name(), fe.ast.symbols())?;
+                    (name == "pick").then_some(tmpl)
+                })
+                .expect("written ref to `pick` in run_chosen (P)");
             let edit = replace_once(&main, code, "private:", "public:");
             let rep = run_exact_path(
                 fe.ast,
@@ -9317,7 +9371,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                 &cfg,
                 "kiln++",
                 &cl,
-                opts_with_extents(),
+                opts.clone(),
                 &edit,
                 |u| {
                     u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
@@ -9325,12 +9379,38 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                         matches!(
                             u.decl_map.unmapped_reason(chosen),
                             Some(UnmappedReason::ReferentUnmapped {
-                                read: ReferentReadKind::OverloadOutcome,
+                                read: ReferentReadKind::ConstantValue,
                                 ..
                             })
                         ),
-                        "overload flipped by access must be ReferentUnmapped(OverloadOutcome), got {:?}",
+                        "constexpr overload flipped by access must be ReferentUnmapped(ConstantValue), got {:?}",
                         u.decl_map.unmapped_reason(chosen)
+                    );
+                    let pp_run = u.decl_map.get(run_chosen).expect("run_chosen stays mapped");
+                    let after_pick_tmpl = u
+                        .front_end
+                        .ast
+                        .written_refs
+                        .iter()
+                        .find_map(|(_, wr)| {
+                            if wr.enclosing != Some(pp_run) {
+                                return None;
+                            }
+                            let e = wr.entity?;
+                            let tmpl =
+                                u.front_end.ast.spec_info(e).map_or(e, |(_, sp)| sp.template);
+                            let name = u.front_end.ast.names.simple_spelling(
+                                u.front_end.ast.decls.get(tmpl).name(),
+                                u.front_end.ast.symbols(),
+                            )?;
+                            (name == "pick").then_some(tmpl)
+                        })
+                        .expect("written ref to `pick` in run_chosen (P')");
+                    let projected = u.decl_map.pre_image(after_pick_tmpl);
+                    assert_ne!(
+                        projected,
+                        Some(before_pick_tmpl),
+                        "written-reference projection must report changed overload selection (P={before_pick_tmpl:?}, projected={projected:?})"
                     );
                     assert!(
                         u.decl_map.get(untouched_ptr).is_some(),
@@ -9347,7 +9427,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
 
     // (5) In-class lambda numbering after a member reorder:
     //     (a) Reordering NSDMI lambdas inside a class template unmaps the class,
-    //         its members/closures, AND any kept dependent evaluating it.
+    //         its members/closures, AND any layout-sensitive dependent (`offsetof`).
     {
         let dir = Scratch::new("s2-r6-med1-inclass-lambda");
         let code = concat!(
@@ -9356,7 +9436,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
             "  int a = [] { return 1; }();\n",
             "  int b = [] { return 2; }();\n",
             "};\n",
-            "constexpr int eval_a = Box<int>{}.a;\n",
+            "constexpr unsigned long off_a = __builtin_offsetof(Box<int>, a);\n",
         );
         let main = dir.write("t.cpp", code);
         let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
@@ -9365,7 +9445,7 @@ fn stage2_r6_med1_referent_unmapped_reads() {
             .collect();
         let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
             let cfg = ExactPathConfig::from_front_end(fe);
-            let eval_a = named(fe.ast, DeclKind::Var, "eval_a")[0];
+            let off_a = named(fe.ast, DeclKind::Var, "off_a")[0];
             let edit = replace_once(
                 &main,
                 code,
@@ -9384,11 +9464,14 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                     u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
                     assert!(
                         matches!(
-                            u.decl_map.unmapped_reason(eval_a),
-                            Some(UnmappedReason::ReferentUnmapped { .. })
+                            u.decl_map.unmapped_reason(off_a),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: ReferentReadKind::Layout,
+                                ..
+                            })
                         ),
-                        "kept eval_a depending on reordered NSDMI lambdas must be ReferentUnmapped, got {:?}",
-                        u.decl_map.unmapped_reason(eval_a)
+                        "kept off_a depending on reordered NSDMI fields must be ReferentUnmapped(Layout), got {:?}",
+                        u.decl_map.unmapped_reason(off_a)
                     );
                 },
             )
@@ -9466,6 +9549,635 @@ fn stage2_r6_med1_referent_unmapped_reads() {
                 },
             )
             .expect("namespace default-arg lambda move should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r7 mechanism test: verifies that BOTH readers of the same cached
+/// layout (`Ast::layouts` / `SealedLayoutCache`) AND BOTH readers of the same
+/// cached satisfaction (`SealedSatCache`) receive the answer on cache hit, and
+/// that turning a cache miss into a cache hit on an unchanged type/concept
+/// produces ZERO false evictions.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stage2_r7_cache_hit_layout_and_sat_both_readers_receive_answer() {
+    use kiln_driver::exact_path::ReferentReadKind;
+
+    let replace_once = |path: &Path, src: &str, from: &str, to: &str| -> ExactPathEdit {
+        let start = src.find(from).unwrap_or_else(|| panic!("missing `{from}` in:\n{src}")) as u32;
+        let end = start + from.len() as u32;
+        ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: path.to_path_buf(),
+                replacements: vec![TextReplacement::new(start, end, to)],
+            }],
+            moves: Vec::new(),
+            paste_floor: None,
+        }
+    };
+
+    // (1) Two non-constexpr functions reading sizeof(S) (no `with_oven` — pure
+    //     layout cache miss on `sz_fn1`, cache HIT on `sz_fn2`), plus two
+    //     readers of `HasX<S>` (`sat_cache` miss on `sat1`, cache HIT on `sat2`).
+    {
+        let dir = Scratch::new("s2-r7-cache-hit-both");
+        let code = concat!(
+            "struct S;\n",
+            "struct S { char c; int i; char d; };\n",
+            "unsigned long sz_fn1() { return sizeof(S); }\n",
+            "unsigned long sz_fn2() { return sizeof(S); }\n",
+            "struct C;\n",
+            "struct C { private: int x; };\n",
+            "template<class T> concept HasX = requires(T t) { t.x; };\n",
+            "bool sat_fn1() { return HasX<C>; }\n",
+            "bool sat_fn2() { return HasX<C>; }\n",
+            "struct Stable { int a; };\n",
+            "unsigned long stable_sz() { return sizeof(Stable); }\n",
+            "bool stable_sat() { return HasX<Stable>; }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let sz_fn1 = named(fe.ast, DeclKind::Function, "sz_fn1")[0];
+            let sz_fn2 = named(fe.ast, DeclKind::Function, "sz_fn2")[0];
+            let sat_fn1 = named(fe.ast, DeclKind::Function, "sat_fn1")[0];
+            let sat_fn2 = named(fe.ast, DeclKind::Function, "sat_fn2")[0];
+            let stable_sz = named(fe.ast, DeclKind::Function, "stable_sz")[0];
+            let stable_sat = named(fe.ast, DeclKind::Function, "stable_sat")[0];
+
+            // Verify both cache-miss and cache-hit readers recorded non-zero digests.
+            assert_ne!(
+                fe.answers.get(sz_fn1).map_or(0, |a| a.layout_digest),
+                0,
+                "first layout reader sz_fn1 must record layout_digest"
+            );
+            assert_ne!(
+                fe.answers.get(sz_fn2).map_or(0, |a| a.layout_digest),
+                0,
+                "cache-hit layout reader sz_fn2 must ALSO record layout_digest"
+            );
+            assert_eq!(
+                fe.answers.get(sz_fn1).map(|a| a.layout_digest),
+                fe.answers.get(sz_fn2).map(|a| a.layout_digest),
+                "cache-miss and cache-hit layout readers of S must record identical digests"
+            );
+            assert_ne!(
+                fe.answers.get(sat_fn1).map_or(0, |a| a.sat_digest),
+                0,
+                "first sat reader sat_fn1 must record sat_digest"
+            );
+            assert_ne!(
+                fe.answers.get(sat_fn2).map_or(0, |a| a.sat_digest),
+                0,
+                "cache-hit sat reader sat_fn2 must ALSO record sat_digest"
+            );
+            assert_eq!(
+                fe.answers.get(sat_fn1).map(|a| a.sat_digest),
+                fe.answers.get(sat_fn2).map(|a| a.sat_digest),
+                "cache-miss and cache-hit sat readers of HasX<C> must record identical digests"
+            );
+
+            // Edit S's layout: BOTH sz_fn1 and sz_fn2 must become ReferentUnmapped(Layout).
+            let edit_s =
+                replace_once(&main, code, "char c; int i; char d;", "char c; char d; int i;");
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_s,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [("sz_fn1", sz_fn1), ("sz_fn2", sz_fn2)] {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(d),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::Layout,
+                                    ..
+                                })
+                            ),
+                            "{label} must be ReferentUnmapped(Layout), got {:?}",
+                            u.decl_map.unmapped_reason(d)
+                        );
+                    }
+                    assert!(u.decl_map.get(stable_sz).is_some(), "stable_sz must stay MAPPED");
+                    assert!(u.decl_map.get(stable_sat).is_some(), "stable_sat must stay MAPPED");
+                },
+            )
+            .expect("layout cache hit exact_path must succeed");
+            assert_eq!(rep.report.errors, 0);
+
+            // Edit C's access: BOTH sat_fn1 and sat_fn2 must become ReferentUnmapped(AccessOrSatisfaction).
+            let edit_c = replace_once(&main, code, "private:", "public:");
+            let rep2 = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_c,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [("sat_fn1", sat_fn1), ("sat_fn2", sat_fn2)] {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(d),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::AccessOrSatisfaction,
+                                    ..
+                                })
+                            ),
+                            "{label} must be ReferentUnmapped(AccessOrSatisfaction), got {:?}",
+                            u.decl_map.unmapped_reason(d)
+                        );
+                    }
+                    assert!(u.decl_map.get(stable_sz).is_some(), "stable_sz must stay MAPPED");
+                    assert!(u.decl_map.get(stable_sat).is_some(), "stable_sat must stay MAPPED");
+                },
+            )
+            .expect("sat cache hit exact_path must succeed");
+            assert_eq!(rep2.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (2) Memoization-invariance negative control: inserting earlier callers
+    //     that prime `Ast::layouts`, `sat_cache`, and `Oven` memo BEFORE kept
+    //     declarations turns misses in `P` into cache hits in `P'` — all kept
+    //     declarations MUST stay MAPPED!
+    {
+        let dir = Scratch::new("s2-r7-cache-invariance");
+        let code = concat!(
+            "struct Stable { char a; int b; };\n",
+            "template<class T> concept Big = (sizeof(T) >= 4);\n",
+            "constexpr int helper() { return sizeof(Stable) + 1; }\n",
+            "// INSERT_HERE\n",
+            "constexpr bool keep_sat = Big<Stable>;\n",
+            "constexpr int keep_val = helper();\n",
+            "unsigned long keep_lay() { return sizeof(Stable); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let keep_sat = named(fe.ast, DeclKind::Var, "keep_sat")[0];
+            let keep_val = named(fe.ast, DeclKind::Var, "keep_val")[0];
+            let keep_lay = named(fe.ast, DeclKind::Function, "keep_lay")[0];
+            let edit = replace_once(
+                &main,
+                code,
+                "// INSERT_HERE",
+                "constexpr bool prime_sat = Big<Stable>;\nconstexpr int prime_val = helper();\nunsigned long prime_lay() { return sizeof(Stable); }",
+            );
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    assert!(
+                        u.decl_map.get(keep_sat).is_some(),
+                        "keep_sat must stay MAPPED when sat_cache miss becomes hit, got {:?}",
+                        u.decl_map.unmapped_reason(keep_sat)
+                    );
+                    assert!(
+                        u.decl_map.get(keep_val).is_some(),
+                        "keep_val must stay MAPPED when Oven memo miss becomes hit, got {:?}",
+                        u.decl_map.unmapped_reason(keep_val)
+                    );
+                    assert!(
+                        u.decl_map.get(keep_lay).is_some(),
+                        "keep_lay must stay MAPPED when layout cache miss becomes hit, got {:?}",
+                        u.decl_map.unmapped_reason(keep_lay)
+                    );
+                },
+            )
+            .expect("cache invariance exact_path must succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 r7 regression suite covering all 4 round-6 HIGH escapes:
+/// 1. Indirect calls (`Callee::Ind` fn ptr, `Callee::Virtual` override, `= g` / `&g`).
+/// 2. Values carried in types (`using Arr = char[sizeof(S)]`, `typedef I<sizeof(S)> A; A::v`,
+///    `char arr[sizeof(S)]; sizeof(arr)`, `struct K { char buf[sizeof(S)]; }`).
+/// 3. Layout cache hit (two holders of `S` and two layout readers — second MUST also be unmapped).
+/// 4. Reflection queries (`identifier_of`, `offset_of`, `size_of` over `members_of`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stage2_r7_four_r6_high_escapes() {
+    use kiln_driver::exact_path::{ReferentReadKind, UnmappedReferent};
+
+    let replace_once = |path: &Path, src: &str, from: &str, to: &str| -> ExactPathEdit {
+        let start = src.find(from).unwrap_or_else(|| panic!("missing `{from}` in:\n{src}")) as u32;
+        let end = start + from.len() as u32;
+        ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: path.to_path_buf(),
+                replacements: vec![TextReplacement::new(start, end, to)],
+            }],
+            moves: Vec::new(),
+            paste_floor: None,
+        }
+    };
+
+    // (1) Indirect calls: `Callee::Ind` fn ptr, `Callee::Virtual` override, `= g` / `&g`.
+    {
+        let dir = Scratch::new("s2-r7-escape1-indirect");
+        let code = concat!(
+            "constexpr int g();\n",
+            "constexpr int g() { return 11; }\n",
+            "constexpr int (*fp)() = g;\n",
+            "constexpr int (*fp_amp)() = &g;\n",
+            "constexpr int r_ind = fp();\n",
+            "constexpr int r_ind_amp = fp_amp();\n",
+            "constexpr int apply(int (*fn)()) { return fn(); }\n",
+            "constexpr int r_hof1 = apply(g);\n",
+            "constexpr int r_hof2 = apply(&g);\n",
+            "struct Base { virtual constexpr int v() const { return 1; } };\n",
+            "struct Der : Base { constexpr int v() const override { return 2; } };\n",
+            "constexpr int call_virt(const Base& b) { return b.v(); }\n",
+            "constexpr int r_virt = call_virt(Der{});\n",
+            "constexpr int untouched = 77;\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let r_ind = named(fe.ast, DeclKind::Var, "r_ind")[0];
+            let r_ind_amp = named(fe.ast, DeclKind::Var, "r_ind_amp")[0];
+            let r_hof1 = named(fe.ast, DeclKind::Var, "r_hof1")[0];
+            let r_hof2 = named(fe.ast, DeclKind::Var, "r_hof2")[0];
+            let r_virt = named(fe.ast, DeclKind::Var, "r_virt")[0];
+            let untouched = named(fe.ast, DeclKind::Var, "untouched")[0];
+
+            // Edit `g()` body: catches fn ptr (`Callee::Ind`) and `= g` / `&g` higher-order.
+            let edit_g = replace_once(&main, code, "return 11;", "return 99;");
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_g,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [
+                        ("r_ind", r_ind),
+                        ("r_ind_amp", r_ind_amp),
+                        ("r_hof1", r_hof1),
+                        ("r_hof2", r_hof2),
+                    ] {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(d),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::ConstantValue,
+                                    ..
+                                })
+                            ),
+                            "Escape #1: {label} must be ReferentUnmapped(ConstantValue), got {:?}",
+                            u.decl_map.unmapped_reason(d)
+                        );
+                    }
+                    // `r_ind` calls through kept `fp` (since `constexpr int g();` forward decl
+                    // stays mapped!), so `r_ind` is unmapped with `Unattributed` and counted
+                    // in `unattributed_referent_count` (A2: Unattributed ALWAYS means NOT mapped).
+                    assert_eq!(
+                        u.decl_map.unmapped_reason(r_ind),
+                        Some(UnmappedReason::ReferentUnmapped {
+                            referent: UnmappedReferent::Unattributed,
+                            read: ReferentReadKind::ConstantValue,
+                        })
+                    );
+                    assert!(
+                        u.unattributed_referent_count >= 2,
+                        "expected unattributed_referent_count >= 2 for r_ind/r_ind_amp, got {}",
+                        u.unattributed_referent_count
+                    );
+                    assert_eq!(
+                        u.unattributed_referent_count,
+                        u.decl_map.unattributed_referent_count()
+                    );
+                    assert!(u.decl_map.get(r_virt).is_some(), "unrelated r_virt must stay MAPPED");
+                    assert!(u.decl_map.get(untouched).is_some(), "untouched must stay MAPPED");
+                },
+            )
+            .expect("Escape #1a exact_path must succeed");
+            assert_eq!(rep.report.errors, 0);
+
+            // Edit `Der::v()` override: catches `Callee::Virtual` indirect dispatch!
+            let edit_v = replace_once(&main, code, "override { return 2; }", "override { return 42; }");
+            let rep2 = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_v,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    assert!(
+                        matches!(
+                            u.decl_map.unmapped_reason(r_virt),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: ReferentReadKind::ConstantValue,
+                                ..
+                            })
+                        ),
+                        "Escape #1: virtual override r_virt must be ReferentUnmapped(ConstantValue), got {:?}",
+                        u.decl_map.unmapped_reason(r_virt)
+                    );
+                    assert!(u.decl_map.get(untouched).is_some(), "untouched must stay MAPPED");
+                },
+            )
+            .expect("Escape #1b exact_path must succeed");
+            assert_eq!(rep2.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (2) Values carried in types (field reorder of `struct S { char c; int i; char d; }`).
+    {
+        let dir = Scratch::new("s2-r7-escape2-types");
+        let code = concat!(
+            "struct S;\n",
+            "struct S { char c; int i; char d; };\n",
+            "using Arr = char[sizeof(S)];\n",
+            "unsigned long use_arr_alias() { return sizeof(Arr); }\n",
+            "template<unsigned long N> struct I { static constexpr unsigned long v = N; };\n",
+            "typedef I<sizeof(S)> A;\n",
+            "constexpr unsigned long use_a = A::v;\n",
+            "char arr[sizeof(S)];\n",
+            "constexpr unsigned long use_arr_sz = sizeof(arr);\n",
+            "unsigned long use_arr_fn() { return sizeof(arr); }\n",
+            "struct K { char buf[sizeof(S)]; };\n",
+            "struct K2 { K k; };\n",
+            "constexpr unsigned long use_k2 = sizeof(K2);\n",
+            "S *neg_ptr = nullptr;\n",
+            "struct PtrHolder { S *p; };\n",
+            "constexpr unsigned long neg_ptr_sz = sizeof(S*);\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let arr_alias = named(fe.ast, DeclKind::TypeAlias, "Arr")[0];
+            let use_arr_alias = named(fe.ast, DeclKind::Function, "use_arr_alias")[0];
+            let td_a = named(fe.ast, DeclKind::Typedef, "A")[0];
+            let use_a = named(fe.ast, DeclKind::Var, "use_a")[0];
+            let arr_var = named(fe.ast, DeclKind::Var, "arr")[0];
+            let use_arr_sz = named(fe.ast, DeclKind::Var, "use_arr_sz")[0];
+            let use_arr_fn = named(fe.ast, DeclKind::Function, "use_arr_fn")[0];
+            let rec_k = named(fe.ast, DeclKind::CXXRecord, "K")[0];
+            let rec_k2 = named(fe.ast, DeclKind::CXXRecord, "K2")[0];
+            let use_k2 = named(fe.ast, DeclKind::Var, "use_k2")[0];
+            let neg_ptr = named(fe.ast, DeclKind::Var, "neg_ptr")[0];
+            let ptr_holder = named(fe.ast, DeclKind::CXXRecord, "PtrHolder")[0];
+            let neg_ptr_sz = named(fe.ast, DeclKind::Var, "neg_ptr_sz")[0];
+
+            let edit =
+                replace_once(&main, code, "char c; int i; char d;", "char c; char d; int i;");
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [
+                        ("Arr", arr_alias),
+                        ("use_arr_alias", use_arr_alias),
+                        ("A", td_a),
+                        ("use_a", use_a),
+                        ("arr", arr_var),
+                        ("use_arr_sz", use_arr_sz),
+                        ("use_arr_fn", use_arr_fn),
+                        ("K", rec_k),
+                        ("K2", rec_k2),
+                        ("use_k2", use_k2),
+                    ] {
+                        assert!(
+                            u.decl_map.get(d).is_none(),
+                            "Escape #2: `{label}` MUST be unmapped after field reorder of S!"
+                        );
+                    }
+                    assert!(
+                        matches!(
+                            u.decl_map.unmapped_reason(rec_k),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: ReferentReadKind::Layout,
+                                ..
+                            })
+                        ),
+                        "R-record: K must be ReferentUnmapped(Layout), got {:?}",
+                        u.decl_map.unmapped_reason(rec_k)
+                    );
+                    assert!(
+                        matches!(
+                            u.decl_map.unmapped_reason(rec_k2),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: ReferentReadKind::Layout,
+                                ..
+                            })
+                        ),
+                        "R-record: K2 must be ReferentUnmapped(Layout), got {:?}",
+                        u.decl_map.unmapped_reason(rec_k2)
+                    );
+                    assert!(u.decl_map.get(neg_ptr).is_some(), "S* neg_ptr must stay MAPPED");
+                    assert!(
+                        u.decl_map.get(ptr_holder).is_some(),
+                        "PtrHolder {{ S *p; }} must stay MAPPED"
+                    );
+                    assert!(u.decl_map.get(neg_ptr_sz).is_some(), "sizeof(S*) must stay MAPPED");
+                },
+            )
+            .expect("Escape #2 exact_path must succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (3) Layout cache hit: two holders of `S`, second MUST also be unmapped!
+    {
+        let dir = Scratch::new("s2-r7-escape3-layout-hit");
+        let code = concat!(
+            "struct S;\n",
+            "struct S { char c; int i; char d; };\n",
+            "struct H1 { S s; };\n",
+            "struct H2 { S s; };\n",
+            "constexpr unsigned long h1_sz = sizeof(H1);\n",
+            "constexpr unsigned long h2_sz = sizeof(H2);\n",
+            "unsigned long s_sz_1() { return sizeof(S); }\n",
+            "unsigned long s_sz_2() { return sizeof(S); }\n",
+            "struct OnlyPtr1 { S *p; };\n",
+            "struct OnlyPtr2 { S *p; };\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let h1 = named(fe.ast, DeclKind::CXXRecord, "H1")[0];
+            let h2 = named(fe.ast, DeclKind::CXXRecord, "H2")[0];
+            let h1_sz = named(fe.ast, DeclKind::Var, "h1_sz")[0];
+            let h2_sz = named(fe.ast, DeclKind::Var, "h2_sz")[0];
+            let s_sz_1 = named(fe.ast, DeclKind::Function, "s_sz_1")[0];
+            let s_sz_2 = named(fe.ast, DeclKind::Function, "s_sz_2")[0];
+            let p1 = named(fe.ast, DeclKind::CXXRecord, "OnlyPtr1")[0];
+            let p2 = named(fe.ast, DeclKind::CXXRecord, "OnlyPtr2")[0];
+
+            let edit =
+                replace_once(&main, code, "char c; int i; char d;", "char c; char d; int i;");
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [
+                        ("H1", h1),
+                        ("H2", h2),
+                        ("h1_sz", h1_sz),
+                        ("h2_sz", h2_sz),
+                        ("s_sz_1", s_sz_1),
+                        ("s_sz_2", s_sz_2),
+                    ] {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(d),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::Layout,
+                                    ..
+                                })
+                            ),
+                            "Escape #3: `{label}` must be ReferentUnmapped(Layout), got {:?}",
+                            u.decl_map.unmapped_reason(d)
+                        );
+                    }
+                    assert!(u.decl_map.get(p1).is_some(), "OnlyPtr1 must stay MAPPED");
+                    assert!(u.decl_map.get(p2).is_some(), "OnlyPtr2 must stay MAPPED");
+                },
+            )
+            .expect("Escape #3 exact_path must succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (4) Reflection queries (`identifier_of`, `offset_of`, `size_of` over `members_of`).
+    {
+        let dir = Scratch::new("s2-r7-escape4-reflection");
+        let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support");
+        let inc = format!("-I{}", support.display());
+        let code = concat!(
+            "#include \"kiln_meta.h\"\n",
+            "struct S;\n",
+            "struct S { char c; int i; char d; };\n",
+            "consteval char second_member_first_char() {\n",
+            "  auto ms = std::meta::nonstatic_data_members_of(^^S, std::meta::access_context::unchecked());\n",
+            "  return std::meta::identifier_of(ms[1])[0];\n",
+            "}\n",
+            "consteval long second_member_offset() {\n",
+            "  auto ms = std::meta::nonstatic_data_members_of(^^S, std::meta::access_context::unchecked());\n",
+            "  return std::meta::offset_of(ms[1]).bytes;\n",
+            "}\n",
+            "consteval unsigned long reflected_s_size() {\n",
+            "  return std::meta::size_of(^^S);\n",
+            "}\n",
+            "constexpr char q_ident = second_member_first_char();\n",
+            "constexpr long q_offset = second_member_offset();\n",
+            "constexpr unsigned long q_size = reflected_s_size();\n",
+            "S *neg_ptr = nullptr;\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> =
+            ["-fsyntax-only", "-std=c++26", "-freflection", &inc, main.to_str().unwrap()]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let q_ident = named(fe.ast, DeclKind::Var, "q_ident")[0];
+            let q_offset = named(fe.ast, DeclKind::Var, "q_offset")[0];
+            let q_size = named(fe.ast, DeclKind::Var, "q_size")[0];
+            let neg_ptr = named(fe.ast, DeclKind::Var, "neg_ptr")[0];
+
+            let edit =
+                replace_once(&main, code, "char c; int i; char d;", "char c; char d; int i;");
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                    for (label, d) in [
+                        ("q_ident (identifier_of)", q_ident),
+                        ("q_offset (offset_of)", q_offset),
+                        ("q_size (size_of)", q_size),
+                    ] {
+                        assert!(
+                            matches!(
+                                u.decl_map.unmapped_reason(d),
+                                Some(UnmappedReason::ReferentUnmapped {
+                                    read: ReferentReadKind::ConstantValue,
+                                    ..
+                                })
+                            ),
+                            "Escape #4: {label} must be ReferentUnmapped(ConstantValue), got {:?}",
+                            u.decl_map.unmapped_reason(d)
+                        );
+                    }
+                    assert!(u.decl_map.get(neg_ptr).is_some(), "S* neg_ptr must stay MAPPED");
+                },
+            )
+            .expect("Escape #4 reflection exact_path must succeed");
             assert_eq!(rep.report.errors, 0);
         })
         .unwrap();

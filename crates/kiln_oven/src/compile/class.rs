@@ -296,7 +296,6 @@ impl Compiler<'_> {
             return None;
         }
         let d = ast.destructor(decl)?;
-        self.b.note_const_read(d);
         // A base-subobject view: a base class subobject of a class with
         // virtual bases, destroyed without them ([class.dtor]/13).
         if self.o.types.class_of(t) != t {
@@ -1375,7 +1374,6 @@ impl Compiler<'_> {
                 None => return self.trap(e, ""),
             }
         }
-        self.b.note_const_read(ctor);
         let f = if self.has_base_variant(ctor) {
             self.o.func_index_base(self.b.ast(), ctor)
         } else {
@@ -1488,12 +1486,6 @@ impl Compiler<'_> {
     ) -> u32 {
         // A call returning a reference (a glvalue) returns the referent's
         // address in a register, whatever the referent's type.
-        match callee {
-            Callee::Direct(d) | Callee::Base(d) | Callee::Virtual(d, _) => {
-                self.b.note_const_read(d);
-            }
-            Callee::Ind(_) => {}
-        }
         let is_sret = self.o.types.is_aggregate(rty) && !self.node(e).value_category().is_glvalue();
         let adj = match callee {
             Callee::Virtual(d, _) if self.returns_class_ref(d) => Some(self.reg()),

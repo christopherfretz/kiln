@@ -548,7 +548,7 @@ impl Sema<'_, '_> {
                 Scalar::Null { ty, kind: NullKind::Pointer }
             }
             Carried::Aggregate { bytes, padding } => {
-                let (size, _) = crate::target::size_align(&self.ast, ty, self.abi())?;
+                let (size, _) = self.query_type_size_align_ref(ty)?;
                 if size != bytes.len() as u64 || builtin.is_some() || self.ast.types.is_pointer(ty)
                 {
                     return None;

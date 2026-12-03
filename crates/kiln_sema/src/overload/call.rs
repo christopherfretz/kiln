@@ -652,9 +652,7 @@ impl Sema<'_, '_> {
             opts.push(o.with(IcsOptions::CANDIDATE_ARG));
         }
         let mark = self.ovl.nondep_ics.len();
-        self.push_ovl_read_scope();
         let r = self.deduce_call(ft, explicit, &args, &opts, loc);
-        self.pop_ovl_read_scope();
         self.cand_scratch.push((args, opts));
         #[cfg(feature = "op-stats")]
         let tdk = r.as_ref().map_or_else(|f| f.tdk, |_| crate::templ::deduce::Tdk::Success);

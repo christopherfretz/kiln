@@ -235,11 +235,6 @@ impl Sema<'_, '_> {
         if !self.is_complete(self.tag_type(parent)) {
             return fail(loc, "incomplete parent class");
         }
-        if self.ast.decl_extents.is_on() {
-            use kiln_ast::exact_map::ReferentReadKind;
-            self.note_semantic_read(parent, ReferentReadKind::AccessOrSatisfaction);
-            self.note_semantic_read(decl, ReferentReadKind::AccessOrSatisfaction);
-        }
         let nc = self.reflected_class_def(designating).unwrap_or(parent);
         // A member of the designating class (inherited included); a base
         // of it or of one of its bases.

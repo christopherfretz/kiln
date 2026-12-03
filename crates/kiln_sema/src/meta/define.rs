@@ -264,8 +264,7 @@ impl Sema<'_, '_> {
             Some(a) => {
                 let reference = self.ast.types.is_reference(ty);
                 if !reference && self.is_complete(ty) {
-                    let natural =
-                        crate::target::size_align(&self.ast, ty, &self.abi).map_or(0, |x| x.1);
+                    let natural = self.query_type_size_align_ref(ty).map_or(0, |x| x.1);
                     if (a as u64) < natural {
                         return fail(
                             loc,

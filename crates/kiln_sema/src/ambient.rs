@@ -178,9 +178,9 @@ pub(crate) struct Ambient {
     /// Rule C-sema semantic coordinate read log (8 bytes per entry; only
     /// populated when `Ast::decl_extents` is enabled; transient/not snapshotted).
     pos_reads: Vec<PosRead>,
-    /// Exact semantic read tracker for `ReferentUnmapped` propagation (only
+    /// Exact-path semantic answer tracker (`R-value`, `R-layout`, `R-sat`; only
     /// populated when `Ast::decl_extents` is enabled; transient/not snapshotted).
-    semantic_reads: std::cell::RefCell<SemanticReadTracker>,
+    answers: std::cell::RefCell<AnswerTracker>,
 }
 
 impl Snap for Ambient {
@@ -206,7 +206,7 @@ impl Snap for Ambient {
             epoch: 0,
             in_inst_reads: Cell::new(0),
             pos_reads: Vec::new(),
-            semantic_reads: std::cell::RefCell::default(),
+            answers: std::cell::RefCell::default(),
         })
     }
 }
@@ -599,146 +599,154 @@ impl Sema<'_, '_> {
     }
 }
 
-/// Active reader scope on [`SemanticReadTracker`].
-#[derive(Clone, Copy, Debug)]
+/// Active reader frame on [`AnswerTracker`].
+#[derive(Clone, Debug)]
 enum ReaderFrame {
     /// Parser declaration scope opened at `begin` before `DeclId`s are bound.
-    DeclScope { begin: Loc, mark: usize },
+    DeclScope { begin: Loc, buf: kiln_ast::exact_map::DeclAnswers },
     /// Explicit declaration reader scope (late-parsed member part, template
-    /// instantiation, or Oven `constexpr` function compilation).
-    Explicit { decl: DeclId, mark: usize },
+    /// instantiation, or static-init fact).
+    Explicit { decl: DeclId, buf: kiln_ast::exact_map::DeclAnswers },
+    /// Internal sub-engine isolation frame (`with_oven`, `sat_cache` miss,
+    /// trait evaluation) so memoized/cached inner work never leaks hit-vs-miss
+    /// differences into the outer caller's digests.
+    SubEngine,
+    /// Explicit TU-level end-of-TU diagnostic frame
+    /// (`act_on_end_of_translation_unit`, `end_of_tu_instantiations` outer
+    /// driver) for non-declaration checks.
+    TuDiagnostic,
 }
 
-/// Non-snapshotted exact-path scratch recording exact semantic reads
-/// (`ConstantValue`, `Layout`, `AccessOrSatisfaction`, `OverloadOutcome`)
-/// performed while checking or evaluating declarations in `P`
-/// (spec/ast.md §4.3.3, WP-3994 r6 MED-1).
+/// Non-snapshotted exact-path scratch recording per-declaration semantic
+/// answers (`val_digest` + `val_ids`, `layout_digest`, `sat_digest`) and
+/// non-authoritative attribution hints (spec/ast.md §4.3.3, WP-3994 r7).
 #[derive(Debug, Default)]
-pub(crate) struct SemanticReadTracker {
-    edges: Vec<kiln_ast::exact_map::SemanticRead>,
-    pending: Vec<(DeclId, kiln_ast::exact_map::ReferentReadKind)>,
+pub(crate) struct AnswerTracker {
+    log: kiln_ast::exact_map::AnswerLog,
     frames: Vec<ReaderFrame>,
-    /// Active concept/constraint satisfaction capture buffers so `sat_cache`
-    /// hits replay the exact reads performed during the original check.
-    sat_captures: Vec<Vec<(DeclId, kiln_ast::exact_map::ReferentReadKind)>>,
-    sat_reads: HashMap<
-        (DeclId, kiln_ast::ids::ArgListId),
-        Vec<(DeclId, kiln_ast::exact_map::ReferentReadKind)>,
-    >,
-    /// Nesting depth of active overload-resolution candidate checks; when
-    /// `> 0`, access/satisfaction checks deciding candidate viability are
-    /// recorded as `ReferentReadKind::OverloadOutcome`.
-    ovl_depth: u32,
 }
 
-impl SemanticReadTracker {
-    #[inline]
-    fn record(&mut self, referent: DeclId, mut kind: kiln_ast::exact_map::ReferentReadKind) {
-        if self.ovl_depth > 0 && kind == kiln_ast::exact_map::ReferentReadKind::AccessOrSatisfaction
-        {
-            kind = kiln_ast::exact_map::ReferentReadKind::OverloadOutcome;
+impl AnswerTracker {
+    fn merge_into(&mut self, decl: DeclId, buf: &kiln_ast::exact_map::DeclAnswers) {
+        if buf.is_empty() {
+            return;
         }
-        if !self.frames.is_empty() {
-            self.pending.push((referent, kind));
-        }
-        for buf in &mut self.sat_captures {
-            buf.push((referent, kind));
-        }
+        self.log.by_decl.entry(decl).or_default().merge_from(buf);
     }
 }
 
 impl Sema<'_, '_> {
-    /// Records one exact semantic read of `referent` with `kind` into the
-    /// active declaration scope when §19 declaration extents are enabled.
+    /// Records an exact-path semantic answer into the active reader frame when
+    /// §19 declaration extents are enabled.
+    ///
+    /// Fires a debug/test assertion failure if an answer is recorded with NO
+    /// active reader frame (preventing silent drops).
     #[inline]
-    pub(crate) fn note_semantic_read(
+    pub(crate) fn record_answer(
         &self,
-        referent: DeclId,
-        kind: kiln_ast::exact_map::ReferentReadKind,
+        channel: &'static str,
+        f: impl FnOnce(&mut kiln_ast::exact_map::DeclAnswers),
     ) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let target = self.ast.definition(referent).unwrap_or(referent);
-        self.ambient.semantic_reads.borrow_mut().record(target, kind);
+        let mut tr = self.ambient.answers.borrow_mut();
+        match tr.frames.last_mut() {
+            Some(ReaderFrame::DeclScope { buf, .. } | ReaderFrame::Explicit { buf, .. }) => {
+                f(buf);
+            }
+            Some(ReaderFrame::SubEngine | ReaderFrame::TuDiagnostic) => {}
+            None => {
+                debug_assert!(
+                    false,
+                    "exact-path {channel} answer recorded with no active reader frame"
+                );
+            }
+        }
     }
 
-    /// Records a [`ReferentReadKind::Layout`] read on any record (and its
-    /// transitive base classes) whose layout `ty` depends on. Peels references
-    /// and arrays ONLY — never pointers (`S*` does not depend on `S`'s layout).
-    pub(crate) fn record_layout_type(&self, ty: kiln_ast::QualType) {
+    /// Records a non-authoritative attribution hint (`referent`) on the active
+    /// declaration reader frame (if any). Hints NEVER decide whether a
+    /// declaration is mapped; Stage D uses them only to choose
+    /// `UnmappedReferent::Decl` vs `UnmappedReferent::Unattributed`.
+    #[inline]
+    pub(crate) fn note_attribution_hint(&self, referent: DeclId) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let mut cur = ty;
-        for _ in 0..64 {
-            cur = self.ast.types.canonical(cur);
-            if self.ast.types.is_reference(cur) {
-                if let Some(inner) = self.ast.types.pointee(cur) {
-                    cur = inner;
-                    continue;
-                }
-                break;
-            }
-            if self.ast.types.is_array(cur) {
-                if let Some(elem) = self.ast.types.element(cur) {
-                    cur = elem;
-                    continue;
-                }
-                break;
-            }
-            break;
-        }
-        let Some(root) = self.ast.types.as_record(cur) else {
-            return;
-        };
-        let mut stack = vec![self.ast.definition(root).unwrap_or(root)];
-        let mut visited: Vec<DeclId> = Vec::new();
-        while let Some(rec) = stack.pop() {
-            if visited.contains(&rec) {
-                continue;
-            }
-            visited.push(rec);
-            self.note_semantic_read(rec, kiln_ast::exact_map::ReferentReadKind::Layout);
-            if self.ast.decls.record(rec).is_some() {
-                for b in self.ast.decls.bases(rec, &self.ast.lists) {
-                    if let Some(br) = self.ast.types.as_record(b.ty) {
-                        stack.push(self.ast.definition(br).unwrap_or(br));
-                    }
-                }
-            }
+        let target = self.ast.definition(referent).unwrap_or(referent);
+        let mut tr = self.ambient.answers.borrow_mut();
+        if let Some(ReaderFrame::DeclScope { buf, .. } | ReaderFrame::Explicit { buf, .. }) =
+            tr.frames.last_mut()
+            && !buf.hints.contains(&target)
+        {
+            buf.hints.push(target);
         }
     }
 
-    /// Current depth of active declaration read scopes (used to roll back
+    /// Runs `f` inside an internal sub-engine isolation frame so cached/memoized
+    /// inner engine queries never leak hit-vs-miss differences into the outer
+    /// caller's answer digests (while any nested `Explicit` instantiation frame
+    /// pushed inside `f` still attributes answers to that specialization).
+    #[inline]
+    pub(crate) fn with_sub_engine_frame<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.ast.decl_extents.is_on() {
+            return f(self);
+        }
+        self.ambient.answers.borrow_mut().frames.push(ReaderFrame::SubEngine);
+        let r = f(self);
+        let popped = self.ambient.answers.borrow_mut().frames.pop();
+        debug_assert!(matches!(popped, Some(ReaderFrame::SubEngine)));
+        r
+    }
+
+    /// Runs `f` inside an explicit TU-level diagnostic frame (e.g.
+    /// `act_on_end_of_translation_unit`, outer `end_of_tu_instantiations`
+    /// driver) so non-declaration end-of-TU checks have a valid frame without
+    /// polluting any declaration's answer digests.
+    #[inline]
+    pub(crate) fn with_tu_diagnostic_frame<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.ast.decl_extents.is_on() {
+            return f(self);
+        }
+        self.ambient.answers.borrow_mut().frames.push(ReaderFrame::TuDiagnostic);
+        let r = f(self);
+        let popped = self.ambient.answers.borrow_mut().frames.pop();
+        debug_assert!(matches!(popped, Some(ReaderFrame::TuDiagnostic)));
+        r
+    }
+
+    /// Current depth of active declaration reader frames (used to roll back
     /// abandoned/empty declarations cleanly).
     #[inline]
     pub fn decl_read_scope_mark(&self) -> usize {
         if !self.ast.decl_extents.is_on() {
             return 0;
         }
-        self.ambient.semantic_reads.borrow().frames.len()
+        self.ambient.answers.borrow().frames.len()
     }
 
-    /// Opens a parser declaration read scope at `begin`.
+    /// Opens a parser declaration reader scope at `begin`.
     #[inline]
     pub fn push_decl_read_scope(&self, begin: Loc) {
         if !self.ast.decl_extents.is_on() || !begin.is_valid() {
             return;
         }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        let mark = tr.pending.len();
-        tr.frames.push(ReaderFrame::DeclScope { begin, mark });
+        let mut tr = self.ambient.answers.borrow_mut();
+        tr.frames.push(ReaderFrame::DeclScope {
+            begin,
+            buf: kiln_ast::exact_map::DeclAnswers::default(),
+        });
     }
 
-    /// Closes the parser declaration read scope for `begin`, attaching all
-    /// pending reads recorded inside it to each declaration in `decls` (and its
+    /// Closes the parser declaration reader scope for `begin`, merging all
+    /// answers recorded inside it into each declaration in `decls` (and its
     /// described template, if any).
     pub fn finish_decl_read_scope(&self, decls: &[DeclId], begin: Loc) {
         if !self.ast.decl_extents.is_on() || decls.is_empty() {
             return;
         }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
+        let mut tr = self.ambient.answers.borrow_mut();
         let Some(pos) = tr
             .frames
             .iter()
@@ -746,154 +754,67 @@ impl Sema<'_, '_> {
         else {
             return;
         };
-        let ReaderFrame::DeclScope { mark, .. } = tr.frames[pos] else {
+        let frame = tr.frames.swap_remove(pos);
+        tr.frames.truncate(pos);
+        let ReaderFrame::DeclScope { buf, .. } = frame else {
             return;
         };
-        tr.frames.truncate(pos);
-        if tr.pending.len() <= mark {
+        if buf.is_empty() {
             return;
         }
-        let slice_len = tr.pending.len() - mark;
         for &d in decls {
-            let tmpl = self.ast.described_template(d);
-            for i in 0..slice_len {
-                let (referent, kind) = tr.pending[mark + i];
-                if referent != d {
-                    tr.edges.push(kiln_ast::exact_map::SemanticRead { reader: d, referent, kind });
-                }
-                if let Some(t) = tmpl
-                    && referent != t
-                {
-                    tr.edges.push(kiln_ast::exact_map::SemanticRead { reader: t, referent, kind });
-                }
+            tr.merge_into(d, &buf);
+            if let Some(t) = self.ast.described_template(d) {
+                tr.merge_into(t, &buf);
             }
         }
-        tr.pending.truncate(mark);
     }
 
-    /// Rolls back abandoned declaration read scopes back to `frame_mark`.
+    /// Rolls back abandoned declaration reader scopes back to `frame_mark`.
     pub fn truncate_decl_read_scopes(&self, frame_mark: usize) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        if tr.frames.len() <= frame_mark {
-            return;
+        let mut tr = self.ambient.answers.borrow_mut();
+        if tr.frames.len() > frame_mark {
+            tr.frames.truncate(frame_mark);
         }
-        let pending_mark = match tr.frames[frame_mark] {
-            ReaderFrame::DeclScope { mark, .. } | ReaderFrame::Explicit { mark, .. } => mark,
-        };
-        tr.frames.truncate(frame_mark);
-        tr.pending.truncate(pending_mark);
     }
 
-    /// Opens an explicit reader scope for `decl` (late-parsed member part,
-    /// template instantiation, or Oven `constexpr` function compilation).
+    /// Opens an explicit reader frame for `decl` (late-parsed member part,
+    /// template instantiation, or static-init evaluation).
     #[inline]
     pub fn push_explicit_reader(&self, decl: DeclId) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
         let def = self.ast.definition(decl).unwrap_or(decl);
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        let mark = tr.pending.len();
-        tr.frames.push(ReaderFrame::Explicit { decl: def, mark });
+        let mut tr = self.ambient.answers.borrow_mut();
+        tr.frames.push(ReaderFrame::Explicit {
+            decl: def,
+            buf: kiln_ast::exact_map::DeclAnswers::default(),
+        });
     }
 
-    /// Closes the innermost explicit reader scope, attributing all reads
-    /// recorded since its matching [`Self::push_explicit_reader`] to that
+    /// Closes the innermost explicit reader frame, merging all answers
+    /// recorded since its matching [`Self::push_explicit_reader`] into that
     /// declaration.
     pub fn pop_explicit_reader(&self) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        let Some(ReaderFrame::Explicit { decl, mark }) = tr.frames.pop() else {
+        let mut tr = self.ambient.answers.borrow_mut();
+        let Some(ReaderFrame::Explicit { decl, buf }) = tr.frames.pop() else {
             return;
         };
-        let slice_len = tr.pending.len().saturating_sub(mark);
-        for i in 0..slice_len {
-            let (referent, kind) = tr.pending[mark + i];
-            if referent != decl {
-                tr.edges.push(kiln_ast::exact_map::SemanticRead { reader: decl, referent, kind });
-            }
-        }
-        tr.pending.truncate(mark);
+        tr.merge_into(decl, &buf);
     }
 
-    /// Enters an overload-resolution candidate-checking scope.
-    #[inline]
-    pub(crate) fn push_ovl_read_scope(&self) {
-        if self.ast.decl_extents.is_on() {
-            self.ambient.semantic_reads.borrow_mut().ovl_depth += 1;
-        }
-    }
-
-    /// Exits an overload-resolution candidate-checking scope.
-    #[inline]
-    pub(crate) fn pop_ovl_read_scope(&self) {
-        if self.ast.decl_extents.is_on() {
-            let mut tr = self.ambient.semantic_reads.borrow_mut();
-            tr.ovl_depth = tr.ovl_depth.saturating_sub(1);
-        }
-    }
-
-    /// Begins capturing semantic reads performed during a concept/constraint
-    /// satisfaction check so `sat_cache` hits can replay them.
-    #[inline]
-    pub(crate) fn push_sat_read_capture(&self) {
-        if self.ast.decl_extents.is_on() {
-            self.ambient.semantic_reads.borrow_mut().sat_captures.push(Vec::new());
-        }
-    }
-
-    /// Finishes capturing semantic reads for `key` and stores them when
-    /// `cache_key` is `Some`.
-    pub(crate) fn pop_sat_read_capture(
-        &self,
-        cache_key: Option<(DeclId, kiln_ast::ids::ArgListId)>,
-    ) {
-        if !self.ast.decl_extents.is_on() {
-            return;
-        }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        let Some(mut captured) = tr.sat_captures.pop() else {
-            return;
-        };
-        if let Some(key) = cache_key
-            && !captured.is_empty()
-        {
-            captured.sort_unstable();
-            captured.dedup();
-            tr.sat_reads.insert(key, captured);
-        }
-    }
-
-    /// Replays cached semantic reads for a `sat_cache` hit on `key` into the
-    /// current reader scope.
-    pub(crate) fn replay_sat_reads(&self, key: (DeclId, kiln_ast::ids::ArgListId)) {
-        if !self.ast.decl_extents.is_on() {
-            return;
-        }
-        let mut tr = self.ambient.semantic_reads.borrow_mut();
-        if let Some(reads) = tr.sat_reads.get(&key).cloned() {
-            for (referent, kind) in reads {
-                tr.record(referent, kind);
-            }
-        }
-    }
-
-    /// Takes the deduplicated, canonically sorted exact semantic reads logged
-    /// during this translation unit.
-    pub fn take_semantic_reads(&mut self) -> Vec<kiln_ast::exact_map::SemanticRead> {
-        let tr = self.ambient.semantic_reads.get_mut();
-        let mut edges = std::mem::take(&mut tr.edges);
-        tr.pending.clear();
+    /// Takes the complete per-TU semantic answer log recorded during this
+    /// translation unit.
+    pub fn take_answers(&mut self) -> kiln_ast::exact_map::AnswerLog {
+        let tr = self.ambient.answers.get_mut();
         tr.frames.clear();
-        tr.sat_captures.clear();
-        tr.sat_reads.clear();
-        edges.sort_unstable();
-        edges.dedup();
-        edges
+        std::mem::take(&mut tr.log)
     }
 }

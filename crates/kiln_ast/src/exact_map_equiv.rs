@@ -18,8 +18,8 @@ use crate::Ast;
 use crate::attr::AttrKind;
 use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::{
-    DeclFlags, DeclKind, EnumData, FieldData, FnStorage, FriendTarget, NamespaceData, ParamData,
-    VarStorage,
+    DeclFlags, DeclKind, DefinitionBits, EnumData, FieldData, FnStorage, FriendTarget,
+    NamespaceData, ParamData, VarStorage,
 };
 use crate::expr::{ExprFlags, ExprKind as EK, TypeidOperand};
 use crate::ids::{
@@ -161,6 +161,95 @@ pub(crate) fn certify_decl_pair_with_ref(
     };
     let check = eq.decl_compatible(old_d, new_d, 0);
     (check, eq.first_unmapped_referent)
+}
+
+/// Certifies that constant values `(old_v in P, new_v in P')` are structurally
+/// equal under the current correspondence `r_fwd` (`R-equal` / stored-value
+/// comparison).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_const_value_pair(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_v: ConstValueId,
+    new_v: ConstValueId,
+) -> SigCheck {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    eq.same_const_value(old_v, new_v, 0)
+}
+
+/// Certifies that optional types `(old_ty in P, new_ty in P')` are equivalent
+/// under the current correspondence `r_fwd`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_opt_type_pair(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_ty: Option<QualType>,
+    new_ty: Option<QualType>,
+) -> SigCheck {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    eq.same_opt_type(old_ty, new_ty, 0)
+}
+
+/// Certifies Rule `R-record` for a complete record definition pair
+/// `(old_rec in P, new_rec in P')` under the current correspondence `r_fwd`:
+/// the member and base lists correspond 1-to-1 in order, layout-affecting
+/// record/field flags and attributes match, and every type occupying storage in
+/// the record (by-value fields through arrays, bases, bit-field widths,
+/// underlying types of enum fields — NOT pointers or references) is stable.
+///
+/// Returns `Ok(())` when stable, or `Err(blame)` naming the first unstable
+/// member/subobject declaration (if any) for Stage D attribution.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_record_layout_stable(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_rec: DeclId,
+    new_rec: DeclId,
+) -> Result<(), Option<DeclId>> {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    eq.record_layout_stable(old_rec, new_rec, 0)
 }
 
 /// Returns the sorted `abi_tag` strings attached directly to declaration `d`
@@ -2734,5 +2823,290 @@ impl SemEquiv<'_> {
             | EK::GenericSelectionExpr
             | EK::IntegerPackExpr => SigCheck::ReferentUnmapped,
         }
+    }
+
+    /// Rule `R-record`: structural class layout stability check for a complete
+    /// record definition pair `(old_rec, new_rec)`.
+    #[allow(clippy::too_many_lines)]
+    fn record_layout_stable(
+        &mut self,
+        old_rec: DeclId,
+        new_rec: DeclId,
+        depth: u32,
+    ) -> Result<(), Option<DeclId>> {
+        const LAYOUT_DEFN_MASK: u64 = DefinitionBits::POLYMORPHIC.bits()
+            | DefinitionBits::EMPTY.bits()
+            | DefinitionBits::HAS_VIRTUAL_BASES.bits();
+        if depth > MAX_DEPTH {
+            return Err(Some(old_rec));
+        }
+        if self.old_ast.definition(old_rec) != Some(old_rec)
+            || self.new_ast.definition(new_rec) != Some(new_rec)
+        {
+            return Err(Some(old_rec));
+        }
+        let (Some(or), Some(nr)) =
+            (self.old_ast.decls.record(old_rec), self.new_ast.decls.record(new_rec))
+        else {
+            return Err(Some(old_rec));
+        };
+        if or.tag != nr.tag
+            || (or.defn.bits() & LAYOUT_DEFN_MASK) != (nr.defn.bits() & LAYOUT_DEFN_MASK)
+            || self.old_ast.decls.cold.record_pack.get(old_rec)
+                != self.new_ast.decls.cold.record_pack.get(new_rec)
+            || self.old_ast.is_ms_struct(old_rec) != self.new_ast.is_ms_struct(new_rec)
+        {
+            return Err(Some(old_rec));
+        }
+        if !self.same_layout_attrs(old_rec, new_rec, depth + 1) {
+            return Err(Some(old_rec));
+        }
+
+        // Base classes must correspond 1-to-1 in order with matching virtuality
+        // and layout-stable base types.
+        let old_bases: Vec<_> = self.old_ast.decls.bases(old_rec, &self.old_ast.lists).collect();
+        let new_bases: Vec<_> = self.new_ast.decls.bases(new_rec, &self.new_ast.lists).collect();
+        if old_bases.len() != new_bases.len() {
+            return Err(Some(old_rec));
+        }
+        for (ob, nb) in old_bases.iter().zip(&new_bases) {
+            if ob.is_virtual != nb.is_virtual || ob.pack_expansion != nb.pack_expansion {
+                return Err(self.blame_for_storage_type(ob.ty).or(Some(old_rec)));
+            }
+            if !ob.pack_expansion {
+                self.storage_type_layout_stable(ob.ty, nb.ty, depth + 1)?;
+            }
+        }
+
+        // Non-static data members (`Field`) must correspond 1-to-1 in order.
+        let old_fields: Vec<DeclId> = self
+            .old_ast
+            .members(old_rec)
+            .filter(|&m| self.old_ast.decls.get(m).kind() == DeclKind::Field)
+            .collect();
+        let new_fields: Vec<DeclId> = self
+            .new_ast
+            .members(new_rec)
+            .filter(|&m| self.new_ast.decls.get(m).kind() == DeclKind::Field)
+            .collect();
+        if old_fields.len() != new_fields.len() {
+            return Err(Some(old_rec));
+        }
+        let synth_owner = is_synthesized_only_spec(self.old_ast, old_rec);
+        for (&of, &nf) in old_fields.iter().zip(&new_fields) {
+            let Some(ot) = self.old_ast.decls.get(of).ty() else {
+                return Err(Some(of));
+            };
+            let Some(nt) = self.new_ast.decls.get(nf).ty() else {
+                return Err(Some(of));
+            };
+            if !synth_owner {
+                if self.r_get(of) != Some(nf) {
+                    return Err(self.blame_for_storage_type(ot).or(Some(of)));
+                }
+            } else if self.decl_compatible(of, nf, depth + 1) != SigCheck::Equal {
+                return Err(self.blame_for_storage_type(ot).or(Some(old_rec)));
+            }
+            if !self.same_layout_attrs(of, nf, depth + 1) {
+                return Err(Some(of));
+            }
+            if let (Some(ofd), Some(nfd)) =
+                (self.old_ast.decls.field(of), self.new_ast.decls.field(nf))
+            {
+                if (ofd.flags & FieldData::NO_UNIQUE_ADDRESS)
+                    != (nfd.flags & FieldData::NO_UNIQUE_ADDRESS)
+                {
+                    return Err(Some(of));
+                }
+                match (ofd.bit_width, nfd.bit_width) {
+                    (None, None) => {}
+                    (Some(ow), Some(nw)) => {
+                        let ov = (self.old_ast.exprs.get(ow).kind() == EK::ConstantExpr)
+                            .then(|| self.old_ast.exprs.constant_value(ow))
+                            .flatten();
+                        let nv = (self.new_ast.exprs.get(nw).kind() == EK::ConstantExpr)
+                            .then(|| self.new_ast.exprs.constant_value(nw))
+                            .flatten();
+                        match (ov, nv) {
+                            (Some(a), Some(b)) => {
+                                if self.same_const_value(a, b, depth + 1) != SigCheck::Equal {
+                                    return Err(Some(of));
+                                }
+                            }
+                            (None, None) => {}
+                            _ => return Err(Some(of)),
+                        }
+                    }
+                    _ => return Err(Some(of)),
+                }
+            }
+            self.storage_type_layout_stable(ot, nt, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    /// Checks whether a storage-occupying type pair `(old_ty, new_ty)` (a
+    /// by-value field through arrays, a base class, or an `alignas(T)` type)
+    /// has stable layout under `R`. Never peels pointers or references.
+    fn storage_type_layout_stable(
+        &mut self,
+        mut old_ty: QualType,
+        mut new_ty: QualType,
+        depth: u32,
+    ) -> Result<(), Option<DeclId>> {
+        if depth > MAX_DEPTH {
+            return Err(None);
+        }
+        for _ in 0..64 {
+            let oc = self.old_ast.types.canonical(old_ty);
+            let nc = self.new_ast.types.canonical(new_ty);
+            match (self.old_ast.types.view(oc.ty()), self.new_ast.types.view(nc.ty())) {
+                (TypeView::ConstantArray(oa), TypeView::ConstantArray(na)) => {
+                    if oa.size != na.size {
+                        return Err(self.blame_for_storage_type(oa.elem));
+                    }
+                    old_ty = oa.elem;
+                    new_ty = na.elem;
+                }
+                (
+                    TypeView::QualifiedArray { base: ob, .. },
+                    TypeView::QualifiedArray { base: nb, .. },
+                ) => {
+                    old_ty = QualType::unqual(ob);
+                    new_ty = QualType::unqual(nb);
+                }
+                (TypeView::Record(or_id), TypeView::Record(nr_id)) => {
+                    let (Some(o_def), Some(n_def)) =
+                        (self.old_ast.definition(or_id), self.new_ast.definition(nr_id))
+                    else {
+                        return Err(Some(or_id));
+                    };
+                    if is_synthesized_only_spec(self.old_ast, o_def)
+                        && is_synthesized_only_spec(self.new_ast, n_def)
+                    {
+                        return self.record_layout_stable(o_def, n_def, depth + 1);
+                    }
+                    if self.r_get(o_def) != Some(n_def) {
+                        return Err(Some(o_def));
+                    }
+                    return Ok(());
+                }
+                (TypeView::Enum(oe_id), TypeView::Enum(ne_id)) => {
+                    let o_edef = self.old_ast.definition(oe_id).unwrap_or(oe_id);
+                    let n_edef = self.new_ast.definition(ne_id).unwrap_or(ne_id);
+                    let o_int = self.old_ast.decls.enumeration(o_edef).and_then(|e| e.int_type);
+                    let n_int = self.new_ast.decls.enumeration(n_edef).and_then(|e| e.int_type);
+                    if self.same_opt_type(o_int, n_int, depth + 1) != SigCheck::Equal {
+                        return Err(Some(o_edef));
+                    }
+                    return Ok(());
+                }
+                (TypeView::Pointer(_), TypeView::Pointer(_))
+                | (TypeView::LValueRef(_), TypeView::LValueRef(_))
+                | (TypeView::RValueRef(_), TypeView::RValueRef(_))
+                | (TypeView::MemberPointer { .. }, TypeView::MemberPointer { .. }) => {
+                    // Pointers and references do NOT occupy the pointee's storage.
+                    return Ok(());
+                }
+                _ => {
+                    if self.same_type(oc, nc, depth + 1) != SigCheck::Equal {
+                        return Err(None);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        Err(None)
+    }
+
+    /// Best-effort attribution blame when a field/base fails `R-record`:
+    /// peels arrays (never pointers/references) to find a record or enum
+    /// definition in `P`.
+    fn blame_for_storage_type(&self, mut ty: QualType) -> Option<DeclId> {
+        for _ in 0..64 {
+            let c = self.old_ast.types.canonical(ty);
+            match self.old_ast.types.view(c.ty()) {
+                TypeView::ConstantArray(a) => ty = a.elem,
+                TypeView::QualifiedArray { base, .. } => ty = QualType::unqual(base),
+                TypeView::Record(r) => return Some(self.old_ast.definition(r).unwrap_or(r)),
+                TypeView::Enum(e) => return Some(self.old_ast.definition(e).unwrap_or(e)),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Compares layout-affecting attributes on two declarations (`ALIGNED`,
+    /// `PACKED`, `MS_STRUCT`, `GCC_STRUCT`, `NO_UNIQUE_ADDRESS`, `TRIVIAL_ABI`,
+    /// `TRANSPARENT_UNION`).
+    fn same_layout_attrs(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
+        const LAYOUT_KINDS: [AttrKind; 7] = [
+            AttrKind::ALIGNED,
+            AttrKind::PACKED,
+            AttrKind::MS_STRUCT,
+            AttrKind::GCC_STRUCT,
+            AttrKind::NO_UNIQUE_ADDRESS,
+            AttrKind::TRIVIAL_ABI,
+            AttrKind::TRANSPARENT_UNION,
+        ];
+        let old_list: Vec<_> = self
+            .old_ast
+            .lists
+            .iter::<AttrId>(self.old_ast.attrs.of_decl(old_d))
+            .map(|id| *self.old_ast.attrs.get(id))
+            .filter(|a| LAYOUT_KINDS.contains(&a.kind))
+            .collect();
+        let new_list: Vec<_> = self
+            .new_ast
+            .lists
+            .iter::<AttrId>(self.new_ast.attrs.of_decl(new_d))
+            .map(|id| *self.new_ast.attrs.get(id))
+            .filter(|a| LAYOUT_KINDS.contains(&a.kind))
+            .collect();
+        if old_list.len() != new_list.len() {
+            return false;
+        }
+        for (oa, na) in old_list.iter().zip(&new_list) {
+            if oa.kind != na.kind {
+                return false;
+            }
+            if oa.kind == AttrKind::ALIGNED {
+                match (QualType::from_raw(oa.b), QualType::from_raw(na.b)) {
+                    (Some(ot), Some(nt)) => {
+                        if self.storage_type_layout_stable(ot, nt, depth + 1).is_err() {
+                            return false;
+                        }
+                    }
+                    (None, None) => {}
+                    _ => return false,
+                }
+                match (ExprId::from_raw(oa.a), ExprId::from_raw(na.a)) {
+                    (Some(oe), Some(ne)) => {
+                        let ov = (self.old_ast.exprs.get(oe).kind() == EK::ConstantExpr)
+                            .then(|| self.old_ast.exprs.constant_value(oe))
+                            .flatten();
+                        let nv = (self.new_ast.exprs.get(ne).kind() == EK::ConstantExpr)
+                            .then(|| self.new_ast.exprs.constant_value(ne))
+                            .flatten();
+                        match (ov, nv) {
+                            (Some(a), Some(b)) => {
+                                if self.same_const_value(a, b, depth + 1) != SigCheck::Equal {
+                                    return false;
+                                }
+                            }
+                            (None, None) => {
+                                if self.same_expr(oe, ne, depth + 1) != SigCheck::Equal {
+                                    return false;
+                                }
+                            }
+                            _ => return false,
+                        }
+                    }
+                    (None, None) => {}
+                    _ => return false,
+                }
+            }
+        }
+        true
     }
 }

@@ -512,7 +512,7 @@ impl Sema<'_, '_> {
         if t.is_void(c) || t.is_function(c) {
             return false;
         }
-        crate::target::size_align(&self.ast, q, self.abi()).is_some_and(|(s, _)| s == 0)
+        self.query_type_size_align_ref(q).is_some_and(|(s, _)| s == 0)
     }
 
     pub(crate) fn comparison_parts(&self, e: ExprId) -> Option<(&'static str, ExprId, ExprId)> {
@@ -7455,7 +7455,7 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
-        self.record_layout_type(check);
+        let _ = self.query_type_size_align(check);
         true
     }
 

@@ -952,8 +952,7 @@ fn wrap_differential_kept_class_dependents_zero_silent_escapes() {
                                 Some(UnmappedReason::ReferentUnmapped {
                                     read: ReferentReadKind::ConstantValue
                                         | ReferentReadKind::Layout
-                                        | ReferentReadKind::AccessOrSatisfaction
-                                        | ReferentReadKind::OverloadOutcome,
+                                        | ReferentReadKind::AccessOrSatisfaction,
                                     ..
                                 })
                             ),

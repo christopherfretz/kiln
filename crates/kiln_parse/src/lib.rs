@@ -413,9 +413,10 @@ pub struct ParsedTu {
     /// Rule C-sema semantic coordinate reads logged when §19 declaration
     /// extents are enabled (empty otherwise; WP-3994).
     pub pos_reads: Vec<kiln_sema::PosRead>,
-    /// Exact semantic reads recorded while checking declarations when §19
-    /// declaration extents are enabled (spec/ast.md §4.3.3, WP-3994 r6 MED-1).
-    pub semantic_reads: Vec<kiln_ast::exact_map::SemanticRead>,
+    /// Per-declaration semantic answer log recorded while checking
+    /// declarations when §19 declaration extents are enabled
+    /// (spec/ast.md §4.3.3, WP-3994 r7).
+    pub answers: kiln_ast::exact_map::AnswerLog,
     /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
@@ -716,7 +717,7 @@ fn finish_tu<'a, 'sm>(
     let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
     let ambient_in_inst_reads = s.ambient_in_inst_reads();
     let pos_reads = s.take_pos_reads();
-    let semantic_reads = s.take_semantic_reads();
+    let answers = s.take_answers();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
@@ -780,7 +781,7 @@ fn finish_tu<'a, 'sm>(
         ambient_log,
         ambient_in_inst_reads,
         pos_reads,
-        semantic_reads,
+        answers,
         ordered_pragmas,
     };
     (tu, src.into_preprocessor())
