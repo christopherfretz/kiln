@@ -10413,6 +10413,9 @@ impl Sema<'_, '_> {
         // corresponding declarations must have the same target scope
         // (WP-3806, WP-3825).
         let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
+        if raw.is_empty() {
+            self.note_qualified_friend_lookup_miss(q, dname, loc);
+        }
         let mut visible: Vec<DeclId> = Vec::new();
         let mut direct: Vec<DeclId> = Vec::new();
         let mut direct_matches: Vec<(DeclId, DeclId)> = Vec::new();
@@ -10512,6 +10515,14 @@ impl Sema<'_, '_> {
         {
             Some(p) => QualifiedFriendMatch::Matched(p),
             None => QualifiedFriendMatch::None,
+        }
+    }
+
+    /// The direct table includes hidden friends, even when the
+    /// signature-indexed redeclaration search would skip them.
+    fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
+        if self.records_namespace_lookup(q, loc) && self.ast.lookup_local(q, dname).is_empty() {
+            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
         }
     }
 
