@@ -114,6 +114,7 @@ impl crate::Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(entity);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pattern, f);
             sub.map_params(&pp, &fp);
             sub.function_contracts(f, pattern);
         });
