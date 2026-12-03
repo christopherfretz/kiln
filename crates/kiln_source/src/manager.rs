@@ -1400,13 +1400,13 @@ impl SourceManager {
     /// # Errors
     /// As for loading the live file.
     #[doc(hidden)]
-    pub fn refresh_expected_file(&self, file: FileId) -> Result<FileId, LoadError> {
+    pub fn refresh_expected_file(&self, file: FileId, name: &Path) -> Result<FileId, LoadError> {
         let entry = self.file(file);
         let Some(Origin::ExpectedDisk { path, .. }) = entry.origin() else { return Ok(file) };
         if self.file_matches_disk(file) {
             return Ok(file);
         }
-        self.load_from(Path::new(entry.name()), path, true)
+        self.load_from(name, path, true)
     }
 
     /// Identifies the regular file at `path` by canonical path and

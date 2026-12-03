@@ -1613,7 +1613,8 @@ impl Preprocessor<'_, '_> {
             ctx => {
                 let res = self.resolver.resolve(self.sm, req).and_then(|mut r| {
                     if verify_source {
-                        r.file = self.sm.refresh_expected_file(r.file).ok()?;
+                        let name = r.path.as_deref().unwrap_or_else(|| self.sm.file_name(r.file));
+                        r.file = self.sm.refresh_expected_file(r.file, Path::new(name)).ok()?;
                     }
                     Some(r)
                 });

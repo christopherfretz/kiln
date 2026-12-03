@@ -2882,21 +2882,33 @@ fn a_rebuilt_header_unit_is_recorded_as_source() {
 #[test]
 fn live_header_unit_refreshes_text_loaded_by_named_replay() {
     let d = scratch("header-unit-live-after-replay");
-    std::fs::write(d.join("h.h"), "#define HV 7\n").unwrap();
-    ok(&d, &["-fmodule-header", "h.h"]);
+    let producer = d.join("producer");
+    std::fs::create_dir(&producer).unwrap();
+    let header = "#define HV 7\n#ifndef FROM_MODULE\ninline constexpr char source_path[] = __FILE__;\n#endif\n";
+    std::fs::write(producer.join("h.h"), header).unwrap();
+    ok(&producer, &["-fmodule-header", "h.h"]);
     std::fs::write(
-        d.join("m.cppm"),
-        "module;\n#include \"h.h\"\nexport module m;\nexport constexpr int old_value = HV;\n",
+        producer.join("m.cppm"),
+        "module;\n#define FROM_MODULE\n#include \"h.h\"\nexport module m;\nexport constexpr int old_value = HV;\n",
     )
     .unwrap();
-    ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
-    std::fs::write(d.join("h.h"), "#define HV 8\n").unwrap();
+    ok(&producer, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
+    std::fs::write(producer.join("h.h"), header.replace('7', "8")).unwrap();
     std::fs::write(
         d.join("u.cpp"),
-        "import m;\nimport \"h.h\";\nstatic_assert(old_value == 7 && HV == 8);\n",
+        "import m;\nimport \"producer/h.h\";\nstatic_assert(old_value == 7 && HV == 8);\n\
+         static_assert(source_path[sizeof(source_path) - sizeof(\"producer/h.h\")] == 'p');\n",
     )
     .unwrap();
-    ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=h.pcm", "u.cpp"]);
+    ok(
+        &d,
+        &[
+            "-fsyntax-only",
+            "-fmodule-file=m=producer/m.pcm",
+            "-fmodule-file=producer/h.pcm",
+            "u.cpp",
+        ],
+    );
 }
 
 /// WP-1800, [module.import]/6 (spec/modules.md §3 "Header units"): a
