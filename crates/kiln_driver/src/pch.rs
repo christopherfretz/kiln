@@ -86,6 +86,10 @@ pub(crate) struct Record {
     pub main: String,
     /// The producer's `-include` files, as spelled, in order.
     pub includes: Vec<String>,
+    /// 1-based counts of leading [`Self::includes`] entries where inner
+    /// chained PCHs end, strictly increasing (WP-4099; empty unless the
+    /// producer was itself built with `-include-pch`).
+    pub pch_boundaries: Vec<usize>,
     /// The checked options, in clang's check order.
     pub opts: Vec<(String, OptVal)>,
     /// The target triple.
@@ -222,6 +226,9 @@ impl Record {
         let _ = writeln!(s, "main {}", esc(&self.main));
         for i in &self.includes {
             let _ = writeln!(s, "include {}", esc(i));
+        }
+        for &b in &self.pch_boundaries {
+            let _ = writeln!(s, "pch_boundary {b}");
         }
         for (d, v) in &self.opts {
             let _ = match v {
@@ -433,6 +440,13 @@ impl Record {
                 ("cwd", 1) => r.cwd = u(0)?,
                 ("main", 1) => r.main = u(0)?,
                 ("include", 1) => r.includes.push(u(0)?),
+                ("pch_boundary", 1) => {
+                    let n: usize = f[0].parse().map_err(|_| bad())?;
+                    if n == 0 || r.pch_boundaries.last().is_some_and(|&prev| n <= prev) {
+                        return Err(bad());
+                    }
+                    r.pch_boundaries.push(n);
+                }
                 ("target", 1) => r.target = u(0)?,
                 ("opt", 3) => {
                     let v = match f[0] {
@@ -467,6 +481,9 @@ impl Record {
         }
         if !seen_kiln || r.main.is_empty() {
             return Err(corrupt("missing fields"));
+        }
+        if r.pch_boundaries.last().is_some_and(|&n| n > r.includes.len()) {
+            return Err(corrupt("bad pch_boundary"));
         }
         if image_at.is_none() && size > text_len as u64 {
             return Err(corrupt("trailing bytes"));
@@ -689,9 +706,9 @@ pub(crate) fn consumer(
     // consumer's own; a restore enters only the consumer's own.
     let extras: Vec<String> =
         args.includes.iter().filter(|i| !rec.includes.contains(i)).cloned().collect();
-    out.pch.replay_prefix_includes = rec.includes.len() + 1;
-    out.includes = rec.includes.iter().map(|i| resolve(i)).collect();
-    out.includes.push(resolve(&rec.main));
+    out.pch.replay_prefix_boundaries =
+        [rec.pch_boundaries.as_slice(), &[rec.includes.len() + 1]].concat();
+    out.includes = rec.includes.iter().chain([&rec.main]).map(|i| resolve(i)).collect();
     out.includes.extend(extras.iter().cloned());
     if args.pch.snapshot.loads() {
         // WP-1383 (the default since WP-1404): the snapshot stands in
@@ -1358,6 +1375,7 @@ fn write_pch(
         cwd: here.display().to_string(),
         main: input.path.clone(),
         includes: args.includes.clone(),
+        pch_boundaries: args.pch.replay_prefix_boundaries.clone(),
         opts: options(args, tc, std).into_iter().map(|(d, v, _)| (d.to_owned(), v)).collect(),
         target: tc.target.triple.to_owned(),
         macros: macros(args),
@@ -1399,6 +1417,7 @@ mod tests {
             cwd: "/w d".into(),
             main: "p\th.hpp".into(),
             includes: vec!["a\\b.h".into()],
+            pch_boundaries: vec![1],
             opts: vec![("C++".into(), OptVal::Bool(true)), ("O".into(), OptVal::Value("2".into()))],
             target: "aarch64-unknown-linux-gnu".into(),
             macros: vec![("A".into(), Some("1".into())), ("B".into(), None)],
@@ -1440,6 +1459,12 @@ mod tests {
         assert_eq!(Record::parse(b"hello"), Err(ReadError::NotPch));
         assert_eq!(Record::parse(b"KILNPCH 3\n"), Err(ReadError::Newer));
         assert_eq!(Record::parse(b"KILNPCH 1\n"), Err(ReadError::Older));
+        // Invalid `pch_boundary` values (0, duplicate, out-of-range) are corrupt.
+        for bad_bounds in [vec![0], vec![1, 1], vec![2]] {
+            let mut bad = sample();
+            bad.pch_boundaries = bad_bounds;
+            assert!(matches!(Record::parse(&bad.write()), Err(ReadError::Corrupt(_))));
+        }
     }
 
     /// WP-1401: a record read as a stream, its image left in the file,

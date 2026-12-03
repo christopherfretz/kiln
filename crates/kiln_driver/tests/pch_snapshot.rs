@@ -1044,6 +1044,295 @@ mod behaviour {
         }
     }
 
+    /// WP-4099 (r2): a `#pragma GCC visibility push(...)` from a consumer's
+    /// own `-include` after `-include-pch` must survive into the consumer's
+    /// main file in both snapshot mode (the default) and replay mode
+    /// (`-fno-kiln-pch-snapshot`), matching clang 19 (`define hidden @_Z2cfv`).
+    #[test]
+    fn pragma_visibility_consumer_include_survives_pch() {
+        let d = scratch("vis_extra_inc");
+        write(
+            &d,
+            &[
+                ("h0.h", "struct Plain { int x; };\n"),
+                (
+                    "p.h",
+                    "#pragma GCC visibility push(hidden)\n\
+                     inline int p0() { return 1; }\n",
+                ),
+                ("extra_push.h", "#pragma GCC visibility push(hidden)\n"),
+                ("extra_pop.h", "#pragma GCC visibility pop\n"),
+                ("cextra.cpp", "void cf() {}\n"),
+                ("cwithp.cpp", "int cg() { return p0(); }\n"),
+            ],
+        );
+        produce(&d, &["-std=c++20"], "c++-header", "h0.h", "h0.pch");
+        produce(&d, &["-std=c++20"], "c++-header", "p.h", "p.pch");
+
+        let emit_ir = |pch: &str, extra: &[&str], src: &str, f: &str| {
+            let mut a = vec!["-std=c++20", "-include-pch", pch, "-S", "-emit-llvm", src, "-o", f];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), !extra.contains(&"-fno-kiln-pch-snapshot"), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+
+        // Plain PCH + consumer `-include extra_push.h`: `cf()` must be hidden in both modes.
+        let r0 = emit_ir(
+            "h0.pch",
+            &["-fno-kiln-pch-snapshot", "-include", "extra_push.h"],
+            "cextra.cpp",
+            "r0.ll",
+        );
+        let s0 = emit_ir("h0.pch", &["-include", "extra_push.h"], "cextra.cpp", "s0.ll");
+        assert_eq!(s0, r0);
+        assert!(s0.contains("define hidden void @_Z2cfv()"), "{s0}");
+
+        // `-fkiln-pch-snapshot=check` agrees between snapshot and replay.
+        let chk = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "h0.pch",
+                "-include",
+                "extra_push.h",
+                "-fkiln-pch-snapshot=check",
+                "-fsyntax-only",
+                "cextra.cpp",
+            ],
+        );
+        assert_eq!(chk.code, 0, "{}", chk.stderr);
+
+        // PCH with open push + consumer `-include extra_push.h`: `p0()` and `cg()` both hidden.
+        let r1 = emit_ir(
+            "p.pch",
+            &["-fno-kiln-pch-snapshot", "-include", "extra_push.h"],
+            "cwithp.cpp",
+            "r1.ll",
+        );
+        let s1 = emit_ir("p.pch", &["-include", "extra_push.h"], "cwithp.cpp", "s1.ll");
+        assert_eq!(s1, r1);
+        assert!(s1.contains("define hidden noundef i32 @_Z2cgv()"), "{s1}");
+        assert!(s1.contains("define linkonce_odr hidden noundef i32 @_Z2p0v()"), "{s1}");
+
+        // PCH with open push + consumer `-include extra_pop.h`: unmatched pop error in both modes.
+        let (rp, sp) = both(
+            &d,
+            &["-std=c++20"],
+            "p.pch",
+            &["-include", "extra_pop.h", "-fsyntax-only", "cextra.cpp"],
+        );
+        assert!(restored(&sp), "{}", sp.stderr);
+        assert_eq!((rp.code, sp.code), (1, 1), "r={}\ns={}", rp.stderr, sp.stderr);
+        let want = "extra_pop.h:1:13: error: #pragma visibility pop with no matching #pragma visibility push";
+        assert!(diags(&sp).contains(want), "snap:\n{}", diags(&sp));
+        assert!(diags(&rp).contains(want), "replay:\n{}", diags(&rp));
+    }
+
+    /// WP-4099 (r2): 2-level and 3-level chained PCHs (with optional consumer
+    /// `-include`) drop `#pragma GCC visibility` at *every* PCH boundary in
+    /// both snapshot and replay modes, matching clang 19.
+    #[test]
+    fn pragma_visibility_chained_pch() {
+        let d = scratch("vis_chain");
+        write(
+            &d,
+            &[
+                (
+                    "a.h",
+                    "#pragma GCC visibility push(hidden)\n\
+                     inline int a0() { return 1; }\n",
+                ),
+                (
+                    "b.h",
+                    "inline int b0() { return 2; }\n\
+                     #pragma GCC visibility push(hidden)\n\
+                     inline int b1() { return 3; }\n",
+                ),
+                (
+                    "c.h",
+                    "inline int c0() { return 4; }\n\
+                     #pragma GCC visibility push(hidden)\n\
+                     inline int c1() { return 5; }\n",
+                ),
+                ("c2.cpp", "int u2() { return a0() + b0() + b1(); }\n"),
+                ("d3.cpp", "int u3() { return a0() + b0() + b1() + c0() + c1(); }\n"),
+                ("extra_push.h", "#pragma GCC visibility push(hidden)\n"),
+            ],
+        );
+
+        produce(&d, &["-std=c++20"], "c++-header", "a.h", "a.pch");
+        produce(&d, &["-std=c++20", "-include-pch", "a.pch"], "c++-header", "b.h", "b.pch");
+        produce(&d, &["-std=c++20", "-include-pch", "b.pch"], "c++-header", "c.h", "c.pch");
+
+        let emit_ir = |pch: &str, extra: &[&str], src: &str, f: &str| {
+            let mut a = vec!["-std=c++20", "-include-pch", pch, "-S", "-emit-llvm", src, "-o", f];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), !extra.contains(&"-fno-kiln-pch-snapshot"), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+
+        // 1. 2-level chain: a0 hidden, b0 default, b1 hidden, u2 default.
+        let r2 = emit_ir("b.pch", &["-fno-kiln-pch-snapshot"], "c2.cpp", "r2.ll");
+        let s2 = emit_ir("b.pch", &[], "c2.cpp", "s2.ll");
+        assert_eq!(s2, r2);
+        assert!(s2.contains("define linkonce_odr hidden noundef i32 @_Z2a0v()"), "{s2}");
+        assert!(s2.contains("define linkonce_odr dso_local noundef i32 @_Z2b0v()"), "{s2}");
+        assert!(s2.contains("define linkonce_odr hidden noundef i32 @_Z2b1v()"), "{s2}");
+        assert!(s2.contains("define dso_local noundef i32 @_Z2u2v()"), "{s2}");
+
+        // 2. 2-level chain + consumer `-include extra_push.h`: u2 becomes hidden, b0 stays default.
+        let r2e = emit_ir(
+            "b.pch",
+            &["-fno-kiln-pch-snapshot", "-include", "extra_push.h"],
+            "c2.cpp",
+            "r2e.ll",
+        );
+        let s2e = emit_ir("b.pch", &["-include", "extra_push.h"], "c2.cpp", "s2e.ll");
+        assert_eq!(s2e, r2e);
+        assert!(s2e.contains("define linkonce_odr dso_local noundef i32 @_Z2b0v()"), "{s2e}");
+        assert!(s2e.contains("define hidden noundef i32 @_Z2u2v()"), "{s2e}");
+
+        // 3. 3-level chain: a0 hidden, b0 default, b1 hidden, c0 default, c1 hidden, u3 default.
+        let r3 = emit_ir("c.pch", &["-fno-kiln-pch-snapshot"], "d3.cpp", "r3.ll");
+        let s3 = emit_ir("c.pch", &[], "d3.cpp", "s3.ll");
+        assert_eq!(s3, r3);
+        assert!(s3.contains("define linkonce_odr hidden noundef i32 @_Z2a0v()"), "{s3}");
+        assert!(s3.contains("define linkonce_odr dso_local noundef i32 @_Z2b0v()"), "{s3}");
+        assert!(s3.contains("define linkonce_odr hidden noundef i32 @_Z2b1v()"), "{s3}");
+        assert!(s3.contains("define linkonce_odr dso_local noundef i32 @_Z2c0v()"), "{s3}");
+        assert!(s3.contains("define linkonce_odr hidden noundef i32 @_Z2c1v()"), "{s3}");
+        assert!(s3.contains("define dso_local noundef i32 @_Z2u3v()"), "{s3}");
+
+        // 3-level chain under `-fkiln-pch-snapshot=check` also matches.
+        let chk = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "c.pch",
+                "-fkiln-pch-snapshot=check",
+                "-fsyntax-only",
+                "d3.cpp",
+            ],
+        );
+        assert_eq!(chk.code, 0, "{}", chk.stderr);
+    }
+
+    /// WP-4099 (r2): chained PCH intermediate `-include` visibility pushes
+    /// survive into the intermediate PCH (and drop at its boundary), while
+    /// unmatched `#pragma GCC visibility pop` inside an intermediate header or
+    /// final consumer diagnoses the same error in both snapshot and replay
+    /// modes.
+    #[test]
+    fn pragma_visibility_chained_pch_includes_and_pops() {
+        let d = scratch("vis_chain_pop");
+        write(
+            &d,
+            &[
+                (
+                    "a.h",
+                    "#pragma GCC visibility push(hidden)\n\
+                     inline int a0() { return 1; }\n",
+                ),
+                (
+                    "b.h",
+                    "inline int b0() { return 2; }\n\
+                     #pragma GCC visibility push(hidden)\n\
+                     inline int b1() { return 3; }\n",
+                ),
+                ("extra_push.h", "#pragma GCC visibility push(hidden)\n"),
+                ("b_with_inc.h", "inline int bi0() { return 10; }\n"),
+                ("c_with_inc.cpp", "int ui0() { return a0() + bi0(); }\n"),
+                ("b_pop.h", "#pragma GCC visibility pop\ninline int bp() { return 0; }\n"),
+                ("c_pop.cpp", "#pragma GCC visibility pop\nint up() { return b0(); }\n"),
+            ],
+        );
+        produce(&d, &["-std=c++20"], "c++-header", "a.h", "a.pch");
+        produce(&d, &["-std=c++20", "-include-pch", "a.pch"], "c++-header", "b.h", "b.pch");
+        produce(
+            &d,
+            &["-std=c++20", "-include-pch", "a.pch", "-include", "extra_push.h"],
+            "c++-header",
+            "b_with_inc.h",
+            "b_with_inc.pch",
+        );
+
+        let emit_ir = |pch: &str, extra: &[&str], src: &str, f: &str| {
+            let mut a = vec!["-std=c++20", "-include-pch", pch, "-S", "-emit-llvm", src, "-o", f];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), !extra.contains(&"-fno-kiln-pch-snapshot"), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+
+        // 1. Intermediate producer `-include extra_push.h` survives into `b_with_inc.h`
+        //    (`bi0` hidden), then drops at `b_with_inc.pch` boundary (`ui0` default).
+        let ri = emit_ir("b_with_inc.pch", &["-fno-kiln-pch-snapshot"], "c_with_inc.cpp", "ri.ll");
+        let si = emit_ir("b_with_inc.pch", &[], "c_with_inc.cpp", "si.ll");
+        assert_eq!(si, ri);
+        assert!(si.contains("define linkonce_odr hidden noundef i32 @_Z2a0v()"), "{si}");
+        assert!(si.contains("define linkonce_odr hidden noundef i32 @_Z3bi0v()"), "{si}");
+        assert!(si.contains("define dso_local noundef i32 @_Z3ui0v()"), "{si}");
+
+        // 2. Unmatched `pop` in `b_pop.h` when building chained PCH on top of `a.pch`:
+        //    fails in both snapshot and replay modes with clang's error.
+        let bp_snap = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "a.pch",
+                "-x",
+                "c++-header",
+                "b_pop.h",
+                "-o",
+                "bp_s.pch",
+            ],
+        );
+        let bp_replay = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "a.pch",
+                "-fno-kiln-pch-snapshot",
+                "-x",
+                "c++-header",
+                "b_pop.h",
+                "-o",
+                "bp_r.pch",
+            ],
+        );
+        assert_eq!((bp_replay.code, bp_snap.code), (1, 1));
+        assert_eq!(diags(&bp_snap), diags(&bp_replay));
+        assert!(
+            diags(&bp_snap).contains(
+                "b_pop.h:1:13: error: #pragma visibility pop with no matching #pragma visibility push"
+            ),
+            "got:\n{}",
+            diags(&bp_snap)
+        );
+
+        // 3. Unmatched `pop` in consumer `c_pop.cpp` after chained `b.pch`:
+        let (rcp, scp) = both(&d, &["-std=c++20"], "b.pch", &["-fsyntax-only", "c_pop.cpp"]);
+        assert!(restored(&scp), "{}", scp.stderr);
+        assert_eq!((rcp.code, scp.code), (1, 1), "r={}\ns={}", rcp.stderr, scp.stderr);
+        assert_eq!(diags(&scp), diags(&rcp));
+        assert!(
+            diags(&scp).contains(
+                "c_pop.cpp:1:13: error: #pragma visibility pop with no matching #pragma visibility push"
+            ),
+            "got:\n{}",
+            diags(&scp)
+        );
+    }
+
     /// The `-MD` list (spec/driver.md "Dependency output"): with
     /// `-include-pch`, the PCH's input files and then the main file, by
     /// replay and by snapshot alike, as clang lists them; with `-include`,

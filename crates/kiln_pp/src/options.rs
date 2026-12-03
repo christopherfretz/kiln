@@ -333,10 +333,11 @@ pub struct PpOptions {
     /// [`PpRecordScope::Full`]. Default: off. Changes no token,
     /// diagnostic or location.
     pub shadow: Option<Shadow>,
-    /// Byte offset inside [`Self::predefines`] right after the last
-    /// `#include` belonging to a replayed PCH prefix (`-fno-kiln-pch-snapshot`,
-    /// WP-4099). `None` unless replaying a PCH.
-    pub pch_replay_end_offset: Option<u32>,
+    /// Sorted byte offsets inside [`Self::predefines`] right after each
+    /// `#include` ending a replayed PCH prefix in a single or chained PCH
+    /// (`-fno-kiln-pch-snapshot`, WP-4099). Empty unless replaying a PCH;
+    /// cleared by [`crate::Preprocessor::snap_restore`].
+    pub pch_replay_end_offsets: Vec<u32>,
 }
 
 impl PpOptions {
@@ -375,7 +376,7 @@ impl PpOptions {
             pp_record_resolve_skipped: false,
             builtin_literals: false,
             shadow: None,
-            pch_replay_end_offset: None,
+            pch_replay_end_offsets: Vec::new(),
         }
     }
 

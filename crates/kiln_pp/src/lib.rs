@@ -78,7 +78,7 @@ pub use options::{
 };
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
-    pch_replay_end_offset,
+    pch_replay_end_offsets,
 };
 pub use preprocessor::{Marker, PpItem, Preprocessor};
 pub use print::{PrintOptions, print_macros, print_preprocessed};

@@ -54,6 +54,7 @@ kiln <version> <commit|-> -fclang-compat=<N>
 cwd <producer's working directory>
 main <the header, as spelled>
 include <a -include of the producer>    (0 or more, in order)
+pch_boundary <1-based include count>    (0 or more, chained PCHs only, strictly increasing)
 opt b\t<option>\t0|1                    a language option (bool)
 opt v\t<option>\t<value>                a language option (value)
 target <triple>
@@ -650,10 +651,15 @@ pending `#pragma weak` (the alias form too), a pending `#pragma
 redefine_extname`; C headers (tentative and K&R definitions,
 `_Static_assert`, `#pragma pack`, VLA typedefs in the main file).
 `#pragma GCC visibility push` is *not* carried across a PCH boundary in
-either snapshot or replay mode (matching clang 19/22: declarations inside
-the PCH keep their pushed visibility, declarations in the consumer do not
-inherit it, and `#pragma GCC visibility pop` in the consumer reports
-`#pragma visibility pop with no matching #pragma visibility push`). A
+either snapshot or replay mode, including every inner boundary of a
+chained PCH (matching clang 19/22: declarations inside each PCH keep
+their pushed visibility, declarations in the next PCH or consumer do not
+inherit it, pushes from a consumer's own `-include` survive into the
+consumer, and `#pragma GCC visibility pop` in the next PCH or consumer
+reports `#pragma visibility pop with no matching #pragma visibility
+push`; `pragma_visibility_not_carried_across_pch`,
+`pragma_visibility_consumer_include_survives_pch`,
+`pragma_visibility_chained_pch`). A
 header that ends inside a `#pragma clang attribute push` or inside `#if`
 is an error at the producer (no PCH). `#pragma STDC FENV_ACCESS ON` is
 an error in any header.

@@ -259,10 +259,11 @@ pub struct TokenSource<'a, 'sm> {
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
-    /// Byte offset inside `<built-in>` right after the last `#include` of a
-    /// replayed PCH prefix (WP-4099); cleared once [`Event::EndPchPrefix`]
-    /// has been queued.
-    pch_replay_end_offset: Option<u32>,
+    /// Sorted byte offsets inside `<built-in>` right after each `#include`
+    /// ending a replayed PCH prefix in a single or chained PCH (WP-4099);
+    /// each offset is popped once [`Event::EndPchPrefix`] has been queued
+    /// for it.
+    pch_replay_end_offsets: VecDeque<u32>,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -287,7 +288,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         } else {
             ALTERNATIVE_TOKENS.iter().map(|&(s, p)| (interner.intern(s), p)).collect()
         };
-        let pch_replay_end_offset = pp.options().pch_replay_end_offset;
+        let pch_replay_end_offsets = pp.options().pch_replay_end_offsets.iter().copied().collect();
         TokenSource {
             pp,
             diags,
@@ -298,7 +299,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             alternatives,
             keep_all: false,
             rows: None,
-            pch_replay_end_offset,
+            pch_replay_end_offsets,
         }
     }
 
@@ -484,28 +485,35 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                 self.events.push_back((next, Event::UnitEnd { key, image }));
             }
             Marker::FileChange(fc) => {
-                if let Some(end_off) = self.pch_replay_end_offset
+                if !self.pch_replay_end_offsets.is_empty()
                     && let Some(predef) = self.pp.predefines_file()
                 {
-                    let at_or_past = |loc: Loc| {
-                        self.pp
-                            .source_manager()
-                            .offset_of(loc)
-                            .is_some_and(|(f, off)| f == predef && off >= end_off)
+                    let sm = self.pp.source_manager();
+                    let at_or_past = |loc: Loc, end_off: u32| {
+                        sm.offset_of(loc).is_some_and(|(f, off)| f == predef && off >= end_off)
                     };
-                    let crossed = match fc {
-                        kiln_pp::FileChange::Exit { file, exited, resume, .. } => {
-                            exited == predef || (file == predef && at_or_past(resume))
+                    let mut fired = false;
+                    while let Some(&end_off) = self.pch_replay_end_offsets.front() {
+                        let crossed = match fc {
+                            kiln_pp::FileChange::Exit { file, exited, resume, .. } => {
+                                exited == predef || (file == predef && at_or_past(resume, end_off))
+                            }
+                            kiln_pp::FileChange::Enter { from: Some(from), .. } => {
+                                at_or_past(from, end_off)
+                            }
+                            kiln_pp::FileChange::Rename { file, at, .. } => {
+                                file == predef && at_or_past(at, end_off)
+                            }
+                            kiln_pp::FileChange::Enter { from: None, .. }
+                            | kiln_pp::FileChange::SystemHeader { .. } => false,
+                        };
+                        if !crossed {
+                            break;
                         }
-                        kiln_pp::FileChange::Enter { from: Some(from), .. } => at_or_past(from),
-                        kiln_pp::FileChange::Rename { file, at, .. } => {
-                            file == predef && at_or_past(at)
-                        }
-                        kiln_pp::FileChange::Enter { from: None, .. }
-                        | kiln_pp::FileChange::SystemHeader { .. } => false,
-                    };
-                    if crossed {
-                        self.pch_replay_end_offset = None;
+                        self.pch_replay_end_offsets.pop_front();
+                        fired = true;
+                    }
+                    if fired {
                         self.events.push_back((next, Event::EndPchPrefix));
                     }
                 }
