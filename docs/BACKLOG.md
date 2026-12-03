@@ -1626,7 +1626,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
-| WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done |
+| WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done (#1114) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
 | WP-3853 | written-reference accessors: the scope each found-set member was found in; a using-directive declaration's written row; a row's identifier symbol and first identifier (pasted names included); the pattern link of instantiated local declarator groups | WP-1930 | open |
