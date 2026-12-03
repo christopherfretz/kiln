@@ -12456,18 +12456,36 @@ visibility. A declaration of internal linkage (`Ast::linkage`) answers
 default. The rule (attributes on the declaration, its pattern, its class
 and enclosing namespaces, `#pragma GCC visibility`, template arguments,
 static locals and local classes of inline functions) is spec/codegen.md
-§8. `VisibilityQuery` keeps a memo for many questions; code generation
-holds one per module (`Cg::vis`) and adds what is its own: a declaration
-that is not a definition keeps only an explicit visibility
-(`Cg::decl_visibility`), a symbol of local linkage is made default, and
-`dso_local`.
+§8. `VisibilityQuery` keeps a memo for many questions.
+`VisibilityQuery::lv(d) -> Lv` exposes the visibility and its
+`explicit` flag. The flag says that the resulting visibility came from
+an attribute or a pragma. It can be inherited through a class, namespace,
+template argument or variable type. For example, with
+`struct [[gnu::visibility("hidden")]] H {};`, the specializations
+`tfn<H>` and `TS<H>` and the declaration `extern H hvar;` get
+hidden visibility with `explicit = true`. For every declaration,
+`lv(d).vis == visibility(d)`.
+Internal linkage and inactive queries return default visibility with
+`explicit = false`.
 
-What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); and, within a
-cycle (a closure type naming its own owner variable), the answer may depend
-on which declaration was asked first, as in code generation. (Specializations
-with TU-local template arguments now have `Linkage::Internal` from
-`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
+`lv` answers per declaration. A function first declared in
+`namespace [[gnu::visibility("hidden")]] NA` gets `Hidden` with
+`explicit = true`. Its redeclaration in a plain reopening of `NA`
+gets `Default` with `explicit = false`. Codegen follows clang and
+uses the latest declaration here. Query the declaration of interest.
+
+Code generation holds a query per module (`Cg::vis`). For a declaration
+without a definition, it applies the computed visibility only when
+`explicit` is true (`Cg::decl_visibility`). A client can use
+`lv(d).vis` when `lv(d).explicit` is true and `Visibility::Default`
+otherwise for the same choice. Codegen also makes a symbol of local
+linkage default and decides `dso_local`.
+
+Within a cycle (a closure type naming its own owner variable), the
+answer may depend on which declaration was queried first, as in code
+generation. Specializations with TU-local template arguments have
+`Linkage::Internal` from `Ast::linkage` (§4.5, §29.4, WP-3899) and
+answer `Visibility::Default`.
 
 ### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /15-16; WP-3899)
 
