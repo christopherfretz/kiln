@@ -24,6 +24,54 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `PpRecord::spelled_in` distinguishes file, macro argument,
   replacement-list, and macro-made spellings. It follows nested argument
   substitutions and preserves exact byte offsets in source files.
+### Fixed (WP-4113, WP-4120, WP-4174)
+
+- Defer instantiation of initializer-less `static inline` data members in class
+  templates (`[temp.inst]/4`), stop deferring non-inline C++14 `static constexpr`
+  in-class initializers (so C++14 out-of-line definitions without initializer of
+  direct `static constexpr` members of class-scope explicit specializations such
+  as `constexpr int O<char>::I<int>::dc;` emit strong definitions while duplicate
+  initializers are diagnosed, WP-4174), and stop inheriting `constexpr`/`inline`
+  when an explicit specialization replaces a deferred C++17+ `static
+  inline`/`constexpr` definition. Explicit specializations of `static inline`
+  members now compile with Clang-matching IR linkage, duplicate/post-instantiation
+  specializations and C++14 duplicate in-class initializers are diagnosed as in
+  Clang, and unspecialized initializer-less `static inline` members emit
+  `linkonce_odr` definitions.
+- Diagnose explicit specializations of destructors, constructors, conversion
+  functions, and `operator=` after explicit (and, for non-destructors,
+  implicit) instantiation with Clang's wording and point-of-instantiation
+  notes.
+- Match Clang's class-scope explicit specialization lookup for conversion
+  functions and special members (CWG 727), diagnosing unmatched class-scope
+  and out-of-line specializations while preserving exact mangling and linkage
+  for matching templates.
+
+### Fixed (WP-4159)
+
+- Out-of-line declarations of static data members of implicitly instantiated
+  nested member classes inside class-scope explicit specializations (such as
+  `constexpr int O<char>::I<int>::Nn::x;` and
+  `const int O<char>::I<int>::Nn::x;`) are now recognized as explicit member
+  specializations (`Sema::is_explicit_member_var_spec_decl`):
+  - C++17+ declaration-only `constexpr` declarations without an initializer are
+    accepted rather than rejected as uninitialized `constexpr` definitions
+    (while pre-C++17 mode rejects uninitialized `constexpr` explicit member
+    specialization declarations, and odr-using an undefined inline variable or
+    specializing after an instantiating use is diagnosed, matching Clang 19
+    and 22).
+  - Out-of-line `const` declarations without an initializer are declaration-only
+    (`external constant`) rather than emitting duplicate strong definitions
+    across translation units, and non-`constexpr` out-of-line definitions do
+    not inherit `constexpr`/`inline` from the primary pattern.
+  - `Ast::has_written_out_of_class_member_def` now requires `is_var_definition`
+    for variable redeclarations so non-defining out-of-line redeclarations do
+    not suppress instantiation linkage.
+  - Added IR linkage and two-TU linking regression coverage across C++14–C++26
+    for nested member static data members and `constexpr` static member
+    variable-template explicit specializations inside class-scope explicit
+    specializations (`O<char>::I<int>::vt<long>`, `O<char>::I<int>::Nn::nvt<long>`).
+  Zero PCH/BMI schema change.
 
 ### Added (WP-4163)
 
@@ -129,6 +177,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template specializations.
 - Diagnose non-empty heads matched to implicitly instantiated classes and
   an extra empty head on an ordinary qualified variable.
+
 ### Fixed (WP-4138)
 
 - Three residuals in out-of-line member definitions of class-scope explicit
@@ -163,6 +212,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ordered C++ standard library include paths for either library.
 - `Toolchain::try_llvm_dir` returns a typed LLVM discovery error with display
   text when no installation is selected.
+
 ### Fixed (WP-4143)
 
 - Importers and module implementation units no longer re-emit or re-run
@@ -179,6 +229,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Named-module `_ZGIW` liveness propagation also accounts for header units
   imported by a named module so importers still invoke `_ZGIW` when the
   module's only dynamic initializers originate in an imported header unit.
+
 ### Fixed (WP-4139)
 
 - GNU `__extension__` preserves default-on extension diagnostics and
