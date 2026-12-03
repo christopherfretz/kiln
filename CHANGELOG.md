@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4187)
+
+- Imports rebuild a header unit from source when its primary header
+  differs from a supplied module file, including same-size edits.
+
 ### Added (WP-4183)
 
 - `PpRecord::spelled_in` distinguishes file, macro argument,

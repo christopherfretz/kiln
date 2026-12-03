@@ -154,9 +154,10 @@ and pushes the unit's file. When that file ends, the importer's state is
 restored and `Marker::UnitEnd` is queued. The unit's tokens therefore reach
 the parser between the two markers.
 
-**Header units** ([cpp.import]/5, [module.import]/5). Given a
-header-unit module file for the header (§11.6), the unit is replayed from
-it. Otherwise the header is built as an implicit header unit in-process:
+**Header units** ([cpp.import]/5, [module.import]/5). A live import
+replays a supplied header-unit module file when its primary text
+matches the source (§11.6). Otherwise the header is built as an
+implicit header unit in-process:
 no `-fmodule-header` is needed. When it ends, the macros it defined (all definitions whose location is outside
 `<built-in>`) become visible in the importer at the import, and are
 re-applied on every later import of the same header. An `#include` of an
@@ -1260,9 +1261,9 @@ compared with the recorded one. Either way an unchanged file keeps one
 `FileId` (so the unit and an importer that includes the same header share
 the `FileId` that §6 dedup and `#pragma once` key on); a changed or
 missing file is added as a virtual buffer under the recorded path, which
-keeps the build hermetic when headers have changed or moved. (A same-size
-edit made after the module file was written is not detected; clang checks
-size and mtime and reports the file as modified.) The unit enters its own `<built-in>` buffer, holding the recorded
+keeps the build hermetic when headers have changed or moved. A live
+header-unit import checks the primary buffer against its supplied
+capsule before replay (§11.6). The replayed unit enters its own `<built-in>` buffer, holding the recorded
 predefines, instead of the importer's. A request missing from the log
 (possible only for a hand-made file) is "file not found". The resolver of
 the enclosing named-module unit also serves header units nested in a
@@ -1446,10 +1447,16 @@ clang's spellings (spec/driver.md, "Modules"):
   in-memory buffer (`SourceManager::add_virtual`, `FileOrigin::Virtual`)
   is keyed by `"` plus its name as given, with no file-system call: its
   name is not a host path, so no host file of that name, nor a module
-  file built from one, stands for it. The importer replays the capsule as a header unit (§3: its macros are
-  exported); the header is not read and the module file, not the header,
-  is a dependency. A named module built against one records the module
-  file among its imports, so the module's importers find it there.
+  file built from one, stands for it. For a live import, kiln compares
+  the primary header buffer already read by import resolution with the
+  capsule's primary text (WP-4187). A buffer previously admitted by
+  size alone is verified against the disk file before use in a live
+  import. Matching text allows replay, with
+  the module file as the dependency. A mismatch rebuilds the header
+  unit from current source. This also applies to same-size edits, and
+  dependency output includes the source and the module file consulted.
+  A named module that uses the header-unit capsule records it among
+  its imports. Replay of a named capsule uses its recorded input state.
   `-fmodule-header` with an input that is not a header follows clang's
   driver (WP-1801): a source (`.cpp`, `-x c`, `-`, `.S`) has no
   precompile phase, so it is preprocessed, to `-o` or standard output,

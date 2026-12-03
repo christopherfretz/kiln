@@ -1251,8 +1251,9 @@ requires a buffer whose contents the source manager has verified
 against its disk file. File and argument results check the spelling
 buffer. Body and made results check the definition's buffer. Header
 unit import reads the file during include resolution, so the replay
-can reuse it when its contents match the capsule. Changed files and
-overlays matching a capsule have no verified disk spelling. A
+can reuse it when its contents match the capsule. A changed primary
+header is processed from source during a live import (spec/modules.md
+§11.6). An overlay alone cannot verify a capsule's disk spelling. A
 size-only capsule load could supply evidence by checking contents
 during load. A PCH metadata check alone provides no such evidence.
 A snapshot's lazy buffer can supply evidence once its load verifies

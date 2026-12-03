@@ -482,12 +482,13 @@ impl FileEntry {
     /// True if this is a loaded buffer usable as a disk load (false for an
     /// identify-only entry or a lazy buffer whose file on disk changed).
     fn available_as_disk(&self, work_dir: &WorkDir) -> bool {
-        match self.loaded.get() {
+        match self.origin() {
             None => false,
-            Some(l) => {
-                !matches!(l.origin, Origin::Lazy { .. })
-                    || self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
+            Some(Origin::ExpectedDisk { verified, .. }) => verified.get() != Some(&false),
+            Some(Origin::Lazy { .. }) => {
+                self.body_if_loaded(work_dir).is_some_and(|b| b.outcome == LazyOutcome::Disk)
             }
+            Some(_) => true,
         }
     }
 
@@ -1391,6 +1392,21 @@ impl SourceManager {
     /// [`io::ErrorKind::InvalidInput`] error.
     pub fn load_regular_file(&self, path: &Path) -> Result<FileId, LoadError> {
         self.load(path, true)
+    }
+
+    /// Verifies a buffer admitted from recorded text by size alone.
+    /// Keeps its existing locations when the file needs a live buffer.
+    ///
+    /// # Errors
+    /// As for loading the live file.
+    #[doc(hidden)]
+    pub fn refresh_expected_file(&self, file: FileId) -> Result<FileId, LoadError> {
+        let entry = self.file(file);
+        let Some(Origin::ExpectedDisk { path, .. }) = entry.origin() else { return Ok(file) };
+        if self.file_matches_disk(file) {
+            return Ok(file);
+        }
+        self.load_from(Path::new(entry.name()), path, true)
     }
 
     /// Identifies the regular file at `path` by canonical path and
