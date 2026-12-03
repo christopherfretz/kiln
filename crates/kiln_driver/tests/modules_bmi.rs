@@ -2785,23 +2785,33 @@ fn preprocess_header_unit_import() {
     assert!(out.contains("import <sy.h>;\nexport import \"h.h\"; int q = HM;"), "{out}");
 }
 
-/// WP-1744 (spec/modules.md §11.6 "Header-unit module files"):
+/// WP-1744, WP-4187 (spec/modules.md §11.6 "Header-unit module files"):
 /// `-fmodule-header[=user|system]` and the header-unit `-x` types write a
 /// header unit's module file, and `-fmodule-file=<path>` imports it in
-/// place of building the header from its source.
+/// place of building the header from its source when the primary text matches.
 #[test]
 fn header_unit_module_files() {
     let d = scratch("header-unit-files");
     std::fs::create_dir_all(d.join("inc")).unwrap();
     std::fs::create_dir_all(d.join("q")).unwrap();
-    std::fs::write(
-        d.join("h.h"),
-        "#pragma once\n#define HV 7\ninline constexpr int hf() { return HV; }\n",
-    )
-    .unwrap();
+    let header = d.join("h.h");
+    let original = "#pragma once\n#define HV 7\ninline constexpr int hf() { return 7; }\n";
+    let edited = "#pragma once\n#define HV 9\ninline constexpr int hf() { return 8; }\n";
+    assert_eq!(original.len(), edited.len());
+    std::fs::write(&header, original).unwrap();
+    let mtime = std::fs::metadata(&header).unwrap().modified().unwrap();
+    let changed_mtime = mtime + std::time::Duration::from_secs(4);
+    let set_changed_mtime = || {
+        std::fs::File::options()
+            .write(true)
+            .open(&header)
+            .unwrap()
+            .set_modified(changed_mtime)
+            .unwrap();
+    };
     std::fs::write(d.join("inc/sy.h"), "#define SV 3\n").unwrap();
     std::fs::write(d.join("q/qh.h"), "#define QV 5\n").unwrap();
-    let user = "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() + HV + SV == 17);\n";
+    let user = "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() == 7 && HV == 7 && SV == 3);\n";
     std::fs::write(d.join("u.cpp"), user).unwrap();
     // `<stem>.pcm` by default; no warning (the header is not promoted
     // from C, and `#pragma once` is in a header).
@@ -2817,29 +2827,39 @@ fn header_unit_module_files() {
         &["-fsyntax-only", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp"],
     );
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
-    // The module file is the unit: a later edit of the header is not seen,
-    // and its source files are not dependencies; the module files are.
-    std::fs::write(d.join("h.h"), "#define HV 9\ninline constexpr int hf() { return HV; }\n")
-        .unwrap();
-    ok(&d, &["-c", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp", "-MD"]);
-    let dep = std::fs::read_to_string(d.join("u.d")).unwrap();
-    assert_eq!(dep, "u.o: h.pcm sy.pcm u.cpp\n");
+    // A touch preserves the prebuilt unit and its dependency list.
+    set_changed_mtime();
+    let compile = ["-c", "-Iinc", "-fmodule-file=h.pcm", "-fmodule-file=sy.pcm", "u.cpp", "-MD"];
+    ok(&d, &compile);
+    let depfile = d.join("u.d");
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), "u.o: h.pcm sy.pcm u.cpp\n");
+
+    // The same size and changed mtime now accompany different bytes.
+    // The import rebuilds the header and records both it and the PCM.
+    std::fs::write(&header, edited).unwrap();
+    set_changed_mtime();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import \"h.h\";\nimport <sy.h>;\nstatic_assert(hf() == 8 && HV == 9 && SV == 3);\n",
+    )
+    .unwrap();
+    ok(&d, &compile);
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), "u.o: h.pcm sy.pcm u.cpp h.h\n");
     // Without it the header is built from its source, as before.
-    let o = kiln(&d, &["-fsyntax-only", "-Iinc", "-fmodule-file=sy.pcm", "u.cpp"]);
-    assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+    ok(&d, &["-fsyntax-only", "-Iinc", "-fmodule-file=sy.pcm", "u.cpp"]);
+
     // A named module built against the header unit records its module
     // file: the module's importer needs neither the header nor the flag.
-    std::fs::write(d.join("h.h"), "#define HV 7\ninline constexpr int hf() { return HV; }\n")
-        .unwrap();
+    std::fs::write(&header, original).unwrap();
     ok(&d, &["-fmodule-header", "h.h"]);
     std::fs::write(
         d.join("m.cppm"),
-        "export module m;\nimport \"h.h\";\nexport int mf() { return hf() + HV; }\n",
+        "export module m;\nimport \"h.h\";\nexport constexpr int mf() { return hf() + HV; }\n",
     )
     .unwrap();
     ok(&d, &["-fmodule-file=h.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
     std::fs::rename(d.join("h.h"), d.join("h.away")).unwrap();
-    std::fs::write(d.join("mu.cpp"), "import m;\nint main() { return mf() - 14; }\n").unwrap();
+    std::fs::write(d.join("mu.cpp"), "import m;\nstatic_assert(mf() == 14);\n").unwrap();
     ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "mu.cpp"]);
     std::fs::rename(d.join("h.away"), d.join("h.h")).unwrap();
     // A header-unit `-x` input of a compile is built beside the others.
@@ -2865,6 +2885,59 @@ fn header_unit_module_files() {
         ),
         "{}",
         o.stderr
+    );
+}
+
+#[test]
+fn a_rebuilt_header_unit_is_recorded_as_source() {
+    let d = scratch("header-unit-rebuilt-inputs");
+    std::fs::write(d.join("h.h"), "#define HV 7\n").unwrap();
+    ok(&d, &["-fmodule-header", "h.h"]);
+    std::fs::write(d.join("h.h"), "#define HV 8\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"h.h\";\nexport constexpr int value = HV;\n",
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "-fmodule-file=h.pcm", "m.cppm", "-o", "m.pcm"]);
+    let capsule = kiln_pp::bmi::read_file(&d.join("m.pcm")).unwrap();
+    assert!(capsule.imports.is_empty(), "{:?}", capsule.imports);
+
+    std::fs::remove_file(d.join("h.h")).unwrap();
+    std::fs::remove_file(d.join("h.pcm")).unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 8);\n").unwrap();
+    ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+}
+
+#[test]
+fn live_header_unit_refreshes_text_loaded_by_named_replay() {
+    let d = scratch("header-unit-live-after-replay");
+    let producer = d.join("producer");
+    std::fs::create_dir(&producer).unwrap();
+    let header = "#define HV 7\n#ifndef FROM_MODULE\ninline constexpr char source_path[] = __FILE__;\n#endif\n";
+    std::fs::write(producer.join("h.h"), header).unwrap();
+    ok(&producer, &["-fmodule-header", "h.h"]);
+    std::fs::write(
+        producer.join("m.cppm"),
+        "module;\n#define FROM_MODULE\n#include \"h.h\"\nexport module m;\nexport constexpr int old_value = HV;\n",
+    )
+    .unwrap();
+    ok(&producer, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
+    std::fs::write(producer.join("h.h"), header.replace('7', "8")).unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\nimport \"producer/h.h\";\nstatic_assert(old_value == 7 && HV == 8);\n\
+         static_assert(source_path[sizeof(source_path) - sizeof(\"producer/h.h\")] == 'p');\n",
+    )
+    .unwrap();
+    ok(
+        &d,
+        &[
+            "-fsyntax-only",
+            "-fmodule-file=m=producer/m.pcm",
+            "-fmodule-file=producer/h.pcm",
+            "u.cpp",
+        ],
     );
 }
 
@@ -4825,5 +4898,456 @@ export int get_mp() { return get_pc(); }
         ok(&d, &[objs[0], objs[1], objs[2], "-o", &exe]);
         let st = Command::new(d.join(&exe)).status().unwrap();
         assert!(st.success(), "{label}: {st}");
+    }
+}
+
+/// WP-4165: the common `static int s = bump(); export int get() { return s; }`
+/// shape initializes `s` once in the module interface unit (not re-run in
+/// importers or module implementation units) across all three BMI modes
+/// (`--bmi-kind=1`, `--bmi-kind=2`, and `--bmi-kind=2 --bmi-image`).
+#[test]
+fn wp4165_static_getter_once_across_bmi_modes() {
+    let d = scratch("wp4165-static-getter");
+
+    std::fs::write(
+        d.join("m.cppm"),
+        r"export module sg;
+int count = 0;
+int bump() { return ++count; }
+static int s = bump();
+export int get() { return s; }
+export int get_count() { return count; }
+export int impl_touch();
+",
+    )
+    .unwrap();
+    std::fs::write(d.join("m_impl.cpp"), "module sg;\nint impl_touch() { return get(); }\n")
+        .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        r#"import sg;
+extern "C" int printf(const char*, ...);
+int main() {
+  int a = get();
+  int b = impl_touch();
+  int c = get_count();
+  printf("%d %d %d\n", a, b, c);
+  return (a == 1 && b == 1 && c == 1) ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("sg_{tag}.pcm");
+        let mo = format!("sg_{tag}.o");
+        let io = format!("sg_impl_{tag}.o");
+        let uo = format!("main_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let mflag = format!("-fmodule-file=sg={pcm}");
+
+        let mut pre_args = vec!["-v"];
+        pre_args.extend(flags.iter().copied());
+        pre_args.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        let pre = kiln(&d, &pre_args);
+        assert_eq!(pre.code, 0, "{tag} precompile:\n{}", pre.stderr);
+        if tag == "img" {
+            assert!(
+                pre.stderr.contains("with a declaration image of "),
+                "expected real BMI image for m.cppm:\n{}",
+                pre.stderr
+            );
+        }
+
+        let mut obj_args = flags.clone();
+        obj_args.extend(["-c", &pcm, "-o", &mo]);
+        ok(&d, &obj_args);
+
+        let mut impl_args = flags.clone();
+        impl_args.extend(["-c", &mflag, "m_impl.cpp", "-o", &io]);
+        ok(&d, &impl_args);
+
+        let mut main_args = vec!["-v"];
+        main_args.extend(flags.iter().copied());
+        main_args.extend(["-c", &mflag, "main.cpp", "-o", &uo]);
+        let imp = kiln(&d, &main_args);
+        assert_eq!(imp.code, 0, "{tag} main:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'sg' from its declaration image"),
+                "expected importer to read BMI image:\n{}",
+                imp.stderr
+            );
+        }
+
+        ok(&d, &[&mo, &io, &uo, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{tag} failed: stdout={stdout:?}");
+        assert_eq!(stdout.trim(), "1 1 1", "{tag}");
+    }
+}
+
+/// Cases for [`wp4165_alias_to_imported_deferred_matches_clang`]:
+/// `(file stem, source, expect_accept)`.
+const WP4165_ALIAS_CASES: &[(&str, &str, bool)] = &[
+    (
+        "named_inl_after_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZW2ma9inl_const\")));\n",
+        false,
+    ),
+    (
+        "named_inl_before_unused",
+        "extern int a __attribute__((alias(\"_ZW2ma9inl_const\")));\nimport ma;\n",
+        false,
+    ),
+    (
+        "named_stat_after_unused",
+        "import ma;\nextern int a __attribute__((alias(\"ma_stat_v\")));\n",
+        false,
+    ),
+    (
+        "named_stat_before_unused",
+        "extern int a __attribute__((alias(\"ma_stat_v\")));\nimport ma;\n",
+        false,
+    ),
+    (
+        "named_fn_after_unused",
+        "import ma;\nextern int a() __attribute__((alias(\"_ZW2ma6inl_fnv\")));\n",
+        false,
+    ),
+    (
+        "named_fn_before_unused",
+        "extern int a() __attribute__((alias(\"_ZW2ma6inl_fnv\")));\nimport ma;\n",
+        false,
+    ),
+    (
+        "trans_hu_stat_dyn_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL12thu_stat_dyn\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_dtor_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL15thu_dtor_unused\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_used_unused",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL15thu_used_unused\")));\n",
+        true,
+    ),
+    (
+        "named_inl_odr_used_before",
+        "import ma;\nconst int* p = &inl_const;\nextern int a __attribute__((alias(\"_ZW2ma9inl_const\")));\n",
+        true,
+    ),
+    (
+        "named_inl_odr_used_after",
+        "import ma;\nextern int a __attribute__((alias(\"_ZW2ma9inl_const\")));\nconst int* p = &inl_const;\n",
+        true,
+    ),
+    (
+        "named_fn_odr_used",
+        "import ma;\nint g() { return inl_fn(); }\nextern int a() __attribute__((alias(\"_ZW2ma6inl_fnv\")));\n",
+        true,
+    ),
+    (
+        "gmf_shared_header",
+        "#include \"shared.h\"\nimport ma;\nextern int a1 __attribute__((alias(\"shared_inl\")));\nextern int a2 __attribute__((alias(\"_ZL11shared_stat\")));\n",
+        true,
+    ),
+    (
+        "direct_hu_inl_and_stat",
+        "import \"thu.h\";\nextern int a1 __attribute__((alias(\"thu_inl\")));\nextern int a2 __attribute__((alias(\"_ZL8thu_stat\")));\n",
+        true,
+    ),
+    // F1 accept shapes: global-module non-internal inline entities (GMF header
+    // and extern "C"/"C++" linkage specs in the module) + constant-initialized
+    // transitive header-unit static, for both alias and ifunc.
+    (
+        "gmf_only_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"_Z6gmf_fnv\")));\n",
+        true,
+    ),
+    (
+        "gmf_only_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"_Z7gmf_resv\")));\n",
+        true,
+    ),
+    ("gmf_only_var_alias", "import ma;\nextern int a __attribute__((alias(\"gmf_var\")));\n", true),
+    (
+        "extern_c_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"c_fn\")));\n",
+        true,
+    ),
+    (
+        "extern_c_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"c_res\")));\n",
+        true,
+    ),
+    ("extern_c_var_alias", "import ma;\nextern int a __attribute__((alias(\"c_var\")));\n", true),
+    (
+        "extern_cpp_fn_alias",
+        "import ma;\nextern \"C\" int a() __attribute__((alias(\"_Z6cpp_fnv\")));\n",
+        true,
+    ),
+    (
+        "extern_cpp_fn_ifunc",
+        "import ma;\nextern \"C\" int a() __attribute__((ifunc(\"_Z7cpp_resv\")));\n",
+        true,
+    ),
+    (
+        "extern_cpp_var_alias",
+        "import ma;\nextern int a __attribute__((alias(\"cpp_var\")));\n",
+        true,
+    ),
+    (
+        "trans_hu_const_stat_alias",
+        "import ma;\nextern int a __attribute__((alias(\"_ZL8thu_stat\")));\n",
+        true,
+    ),
+];
+
+const WP4165_SHARED_H: &str = "#pragma once\n\
+    inline int shared_inl = 10;\nstatic int shared_stat = 20;\n\
+    inline int gmf_fn() { return 1; }\ninline void* gmf_res() { return nullptr; }\n\
+    inline int gmf_var = 2;\n";
+
+const WP4165_THU_H: &str = "#pragma once\nint thu_ext();\n\
+    struct ThuDtor { constexpr ThuDtor(int x) : v(x) {} ~ThuDtor() {} int v; };\n\
+    inline int thu_inl = 42;\nstatic int thu_stat = 9;\n\
+    static int thu_stat_dyn = thu_ext();\n\
+    static ThuDtor thu_dtor_unused{5};\n\
+    static int thu_used_unused __attribute__((used)) = 11;\n";
+
+const WP4165_MA_CPPM: &str = "module;\n#include \"shared.h\"\nexport module ma;\n\
+    import \"thu.h\";\nexport inline int inl_const = 42;\n\
+    static int stat_v asm(\"ma_stat_v\") = 3;\nexport inline int inl_fn() { return 5; }\n\
+    extern \"C\" inline int c_fn() { return 3; }\n\
+    extern \"C\" inline void* c_res() { return nullptr; }\n\
+    extern \"C\" inline int c_var = 5;\n\
+    extern \"C++\" inline int cpp_fn() { return 4; }\n\
+    extern \"C++\" inline void* cpp_res() { return nullptr; }\n\
+    extern \"C++\" inline int cpp_var = 6;\n\
+    export int ma_touch() { return shared_inl + shared_stat + stat_v + thu_inl; }\n";
+
+/// WP-4165: GNU `__attribute__((alias(...)))` / `ifunc` targeting unused
+/// imported named-module deferred variables/functions attached to the named
+/// module or having internal linkage is rejected as undefined unless odr-used
+/// or merged into unit 0; global-module non-internal inline entities (GMF and
+/// `extern "C"` / `extern "C++"`) and header-unit statics (constant, dynamic,
+/// non-trivial destructor, and `used`) are accepted, matching clang 19 and 22.
+#[test]
+fn wp4165_alias_to_imported_deferred_matches_clang() {
+    let dir = scratch("wp4165-alias-imported");
+
+    std::fs::write(dir.join("shared.h"), WP4165_SHARED_H).unwrap();
+    std::fs::write(dir.join("thu.h"), WP4165_THU_H).unwrap();
+    std::fs::write(dir.join("ma.cppm"), WP4165_MA_CPPM).unwrap();
+    for (name, src, _) in WP4165_ALIAS_CASES {
+        std::fs::write(dir.join(format!("{name}.cpp")), src).unwrap();
+    }
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let hu_pcm = format!("thu_{tag}.pcm");
+        let ma_pcm = format!("ma_{tag}.pcm");
+        let f_hu = format!("-fmodule-file={hu_pcm}");
+        let f_ma = format!("-fmodule-file=ma={ma_pcm}");
+
+        let mut hu_args = flags.clone();
+        hu_args.extend(["-fmodule-header=user", "thu.h", "-o", &hu_pcm]);
+        ok(&dir, &hu_args);
+
+        let mut ma_args = flags.clone();
+        ma_args.extend(["--precompile", &f_hu, "ma.cppm", "-o", &ma_pcm]);
+        ok(&dir, &ma_args);
+
+        for (name, _, expect_accept) in WP4165_ALIAS_CASES {
+            let src = format!("{name}.cpp");
+            let obj = format!("{name}_{tag}.o");
+            let mut case_args = flags.clone();
+            case_args.extend(["-c", &f_ma, &f_hu, &src, "-o", &obj]);
+            let res = kiln(&dir, &case_args);
+            if *expect_accept {
+                assert_eq!(res.code, 0, "{tag} {name} should accept:\n{}", res.stderr);
+            } else {
+                assert_ne!(res.code, 0, "{tag} {name} should reject, but succeeded");
+                assert!(
+                    res.stderr.contains("alias must point to a defined variable or function"),
+                    "{tag} {name} unexpected stderr:\n{}",
+                    res.stderr
+                );
+            }
+        }
+    }
+
+    // Cross-check every case against clang++-22 (and clang++-19 if present).
+    for cc in ["clang++-22", "clang++-19"] {
+        if Command::new(cc)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            continue;
+        }
+        let hu_pcm = format!("thu_{cc}.pcm");
+        let ma_pcm = format!("ma_{cc}.pcm");
+        let f_hu = format!("-fmodule-file={hu_pcm}");
+        let f_ma = format!("-fmodule-file=ma={ma_pcm}");
+
+        let run_cc = |args: &[&str]| {
+            Command::new(cc)
+                .arg("-std=c++20")
+                .arg("-Wno-experimental-header-units")
+                .args(args)
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        let o1 = run_cc(&["-fmodule-header=user", "thu.h", "-o", &hu_pcm]);
+        assert!(o1.status.success(), "{cc} thu.h:\n{}", String::from_utf8_lossy(&o1.stderr));
+        let o2 = run_cc(&["--precompile", &f_hu, "ma.cppm", "-o", &ma_pcm]);
+        assert!(o2.status.success(), "{cc} ma.cppm:\n{}", String::from_utf8_lossy(&o2.stderr));
+
+        for (name, _, expect_accept) in WP4165_ALIAS_CASES {
+            let src = format!("{name}.cpp");
+            let obj = format!("{name}_{cc}.o");
+            let out = run_cc(&["-c", &f_ma, &f_hu, &src, "-o", &obj]);
+            assert_eq!(
+                out.status.success(),
+                *expect_accept,
+                "{cc} {name} verdict mismatch:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
+/// WP-4165: `export import "inner.h";` inside a header unit is accepted and
+/// re-exports declarations, macros, and dynamic initializers across all three
+/// BMI modes (matching clang 19 and 22), while ordinary `export` declarations
+/// inside a header unit remain rejected.
+#[test]
+fn wp4165_header_unit_export_import_across_bmi_modes() {
+    let d = scratch("wp4165-hu-export-import");
+
+    std::fs::write(
+        d.join("inner.h"),
+        r"#pragma once
+#define INNER_M 42
+inline int inner_cnt = 0;
+inline int inner_bump() { return ++inner_cnt; }
+static int inner_s = inner_bump();
+inline int get_inner_s() { return inner_s; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("outer.h"),
+        r#"#pragma once
+export import "inner.h";
+inline int outer_val() { return get_inner_s() + INNER_M; }
+"#,
+    )
+    .unwrap();
+    std::fs::write(d.join("bad.h"), "export inline int bad_fn() { return 1; }\n").unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        r#"import "outer.h";
+extern "C" int printf(const char*, ...);
+int main() {
+  printf("cnt=%d s=%d outer=%d m=%d\n", inner_cnt, get_inner_s(), outer_val(), INNER_M);
+  return (inner_cnt == 1 && get_inner_s() == 1 && outer_val() == 43 && INNER_M == 42) ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+
+    // Ordinary `export` declaration inside a header unit stays rejected.
+    let bad = kiln(&d, &["-fmodule-header=user", "bad.h", "-o", "bad.pcm"]);
+    assert_ne!(bad.code, 0, "expected ordinary export decl in header unit to fail");
+    assert!(
+        bad.stderr.contains("export declaration can only be used within a module interface"),
+        "unexpected stderr for bad.h:\n{}",
+        bad.stderr
+    );
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let in_pcm = format!("inner_{tag}.pcm");
+        let out_pcm = format!("outer_{tag}.pcm");
+        let f_in = format!("-fmodule-file={in_pcm}");
+        let f_out = format!("-fmodule-file={out_pcm}");
+        let obj = format!("main_{tag}.o");
+        let exe = format!("prog_{tag}");
+
+        let mut in_args = flags.clone();
+        in_args.extend(["-fmodule-header=user", "inner.h", "-o", &in_pcm]);
+        ok(&d, &in_args);
+
+        let mut out_args = flags.clone();
+        out_args.extend(["-fmodule-header=user", &f_in, "outer.h", "-o", &out_pcm]);
+        ok(&d, &out_args);
+
+        let mut main_args = flags.clone();
+        main_args.extend(["-c", &f_out, &f_in, "main.cpp", "-o", &obj]);
+        ok(&d, &main_args);
+
+        ok(&d, &[&obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{tag} failed: stdout={stdout:?}");
+        assert_eq!(stdout.trim(), "cnt=1 s=1 outer=43 m=42", "{tag}");
+    }
+
+    // Cross-check against clang++-22 and clang++-19.
+    for cc in ["clang++-22", "clang++-19"] {
+        if Command::new(cc)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            continue;
+        }
+        let in_pcm = format!("inner_{cc}.pcm");
+        let out_pcm = format!("outer_{cc}.pcm");
+        let f_in = format!("-fmodule-file={in_pcm}");
+        let f_out = format!("-fmodule-file={out_pcm}");
+        let exe = format!("prog_{cc}");
+        let run_cc = |args: &[&str]| {
+            Command::new(cc)
+                .arg("-std=c++20")
+                .arg("-Wno-experimental-header-units")
+                .args(args)
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        let o1 = run_cc(&["-fmodule-header=user", "inner.h", "-o", &in_pcm]);
+        assert!(o1.status.success(), "{cc} inner.h:\n{}", String::from_utf8_lossy(&o1.stderr));
+        let o2 = run_cc(&["-fmodule-header=user", &f_in, "outer.h", "-o", &out_pcm]);
+        assert!(o2.status.success(), "{cc} outer.h:\n{}", String::from_utf8_lossy(&o2.stderr));
+        let o3 = run_cc(&[&f_out, &f_in, "main.cpp", "-o", &exe]);
+        assert!(o3.status.success(), "{cc} main.cpp:\n{}", String::from_utf8_lossy(&o3.stderr));
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success());
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "cnt=1 s=1 outer=43 m=42", "{cc}");
     }
 }

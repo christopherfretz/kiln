@@ -1637,6 +1637,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4154 | pp: remove one trailing slash when realizing include search directories | WP-4125 | done (#1134) |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
 | WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done (#1114) |
+| WP-4120 | class-scope explicit specialization of conversion-function and special-member templates (CWG 727) matching clang lookup, diagnostics, and IR linkage | WP-4095 | done (#1137) |
 | WP-4084 | Base semantic diagnostic decisions on diagnostic class and SFINAE response | WP-3994 | done (#1108) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
@@ -1644,6 +1645,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3854 | record/replay/compare of written-reference lookups: frozen scope node and watermark per row, a shared namespace-view delta, `relookup(site, view)` answering Same, Differs or Unanswerable, `lookup_as`, overload-stability contracts (design; supersedes WP-3696) | WP-1930 | open |
 | WP-3890 | namespace view (placed, retarget, overlay) with `relookup`/`lookup_as` for names, design then packages; amends WP-3854's packages 3-4 and extends WP-3848; package A1 landed as WP-3918 | WP-3854 | open |
 | WP-4183 | pp record: classify file, argument, replacement-list, and macro-made spellings with `spelled_in` | WP-3890 | done |
+| WP-4187 | rebuild a header unit when its primary source differs from the supplied capsule | WP-4183 | done (#1144) |
 | WP-3891 | unqualified lookup at a written position under the namespace view, using WP-3854's frozen scope and watermark (design) | WP-3890 | open |
 | WP-3986 | suppress repeated template C-linkage errors and diagnose calls after rejected deleted redefinitions | WP-1930 | done: c115ec770 (nested template C-linkage errors), 852541512 (calls after a rejected deleted redefinition) |
 | WP-4025 | Restrict qualified friend declarator lookup to the named scope before ordinary lookup from the friend | WP-4018 | done (#1086) |
@@ -1700,8 +1702,12 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4103 | sema: member class explicit specialization of forward-declared member class exposes member templates and members to lookup | WP-4070 | done (#1120) |
 | WP-4104 | diagnose missing empty template heads on ordinary members of nested class template specializations | WP-4070 | done (#1122) |
 | WP-4182 | preserve definition-time allocation written references when class template argument deduction succeeds in a value-dependent expression | WP-4104 | done (#1140) |
+| WP-4189 | record alias deduction-guide substitutions and check alias deducibility | WP-4182 | done (#1146) |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |
 | WP-4071 | codegen: emit linkonce_odr/comdat for implicitly inline constexpr static member variable-template explicit specializations and sibling inline forms | WP-4061 | done (#1110) |
+| WP-4113 | explicit specialization of `static inline` data members (with or without in-class initializer), C++14 `static constexpr` in-class initializer reinit diagnostics, and destructor/special-member explicit specializations after explicit instantiation | WP-4071 | done (#1137) |
+| WP-4159 | out-of-line static data member declarations of implicitly instantiated nested member classes inside class-scope explicit specializations (`O<char>::I<int>::Nn::x`) | WP-4100 | done (#1137) |
+| WP-4174 | C++14 out-of-line definition without initializer of direct `static constexpr` data member of class-scope explicit specialization (`constexpr int O<char>::I<int>::dc;`) | WP-4159 | done (#1137) |
 | WP-4056 | named-module linkage for instantiated class-scope explicit specializations and non-template class-scope member function explicit specializations | WP-3987 | done: unified `Ast::class_scope_specialization_pattern` (for class, function, and variable class-scope explicit specializations, with `member_explicit_var_spec` recording `SpecInfo::from`) distinguishes instantiated CWG 727 patterns from user-written explicit specializations across `kiln_abi::emission`, `kiln_ast::templates::governing_explicit_inst_compat` (`-fclang-compat=22` vs `19`), `kiln_ast::linkage`, `kiln_abi::mangle`, `kiln_sema` (`instantiated_pattern_inline`, `may_have_key_function`, `instantiate_members_of`), and `kiln_codegen` (`emit_module_class_defs`, `module_non_inline_def`, `emit_inline_member_defs`, `instantiated_var_def`, `var_instantiation_linkage`, `inline_specified`); zero PCH/BMI schema change |
 | WP-4100 | Out-of-line variable template definitions on class-scope explicit specializations | WP-4056 | done (#1118) |
 | WP-4101 | Vtable and RTTI emission for explicitly instantiated member classes | WP-4056 | done (#1118) |
