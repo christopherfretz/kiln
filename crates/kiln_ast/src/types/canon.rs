@@ -708,7 +708,15 @@ impl TypeContext {
                 let cexc = ctx.canonical_exc(exc);
                 let same =
                     cret == ret && cparams.as_slice() == params && cinfo == info && cexc == exc;
-                (!same).then(|| Self::uq(ctx.function(cret, &cparams, cinfo, cexc)))
+                (!same).then(|| {
+                    let c = ctx.function(cret, &cparams, cinfo, cexc);
+                    if let ExcSpec::NoexceptExpr { expr, .. } = exc
+                        && matches!(cexc, ExcSpec::DependentNoexcept(_))
+                    {
+                        ctx.note_expr_origin(c.ty(), expr);
+                    }
+                    Self::uq(c)
+                })
             })
         };
         if !self.opts.noexcept_in_type

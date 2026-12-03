@@ -251,8 +251,11 @@ fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
     ] {
         std::fs::write(d.join(file), src).unwrap();
     }
-    for (kiln_file, clang_file) in [("definitions.cpp", "caller.cpp"), ("caller.cpp", "definitions.cpp")] {
-        let kiln = kiln_in(&d, &["-std=c++26", "-fclang-compat=19", "-c", kiln_file, "-o", "kiln.o"]);
+    for (kiln_file, clang_file) in
+        [("definitions.cpp", "caller.cpp"), ("caller.cpp", "definitions.cpp")]
+    {
+        let kiln =
+            kiln_in(&d, &["-std=c++26", "-fclang-compat=19", "-c", kiln_file, "-o", "kiln.o"]);
         assert!(kiln.status.success(), "{kiln_file}: {}", text(&kiln.stderr));
         let clang = Command::new("clang++-19")
             .current_dir(&d)
@@ -265,7 +268,11 @@ fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
             .args(["kiln.o", "clang.o", "-o", "prog"])
             .output()
             .unwrap();
-        assert!(link.status.success(), "Kiln {kiln_file}, Clang {clang_file}: {}", text(&link.stderr));
+        assert!(
+            link.status.success(),
+            "Kiln {kiln_file}, Clang {clang_file}: {}",
+            text(&link.stderr)
+        );
         assert_eq!(Command::new(d.join("prog")).status().unwrap().code(), Some(0));
     }
 }

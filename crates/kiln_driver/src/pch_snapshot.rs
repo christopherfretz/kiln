@@ -443,7 +443,7 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 
 /// The producer's policy for the closure numbers already stored in the AST.
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
-const CLOSURE_NUMBERING_POLICY: &str = "4";
+const CLOSURE_NUMBERING_POLICY: &str = "5";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -454,7 +454,7 @@ fn identity_and_list(
 ) -> (Vec<(String, String)>, kiln_pp::SearchList) {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |name: &str, text: String| out.push((name.to_owned(), text));
-    // WP-4050 changes the stored numbers without changing the AST schema.
+    // WP-4050 and WP-4107 change stored numbers without changing the AST schema.
     // Two builds without a commit in their identity can share the same version.
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));

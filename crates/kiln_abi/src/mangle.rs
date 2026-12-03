@@ -13,13 +13,14 @@ use kiln_ast::RawId;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::consts::{ByteImage, ConstValue, Member, PrintEnv, PtrBase, Scalar, Shape};
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, TemplLinkKind, VarStorage};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{ExprDeps, ExprKind};
 use kiln_ast::ids::{
     ArgListId, ConstValueId, DeclId, ExprId, QualType, TemplateNameId, TemplateParamListId,
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExprOperand, RefQual, TemplateName, TypeOfOperand, TypeView, VectorKind,
+    ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, RefQual, TemplateName,
+    TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
 use kiln_source::fx::FxHashMap;
 
@@ -2170,9 +2171,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return Vec::new();
         }
         let Some(ty) = ast.decls.get(d).ty() else { return Vec::new() };
-        let Some(ret) =
-            ast.types.proto(ast.types.canonical(ty)).map(kiln_ast::types::FuncProto::ret)
-        else {
+        let Some(ret) = ast.types.proto(ast.types.canonical(ty)).map(FuncProto::ret) else {
             return Vec::new();
         };
         self.type_tags(ret, true)
@@ -2225,8 +2224,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             );
         }
         let Some(ty) = ast.decls.get(src).ty() else { return };
-        let ty = ast.types.canonical(ty);
-        let Some(p) = ast.types.proto(ty).copied() else { return };
+        let ty = ast.types.desugar_top(ty);
+        let Some(p) = ast.types.proto_of(ty.ty()).copied() else { return };
         let saved = std::mem::replace(&mut self.fn_depth, (1, true));
         if with_ret {
             self.ty(p.ret());
@@ -2269,7 +2268,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// The signature type of a parameter: top-level cv-qualifiers
     /// dropped.
     fn param_type(&self, q: QualType) -> QualType {
-        let q = self.ast.types.canonical(q);
+        let q = self.type_for_mangling(q);
         if self.ast.types.element(q).is_some() {
             return q;
         }
@@ -2957,9 +2956,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         ast.decls.get(p).ty().is_some_and(|t| {
             ast.types.flags(t.ty()).intersects(
-                kiln_ast::types::TypeFlags::DEPENDENT
-                    | kiln_ast::types::TypeFlags::INSTANTIATION_DEPENDENT
-                    | kiln_ast::types::TypeFlags::UNDEDUCED,
+                TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT | TypeFlags::UNDEDUCED,
             )
         })
     }
@@ -3688,6 +3685,67 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
+    /// Clang mangles instantiation-dependent, non-dependent exception
+    /// types as written if canonicalization would erase the specification.
+    /// In particular an exception specification is absent from a canonical
+    /// C++14 function type. Preserve the spellings only on the paths to
+    /// these exception specifications.
+    fn type_for_mangling(&self, q: QualType) -> QualType {
+        let types = &self.ast.types;
+        let canonical = types.canonical(q);
+        if q != canonical
+            && !types.is_dependent(canonical)
+            && self.has_written_dependent_exception(q, 0)
+        {
+            types.desugar_top(q)
+        } else {
+            canonical
+        }
+    }
+
+    fn has_written_dependent_exception(&self, q: QualType, depth: u32) -> bool {
+        let types = &self.ast.types;
+        if types.is_canonical(q.ty()) || depth == 256 {
+            return false;
+        }
+        let child = |t| self.has_written_dependent_exception(t, depth + 1);
+        match types.view(types.desugar_top(q).ty()) {
+            TypeView::Function(p) => {
+                let spec = types.exc_spec(&p);
+                (self.dependent_exception(spec)
+                    && !matches!(types.canonical_exc(spec), ExcSpec::DependentNoexcept(_)))
+                    || child(p.ret())
+                    || types.params(&p).iter().copied().any(child)
+            }
+            TypeView::Pointer(t)
+            | TypeView::LValueRef(t)
+            | TypeView::RValueRef(t)
+            | TypeView::IncompleteArray(t)
+            | TypeView::MemberPointer { pointee: t, .. }
+            | TypeView::ExtQual { base: t, .. }
+            | TypeView::PackExpansion { pattern: t, .. } => child(t),
+            TypeView::ConstantArray(a) => child(a.elem),
+            _ => false,
+        }
+    }
+
+    fn dependent_exception(&self, spec: ExcSpec) -> bool {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::NoexceptExpr { expr, value } => {
+                matches!(value, NoexceptValue::Dependent(_))
+                    || ast.exprs.get(expr).deps().contains(ExprDeps::INSTANTIATION)
+            }
+            ExcSpec::Dynamic(list) => ast
+                .types
+                .type_list_types(list)
+                .iter()
+                .any(|t| ast.types.flags(t.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)),
+            ExcSpec::DependentNoexcept(_) => true,
+            _ => false,
+        }
+    }
+
     fn ty(&mut self, q: QualType) {
         let ast = self.ast;
         // In a constraint of a member of class template `X` (mangled
@@ -3709,7 +3767,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
-        let q = ast.types.canonical(q);
+        let q = self.type_for_mangling(q);
         let quals = ast.types.effective_quals(q);
         // Arrays carry their element's qualifiers; a vector or complex
         // type is qualified itself (`PKDv4_i`, `PKCd`).
@@ -3722,7 +3780,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // a candidate that no later type matches: clang never uniques a
         // `VariableArrayType`, so each one written is a type of its own
         // (`PA_iPA_i` for two `int (*)[n]` parameters).
-        let vm = ast.types.flags(q.ty()).intersects(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED);
+        let vm = ast.types.flags(q.ty()).intersects(TypeFlags::VARIABLY_MODIFIED);
         if let TypeView::ExtQual { base, word } = ast.types.view(q.ty()) {
             self.ext_qual(q, base, word, vm);
             return;
@@ -3749,7 +3807,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
-        let view = ast.types.canonical_view(q);
+        let view = ast.types.view(q.ty());
         match view {
             // A vendor extended type (`u <source-name>`) is substitutable:
             // the SVE types and `std::meta::info` (`u6__info`, §8.3 of
@@ -3865,7 +3923,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     }
                     ExprOperand::Expr(_) => size,
                 };
-                self.dependent_dimension("A", size);
+                self.dependent_type_expression("A", size);
                 self.out.push('_');
                 self.ty(elem);
             }
@@ -4011,8 +4069,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         self.out.push('M');
         self.ty(QualType::unqual(class));
-        let pointee = ast.types.canonical(pointee);
-        if let Some(p) = ast.types.proto(pointee).copied() {
+        let pointee = self.type_for_mangling(pointee);
+        if let Some(p) = ast.types.proto_of(pointee.ty()).copied() {
             let fkey = Sub::Type(pointee);
             if !self.try_sub(fkey) {
                 self.function_type(pointee, &p, true, true);
@@ -4027,7 +4085,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `mangleExtFunctionInfo` / `getCallingConvQualifierName`): only
     /// `ms_abi`, `swiftcall` and `swiftasynccall` are spelled; every other
     /// convention mangles as the default one (WP-808).
-    fn cc_qualifier(&mut self, p: &kiln_ast::types::FuncProto) {
+    fn cc_qualifier(&mut self, p: &FuncProto) {
         use kiln_ast::types::CallConv as C;
         let q = match p.info().cc() {
             C::Win64 => "ms_abi",
@@ -4039,12 +4097,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.source_name(q);
     }
 
-    /// <function-type> ::= [U <cc>] [<CV>] [Do] F [Y] <return> <params>
+    /// <function-type> ::= [U <cc>] [<CV>] [<exception-spec>] F [Y] <return> <params>
     /// [<ref>] E. The `<CV>` are the function type's own method
     /// qualifiers, so a member pointer's pointee and an abominable type
     /// mangle alike; `cc` is false where the caller wrote the convention;
-    /// `exc` false leaves out the exception specification (`Do`).
-    fn function_type(&mut self, _q: QualType, p: &kiln_ast::types::FuncProto, cc: bool, exc: bool) {
+    /// `exc` false leaves out the exception specification.
+    fn function_type(&mut self, q: QualType, p: &FuncProto, cc: bool, exc: bool) {
         let ast = self.ast;
         // clang 20 `mangleType(const FunctionProtoType *)`: the SME
         // attributes wrap the type as `11__SME_ATTRSI <type> Lj<bits>E E`
@@ -4069,8 +4127,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if mq.is_const() {
             self.out.push('K');
         }
-        if exc && ast.types.exc_spec(p).is_nothrow() {
-            self.out.push_str("Do");
+        if exc {
+            self.function_type_exception(q, ast.types.exc_spec(p));
         }
         self.out.push('F');
         let saved = self.fn_depth;
@@ -4107,6 +4165,38 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("Lj");
             self.out.push_str(&sme.to_string());
             self.out.push_str("EE");
+        }
+    }
+
+    /// `DO <expression> E` and `Dw <type>+ E` name dependent exception
+    /// specifications before entering the nested prototype scope.
+    /// A non-dependent non-throwing type uses `Do` from C++17.
+    fn function_type_exception(&mut self, q: QualType, spec: ExcSpec) {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::DependentNoexcept(p) => {
+                let e = ast.types.expr_origin(q.ty(), p);
+                self.dependent_type_expression(
+                    "DO",
+                    e.map_or(ExprOperand::Profile(p), ExprOperand::Expr),
+                );
+                self.out.push('E');
+            }
+            ExcSpec::NoexceptExpr { expr, .. } if self.dependent_exception(spec) => {
+                self.dependent_type_expression("DO", ExprOperand::Expr(expr));
+                self.out.push('E');
+            }
+            ExcSpec::Dynamic(list) if self.dependent_exception(spec) => {
+                self.out.push_str("Dw");
+                for &ex in ast.types.type_list_types(list) {
+                    self.ty(ex);
+                }
+                self.out.push('E');
+            }
+            _ if ast.types.options().noexcept_in_type && spec.is_nothrow() => {
+                self.out.push_str("Do")
+            }
+            _ => {}
         }
     }
 }

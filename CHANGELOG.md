@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4106, WP-4107)
+
+- Itanium mangling includes dependent exception specifications on nested
+  function types.
+- Lambdas in instantiated exception specifications and lambda declarators
+  reserve their numbers before the surrounding function's body lambdas.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates

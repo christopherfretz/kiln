@@ -312,6 +312,17 @@ generic) and, for the last three, a context declaration that prefixes its
 name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
+
+When a function template specialization instantiates its
+*noexcept-specifier*, it numbers the closures in the function's own
+context before its body. A lambda's own *noexcept-specifier* shares
+the call operator's numbers with the same rule. Until the call operator
+is declared, nested lambdas take provisional numbers in the outer
+closure's context. Sema transfers them to the call operator before the
+body opens. A non-template ordinary function parses its own
+*noexcept-specifier* in its enclosing scope, so its operand does not
+take a body number. See `tests/codegen/noexcept_lambda_numbering.cpp`.
+
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
 numbering context too: its out-of-class definition `template<class T>
