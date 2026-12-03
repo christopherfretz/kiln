@@ -8,6 +8,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4100, WP-4101)
+
+- Out-of-line variable template definitions on concrete class-scope explicit
+  specializations supply the initializer and template arguments for implicit
+  and explicit instantiations.
+- An explicit instantiation definition of a member class emits its vtable
+  and RTTI with `weak_odr` linkage. An explicit instantiation declaration
+  uses the definitions supplied by another translation unit.
+
+### Fixed (WP-4071)
+
+- `constexpr` static data member variable-template explicit and partial
+  specializations are now implicitly `inline` from C++17 (`[dcl.constexpr]/1`,
+  `[dcl.inline]`), matching C++17+ and GCC 16 (`Sema::act_on_var_spec_declarator`
+  sets `inline` + `inline_implied` for record-context `constexpr` variable
+  template specializations when `implies_inline_static()` holds, and
+  `Substituter::pattern_declspec` preserves `inline_implied` rather than
+  promoting it to written `inline`). Out-of-class `constexpr` static member
+  variable-template explicit specializations (such as
+  `template<> template<> constexpr int O<char>::v<long> = 32;`) now emit
+  `weak_odr` + COMDAT instead of a strong definition (preventing two-TU
+  multiple-definition link errors while still emitting for declaration-only or
+  C++14 TUs), explicit `inline constexpr` / `inline` specializations and
+  in-class CWG 727 `constexpr` explicit/partial specializations emit
+  `linkonce_odr` + COMDAT (fixing `available_externally` undefined symbols for
+  in-class `constexpr` explicit/partial specializations), and C++14 mode keeps
+  strong definitions.
+- Non-`constexpr` static data member explicit specializations
+  (`template<> const int O<char>::s = 32;`) no longer inherit `constexpr` or
+  `inline` from the primary class template's in-class declaration, matching
+  `[temp.expl.spec]` and Clang 19/22 (zero PCH/BMI schema change).
+
 ### Fixed (WP-4077)
 
 - On Linux, Kiln reduces its default compile-thread stack under a finite
