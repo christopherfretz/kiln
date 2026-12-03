@@ -544,6 +544,16 @@ the templates whose kind of member the target can point to
 `tests/conformance/over.over/template-id-retarget-cast-assign-argument-run.cpp`.
 `tests/mangle/lambda_in_signature_explicit_args.cpp` covers every shape
 checked.
+In a C++20 named module unit under `clang_compat >= 20` (WP-4117,
+`Sema::decl_in_named_module_for_lambda`), a non-inline function or
+variable with external or module linkage (`!is_internal_symbol`) —
+whether parsed directly in the module unit's GMF, purview, or private
+module fragment, or owned by a named module's purview when imported —
+still numbers lambdas in its body or initializer (`Ul..E[n]_` rather
+than `$_0`) so importers and exporters agree on closure mangling across
+all BMI modes (`--bmi-kind=1`, `2`, and declaration image); under
+`clang_compat < 20`, non-inline module entities retain clang 19's
+unnumbered `$_0` mangling (`crates/kiln_driver/tests/modules_bmi.rs`).
 
 ### 3.6 Closure owners (WP-2023)
 
