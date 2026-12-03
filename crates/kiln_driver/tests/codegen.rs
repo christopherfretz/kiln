@@ -215,6 +215,61 @@ fn compile_and_link() {
     );
 }
 
+/// Both translation units must agree on the dependent exception type in
+/// `b` and on the exported parameter type of `consume`.
+#[test]
+fn dependent_noexcept_and_lambda_numbering_link_across_compilers() {
+    if !tools() {
+        return;
+    }
+    let d = scratch("noexcept-abi-link");
+    for (file, src) in [
+        (
+            "mix.h",
+            "template<class T> int b(T, void (*)() noexcept(sizeof(T) > 1));\n\
+             template<class T> auto make() noexcept(noexcept([]{return T{};}())) {\n\
+               return [] { return 47; };\n\
+             }\n\
+             int consume(decltype(make<int>()));\n",
+        ),
+        (
+            "definitions.cpp",
+            "#include \"mix.h\"\n\
+             template<class T> int b(T v, void (*f)() noexcept(sizeof(T) > 1)) { f(); return v; }\n\
+             template int b<int>(int, void (*)() noexcept);\n\
+             int consume(decltype(make<int>()) x) { return x(); }\n",
+        ),
+        (
+            "caller.cpp",
+            "#include \"mix.h\"\n\
+             int called;\n\
+             void call() noexcept { ++called; }\n\
+             int main() {\n\
+               return b(23, call) == 23 && called == 1 && consume(make<int>()) == 47 ? 0 : 1;\n\
+             }\n",
+        ),
+    ] {
+        std::fs::write(d.join(file), src).unwrap();
+    }
+    for (kiln_file, clang_file) in [("definitions.cpp", "caller.cpp"), ("caller.cpp", "definitions.cpp")] {
+        let kiln = kiln_in(&d, &["-std=c++26", "-fclang-compat=19", "-c", kiln_file, "-o", "kiln.o"]);
+        assert!(kiln.status.success(), "{kiln_file}: {}", text(&kiln.stderr));
+        let clang = Command::new("clang++-19")
+            .current_dir(&d)
+            .args(["-std=c++26", "-c", clang_file, "-o", "clang.o"])
+            .output()
+            .unwrap();
+        assert!(clang.status.success(), "{clang_file}: {}", text(&clang.stderr));
+        let link = Command::new("clang++-19")
+            .current_dir(&d)
+            .args(["kiln.o", "clang.o", "-o", "prog"])
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "Kiln {kiln_file}, Clang {clang_file}: {}", text(&link.stderr));
+        assert_eq!(Command::new(d.join("prog")).status().unwrap().code(), Some(0));
+    }
+}
+
 #[test]
 fn driver_errors_and_warnings() {
     let d = setup("diag");
