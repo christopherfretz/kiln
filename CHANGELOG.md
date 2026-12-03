@@ -19,6 +19,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Written-reference routes record namespace-qualified lookup, including
   using-directive and inline-namespace steps. Ordinary routes also expose
   inline steps and retain their existing using-directive paths.
+### Fixed (WP-4154)
+
+- Include paths and dependency files match Clang when a search directory
+  ends in repeated slashes. Header search removes one trailing slash
+  when it realizes each directory. GCC source-location builtins use the
+  directory's requested spelling.
+
 ### Fixed (WP-4124, WP-4125)
 
 - Overlays and header search identify files and directories by canonical
