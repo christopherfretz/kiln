@@ -605,12 +605,16 @@ impl Sema<'_, '_> {
         }
         let fn_params =
             d.function_params().unwrap_or_default().iter().filter_map(|p| p.decl).collect();
-        let mf = MemberFriend { depth, params, fn_params, enclosing: None, template, args, path };
         // clang rejects a special member here ("friends can only be
         // classes or functions"), so it has no warning to match.
         if special.is_none() {
             self.warn_unsupported_friend(nns, record, at);
+            if let Some(found) = self.friend_primary_pattern_lookup(template, &path, name) {
+                row.found = self.friend_function_found(&found);
+                row.flags |= FriendFormFlags::FOUND_COMPLETE;
+            }
         }
+        let mf = MemberFriend { depth, params, fn_params, enclosing: None, template, args, path };
         self.record_friend_form(fd, row, spec_locs);
         self.register_member_friend(fd, mf);
         // What its name refers to: the pattern's member, a candidate
