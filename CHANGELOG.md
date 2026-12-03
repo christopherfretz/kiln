@@ -127,8 +127,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   non-empty NTTP packs `void_t<typename T::Nope> *...Ps`, pack-expansion NTTPs,
   and member partial specializations) are now substituted during partial
   specialization matching (`deduce_partial`). Failing substitutions SFINAE-reject
-  the partial specialization and fall back to the primary template matching
-  clang 19/22 and GCC 16.1, and valid matches record keyed `PartialMatch`
+  the partial specialization and fall back to the primary template, matching
+  clang 19/22 (and GCC 16.1 outside NTTP packs), and valid matches record keyed `PartialMatch`
   written-reference rows through the ordinary substitution path.
 
 ### Fixed (WP-4191)
