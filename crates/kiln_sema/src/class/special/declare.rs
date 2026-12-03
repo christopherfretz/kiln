@@ -709,8 +709,9 @@ impl Sema<'_, '_> {
         }
         if let Some(p) = prev_ok
             && !in_class
+            && !self.mark_member_explicit_spec(p, d)
         {
-            self.mark_member_explicit_spec(p);
+            return None;
         }
         let mut spec = FnSpec::new();
         if ds.inline.is_some() {
