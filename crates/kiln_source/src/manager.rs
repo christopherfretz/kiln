@@ -3809,6 +3809,44 @@ mod tests {
         assert_eq!(sm.text(new.unwrap()), "created\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn directory_symlink_retarget_refreshes_existing_and_new_headers() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-retarget-{}", std::process::id()));
+        let old = root.join("old");
+        let new = root.join("new");
+        let alias = root.join("include");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        fs::write(old.join("x.h"), "old x\n").unwrap();
+        fs::write(new.join("x.h"), "new x\n").unwrap();
+        fs::write(old.join("y.h"), "old y\n").unwrap();
+        fs::write(new.join("y.h"), "new y\n").unwrap();
+        std::os::unix::fs::symlink("old", &alias).unwrap();
+
+        let mut overlay = Overlay::new();
+        overlay.replace(&old.join("y.h"), Arc::from(b"old overlay\n".as_slice())).unwrap();
+        overlay.replace(&new.join("y.h"), Arc::from(b"new overlay\n".as_slice())).unwrap();
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(overlay));
+        let first = sm.load_regular_file(&alias.join("x.h")).unwrap();
+        std::os::unix::fs::symlink("new", root.join("replacement")).unwrap();
+        fs::rename(root.join("replacement"), &alias).unwrap();
+        let loaded_x = sm.load_regular_file(&alias.join("x.h")).unwrap();
+        let identified_y = sm.identify_regular_file(&alias.join("y.h")).unwrap();
+        let loaded_y = sm.load_regular_file(&alias.join("y.h")).unwrap();
+        let direct_x = sm.loaded_file(&new.join("x.h"));
+        let direct_y = sm.loaded_file(&new.join("y.h"));
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(sm.text(first), "old x\n");
+        assert_eq!(sm.text(loaded_x), "new x\n");
+        assert_eq!(Some(loaded_x), direct_x);
+        assert_eq!(loaded_y, identified_y);
+        assert_eq!(sm.text(loaded_y), "new overlay\n");
+        assert_eq!(Some(loaded_y), direct_y);
+    }
+
     #[test]
     fn canonical_case_aliases_require_one_actual_entry() {
         let root =
