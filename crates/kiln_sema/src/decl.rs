@@ -4179,6 +4179,13 @@ impl Sema<'_, '_> {
         {
             self.note_lookup_mark_at(d.name_loc(), true);
         }
+        if !d.id_recorded
+            && d.id_link != kiln_ast::written_refs::RefQualifier::NONE
+            && ds.friend.is_none()
+            && let (Some(q), Some((name, loc))) = (d.qualifier, d.name)
+        {
+            self.note_qualified_redecl_walk(q, d.fn_decl_name(name), LookupKind::Ordinary, loc);
+        }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;
         self.release_after_def_held();
@@ -11148,6 +11155,12 @@ impl Sema<'_, '_> {
                 return Vec::new();
             }
         }
+        if use_ != TagUse::Reference
+            && let Some(q) = qualifier
+        {
+            let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+            self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
+        }
         match (qualifier, use_) {
             (None, _) if templ => self
                 .lookup_current_scope(n)
@@ -11168,7 +11181,7 @@ impl Sema<'_, '_> {
             // using-directives ([namespace.udir]/6): ambiguous, recovering
             // with the last tag found (clang `err_ambiguous_reference`).
             (Some(q), TagUse::Reference) => {
-                let found = self.lookup_qualified(q, n, LookupKind::Tag);
+                let found = self.lookup_qualified_written_tag(q, n, nloc);
                 if self.is_ambiguous_lookup(&found) {
                     // clang lists these candidates latest-nominated first.
                     let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();

@@ -14,6 +14,8 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/namespace_routes.rs"]
+mod namespace_routes;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 
@@ -62,9 +64,9 @@ fn on_records_each_name_once() {
     assert!(row);
     let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9\n\
                 3:21-3:22  nns  'n' -> n@1:11 in=g@3:5\n\
-                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5\n\
+                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
                 3:26-3:27  nns  'n' -> n@1:11 in=g@3:5\n\
-                3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5\n\
+                3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5 routes=qual(n@1:11->n::v@1:44)\n\
                 3:34-3:35  expr  's' -> s@3:9 in=g@3:5\n\
                 3:36-3:37  member  'm' -> S::m@2:16 in=g@3:5\n";
     assert_eq!(dump, want);
@@ -224,6 +226,11 @@ fn stage3_names_through_the_api() {
 /// Parses `src` with recording on and hands the AST and the source
 /// manager to `check`.
 fn with_ast(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    with_ast_errors(src, 0, check);
+}
+
+/// Parses a translation unit and checks how many errors it produced.
+fn with_ast_errors(src: &str, errors: u32, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -231,7 +238,7 @@ fn with_ast(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
     let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "the source compiles");
+    assert_eq!(engine.error_count(), errors, "number of errors in the source");
     check(&tu.ast, &sm);
 }
 
@@ -5353,10 +5360,14 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         assert_eq!(refs.route_state(no_adl), RouteState::Complete);
         assert!(refs.adl_set(no_adl).is_none());
 
-        for line in [41, 42] {
-            let id = expr_on(line, "pickf");
-            assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
-        }
+        let qualified = expr_on(41, "pickf");
+        assert_eq!(refs.route_state(qualified), RouteState::Complete);
+        let routes = refs.routes(qualified);
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().all(|route| {
+            matches!(route.kind, RouteKind::Qualified { .. }) && ast.qual_steps(route).is_empty()
+        }));
+        assert_eq!(refs.route_state(expr_on(42, "pickf")), RouteState::NotInScope);
 
         let mut checked = 0;
         for (id, r) in refs.iter() {

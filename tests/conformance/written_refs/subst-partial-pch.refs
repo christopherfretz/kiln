@@ -19,15 +19,15 @@ subst_partial_pch.h:13:63-13:66  expr  'ref' -> ref<sp::S>@subst_partial_pch.h:9
 subst_partial_pch.h:13:63-13:66  expr  'ref' -> ref<sp::V>@subst_partial_pch.h:9:23 found=ref@subst_partial_pch.h:9:23 key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> adl-ns= routes=ord(::->ref@subst_partial_pch.h:9:23)
 subst_partial_pch.h:13:27-13:35  spec-target  'can_swap' -> can_swap@subst_partial_pch.h:10:41 in=can_swap@subst_partial_pch.h:13:27
 subst_partial_pch.h:16:34-16:36  nns  'sp' -> sp@subst_partial_pch.h:3:11 in=in_prefix@subst_partial_pch.h:16:13
-subst_partial_pch.h:16:38-16:39  type  'S' -> sp::S@subst_partial_pch.h:4:8 q=subst_partial_pch.h:16:34 in=in_prefix@subst_partial_pch.h:16:13
+subst_partial_pch.h:16:38-16:39  type  'S' -> sp::S@subst_partial_pch.h:4:8 q=subst_partial_pch.h:16:34 in=in_prefix@subst_partial_pch.h:16:13 routes=qual(sp@subst_partial_pch.h:3:11->sp::S@subst_partial_pch.h:4:8)
 subst_partial_pch.h:16:25-16:33  nns  'can_swap' -> can_swap@subst_partial_pch.h:10:41 in=in_prefix@subst_partial_pch.h:16:13
 subst_partial_pch.h:16:42-16:47  expr  'value' -> can_swap<sp::S>::value@subst_partial_pch.h:14:21 q=subst_partial_pch.h:16:25 in=in_prefix@subst_partial_pch.h:16:13
 12:23-12:25  nns  'sp' -> sp@subst_partial_pch.h:3:11 in=again@12:6
-12:27-12:28  type  'S' -> sp::S@subst_partial_pch.h:4:8 q=12:23 in=again@12:6
+12:27-12:28  type  'S' -> sp::S@subst_partial_pch.h:4:8 q=12:23 in=again@12:6 routes=qual(sp@subst_partial_pch.h:3:11->sp::S@subst_partial_pch.h:4:8)
 12:14-12:22  nns  'can_swap' -> can_swap@subst_partial_pch.h:10:41 in=again@12:6
 12:31-12:36  expr  'value' -> can_swap<sp::S>::value@subst_partial_pch.h:14:21 q=12:14 in=again@12:6
 13:22-13:24  nns  'sp' -> sp@subst_partial_pch.h:3:11 in=anew@13:6
-13:26-13:27  type  'V' -> sp::V@subst_partial_pch.h:6:8 q=13:22 in=anew@13:6
+13:26-13:27  type  'V' -> sp::V@subst_partial_pch.h:6:8 q=13:22 in=anew@13:6 routes=qual(sp@subst_partial_pch.h:3:11->sp::V@subst_partial_pch.h:6:8)
 13:13-13:21  nns  'can_swap' -> can_swap@subst_partial_pch.h:10:41 in=anew@13:6
 13:30-13:35  expr  'value' -> can_swap<sp::V>::value@subst_partial_pch.h:14:21 q=13:13 in=anew@13:6
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> rows=3

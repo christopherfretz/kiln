@@ -9350,11 +9350,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
   `OperatorCoAwait`, `DefaultedCmpMember`).
 
-Bringers and routes are computed without adding new lookups: ordinary
-lookup provenance is carried directly out of the original lookup (with
-no re-walk), and ADL routes re-scan the associated namespaces for the
-selected winner only; the resulting route sets are interned in
-`WrittenRefs`.
+Ordinary lookup provenance comes directly from the original lookup.
+ADL routes re-scan the associated namespaces for the selected winner.
+Qualified expression lookup carries its raw candidates and path
+evidence from the original walk. Other written name recording sites
+verify provenance in the lookup context when recording the row.
+`WrittenRefs` interns the resulting route sets.
 
 For a non-call name, ordinary lookup supplies the candidates and
 `[over.over]` can select a function using the target type. The selected

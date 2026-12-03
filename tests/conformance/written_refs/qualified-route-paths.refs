@@ -1,0 +1,16 @@
+11:19-11:23  using-directive  'data' -> data@5:11 q=::11:17 in=using-directive@11:1 routes=qual(::->data@5:11)
+15:39-15:42  using-directive  'hop' -> hop@9:11 q=::15:37 in=using-directive@15:21 routes=qual(::->hop@9:11)
+17:15-17:22  nns  'surface' -> surface@15:11 in=static_assert@17:1
+17:24-17:29  expr  'value' -> data::value@6:15 q=17:15 in=static_assert@17:1 udir=data@11:1 routes=qual(surface@15:11,steps=udir:hop@15:21>inline:hop::v1@10:18>udir:data@11:1->data::value@6:15)
+18:15-18:22  nns  'surface' -> surface@15:11 in=static_assert@18:1
+18:24-18:28  nns  'leaf' -> data::leaf@7:11 q=18:15 in=static_assert@18:1 udir=data@11:1 routes=qual(surface@15:11,steps=udir:hop@15:21>inline:hop::v1@10:18>udir:data@11:1->data::leaf@7:11)
+18:30-18:35  expr  'entry' -> data::leaf::entry@7:32 q=18:24 in=static_assert@18:1 routes=qual(data::leaf@7:11->data::leaf::entry@7:32)
+19:15-19:22  nns  'surface' -> surface@15:11 in=static_assert@19:1
+19:24-19:31  expr  'version' -> hop::version@12:15 q=19:15 in=static_assert@19:1 udir=hop@15:21 routes=qual(surface@15:11,steps=udir:hop@15:21>inline:hop::v1@10:18->hop::version@12:15)
+21:15-21:20  expr  'value' -> data::value@6:15 in=static_assert@21:1 udir=data@11:1 adl-ns= routes=ord(::,udir=hop@15:21>data@11:1,steps=udir:hop@15:21>inline:hop::v1@10:18>udir:data@11:1->data::value@6:15)
+21:25-21:32  expr  'version' -> hop::version@12:15 in=static_assert@21:1 udir=hop@15:21 adl-ns= routes=ord(::,udir=hop@15:21,steps=udir:hop@15:21>inline:hop::v1@10:18->hop::version@12:15)
+25:39-25:46  using-directive  'cycle_b' -> cycle_b@24:11 q=::25:37 in=using-directive@25:21 routes=qual(::->cycle_b@24:11)
+27:19-27:26  using-directive  'cycle_a' -> cycle_a@25:11 q=::27:17 in=using-directive@27:1 routes=qual(::->cycle_a@25:11)
+28:19-28:23  using-directive  'data' -> data@5:11 q=::28:17 in=using-directive@28:1 routes=qual(::->data@5:11)
+30:15-30:22  nns  'cycle_a' -> cycle_a@25:11 in=static_assert@30:1
+30:24-30:29  expr  'value' -> data::value@6:15 q=30:15 in=static_assert@30:1 udir=data@28:1 routes=qual(cycle_a@25:11,steps=udir:cycle_b@25:21>udir:data@28:1->data::value@6:15)

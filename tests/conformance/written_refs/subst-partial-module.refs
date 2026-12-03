@@ -14,11 +14,11 @@ subst_partial_mod.cppm:18:31-18:32  nns  'W' -> sm::W@subst_partial_mod.cppm:9:5
 subst_partial_mod.cppm:18:49-18:50  expr  'v' -> sm::W<sm::S, int *, int>::v@subst_partial_mod.cppm:16:20 q=subst_partial_mod.cppm:18:31 in=sm::in_unit@subst_partial_mod.cppm:18:12
 14:20-14:22  nns  'sm' -> sm@subst_partial_mod.cppm:5:18 in=use@14:5
 14:26-14:28  nns  'sm' -> sm@subst_partial_mod.cppm:5:18 in=use@14:5
-14:30-14:31  type  'S' -> sm::S@subst_partial_mod.cppm:6:8 q=14:26 in=use@14:5
-14:24-14:25  nns  'W' -> sm::W@subst_partial_mod.cppm:9:50 q=14:20 in=use@14:5
+14:30-14:31  type  'S' -> sm::S@subst_partial_mod.cppm:6:8 q=14:26 in=use@14:5 routes=qual(sm@subst_partial_mod.cppm:5:18->sm::S@subst_partial_mod.cppm:6:8)
+14:24-14:25  nns  'W' -> sm::W@subst_partial_mod.cppm:9:50 q=14:20 in=use@14:5 routes=qual(sm@subst_partial_mod.cppm:5:18->sm::W@subst_partial_mod.cppm:9:50)
 14:46-14:47  expr  'v' -> sm::W<sm::S, int *, int>::v@subst_partial_mod.cppm:16:20 q=14:24 in=use@14:5
 14:50-14:52  nns  'sm' -> sm@subst_partial_mod.cppm:5:18 in=use@14:5
-14:54-14:61  expr  'in_unit' -> sm::in_unit@subst_partial_mod.cppm:18:12 q=14:50 in=use@14:5
+14:54-14:61  expr  'in_unit' -> sm::in_unit@subst_partial_mod.cppm:18:12 q=14:50 in=use@14:5 routes=qual(sm@subst_partial_mod.cppm:5:18->sm::in_unit@subst_partial_mod.cppm:18:12)
 keys  key=partial:sm::W@subst_partial_mod.cppm:12:36<sm::S, int *, int> rows=1
 keys  key=partial:sm::W@subst_partial_mod.cppm:12:36<sm::S, int *, int> root[0]=sm::S
 keys  key=partial:sm::W@subst_partial_mod.cppm:12:36<sm::S, int *, int> root[1]=int *

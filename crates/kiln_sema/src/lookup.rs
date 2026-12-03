@@ -189,6 +189,9 @@ pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
     /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Qualified tag or declarator lookup before a new declaration can
+    /// replace the raw result in its namespace's lookup table.
+    pub declarators: FxHashMap<kiln_source::Loc, WalkProvenance>,
     /// Candidate provenance captured before a pending non-dependent name's
     /// scope can change and consumed when overload resolution binds it.
     pub name_candidates: FxHashMap<kiln_ast::ExprId, Vec<WrittenNameCandidate>>,
@@ -495,8 +498,8 @@ impl Sema<'_, '_> {
         if prov {
             p.scope = Some(ctx);
         }
-        let record_qualified = prov
-            && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
+        let record_qualified =
+            prov && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
         let found = self.lookup_in_dn(ctx, name, kind);
         if !found.is_empty() || self.ast.lookup.has_no_using_directives() {
             if record_qualified {
@@ -547,6 +550,54 @@ impl Sema<'_, '_> {
             p.qualified = Some((name, found.found.clone()));
         }
         (found, p)
+    }
+
+    /// Keep the original qualified tag reference lookup until the
+    /// parser records the written name.
+    pub(crate) fn lookup_qualified_written_tag(
+        &mut self,
+        ctx: DeclId,
+        name: Symbol,
+        loc: kiln_source::Loc,
+    ) -> Found {
+        let record = self.records_namespace_lookup(ctx, loc);
+        let (found, p) =
+            self.lookup_qualified_walk(ctx, DeclName::ident(name), LookupKind::Tag, record);
+        if record {
+            self.written_walk_prov.declarators.insert(loc, p);
+        }
+        found
+    }
+
+    /// Capture a qualified redeclaration's namespace/inline members
+    /// before insertion. Using-directive visibility does not let a
+    /// declaration redeclare an entity there ([dcl.meaning]/2).
+    pub(crate) fn note_qualified_redecl_walk(
+        &mut self,
+        ctx: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+        loc: kiln_source::Loc,
+    ) {
+        if !self.records_namespace_lookup(ctx, loc) {
+            return;
+        }
+        self.lmarks.suspend(true);
+        let found = self.lookup_in_dn(ctx, name, kind);
+        self.lmarks.suspend(false);
+        let p = WalkProvenance {
+            scope: Some(ctx),
+            qualified: Some((name, found.found)),
+            ..Default::default()
+        };
+        self.written_walk_prov.declarators.insert(loc, p);
+    }
+
+    fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {
+        self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && loc.is_valid()
+            && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
     }
 
     /// Unqualified lookup of `name` from the current scope

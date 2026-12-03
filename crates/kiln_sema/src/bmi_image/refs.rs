@@ -34,10 +34,10 @@ use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, REF_DEPENDENT,
-    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
-    QualPath, QualStep, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL,
-    SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, QualPath, QualStep,
+    REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefLookup,
+    RefQualifier, RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
     SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome, SubstRef,
     TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
     WrittenRef, WrittenRefId, search_names, search_reversible,
@@ -500,12 +500,18 @@ impl Writer<'_, '_, '_> {
                         Some(UdirPath::Chain(c)) => (3, self.ref_udir_chain(c, memos, out)?),
                     };
                     RouteImgRec {
-                        tag, found, a: self.ref_word(scope)?, b,
+                        tag,
+                        found,
+                        a: self.ref_word(scope)?,
+                        b,
                         path: self.ref_qual_path(path, memos, out)?,
                     }
                 }
                 RouteKind::Qualified { ns, path } => RouteImgRec {
-                    tag: 4, found, a: self.ref_word(ns)?, b: NONE,
+                    tag: 4,
+                    found,
+                    a: self.ref_word(ns)?,
+                    b: NONE,
                     path: self.ref_qual_path(path, memos, out)?,
                 },
                 RouteKind::AdlNamespace { ns } => {
@@ -1429,7 +1435,11 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut routes = Vec::with_capacity(mr);
         for _ in 0..mr {
             routes.push(RouteImgRec {
-                tag: r.u8()?, found: r.u32()?, a: r.u32()?, b: r.u32()?, path: r.u32()?,
+                tag: r.u8()?,
+                found: r.u32()?,
+                a: r.u32()?,
+                b: r.u32()?,
+                path: r.u32()?,
             });
         }
         t.route_sets.push(RouteSetImgRec { flags, names, routes });
@@ -1618,8 +1628,12 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
             && rs.routes.iter().all(|rt| match rt.tag {
                 0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b) && path_ok(rt.path),
                 1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
-                3 => word_ok(rt.found) && word_ok(rt.a) && (rt.b as usize) < t.route_chains.len()
-                    && path_ok(rt.path),
+                3 => {
+                    word_ok(rt.found)
+                        && word_ok(rt.a)
+                        && (rt.b as usize) < t.route_chains.len()
+                        && path_ok(rt.path)
+                }
                 4 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && path_ok(rt.path),
                 _ => false,
             })
@@ -1637,14 +1651,20 @@ fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
         !path.is_empty() && unique_paths.insert(path.as_slice()) && {
             let mut seen = FxHashSet::default();
             path.iter().all(|&step| {
-                seen.insert(step) && match step {
-                    QualStepRec::Udir(w) => img.decls.get(w as usize)
-                        .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
-                    QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
-                }
+                seen.insert(step)
+                    && match step {
+                        QualStepRec::Udir(w) => img
+                            .decls
+                            .get(w as usize)
+                            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
+                        QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
+                    }
             })
         }
-    }) && t.route_sets.iter().flat_map(|set| &set.routes)
+    }) && t
+        .route_sets
+        .iter()
+        .flat_map(|set| &set.routes)
         .all(|r| r.tag != 4 || r.a == LEX_TU || namespace(r.a))
 }
 
@@ -2237,13 +2257,21 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         dec: &dyn Fn(u32) -> Option<DeclId>,
     ) -> Vec<Option<QualPath>> {
-        t.route_qual_paths.iter().map(|path| {
-            let steps = path.iter().map(|&step| Some(match step {
-                QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
-                QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
-            })).collect::<Option<Vec<_>>>()?;
-            Some(self.ast.written_refs.intern_qual_steps(&steps))
-        }).collect()
+        t.route_qual_paths
+            .iter()
+            .map(|path| {
+                let steps = path
+                    .iter()
+                    .map(|&step| {
+                        Some(match step {
+                            QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
+                            QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(self.ast.written_refs.intern_qual_steps(&steps))
+            })
+            .collect()
     }
 
     fn image_route_sets(
@@ -2901,6 +2929,39 @@ mod tests {
         ];
         for (what, mutate) in corrupt {
             let mut bad = with_ref_paths();
+            mutate(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "{what}");
+            assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
+    #[test]
+    fn namespace_lookup_paths_round_trip_and_validate() {
+        let mut img = with_ref_paths();
+        let dir = img.decls.len() as u32 - 1;
+        let t = table(&mut img);
+        t.route_qual_paths.push(vec![QualStepRec::Udir(dir)]);
+        t.route_sets[0].routes.push(RouteImgRec { tag: 4, found: 1, a: 0, b: NONE, path: 0 });
+        t.route_sets[0].routes[0].path = 0;
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let corrupt: [Corrupt; 8] = [
+            ("path index out of range", |t| t.route_sets[0].routes[0].path = 1),
+            ("path on ADL", |t| t.route_sets[0].routes[1].path = 0),
+            ("qualified with old directive", |t| t.route_sets[0].routes[3].b = 0),
+            ("qualified non-namespace start", |t| t.route_sets[0].routes[3].a = 1),
+            ("empty interned path", |t| t.route_qual_paths[0].clear()),
+            ("repeated step", |t| {
+                let step = t.route_qual_paths[0][0];
+                t.route_qual_paths[0].push(step);
+            }),
+            ("non-directive step", |t| t.route_qual_paths[0][0] = QualStepRec::Udir(0)),
+            ("non-inline namespace step", |t| t.route_qual_paths[0][0] = QualStepRec::Inline(0)),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
             mutate(table(&mut bad));
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "{what}");

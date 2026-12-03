@@ -10,6 +10,8 @@
 //! | field | class |
 //! |---|---|
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
+//! | `route_sets`, `route_names`, `route_items`, `udir_chains`, `udir_chain_items`, `qual_paths` | state: interned lookup routes and their directive and namespace paths (§18.16.4) |
+//! | `route_index`, `udir_chain_index`, `qual_path_index` | rebuilt from the route and path pools |
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
@@ -34,12 +36,12 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RootSlot,
-    RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef,
-    SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
-    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    OperSearch, OperSearchId, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT,
+    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec,
+    SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
+    SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection,
+    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -805,7 +807,9 @@ impl Ast {
         for &step in s.qual_paths.iter().flat_map(|path| path.iter()) {
             let valid = match step {
                 QualStep::Udir(d) => self.decls.get(d).kind() == DeclKind::UsingDirective,
-                QualStep::Inline(d) => self.decls.namespace(d).is_some_and(|n| n.is_inline()),
+                QualStep::Inline(d) => {
+                    self.decls.namespace(d).is_some_and(crate::decl::NamespaceData::is_inline)
+                }
             };
             if !valid {
                 return Err("a namespace lookup path step naming the wrong declaration kind");
@@ -1839,7 +1843,10 @@ mod tests {
 
         let names = [DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)];
         let routes = [
-            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: None, path: QualPath::EMPTY } },
+            Route {
+                found: tu,
+                kind: RouteKind::Ordinary { scope: tu, udir: None, path: QualPath::EMPTY },
+            },
             Route { found: tu, kind: RouteKind::AdlNamespace { ns: tu } },
         ];
         let rs = ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE);
@@ -1910,9 +1917,16 @@ mod tests {
         let routes = [
             Route {
                 found: tu,
-                kind: RouteKind::Ordinary { scope: tu, udir: Some(UdirPath::One(d1)), path: QualPath::EMPTY },
+                kind: RouteKind::Ordinary {
+                    scope: tu,
+                    udir: Some(UdirPath::One(d1)),
+                    path: QualPath::EMPTY,
+                },
             },
-            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: Some(chain), path: QualPath::EMPTY } },
+            Route {
+                found: tu,
+                kind: RouteKind::Ordinary { scope: tu, udir: Some(chain), path: QualPath::EMPTY },
+            },
         ];
         assert_eq!(t.route_udirs(&routes[0]), &[d1]);
         assert_eq!(t.route_udirs(&routes[1]), &[d1, d2, d3]);
@@ -1969,6 +1983,61 @@ mod tests {
             d
         });
         (ast, dirs)
+    }
+
+    #[test]
+    fn namespace_lookup_paths_round_trip_and_validate() {
+        let (mut ast, dirs) = ast_with_reference_directives();
+        let tu = ast.tu;
+        let target = ast.using_target(dirs[1]).unwrap();
+        let name = DeclName::ident(ast.symbols().intern("v1"));
+        let inline = ast.builder().namespace(
+            crate::DeclHead::new(target, name, Loc::from_raw(6)),
+            true,
+            None,
+        );
+        let steps = [QualStep::Udir(dirs[0]), QualStep::Udir(dirs[1]), QualStep::Inline(inline)];
+        let t = &mut ast.written_refs;
+        t.set_on(true);
+        let id = t.push(entry(RefQualifier::NONE)).unwrap();
+        let path = t.intern_qual_steps(&steps);
+        let udir = t.intern_udir_path(&dirs);
+        let routes = [
+            Route { found: inline, kind: RouteKind::Qualified { ns: tu, path } },
+            Route { found: inline, kind: RouteKind::Ordinary { scope: tu, udir, path } },
+        ];
+        let set = t.intern_routes(&[name], &routes, ROUTES_COMPLETE);
+        t.set_routes(id, set);
+        let section = t.section();
+        let bytes = put(&ast);
+        ast.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        let t = &mut ast.written_refs;
+        assert_eq!(t.routes(id), routes);
+        assert_eq!(t.qual_steps(&routes[0]), steps);
+        assert_eq!(t.qual_steps(&routes[1]), steps);
+        assert_eq!(t.route_udirs(&routes[1]), dirs);
+        assert_eq!(t.intern_qual_steps(&steps), path);
+
+        let mut empty = section.clone();
+        empty.qual_paths[0] = Box::new([]);
+        assert!(WrittenRefs::from_section(empty, true).is_err());
+        let mut repeated = section.clone();
+        repeated.qual_paths[0][1] = steps[0];
+        assert!(WrittenRefs::from_section(repeated, true).is_err());
+        let mut duplicate = section.clone();
+        duplicate.qual_paths.push(steps.into());
+        assert!(WrittenRefs::from_section(duplicate, true).is_err());
+        let mut oob = section.clone();
+        oob.qual_paths.clear();
+        assert!(WrittenRefs::from_section(oob, true).is_err());
+        for bad in [QualStep::Udir(tu), QualStep::Inline(target)] {
+            let mut wrong_kind = section.clone();
+            wrong_kind.qual_paths[0][0] = bad;
+            assert!(ast.check_qual_path_decls(&wrong_kind).is_err());
+        }
+        let mut wrong_start = section;
+        wrong_start.route_items[0].kind = RouteKind::Qualified { ns: dirs[0], path };
+        assert!(ast.check_qual_path_decls(&wrong_start).is_err());
     }
 
     #[test]

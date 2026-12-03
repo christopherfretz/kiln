@@ -42,27 +42,27 @@ ttarg_mod.cppm:11:97-11:98  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit
 ttarg_mod.cppm:11:94-11:96  expr  'lf' -> tg::lf<A>@ttarg_mod.cppm:10:24 found=tg::lf@ttarg_mod.cppm:10:24 in=tg::in_unit@ttarg_mod.cppm:11:12 adl-ns= routes=ord(tg@ttarg_mod.cppm:2:18->tg::lf@ttarg_mod.cppm:10:24)
 15:27-15:29  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
 15:33-15:35  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-15:37-15:38  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:33 in=run@15:5
-15:31-15:32  template  'W' -> tg::W@ttarg_mod.cppm:6:27 q=15:27 in=run@15:5
+15:37-15:38  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:33 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::B@ttarg_mod.cppm:4:8)
+15:31-15:32  template  'W' -> tg::W@ttarg_mod.cppm:6:27 q=15:27 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::W@ttarg_mod.cppm:6:27)
 15:50-15:52  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-15:54-15:56  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 q=15:50 in=run@15:5
+15:54-15:56  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 q=15:50 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::TT@ttarg_mod.cppm:7:27)
 15:65-15:67  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-15:69-15:70  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:65 in=run@15:5
+15:69-15:70  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:65 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::B@ttarg_mod.cppm:4:8)
 15:63-15:64  template  'I' -> tg::TT<int>::I@ttarg_mod.cppm:7:101 q=15:54 in=run@15:5
 15:75-15:77  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-15:79-15:86  expr  'in_unit' -> tg::in_unit@ttarg_mod.cppm:11:12 q=15:75 in=run@15:5
+15:79-15:86  expr  'in_unit' -> tg::in_unit@ttarg_mod.cppm:11:12 q=15:75 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::in_unit@ttarg_mod.cppm:11:12)
 16:28-16:30  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
 16:35-16:37  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-16:39-16:40  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:35 in=run@15:5
-16:32-16:34  template  'TA' -> tg::TA@ttarg_mod.cppm:8:69 q=16:28 in=run@15:5
+16:39-16:40  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:35 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::B@ttarg_mod.cppm:4:8)
+16:32-16:34  template  'TA' -> tg::TA@ttarg_mod.cppm:8:69 q=16:28 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::TA@ttarg_mod.cppm:8:69)
 16:45-16:47  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
 16:52-16:54  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-16:56-16:57  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:52 in=run@15:5
-16:49-16:51  concept  'CC' -> tg::CC@ttarg_mod.cppm:9:71 q=16:45 in=run@15:5
+16:56-16:57  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:52 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::B@ttarg_mod.cppm:4:8)
+16:49-16:51  concept  'CC' -> tg::CC@ttarg_mod.cppm:9:71 q=16:45 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::CC@ttarg_mod.cppm:9:71)
 16:61-16:63  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
 16:68-16:70  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
-16:72-16:73  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:68 in=run@15:5
-16:65-16:67  expr  'lf' -> tg::lf<tg::B>@ttarg_mod.cppm:10:24 found=tg::lf@ttarg_mod.cppm:10:24 q=16:61 in=run@15:5
+16:72-16:73  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:68 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::B@ttarg_mod.cppm:4:8)
+16:65-16:67  expr  'lf' -> tg::lf<tg::B>@ttarg_mod.cppm:10:24 found=tg::lf@ttarg_mod.cppm:10:24 q=16:61 in=run@15:5 routes=qual(tg@ttarg_mod.cppm:2:18->tg::lf@ttarg_mod.cppm:10:24)
 token-less  15:86  builtin-conversion -> (builtin) in=run@15:5 how=builtin
 token-less  16:49  builtin-conversion -> (builtin) in=run@15:5 how=builtin
 token-less  16:59  builtin-conversion -> (builtin) in=run@15:5 how=builtin

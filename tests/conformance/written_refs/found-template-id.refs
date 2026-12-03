@@ -14,4 +14,4 @@
 17:10-17:11  expr  't' -> t@15:35 in=use_tid@15:25
 19:14-19:21  expr  'use_tid' -> use_tid<lib::A>@15:25 found=use_tid@15:25 in=run@19:6 adl-ns=lib@11:11 adl-cls=lib::A@12:8 adl-bring=lib@11:11<-lib::A@12:8 routes=ord(::->use_tid@15:25)
 19:22-19:25  nns  'lib' -> lib@11:11 in=run@19:6
-19:27-19:28  type  'A' -> lib::A@12:8 q=19:22 in=run@19:6
+19:27-19:28  type  'A' -> lib::A@12:8 q=19:22 in=run@19:6 routes=qual(lib@11:11->lib::A@12:8)

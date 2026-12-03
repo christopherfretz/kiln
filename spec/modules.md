@@ -4927,8 +4927,9 @@ and a step can appear only once in a path. Route items end in a
 `path:u32` index into this pool, with `NONE` for an empty path. A new
 route item tag 4 represents a qualified namespace lookup. Its `a` word
 is the alias-resolved namespace or the translation unit for `::`, and
-its `b` word is `NONE`. Ordinary routes retain their directive in `b`
-and may also name a complete namespace path. ADL routes have no path.
+its `b` word is `NONE`. An ordinary route's `b` word carries its
+directive or directive-chain index. It may also name a complete namespace
+path. ADL routes have no path.
 If a step's declaration is unavailable, the writer follows the same
 replay or omission rules as for the rest of its route.
 

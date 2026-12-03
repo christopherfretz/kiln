@@ -558,9 +558,9 @@ pub const ROUTES_COMPLETE: u8 = 1;
 /// One lookup route by which a written name was found (spec/ast.md §18.16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct Route {
-    /// The declaration as lookup returned it, before shadows are stripped: the
-    /// `UsingShadow` when there is one (also when the selected entity is a
-    /// specialization), else the declaration itself (first declaration).
+    /// The visible declaration as lookup returned it. When lookup found a
+    /// `UsingShadow`, this is the shadow, including when the selected entity
+    /// is a specialization.
     pub found: DeclId,
     /// Which lookup mechanism found `found`.
     pub kind: RouteKind,
@@ -580,7 +580,8 @@ pub enum RouteKind {
         scope: DeclId,
         /// The using-directive path that made `found` visible, if any.
         udir: Option<UdirPath>,
-        /// Namespace steps recorded by ordinary lookup, including inline entries.
+        /// Namespace steps recorded when ordinary lookup enters an inline
+        /// namespace. Directive-only routes continue to use `udir`.
         path: QualPath,
     },
     /// Argument-dependent lookup in an associated namespace
@@ -600,6 +601,7 @@ pub enum RouteKind {
     /// Qualified namespace lookup ([namespace.qual]/2).
     Qualified {
         /// The namespace where lookup started, with aliases resolved.
+        /// The translation unit represents the global namespace.
         ns: DeclId,
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
@@ -670,13 +672,15 @@ impl crate::Ast {
     }
 
     /// The inhabiting scope and nominated namespace of a `QualStep::Udir`.
-    /// Namespace reopenings are represented by their primary contexts.
+    /// Transparent contexts are skipped and namespace reopenings use
+    /// their primary contexts.
     pub fn using_directive_scopes(&self, dir: DeclId) -> Option<(DeclId, DeclId)> {
         let d = self.decls.get(dir);
         if d.kind() != crate::decl::DeclKind::UsingDirective {
             return None;
         }
-        Some((self.primary_context(d.ctx()?), self.primary_context(self.using_target(dir)?)))
+        let holder = self.redecl_context(d.ctx()?);
+        Some((self.primary_context(holder), self.primary_context(self.using_target(dir)?)))
     }
 
     /// The first verified using-directive path of a written reference
@@ -4719,7 +4723,7 @@ impl WrittenRefs {
     ) {
         for (i, &step) in self.qual_path_steps(path).iter().enumerate() {
             out.push_str(if i == 0 { ",steps=" } else { ">" });
-            let (decl, named) = match step {
+            let (decl, target) = match step {
                 QualStep::Udir(dir) => {
                     out.push_str("udir:");
                     (dir, ast.using_target(dir))
@@ -4729,8 +4733,8 @@ impl WrittenRefs {
                     (ns, Some(ns))
                 }
             };
-            if let Some(named) = named {
-                names.write_decl_name(named, true, out);
+            if let Some(target) = target {
+                names.write_decl_name(target, true, out);
             }
             out.push('@');
             out.push_str(&pos(ast.decls.get(decl).loc()));

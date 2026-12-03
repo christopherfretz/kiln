@@ -109,7 +109,7 @@
 77:70-77:71  expr  's' -> Box<int>::s@71:24 q=77:60 in=Box::f@72:7
 77:58-77:59  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 77:58-77:59  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
-77:76-77:77  expr  'g' -> g@18:5 q=::77:74 in=Box::f@72:7
+77:76-77:77  expr  'g' -> g@18:5 q=::77:74 in=Box::f@72:7 routes=qual(::->g@18:5)
 77:72-77:73  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 77:72-77:73  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
 78:18-78:20  member  'dm' -> (dependent) in=Box::f@72:7
@@ -146,7 +146,7 @@
 83:60-83:61  expr  's' -> Box::s@71:24 q=83:52 in=Box::mt@81:7 would-be-dep
 83:64-83:65  expr  'c' -> Box::c@82:14 in=Box::mt@81:7
 83:66-83:67  member  'm' -> Concrete::m@21:7 in=Box::mt@81:7
-83:72-83:73  expr  'g' -> g@18:5 q=::83:70 in=Box::mt@81:7
+83:72-83:73  expr  'g' -> g@18:5 q=::83:70 in=Box::mt@81:7 routes=qual(::->g@18:5)
 83:78-83:79  expr  'u' -> u@81:12 in=Box::mt@81:7
 83:76-83:77  operator  '+' -> (dependent) in=Box::mt@81:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 83:76-83:77  operator  '+' -> (builtin) spec=Box<Item>::mt<int>@81:7 how=builtin routes=none
@@ -170,7 +170,7 @@
 88:59-88:62  member  'val' -> Item::val@104:7 spec=Box<Item>::gl@85:7
 88:51-88:52  operator  '+' -> (dependent) in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 88:51-88:52  operator  '+' -> (builtin) spec=Box<Item>::gl@85:7 how=builtin routes=none
-88:67-88:68  expr  'g' -> g@18:5 q=::88:65 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12
+88:67-88:68  expr  'g' -> g@18:5 q=::88:65 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 routes=qual(::->g@18:5)
 88:63-88:64  operator  '+' -> (dependent) in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 88:63-88:64  operator  '+' -> (builtin) spec=Box<Item>::gl@85:7 how=builtin routes=none
 88:73-88:81  nns  'Concrete' -> Concrete@20:8 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12
@@ -192,7 +192,7 @@
 100:35-100:36  expr  'x' -> x@100:19 in=plain_gl(int)::(lambda)::operator()@100:10
 100:33-100:34  operator  '+' -> (dependent) in=plain_gl(int)::(lambda)::operator()@100:10 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 100:33-100:34  operator  '+' -> (builtin) spec=plain_gl(int)::(lambda)::operator()<int>@100:10 how=builtin routes=none
-100:41-100:42  expr  'g' -> g@18:5 q=::100:39 in=plain_gl(int)::(lambda)::operator()@100:10
+100:41-100:42  expr  'g' -> g@18:5 q=::100:39 in=plain_gl(int)::(lambda)::operator()@100:10 routes=qual(::->g@18:5)
 100:37-100:38  operator  '+' -> (dependent) in=plain_gl(int)::(lambda)::operator()@100:10 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 100:37-100:38  operator  '+' -> (builtin) spec=plain_gl(int)::(lambda)::operator()<int>@100:10 how=builtin routes=none
 100:47-100:55  nns  'Concrete' -> Concrete@20:8 in=plain_gl(int)::(lambda)::operator()@100:10

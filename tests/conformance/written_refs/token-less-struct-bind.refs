@@ -1,11 +1,11 @@
 10:11-10:17  type  'size_t' -> std::size_t@8:7 in=std::tuple_element@10:37
 17:13-17:16  nns  'std' -> std@7:11 in=n::PMem::get@17:33
-17:18-17:24  type  'size_t' -> std::size_t@8:7 q=17:13 in=n::PMem::get@17:33
+17:18-17:24  type  'size_t' -> std::size_t@8:7 q=17:13 in=n::PMem::get@17:33 routes=qual(std@7:11->std::size_t@8:7)
 18:19-18:20  expr  'I' -> I@17:25 in=n::PMem::get@17:33
 18:34-18:35  expr  'a' -> n::PMem::a@15:7 in=n::PMem::get@17:33
 19:17-19:18  expr  'b' -> n::PMem::b@16:10 in=n::PMem::get@17:33
 26:11-26:14  nns  'std' -> std@7:11 in=n::get@26:31
-26:16-26:22  type  'size_t' -> std::size_t@8:7 q=26:11 in=n::get@26:31
+26:16-26:22  type  'size_t' -> std::size_t@8:7 q=26:11 in=n::get@26:31 routes=qual(std@7:11->std::size_t@8:7)
 26:41-26:45  type  'PAdl' -> n::PAdl@22:8 in=p@26:47
 27:17-27:18  expr  'I' -> I@26:23 in=n::get@26:31
 27:32-27:33  expr  'p' -> p@26:47 in=n::get@26:31
@@ -13,31 +13,31 @@
 28:15-28:16  expr  'p' -> p@26:47 in=n::get@26:31
 28:17-28:18  member  'b' -> n::PAdl::b@24:10 in=n::get@26:31
 37:31-37:32  nns  'n' -> n@13:11 in=std::tuple_size@37:20
-37:34-37:38  type  'PMem' -> n::PMem@14:8 q=37:31 in=std::tuple_size@37:20
+37:34-37:38  type  'PMem' -> n::PMem@14:8 q=37:31 in=std::tuple_size@37:20 routes=qual(n@13:11->n::PMem@14:8)
 37:20-37:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@37:20
 37:59-37:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PMem>::value@37:66
 38:37-38:38  nns  'n' -> n@13:11 in=std::tuple_element@38:20
-38:40-38:44  type  'PMem' -> n::PMem@14:8 q=38:37 in=std::tuple_element@38:20
+38:40-38:44  type  'PMem' -> n::PMem@14:8 q=38:37 in=std::tuple_element@38:20 routes=qual(n@13:11->n::PMem@14:8)
 38:20-38:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@38:20
 39:37-39:38  nns  'n' -> n@13:11 in=std::tuple_element@39:20
-39:40-39:44  type  'PMem' -> n::PMem@14:8 q=39:37 in=std::tuple_element@39:20
+39:40-39:44  type  'PMem' -> n::PMem@14:8 q=39:37 in=std::tuple_element@39:20 routes=qual(n@13:11->n::PMem@14:8)
 39:20-39:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@39:20
 40:31-40:32  nns  'n' -> n@13:11 in=std::tuple_size@40:20
-40:34-40:38  type  'PAdl' -> n::PAdl@22:8 q=40:31 in=std::tuple_size@40:20
+40:34-40:38  type  'PAdl' -> n::PAdl@22:8 q=40:31 in=std::tuple_size@40:20 routes=qual(n@13:11->n::PAdl@22:8)
 40:20-40:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@40:20
 40:59-40:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PAdl>::value@40:66
 41:37-41:38  nns  'n' -> n@13:11 in=std::tuple_element@41:20
-41:40-41:44  type  'PAdl' -> n::PAdl@22:8 q=41:37 in=std::tuple_element@41:20
+41:40-41:44  type  'PAdl' -> n::PAdl@22:8 q=41:37 in=std::tuple_element@41:20 routes=qual(n@13:11->n::PAdl@22:8)
 41:20-41:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@41:20
 42:37-42:38  nns  'n' -> n@13:11 in=std::tuple_element@42:20
-42:40-42:44  type  'PAdl' -> n::PAdl@22:8 q=42:37 in=std::tuple_element@42:20
+42:40-42:44  type  'PAdl' -> n::PAdl@22:8 q=42:37 in=std::tuple_element@42:20 routes=qual(n@13:11->n::PAdl@22:8)
 42:20-42:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@42:20
 45:14-45:15  nns  'n' -> n@13:11 in=pm@45:22
-45:17-45:21  type  'PMem' -> n::PMem@14:8 q=45:14 in=pm@45:22
+45:17-45:21  type  'PMem' -> n::PMem@14:8 q=45:14 in=pm@45:22 routes=qual(n@13:11->n::PMem@14:8)
 45:26-45:27  nns  'n' -> n@13:11 in=pa@45:34
-45:29-45:33  type  'PAdl' -> n::PAdl@22:8 q=45:26 in=pa@45:34
+45:29-45:33  type  'PAdl' -> n::PAdl@22:8 q=45:26 in=pa@45:34 routes=qual(n@13:11->n::PAdl@22:8)
 45:38-45:39  nns  'n' -> n@13:11 in=ag@45:45
-45:41-45:44  type  'Agg' -> n::Agg@30:8 q=45:38 in=ag@45:45
+45:41-45:44  type  'Agg' -> n::Agg@30:8 q=45:38 in=ag@45:45 routes=qual(n@13:11->n::Agg@30:8)
 46:19-46:21  expr  'pm' -> pm@45:22 in=(anonymous)@46:8
 47:19-47:21  expr  'pa' -> pa@45:34 in=(anonymous)@47:8
 49:19-49:22  expr  'arr' -> arr@48:7 in=(anonymous)@49:8
@@ -55,11 +55,11 @@
 56:9-56:10  expr  'x' -> x@55:9 in=dep_bind@54:25
 56:18-56:19  expr  'y' -> y@55:12 in=dep_bind@54:25
 59:14-59:15  nns  'n' -> n@13:11 in=pm@59:22
-59:17-59:21  type  'PMem' -> n::PMem@14:8 q=59:14 in=pm@59:22
+59:17-59:21  type  'PMem' -> n::PMem@14:8 q=59:14 in=pm@59:22 routes=qual(n@13:11->n::PMem@14:8)
 59:26-59:27  nns  'n' -> n@13:11 in=pa@59:34
-59:29-59:33  type  'PAdl' -> n::PAdl@22:8 q=59:26 in=pa@59:34
+59:29-59:33  type  'PAdl' -> n::PAdl@22:8 q=59:26 in=pa@59:34 routes=qual(n@13:11->n::PAdl@22:8)
 59:38-59:39  nns  'n' -> n@13:11 in=ag@59:45
-59:41-59:44  type  'Agg' -> n::Agg@30:8 q=59:38 in=ag@59:45
+59:41-59:44  type  'Agg' -> n::Agg@30:8 q=59:38 in=ag@59:45 routes=qual(n@13:11->n::Agg@30:8)
 61:3-61:11  expr  'dep_bind' -> dep_bind<n::PMem>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=n@13:11 adl-cls=n::PMem@14:8 adl-bring=n@13:11<-n::PMem@14:8 routes=ord(::->dep_bind@54:25)
 61:12-61:14  expr  'pm' -> pm@59:22 in=use_dep@59:6
 62:3-62:11  expr  'dep_bind' -> dep_bind<n::PAdl>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=n@13:11 adl-cls=n::PAdl@22:8 adl-bring=n@13:11<-n::PAdl@22:8 routes=ord(::->dep_bind@54:25)

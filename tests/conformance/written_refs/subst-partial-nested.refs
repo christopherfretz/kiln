@@ -14,7 +14,7 @@
 22:49-22:53  type  'type' -> trait<n::S>::type@20:9 spec=holder@22:62
 23:3-23:4  type  'U' -> U@22:26 in=holder::u@23:5
 25:8-25:9  nns  'n' -> n@11:11 in=h@25:14
-25:11-25:12  type  'S' -> n::S@12:8 q=25:8 in=h@25:14
+25:11-25:12  type  'S' -> n::S@12:8 q=25:8 in=h@25:14 routes=qual(n@11:11->n::S@12:8)
 25:1-25:7  template  'holder' -> holder@22:62 in=h@25:14
 26:22-26:23  expr  'h' -> h@25:14 in=static_assert@26:1
 26:24-26:25  member  'u' -> holder<n::S>::u@23:5 in=static_assert@26:1

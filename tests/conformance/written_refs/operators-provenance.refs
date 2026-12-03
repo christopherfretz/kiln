@@ -30,11 +30,11 @@
 65:48-65:49  operator  '+' -> (builtin) spec=dep_add<n::E>@65:24 how=builtin adl-ns=n@13:11 adl-enum=n::E@15:6 adl-bring=n@13:11<-n::E@15:6 routes=none search=operator+:unqualified+adl(n::operator+@20:5)
 65:48-65:49  operator  '+' -> (builtin) spec=dep_add<t::X<m::Y>>@65:24 how=builtin adl-ns=t@47:11,m@44:11 adl-cls=t::X@48:27,m::Y@45:8 adl-bring=t@47:11<-t::X@48:27;m@44:11<-m::Y@45:8 routes=none search=operator+:member+unqualified+adl()
 67:16-67:17  nns  'n' -> n@13:11 in=a@67:21
-67:19-67:20  type  'S' -> n::S@14:8 q=67:16 in=a@67:21
+67:19-67:20  type  'S' -> n::S@14:8 q=67:16 in=a@67:21 routes=qual(n@13:11->n::S@14:8)
 67:24-67:25  nns  'n' -> n@13:11 in=b@67:29
-67:27-67:28  type  'S' -> n::S@14:8 q=67:24 in=b@67:29
+67:27-67:28  type  'S' -> n::S@14:8 q=67:24 in=b@67:29 routes=qual(n@13:11->n::S@14:8)
 67:32-67:33  nns  'n' -> n@13:11 in=e@67:37
-67:35-67:36  type  'E' -> n::E@15:6 q=67:32 in=e@67:37
+67:35-67:36  type  'E' -> n::E@15:6 q=67:32 in=e@67:37 routes=qual(n@13:11->n::E@15:6)
 68:13-68:14  expr  'a' -> a@67:21 in=r1@68:8
 68:18-68:19  expr  'b' -> b@67:29 in=r1@68:8
 68:15-68:17  operator  '==' -> n::operator==@19:6 in=r1@68:8 how=adl adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
@@ -45,7 +45,7 @@
 70:18-70:19  expr  'a' -> a@67:21 in=r3@70:8
 70:15-70:17  operator  '!=' -> n::operator==@19:6 in=r3@70:8 rewritten how=adl adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 names=operator!=,operator== routes=adl-ns(n@13:11->n::operator==@19:6) search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
 71:9-71:10  nns  'n' -> n@13:11 in=operator==@71:12
-71:12-71:22  using-decl  'operator==' -> n::operator==@19:6 q=71:9 in=operator==@71:12
+71:12-71:22  using-decl  'operator==' -> n::operator==@19:6 q=71:9 in=operator==@71:12 routes=qual(n@13:11->n::operator==@19:6)
 72:13-72:14  expr  'a' -> a@67:21 in=r4@72:8
 72:18-72:19  expr  'b' -> b@67:29 in=r4@72:8
 72:15-72:17  operator  '==' -> n::operator==@19:6 found=operator==@71:12 in=r4@72:8 how=both adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(use_shape@67:6->operator==@71:12),adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
@@ -60,36 +60,36 @@
 81:9-81:11  expr  'r6' -> r6@74:7 in=use_shape@67:6
 82:9-82:11  expr  'r7' -> r7@75:8 in=use_shape@67:6
 85:15-85:16  nns  'n' -> n@13:11 in=a@85:20
-85:18-85:19  type  'S' -> n::S@14:8 q=85:15 in=a@85:20
+85:18-85:19  type  'S' -> n::S@14:8 q=85:15 in=a@85:20 routes=qual(n@13:11->n::S@14:8)
 85:23-85:24  nns  'n' -> n@13:11 in=b@85:28
-85:26-85:27  type  'S' -> n::S@14:8 q=85:23 in=b@85:28
+85:26-85:27  type  'S' -> n::S@14:8 q=85:23 in=b@85:28 routes=qual(n@13:11->n::S@14:8)
 86:19-86:20  using-directive  'n' -> n@13:11 in=using-directive@86:3
 87:12-87:13  expr  'a' -> a@85:20 in=r@87:8
 87:17-87:18  expr  'b' -> b@85:28 in=r@87:8
 87:14-87:16  operator  '==' -> n::operator==@19:6 in=r@87:8 how=both udir=n@86:3 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::,udir=n@86:3->n::operator==@19:6),adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
 88:9-88:10  expr  'r' -> r@87:8 in=use_udir@85:6
 91:16-91:19  nns  'mem' -> mem@23:11 in=m1@91:23
-91:21-91:22  type  'M' -> mem::M@24:8 q=91:16 in=m1@91:23
+91:21-91:22  type  'M' -> mem::M@24:8 q=91:16 in=m1@91:23 routes=qual(mem@23:11->mem::M@24:8)
 91:27-91:30  nns  'mem' -> mem@23:11 in=m2@91:34
-91:32-91:33  type  'M' -> mem::M@24:8 q=91:27 in=m2@91:34
+91:32-91:33  type  'M' -> mem::M@24:8 q=91:27 in=m2@91:34 routes=qual(mem@23:11->mem::M@24:8)
 91:38-91:41  nns  'hid' -> hid@29:11 in=h@91:45
-91:43-91:44  type  'H' -> hid::H@30:8 q=91:38 in=h@91:45
+91:43-91:44  type  'H' -> hid::H@30:8 q=91:38 in=h@91:45 routes=qual(hid@29:11->hid::H@30:8)
 91:48-91:51  nns  'cmp' -> cmp@35:11 in=c1@91:55
-91:53-91:54  type  'C' -> cmp::C@39:8 q=91:48 in=c1@91:55
+91:53-91:54  type  'C' -> cmp::C@39:8 q=91:48 in=c1@91:55 routes=qual(cmp@35:11->cmp::C@39:8)
 91:59-91:62  nns  'cmp' -> cmp@35:11 in=c2@91:66
-91:64-91:65  type  'C' -> cmp::C@39:8 q=91:59 in=c2@91:66
+91:64-91:65  type  'C' -> cmp::C@39:8 q=91:59 in=c2@91:66 routes=qual(cmp@35:11->cmp::C@39:8)
 91:70-91:71  nns  't' -> t@47:11 in=x1@91:81
 91:75-91:76  nns  'm' -> m@44:11 in=x1@91:81
-91:78-91:79  type  'Y' -> m::Y@45:8 q=91:75 in=x1@91:81
-91:73-91:74  template  'X' -> t::X@48:27 q=91:70 in=x1@91:81
+91:78-91:79  type  'Y' -> m::Y@45:8 q=91:75 in=x1@91:81 routes=qual(m@44:11->m::Y@45:8)
+91:73-91:74  template  'X' -> t::X@48:27 q=91:70 in=x1@91:81 routes=qual(t@47:11->t::X@48:27)
 92:16-92:17  nns  't' -> t@47:11 in=x2@92:27
 92:21-92:22  nns  'm' -> m@44:11 in=x2@92:27
-92:24-92:25  type  'Y' -> m::Y@45:8 q=92:21 in=x2@92:27
-92:19-92:20  template  'X' -> t::X@48:27 q=92:16 in=x2@92:27
+92:24-92:25  type  'Y' -> m::Y@45:8 q=92:21 in=x2@92:27 routes=qual(m@44:11->m::Y@45:8)
+92:19-92:20  template  'X' -> t::X@48:27 q=92:16 in=x2@92:27 routes=qual(t@47:11->t::X@48:27)
 92:31-92:33  nns  'sc' -> sc@54:11 in=s1@92:38
-92:35-92:37  type  'Sc' -> sc::Sc@55:12 q=92:31 in=s1@92:38
+92:35-92:37  type  'Sc' -> sc::Sc@55:12 q=92:31 in=s1@92:38 routes=qual(sc@54:11->sc::Sc@55:12)
 92:42-92:44  nns  'sc' -> sc@54:11 in=s2@92:49
-92:46-92:48  type  'Sc' -> sc::Sc@55:12 q=92:42 in=s2@92:49
+92:46-92:48  type  'Sc' -> sc::Sc@55:12 q=92:42 in=s2@92:49 routes=qual(sc@54:11->sc::Sc@55:12)
 93:13-93:15  expr  'm1' -> m1@91:23 in=r1@93:8
 93:19-93:21  expr  'm2' -> m2@91:34 in=r1@93:8
 93:16-93:18  operator  '==' -> mem::M::operator==@25:8 in=r1@93:8 how=member adl-ns=mem@23:11 adl-cls=mem::M@24:8 adl-bring=mem@23:11<-mem::M@24:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=mem::M@24:8:()
@@ -111,7 +111,7 @@
 99:16-99:18  operator  '==' -> (builtin) in=r7@99:8 how=builtin adl-ns=sc@54:11 adl-enum=sc::Sc@55:12 adl-bring=sc@54:11<-sc::Sc@55:12 routes=none search=operator==:unqualified+adl()
 100:13-100:15  ud-suffix  '_g' -> operator""_g@62:15 in=r8@100:7 routes=ord(::->operator""_g@62:15)
 101:9-101:10  nns  'u' -> u@58:11 in=operator""_u@101:12
-101:12-101:24  using-decl  'operator""_u' -> u::operator""_u@59:15 q=101:9 in=operator""_u@101:12
+101:12-101:24  using-decl  'operator""_u' -> u::operator""_u@59:15 q=101:9 in=operator""_u@101:12 routes=qual(u@58:11->u::operator""_u@59:15)
 102:13-102:15  ud-suffix  '_u' -> u::operator""_u@59:15 found=operator""_u@101:12 in=r9@102:7 routes=ord(use_other@91:6->operator""_u@101:12)
 103:9-103:11  expr  'r1' -> r1@93:8 in=use_other@91:6
 104:9-104:11  expr  'r2' -> r2@94:8 in=use_other@91:6
@@ -126,19 +126,19 @@
 116:12-116:14  ud-suffix  '_u' -> u::operator""_u@59:15 in=r@116:7 udir=u@115:3 routes=ord(::,udir=u@115:3->u::operator""_u@59:15)
 117:9-117:10  expr  'r' -> r@116:7 in=use_udl_dir@114:6
 120:14-120:15  nns  'n' -> n@13:11 in=a@120:19
-120:17-120:18  type  'S' -> n::S@14:8 q=120:14 in=a@120:19
+120:17-120:18  type  'S' -> n::S@14:8 q=120:14 in=a@120:19 routes=qual(n@13:11->n::S@14:8)
 120:22-120:23  nns  'n' -> n@13:11 in=b@120:27
-120:25-120:26  type  'S' -> n::S@14:8 q=120:22 in=b@120:27
+120:25-120:26  type  'S' -> n::S@14:8 q=120:22 in=b@120:27 routes=qual(n@13:11->n::S@14:8)
 120:30-120:31  nns  'n' -> n@13:11 in=e@120:35
-120:33-120:34  type  'E' -> n::E@15:6 q=120:30 in=e@120:35
+120:33-120:34  type  'E' -> n::E@15:6 q=120:30 in=e@120:35 routes=qual(n@13:11->n::E@15:6)
 120:38-120:41  nns  'mem' -> mem@23:11 in=m1@120:45
-120:43-120:44  type  'M' -> mem::M@24:8 q=120:38 in=m1@120:45
+120:43-120:44  type  'M' -> mem::M@24:8 q=120:38 in=m1@120:45 routes=qual(mem@23:11->mem::M@24:8)
 120:49-120:52  nns  'mem' -> mem@23:11 in=m2@120:56
-120:54-120:55  type  'M' -> mem::M@24:8 q=120:49 in=m2@120:56
+120:54-120:55  type  'M' -> mem::M@24:8 q=120:49 in=m2@120:56 routes=qual(mem@23:11->mem::M@24:8)
 120:60-120:61  nns  't' -> t@47:11 in=x@120:71
 120:65-120:66  nns  'm' -> m@44:11 in=x@120:71
-120:68-120:69  type  'Y' -> m::Y@45:8 q=120:65 in=x@120:71
-120:63-120:64  template  'X' -> t::X@48:27 q=120:60 in=x@120:71
+120:68-120:69  type  'Y' -> m::Y@45:8 q=120:65 in=x@120:71 routes=qual(m@44:11->m::Y@45:8)
+120:63-120:64  template  'X' -> t::X@48:27 q=120:60 in=x@120:71 routes=qual(t@47:11->t::X@48:27)
 121:9-121:15  expr  'dep_eq' -> dep_eq<n::S>@64:25 found=dep_eq@64:25 in=use_dep@120:6 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->dep_eq@64:25)
 121:16-121:17  expr  'a' -> a@120:19 in=use_dep@120:6
 121:19-121:20  expr  'b' -> b@120:27 in=use_dep@120:6
@@ -155,7 +155,7 @@
 126:17-126:18  expr  'e' -> e@120:35 in=use_dep@120:6
 127:9-127:16  expr  'dep_add' -> dep_add<int>@65:24 found=dep_add@65:24 in=use_dep@120:6 adl-ns= routes=ord(::->dep_add@65:24)
 130:7-130:8  nns  'n' -> n@13:11 in=operator==@130:10
-130:10-130:20  using-decl  'operator==' -> n::operator==@19:6 q=130:7 in=operator==@130:10
+130:10-130:20  using-decl  'operator==' -> n::operator==@19:6 q=130:7 in=operator==@130:10 routes=qual(n@13:11->n::operator==@19:6)
 131:37-131:38  type  'T' -> T@131:17 in=a@131:39
 131:42-131:43  type  'T' -> T@131:17 in=b@131:44
 131:56-131:57  expr  'a' -> a@131:39 in=dep_eq_both@131:25
@@ -164,9 +164,9 @@
 131:58-131:60  operator  '==' def=n::operator==@19:6 found=operator==@130:10
 131:58-131:60  operator  '==' -> n::operator==@19:6 found=operator==@130:10 spec=dep_eq_both<n::S>@131:25 how=both adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->operator==@130:10),adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
 132:19-132:20  nns  'n' -> n@13:11 in=a@132:24
-132:22-132:23  type  'S' -> n::S@14:8 q=132:19 in=a@132:24
+132:22-132:23  type  'S' -> n::S@14:8 q=132:19 in=a@132:24 routes=qual(n@13:11->n::S@14:8)
 132:27-132:28  nns  'n' -> n@13:11 in=b@132:32
-132:30-132:31  type  'S' -> n::S@14:8 q=132:27 in=b@132:32
+132:30-132:31  type  'S' -> n::S@14:8 q=132:27 in=b@132:32 routes=qual(n@13:11->n::S@14:8)
 132:43-132:54  expr  'dep_eq_both' -> dep_eq_both<n::S>@131:25 found=dep_eq_both@131:25 in=use_dep_both@132:6 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->dep_eq_both@131:25)
 132:55-132:56  expr  'a' -> a@132:24 in=use_dep_both@132:6
 132:58-132:59  expr  'b' -> b@132:32 in=use_dep_both@132:6

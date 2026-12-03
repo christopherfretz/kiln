@@ -1,6 +1,6 @@
 10:33-10:34  base  'B' -> B@10:17 in=Der@10:27
 11:15-11:16  nns  'n' -> n@7:11 in=Der2@11:8
-11:18-11:19  base  'S' -> n::S@8:27 q=11:15 in=Der2@11:8
+11:18-11:19  base  'S' -> n::S@8:27 q=11:15 in=Der2@11:8 routes=qual(n@7:11->n::S@8:27)
 13:39-13:40  nns  'T' -> T@13:17 in=A@13:26
 13:42-13:43  expr  's' -> (dependent) q=13:39 in=A@13:26
 13:42-13:43  expr  's' -> n::S<int>::s@8:42 spec=A@13:26
@@ -81,25 +81,25 @@
 40:68-40:69  member  'f' -> (dependent) in=HasS@40:28
 40:68-40:69  member  'f' -> MidBase::f@23:7 spec=HasS@40:28 naming=Both@41:8
 41:15-41:16  nns  'n' -> n@7:11 in=Both@41:8
-41:18-41:19  base  'S' -> n::S@8:27 q=41:15 in=Both@41:8
+41:18-41:19  base  'S' -> n::S@8:27 q=41:15 in=Both@41:8 routes=qual(n@7:11->n::S@8:27)
 41:26-41:33  base  'MidBase' -> MidBase@22:8 in=Both@41:8
 42:20-42:24  type  'Both' -> Both@41:8 in=static_assert@42:1
 42:15-42:19  concept  'HasS' -> HasS@40:28 in=static_assert@42:1
 44:7-44:8  nns  'n' -> n@7:11 in=a1@44:19
-44:10-44:11  template  'S' -> n::S@8:27 q=44:7 in=a1@44:19
+44:10-44:11  template  'S' -> n::S@8:27 q=44:7 in=a1@44:19 routes=qual(n@7:11->n::S@8:27)
 44:3-44:6  template  'Der' -> Der@10:27 in=a1@44:19
 44:1-44:2  template  'A' -> A@13:26 in=a1@44:19
 45:3-45:7  type  'Der2' -> Der2@11:8 in=a2@45:9
 45:1-45:2  template  'A' -> A@13:26 in=a2@45:9
 46:3-46:4  nns  'n' -> n@7:11 in=a3@46:14
-46:6-46:7  template  'S' -> n::S@8:27 q=46:3 in=a3@46:14
+46:6-46:7  template  'S' -> n::S@8:27 q=46:3 in=a3@46:14 routes=qual(n@7:11->n::S@8:27)
 46:1-46:2  template  'A' -> A@13:26 in=a3@46:14
 47:19-47:20  nns  'n' -> n@7:11 in=c1@47:5
-47:22-47:23  template  'S' -> n::S@8:27 q=47:19 in=c1@47:5
+47:22-47:23  template  'S' -> n::S@8:27 q=47:19 in=c1@47:5 routes=qual(n@7:11->n::S@8:27)
 47:15-47:18  template  'Der' -> Der@10:27 in=c1@47:5
 47:10-47:14  expr  'call' -> call<Der<n::S<int>>>@14:25 found=call@14:25 in=c1@47:5 adl-ns= routes=ord(::->call@14:25)
 48:15-48:16  nns  'n' -> n@7:11 in=c2@48:5
-48:18-48:19  template  'S' -> n::S@8:27 q=48:15 in=c2@48:5
+48:18-48:19  template  'S' -> n::S@8:27 q=48:15 in=c2@48:5 routes=qual(n@7:11->n::S@8:27)
 48:10-48:14  expr  'call' -> call<n::S<int>>@14:25 found=call@14:25 in=c2@48:5 adl-ns= routes=ord(::->call@14:25)
 49:10-49:20  expr  'member_use' -> member_use<MidDer>@32:24 found=member_use@32:24 in=m1@49:5 how=both adl-ns=:: adl-cls=MidDer@30:8,MidBase@22:8 adl-bring=::<-MidDer@30:8,MidBase@22:8 routes=ord(::->member_use@32:24),adl-ns(::->member_use@32:24)
 49:21-49:27  type  'MidDer' -> MidDer@30:8 in=m1@49:5
