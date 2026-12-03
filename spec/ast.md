@@ -1136,27 +1136,34 @@ pub enum MacroState { Undefined, Defined(u32) }
     signatures, `constexpr` values, or diagnostics). The view refuses an edit
     that moves one of the preprocessing-sensitive uses or can shift or delete
     a kept use in its file, including uses reached through another inclusion
-    of that file or across multiple destination openings, except in three
-    verified-safe cases (WP-4177):
-    1. A stationary `__LINE__` strictly before all edits in its file (or in
-       an unedited file) is unaffected.
-    2. A kept hazard is shielded from a cut, paste, or generated opening when
+    of that file or across multiple destination openings. A stationary
+    `__LINE__` strictly before all edits in its file (or in an unedited file)
+    is unaffected. In addition, two verified-safe exemptions apply (WP-4177):
+    1. A kept hazard is shielded from a cut, paste, or generated opening when
        an executed `#line` or GNU linemarker directive in the hazard's own
        file instance lies strictly after the edit (the cut's end or the
        destination's latest eligible paste gap before the hazard) and takes
        effect at or before the hazard's start, resetting the presumed line
        number before the hazard is reached (`#line __LINE__` itself is not
        shielded because its `__LINE__` precedes the reset's effective offset).
-    3. A kept non-preprocessing `__LINE__` strictly after an edit (not
-       overlapped by it) is exempted when it lies inside a verified safe
-       function body or inside a verified safe default function argument
-       expression (a `ParmVar` default-argument expression of a non-local,
-       non-lambda, non-`constexpr`, non-`consteval`, non-deduction-guide
-       function without escaping or compile-time-asserting declarations;
-       parameter types, default template arguments, NSDMIs, `constexpr` /
-       `consteval` functions, deduced-return bodies, local-class friends,
-       block-scope `extern` declarations, and preprocessing hazards remain
-       refused).
+    2. A kept non-preprocessing `__LINE__` strictly after an edit (not
+       overlapped by it) is exempted from the layout `PositionBuiltin` refusal
+       when it lies inside a verified safe function body or inside a verified
+       safe default function argument expression (a `ParmVar` default-argument
+       expression of a non-local, non-lambda, non-`constexpr`, non-`consteval`,
+       non-deduction-guide function without escaping or compile-time-asserting
+       declarations; parameter types, default template arguments, NSDMIs,
+       `constexpr` / `consteval` functions, deduced-return bodies, local-class
+       friends, block-scope `extern` declarations, and preprocessing hazards
+       remain refused). A non-constexpr body or default argument can still
+       perform compile-time work (template instantiation, stateful friend
+       injection, overload resolution, and `noexcept`) through which a shifted
+       `__LINE__` changes a later declaration; this exemption is sound only
+       because namespace-qualified lookup refuses named values in signatures
+       (`Unanswerable`) and the friend view refuses templated candidates and
+       named values (`-F:templated` / `-F:candidate`). Any future change that
+       relaxes those refusals must revisit this exemption (pinned by negative
+       twins in `ns_qual_lookup.rs` and `friend_view.rs`).
     It uses the whole outermost invocation range: `__LINE__` takes its end
     line, so an edit inside the invocation can shift the expansion even when
     its start precedes the edit. A cut refuses if it overlaps a counter

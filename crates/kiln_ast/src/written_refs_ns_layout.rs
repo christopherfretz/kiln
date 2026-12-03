@@ -197,10 +197,20 @@ impl NsLayout {
         })
     }
 
-    /// Whether a kept shift-sensitive hazard may safely vary its literal value
-    /// without affecting preprocessing, signatures, lookup, or friend bindings:
-    /// a plain (non-preprocessing) `__LINE__` inside a verified safe function
-    /// body or a verified safe default function argument.
+    /// Whether a kept shift-sensitive hazard is exempted from the layout
+    /// `PositionBuiltin` refusal: a plain (non-preprocessing) `__LINE__`
+    /// inside a verified safe function body or a verified safe default
+    /// function argument.
+    ///
+    /// A non-constexpr function body or default argument can still perform
+    /// compile-time work (template instantiation, stateful friend injection,
+    /// overload resolution, `noexcept`), so a shifted `__LINE__` there can
+    /// alter a later declaration's signature or friend binding. This
+    /// exemption is sound ONLY because namespace-qualified lookup refuses
+    /// signatures that depend on named values (`NsViewError::Unanswerable`)
+    /// and the friend view refuses templated candidates and named values
+    /// (`-F:templated` / `-F:candidate`); relaxing either refusal requires
+    /// revisiting this exemption (pinned by the S1/S2/D2/B1 negative twins).
     pub fn is_safe_kept_hazard(&self, site: MacroHazard) -> bool {
         !site.preprocessing
             && (contains_span(&self.bodies, site.span, true)

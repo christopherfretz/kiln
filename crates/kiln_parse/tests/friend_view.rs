@@ -6262,3 +6262,46 @@ namespace dst {}
         assert_all_four_views_accept(&u, "dst", dst, &cf_last_wins_noop, "rehome_last_wins_noop");
     }
 }
+
+/// Negative twin B1 for the WP-4177 safe-body `__LINE__` exemption
+/// (`is_safe_kept_hazard`, spec/ast.md §4.3.1): `g`'s body instantiates
+/// `X<__LINE__>`, injecting `friend void f(char (*)[N])`. Cutting the
+/// multi-line `struct M` out of `namespace A` shifts `g`'s line number so
+/// `D`'s `friend void f(char (*)[4])` changes from `Bound` to `Introduces`
+/// in clang 19. The exemption stays sound ONLY because the friend view
+/// refuses templated candidates / named values (`-F:templated` / `-F:candidate`);
+/// relaxing that refusal must trip this test.
+#[test]
+fn wp_4177_safe_kept_line_depends_on_friend_refusal() {
+    let src = "\
+template<int N> struct X { friend void f(char (*)[N]) {} };
+namespace A { struct M {
+}; }
+void g() { (void)sizeof(X<__LINE__>); }
+struct D { friend void f(char (*)[4]); };
+namespace B { }
+";
+    let u = parse(src);
+    let a = u.ns("A");
+    let b = u.ns("B");
+    let m = u.ast.members(a).next().expect("struct M");
+    let d_rec = u.decl("", "D");
+    let fr = u
+        .friends()
+        .into_iter()
+        .find(|&f| u.ast.decls.get(f).ctx() == Some(d_rec))
+        .expect("D's friend");
+    let cf = NsCounterfactual {
+        add: &[(NsRef::Real(b), m)],
+        remove: &[(NsRef::Real(a), m)],
+        ..Default::default()
+    };
+    let fv = FriendView::new(&u.ast, &cf).expect("layout accepts safe-body __LINE__");
+    let err = fv.binding(fr, None).expect_err(
+        "B1: D's friend must be refused (-F:templated / -F:candidate) so safe-body __LINE__ stays sound",
+    );
+    assert!(
+        matches!(err.why, "-F:candidate" | "-F:templated" | "-F:template-candidate"),
+        "B1: expected friend refusal (-F:candidate / -F:templated), got {err:?}",
+    );
+}
