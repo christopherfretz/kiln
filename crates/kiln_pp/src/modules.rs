@@ -856,7 +856,7 @@ impl Preprocessor<'_, '_> {
             name_span: ft.tok.span,
             directive_span: ft.tok.span,
         };
-        let res = self.resolve_include(&req);
+        let res = self.resolve_include_with(&req, true);
         self.callbacks.inclusion_directive(&req, res.as_ref());
         let Some(r) = res else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
@@ -1600,10 +1600,23 @@ impl Preprocessor<'_, '_> {
     /// being read, else through the header search (recorded for the main
     /// unit's module file).
     pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<ResolvedInclude> {
+        self.resolve_include_with(req, false)
+    }
+
+    fn resolve_include_with(
+        &mut self,
+        req: &IncludeRequest,
+        verify_source: bool,
+    ) -> Option<ResolvedInclude> {
         match self.unit_ctx() {
             Ctx::Replay(i) => self.replay_include(i, req),
             ctx => {
-                let res = self.resolver.resolve(self.sm, req);
+                let res = self.resolver.resolve(self.sm, req).and_then(|mut r| {
+                    if verify_source {
+                        r.file = self.sm.refresh_expected_file(r.file).ok()?;
+                    }
+                    Some(r)
+                });
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                 {
@@ -1738,15 +1751,6 @@ impl Preprocessor<'_, '_> {
             return;
         }
         if let Some((unit, path)) = self.header_unit_file(file) {
-            // A header-unit module file (spec/modules.md §11.6): its
-            // replay is the unit; a module file built from this unit
-            // records where it was found.
-            if self.unit_ctx() == Ctx::Main
-                && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
-                && !rec.imports.iter().any(|(k, _)| *k == unit)
-            {
-                rec.imports.push((unit.clone(), path.clone()));
-            }
             self.callbacks.module_file_read(&ModuleFileRead {
                 path: &path,
                 module: &unit,
@@ -1762,10 +1766,23 @@ impl Preprocessor<'_, '_> {
                 self.emit(d);
                 return;
             }
-            self.rec_hu = hu;
-            self.replay_capsule_unit(key, true, path, c, span);
-            self.rec_hu = u32::MAX;
-            return;
+            let ctx = self.unit_ctx();
+            // A source import already resolved the current header buffer.
+            // A recorded import keeps the enclosing capsule's input state.
+            if matches!(ctx, Ctx::Replay(_))
+                || c.files.first().is_none_or(|root| self.sm.text(file) == root.text)
+            {
+                if ctx == Ctx::Main
+                    && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
+                    && !rec.imports.iter().any(|(k, _)| *k == unit)
+                {
+                    rec.imports.push((unit, path.clone()));
+                }
+                self.rec_hu = hu;
+                self.replay_capsule_unit(key, true, path, c, span);
+                self.rec_hu = u32::MAX;
+                return;
+            }
         }
         self.rec_hu = hu;
         self.begin_unit(key, true, file, system, span, None);
