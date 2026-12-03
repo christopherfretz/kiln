@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4117)
+
+- Lambdas in non-inline functions and variables with external or module
+  linkage in C++20 named module units (including in-class member functions
+  of exported non-template classes, nested classes, static data members,
+  namespace-scope variables, and instantiated module-purview template
+  default arguments) now receive Itanium ABI closure mangling numbers
+  (`Ul..E[n]_`, `linkonce_odr`) instead of internal `$_N` names across
+  module interfaces and all BMI import modes (`-fkiln-bmi-kind=1`,
+  `-fkiln-bmi-kind=2`, and declaration images), matching Clang 20+/22 while
+  preserving Clang 19 numbering under `-fclang-compat=19` (zero PCH/BMI
+  schema change).
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
