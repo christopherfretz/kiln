@@ -131,10 +131,7 @@ fn inherited_specialization_default_keeps_its_pattern_extent() {
         .map(|(kind, text)| (kind.as_str(), text.as_str()))
         .collect();
     kinds.sort_unstable();
-    assert_eq!(
-        kinds,
-        [("ImplicitCastExpr", "sizeof...(Ts)"), ("SizeOfPackExpr", "sizeof...(Ts)")]
-    );
+    assert_eq!(kinds, [("ImplicitCastExpr", "sizeof...(Ts)"), ("SizeOfPackExpr", "sizeof...(Ts)")]);
 }
 
 #[test]
