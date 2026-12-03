@@ -3705,17 +3705,41 @@ impl WrittenRefs {
     /// instantiation, whose holder is the pattern's, and keeps it, as does
     /// a row pinned by [`Self::pin_token_less_since`].
     pub fn claim(&mut self, m: RefMark, d: DeclId) {
-        let start = m.entries as usize;
-        for r in self.entries.iter_mut().skip(start) {
-            if r.enclosing.is_none_or(|e| e.index() <= m.decls) {
-                r.enclosing = Some(d);
+        let entries_end = self.entries.len();
+        let tl_end = self.token_less.len();
+        self.claim_range(
+            m.entries as usize..entries_end,
+            m.token_less as usize..tl_end,
+            m.decls,
+            d,
+        );
+    }
+
+    /// Declaration `d` claims entries in `entries` and token-less rows in
+    /// `token_less` whose enclosing/holder declaration existed at `decls`
+    /// (used by [`Self::claim`] and for pre-annotated lookahead scopes,
+    /// WP-4149).
+    pub fn claim_range(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: DeclId,
+    ) {
+        let entry_end = entries.end.min(self.entries.len());
+        if entries.start < entry_end {
+            for r in &mut self.entries[entries.start..entry_end] {
+                if r.enclosing.is_none_or(|e| e.index() <= decls) {
+                    r.enclosing = Some(d);
+                }
             }
         }
-        for i in m.token_less as usize..self.token_less.len() {
+        let tl_end = token_less.end.min(self.token_less.len());
+        for i in token_less.start..tl_end {
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD != 0
                 || r.spec.is_some()
-                || r.holder.is_some_and(|e| e.index() > m.decls)
+                || r.holder.is_some_and(|e| e.index() > decls)
                 || r.holder == Some(d)
                 || self.token_less_pinned.binary_search(&(i as u32)).is_ok()
             {

@@ -295,6 +295,9 @@ impl Sema<'_, '_> {
         }
         self.module_owner_changed();
         self.module_recompute();
+        let mut memo = self.classify_memo.borrow_mut();
+        memo.spec_lookahead.clear();
+        memo.pattern_members.by_template.clear();
     }
 
     /// The owner of the declarations made from now on.

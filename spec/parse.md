@@ -793,28 +793,47 @@ quadratic in `N` (2,000 levels took 1.4 s in release).
   `tests/conformance/temp.expl.spec/member-typedef-through-specialization-in-template-arg.cpp`).
 - Before falling back to `X`'s primary pattern for a non-dependent
   template-id `X<args>::`, the lookahead tries `Parser::lookahead_existing_spec`
-  (`Sema::existing_spec_for_lookahead_args`; WP-4103) to match an
+  (`Sema::existing_spec_for_lookahead_args`; WP-4103, WP-4150) to match an
   already-defined specialization of `X` read-only without instantiating
   anything — covering both explicit specializations (`template<> struct
   O<int>`) and already-instantiated specializations (e.g. `O<int>` whose
   member class `O<int>::Regular` was explicitly specialized). It accepts
   simple type arguments (builtins or named non-dependent types with
-  cv-qualifiers and `*`/`&`/`&&` suffixes) and integer, `bool`, or
-  `sizeof(name)` non-type arguments; complex arguments return `None`.
+  cv-qualifiers and `*`/`&`/`&&` suffixes) and integer, `bool`, named
+  `constexpr`/`const` integral constant / enumerator (`lookahead_const_int`),
+  or `sizeof(name)` non-type arguments; complex arguments return `None`.
+  `existing_spec_for_lookahead_args` indexes each template's specializations
+  incrementally in `ClassifyMemo::spec_lookahead` (including prefixes whose
+  omitted trailing arguments equal their defaults via `SpecInfo::defaulted`),
+  so lookups are O(1) amortized and PCH/BMI schemas are unchanged.
 - When lookahead cannot match an existing specialization and reaches a
   member class of a non-current class template's pattern (`X<A>::Member::`
-  or `X<A>::Mid::Member::`; WP-4103), a name not found in the pattern
-  member class itself is classified across the corresponding member class
-  of recorded specializations and partial specializations when they agree
-  on its kind (`Sema::classify_pattern_member_in_specs`). If the name
-  still classifies as `Dependent` or `Undeclared` (never when already
-  classified as a value or type), `X<A>::Member::` is treated as an
+  or `X<A>::Mid::Member::`; WP-4103, WP-4149, WP-4150), a name not found in
+  the pattern member class itself is classified across the corresponding
+  specialized member classes in O(1) amortized time via
+  `ClassifyMemo::pattern_members` (`Sema::classify_pattern_member_in_specs`,
+  incrementally indexed from `specs_of` / `partials_of` and updated on
+  `act_on_finish_record_definition`, skipping implicit instantiations whose
+  member class is not explicitly specialized, and cleared on `act_on_unit_end`
+  for BMI safety). If two specializations disagree on the name's kind, if a
+  specialization overrides a primary-pattern member with a conflicting kind
+  (`Sema::pattern_member_conflicts_with_specs`), or if an intermediate nested
+  class after `Member::` comes from a specialization, the name stays
+  unresolved (`Undeclared`/`Dependent`) so `X<A>::Member::` is treated as an
   unresolved specialization scope (`unresolved_specialization_scope`,
-  `in_noncurrent_class_template_pattern`) so `annotate_template_scope`
-  parses the qualifier ahead and `at_non_template_spec` keeps a leading
-  `template<>` intact
+  `in_noncurrent_class_template_pattern`) and parsed ahead
+  (`annotate_template_scope` at `self.pos`, or `Parser::annotate_scope_at` /
+  `Parser::promote_annotated_scope_here` during tentative parameter/type-id
+  disambiguation in `is_cxx_function_declarator` and `is_cxx_type_id`,
+  WP-4149). Pre-annotated scopes are cached at `(replay_level, start_pos)`
+  and promoted into `Parser::decltype_scope` when the parser reaches them,
+  preserving written-reference claims, zero orphan expressions, and single
+  diagnostics on ill-formed qualifiers
   (`tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-members-run.cpp`,
-  `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`).
+  `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-param-disambig-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-param-disambig-errors.cpp`,
+  `crates/kiln_parse/tests/parse_scaling.rs`).
 - `skip_template_args(i)` memoizes its result by token index `i` in
   `Parser::targs_memo`.
 - A result is valid while `Sema::lookup_stamp()` is unchanged. The stamp
