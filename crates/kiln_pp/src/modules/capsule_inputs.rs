@@ -238,7 +238,17 @@ fn overlapping_header_unit(
         .built
         .keys()
         .filter_map(|name| m.header_files.get(name))
-        .filter_map(|&(file, _)| sm.disk_path(file))
+        .filter_map(|&(file, _)| {
+            sm.disk_path(file).or_else(|| {
+                // A recorded copy has no live disk path. The producer's
+                // path still identifies the unit for the overlap check.
+                m.replays.iter().find_map(|replay| {
+                    let &index = replay.index.get(&file)?;
+                    let (_, path, _) = &replay.files[index as usize];
+                    (!path.is_empty()).then(|| Path::new(path).to_path_buf())
+                })
+            })
+        })
         .map(|path| canonical(&path));
     let known: FxHashSet<_> = mapped.chain(built).collect();
     if known.is_empty() {
