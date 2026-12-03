@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4124, WP-4125)
+
+- Overlays and header search identify files and directories by canonical
+  path when a filesystem reports unstable inode numbers. Linux resolves
+  new header spellings from their open files. Dependency files retain
+  distinct paths with interior dots and separators. Module cache identity checks
+  can verify a still-named Linux descriptor after inode drift.
+
 ### Fixed (WP-4077)
 
 - On Linux, Kiln reduces its default compile-thread stack under a finite

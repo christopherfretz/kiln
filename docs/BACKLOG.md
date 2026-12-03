@@ -1630,6 +1630,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4114 | source: keep one physical file identity for a canonical header path across unstable inode results | WP-4076 | done (#1117) |
+| WP-4124 | source: identify overlay replacements, removals and created-file anchors by canonical paths | WP-4114 | done (#1125) |
+| WP-4125 | driver/pp/source: stabilize directory and shadow identity, verify cache descriptors, resolve held header names and retain dependency spellings | WP-4114 | done (#1125) |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
 | WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done (#1114) |
 | WP-4084 | Base semantic diagnostic decisions on diagnostic class and SFINAE response | WP-3994 | done (#1108) |
