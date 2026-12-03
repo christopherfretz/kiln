@@ -799,15 +799,32 @@ impl Sema<'_, '_> {
             && rule == FriendBindingRule::InnermostNamespace
             && bound.is_some()
             && self.ast.prev(f).is_none();
+        let qualified_dependent = pending.is_some_and(|p| p.1);
+        let unqualified_dependent = (deferred || local)
+            && d.qualifier.is_none()
+            && !self.is_invalid_decl(f)
+            && (head.is_some() || self.ast.types.is_dependent(ty));
         let (specs, _) = friend_decl_specs(ds);
-        if d.qualifier_nns.is_some() || !specs.is_empty() {
+        if d.qualifier_nns.is_some() || !specs.is_empty() || unqualified_dependent {
             let dname = d.fn_decl_name(name);
             let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, dname);
             row.heads = self.friend_heads_list(head.as_slice());
-            if pending.is_some_and(|p| p.1) {
+            let found = if qualified_dependent {
                 row.flags |= FriendFormFlags::DEPENDENT;
-                row.entity = self.friend_fn_candidate(f, d, dname, ty, head);
-                bound = row.entity;
+                let (candidate, found) = self.friend_fn_candidate(f, d, dname, ty, head);
+                row.entity = candidate;
+                bound = candidate;
+                found
+            } else if unqualified_dependent {
+                row.flags |= FriendFormFlags::DEPENDENT;
+                row.entity = bound.map(|d| self.ast.first(d));
+                self.unqualified_friend_function_found(f, dname, local)
+            } else {
+                None
+            };
+            if let Some(found) = found {
+                row.found = found;
+                row.flags |= FriendFormFlags::FOUND_COMPLETE;
             }
             self.record_friend_form(fd, row, spec_locs);
         }

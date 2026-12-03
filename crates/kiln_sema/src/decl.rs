@@ -43,6 +43,21 @@ use kiln_ast::templates::is_template_kind;
 use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, RefUdirPath};
 use kiln_oven::{EvalContext, EvalKind};
 
+/// A function parameter's default after merging its redeclarations.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MergedDefault {
+    None,
+    Parsed(ExprId),
+    /// The pattern function and its parameter used for lazy substitution.
+    Deferred(DeclId, DeclId),
+}
+
+impl MergedDefault {
+    fn exists(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// The rule a class or enumeration definition breaks
 /// ([`Sema::diag_type_defined_in`]; spec/sema.md §4.4.1).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -7447,7 +7462,7 @@ impl Sema<'_, '_> {
         &mut self,
         f: DeclId,
         params: &[ParamInfo],
-        defaults: &[Option<ExprId>],
+        defaults: &[MergedDefault],
     ) {
         let mut ids = Vec::with_capacity(params.len());
         let mut seen: Vec<Symbol> = Vec::new();
@@ -7534,8 +7549,15 @@ impl Sema<'_, '_> {
                     if matches!(p.default_arg, DefaultArg::Parsed(_)) {
                         self.note_init_fp(pd);
                     }
-                    if let Some(e) = defaults[i] {
-                        let _ = self.ast.decls.set_default_arg(pd, e);
+                    match defaults[i] {
+                        MergedDefault::None => {}
+                        MergedDefault::Parsed(e) => {
+                            let _ = self.ast.decls.set_default_arg(pd, e);
+                        }
+                        MergedDefault::Deferred(pattern, param) => {
+                            self.ast.decls.mark_default_arg_pending(pd);
+                            self.inst.lazy_defaults.insert(pd, (pattern, param));
+                        }
                     }
                 }
             }
@@ -7561,7 +7583,7 @@ impl Sema<'_, '_> {
         block: bool,
         params: &[ParamInfo],
         trailing: bool,
-    ) -> (Vec<Option<ExprId>>, bool) {
+    ) -> (Vec<MergedDefault>, bool) {
         self.merge_default_args_in(prev, block, params, trailing, None)
     }
 
@@ -7576,12 +7598,12 @@ impl Sema<'_, '_> {
         params: &[ParamInfo],
         trailing: bool,
         target: Option<DeclId>,
-    ) -> (Vec<Option<ExprId>>, bool) {
-        let mut out: Vec<Option<ExprId>> = params
+    ) -> (Vec<MergedDefault>, bool) {
+        let mut out: Vec<_> = params
             .iter()
             .map(|p| match p.default_arg {
-                DefaultArg::Parsed(e) => Some(e),
-                DefaultArg::None | DefaultArg::Unparsed(..) => None,
+                DefaultArg::Parsed(e) => MergedDefault::Parsed(e),
+                DefaultArg::None | DefaultArg::Unparsed(..) => MergedDefault::None,
             })
             .collect();
         let mut redefined = false;
@@ -7613,23 +7635,32 @@ impl Sema<'_, '_> {
                 .unwrap_or_default();
             for (i, p) in params.iter().enumerate() {
                 let Some(&op) = olds.get(i) else { break };
-                let Some(od) = self.ast.decls.param(op).and_then(|x| x.default_arg) else {
-                    continue;
-                };
+                let inherited =
+                    if let Some(e) = self.ast.decls.param(op).and_then(|x| x.default_arg) {
+                        MergedDefault::Parsed(e)
+                    } else if let Some(&(pattern, param)) = self.inst.lazy_defaults.get(&op) {
+                        MergedDefault::Deferred(pattern, param)
+                    } else {
+                        continue;
+                    };
                 if p.default_arg == DefaultArg::None {
-                    out[i] = Some(od);
+                    out[i] = inherited;
                 } else {
                     // The note names the declaration that wrote it.
-                    let origin = self
-                        .ast
-                        .redecls_of(o)
-                        .filter_map(|r| {
-                            let f = self.ast.decls.function(r)?;
-                            let rp = self.ast.lists.at::<DeclId>(f.params, i)?;
-                            (self.ast.decls.param(rp)?.default_arg == Some(od)).then_some(rp)
-                        })
-                        .last()
-                        .unwrap_or(op);
+                    let origin = match inherited {
+                        MergedDefault::Parsed(e) => self
+                            .ast
+                            .redecls_of(o)
+                            .filter_map(|r| {
+                                let f = self.ast.decls.function(r)?;
+                                let rp = self.ast.lists.at::<DeclId>(f.params, i)?;
+                                (self.ast.decls.param(rp)?.default_arg == Some(e)).then_some(rp)
+                            })
+                            .last()
+                            .unwrap_or(op),
+                        MergedDefault::Deferred(_, param) => param,
+                        MergedDefault::None => unreachable!("the inherited default is present"),
+                    };
                     let note = self
                         .diag(DiagId::note_previous_definition, self.ast.decls.get(origin).loc());
                     let msg = self.diag(DiagId::sema_default_arg_redefinition, p.loc);
@@ -7641,13 +7672,13 @@ impl Sema<'_, '_> {
         // clang skips the trailing check once a parameter is invalid
         // (`void f(int = 1, u8, int);` with undeclared `u8` reports only
         // the unknown type name).
-        if let Some(first) = out.iter().position(Option::is_some)
+        if let Some(first) = out.iter().position(|d| d.exists())
             && trailing
             && !params.iter().any(|p| p.invalid)
         {
             for (i, p) in params.iter().enumerate().skip(first + 1) {
                 // A function parameter pack needs none ([dcl.fct.default]/4).
-                if out[i].is_some()
+                if out[i].exists()
                     || p.default_arg != DefaultArg::None
                     || p.invalid
                     || self.ast.types.kind(p.ty.ty()) == kiln_ast::types::TypeKind::PackExpansion
@@ -7678,7 +7709,7 @@ impl Sema<'_, '_> {
         ctx: DeclId,
         out_of_line: bool,
         params: &[ParamInfo],
-        defaults: &[Option<ExprId>],
+        defaults: &[MergedDefault],
     ) {
         let Some(first) = params.iter().position(|p| p.default_arg != DefaultArg::None) else {
             return;
@@ -7689,11 +7720,7 @@ impl Sema<'_, '_> {
             .function(prev)
             .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default();
-        let had = |s: &Self, i: usize| {
-            olds.get(i)
-                .and_then(|&op| s.ast.decls.param(op))
-                .is_some_and(|x| x.default_arg.is_some())
-        };
+        let had = |s: &Self, i: usize| olds.get(i).is_some_and(|&p| s.param_has_default(p));
         let Some(i) = (first..params.len())
             .find(|&i| params[i].default_arg != DefaultArg::None && !had(self, i))
         else {
@@ -7723,7 +7750,7 @@ impl Sema<'_, '_> {
         // before and after this declaration.
         let required =
             |has: &dyn Fn(usize) -> bool| (0..params.len()).take_while(|&k| !has(k)).count();
-        let after = required(&|k| defaults.get(k).is_some_and(Option::is_some));
+        let after = required(&|k| defaults.get(k).is_some_and(|d| d.exists()));
         let before = required(&|k| had(self, k));
         let kind = match after {
             0 if before > 0 => 0u8,
