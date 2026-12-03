@@ -273,7 +273,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 237 (WP-4111) `Sema::optimize_off`, `ModSema::Frame::saved_optimize_off`,
 /// `Ast::dependent_libraries`, and `#pragma clang optimize` / `#pragma comment` /
 /// `#pragma unused` diagnostics.
-pub(crate) const FORMAT_VERSION: u32 = 237;
+/// version 238 (WP-4162) `DiagId::sema_used_but_marked_unused`.
+pub(crate) const FORMAT_VERSION: u32 = 238;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

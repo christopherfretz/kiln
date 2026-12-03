@@ -250,10 +250,11 @@ impl Sema<'_, '_> {
         self.ast.dependent_libraries.push(lit);
     }
 
-    /// `#pragma unused(id1, id2, ...)` (clang `ActOnPragmaUnused`, WP-4111):
-    /// looks up each identifier in the current scope and marks `Var` /
-    /// `ParmVar` declarations with an implicit `AttrKind::UNUSED`, warning on
-    /// undeclared or non-variable arguments.
+    /// `#pragma unused(id1, id2, ...)` (clang `ActOnPragmaUnused`, WP-4111,
+    /// WP-4162): looks up each identifier in the current scope and marks
+    /// `Var` / `ParmVar` declarations with an implicit `AttrKind::UNUSED`,
+    /// warning on undeclared, non-variable, or already-used (`-Wused-but-marked-unused`)
+    /// arguments in argument order.
     pub fn act_on_pragma_unused(
         &mut self,
         pragma_loc: Loc,
@@ -263,7 +264,10 @@ impl Sema<'_, '_> {
             let found = self.lookup_name(sym, crate::lookup::LookupKind::Ordinary);
             if found.decls.is_empty() {
                 let name = format!("'{}'", self.ast.symbols().as_str(sym));
-                let d = self.diag(DiagId::sema_pragma_unused_undeclared, pragma_loc).arg(name);
+                let d = self
+                    .diag(DiagId::sema_pragma_unused_undeclared, pragma_loc)
+                    .arg(name)
+                    .allow_duplicate();
                 self.emit(d);
                 continue;
             }
@@ -272,7 +276,15 @@ impl Sema<'_, '_> {
                 let kind = self.ast.decls.get(decl).kind();
                 if matches!(kind, kiln_ast::decl::DeclKind::Var | kiln_ast::decl::DeclKind::ParmVar)
                 {
-                    if self.find_attr(decl, AttrKind::UNUSED).is_none() {
+                    if self.ast.decls.get(self.ast.first(decl)).has(DeclFlags::USED) {
+                        let name = self.name_for_diagnostic(decl);
+                        let d = self
+                            .diag(DiagId::sema_used_but_marked_unused, pragma_loc)
+                            .arg(name)
+                            .allow_duplicate();
+                        self.emit(d);
+                    }
+                    if self.find_attr(self.ast.latest(decl), AttrKind::UNUSED).is_none() {
                         let a = self.ast.attrs.push(AttrNode {
                             kind: AttrKind::UNUSED,
                             syntax: AttrSyntax::Gnu,
@@ -286,7 +298,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
             }
-            let d = self.diag(DiagId::sema_pragma_unused_not_var, pragma_loc);
+            let d = self.diag(DiagId::sema_pragma_unused_not_var, pragma_loc).allow_duplicate();
             self.emit(d);
         }
     }

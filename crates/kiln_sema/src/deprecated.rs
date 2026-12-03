@@ -186,8 +186,37 @@ impl Sema<'_, '_> {
     /// `PerformConstructorInitialization`'s `DiagnoseUseOfDecl`), whose
     /// `diagnose_if` conditions the call checks with its arguments.
     pub(crate) fn warn_deprecated_use(&mut self, d: DeclId, loc: Loc) {
-        let Some((a, owner)) = self.deprecation_of(d) else { return };
-        self.warn_availability(d, a, owner, None, loc);
+        if let Some((a, owner)) = self.deprecation_of(d) {
+            self.warn_availability(d, a, owner, None, loc);
+        }
+        self.warn_used_but_marked_unused(d, loc);
+    }
+
+    /// `-Wused-but-marked-unused` (clang `DiagnoseUseOfDecl`, WP-4162): warns
+    /// when a declaration marked with GNU `unused` (`__attribute__((unused))`,
+    /// `[[gnu::unused]]`) or `#pragma unused` (`AttrKind::UNUSED`, not C++17
+    /// `[[maybe_unused]]` which is `AttrKind::MAYBE_UNUSED`) is referenced.
+    pub(crate) fn warn_used_but_marked_unused(&mut self, d: DeclId, loc: Loc) {
+        if !self.diags.is_enabled(DiagId::sema_used_but_marked_unused) {
+            return;
+        }
+        let has_unused = self.own_avail(d, AttrKind::UNUSED).is_some()
+            || (self
+                .ast
+                .spec_info(d)
+                .is_none_or(|(_, info)| info.kind != SpecKind::ExplicitSpecialization)
+                && self.ast.instantiated_from(d).is_some_and(|from| {
+                    self.find_attr(self.ast.latest(from), AttrKind::UNUSED).is_some()
+                }));
+        if !has_unused {
+            return;
+        }
+        let name = self.name_for_diagnostic(d);
+        if name.is_empty() {
+            return;
+        }
+        let msg = self.diag(DiagId::sema_used_but_marked_unused, loc).arg(name).per_instantiation();
+        self.emit(msg);
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`

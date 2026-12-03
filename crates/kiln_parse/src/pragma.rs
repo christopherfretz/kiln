@@ -440,20 +440,21 @@ fn comment(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<
     Some(Event::PragmaCommentLib(arg.into_boxed_slice()))
 }
 
-/// `#pragma unused(id1, id2, ...)` (clang's `PragmaUnusedHandler`, WP-4111);
-/// `loc` is the `unused` token.
-fn unused(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
+/// `#pragma unused(id1, id2, ...)` (clang's `PragmaUnusedHandler`, WP-4111,
+/// WP-4162); `loc` is the `unused` token.
+fn unused(_cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
     let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
+    let diag = |id: DiagId, dloc: Loc, what: Option<&'static str>| {
+        Some(Event::PragmaUnusedDiag { before: Loc::INVALID, id, loc: dloc, what })
+    };
     if rest.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
-        cx.report_what(DiagId::parse_pragma_expected_lparen, "unused", at(0));
-        return None;
+        return diag(DiagId::parse_pragma_expected_lparen, at(0), Some("unused"));
     }
     let mut idents = Vec::new();
     let mut i = 1;
     loop {
         let Some(TokKind::Identifier(sym)) = rest.get(i).map(|t| t.kind) else {
-            cx.report(DiagId::parse_pragma_unused_expected_var, at(i));
-            return None;
+            return diag(DiagId::parse_pragma_unused_expected_var, at(i), None);
         };
         idents.push((sym, rest[i].span.lo));
         i += 1;
@@ -464,14 +465,12 @@ fn unused(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<E
                 break;
             }
             _ => {
-                cx.report(DiagId::parse_pragma_unused_expected_punc, at(i));
-                return None;
+                return diag(DiagId::parse_pragma_unused_expected_punc, at(i), None);
             }
         }
     }
     if rest.len() > i {
-        cx.report_what(DiagId::parse_pragma_extra_tokens, "unused", at(i));
-        return None;
+        return diag(DiagId::parse_pragma_extra_tokens, at(i), Some("unused"));
     }
     Some(Event::PragmaUnused { before: Loc::INVALID, loc, idents })
 }
@@ -764,7 +763,25 @@ impl Parser<'_, '_> {
                 if before == Loc::INVALID {
                     self.s.act_on_pragma_unused(loc, &idents);
                 } else {
-                    self.unused_pragmas.push(crate::parser::UnusedPragma { before, loc, idents });
+                    self.unused_pragmas.push(crate::parser::UnusedPragma::Apply {
+                        before,
+                        loc,
+                        idents,
+                    });
+                }
+            }
+            Event::PragmaUnusedDiag { before, id, loc, what } => {
+                if before != Loc::INVALID
+                    && self.unused_pragmas.iter().any(|p| p.before() == before)
+                {
+                    self.unused_pragmas.push(crate::parser::UnusedPragma::Diag {
+                        before,
+                        id,
+                        loc,
+                        what,
+                    });
+                } else {
+                    self.emit_unused_syntax_diag(id, loc, what);
                 }
             }
             // clang's `ActOnPragmaVisibility`; sema applies the pushed
@@ -787,32 +804,146 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Applies any queued `#pragma unused(...)` pragmas preceding the current
-    /// token (WP-4111).
-    pub(crate) fn take_unused_pragmas(&mut self) {
+    fn emit_unused_syntax_diag(&mut self, id: DiagId, loc: Loc, what: Option<&'static str>) {
+        let mut d = self.s.diag(id, loc);
+        if let Some(w) = what {
+            d = d.arg(w);
+        }
+        self.emit(d);
+    }
+
+    /// Drains all queued `#pragma unused(...)` entries preceding the current
+    /// token, preserving their source order.
+    fn drain_unused_pragmas_here(&mut self) -> Vec<crate::parser::UnusedPragma> {
         if self.unused_pragmas.is_empty() {
-            return;
+            return Vec::new();
         }
         let here = self.loc();
-        if !self.unused_pragmas.iter().any(|p| p.before == here) {
-            return;
+        if !self.unused_pragmas.iter().any(|p| p.before() == here) {
+            return Vec::new();
         }
+        let mut taken = Vec::new();
         let mut rest = Vec::new();
         for p in std::mem::take(&mut self.unused_pragmas) {
-            if p.before == here {
-                self.s.act_on_pragma_unused(p.loc, &p.idents);
+            if p.before() == here {
+                taken.push(p);
             } else {
                 rest.push(p);
             }
         }
         self.unused_pragmas = rest;
+        taken
     }
 
-    /// Applies any remaining queued `#pragma unused(...)` pragmas at the end
-    /// of the translation unit or snapshot prefix (WP-4111).
+    /// Applies any queued `#pragma unused(...)` pragmas preceding the current
+    /// token at a valid translation-unit or compound-statement position
+    /// (WP-4111, WP-4162).
+    pub(crate) fn take_unused_pragmas(&mut self) {
+        for p in self.drain_unused_pragmas_here() {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, idents, .. } => {
+                    self.s.act_on_pragma_unused(loc, &idents);
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token inside a `struct` / `class` / `union` body (matching Clang's
+    /// `this pragma cannot appear in <tag> declaration`, WP-4162). Returns
+    /// `true` if at least one pragma was rejected.
+    pub(crate) fn reject_unused_pragmas_in_class(&mut self) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let tag = self.class_key_name();
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_pragma_misplaced_in_decl, loc).arg(tag);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token in a non-TU declaration context (namespace, linkage specification,
+    /// export declaration, or after `__extension__`) with `expected
+    /// unqualified-id` (WP-4162). Returns `true` if at least one pragma was
+    /// rejected.
+    pub(crate) fn reject_unused_pragmas_unqualified_id(&mut self) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected_unqualified_id, loc);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token where `what` was expected (e.g. `"expression"` in a non-compound
+    /// sub-statement or `"identifier"` in an enum body; WP-4162). Returns
+    /// `true` if at least one pragma was rejected.
+    pub(crate) fn reject_unused_pragmas_expected(&mut self, what: &'static str) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected, loc).arg(what);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any remaining queued `#pragma unused(...)` pragmas that were
+    /// never consumed at a valid TU-scope or compound-statement position (e.g.
+    /// inside an expression, initializer list, or parameter list; WP-4162).
+    /// Callers at EOF must run [`Self::take_unused_pragmas`] first so valid
+    /// top-level EOF pragmas are applied rather than rejected.
     pub(crate) fn flush_unused_pragmas(&mut self) {
         for p in std::mem::take(&mut self.unused_pragmas) {
-            self.s.act_on_pragma_unused(p.loc, &p.idents);
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected, loc).arg("expression");
+                    self.emit(d);
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
         }
     }
 }
