@@ -925,6 +925,61 @@ fn file_aliases_preserve_pragma_once_guards_and_include_spelling() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
+    let d = scratch("include-dir-aliases");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::create_dir(d.join("next")).unwrap();
+    std::os::unix::fs::symlink("inc", d.join("alias")).unwrap();
+    std::fs::write(d.join("inc/x.h"), "#pragma once\n#include_next <x.h>\nLOCAL\n").unwrap();
+    std::fs::write(d.join("next/x.h"), "NEXT\n").unwrap();
+    std::fs::write(
+        d.join("probe.cpp"),
+        "#include <x.h>\n#include <./x.h>\n#include \"inc/./x.h\"\n#include \"inc/x.h\"\n",
+    )
+    .unwrap();
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run = |program: &Path, flags: &[&str]| {
+        std::process::Command::new(program)
+            .args(["-std=c++26", "-Iinc", "-Ialias", "-isystem", "./inc", "-isystem", "next"])
+            .args(flags)
+            .arg("probe.cpp")
+            .current_dir(&d)
+            .output()
+    };
+    let output = |result: std::process::Output| {
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let pp = output(run(&kiln, &["-E", "-P"]).unwrap());
+    assert_eq!(pp.split_whitespace().collect::<Vec<_>>(), ["NEXT", "LOCAL"]);
+    assert_eq!(
+        output(run(&kiln, &["-M"]).unwrap()),
+        "probe.o: probe.cpp inc/x.h next/x.h inc/./x.h\n",
+    );
+    assert_eq!(output(run(&kiln, &["-MM"]).unwrap()), "probe.o: probe.cpp inc/./x.h inc/x.h\n",);
+
+    for (oracle, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        for flags in [&["-E", "-P"][..], &["-M"][..], &["-MM"][..]] {
+            let want = match run(Path::new(oracle), flags) {
+                Ok(want) => want,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => panic!("{oracle} {flags:?}: {e}"),
+            };
+            let mut kiln_flags = flags.to_vec();
+            kiln_flags.push(compat);
+            assert_eq!(
+                output(run(&kiln, &kiln_flags).unwrap()),
+                output(want),
+                "{oracle} {flags:?}"
+            );
+        }
+    }
+}
+
 /// The search block of a `-v` run (`ignoring ...` lines, both
 /// `#include ... search starts here:` headers and the directories): from the
 /// line after `<name> -cc1 version` through `End of search list.`.

@@ -938,9 +938,19 @@ impl Drop for EntryLock {
 fn same_file(file: &std::fs::File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(path)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        (Ok(a), Ok(b)) => {
+            let same = a.dev() == b.dev() && a.ino() == b.ino();
+            #[cfg(all(test, target_os = "linux"))]
+            let same = same && !DRIFTED_LOCK_INODE.get();
+            same
+        }
         _ => false,
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static DRIFTED_LOCK_INODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether the open `file` is the file now at `path` (no file identity
@@ -1000,6 +1010,33 @@ impl Fnv128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn held_file_identity_with_drift_rejects_rename_and_replacement() {
+        let dir = std::env::temp_dir().join(format!("kiln-held-file-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("std.lock");
+        let renamed = dir.join("std.lock.old");
+        std::fs::write(&path, "").unwrap();
+        let held = std::fs::File::open(&path).unwrap();
+
+        DRIFTED_LOCK_INODE.set(true);
+        let before = same_file(&held, &path);
+        std::fs::rename(&path, &renamed).unwrap();
+        std::fs::write(&path, "").unwrap();
+        let after_rename = same_file(&held, &path);
+        let under_new_name = same_file(&held, &renamed);
+        std::fs::remove_file(&renamed).unwrap();
+        let after_unlink = same_file(&held, &path);
+        DRIFTED_LOCK_INODE.set(false);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(before, "the held file is still named by the lock path");
+        assert!(!after_rename, "the same path names a new file");
+        assert!(under_new_name, "the held file is now named by the renamed path");
+        assert!(!after_unlink, "the held file is no longer named");
+    }
 
     fn args(argv: &[&str]) -> Args {
         let v: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();

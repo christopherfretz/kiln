@@ -3640,4 +3640,55 @@ mod tests {
         index.insert(identity("/c.h", 101), FileId(2));
         assert_eq!(index.get(&identity("/still-unknown.h", 101)), None);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_resolution_survives_inode_drift() {
+        let root =
+            std::env::temp_dir().join(format!("kiln-sm-overlay-drift-{}", std::process::id()));
+        let real = root.join("real");
+        let through = root.join("through");
+        fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink("real", &through).unwrap();
+        let replaced = real.join("replace.h");
+        let removed = real.join("remove.h");
+        fs::write(&replaced, "original\n").unwrap();
+        fs::write(&removed, "removed\n").unwrap();
+
+        let mut overlay = Overlay::new();
+        INODE_PROBE.set(Some(1));
+        overlay.replace(&replaced, Arc::from(b"replacement\n".as_slice())).unwrap();
+        overlay.remove(&removed).unwrap();
+        overlay.create(&real.join("new/created.h"), Arc::from(b"created\n".as_slice())).unwrap();
+        let replaced_alias = through.join("replace.h");
+        let removed_alias = through.join("remove.h");
+        let created_alias = through.join("new/created.h");
+        let report = [
+            overlay.state(&replaced_alias),
+            overlay.state(&removed_alias),
+            overlay.state(&created_alias),
+        ];
+        let mut dirs = DirCache::default();
+        let created_dirs = overlay.created_in(&through, &mut dirs);
+        let visible = overlay.bytes_of(&replaced_alias, &fs::metadata(&replaced_alias).unwrap());
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(overlay.clone()));
+        let id = sm.identify_regular_file(&replaced_alias);
+        let read = sm.load_regular_file(&replaced);
+        let absent = sm.load_regular_file(&removed_alias);
+        let new = sm.load_regular_file(&created_alias);
+        INODE_PROBE.set(None);
+        fs::remove_dir_all(&root).unwrap();
+
+        use crate::EntryState::{Created, Removed, Replaced};
+        assert_eq!(report, [Some(Replaced), Some(Removed), Some(Created)]);
+        assert_eq!(created_dirs, [std::ffi::OsStr::new("new")]);
+        assert_eq!(visible.unwrap().unwrap().as_ref(), b"replacement\n");
+        let id = id.unwrap();
+        assert_eq!(read.unwrap(), id);
+        assert_eq!(sm.text(id), "replacement\n");
+        assert_eq!(sm.file_origin(id), FileOrigin::Overlay);
+        assert!(absent.is_err());
+        assert_eq!(sm.text(new.unwrap()), "created\n");
+    }
 }
