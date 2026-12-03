@@ -315,11 +315,19 @@ impl Substituter<'_, '_, '_> {
     /// C++17, a `constexpr` static data member is not inline, so its in-class
     /// initializer is instantiated with the class definition (matching clang).
     pub(crate) fn defers_init(&self, d: DeclId) -> bool {
+        self.sema.ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Static)
+            && self.defers_inline_member_init(d)
+    }
+
+    /// Shared `[temp.inst]/4` inline-member deferral check for
+    /// [`Self::defers_init`] and class-scope explicit specializations of
+    /// member variable templates ([`Self::member_explicit_var_spec`], where
+    /// `static` is usually omitted).
+    pub(crate) fn defers_inline_member_init(&self, d: DeclId) -> bool {
         let ast = &self.sema.ast;
         let Some(v) = ast.decls.var(d) else { return false };
         let t = self.decl_ty(d);
         v.spec.is_inline()
-            && v.spec.storage() == VarStorage::Static
             && !Self::has_placeholder(ast, t)
             && !matches!(ast.types.view(ast.types.canonical(t).ty()), TypeView::IncompleteArray(_))
     }
