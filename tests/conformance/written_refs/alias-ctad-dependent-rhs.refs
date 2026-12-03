@@ -1,0 +1,15 @@
+6:26-6:30  base  'Base' -> Base@5:8 in=n::S@6:22
+8:44-8:45  type  'T' -> T@8:26 in=(anonymous)@8:45
+9:51-9:52  nns  'T' -> T@9:17 in=GA4@9:26
+9:54-9:55  type  'X' -> (dependent) q=9:51 in=GA4@9:26
+9:54-9:55  type  'X' -> n::S::X@6:40 spec=<deduction guide for GA4><n::S>@9:20
+9:35-9:41  template  'void_t' -> void_t@7:27 in=GA4@9:26
+9:58-9:59  type  'T' -> T@9:17 in=GA4@9:26
+9:32-9:34  template  'G4' -> G4@8:36 in=GA4@9:26
+10:1-10:4  template  'GA4' -> GA4@9:26 in=ga@10:5
+10:8-10:9  nns  'n' -> n@6:11 in=ga@10:5 routes=ord(::->n@6:11)
+10:11-10:12  type  'S' -> n::S@6:22 q=10:8 in=ga@10:5 routes=qual(n@6:11->n::S@6:22)
+11:34-11:36  expr  'ga' -> ga@10:5 in=static_assert@11:1
+11:48-11:49  nns  'n' -> n@6:11 in=static_assert@11:1 routes=ord(::->n@6:11)
+11:51-11:52  type  'S' -> n::S@6:22 q=11:48 in=static_assert@11:1 routes=qual(n@6:11->n::S@6:22)
+11:39-11:41  template  'G4' -> G4@8:36 in=static_assert@11:1
