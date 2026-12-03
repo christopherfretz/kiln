@@ -15,6 +15,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   stack and use one glibc allocation arena by default for Kiln
   compiler and oracle invocations. Explicit stack sizes still take precedence.
 
+### Added (WP-4058)
+
+- Dependent function and function-template friend rows expose the
+  definition-time name lookup set through `FriendFormView::found`.
+  The set records first declarations before signature matching.
+  `FriendFormView::found_complete` distinguishes an exhaustive lookup
+  from unavailable evidence. PCH snapshots preserve both, and module
+  declaration images retain available candidates even when the set is
+  incomplete (spec/ast.md §23).
+
 ### Fixed (WP-4063)
 
 - Out-of-line constructor specializations inherit the class template
