@@ -6620,6 +6620,50 @@ int run() { return C<int*>{}.h(); }\n";
     }
 }
 
+#[test]
+fn definition_time_rebuild_records_inherited_lookup_misses() {
+    use kiln_ast::decl::DeclKind;
+
+    let src = "\
+template<int> struct I { int x; };\n\
+struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n\
+template<class T> struct C : NB { typename C::In::type a(); I<C::In::Q> c(); };\n\
+template<class T> typename C<T>::In::type C<T>::a() { return 0; }\n\
+template<class T> I<C<T>::In::Q> C<T>::c() { return {}; }\n\
+int run() { C<int> c; return c.a() + c.c().x; }\n";
+    let own = src
+        .replace(
+            "struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n",
+            "",
+        )
+        .replace(
+            "struct C : NB {",
+            "struct C { struct In { static constexpr int Q = 4; using type = int; }; ",
+        );
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let misses = ast.written_refs.spec_misses();
+            let mut positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
+            positions.sort_unstable();
+            assert_eq!(positions, [(4, 34), (4, 38), (5, 27), (5, 31)]);
+            for miss in misses {
+                let owner = ast.decls.get(miss.spec);
+                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
+                assert_eq!(line_col(sm, owner.loc()), (3, 26));
+            }
+        });
+        with_ast_options(&own, &opts, 0, |ast, _| {
+            assert!(
+                ast.written_refs.spec_misses().is_empty(),
+                "{:?}",
+                ast.written_refs.spec_misses()
+            );
+        });
+    }
+}
+
 /// spec/ast.md §18.9.4 "Misses" (WP-3933): expression and operator recording
 /// sites note a `SpecMiss` instead of silently dropping a row when a
 /// dependent expression's or operator's pattern node is missing, while normal

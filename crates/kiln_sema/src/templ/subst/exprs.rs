@@ -214,7 +214,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_id_expression_dn(name, loc, Some(q))
         };
         if found.ambiguity.is_none() {
-            self.sema.note_rebuilt_current_instantiation_member(e);
+            self.sema.note_rebuilt_current_instantiation_member(e, &found.decls);
         }
         Some(r)
     }
