@@ -3090,7 +3090,9 @@ the variable-bound rule of kind 5: `variable_bounds_have_no_row`.
   (spec/modules.md §1); clang first precompiles it with `--precompile`
   and the same flags (plus the earlier lines' BMIs) into a scratch
   directory and gets `-fmodule-file=<name>=<bmi>` (WP-376). A
-  `//@ min-oracle: <N>` line compares the case only under oracle release
+  `//@ pch: <path>` line names a header relative to the case. Each
+  compiler builds and uses its own PCH, and kiln's consumer must restore
+  its snapshot (WP-4050). A `//@ min-oracle: <N>` line compares the case only under oracle release
   N or later; under an older oracle kiln's IR must still verify. The oracle is
   `clang++-N`/`opt-N` for `N` = `$KILN_ORACLE` (default 22; spec/harness.md
   "Oracle toolchain"); both texts go through that `opt-N`. Under oracle 22

@@ -17,6 +17,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references and declaration extents enabled, `Ast::macro_state_at`
   exposes the original translation's macro state at a file location.
 
+### Fixed (WP-4050)
+
+- Lambdas in instantiated default arguments of inline function templates
+  use the enclosing specialization's Itanium closure numbering. The
+  numbered callbacks can be shared across translation units. An explicit
+  member specialization and its inherited defaults share one numbering
+  stream. In-class friend template defaults retain per-parameter names.
+  Internal names also share the function's redeclaration counter. An
+  early use of an explicit specialization's out-of-class default keeps
+  an internal name so it links with a definition-first translation unit.
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier
@@ -125,6 +136,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-bmi-image`. An out-of-class `template<> template<>
   W<int>::W(short) {}` redefines that specialization; with a single
   `template<>` the definition matches no declaration, as in clang.
+
+### Added (WP-4001, stage 1b)
+
+- Narrowed rule K (`K′`, accept arm `+C:K-bases`, spec/ast.md §4.3.1 Table C
+  row K) in `View::classes_around_k` for both `FriendView` and namespace
+  counterfactual stability (`lookup_in_namespace`): classes with closed, bound
+  base hierarchies (including CRTP class-template facades) now answer when no
+  checked unqualified declarator name or non-global `as_if` head is held by any
+  base, primary pattern, partial specialization, explicit specialization,
+  injected-class-name, or enclosing class `using`-shadow. Splits the former
+  `-C:K-bases` refusal into `-C:K-base-name`, `-C:K-base-open`,
+  `-C:K-base-found`, and `-C:K-using`.
 
 ### Added (WP-4001, stage 1a)
 
