@@ -5284,10 +5284,9 @@ member is an error at its instantiation
 - Warnings and remarks are held back in `SfinaeState.warnings` (WP-392).
   What counts is the diagnostic's class, not its mapped severity: a
   warning that `-Werror` turns into an error is held back like any
-  warning and does not fail the substitution (clang's SFINAE response
-  is per diagnostic id; WP-418,
+  warning (WP-418,
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
-  A warning whose default mapping is an error still fails it.
+  A warning whose default mapping is an error follows the same rule.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
   (`is_sfinae_failure`): the designated-initializer order/override
   ExtWarns (spec/sema.md), the regular-vs-reversed rewritten-operator
@@ -5302,8 +5301,10 @@ member is an error at its instantiation
   `#pragma GCC diagnostic ignored "-Wnarrowing"` or `-Wno-narrowing`
   still sees the substitution fail (WP-685,
   `tests/conformance/temp.deduct.general/narrowing-ignored-still-substitution-failure.cpp`),
-  and `-Winjected-class-name` (the next row's injected-class-name taken
-  despite its keyword).
+  `-Winjected-class-name` (the next row's injected-class-name taken
+  despite its keyword), C++17 bool increment ([expr.pre.incr]/1,
+  `-Wincrement-bool`), and string literal conversion to `char*` since
+  C++11 (`-Wwritable-strings`, WP-4084).
   When function template deduction forms a specialization, the ones its
   signature substitution produced move to
   `TemplState.suppressed_diags: FxHashMap<DeclId, Vec<Diag>>`, keyed by

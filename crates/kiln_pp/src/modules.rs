@@ -1858,6 +1858,7 @@ impl Preprocessor<'_, '_> {
         // input's own files stay its inputs).
         let from_module_file = replay.is_some()
             || (header && matches!(ctx, Ctx::Replay(i) if m.main_replay != Some(i)));
+        self.suspend_macro_history();
         let save = UnitSave {
             key: key.clone(),
             header,
@@ -1876,8 +1877,10 @@ impl Preprocessor<'_, '_> {
         };
         self.callbacks.module_unit(true, from_module_file);
         self.define_builtins();
+        self.reconcile_macro_history();
         self.queue(Marker::UnitBegin { key, header, span, carried: None, image: None });
         self.push_file(file, Some(span.lo), None, None, system, false);
+        self.mark_macro_history_import();
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.unit = Some(Box::new(save));
         }
@@ -1984,6 +1987,7 @@ impl Preprocessor<'_, '_> {
             }
         }
         self.apply_header_macros(&exported);
+        self.reconcile_macro_history();
         self.callbacks.module_unit(false, save.from_module_file);
         self.queue(Marker::UnitEnd { key: save.key, image });
     }
@@ -1998,6 +2002,11 @@ impl Preprocessor<'_, '_> {
             r.set_plain_flag(crate::record::RecordFlags::IMPORTED);
         }
         for d in defs {
+            if self.macro_history.is_some() {
+                let at =
+                    self.cur_file_ref().map_or(Loc::INVALID, |f| f.base.with_offset(f.lx.offset()));
+                self.record_macro_transition(d.name, Some(d), at);
+            }
             self.macros.map.insert(d.name, d.clone());
         }
         // Shadow tracking does not follow a header unit (spec/pp.md
