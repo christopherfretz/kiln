@@ -1789,23 +1789,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> Option<DeclId> {
         let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
-        let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
-        let after_inst = match info.kind {
-            SpecKind::ImplicitInstantiation => used,
-            SpecKind::ExplicitInstantiationDeclaration
-            | SpecKind::ExplicitInstantiationDefinition => true,
-            SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
-        };
-        if after_inst {
-            // [temp.expl.spec]/7.
-            let explicit = u32::from(info.kind != SpecKind::ImplicitInstantiation);
-            let at = self.member_use_loc(m, info.point_of_instantiation);
-            let note = self.diag(DiagId::note_instantiation_required_here, at).arg(explicit);
-            let e = self
-                .diag(DiagId::sema_spec_after_instantiation, name_loc)
-                .arg(self.decl_name_str(self.ast.decls.get(m).name()))
-                .with_note(note);
-            self.emit(e);
+        if !self.check_member_function_specialization(m, info, name_loc) {
             return None;
         }
         // An implicit `operator==` ([class.compare.default]/4) or an
@@ -1902,28 +1886,65 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// [temp.expl.spec]/7: each explicit specialization of a member
+    /// function must precede the first use that instantiates its definition.
+    fn check_member_function_specialization(
+        &mut self,
+        m: DeclId,
+        info: kiln_ast::templates::MemberSpecInfo,
+        name_loc: Loc,
+    ) -> bool {
+        let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
+        let after_inst = match info.kind {
+            SpecKind::ImplicitInstantiation => used,
+            SpecKind::ExplicitInstantiationDeclaration
+            | SpecKind::ExplicitInstantiationDefinition => true,
+            SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
+        };
+        if after_inst {
+            // [temp.expl.spec]/7.
+            let explicit = u32::from(info.kind != SpecKind::ImplicitInstantiation);
+            let at = self.member_use_loc(m, info.point_of_instantiation);
+            let note = self.diag(DiagId::note_instantiation_required_here, at).arg(explicit);
+            let e = self
+                .diag(DiagId::sema_spec_after_instantiation, name_loc)
+                .arg(self.decl_name_str(self.ast.decls.get(m).name()))
+                .with_note(note);
+            self.emit(e);
+            return false;
+        }
+        true
+    }
+
     /// After `template<>`, an out-of-line redeclaration `p` of a
     /// constructor or destructor of an implicit class template
     /// specialization explicitly specializes it ([temp.expl.spec]/1,
-    /// §4.5): it is no longer instantiated from the pattern (clang
-    /// `CheckMemberSpecialization`). Static data members go through
-    /// `act_on_explicit_member_var_spec`. The head is consumed: the
-    /// declarations in the body that follows are not under it.
-    pub(crate) fn mark_member_explicit_spec(&mut self, p: DeclId) {
+    /// §4.5). The head is consumed before the body is parsed.
+    pub(crate) fn mark_member_explicit_spec(&mut self, p: DeclId, d: &Declarator) -> bool {
         if self.templ.explicit_spec.is_none() || !self.at_explicit_head() {
-            return;
+            return true;
         }
         self.templ.explicit_spec = None;
-        let Some((i, info)) = self.ast.member_spec_info(self.ast.first(p)).map(|(i, x)| (i, *x))
-        else {
-            return;
+        let first = self.ast.first(p);
+        let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
+            return true;
         };
+        if self.kind_of(first) == DeclKind::CXXConstructor {
+            if !self.check_member_function_specialization(first, info, d.name_loc()) {
+                return false;
+            }
+            self.check_spec_default_args(p, d, first);
+        }
+        // Clang can defer a runtime destructor's definition even after
+        // an implicit or explicit destructor call. A body instantiated
+        // already is handled by the ordinary redefinition check.
         if info.kind == SpecKind::ImplicitInstantiation {
             self.ast.templates.update_member_spec(i, |x| {
                 x.kind = SpecKind::ExplicitSpecialization;
                 x.point_of_instantiation = Loc::INVALID;
             });
         }
+        true
     }
 
     /// `[extern] template R C<args>::f(params);` for member `m` of a

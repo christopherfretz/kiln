@@ -7019,8 +7019,10 @@ tool that reports on a call) finds the entry of its name by location.
   1. an expression of an instantiation, of a member of a class template
      specialization the compiler instantiated, or a default argument or
      default member initializer used at a call or a construction (the
-     children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), the
-     elements of an expanded expansion statement (`template for`, one
+     children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), a default
+     argument inherited by a written explicit specialization of a member
+     of an instantiated class, the elements of an expanded expansion
+     statement (`template for`, one
      instantiation of its body per element; its pattern is joined), or
      the body of a defaulted function (`= default`, synthesized): their
      names are the pattern's, joined there, and a specialization's
@@ -11309,6 +11311,9 @@ row, in any class (templated or not), when
 - it carries function-relevant decl-specifiers (`constexpr`, `consteval`,
   `inline`, WP-3732: `friend constexpr int f();`, `template <class U>
   friend constexpr inline U ft(U);`);
+- its unqualified function declarator is matched per specialization and
+  has a dependent type or its own template-head (`friend int f(T);` in
+  a class template, WP-4058);
 - its declarator-id is a template-id (`friend void h<int>();`, `friend
   bool operator==<>(const X&, const X&);`, [temp.friend]/1.3);
 - it names a constructor, destructor or conversion function (`friend
@@ -11320,8 +11325,9 @@ row, in any class (templated or not), when
   `FriendFormKind::Class`, `qualifier: None`, `heads` holding the
   friend's own head; WP-3737).
 
-`friend void f(int);`, `template <class U> friend void f(U);` and
-`friend class C;` without those specifiers have none: the target declaration
+`friend void f(int);`, `template <class U> friend void f(U);` in a
+non-templated class, and `friend class C;` without those specifiers have
+none: the target declaration
 (or type) is their whole written form. Likewise an unqualified
 namespace-scope friend class template (`template <V v> friend struct Y;`)
 has no row on either the pattern or its instantiation: instantiating the
@@ -11367,8 +11373,8 @@ substituted heads for a class template friend).
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `FriendFormKind` (1) | `Function` (a qualified function or function template, or an unqualified one with decl-specifiers), `Specialization` ([temp.friend]/1.3), `Constructor`, `Destructor`, `Conversion`, `Class` |
-| `flags` | `FriendFormFlags` (1) | `GLOBAL` (the qualifier begins with `::`), `TEMPLATE_KW` (`Bq<8>::template t<1>`), `EVERY_SPEC` (a [temp.friend]/5 friend of every specialization: its own head deduces the qualifier's arguments), `DEPENDENT` (matched per specialization of the class, §23.3), `UNSUPPORTED` (accepted with `-Wunsupported-friend` and ignored) |
+| `kind` | `FriendFormKind` (1) | `Function` (a qualified function or function template, or an unqualified one with decl-specifiers or definition lookup evidence), `Specialization` ([temp.friend]/1.3), `Constructor`, `Destructor`, `Conversion`, `Class` |
+| `flags` | `FriendFormFlags` (1) | `GLOBAL` (the qualifier begins with `::`), `TEMPLATE_KW` (`Bq<8>::template t<1>`), `EVERY_SPEC` (a [temp.friend]/5 friend of every specialization: its own head deduces the qualifier's arguments), `DEPENDENT` (matched per specialization of the class, §23.3), `UNSUPPORTED` (accepted with `-Wunsupported-friend` and ignored), `FOUND_COMPLETE` (a dependent function friend’s definition lookup is complete, §23.3) |
 | `specs` | `FriendDeclSpecBits` (1) | `CONSTEXPR` (`1`), `CONSTEVAL` (`2`), `INLINE` (`4`), occupying one byte of padding after `flags` so `FriendForm` stays 40 bytes (WP-3732). Token locations live in `ColdDeclData::friend_spec_locs` (`FriendDeclSpecLocs`: `constexpr_loc`, `consteval_loc`, `inline_loc`), inserted only when `specs` is non-empty (0 bytes for friends without specifiers). Ill-formed specifiers are diagnosed and not recorded: `explicit`, `virtual`, `static`, `extern`, `mutable`, `register`, `typedef`, `thread_local` are diagnosed and dropped by the parser (`'...' is invalid in friend declarations`); `constinit` is diagnosed by sema (`constinit can only be used in variable declarations`, or `... cannot be marked constinit` on a tag). `Class` friends have none (`NONE`). |
 | `name` | `DeclName` | the befriended name: as written (`g`, `h`), or the special member's own name when it is known |
 | `name_loc` | `Loc` | where the name is written |
@@ -11376,7 +11382,7 @@ substituted heads for a class template friend).
 | `qualifier_loc` | `Loc` | where the qualifier begins |
 | `args` | `Option<ArgListId>` | the template-id's arguments as written (instantiation-dependent expressions included); `Some(EMPTY)` for `f<>`, `None` without a template-id |
 | `entity` | `Option<DeclId>` | §23.3 |
-| `found` | `ListId` of `DeclId` | the function templates lookup of a specialization's name found (first declarations); empty otherwise |
+| `found` | `ListId` of `DeclId` | first declarations from lookup of the written name: function templates for a specialization and functions and function templates for a dependent function friend (WP-4058, §23.3); empty otherwise |
 | `heads` | `ListId` of `TemplateParamListId` | the friend's own template-heads, outermost first; each head's parameters are declarations and its requires-clause is `TemplateParamList.requires` |
 | `requires` | `Option<ExprId>` | the trailing requires-clause |
 
@@ -11419,12 +11425,29 @@ specifier).
 **With `DEPENDENT` set, `entity` is a CANDIDATE, not the referent**: what
 the friend befriends is decided per specialization of its class, and an
 explicit or partial specialization may make it another declaration (or
-none). `found` never lists partial specialization candidates.
+none). For a `DEPENDENT` `Function` row, `found` lists the function and
+function-template entities that declarator-id lookup found at the point of
+definition, before matching the signature. It unwraps using-shadows and
+deduplicates entities by their first declarations, in ascending
+`DeclId` order. Unqualified friends use their innermost namespace or
+the eligible local scope. Qualified friends use the named scope or the
+primary pattern when it is known for a dependent qualifier. Targets of
+using-declarations can participate in this lookup. Such a target cannot
+be the friend’s referent through that using-declaration.
 
-The written-reference entry at `name_loc` has the row's entity (WP-3008,
-§18.4): one source of truth. A `DEPENDENT` row's entry is `DEPENDENT`
-too, with the candidate as its entity (printed `dep`), and a
-specialization's keeps its found set.
+`FOUND_COMPLETE` identifies an exhaustive definition lookup set, which
+may be empty. An unknown qualifier such as `T::`, an undefined primary
+pattern such as `Fwd<T>::` with only a forward declaration, or a
+lookup set pruned when writing a declaration image (§23.5) leaves that
+flag clear. The flag applies to dependent `Function` rows. A later
+declaration can change the selected binding on instantiation while the
+pattern's set stays the same. `found` never lists partial specialization
+candidates.
+
+The written-reference entry of a qualified friend or friend template-id
+at `name_loc` has the row's entity (WP-3008, §18.4). Its entry for a
+`DEPENDENT` row is `DEPENDENT` too, with the candidate as its entity
+(printed `dep`). A specialization's entry keeps its found set.
 
 ### 23.4 Reading it
 
@@ -11434,11 +11457,12 @@ specialization's keeps its found set.
   (`kind`, `flags`, `decl_specs` / `constexpr_kind` / `is_constexpr` /
   `is_consteval` / `is_inline`, `spec_locs` / `constexpr_loc` /
   `consteval_loc` / `inline_loc`, `name`, `name_loc`, `qualifier`,
-  `qualifier_loc`, `args`, `entity`, `found`, `heads` / `head(i)` /
+  `qualifier_loc`, `args`, `entity`, `found`, `found_complete`,
+  `heads` / `head(i)` /
   `head_params(i)` / `head_requires(i)`, `requires`);
 - `FriendFormAnswer::None`: the friend has no written parts (§23.1);
-- `FriendFormAnswer::NotCarried`: the friend came from a module image,
-  which does not carry rows (§23.5); its form is unknown, not absent.
+- `FriendFormAnswer::NotCarried`: the module image omitted the friend's
+  written row (§23.5), so its form is unknown.
 
 `DeclArena::friend_forms()` lists `(Friend, row)` pairs in declaration
 order.
@@ -11515,9 +11539,24 @@ declaration image whether `written_refs` is on or off), falls back to
 source replay for dependent (`[temp.friend]/5` / `MemberFriend`) or
 qualified/template-id friends with specifiers (preserving their full row
 and head refs), and
-still answers `NotCarried` for image-carried friends without specifiers
-or `FriendFormKind::Class` metadata
+answers `NotCarried` for image-carried friends that lack specifiers,
+`FriendFormKind::Class` metadata and dependent function lookup metadata
 (`bmi_image/friend.rs`, phase 2 of the design: row WP-3230).
+
+PCH snapshots use the existing `found` list and a bit of the existing
+`FriendFormFlags` byte for the dependent function lookup set (WP-4058).
+Declaration image version 131 uses friend row tags 2 and 3 for complete
+and incomplete definition lookup sets of unqualified dependent function
+and function-template friends. Both carry a count and the indices of
+available earlier declaration records, including a zero count for an
+empty set. When an entry lacks an image record, the writer retains the
+other entries and records an incomplete set. The importer reuses the
+target's template-head and trailing requires-clause and the binding's
+candidate. Qualified dependent rows retain their qualifier and
+definition lookup through source replay. Parser tests in
+`crates/kiln_parse/tests/friend_forms.rs` check both definition lookup and
+later binding. Driver tests in `crates/kiln_driver/tests/friend_forms_carry.rs`
+exercise the PCH and declaration image.
 
 ### 23.6 The dump
 
@@ -11529,7 +11568,7 @@ the other kiln dumps) prints one line per row in declaration order:
   [inline@<loc>] [qualifier '<nns>'] name '<name>'@<loc>
   [args <args>] [heads <n>] [requires] [entity <decl>@<loc>]
   [found [<decl>@<loc>, ...]] [global] [template] [every-spec]
-  [dependent] [unsupported]
+  [dependent] [unsupported] [found-complete]
 ```
 
 (one line; wrapped here), positions as `line:col` in the main file and
