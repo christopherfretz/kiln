@@ -5146,6 +5146,20 @@ here because the GCC cases reaching them are template tests:
   enclosing local (WP-789,
   `tests/conformance/class.local/member-body-after-tuple-binding-run.cpp`).
   Local enumerations are substituted the same way.
+  When a member of a local class (for example a member template,
+  deferred method body, NSDMI, lazy default argument, exception
+  specification, or contract) is instantiated on demand after the
+  enclosing function or generic lambda body has already returned (or
+  after PCH/module import), the fresh `Substituter` calls
+  `seed_enclosing_from(pat, inst)` (`templ/subst/lambda.rs`; WP-4097).
+  That walks `(pat, inst)` outward in lockstep, maps enclosing local
+  classes in `pairs`, maps enclosing function parameters (handling a
+  pack in any position, multiple packs, and retained packs) and lambda
+  init-captures (first mapping wins) in `locals`, and records enclosing
+  functions in `enclosing_fns` so lazy enclosing-local resolution
+  (`map_enclosing_locals`) resolves unevaluated uses (`decltype`,
+  `sizeof`, `sizeof...`) of enclosing parameters and locals (tests
+  `expr.prim.lambda/generic-lambda-unevaluated-enclosing-param-{run,fail,pch-run,module-run}.cpp`).
   An anonymous struct or union member of a local class is instantiated as
   in a class template (`unnamed_member_class`), which declares its member
   object and injects its members' names (WP-192). A block-scope

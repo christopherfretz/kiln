@@ -99,6 +99,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(entity);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pat, f);
             sub.lazy_default_arg(pat, a, f, p);
             s.lambda_mangle.default_arg = saved;
         });

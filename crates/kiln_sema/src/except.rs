@@ -995,6 +995,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pattern, f);
             sub.map_params(&pp, &fp);
             // A friend or member function template of the specialization
             // (not one of its specializations): its own parameters are

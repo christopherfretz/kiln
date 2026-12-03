@@ -1849,6 +1849,284 @@ fn friend_view_stage_1b_declaring_elaborated_twins() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
+fn friend_view_wp4086_declaring_elaborated_answers_and_refusals() {
+    let mut stats = FriendHarnessStats::default();
+    let (mut arms, mut refusals) = (Tally::new(), Tally::new());
+
+    // 1. P21b (direct base G holds Tag2, friend declares Tag3; A::D -> B):
+    //    K′ clears G (+C:K-bases), Tag3 not in ΔNames, Tag3 not found in P′ -> answers!
+    {
+        let u = parse(
+            "struct G { struct Tag2 {}; };
+             namespace A { struct D : G { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        view_tally();
+        let ans = fv.binding(fr, None).expect("P21b must answer");
+        let tally = view_tally();
+        assert_eq!(
+            ans,
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(b),
+            }
+        );
+        assert!(tally.iter().any(|&(k, _)| k == "+C:K-bases"), "P21b tally: {tally:?}");
+        assert_friend_view_matches_move(&u, &cf, fr, None, &mut stats, &mut arms, &mut refusals);
+        let (global, path) = u.as_if_syms(true, &["B"]);
+        let as_if = Some(AsIf { global, path: &path });
+        assert_eq!(
+            fv.binding(fr, as_if).expect("P21b as_if ::B must answer"),
+            FriendAnswer::NotFound
+        );
+        assert_friend_view_matches_move(&u, &cf, fr, as_if, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // 2. No-base declaring friend (moved A::D -> B): answers and matches moved program.
+    {
+        let u = parse(
+            "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(
+            fv.binding(fr, None).expect("no-base moved declaring friend must answer"),
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(b),
+            }
+        );
+        assert_friend_view_matches_move(&u, &cf, fr, None, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // 3. No-base declaring friend (kept D in A, unrelated move Z::x -> B): answers.
+    {
+        let u = parse(
+            "namespace Z { int x; }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let x = u.decl("Z", "x");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), x)],
+            remove: &[(NsRef::Real(u.ns("Z")), x)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(
+            fv.binding(fr, None).expect("no-base kept declaring friend must answer"),
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(u.ns("A")),
+            }
+        );
+        assert_friend_view_matches_move(&u, &cf, fr, None, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // 4. Unrelated class holding `Tag3` (not in D's bases or namespace scope): still answers.
+    {
+        let u = parse(
+            "struct Unrelated { struct Tag3 {}; };
+             namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(
+            fv.binding(fr, None).expect("unrelated class member must not block answering"),
+            FriendAnswer::Introduces {
+                rule: FriendBindingRule::InnermostNamespace,
+                ns: NsRef::Real(u.ns("B")),
+            }
+        );
+        assert_friend_view_matches_move(&u, &cf, fr, None, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // 5. Refusing twins for condition (i) — declared name in ΔNames -> `-A:E2`.
+    {
+        // Kept D in A; Z::Tag3 moved to unrelated namespace C.
+        let u = parse(
+            "namespace Z { struct Tag3 {}; }
+             namespace C { }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }",
+        );
+        let tag3 = u.decl("Z", "Tag3");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("C")), tag3)],
+            remove: &[(NsRef::Real(u.ns("Z")), tag3)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-A:E2");
+    }
+    {
+        // Moved A::D -> B AND Z::Tag3 -> C (another edit carries Tag3 into ΔNames).
+        let u = parse(
+            "namespace Z { struct Tag3 {}; }
+             namespace C { }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let tag3 = u.decl("Z", "Tag3");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d), (NsRef::Real(u.ns("C")), tag3)],
+            remove: &[(NsRef::Real(u.ns("A")), d), (NsRef::Real(u.ns("Z")), tag3)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-A:E2");
+    }
+
+    // 6. Refusing twins for condition (ii) — base holds the declared tag -> `-C:K-base-found`.
+    {
+        // P21b variant where direct base G holds `struct Tag3 {};`.
+        let u = parse(
+            "struct G { struct Tag3 {}; };
+             namespace A { struct D : G { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+    }
+    {
+        // P21h: D : F<Arg> moved A -> B, F<T*> holds Tag2, B clean -> `-C:K-base-found`.
+        let u = parse(
+            "typedef double Arg;
+             template<class T> struct F { int u; };
+             template<class T> struct F<T*> { struct Tag2 {}; };
+             namespace A { struct D : F<Arg> { friend /*f1*/ void f(struct Tag2*); }; }
+             namespace B { typedef int* Arg; }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+    }
+    {
+        // P21j: D : F<Arg> kept in A, Z::Arg moved to A, F<T*> holds Tag2 -> `-C:K-base-found`.
+        let u = parse(
+            "typedef double Arg;
+             template<class T> struct F { int u; };
+             template<class T> struct F<T*> { struct Tag2 {}; };
+             namespace Z { typedef int* Arg; }
+             namespace A { struct D : F<Arg> { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let arg = u.decl("Z", "Arg");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), arg)],
+            remove: &[(NsRef::Real(u.ns("Z")), arg)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+    }
+
+    // 7. Refusing twins for condition (iii) — tag found in P′ -> `-A:E2`.
+    for src in [
+        // Tag3 already exists in destination B.
+        "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+         namespace B { struct Tag3 {}; }",
+        // Tag3 exists at global scope after A (visible when D moves to B).
+        "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+         struct Tag3 {};
+         namespace B { }",
+        // Tag3 exists as a type alias in B.
+        "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+         namespace B { using Tag3 = int; }",
+        // Tag3 has a later redeclaration in A.
+        "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; struct Tag3 {}; }
+         namespace B { }",
+        // Tag3 has another ElaboratedUse outside D's friend in A.
+        "namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; void f(struct Tag3*); }
+         namespace B { }",
+    ] {
+        let u = parse(src);
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-A:E2", "src: {src}");
+    }
+    // `as_if ::Q` where `Q` holds `struct Tag3 {}; void f(Tag3*);` -> `-A:E2`.
+    {
+        let u = parse(
+            "namespace Q { struct Tag3 {}; void f(Tag3*); }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag3*); }; }
+             namespace B { }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let (g, p) = u.as_if_syms(true, &["Q"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(u.friends()[0], as_if).unwrap_err().why, "-A:E2");
+    }
+
+    // 8. Non-FriendView (`lookup_in_namespace`) keeps refusing `-A:E2`.
+    {
+        let u = parse(
+            "namespace A { void f(struct Tag3*); }
+             namespace B { void f(int); }",
+        );
+        let f = u.decl("A", "f");
+        let b = u.ns("B");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), f)],
+            remove: &[(NsRef::Real(u.ns("A")), f)],
+            ..Default::default()
+        };
+        view_tally();
+        let err = lookup_in_namespace(&u.ast, NsRef::Real(b), u.id("f"), &cf).unwrap_err();
+        let t = view_tally();
+        assert!(matches!(err, NsViewError::Unanswerable(_)));
+        assert!(t.iter().any(|&(k, _)| k == "-A:E2"), "non-FriendView tally: {t:?}");
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn friend_view_qf_declarator_scope_twins() {
     let mut stats = FriendHarnessStats::default();
     let (mut arms, mut refusals) = (Tally::new(), Tally::new());
@@ -2696,6 +2974,33 @@ fn friend_view_generated_soak_multi_seed() {
     }
     println!(
         "soak TOTAL: {total_cases} units, {total_matched} matched pastes, {total_elab_gadget} elab_base_gadget units, 0 mismatches"
+    );
+}
+
+#[test]
+#[ignore = "WP-4086 three-fresh-seed soak (2,000 units per seed); run with --ignored --nocapture"]
+fn friend_view_wp4086_fresh_seeds() {
+    let seeds = [0x4086_0001u64, 0x4086_0002, 0x4086_0003];
+    let target = 2_000u32;
+    let mut total_cases = 0u32;
+    let mut total_matched = 0u64;
+    let mut total_e2 = 0u64;
+    for seed in seeds {
+        let (cases, rejected, stats, arms, refusals) =
+            run_generated_friend_differential(seed, target, 3);
+        let e2 = refusals.get("-A:E2").copied().unwrap_or(0);
+        println!(
+            "wp4086 seed=0x{seed:08X}: {cases} units ({rejected} rejected); stats: {stats:?}\n  arms: {}\n  refusals: {}\n  -A:E2={e2}",
+            show_tally(&arms),
+            show_tally(&refusals)
+        );
+        assert!(rejected * 4 < cases + rejected, "seed 0x{seed:08X}: too many rejected");
+        total_cases += cases;
+        total_matched += u64::from(stats.matched);
+        total_e2 += e2;
+    }
+    println!(
+        "wp4086 soak TOTAL: {total_cases} units, {total_matched} matched pastes, -A:E2={total_e2}, 0 mismatches"
     );
 }
 

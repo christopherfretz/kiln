@@ -680,6 +680,7 @@ impl Substituter<'_, '_, '_> {
         let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
         if let Some(v) = v {
             self.locals.insert(d, super::DeclOrPack::Decl(v));
+            self.note_active_fn_local(v);
         }
         Ok(v)
     }
@@ -911,6 +912,7 @@ impl Substituter<'_, '_, '_> {
                 init, range_name, range, temps, v, d.colon, loc, depth, oper_set,
             );
             self.remap_binding_pack(lv);
+            self.note_active_fn_local(v);
             self.sema.act_on_start_loop();
             let body = self.sub_stmt(d.body);
             self.sema.act_on_end_loop();
