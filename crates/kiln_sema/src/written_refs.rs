@@ -21,7 +21,8 @@ use kiln_source::{Loc, SourceManager, Span};
 
 use crate::Sema;
 use crate::lookup::{
-    UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate, WrittenUdir,
+    UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate,
+    WrittenNamespaceWalk, WrittenUdir,
 };
 
 /// The work bound of one route collection's directive paths (spec/ast.md
@@ -1066,6 +1067,21 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return q;
         }
+        if q.link() == QualLink::None
+            && let Some(d) = d
+            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+            && let Some(name) = self.ast.decls.get(d).name().as_ident()
+        {
+            // The scanned qualifier first classifies with ordinary lookup.
+            // A value or function template makes it retry with the nested-name filter.
+            let kind = match self.classify_name(name, None) {
+                crate::NameClass::Value(_) | crate::NameClass::FunctionTemplate(_) => {
+                    crate::lookup::LookupKind::Nested
+                }
+                _ => crate::lookup::LookupKind::Ordinary,
+            };
+            self.remember_written_namespace_walk(name, kind, range.lo, None);
+        }
         let flags = if d.is_some() { 0 } else { REF_UNRESOLVED };
         match self.push_written_ref(range, d, None, RefRole::Nns, q, flags) {
             Some(id) => RefQualifier::entry(id),
@@ -1798,6 +1814,17 @@ impl Sema<'_, '_> {
         p: &WalkProvenance,
         own_raws: &[DeclId],
     ) -> (Vec<Route>, bool) {
+        self.collect_ordinary_routes_for_keys(p, own_raws, |key| key == winner_key)
+    }
+
+    /// Shares the direct and directive route construction between a
+    /// selected function and a namespace lookup's whole candidate set.
+    fn collect_ordinary_routes_for_keys(
+        &mut self,
+        p: &WalkProvenance,
+        own_raws: &[DeclId],
+        matches: impl Fn(DeclId) -> bool,
+    ) -> (Vec<Route>, bool) {
         if p.in_class {
             return (Vec::new(), false);
         }
@@ -1808,7 +1835,7 @@ impl Sema<'_, '_> {
         let mut routes = Vec::new();
         let mut ok = true;
         for &raw in own_raws {
-            if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
+            if matches(self.ast.first(self.ast.strip_shadow(raw))) {
                 let rt = Route {
                     found: raw,
                     kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY },
@@ -1819,7 +1846,7 @@ impl Sema<'_, '_> {
             }
         }
         ok &= self.record_ordinary_inline_paths(scope, p.in_block, &mut routes);
-        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
+        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, matches);
         (routes, ok)
     }
 
@@ -1874,7 +1901,7 @@ impl Sema<'_, '_> {
             }
         }
         ok &= self.record_ordinary_inline_paths(scope, p.in_block, &mut routes);
-        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
+        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, |key| key == winner_key);
         (routes, ok)
     }
 
@@ -1901,18 +1928,18 @@ impl Sema<'_, '_> {
     }
 
     /// The `Ordinary` routes through using-directives (spec/ast.md
-    /// §18.16.4, WP-3961): for each hit of walk `p` whose entity is
-    /// `winner_key`, one route per directive path that makes the hit's
+    /// §18.16.4, WP-3961): for each hit of walk `p` whose entity matches,
+    /// one route per directive path that makes the hit's
     /// namespace visible where the walk stopped, ordered by the path's
     /// directives in declaration order. Clears `ok` when a path cannot be
     /// mapped to directives or the paths exceed [`MAX_UDIR_PATH_STEPS`].
     fn collect_ordinary_udir_routes(
         &mut self,
-        winner_key: DeclId,
         stop: DeclId,
         p: &WalkProvenance,
         routes: &mut Vec<Route>,
         ok: &mut bool,
+        matches: impl Fn(DeclId) -> bool,
     ) {
         // The matching hits: (found as lookup returned it, namespace).
         let mut hits: Vec<(DeclId, DeclId)> = Vec::new();
@@ -1920,7 +1947,7 @@ impl Sema<'_, '_> {
             if self.ast.decls.hidden_shadow(hit.decl).is_some() {
                 continue;
             }
-            if self.ast.first(self.ast.strip_shadow(hit.decl)) != winner_key {
+            if !matches(self.ast.first(self.ast.strip_shadow(hit.decl))) {
                 continue;
             }
             let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
@@ -2415,6 +2442,40 @@ impl Sema<'_, '_> {
         };
         matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
             .then(|| self.ast.first(ns))
+    }
+
+    /// A namespace-name route names the declaration that lookup found as
+    /// written, including an alias rather than its target namespace.
+    fn record_unqualified_namespace_routes(
+        &mut self,
+        id: WrittenRefId,
+        captured: WrittenNamespaceWalk,
+    ) {
+        let WrittenNamespaceWalk { name, raws, ambiguous, walk } = captured;
+        let mut routes = Vec::new();
+        let mut flags = 0;
+        if let Some(walk) = walk {
+            let key = |raw| self.ast.first(self.ast.strip_shadow(raw));
+            let keys: FxHashSet<_> = raws.iter().map(|&raw| key(raw)).collect();
+            let original = self.ast.written_refs.get(id).entity;
+            if original.is_none_or(|d| keys.contains(&key(d))) {
+                let own = (!walk.in_block).then(|| {
+                    walk.scope.map_or_else(Vec::new, |scope| self.namespace_scope_raws(scope, name))
+                });
+                let raws_from_scope = own.as_deref().unwrap_or(&walk.block_raws);
+                let (found, complete) =
+                    self.collect_ordinary_routes_for_keys(&walk, raws_from_scope, |key| {
+                        keys.contains(&key)
+                    });
+                let reached: FxHashSet<_> = found.iter().map(|route| route.found).collect();
+                if complete && raws.iter().all(|raw| reached.contains(raw)) {
+                    routes = found;
+                    flags = ROUTES_COMPLETE | if ambiguous { ROUTES_AMBIGUOUS } else { 0 };
+                }
+            }
+        }
+        let set = self.ast.written_refs.intern_routes(&[name], &routes, flags);
+        self.ast.written_refs.set_routes(id, set);
     }
 
     /// The qualified walk keeps every final raw candidate, even when
@@ -3009,6 +3070,12 @@ impl Sema<'_, '_> {
         let id = self.push_written_ref_row(range, entity, found, role, qualifier, flags)?;
         let ns = self.written_namespace_qualifier(id, self.ast.written_refs.get(id));
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
+        if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
+            && qualifier.link() == QualLink::None
+            && matches!(role, RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
+        {
+            self.record_unqualified_namespace_routes(id, walk);
+        }
         if let (Some(ns), Some(p)) = (ns, captured) {
             self.record_qualified_routes(id, ns, &p);
             let udir = entity.filter(|_| qualifier.link() != QualLink::Specifier).and_then(|d| {

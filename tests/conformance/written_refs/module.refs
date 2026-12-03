@@ -22,11 +22,11 @@ refs_mod.cppm:11:54-11:55  operator  '+' -> (builtin) spec=geo::measure<geo::Pt>
 refs_mod.cppm:13:8-13:13  type  'Color' -> geo::Color@refs_mod.cppm:12:12 in=geo::pick@refs_mod.cppm:13:14
 refs_mod.cppm:13:30-13:35  nns  'Color' -> geo::Color@refs_mod.cppm:12:12 in=geo::pick@refs_mod.cppm:13:14
 refs_mod.cppm:13:37-13:42  expr  'green' -> geo::Color::green@refs_mod.cppm:12:25 q=refs_mod.cppm:13:30 in=geo::pick@refs_mod.cppm:13:14
-refs_mod.cppm:17:32-17:35  nns  'geo' -> geo@refs_mod.cppm:4:18 in=top@refs_mod.cppm:17:5
+refs_mod.cppm:17:32-17:35  nns  'geo' -> geo@refs_mod.cppm:4:18 in=top@refs_mod.cppm:17:5 routes=ord(::->geo@refs_mod.cppm:4:18)
 refs_mod.cppm:17:37-17:42  expr  'twice' -> geo::twice<int>@refs_mod.cppm:10:22 found=geo::twice@refs_mod.cppm:10:22 q=refs_mod.cppm:17:32 in=top@refs_mod.cppm:17:5 routes=qual(geo@refs_mod.cppm:4:18->geo::twice@refs_mod.cppm:10:22)
 refs_mod.cppm:17:43-17:44  expr  'a' -> a@refs_mod.cppm:17:13 in=top@refs_mod.cppm:17:5
 refs_mod.cppm:17:48-17:49  expr  'b' -> b@refs_mod.cppm:17:20 in=top@refs_mod.cppm:17:5
-refs_mod.cppm:20:25-20:28  nns  'geo' -> geo@refs_mod.cppm:4:18 in=p@refs_mod.cppm:20:34
+refs_mod.cppm:20:25-20:28  nns  'geo' -> geo@refs_mod.cppm:4:18 in=p@refs_mod.cppm:20:34 routes=ord(::->geo@refs_mod.cppm:4:18)
 refs_mod.cppm:20:30-20:32  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=refs_mod.cppm:20:25 in=p@refs_mod.cppm:20:34 routes=qual(geo@refs_mod.cppm:4:18->geo::Pt@refs_mod.cppm:5:8)
 refs_mod.cppm:20:39-20:40  expr  'p' -> p@refs_mod.cppm:20:34 in=lead@refs_mod.cppm:20:20
 refs_mod.cppm:20:44-20:47  nns  'geo' -> geo@refs_mod.cppm:4:18 q=::refs_mod.cppm:20:42 in=lead@refs_mod.cppm:20:20 routes=qual(::->geo@refs_mod.cppm:4:18)
@@ -78,30 +78,30 @@ refs_mod.cppm:50:42-50:45  operator  'new' -> operator new@? spec=geo::cycle<int
 refs_mod.cppm:50:35-50:41  operator  'delete' -> (dependent) in=geo::cycle@refs_mod.cppm:50:25
 refs_mod.cppm:50:35-50:41  operator  'delete' -> geo::Pool::operator delete@refs_mod.cppm:44:15 spec=geo::cycle<geo::Pool>@refs_mod.cppm:50:25 how=qualified
 refs_mod.cppm:50:35-50:41  operator  'delete' -> operator delete@? spec=geo::cycle<int>@refs_mod.cppm:50:25 how=qualified
-13:20-13:23  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5
+13:20-13:23  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5 routes=ord(::->geo@refs_mod.cppm:41:18)
 13:25-13:30  expr  'twice' -> geo::twice<int>@refs_mod.cppm:10:22 found=geo::twice@refs_mod.cppm:10:22 q=13:20 in=use@13:5 routes=qual(geo@refs_mod.cppm:4:18->geo::twice@refs_mod.cppm:10:22)
 13:36-13:39  expr  'top' -> top@refs_mod.cppm:17:5 in=use@13:5 adl-ns= routes=ord(::->top@refs_mod.cppm:17:5)
-13:45-13:48  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5
+13:45-13:48  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5 routes=ord(::->geo@refs_mod.cppm:41:18)
 13:50-13:57  expr  'measure' -> geo::measure<geo::Pt>@refs_mod.cppm:11:24 found=geo::measure@refs_mod.cppm:11:24 q=13:45 in=use@13:5 routes=qual(geo@refs_mod.cppm:4:18->geo::measure@refs_mod.cppm:11:24)
-13:58-13:61  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5
+13:58-13:61  nns  'geo' -> geo@refs_mod.cppm:4:18 in=use@13:5 routes=ord(::->geo@refs_mod.cppm:41:18)
 13:63-13:65  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=13:58 in=use@13:5 routes=qual(geo@refs_mod.cppm:4:18->geo::Pt@refs_mod.cppm:5:8)
-14:16-14:19  nns  'geo' -> geo@refs_mod.cppm:4:18 in=p@14:24
+14:16-14:19  nns  'geo' -> geo@refs_mod.cppm:4:18 in=p@14:24 routes=ord(::->geo@refs_mod.cppm:41:18)
 14:21-14:23  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=14:16 in=p@14:24 routes=qual(geo@refs_mod.cppm:4:18->geo::Pt@refs_mod.cppm:5:8)
-14:36-14:39  nns  'geo' -> geo@refs_mod.cppm:4:18 in=doubled_pt@14:5
+14:36-14:39  nns  'geo' -> geo@refs_mod.cppm:4:18 in=doubled_pt@14:5 routes=ord(::->geo@refs_mod.cppm:41:18)
 14:41-14:48  expr  'doubled' -> geo::doubled<geo::Pt>@refs_mod.cppm:35:22 found=geo::doubled@refs_mod.cppm:35:22 q=14:36 in=doubled_pt@14:5 routes=qual(geo@refs_mod.cppm:4:18->geo::doubled@refs_mod.cppm:35:22)
 14:49-14:50  expr  'p' -> p@14:24 in=doubled_pt@14:5
 14:52-14:53  member  'x' -> geo::Pt::x@refs_mod.cppm:6:7 in=doubled_pt@14:5
-14:56-14:59  nns  'geo' -> geo@refs_mod.cppm:4:18 in=doubled_pt@14:5
+14:56-14:59  nns  'geo' -> geo@refs_mod.cppm:4:18 in=doubled_pt@14:5 routes=ord(::->geo@refs_mod.cppm:41:18)
 14:61-14:67  expr  'summed' -> geo::summed<Pt, Pt, Pt>@refs_mod.cppm:36:28 found=geo::summed@refs_mod.cppm:36:28 q=14:56 in=doubled_pt@14:5 routes=qual(geo@refs_mod.cppm:4:18->geo::summed@refs_mod.cppm:36:28)
 14:68-14:69  expr  'p' -> p@14:24 in=doubled_pt@14:5
 14:71-14:72  expr  'p' -> p@14:24 in=doubled_pt@14:5
 14:74-14:75  expr  'p' -> p@14:24 in=doubled_pt@14:5
 14:77-14:78  member  'x' -> geo::Pt::x@refs_mod.cppm:6:7 in=doubled_pt@14:5
-15:17-15:20  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6
-15:28-15:31  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6
+15:17-15:20  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6 routes=ord(::->geo@refs_mod.cppm:41:18)
+15:28-15:31  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6 routes=ord(::->geo@refs_mod.cppm:41:18)
 15:33-15:37  type  'Pool' -> geo::Pool@refs_mod.cppm:42:8 q=15:28 in=cycled@15:6 routes=qual(geo@refs_mod.cppm:4:18->geo::Pool@refs_mod.cppm:42:8)
 15:22-15:27  expr  'cycle' -> geo::cycle<geo::Pool>@refs_mod.cppm:50:25 found=geo::cycle@refs_mod.cppm:50:25 q=15:17 in=cycled@15:6 routes=qual(geo@refs_mod.cppm:4:18->geo::cycle@refs_mod.cppm:50:25)
-15:42-15:45  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6
+15:42-15:45  nns  'geo' -> geo@refs_mod.cppm:4:18 in=cycled@15:6 routes=ord(::->geo@refs_mod.cppm:41:18)
 15:47-15:52  expr  'cycle' -> geo::cycle<int>@refs_mod.cppm:50:25 found=geo::cycle@refs_mod.cppm:50:25 q=15:42 in=cycled@15:6 routes=qual(geo@refs_mod.cppm:4:18->geo::cycle@refs_mod.cppm:50:25)
 token-less  refs_mod.cppm:28:61  builtin-conversion -> (builtin) in=geo::operator""_px@refs_mod.cppm:28:12 how=builtin
 token-less  refs_mod.cppm:47:3  operator-delete -> geo::Pool::operator delete@refs_mod.cppm:44:15 in=geo::churn@refs_mod.cppm:46:13 how=member

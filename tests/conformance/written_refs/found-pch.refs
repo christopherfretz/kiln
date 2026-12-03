@@ -12,8 +12,8 @@ found_pch.h:8:25-8:26  member  'm' def=fp::S::m@found_pch.h:6:8
 found_pch.h:8:25-8:26  member  'm' def=fp::S::m@found_pch.h:7:8
 found_pch.h:8:25-8:26  member  'm' -> fp::S<int>::m@found_pch.h:6:8 spec=fp::S<int>::use@found_pch.h:8:8
 found_pch.h:8:27-8:28  expr  't' -> t@found_pch.h:8:14 in=fp::S::use@found_pch.h:8:8
-11:3-11:5  nns  'fp' -> fp@found_pch.h:1:11 in=run@10:6
+11:3-11:5  nns  'fp' -> fp@found_pch.h:1:11 in=run@10:6 routes=ord(::->fp@found_pch.h:1:11)
 11:7-11:11  expr  'call' -> fp::call<int>@found_pch.h:4:25 found=fp::call@found_pch.h:4:25 q=11:3 in=run@10:6 routes=qual(fp@found_pch.h:1:11->fp::call@found_pch.h:4:25)
-12:3-12:5  nns  'fp' -> fp@found_pch.h:1:11 in=run@10:6
+12:3-12:5  nns  'fp' -> fp@found_pch.h:1:11 in=run@10:6 routes=ord(::->fp@found_pch.h:1:11)
 12:7-12:8  template  'S' -> fp::S@found_pch.h:5:27 q=12:3 in=run@10:6 routes=qual(fp@found_pch.h:1:11->fp::S@found_pch.h:5:27)
 12:16-12:19  member  'use' -> fp::S<int>::use@found_pch.h:8:8 in=run@10:6

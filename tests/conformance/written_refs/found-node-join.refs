@@ -27,7 +27,7 @@
 37:14-37:17  type  'Tag' -> ns::Tag@34:8 in=(anonymous)@37:17
 41:3-41:4  type  'T' -> T@40:17 in=Pair::first@41:5 shared=Pair::second@41:12
 42:18-42:22  type  'Pair' -> Pair@40:27 in=other@42:24 how=injected
-43:11-43:13  nns  'ns' -> ns@24:11 in=Pair::swap_ft@43:15
+43:11-43:13  nns  'ns' -> ns@24:11 in=Pair::swap_ft@43:15 routes=ord(::->ns@24:11)
 43:15-43:22  using-decl  'swap_ft' -> ns::swap_ft@25:25 q=43:11 in=Pair::swap_ft@43:15 routes=qual(ns@24:11->ns::swap_ft@25:25),qual(ns@24:11->ns::swap_ft@30:42)
 44:5-44:12  expr  'swap_ft' -> (dependent) in=Pair::swap_with@42:8 def=2+adl
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@25:25 found=Pair::swap_ft@43:15

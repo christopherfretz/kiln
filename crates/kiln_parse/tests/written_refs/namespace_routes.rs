@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::types::TypeNames as _;
-use kiln_ast::written_refs::{QualLink, QualStep, Route, RouteKind, RouteState, WrittenRefId};
+use kiln_ast::written_refs::{
+    QualLink, QualStep, RefRole, Route, RouteKind, RouteState, WrittenRefId,
+};
 use kiln_ast::{Ast, DeclId};
 use kiln_parse::ParseOptions;
 use kiln_source::SourceManager;
@@ -444,5 +446,123 @@ struct Q::X elaborated;
         let route = only_route(ast, elaborated);
         qualified(ast, route, "Q", &["udir:L"]);
         assert!(refs.route_selected(elaborated, route));
+    });
+}
+
+fn ordinary(ast: &Ast, route: &Route, start: &str, want: &[&str]) {
+    let RouteKind::Ordinary { scope, .. } = route.kind else {
+        panic!("expected Ordinary in {start}, got {route:?}");
+    };
+    assert_eq!(name(ast, scope), start);
+    assert_eq!(steps(ast, route), want);
+}
+
+#[test]
+fn unqualified_namespace_lookup_keeps_direct_and_alias_routes() {
+    let src =
+        include_str!("../../../../tests/conformance/written_refs/ordinary-namespace-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 11, "a");
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let routes = refs.routes(id);
+        assert_eq!(routes.len(), 2);
+        for (spelling, kind, path, selected) in [
+            ("legacy::a", DeclKind::Namespace, &[][..], true),
+            ("legacy::P::a", DeclKind::NamespaceAlias, &["udir:legacy::P"][..], false),
+        ] {
+            let route = routes.iter().find(|r| name(ast, r.found) == spelling).unwrap();
+            ordinary(ast, route, "legacy", path);
+            assert_eq!(ast.decls.get(route.found).kind(), kind);
+            assert_eq!(refs.route_selected(id, route), selected);
+        }
+        assert!(refs.using_directive(id).is_none());
+
+        for (line, spelling) in [(17, "det"), (18, "det"), (21, "det"), (22, "L")] {
+            let entry = row(ast, sm, line, spelling);
+            let route = only_route(ast, entry);
+            ordinary(ast, route, "own", &[]);
+            assert!(refs.route_selected(entry, route));
+        }
+        for (line, role) in [(19, RefRole::NamespaceAlias), (20, RefRole::UsingDirective)] {
+            let entry = row(ast, sm, line, "a");
+            assert_eq!(refs.get(entry).role, role);
+            let route = only_route(ast, entry);
+            ordinary(ast, route, "own", &["udir:own::det"]);
+            assert!(refs.route_selected(entry, route));
+            assert_eq!(refs.using_directive(entry), refs.route_udirs(route).first().copied());
+        }
+    });
+}
+
+#[test]
+fn unqualified_namespace_lookup_keeps_each_directive_to_the_same_namespace() {
+    let src = include_str!(
+        "../../../../tests/conformance/written_refs/ordinary-namespace-alias-paths.cpp"
+    );
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 16, "a");
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let [first, second] = refs.routes(id) else { panic!("expected both directive routes") };
+        assert_eq!(first.found, second.found);
+        assert_eq!(name(ast, first.found), "legacy::b::a");
+        let mut directive_lines = [first, second].map(|route| {
+            ordinary(ast, route, "legacy", &["udir:legacy::b"]);
+            assert!(refs.route_selected(id, route));
+            let &[QualStep::Udir(dir)] = ast.qual_steps(route) else {
+                panic!("expected a single directive")
+            };
+            assert_eq!(refs.route_udirs(route), [dir]);
+            line_col(sm, ast.decls.get(dir).loc()).0
+        });
+        directive_lines.sort_unstable();
+        assert_eq!(directive_lines, [14, 15]);
+        assert_eq!(line_col(sm, ast.decls.get(refs.using_directive(id).unwrap()).loc()).0, 14);
+    });
+}
+
+#[test]
+fn unqualified_namespace_route_in_template_template_argument() {
+    let src =
+        include_str!("../../../../tests/conformance/written_refs/ordinary-namespace-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let id = row(ast, sm, 29, "lib");
+        let route = only_route(ast, id);
+        ordinary(ast, route, "template_args", &["udir:template_args::source"]);
+        assert_eq!(name(ast, route.found), "template_args::source::lib");
+        assert!(ast.written_refs.route_selected(id, route));
+    });
+}
+
+#[test]
+fn qualified_namespace_lookup_keeps_distinct_alias_declarations() {
+    let src = include_str!(
+        "../../../../tests/conformance/written_refs/qualified-route-distinct-aliases.cpp"
+    );
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let aliases: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| line_col(sm, r.range.lo).0 == 15 && sm.span_text(r.range) == Some("L"))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(aliases.len(), 2);
+        for id in aliases {
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let [first, second] = refs.routes(id) else { panic!("expected both alias routes") };
+            assert_ne!(first.found, second.found);
+            assert_eq!(ast.resolve_alias(first.found), ast.resolve_alias(second.found));
+            for (alias, path) in [("P1::L", "udir:P1"), ("legacy::P2::L", "udir:legacy::P2")] {
+                let route =
+                    [first, second].into_iter().find(|r| name(ast, r.found) == alias).unwrap();
+                assert_eq!(ast.decls.get(route.found).kind(), DeclKind::NamespaceAlias);
+                qualified(ast, route, "legacy::Q", &[path]);
+            }
+        }
+        for spelling in ["gm", "ka"] {
+            let id = row(ast, sm, 15, spelling);
+            qualified(ast, only_route(ast, id), "legacy::a", &[]);
+        }
     });
 }

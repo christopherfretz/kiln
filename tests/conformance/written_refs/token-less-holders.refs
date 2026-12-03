@@ -9,7 +9,7 @@
 37:9-37:10  type  'R' -> n::R@34:8 in=(anonymous)@37:12
 38:1-38:2  type  'I' -> n::I@28:8 in=n::end@38:3
 38:7-38:8  type  'R' -> n::R@34:8 in=(anonymous)@38:10
-43:11-43:14  nns  'std' -> std@15:11 in=n::get@43:30
+43:11-43:14  nns  'std' -> std@15:11 in=n::get@43:30 routes=ord(::->std@15:11)
 43:16-43:22  type  'size_t' -> std::size_t@16:7 q=43:11 in=n::get@43:30 routes=qual(std@15:11->std::size_t@16:7)
 43:40-43:41  type  'P' -> n::P@39:8 in=p@43:43
 43:55-43:56  expr  'N' -> N@43:23 in=n::get@43:30
@@ -19,41 +19,41 @@
 43:72-43:73  member  'b' -> n::P::b@41:7 in=n::get@43:30
 47:23-47:24  type  'V' -> n::V@44:8 in=(anonymous)@47:26
 47:34-47:35  type  'V' -> n::V@44:8 in=(anonymous)@47:37
-48:1-48:4  nns  'std' -> std@15:11 in=n::operator<=>@48:22
+48:1-48:4  nns  'std' -> std@15:11 in=n::operator<=>@48:22 routes=ord(::->std@15:11)
 48:6-48:21  type  'strong_ordering' -> std::strong_ordering@19:8 q=48:1 in=n::operator<=>@48:22 routes=qual(std@15:11->std::strong_ordering@19:8)
 48:40-48:41  type  'V' -> n::V@44:8 in=(anonymous)@48:43
 48:51-48:52  type  'V' -> n::V@44:8 in=(anonymous)@48:54
-50:20-50:23  nns  'std' -> std@15:11 in=std::tuple_size@50:25
-50:36-50:37  nns  'n' -> n@27:11 in=std::tuple_size@50:25
+50:20-50:23  nns  'std' -> std@15:11 in=std::tuple_size@50:25 routes=ord(::->std@15:11)
+50:36-50:37  nns  'n' -> n@27:11 in=std::tuple_size@50:25 routes=ord(::->n@27:11)
 50:39-50:40  type  'P' -> n::P@39:8 q=50:36 in=std::tuple_size@50:25 routes=qual(n@27:11->n::P@39:8)
 50:25-50:35  spec-target  'tuple_size' -> std::tuple_size@17:27 q=50:20 in=std::tuple_size@50:25 routes=qual(std@15:11->std::tuple_size@17:27)
-51:20-51:23  nns  'std' -> std@15:11 in=std::tuple_size<n::P>::value@51:32
+51:20-51:23  nns  'std' -> std@15:11 in=std::tuple_size<n::P>::value@51:32 routes=ord(::->std@15:11)
 51:25-51:31  type  'size_t' -> std::size_t@16:7 q=51:20 in=std::tuple_size<n::P>::value@51:32 routes=qual(std@15:11->std::size_t@16:7)
-53:11-53:14  nns  'std' -> std@15:11 in=std::tuple_element@53:38
+53:11-53:14  nns  'std' -> std@15:11 in=std::tuple_element@53:38 routes=ord(::->std@15:11)
 53:16-53:22  type  'size_t' -> std::size_t@16:7 q=53:11 in=std::tuple_element@53:38 routes=qual(std@15:11->std::size_t@16:7)
-53:33-53:36  nns  'std' -> std@15:11 in=std::tuple_element@53:38
+53:33-53:36  nns  'std' -> std@15:11 in=std::tuple_element@53:38 routes=ord(::->std@15:11)
 53:52-53:53  expr  'I' -> I@53:23 in=std::tuple_element@53:38
-53:55-53:56  nns  'n' -> n@27:11 in=std::tuple_element@53:38
+53:55-53:56  nns  'n' -> n@27:11 in=std::tuple_element@53:38 routes=ord(::->n@27:11)
 53:58-53:59  type  'P' -> n::P@39:8 q=53:55 in=std::tuple_element@53:38 routes=qual(n@27:11->n::P@39:8)
 53:38-53:51  spec-target  'tuple_element' -> std::tuple_element@18:37 q=53:33 in=std::tuple_element@53:38 routes=qual(std@15:11->std::tuple_element@18:37)
-62:3-62:4  nns  'n' -> n@27:11 in=Eq::v@62:8
+62:3-62:4  nns  'n' -> n@27:11 in=Eq::v@62:8 routes=ord(::->n@27:11)
 62:6-62:7  type  'V' -> n::V@44:8 q=62:3 in=Eq::v@62:8 routes=qual(n@27:11->n::V@44:8)
 63:25-63:27  type  'Eq' -> Eq@61:8 in=(anonymous)@63:29 how=injected
-66:3-66:4  nns  'n' -> n@27:11 in=Sp::v@66:8
+66:3-66:4  nns  'n' -> n@27:11 in=Sp::v@66:8 routes=ord(::->n@27:11)
 66:6-66:7  type  'V' -> n::V@44:8 q=66:3 in=Sp::v@66:8 routes=qual(n@27:11->n::V@44:8)
-67:3-67:6  nns  'std' -> std@15:11 in=Sp::operator<=>@67:24
+67:3-67:6  nns  'std' -> std@15:11 in=Sp::operator<=>@67:24 routes=ord(::->std@15:11)
 67:8-67:23  type  'strong_ordering' -> std::strong_ordering@19:8 q=67:3 in=Sp::operator<=>@67:24 routes=qual(std@15:11->std::strong_ordering@19:8)
 67:42-67:44  type  'Sp' -> Sp@65:8 in=(anonymous)@67:46 how=injected
-70:3-70:4  nns  'n' -> n@27:11 in=Out::v@70:8
+70:3-70:4  nns  'n' -> n@27:11 in=Out::v@70:8 routes=ord(::->n@27:11)
 70:6-70:7  type  'V' -> n::V@44:8 q=70:3 in=Out::v@70:8 routes=qual(n@27:11->n::V@44:8)
 71:25-71:28  type  'Out' -> Out@69:8 in=(anonymous)@71:30 how=injected
 73:6-73:9  nns  'Out' -> Out@69:8 in=Out::operator==@73:11
 73:28-73:31  type  'Out' -> Out@69:8 in=(anonymous)@73:33 how=injected
 73:11-73:21  redecl  'operator==' -> Out::operator==@71:8 q=73:6 in=Out::operator==@73:11
-76:17-76:18  nns  'n' -> n@27:11 in=(anonymous)@76:6
+76:17-76:18  nns  'n' -> n@27:11 in=(anonymous)@76:6 routes=ord(::->n@27:11)
 76:20-76:21  type  'P' -> n::P@39:8 q=76:17 in=(anonymous)@76:6 routes=qual(n@27:11->n::P@39:8)
 77:17-77:20  type  'Agg' -> Agg@56:8 in=(anonymous)@77:6
-80:17-80:18  nns  'n' -> n@27:11 in=r@80:23
+80:17-80:18  nns  'n' -> n@27:11 in=r@80:23 routes=ord(::->n@27:11)
 80:20-80:21  type  'R' -> n::R@34:8 q=80:17 in=r@80:23 routes=qual(n@27:11->n::R@34:8)
 82:16-82:17  expr  'r' -> r@80:23 in=in_function@80:5
 83:5-83:6  expr  's' -> s@81:7 in=in_function@80:5
@@ -62,14 +62,14 @@
 87:7-87:8  expr  't' -> (lambda at token-less-holders.cpp:84:12)::t@85:9 in=in_function(R &)::(lambda)::operator()@84:12
 87:12-87:13  expr  'x' -> (lambda at token-less-holders.cpp:84:12)::x@86:14 in=in_function(R &)::(lambda)::operator()@84:12
 88:12-88:13  expr  't' -> (lambda at token-less-holders.cpp:84:12)::t@85:9 in=in_function(R &)::(lambda)::operator()@84:12
-90:17-90:18  nns  'n' -> n@27:11 in=(anonymous)@90:8
+90:17-90:18  nns  'n' -> n@27:11 in=(anonymous)@90:8 routes=ord(::->n@27:11)
 90:20-90:21  type  'P' -> n::P@39:8 q=90:17 in=(anonymous)@90:8 routes=qual(n@27:11->n::P@39:8)
 91:10-91:11  expr  's' -> s@81:7 in=in_function@80:5
 91:14-91:15  expr  'l' -> l@84:8 in=in_function@80:5
 91:15-91:16  operator  '(' -> in_function(R &)::(lambda)::operator()@84:12 close=91:16 in=in_function@80:5 how=member routes=none search=operator():member+conversions
 91:20-91:21  expr  'p' -> p@90:9 in=in_function@80:5
 91:24-91:25  expr  'q' -> q@90:12 in=in_function@80:5
-96:3-96:4  nns  'n' -> n@27:11 in=(lambda at token-less-holders.cpp:95:16)::r@96:8
+96:3-96:4  nns  'n' -> n@27:11 in=(lambda at token-less-holders.cpp:95:16)::r@96:8 routes=ord(::->n@27:11)
 96:6-96:7  type  'R' -> n::R@34:8 q=96:3 in=(lambda at token-less-holders.cpp:95:16)::r@96:8 routes=qual(n@27:11->n::R@34:8)
 98:16-98:17  expr  'r' -> (lambda at token-less-holders.cpp:95:16)::r@96:8 in=(lambda)::operator()@95:16
 99:5-99:6  expr  's' -> (lambda at token-less-holders.cpp:95:16)::s@97:7 in=(lambda)::operator()@95:16
@@ -96,11 +96,11 @@
 112:18-112:19  operator  '+' -> (dependent) in=Box::sum@107:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 112:18-112:19  operator  '+' -> (builtin) spec=Box<HasR1>::sum@107:7 how=builtin routes=none
 112:18-112:19  operator  '+' -> (builtin) spec=Box<HasR2>::sum@107:7 how=builtin routes=none
-116:3-116:4  nns  'n' -> n@27:11 in=HasR1::r@116:8
+116:3-116:4  nns  'n' -> n@27:11 in=HasR1::r@116:8 routes=ord(::->n@27:11)
 116:6-116:7  type  'R' -> n::R@34:8 q=116:3 in=HasR1::r@116:8 routes=qual(n@27:11->n::R@34:8)
-117:3-117:4  nns  'n' -> n@27:11 in=HasR1::p@117:8
+117:3-117:4  nns  'n' -> n@27:11 in=HasR1::p@117:8 routes=ord(::->n@27:11)
 117:6-117:7  type  'P' -> n::P@39:8 q=117:3 in=HasR1::p@117:8 routes=qual(n@27:11->n::P@39:8)
-120:3-120:4  nns  'n' -> n@27:11 in=HasR2::r@120:8
+120:3-120:4  nns  'n' -> n@27:11 in=HasR2::r@120:8 routes=ord(::->n@27:11)
 120:6-120:7  type  'R' -> n::R@34:8 q=120:3 in=HasR2::r@120:8 routes=qual(n@27:11->n::R@34:8)
 121:3-121:6  type  'Agg' -> Agg@56:8 in=HasR2::p@121:7
 124:7-124:12  type  'HasR1' -> HasR1@115:8 in=a@124:14
@@ -126,7 +126,7 @@
 144:43-144:44  operator  '(' -> local_init(Wide)::(lambda)::operator()@144:12 spec=local_init<Wide>@142:25 how=member routes=none search=operator():member+conversions
 145:10-145:11  expr  'v' -> v@143:8 in=local_init@142:25
 145:14-145:15  expr  'l' -> l@144:8 in=local_init@142:25
-148:3-148:4  nns  'n' -> n@27:11 in=r@148:8
+148:3-148:4  nns  'n' -> n@27:11 in=r@148:8 routes=ord(::->n@27:11)
 148:6-148:7  type  'R' -> n::R@34:8 q=148:3 in=r@148:8 routes=qual(n@27:11->n::R@34:8)
 149:10-149:19  expr  'in_lambda' -> in_lambda<n::R>@134:24 found=in_lambda@134:24 in=templ_uses@147:5 adl-ns=n@27:11 adl-cls=n::R@34:8 adl-bring=n@27:11<-n::R@34:8 routes=ord(::->in_lambda@134:24)
 149:20-149:21  expr  'r' -> r@148:8 in=templ_uses@147:5

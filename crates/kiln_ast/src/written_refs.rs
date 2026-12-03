@@ -2783,8 +2783,9 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.lookup_names_of(s))
     }
 
-    /// The lookup routes of entry `id` (§18.16), including all candidates
-    /// for a qualified namespace lookup.
+    /// The lookup routes of entry `id` (§18.16), including all retained
+    /// candidates for qualified namespace lookup and for unqualified
+    /// lookup of a namespace name or namespace alias.
     pub fn routes(&self, id: WrittenRefId) -> &[Route] {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }

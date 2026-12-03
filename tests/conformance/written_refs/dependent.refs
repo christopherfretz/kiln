@@ -33,9 +33,9 @@
 20:36-20:37  expr  't' -> t@16:34 in=pattern@16:24
 29:13-29:14  type  'U' -> user::U@24:8 in=(anonymous)@29:14
 32:20-32:27  expr  'pattern' -> pattern<user::U>@16:24 found=pattern@16:24 in=run@32:5 adl-ns=user@23:11 adl-cls=user::U@24:8 adl-bring=user@23:11<-user::U@24:8 routes=ord(::->pattern@16:24)
-32:28-32:32  nns  'user' -> user@23:11 in=run@32:5
+32:28-32:32  nns  'user' -> user@23:11 in=run@32:5 routes=ord(::->user@23:11)
 32:34-32:35  type  'U' -> user::U@24:8 q=32:28 in=run@32:5 routes=qual(user@23:11->user::U@24:8)
-32:49-32:53  nns  'user' -> user@23:11 in=run@32:5
+32:49-32:53  nns  'user' -> user@23:11 in=run@32:5 routes=ord(::->user@23:11)
 32:55-32:56  type  'U' -> user::U@24:8 q=32:49 in=run@32:5 routes=qual(user@23:11->user::U@24:8)
 32:42-32:48  template  'Holder' -> Holder@11:27 in=run@32:5
 32:60-32:64  member  'size' -> Holder<user::U>::size@13:7 in=run@32:5

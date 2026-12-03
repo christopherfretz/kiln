@@ -7,7 +7,7 @@
 21:17-21:22  template  'tuple' -> tuple@9:28 in=static_assert@21:1
 21:15-21:16  nns  'X' -> X@15:36 in=static_assert@21:1
 21:35-21:36  expr  'v' -> X<tuple<>, void ()>::v@19:20 q=21:15 in=static_assert@21:1
-22:23-22:24  nns  'n' -> n@10:11 in=static_assert@22:1
+22:23-22:24  nns  'n' -> n@10:11 in=static_assert@22:1 routes=ord(::->n@10:11)
 22:26-22:27  type  'S' -> n::S@11:8 q=22:23 in=static_assert@22:1 routes=qual(n@10:11->n::S@11:8)
 22:17-22:22  template  'tuple' -> tuple@9:28 in=static_assert@22:1
 22:15-22:16  nns  'X' -> X@15:36 in=static_assert@22:1

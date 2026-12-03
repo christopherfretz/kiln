@@ -40,37 +40,37 @@
 75:26-75:27  nns  'C' -> C@11:8 in=(tu)
 75:29-75:30  expr  'm' -> C::m@12:7 q=75:26 in=(tu)
 75:14-75:22  spec-target  'eo_brace' -> eo_brace@74:24 in=(tu)
-79:18-79:20  nns  'ns' -> ns@27:11 in=Host::mm@79:40
+79:18-79:20  nns  'ns' -> ns@27:11 in=Host::mm@79:40 routes=ord(::->ns@27:11)
 79:22-79:24  nns  'NC' -> ns::NC@30:8 q=79:18 in=Host::mm@79:40 routes=qual(ns@27:11->ns::NC@30:8)
 81:14-81:18  nns  'Host' -> Host@77:8 in=(tu)
-81:23-81:25  nns  'ns' -> ns@27:11 in=(tu)
+81:23-81:25  nns  'ns' -> ns@27:11 in=(tu) routes=ord(::->ns@27:11)
 81:27-81:29  expr  'nf' -> ns::nf@28:5 q=81:23 in=(tu) routes=qual(ns@27:11->ns::nf@28:5),qual(ns@27:11->ns::nf@29:5)
 81:20-81:22  spec-target  'mf' -> Host::mf@78:32 q=81:14 in=(tu)
 82:14-82:18  nns  'Host' -> Host@77:8 in=(tu)
-82:24-82:26  nns  'ns' -> ns@27:11 in=(tu)
+82:24-82:26  nns  'ns' -> ns@27:11 in=(tu) routes=ord(::->ns@27:11)
 82:28-82:30  nns  'NC' -> ns::NC@30:8 q=82:24 in=(tu) routes=qual(ns@27:11->ns::NC@30:8)
 82:32-82:34  expr  'nm' -> ns::NC::nm@31:7 q=82:28 in=(tu)
 82:20-82:22  spec-target  'mm' -> Host::mm@79:40 q=82:14 in=(tu)
-86:19-86:21  nns  'ns' -> ns@27:11 in=(tu)
+86:19-86:21  nns  'ns' -> ns@27:11 in=(tu) routes=ord(::->ns@27:11)
 86:23-86:25  expr  'nf' -> ns::nf@28:5 q=86:19 in=(tu) routes=qual(ns@27:11->ns::nf@28:5),qual(ns@27:11->ns::nf@29:5)
 86:14-86:18  spec-target  'pick' -> pick@85:30 in=(tu)
-90:26-90:28  nns  'ns' -> ns@27:11 in=(tu)
+90:26-90:28  nns  'ns' -> ns@27:11 in=(tu) routes=ord(::->ns@27:11)
 90:30-90:32  expr  'nf' -> ns::nf@28:5 q=90:26 in=(tu) routes=qual(ns@27:11->ns::nf@28:5),qual(ns@27:11->ns::nf@29:5)
 90:21-90:25  spec-target  'eext' -> eext@89:30 in=(tu)
-92:16-92:18  nns  'ns' -> ns@27:11 in=eext_m@92:38
+92:16-92:18  nns  'ns' -> ns@27:11 in=eext_m@92:38 routes=ord(::->ns@27:11)
 92:20-92:22  nns  'NC' -> ns::NC@30:8 q=92:16 in=eext_m@92:38 routes=qual(ns@27:11->ns::NC@30:8)
-93:29-93:31  nns  'ns' -> ns@27:11 in=(tu)
+93:29-93:31  nns  'ns' -> ns@27:11 in=(tu) routes=ord(::->ns@27:11)
 93:33-93:35  nns  'NC' -> ns::NC@30:8 q=93:29 in=(tu) routes=qual(ns@27:11->ns::NC@30:8)
 93:37-93:39  expr  'nm' -> ns::NC::nm@31:7 q=93:33 in=(tu)
 93:21-93:27  spec-target  'eext_m' -> eext_m@92:38 in=(tu)
 96:23-96:24  expr  'f' -> f@7:5 in=espec<&f>@96:17 routes=ord(::->f@7:5)
 96:17-96:22  spec-target  'espec' -> espec@95:30 in=espec<&f>@96:17
-97:23-97:25  nns  'ns' -> ns@27:11 in=espec<&ns::nf>@97:17
+97:23-97:25  nns  'ns' -> ns@27:11 in=espec<&ns::nf>@97:17 routes=ord(::->ns@27:11)
 97:27-97:29  expr  'nf' -> ns::nf@28:5 q=97:23 in=espec<&ns::nf>@97:17 routes=qual(ns@27:11->ns::nf@28:5),qual(ns@27:11->ns::nf@29:5)
 97:17-97:22  spec-target  'espec' -> espec@95:30 in=espec<&ns::nf>@97:17
-99:16-99:18  nns  'ns' -> ns@27:11 in=espec_m@99:38
+99:16-99:18  nns  'ns' -> ns@27:11 in=espec_m@99:38 routes=ord(::->ns@27:11)
 99:20-99:22  nns  'NC' -> ns::NC@30:8 q=99:16 in=espec_m@99:38 routes=qual(ns@27:11->ns::NC@30:8)
-100:26-100:28  nns  'ns' -> ns@27:11 in=espec_m<&ns::NC::nm>@100:17
+100:26-100:28  nns  'ns' -> ns@27:11 in=espec_m<&ns::NC::nm>@100:17 routes=ord(::->ns@27:11)
 100:30-100:32  nns  'NC' -> ns::NC@30:8 q=100:26 in=espec_m<&ns::NC::nm>@100:17 routes=qual(ns@27:11->ns::NC@30:8)
 100:34-100:36  expr  'nm' -> ns::NC::nm@31:7 q=100:30 in=espec_m<&ns::NC::nm>@100:17
 100:17-100:24  spec-target  'espec_m' -> espec_m@99:38 in=espec_m<&ns::NC::nm>@100:17

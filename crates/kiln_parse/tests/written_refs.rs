@@ -63,9 +63,9 @@ fn on_records_each_name_once() {
     let (n, dump, row) = run(true);
     assert!(row);
     let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9\n\
-                3:21-3:22  nns  'n' -> n@1:11 in=g@3:5\n\
+                3:21-3:22  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
                 3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
-                3:26-3:27  nns  'n' -> n@1:11 in=g@3:5\n\
+                3:26-3:27  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
                 3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5 routes=qual(n@1:11->n::v@1:44)\n\
                 3:34-3:35  expr  's' -> s@3:9 in=g@3:5\n\
                 3:36-3:37  member  'm' -> S::m@2:16 in=g@3:5\n";

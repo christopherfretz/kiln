@@ -7,12 +7,12 @@
 18:32-18:38  template  'void_t' -> void_t@13:27 in=f()::(lambda)::operator()@18:12
 18:55-18:56  type  'T' -> T@18:21 in=(anonymous)@18:56
 19:10-19:11  expr  'g' -> g@18:8 in=f@17:24
-19:12-19:13  nns  'n' -> n@15:11 in=f@17:24
+19:12-19:13  nns  'n' -> n@15:11 in=f@17:24 routes=ord(::->n@15:11)
 19:15-19:16  type  'S' -> n::S@15:22 q=19:12 in=f@17:24 routes=qual(n@15:11->n::S@15:22)
 19:11-19:12  operator  '(' -> (dependent) close=19:18 in=f@17:24 search=operator():per-instantiation(member,conversions)
 19:11-19:12  operator  '(' -> f()::(lambda)::operator()<n::S, void>@18:12 found=f()::(lambda)::operator()@18:12 spec=f<int>@17:24 how=member routes=none search=operator():member+conversions
 19:22-19:23  expr  'g' -> g@18:8 in=f@17:24
-19:24-19:25  nns  'm' -> m@16:11 in=f@17:24
+19:24-19:25  nns  'm' -> m@16:11 in=f@17:24 routes=ord(::->m@16:11)
 19:27-19:28  type  'T' -> m::T@16:22 q=19:24 in=f@17:24 routes=qual(m@16:11->m::T@16:22)
 19:23-19:24  operator  '(' -> (dependent) close=19:30 in=f@17:24 search=operator():per-instantiation(member,conversions)
 19:23-19:24  operator  '(' -> f()::(lambda)::operator()<m::T, void>@18:12 found=f()::(lambda)::operator()@18:12 spec=f<int>@17:24 how=member routes=none search=operator():member+conversions
@@ -24,7 +24,7 @@
 23:34-23:40  template  'void_t' -> void_t@13:27 in=C::h()::(lambda)::operator()@23:14
 23:57-23:58  type  'T' -> T@23:23 in=(anonymous)@23:58
 24:12-24:13  expr  'g' -> C::g@23:10 in=C::h@22:7
-24:14-24:15  nns  'n' -> n@15:11 in=C::h@22:7
+24:14-24:15  nns  'n' -> n@15:11 in=C::h@22:7 routes=ord(::->n@15:11)
 24:17-24:18  type  'S' -> n::S@15:22 q=24:14 in=C::h@22:7 routes=qual(n@15:11->n::S@15:22)
 24:13-24:14  operator  '(' -> (dependent) close=24:20 in=C::h@22:7 search=operator():per-instantiation(member,conversions)
 24:13-24:14  operator  '(' -> C<int>::h()::(lambda)::operator()<n::S, void>@23:14 found=C<int>::h()::(lambda)::operator()@23:14 spec=C<int>::h@22:7 how=member routes=none search=operator():member+conversions
@@ -34,7 +34,7 @@
 30:36-30:42  template  'void_t' -> void_t@13:27 in=loc()::L::h()::(lambda)::operator()@30:16
 30:59-30:60  type  'T' -> T@30:25 in=(anonymous)@30:60
 31:14-31:15  expr  'g' -> L::g@30:12 in=loc()::L::h@29:9
-31:16-31:17  nns  'm' -> m@16:11 in=loc()::L::h@29:9
+31:16-31:17  nns  'm' -> m@16:11 in=loc()::L::h@29:9 routes=ord(::->m@16:11)
 31:19-31:20  type  'T' -> m::T@16:22 q=31:16 in=loc()::L::h@29:9 routes=qual(m@16:11->m::T@16:22)
 31:15-31:16  operator  '(' -> (dependent) close=31:22 in=loc()::L::h@29:9 search=operator():per-instantiation(member,conversions)
 31:15-31:16  operator  '(' -> loc()::L::h()::(lambda)::operator()<m::T, void>@30:16 found=loc()::L::h()::(lambda)::operator()@30:16 spec=loc()::L::h@29:9 how=member routes=none search=operator():member+conversions
@@ -46,7 +46,7 @@
 38:34-38:40  template  'void_t' -> void_t@13:27 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
 38:57-38:58  type  'T' -> T@38:23 in=(anonymous)@38:58
 39:12-39:13  expr  'g' -> (lambda at inst-lambda-head.cpp:37:12)::g@38:10 in=nest()::(lambda)::operator()@37:12
-39:14-39:15  nns  'n' -> n@15:11 in=nest()::(lambda)::operator()@37:12
+39:14-39:15  nns  'n' -> n@15:11 in=nest()::(lambda)::operator()@37:12 routes=ord(::->n@15:11)
 39:17-39:18  type  'S' -> n::S@15:22 q=39:14 in=nest()::(lambda)::operator()@37:12 routes=qual(n@15:11->n::S@15:22)
 39:13-39:14  operator  '(' -> (dependent) close=39:20 in=nest()::(lambda)::operator()@37:12 search=operator():per-instantiation(member,conversions)
 39:13-39:14  operator  '(' -> nest()::(lambda)::operator()(int)::(lambda)::operator()<n::S, void>@38:14 found=nest()::(lambda)::operator()(int)::(lambda)::operator()@38:14 spec=nest()::(lambda)::operator()<int>@37:12 how=member routes=none search=operator():member+conversions
@@ -59,7 +59,7 @@
 44:32-44:38  template  'void_t' -> void_t@13:27 in=(lambda)::operator()()::(lambda)::operator()@44:12
 44:55-44:56  type  'T' -> T@44:21 in=(anonymous)@44:56
 45:10-45:11  expr  'g' -> (lambda at inst-lambda-head.cpp:43:29)::g@44:8 in=(lambda)::operator()@43:29
-45:12-45:13  nns  'n' -> n@15:11 in=(lambda)::operator()@43:29
+45:12-45:13  nns  'n' -> n@15:11 in=(lambda)::operator()@43:29 routes=ord(::->n@15:11)
 45:15-45:16  type  'S' -> n::S@15:22 q=45:12 in=(lambda)::operator()@43:29 routes=qual(n@15:11->n::S@15:22)
 45:11-45:12  operator  '(' -> (dependent) close=45:18 in=(lambda)::operator()@43:29 search=operator():per-instantiation(member,conversions)
 45:11-45:12  operator  '(' -> (lambda)::operator()()::(lambda)::operator()<n::S, void>@44:12 found=(lambda)::operator()()::(lambda)::operator()@44:12 spec=vt<int>@43:24 how=member routes=none search=operator():member+conversions
@@ -71,7 +71,7 @@
 48:32-48:38  template  'void_t' -> void_t@13:27 in=plain()::(lambda)::operator()@48:12
 48:55-48:56  type  'T' -> T@48:21 in=(anonymous)@48:56
 49:10-49:11  expr  'g' -> g@48:8 in=plain@47:5
-49:12-49:13  nns  'n' -> n@15:11 in=plain@47:5
+49:12-49:13  nns  'n' -> n@15:11 in=plain@47:5 routes=ord(::->n@15:11)
 49:15-49:16  type  'S' -> n::S@15:22 q=49:12 in=plain@47:5 routes=qual(n@15:11->n::S@15:22)
 49:11-49:12  operator  '(' -> plain()::(lambda)::operator()<n::S, void_t<typename n::S::X>>@48:12 found=plain()::(lambda)::operator()@48:12 close=49:18 in=plain@47:5 how=member routes=none search=operator():member+conversions
 52:52-52:53  nns  'T' -> T@52:21 in=tt()::(lambda)::operator()@52:12
@@ -84,12 +84,12 @@
 52:89-52:90  member  'm' -> Base::Z<int>::m@14:60 spec=tt()::(lambda)::operator()<m::T, Base::Z>@52:12
 52:89-52:90  member  'm' -> n::S::Z<int>::m@15:78 spec=tt()::(lambda)::operator()<n::S, n::S::Z>@52:12
 53:10-53:11  expr  'g' -> g@52:8 in=tt@51:24
-53:12-53:13  nns  'n' -> n@15:11 in=tt@51:24
+53:12-53:13  nns  'n' -> n@15:11 in=tt@51:24 routes=ord(::->n@15:11)
 53:15-53:16  type  'S' -> n::S@15:22 q=53:12 in=tt@51:24 routes=qual(n@15:11->n::S@15:22)
 53:11-53:12  operator  '(' -> (dependent) close=53:18 in=tt@51:24 search=operator():per-instantiation(member,conversions)
 53:11-53:12  operator  '(' -> tt()::(lambda)::operator()<n::S, n::S::Z>@52:12 found=tt()::(lambda)::operator()@52:12 spec=tt<int>@51:24 how=member routes=none search=operator():member+conversions
 53:22-53:23  expr  'g' -> g@52:8 in=tt@51:24
-53:24-53:25  nns  'm' -> m@16:11 in=tt@51:24
+53:24-53:25  nns  'm' -> m@16:11 in=tt@51:24 routes=ord(::->m@16:11)
 53:27-53:28  type  'T' -> m::T@16:22 q=53:24 in=tt@51:24 routes=qual(m@16:11->m::T@16:22)
 53:23-53:24  operator  '(' -> (dependent) close=53:30 in=tt@51:24 search=operator():per-instantiation(member,conversions)
 53:23-53:24  operator  '(' -> tt()::(lambda)::operator()<m::T, Base::Z>@52:12 found=tt()::(lambda)::operator()@52:12 spec=tt<int>@51:24 how=member routes=none search=operator():member+conversions
@@ -114,7 +114,7 @@
 63:62-63:64  expr  'vt' -> vt@43:24 found=vt@43:24 in=r@63:5
 63:72-63:77  expr  'plain' -> plain@47:5 in=r@63:5 adl-ns= routes=ord(::->plain@47:5)
 63:82-63:84  expr  'tt' -> tt<int>@51:24 found=tt@51:24 in=r@63:5 adl-ns= routes=ord(::->tt@51:24)
-64:12-64:13  nns  'n' -> n@15:11 in=r@63:5
+64:12-64:13  nns  'n' -> n@15:11 in=r@63:5 routes=ord(::->n@15:11)
 64:15-64:16  type  'S' -> n::S@15:22 q=64:12 in=r@63:5 routes=qual(n@15:11->n::S@15:22)
 64:9-64:11  expr  'fp' -> fp<n::S>@55:24 found=fp@55:24 in=r@63:5 adl-ns= routes=ord(::->fp@55:24)
 64:22-64:27  expr  'never' -> never<int>@59:24 found=never@59:24 in=r@63:5 adl-ns= routes=ord(::->never@59:24)

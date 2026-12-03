@@ -1,9 +1,9 @@
 14:11-14:15  type  'Page' -> store::disk::Page@11:8 in=(anonymous)@14:16
 16:3-16:4  type  'T' -> T@15:17 in=store::disk::Slot::item@16:5
-22:7-22:12  nns  'store' -> store@9:11 in=app::Page@22:20
+22:7-22:12  nns  'store' -> store@9:11 in=app::Page@22:20 routes=ord(::->store@9:11)
 22:14-22:18  nns  'disk' -> store::disk@10:11 q=22:7 in=app::Page@22:20 routes=qual(store@9:11->store::disk@10:11)
 22:20-22:24  using-decl  'Page' -> store::disk::Page@11:8 q=22:14 in=app::Page@22:20 routes=qual(store::disk@10:11->store::disk::Page@11:8)
-23:16-23:21  nns  'store' -> store@9:11 in=app::Cache@23:8
+23:16-23:21  nns  'store' -> store@9:11 in=app::Cache@23:8 routes=ord(::->store@9:11)
 23:23-23:27  nns  'disk' -> store::disk@10:11 q=23:16 in=app::Cache@23:8 routes=qual(store@9:11->store::disk@10:11)
 23:34-23:38  type  'Page' -> store::disk::Page@11:8 found=app::Page@22:20 in=app::Cache@23:8
 23:29-23:33  base  'Slot' -> store::disk::Slot@15:27 q=23:23 in=app::Cache@23:8 routes=qual(store::disk@10:11->store::disk::Slot@15:27)
@@ -16,12 +16,12 @@
 29:39-29:43  expr  'sync' -> (dependent) in=app::every@29:25 def=0+adl
 29:39-29:43  expr  'sync' -> store::disk::sync@33:19 spec=app::every<store::disk::Page>@29:25 how=adl adl-ns=store::disk@10:11 adl-cls=store::disk::Page@11:8 adl-bring=store::disk@10:11<-store::disk::Page@11:8 routes=adl-ns(store::disk@10:11->store::disk::sync@33:19)
 29:44-29:45  expr  't' -> t@29:34 in=app::every@29:25
-30:12-30:17  nns  'store' -> store@9:11 in=p@30:31
+30:12-30:17  nns  'store' -> store@9:11 in=p@30:31 routes=ord(::->store@9:11)
 30:19-30:23  nns  'disk' -> store::disk@10:11 q=30:12 in=p@30:31 routes=qual(store@9:11->store::disk@10:11)
 30:25-30:29  type  'Page' -> store::disk::Page@11:8 q=30:19 in=p@30:31 routes=qual(store::disk@10:11->store::disk::Page@11:8)
 30:36-30:41  expr  'every' -> app::every<store::disk::Page>@29:25 found=app::every@29:25 in=app::drain@30:6 adl-ns=store::disk@10:11 adl-cls=store::disk::Page@11:8 adl-bring=store::disk@10:11<-store::disk::Page@11:8 routes=ord(app@21:11->app::every@29:25)
 30:42-30:43  expr  'p' -> p@30:31 in=app::drain@30:6
-33:6-33:11  nns  'store' -> store@9:11 in=store::disk::sync@33:19
+33:6-33:11  nns  'store' -> store@9:11 in=store::disk::sync@33:19 routes=ord(::->store@9:11)
 33:13-33:17  nns  'disk' -> store::disk@10:11 q=33:6 in=store::disk::sync@33:19 routes=qual(store@9:11->store::disk@10:11)
 33:24-33:28  type  'Page' -> store::disk::Page@11:8 in=(anonymous)@33:29
 33:19-33:23  redecl  'sync' -> store::disk::sync@14:6 q=33:13 in=store::disk::sync@33:19 routes=qual(store::disk@10:11->store::disk::sync@14:6)

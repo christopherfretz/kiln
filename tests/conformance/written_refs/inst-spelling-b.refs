@@ -1,4 +1,4 @@
-15:15-15:18  nns  'lib' -> lib@9:11 in=Alias@15:7
+15:15-15:18  nns  'lib' -> lib@9:11 in=Alias@15:7 routes=ord(::->lib@9:11)
 15:20-15:24  type  'Item' -> lib::Item@10:8 q=15:15 in=Alias@15:7 routes=qual(lib@9:11->lib::Item@10:8)
 17:38-17:39  type  'T' -> T@17:17 in=t@17:41
 18:12-18:13  nns  'T' -> T@17:17 in=k@18:20
@@ -14,12 +14,12 @@
 23:28-23:29  expr  't' -> Holder::t@22:5 in=Holder::get@23:7 would-be-dep
 23:30-23:34  member  'size' -> (dependent) in=Holder::get@23:7
 23:30-23:34  member  'size' -> lib::Item::size@11:7 spec=Holder<lib::Item>::get@23:7
-27:19-27:22  nns  'lib' -> lib@9:11 in=c@27:7
+27:19-27:22  nns  'lib' -> lib@9:11 in=c@27:7 routes=ord(::->lib@9:11)
 27:24-27:28  type  'Item' -> lib::Item@10:8 q=27:19 in=c@27:7 routes=qual(lib@9:11->lib::Item@10:8)
 27:11-27:18  expr  'measure' -> measure<lib::Item>@17:24 found=measure@17:24 in=c@27:7 adl-ns=lib@9:11 adl-cls=lib::Item@10:8 adl-bring=lib@9:11<-lib::Item@10:8 routes=ord(::->measure@17:24)
-27:30-27:33  nns  'lib' -> lib@9:11 in=c@27:7
+27:30-27:33  nns  'lib' -> lib@9:11 in=c@27:7 routes=ord(::->lib@9:11)
 27:35-27:39  type  'Item' -> lib::Item@10:8 q=27:30 in=c@27:7 routes=qual(lib@9:11->lib::Item@10:8)
-28:18-28:21  nns  'lib' -> lib@9:11 in=d@28:7
+28:18-28:21  nns  'lib' -> lib@9:11 in=d@28:7 routes=ord(::->lib@9:11)
 28:23-28:27  type  'Item' -> lib::Item@10:8 q=28:18 in=d@28:7 routes=qual(lib@9:11->lib::Item@10:8)
 28:11-28:17  template  'Holder' -> Holder@21:27 in=d@28:7
 28:31-28:34  member  'get' -> Holder<lib::Item>::get@23:7 in=d@28:7

@@ -6,12 +6,12 @@
 30:31-30:37  type  'size_t' -> size_t@17:7 in=(anonymous)@30:37
 35:32-35:38  type  'size_t' -> size_t@17:7 in=(anonymous)@35:38
 39:29-39:35  type  'size_t' -> size_t@17:7 in=(anonymous)@39:35
-39:37-39:40  nns  'std' -> std@18:11 in=(anonymous)@39:53
+39:37-39:40  nns  'std' -> std@18:11 in=(anonymous)@39:53 routes=ord(::->std@18:11)
 39:42-39:53  type  'align_val_t' -> std::align_val_t@19:12 q=39:37 in=(anonymous)@39:53 routes=qual(std@18:11->std::align_val_t@19:12)
-40:39-40:42  nns  'std' -> std@18:11 in=(anonymous)@40:55
+40:39-40:42  nns  'std' -> std@18:11 in=(anonymous)@40:55 routes=ord(::->std@18:11)
 40:44-40:55  type  'align_val_t' -> std::align_val_t@19:12 q=40:39 in=(anonymous)@40:55 routes=qual(std@18:11->std::align_val_t@19:12)
 43:24-43:25  type  'D' -> D@42:8 in=(anonymous)@43:27 how=injected
-43:29-43:32  nns  'std' -> std@18:11 in=(anonymous)@43:53
+43:29-43:32  nns  'std' -> std@18:11 in=(anonymous)@43:53 routes=ord(::->std@18:11)
 43:34-43:53  type  'destroying_delete_t' -> std::destroying_delete_t@20:8 q=43:29 in=(anonymous)@43:53 routes=qual(std@18:11->std::destroying_delete_t@20:8)
 49:18-49:22  base  'Base' -> Base@45:8 in=Derived@49:8
 54:21-54:25  type  'Base' -> Base@45:8 in=bp@54:27

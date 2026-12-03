@@ -1,8 +1,8 @@
-15:13-15:14  nns  'n' -> n@7:11 in=(anonymous)@15:17
+15:13-15:14  nns  'n' -> n@7:11 in=(anonymous)@15:17 routes=ord(::->n@7:11)
 15:16-15:17  type  'S' -> n::S@8:8 q=15:13 in=(anonymous)@15:17 routes=qual(n@7:11->n::S@8:8)
-16:21-16:22  nns  'n' -> n@7:11 in=(anonymous)@16:27
+16:21-16:22  nns  'n' -> n@7:11 in=(anonymous)@16:27 routes=ord(::->n@7:11)
 16:24-16:25  type  'S' -> n::S@8:8 q=16:21 in=(anonymous)@16:27 routes=qual(n@7:11->n::S@8:8)
-19:3-19:4  nns  'n' -> n@7:11 in=s@19:8
+19:3-19:4  nns  'n' -> n@7:11 in=s@19:8 routes=ord(::->n@7:11)
 19:6-19:7  type  'S' -> n::S@8:8 q=19:3 in=s@19:8 routes=qual(n@7:11->n::S@8:8)
 20:3-20:9  expr  'take_s' -> take_s@15:6 in=non_dep@18:6 adl-ns= routes=ord(::->take_s@15:6)
 21:3-21:11  expr  'take_ref' -> take_ref@16:6 in=non_dep@18:6 adl-ns= routes=ord(::->take_ref@16:6)
@@ -14,7 +14,7 @@
 26:18-26:19  expr  'd' -> d@24:10 in=non_dep@18:6
 29:33-29:35  type  'To' -> To@29:17 in=dep_conv@29:36
 29:45-29:49  type  'From' -> From@29:27 in=x@29:50
-30:3-30:4  nns  'n' -> n@7:11 in=fixed@30:8
+30:3-30:4  nns  'n' -> n@7:11 in=fixed@30:8 routes=ord(::->n@7:11)
 30:6-30:7  type  'S' -> n::S@8:8 q=30:3 in=fixed@30:8 routes=qual(n@7:11->n::S@8:8)
 31:9-31:14  expr  'fixed' -> fixed@30:8 in=dep_conv@29:36
 32:3-32:5  type  'To' -> To@29:17 in=r@32:6
@@ -22,9 +22,9 @@
 33:10-33:11  expr  'r' -> r@32:6 in=dep_conv@29:36
 36:34-36:35  type  'T' -> T@36:17 in=x@36:36
 37:7-37:8  expr  'x' -> x@36:36 in=dep_cond@36:25
-41:14-41:15  nns  'n' -> n@7:11 in=s@41:19
+41:14-41:15  nns  'n' -> n@7:11 in=s@41:19 routes=ord(::->n@7:11)
 41:17-41:18  type  'S' -> n::S@8:8 q=41:14 in=s@41:19 routes=qual(n@7:11->n::S@8:8)
-42:12-42:13  nns  'n' -> n@7:11 in=use_dep@41:6
+42:12-42:13  nns  'n' -> n@7:11 in=use_dep@41:6 routes=ord(::->n@7:11)
 42:15-42:16  type  'S' -> n::S@8:8 q=42:12 in=use_dep@41:6 routes=qual(n@7:11->n::S@8:8)
 42:3-42:11  expr  'dep_conv' -> dep_conv<n::S, int>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns= routes=ord(::->dep_conv@29:36)
 42:18-42:19  expr  'i' -> i@41:26 in=use_dep@41:6

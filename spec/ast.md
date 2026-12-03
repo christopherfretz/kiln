@@ -9416,6 +9416,9 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   member calls);
 - an unqualified non-call expression selecting a non-member function,
   such as `&f` or a function-to-pointer conversion;
+- an unqualified namespace or namespace-alias name at the head of a
+  nested-name-specifier or as the target of a using-directive or
+  namespace-alias definition (WP-4163);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
@@ -9444,11 +9447,12 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142).** Every namespace-qualified component
+**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
 whose lookup found a declaration has a route set, including a component
-in an overload set or an ambiguous lookup. The other in-scope rows
-have a route set once their lookup selected a function or recorded a
-failure. Other rows have no set. `route_state(id) -> RouteState`
+in an overload set or an ambiguous lookup. Every unqualified namespace
+or namespace-alias lookup in scope has a route set. The other in-scope
+rows have a route set once their lookup selected a function or recorded
+a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -9559,7 +9563,14 @@ substitution rows are `spec_route_selected` and `subst_route_selected`.
 
 An `Ordinary` route retains its `scope` and `udir` description. Its
 `path` records the ordered namespace steps, including the directives
-in `udir` even when there are no inline steps. An unnamed namespace's
+in `udir` even when there are no inline steps. Unqualified namespace
+name lookup records every distinct route to each retained declaration,
+with the same scope and path rules as ordinary function lookup. A
+namespace alias retains its own identity even when another alias or
+a namespace declaration denotes the same namespace. Both ordinary and
+qualified route sets preserve those distinct candidates. Selection
+matches the declaration selected by the row, including an alias
+independently of its target. An unnamed namespace's
 implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
 set on `d`. The dump prints a qualified route as
 `qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
@@ -9648,7 +9659,12 @@ as a qualified lookup that follows directives in the scope named by its
 qualifier ([namespace.qual]/2). Its first directive is active at the
 unqualified lookup site or in the namespace named by the qualifier.
 Later directives and the last nominated namespace follow `UdirPath`'s
-ordering above. Inline visibility alone adds no directive.
+ordering above. Inline visibility alone adds no directive. An unnamed
+namespace's implicit using-directive appears in the path when lookup
+follows it. For example, a lookup in `legacy` that uses a directive to
+`x` and finds a member of an unnamed namespace in `x` records the
+written directive followed by the implicit one. The terminal
+`using_directive(id)` can name that implicit directive.
 
 The row uses the first eligible directive chain in lookup discovery
 order to the declaration returned by lookup. The final nominated
@@ -9720,8 +9736,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** a complete qualified namespace route set is non-empty when
-  namespace lookup found a declaration, and empty for a miss.
+- **C1:** a complete set for qualified namespace lookup or for
+  unqualified lookup of a namespace or alias is non-empty when lookup
+  found a declaration, and empty for a miss.
   For the other route sets, `routes` is
   non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
@@ -9910,6 +9927,10 @@ specializations.
   `tests/conformance/basic.splice/qualified-route-splice.cpp`, and
   `route_presence_checks_reflected_namespace_specifiers` in
   `written_refs_accounting.rs`.
+  Unqualified namespace routes and distinct qualified aliases
+  (WP-4163) are covered by `ordinary-namespace-alias-paths.cpp`,
+  `ordinary-namespace-routes.cpp`, `qualified-route-distinct-aliases.cpp`,
+  and the namespace presence checks in `written_refs_accounting.rs`.
 
 ### 18.17 Lookup-time marks (WP-3918)
 

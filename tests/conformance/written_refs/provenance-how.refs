@@ -1,4 +1,4 @@
-13:18-13:20  nns  'ns' -> ns@7:11 in=Derived@13:8
+13:18-13:20  nns  'ns' -> ns@7:11 in=Derived@13:8 routes=ord(::->ns@7:11)
 13:22-13:26  base  'Base' -> ns::Base@8:8 q=13:18 in=Derived@13:8 routes=qual(ns@7:11->ns::Base@8:8)
 17:3-17:10  type  'Derived' -> Derived@13:8 in=Derived::self@17:12 how=injected
 14:15-14:19  mem-init  'Base' -> ns::Base@8:8 in=Derived::Derived@14:3 how=injected
@@ -29,7 +29,7 @@
 35:37-35:38  expr  'd' -> d@34:17 in=r@35:7
 35:39-35:41  member  'bm' -> ns::Base::bm@10:7 in=r@35:7
 35:44-35:45  expr  'd' -> d@34:17 in=r@35:7
-35:46-35:48  nns  'ns' -> ns@7:11 in=r@35:7
+35:46-35:48  nns  'ns' -> ns@7:11 in=r@35:7 routes=ord(::->ns@7:11)
 35:50-35:54  nns  'Base' -> ns::Base@8:8 q=35:46 in=r@35:7 routes=qual(ns@7:11->ns::Base@8:8)
 35:56-35:58  member  'bm' -> ns::Base::bm@10:7 q=35:50 in=r@35:7
 35:63-35:65  nns  'ns' -> ns@7:11 q=::35:61 in=r@35:7 routes=qual(::->ns@7:11)

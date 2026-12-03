@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4163)
+
+- Written-reference routes cover unqualified namespace names and namespace
+  aliases, including every distinct using-directive path to each retained
+  declaration.
+
 ### Added (WP-4142)
 
 - Written-reference routes record namespace-qualified lookup, including

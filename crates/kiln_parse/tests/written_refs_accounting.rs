@@ -2109,12 +2109,12 @@ fn pattern_nodes_join_definition_sets() {
 
 /// What [`verify_routes_and_bringers_in`] checked in one TU: the ADL sets,
 /// the complete route sets, the rows requiring a route set (P), incomplete
-/// namespace-qualified route sets, and the violations.
+/// namespace lookup route sets, and the violations.
 struct RouteCheck {
     adl: usize,
     routes: usize,
     presence: usize,
-    incomplete_qualified: Vec<String>,
+    incomplete_namespace: Vec<String>,
     found_decl: usize,
     bad: Vec<String>,
 }
@@ -2130,7 +2130,8 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
 /// unqualified function name, operator, or literal operator that selects
 /// a non-member function has a route set (WP-3962), as does every
-/// resolved namespace-qualified name (WP-4142). Allocation and
+/// resolved namespace-qualified name (WP-4142) and unqualified namespace
+/// name or namespace alias (WP-4163). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
 /// `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
@@ -2289,8 +2290,14 @@ fn verify_routes_and_bringers_in(
         })
     };
 
+    let is_namespace_name = |entity: Option<kiln_ast::DeclId>| {
+        entity.is_some_and(|d| {
+            matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        })
+    };
+
     let mut presence_checked = 0usize;
-    let mut incomplete_qualified = Vec::new();
+    let mut incomplete_namespace = Vec::new();
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
@@ -2321,13 +2328,17 @@ fn verify_routes_and_bringers_in(
                 QualLink::Specifier => refs.specifier_namespace(w).is_some(),
                 QualLink::None => false,
             };
-        if qualified && state == RouteState::Incomplete {
+        let ordinary_namespace = !class_lookup
+            && r.flags & REF_MEMBER == 0
+            && r.qualifier.link() == QualLink::None
+            && is_namespace_name(entity);
+        if (qualified || ordinary_namespace) && state == RouteState::Incomplete {
             let at = sm.line_col(sm.spelling_loc(r.range.lo)).map_or_else(
                 || "unknown position".to_owned(),
                 |lc| format!("{}:{}:{}", sm.file_name(lc.file), lc.line, lc.col),
             );
             let spelling = sm.span_text(r.range).unwrap_or("");
-            incomplete_qualified.push(format!("{at}: {label} {:?} {spelling:?}", r.role));
+            incomplete_namespace.push(format!("{at}: {label} {:?} {spelling:?}", r.role));
         }
 
         let Some(e) = entity else { return };
@@ -2338,13 +2349,15 @@ fn verify_routes_and_bringers_in(
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && is_nonmember_fn(entity);
-        if !oper && !name && !qualified {
+        if !oper && !name && !qualified && !ordinary_namespace {
             return;
         }
         presence_checked += 1;
         if state == RouteState::NotInScope {
             let what = if qualified {
                 "namespace-qualified reference"
+            } else if ordinary_namespace {
+                "unqualified namespace reference"
             } else if name {
                 "unqualified function reference"
             } else {
@@ -2419,18 +2432,19 @@ fn verify_routes_and_bringers_in(
         if complete {
             route_checked += 1;
             let nonmember = is_nonmember_fn(entity);
-            // C1: an ordinary or ADL route must select a non-member function.
-            // Qualified namespace routes can also name types, variables, or an
-            // overload set whose selected entity is not yet known.
+            let namespace = is_namespace_name(entity);
+            // C1: ordinary paths can name non-member functions and namespaces
+            // or namespace aliases. Qualified paths can also name types,
+            // variables, or an overload set without a selection yet.
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
-            if nonmember && routes.is_empty() {
+            if (nonmember || namespace) && routes.is_empty() {
                 bad.push(format!(
-                    "{label}: C1 violated: non-member {entity:?} has empty complete routes"
+                    "{label}: C1 violated: non-member function or namespace {entity:?} has empty complete routes"
                 ));
             }
-            if !nonmember && !qualified && !routes.is_empty() {
+            if !nonmember && !namespace && !qualified && !routes.is_empty() {
                 bad.push(format!(
-                    "{label}: C1 violated: non-nonmember {entity:?} ({how:?}) has routes {routes:?}"
+                    "{label}: C1 violated: non-function, non-namespace {entity:?} ({how:?}) has routes {routes:?}"
                 ));
             }
             // C3: `how` agrees with presence of Ordinary vs ADL routes.
@@ -2795,7 +2809,7 @@ fn verify_routes_and_bringers_in(
         adl: adl_checked,
         routes: route_checked,
         presence: presence_checked,
-        incomplete_qualified,
+        incomplete_namespace,
         found_decl: found_decl_checked,
         bad,
     })
@@ -2878,7 +2892,7 @@ fn route_presence_checks_reflected_namespace_specifiers() {
     let c = verify_routes_and_bringers_in(Path::new("qualified-route-splice.cpp"), src, None)
         .expect("the reflection fixture compiles");
     assert_eq!(c.presence, 3);
-    assert!(c.incomplete_qualified.is_empty(), "{}", c.incomplete_qualified.join("\n"));
+    assert!(c.incomplete_namespace.is_empty(), "{}", c.incomplete_namespace.join("\n"));
     assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
 }
 
@@ -2895,19 +2909,19 @@ fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
         .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
     let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
     eprintln!(
-        "route invariants: {} ADL sets | {} complete route sets | {} rows checked for route presence | {} FoundDecl/Route pairs | {} incomplete namespace-qualified rows | {} violations",
+        "route invariants: {} ADL sets | {} complete route sets | {} rows checked for route presence | {} FoundDecl/Route pairs | {} incomplete namespace lookup rows | {} violations",
         c.adl,
         c.routes,
         c.presence,
         c.found_decl,
-        c.incomplete_qualified.len(),
+        c.incomplete_namespace.len(),
         c.bad.len()
     );
     assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
     assert!(
-        c.incomplete_qualified.is_empty(),
-        "incomplete namespace-qualified rows:\n{}",
-        c.incomplete_qualified.join("\n")
+        c.incomplete_namespace.is_empty(),
+        "incomplete namespace lookup rows:\n{}",
+        c.incomplete_namespace.join("\n")
     );
 }
 

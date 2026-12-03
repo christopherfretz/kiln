@@ -6,45 +6,45 @@
 17:12-17:17  nns  'Outer' -> n1::Outer@14:8 in=(anonymous)@17:21
 17:19-17:21  type  'In' -> n1::Outer::In@15:8 q=17:12 in=(anonymous)@17:21
 21:21-21:22  type  'P' -> n2::P@20:8 in=(anonymous)@21:22
-23:14-23:16  nns  'n2' -> n2@19:11 in=(anonymous)@23:19
+23:14-23:16  nns  'n2' -> n2@19:11 in=(anonymous)@23:19 routes=ord(::->n2@19:11)
 23:18-23:19  type  'P' -> n2::P@20:8 q=23:14 in=(anonymous)@23:19 routes=qual(n2@19:11->n2::P@20:8)
-29:30-29:32  nns  'n3' -> n3@24:11 in=(anonymous)@29:40
+29:30-29:32  nns  'n3' -> n3@24:11 in=(anonymous)@29:40 routes=ord(::->n3@24:11)
 29:38-29:39  type  'T' -> T@29:17 in=(anonymous)@29:40
 29:34-29:37  template  'Box' -> n3::Box@25:27 q=29:30 in=(anonymous)@29:40 routes=qual(n3@24:11->n3::Box@25:27)
 33:20-33:21  type  'H' -> n5::H@32:8 in=(anonymous)@33:21 how=injected
 38:11-38:12  type  'T' -> n6::T@37:8 in=(anonymous)@38:12
-40:7-40:9  nns  'n6' -> n6@36:11 in=both@40:11
+40:7-40:9  nns  'n6' -> n6@36:11 in=both@40:11 routes=ord(::->n6@36:11)
 40:11-40:15  using-decl  'both' -> n6::both@38:6 q=40:7 in=both@40:11 routes=qual(n6@36:11->n6::both@38:6)
 43:13-43:14  type  'U' -> n7::U@42:8 in=(anonymous)@43:14
-45:17-45:19  using-directive  'n7' -> n7@41:11 in=using-directive@45:1
+45:17-45:19  using-directive  'n7' -> n7@41:11 in=using-directive@45:1 routes=ord(::->n7@41:11)
 50:9-50:10  type  'I' -> n8::I@48:8 in=(anonymous)@50:10
-55:13-55:15  nns  'n1' -> n1@8:11 in=(anonymous)@55:18
+55:13-55:15  nns  'n1' -> n1@8:11 in=(anonymous)@55:18 routes=ord(::->n1@8:11)
 55:17-55:18  type  'S' -> n1::S@9:8 q=55:13 in=(anonymous)@55:18 routes=qual(n1@8:11->n1::S@9:8)
-58:10-58:12  nns  'n1' -> n1@8:11 in=s@58:16
+58:10-58:12  nns  'n1' -> n1@8:11 in=s@58:16 routes=ord(::->n1@8:11)
 58:14-58:15  type  'S' -> n1::S@9:8 q=58:10 in=s@58:16 routes=qual(n1@8:11->n1::S@9:8)
 58:21-58:25  expr  'take' -> M::take@55:8 in=M::g@58:8 routes=none
 58:26-58:27  expr  's' -> s@58:16 in=M::g@58:8
-61:12-61:14  nns  'n1' -> n1@8:11 in=s@61:18
+61:12-61:14  nns  'n1' -> n1@8:11 in=s@61:18 routes=ord(::->n1@8:11)
 61:16-61:17  type  'S' -> n1::S@9:8 q=61:12 in=s@61:18 routes=qual(n1@8:11->n1::S@9:8)
-61:21-61:23  nns  'n3' -> n3@24:11 in=bx@61:36
-61:29-61:31  nns  'n4' -> n4@27:11 in=bx@61:36
+61:21-61:23  nns  'n3' -> n3@24:11 in=bx@61:36 routes=ord(::->n3@24:11)
+61:29-61:31  nns  'n4' -> n4@27:11 in=bx@61:36 routes=ord(::->n4@27:11)
 61:33-61:34  type  'Q' -> n4::Q@28:8 q=61:29 in=bx@61:36 routes=qual(n4@27:11->n4::Q@28:8)
 61:25-61:28  template  'Box' -> n3::Box@25:27 q=61:21 in=bx@61:36 routes=qual(n3@24:11->n3::Box@25:27)
-61:40-61:42  nns  'n5' -> n5@31:11 in=h@61:46
+61:40-61:42  nns  'n5' -> n5@31:11 in=h@61:46 routes=ord(::->n5@31:11)
 61:44-61:45  type  'H' -> n5::H@32:8 q=61:40 in=h@61:46 routes=qual(n5@31:11->n5::H@32:8)
-61:49-61:51  nns  'n6' -> n6@36:11 in=t@61:55
+61:49-61:51  nns  'n6' -> n6@36:11 in=t@61:55 routes=ord(::->n6@36:11)
 61:53-61:54  type  'T' -> n6::T@37:8 q=61:49 in=t@61:55 routes=qual(n6@36:11->n6::T@37:8)
-61:58-61:60  nns  'n7' -> n7@41:11 in=u@61:64
+61:58-61:60  nns  'n7' -> n7@41:11 in=u@61:64 routes=ord(::->n7@41:11)
 61:62-61:63  type  'U' -> n7::U@42:8 q=61:58 in=u@61:64 routes=qual(n7@41:11->n7::U@42:8)
-61:67-61:69  nns  'n8' -> n8@46:11 in=i@61:73
+61:67-61:69  nns  'n8' -> n8@46:11 in=i@61:73 routes=ord(::->n8@46:11)
 61:71-61:72  type  'I' -> n8::I@48:8 q=61:67 in=i@61:73 routes=qual(n8@46:11,steps=inline:n8::v@47:18->n8::I@48:8)
 63:3-63:7  expr  'take' -> n1::take@10:6 in=calls@61:6 how=adl adl-ns=n1@8:11 adl-cls=n1::S@9:8 adl-bring=n1@8:11<-n1::S@9:8 routes=adl-ns(n1@8:11->n1::take@10:6)
 63:8-63:9  expr  's' -> s@61:18 in=calls@61:6
 66:3-66:6  expr  'tag' -> n1::tag@13:6 in=calls@61:6 how=adl adl-ns=n1@8:11 adl-enum=n1::E@12:6 adl-bring=n1@8:11<-n1::E@12:6 routes=adl-ns(n1@8:11->n1::tag@13:6)
-66:7-66:9  nns  'n1' -> n1@8:11 in=calls@61:6
+66:7-66:9  nns  'n1' -> n1@8:11 in=calls@61:6 routes=ord(::->n1@8:11)
 66:11-66:13  expr  'e0' -> n1::e0@12:10 q=66:7 in=calls@61:6 routes=qual(n1@8:11->n1::e0@12:10)
 69:3-69:8  expr  'inner' -> n1::inner@17:6 in=calls@61:6 how=adl adl-ns=n1@8:11 adl-cls=n1::Outer@14:8 adl-enum=n1::Outer::In@15:8 adl-bring=n1@8:11<-n1::Outer@14:8,n1::Outer::In@15:8 routes=adl-ns(n1@8:11->n1::inner@17:6)
-69:9-69:11  nns  'n1' -> n1@8:11 in=calls@61:6
+69:9-69:11  nns  'n1' -> n1@8:11 in=calls@61:6 routes=ord(::->n1@8:11)
 69:13-69:18  nns  'Outer' -> n1::Outer@14:8 q=69:9 in=calls@61:6 routes=qual(n1@8:11->n1::Outer@14:8)
 69:20-69:22  expr  'i0' -> n1::Outer::i0@15:13 q=69:13 in=calls@61:6
 72:3-72:8  expr  'apply' -> n2::apply@21:6 in=calls@61:6 how=adl adl-ns=n2@19:11 adl-cls=n2::P@20:8 adl-bring=n2@19:11<-n2::P@20:8 routes=adl-ns(n2@19:11->n2::apply@21:6)
@@ -68,5 +68,5 @@
 94:12-94:13  operator  '+' -> n1::operator+@11:3 in=calls@61:6 how=adl adl-ns=n1@8:11 adl-cls=n1::S@9:8 adl-bring=n1@8:11<-n1::S@9:8 routes=adl-ns(n1@8:11->n1::operator+@11:3) search=operator+:member+unqualified+adl(n1::operator+@11:3)
 99:29-99:30  type  'T' -> T@99:17 in=(anonymous)@99:30
 103:18-103:21  expr  'unn' -> n9::unn<(unnamed enum at provenance-adl.cpp:98:1)>@99:25 found=n9::unn@99:25 in=unnamed@103:6 how=adl adl-ns=n9@97:11 adl-enum=(anonymous)@98:1 adl-bring=n9@97:11<-(anonymous)@98:1 routes=adl-ns(n9@97:11->n9::unn@99:25)
-103:22-103:24  nns  'n9' -> n9@97:11 in=unnamed@103:6
+103:22-103:24  nns  'n9' -> n9@97:11 in=unnamed@103:6 routes=ord(::->n9@97:11)
 103:26-103:28  expr  'k0' -> n9::k0@98:8 q=103:22 in=unnamed@103:6 routes=qual(n9@97:11->n9::k0@98:8)

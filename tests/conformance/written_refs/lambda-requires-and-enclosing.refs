@@ -5,10 +5,10 @@
 30:37-30:38  type  'X' -> X@30:17 in=(anonymous)@30:38
 34:27-34:28  type  'T' -> T@34:17 in=t@34:29
 35:25-35:26  type  'U' -> U@35:22 in=u@35:27
-35:40-35:41  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
+35:40-35:41  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@35:13 routes=ord(::->n@17:11)
 35:45-35:46  type  'U' -> U@35:22 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 35:43-35:44  concept  'C' -> n::C@18:28 q=35:40 in=f(type-parameter-0-0)::(lambda)::operator()@35:13 routes=qual(n@17:11->n::C@18:28)
-35:51-35:52  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
+35:51-35:52  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@35:13 routes=ord(::->n@17:11)
 35:54-35:56  expr  'ov' -> (dependent) q=35:51 in=f(type-parameter-0-0)::(lambda)::operator()@35:13 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 35:54-35:56  expr  'ov' def=n::ov@27:15
 35:54-35:56  expr  'ov' def=n::ov@28:15
@@ -20,7 +20,7 @@
 35:82-35:83  member  'm' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 35:82-35:83  member  'm' -> n::A::m@22:17 spec=f(A)::(lambda)::operator()@35:13
 35:99-35:100  expr  'u' -> u@35:27 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
-36:36-36:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
+36:36-36:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@36:14 routes=ord(::->n@17:11)
 36:41-36:42  type  'U' -> U@36:23 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
 36:39-36:40  concept  'C' -> n::C@18:28 q=36:36 in=f(type-parameter-0-0)::(lambda)::operator()@36:14 routes=qual(n@17:11->n::C@18:28)
 36:47-36:52  expr  'adl_f' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@36:14 def=1+adl
@@ -31,9 +31,9 @@
 36:58-36:59  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@36:14 how=builtin names=operator>,operator<=> routes=none
 36:64-36:65  type  'U' -> U@36:23 in=u@36:66
 36:78-36:79  expr  'u' -> u@36:66 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
-37:41-37:42  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:41-37:42  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=ord(::->n@17:11)
 37:44-37:45  expr  'g' -> n::g@25:15 q=37:41 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=qual(n@17:11->n::g@25:15),qual(n@17:11->n::g@26:15)
-37:51-37:52  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:51-37:52  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=ord(::->n@17:11)
 37:54-37:56  expr  'ov' -> (dependent) q=37:51 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 37:54-37:56  expr  'ov' def=n::ov@27:15
 37:54-37:56  expr  'ov' def=n::ov@28:15
@@ -47,7 +47,7 @@
 37:70-37:71  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 would-be-dep
 37:62-37:63  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:62-37:63  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-37:75-37:76  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:75-37:76  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=ord(::->n@17:11)
 37:78-37:80  expr  'ft' -> (dependent) q=37:75 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 routes=qual(n@17:11->n::ft@30:34) def=1
 37:78-37:80  expr  'ft' def=n::ft@30:34
 37:78-37:80  expr  'ft' -> n::ft<n::A>@30:34 found=n::ft@30:34 spec=f<n::A>@34:25 routes=qual(n@17:11->n::ft@30:34)
@@ -75,7 +75,7 @@
 37:115-37:116  member  'm' -> n::A::m@22:17 spec=f(A)::(lambda)::operator()<n::A>@37:20
 37:111-37:112  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:111-37:112  operator  '+' -> (builtin) spec=f(A)::(lambda)::operator()<n::A>@37:20 how=builtin routes=none
-38:40-38:41  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@38:20
+38:40-38:41  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@38:20 routes=ord(::->n@17:11)
 38:43-38:44  expr  'g' -> (dependent) q=38:40 in=f(type-parameter-0-0)::(lambda)::operator()@38:20 routes=qual(n@17:11->n::g@25:15),qual(n@17:11->n::g@26:15) def=2
 38:43-38:44  expr  'g' def=n::g@25:15
 38:43-38:44  expr  'g' def=n::g@26:15
@@ -84,7 +84,7 @@
 38:52-38:53  expr  'x' -> x@38:28 in=f(type-parameter-0-0)::(lambda)::operator()@38:20
 38:50-38:51  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@38:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 38:50-38:51  operator  '+' -> (builtin) spec=f(A)::(lambda)::operator()<int>@38:20 how=builtin routes=none
-39:49-39:50  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@39:29
+39:49-39:50  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@39:29 routes=ord(::->n@17:11)
 39:52-39:53  expr  'g' -> (dependent) q=39:49 in=f(type-parameter-0-0)::(lambda)::operator()@39:29 routes=qual(n@17:11->n::g@25:15),qual(n@17:11->n::g@26:15) def=2
 39:52-39:53  expr  'g' def=n::g@25:15
 39:52-39:53  expr  'g' def=n::g@26:15
@@ -95,7 +95,7 @@
 41:14-41:15  nns  'T' -> T@34:17 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:17-41:19  type  'ty' -> (dependent) q=41:14 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:17-41:19  type  'ty' -> n::A::ty@20:9 spec=f<n::A>@34:25
-41:24-41:25  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
+41:24-41:25  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 routes=ord(::->n@17:11)
 41:27-41:29  expr  'ov' -> (dependent) q=41:24 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 41:27-41:29  expr  'ov' def=n::ov@27:15
 41:27-41:29  expr  'ov' def=n::ov@28:15
@@ -107,7 +107,7 @@
 41:43-41:44  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 would-be-dep
 41:35-41:36  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 41:35-41:36  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-41:48-41:49  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
+41:48-41:49  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 routes=ord(::->n@17:11)
 41:51-41:53  expr  'ft' -> (dependent) q=41:48 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 routes=qual(n@17:11->n::ft@30:34) def=1
 41:51-41:53  expr  'ft' def=n::ft@30:34
 41:51-41:53  expr  'ft' -> n::ft<n::A>@30:34 found=n::ft@30:34 spec=f<n::A>@34:25 routes=qual(n@17:11->n::ft@30:34)
@@ -133,10 +133,10 @@
 42:12-42:13  expr  'v' -> (lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 in=f(type-parameter-0-0)::(lambda)::operator()@40:22
 42:16-42:17  expr  'x' -> x@40:31 in=f(type-parameter-0-0)::(lambda)::operator()@40:22
 42:14-42:15  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@40:22 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-44:35-44:36  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
+44:35-44:36  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@44:13 routes=ord(::->n@17:11)
 44:40-44:41  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 44:38-44:39  concept  'C' -> n::C@18:28 q=44:35 in=f(type-parameter-0-0)::(lambda)::operator()@44:13 routes=qual(n@17:11->n::C@18:28)
-44:46-44:47  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
+44:46-44:47  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@44:13 routes=ord(::->n@17:11)
 44:49-44:51  expr  'ov' -> (dependent) q=44:46 in=f(type-parameter-0-0)::(lambda)::operator()@44:13 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 44:49-44:51  expr  'ov' def=n::ov@27:15
 44:49-44:51  expr  'ov' def=n::ov@28:15
@@ -148,20 +148,20 @@
 44:77-44:78  member  'm' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 44:77-44:78  member  'm' -> n::A::m@22:17 spec=f(A)::(lambda)::operator()@44:13
 44:94-44:95  expr  'x' -> x@44:22 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
-45:44-45:45  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
+45:44-45:45  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@45:22 routes=ord(::->n@17:11)
 45:49-45:50  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
 45:47-45:48  concept  'C' -> n::C@18:28 q=45:44 in=f(type-parameter-0-0)::(lambda)::operator()@45:22 routes=qual(n@17:11->n::C@18:28)
-45:55-45:56  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
+45:55-45:56  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@45:22 routes=ord(::->n@17:11)
 45:58-45:60  expr  'ov' -> (dependent) q=45:55 in=f(type-parameter-0-0)::(lambda)::operator()@45:22 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 45:58-45:60  expr  'ov' def=n::ov@27:15
 45:58-45:60  expr  'ov' def=n::ov@28:15
 45:61-45:62  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
 45:66-45:67  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@45:22 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 45:80-45:81  expr  'x' -> x@45:31 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
-46:36-46:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
+46:36-46:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=ord(::->n@17:11)
 46:41-46:42  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:39-46:40  concept  'C' -> n::C@18:28 q=46:36 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=qual(n@17:11->n::C@18:28)
-46:47-46:48  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
+46:47-46:48  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=ord(::->n@17:11)
 46:50-46:52  expr  'ov' -> (dependent) q=46:47 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 46:50-46:52  expr  'ov' def=n::ov@27:15
 46:50-46:52  expr  'ov' def=n::ov@28:15
@@ -169,7 +169,7 @@
 46:53-46:54  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:58-46:59  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@46:14 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 46:58-46:59  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@46:14 how=builtin names=operator>,operator<=> routes=none
-46:65-46:66  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
+46:65-46:66  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=ord(::->n@17:11)
 46:68-46:70  expr  'ov' -> (dependent) q=46:65 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 46:68-46:70  expr  'ov' def=n::ov@27:15
 46:68-46:70  expr  'ov' def=n::ov@28:15
@@ -180,7 +180,7 @@
 46:82-46:83  type  'U' -> U@46:23 in=u@46:84
 46:96-46:97  expr  'u' -> u@46:84 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 47:29-47:30  type  'U' -> U@47:26 in=u@47:31
-47:44-47:45  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@47:17
+47:44-47:45  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@47:17 routes=ord(::->n@17:11)
 47:47-47:49  expr  'ov' -> (dependent) q=47:44 in=f(type-parameter-0-0)::(lambda)::operator()@47:17 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 47:47-47:49  expr  'ov' def=n::ov@27:15
 47:47-47:49  expr  'ov' def=n::ov@28:15
@@ -189,9 +189,9 @@
 47:55-47:56  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@47:17 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 47:55-47:56  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator auto (*)(type-parameter-0-0)@47:17 how=builtin names=operator>,operator<=> routes=none
 47:69-47:70  expr  'u' -> u@47:31 in=f(type-parameter-0-0)::(lambda)::operator()@47:17
-48:3-48:4  nns  'n' -> n@17:11 in=fp@48:10
+48:3-48:4  nns  'n' -> n@17:11 in=fp@48:10 routes=ord(::->n@17:11)
 48:6-48:7  type  'A' -> n::A@19:8 q=48:3 in=fp@48:10 routes=qual(n@17:11->n::A@19:8)
-48:14-48:15  nns  'n' -> n@17:11 in=(anonymous)@48:18
+48:14-48:15  nns  'n' -> n@17:11 in=(anonymous)@48:18 routes=ord(::->n@17:11)
 48:17-48:18  type  'A' -> n::A@19:8 q=48:14 in=(anonymous)@48:18 routes=qual(n@17:11->n::A@19:8)
 48:22-48:28  expr  'l_conv' -> l_conv@47:8 in=fp@48:10
 49:38-49:39  nns  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@49:16
@@ -231,16 +231,16 @@
 60:3-60:8  expr  'l_ret' -> l_ret@49:8 in=f@34:25
 60:8-60:9  operator  '(' -> (dependent) close=60:10 in=f@34:25 search=operator():per-instantiation(member,conversions)
 60:8-60:9  operator  '(' -> f(A)::(lambda)::operator()<int>@49:16 found=f(A)::(lambda)::operator()@49:16 spec=f<n::A>@34:25 how=member routes=none search=operator():member+conversions
-62:17-62:18  nns  'n' -> n@17:11 in=(tu)
+62:17-62:18  nns  'n' -> n@17:11 in=(tu) routes=ord(::->n@17:11)
 62:20-62:21  type  'A' -> n::A@19:8 q=62:17 in=(tu) routes=qual(n@17:11->n::A@19:8)
 62:15-62:16  spec-target  'f' -> f@34:25 in=(tu)
-62:23-62:24  nns  'n' -> n@17:11 in=(anonymous)@62:27
+62:23-62:24  nns  'n' -> n@17:11 in=(anonymous)@62:27 routes=ord(::->n@17:11)
 62:26-62:27  type  'A' -> n::A@19:8 q=62:23 in=(anonymous)@62:27 routes=qual(n@17:11->n::A@19:8)
 65:26-65:27  type  'U' -> U@65:23 in=u@65:28
-65:41-65:42  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@65:14
+65:41-65:42  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@65:14 routes=ord(::->n@17:11)
 65:46-65:47  type  'U' -> U@65:23 in=non_templ()::(lambda)::operator()@65:14
 65:44-65:45  concept  'C' -> n::C@18:28 q=65:41 in=non_templ()::(lambda)::operator()@65:14 routes=qual(n@17:11->n::C@18:28)
-65:52-65:53  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@65:14
+65:52-65:53  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@65:14 routes=ord(::->n@17:11)
 65:55-65:57  expr  'ov' -> (dependent) q=65:52 in=non_templ()::(lambda)::operator()@65:14 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 65:55-65:57  expr  'ov' def=n::ov@27:15
 65:55-65:57  expr  'ov' def=n::ov@28:15
@@ -249,7 +249,7 @@
 65:63-65:64  operator  '>' -> (dependent) in=non_templ()::(lambda)::operator()@65:14 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 65:63-65:64  operator  '>' -> (builtin) spec=non_templ()::(lambda)::operator()@65:14 how=builtin names=operator>,operator<=> routes=none
 65:77-65:78  expr  'u' -> u@65:28 in=non_templ()::(lambda)::operator()@65:14
-66:36-66:37  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@66:14
+66:36-66:37  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@66:14 routes=ord(::->n@17:11)
 66:41-66:42  type  'U' -> U@66:23 in=non_templ()::(lambda)::operator()@66:14
 66:39-66:40  concept  'C' -> n::C@18:28 q=66:36 in=non_templ()::(lambda)::operator()@66:14 routes=qual(n@17:11->n::C@18:28)
 66:47-66:52  expr  'adl_f' -> (dependent) in=non_templ()::(lambda)::operator()@66:14 def=1+adl
@@ -261,24 +261,24 @@
 66:64-66:65  type  'U' -> U@66:23 in=u@66:66
 66:78-66:79  expr  'u' -> u@66:66 in=non_templ()::(lambda)::operator()@66:14
 67:26-67:27  type  'U' -> U@67:23 in=u@67:28
-67:40-67:41  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@67:14
+67:40-67:41  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@67:14 routes=ord(::->n@17:11)
 67:43-67:44  concept  'C' -> n::C@18:28 q=67:40 in=non_templ()::(lambda)::operator()@67:14 routes=qual(n@17:11->n::C@18:28)
 67:59-67:60  expr  'u' -> u@67:28 in=non_templ()::(lambda)::operator()@67:14
 68:3-68:6  expr  'nl1' -> nl1@65:8 in=non_templ@64:6
-68:7-68:8  nns  'n' -> n@17:11 in=non_templ@64:6
+68:7-68:8  nns  'n' -> n@17:11 in=non_templ@64:6 routes=ord(::->n@17:11)
 68:10-68:11  type  'A' -> n::A@19:8 q=68:7 in=non_templ@64:6 routes=qual(n@17:11->n::A@19:8)
 68:6-68:7  operator  '(' -> non_templ()::(lambda)::operator()<n::A>@65:14 found=non_templ()::(lambda)::operator()@65:14 close=68:13 in=non_templ@64:6 how=member routes=none search=operator():member+conversions
 69:3-69:6  expr  'nl2' -> nl2@66:8 in=non_templ@64:6
-69:7-69:8  nns  'n' -> n@17:11 in=non_templ@64:6
+69:7-69:8  nns  'n' -> n@17:11 in=non_templ@64:6 routes=ord(::->n@17:11)
 69:10-69:11  type  'A' -> n::A@19:8 q=69:7 in=non_templ@64:6 routes=qual(n@17:11->n::A@19:8)
 69:6-69:7  operator  '(' -> non_templ()::(lambda)::operator()<n::A>@66:14 found=non_templ()::(lambda)::operator()@66:14 close=69:13 in=non_templ@64:6 how=member routes=none search=operator():member+conversions
 70:3-70:6  expr  'nl3' -> nl3@67:8 in=non_templ@64:6
 70:6-70:7  operator  '(' -> non_templ()::(lambda)::operator()<int>@67:14 found=non_templ()::(lambda)::operator()@67:14 close=70:8 in=non_templ@64:6 how=member routes=none search=operator():member+conversions
 73:32-73:33  type  'T' -> T@73:17 in=t@73:34
-74:38-74:39  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
+74:38-74:39  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 routes=ord(::->n@17:11)
 74:43-74:44  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
 74:41-74:42  concept  'C' -> n::C@18:28 q=74:38 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 routes=qual(n@17:11->n::C@18:28)
-74:49-74:50  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
+74:49-74:50  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 routes=ord(::->n@17:11)
 74:52-74:54  expr  'ov' -> (dependent) q=74:49 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 74:52-74:54  expr  'ov' def=n::ov@27:15
 74:52-74:54  expr  'ov' def=n::ov@28:15
@@ -286,7 +286,7 @@
 74:55-74:56  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
 74:60-74:61  operator  '>' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 74:60-74:61  operator  '>' -> (builtin) spec=nested(A)::(lambda)::operator()@74:16 how=builtin names=operator>,operator<=> routes=none
-75:40-75:41  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
+75:40-75:41  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 routes=ord(::->n@17:11)
 75:45-75:46  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 75:43-75:44  concept  'C' -> n::C@18:28 q=75:40 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 routes=qual(n@17:11->n::C@18:28)
 75:62-75:63  expr  'x' -> x@74:25 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
@@ -295,7 +295,7 @@
 75:69-75:70  expr  'y' -> y@75:27 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 75:71-75:72  member  'm' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 75:71-75:72  member  'm' -> n::A::m@22:17 spec=nested(A)::(lambda)::operator()(A)::(lambda)::operator()@75:18
-76:14-76:15  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
+76:14-76:15  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 routes=ord(::->n@17:11)
 76:17-76:19  expr  'ov' -> (dependent) q=76:14 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 76:17-76:19  expr  'ov' def=n::ov@27:15
 76:17-76:19  expr  'ov' def=n::ov@28:15
@@ -318,7 +318,7 @@
 82:16-82:17  nns  'T' -> T@73:17 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
 82:19-82:21  type  'ty' -> (dependent) q=82:16 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
 82:19-82:21  type  'ty' -> n::A::ty@20:9 spec=nested<n::A>@73:25
-82:26-82:27  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
+82:26-82:27  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22 routes=ord(::->n@17:11)
 82:29-82:31  expr  'ov' -> (dependent) q=82:26 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 82:29-82:31  expr  'ov' def=n::ov@27:15
 82:29-82:31  expr  'ov' def=n::ov@28:15
@@ -341,15 +341,15 @@
 89:9-89:10  expr  't' -> t@73:34 in=nested@73:25
 89:8-89:9  operator  '(' -> (dependent) close=89:10 in=nested@73:25 search=operator():per-instantiation(member,conversions)
 89:8-89:9  operator  '(' -> nested(A)::(lambda)::operator()<n::A>@74:16 found=nested(A)::(lambda)::operator()@74:16 spec=nested<n::A>@73:25 how=member routes=none search=operator():member+conversions
-91:22-91:23  nns  'n' -> n@17:11 in=(tu)
+91:22-91:23  nns  'n' -> n@17:11 in=(tu) routes=ord(::->n@17:11)
 91:25-91:26  type  'A' -> n::A@19:8 q=91:22 in=(tu) routes=qual(n@17:11->n::A@19:8)
 91:15-91:21  spec-target  'nested' -> nested@73:25 in=(tu)
-91:28-91:29  nns  'n' -> n@17:11 in=(anonymous)@91:32
+91:28-91:29  nns  'n' -> n@17:11 in=(anonymous)@91:32 routes=ord(::->n@17:11)
 91:31-91:32  type  'A' -> n::A@19:8 q=91:28 in=(anonymous)@91:32 routes=qual(n@17:11->n::A@19:8)
-95:13-95:14  nns  'n' -> n@17:11 in=(anonymous)@95:17
+95:13-95:14  nns  'n' -> n@17:11 in=(anonymous)@95:17 routes=ord(::->n@17:11)
 95:16-95:17  type  'A' -> n::A@19:8 q=95:13 in=(anonymous)@95:17 routes=qual(n@17:11->n::A@19:8)
 96:12-96:13  type  'T' -> T@93:17 in=t@96:14
-104:44-104:45  nns  'n' -> n@17:11 in=Box::(lambda)::operator()@104:24
+104:44-104:45  nns  'n' -> n@17:11 in=Box::(lambda)::operator()@104:24 routes=ord(::->n@17:11)
 104:47-104:49  expr  'ov' -> (dependent) q=104:44 in=Box::(lambda)::operator()@104:24 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 104:47-104:49  expr  'ov' def=n::ov@27:15
 104:47-104:49  expr  'ov' def=n::ov@28:15
@@ -360,7 +360,7 @@
 104:55-104:56  operator  '+' -> (builtin) spec=Box<n::A>::run_def(int)::(lambda)::operator()<int>@104:24 how=builtin routes=none
 104:61-104:62  operator  '(' -> (dependent) close=104:63 in=a@104:20 search=operator():per-instantiation(member,conversions)
 104:61-104:62  operator  '(' -> Box<n::A>::run_def(int)::(lambda)::operator()<int>@104:24 found=Box<n::A>::run_def(int)::(lambda)::operator()@104:24 spec=Box<n::A>::run_def@104:8 how=member routes=none search=operator():member+conversions
-105:33-105:34  nns  'n' -> n@17:11 in=Box::(lambda)::operator()@105:13
+105:33-105:34  nns  'n' -> n@17:11 in=Box::(lambda)::operator()@105:13 routes=ord(::->n@17:11)
 105:36-105:38  expr  'ov' -> (dependent) q=105:33 in=Box::(lambda)::operator()@105:13 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 105:36-105:38  expr  'ov' def=n::ov@27:15
 105:36-105:38  expr  'ov' def=n::ov@28:15
@@ -371,12 +371,12 @@
 105:44-105:45  operator  '+' -> (builtin) spec=Box<n::A>::(lambda)::operator()<int>@105:13 how=builtin routes=none
 105:50-105:51  operator  '(' -> (dependent) close=105:52 in=Box::dmi@105:7 search=operator():per-instantiation(member,conversions)
 105:50-105:51  operator  '(' -> Box<n::A>::(lambda)::operator()<int>@105:13 found=Box<n::A>::(lambda)::operator()@105:13 spec=Box<n::A>::dmi@105:7 how=member routes=none search=operator():member+conversions
-97:38-97:39  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
+97:38-97:39  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 routes=ord(::->n@17:11)
 97:52-97:53  nns  'T' -> T@93:17 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
 97:55-97:57  type  'ty' -> (dependent) q=97:52 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
 97:55-97:57  type  'ty' -> n::A::ty@20:9 spec=Box<n::A>::run(A)::(lambda)::operator()@97:16
 97:41-97:42  concept  'C' -> n::C@18:28 q=97:38 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 routes=qual(n@17:11->n::C@18:28)
-97:62-97:63  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
+97:62-97:63  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 routes=ord(::->n@17:11)
 97:65-97:67  expr  'ov' -> (dependent) q=97:62 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 97:65-97:67  expr  'ov' def=n::ov@27:15
 97:65-97:67  expr  'ov' def=n::ov@28:15
@@ -391,7 +391,7 @@
 98:46-98:51  member  'mem_f' def=Box::mem_f@95:7
 98:46-98:51  member  'mem_f' -> Box<n::A>::mem_f@95:7 spec=Box<n::A>::run@96:8
 98:52-98:53  type  'T' -> T@93:17 in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16
-98:59-98:60  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16
+98:59-98:60  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16 routes=ord(::->n@17:11)
 98:62-98:64  expr  'ov' -> (dependent) q=98:59 in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 98:62-98:64  expr  'ov' def=n::ov@27:15
 98:62-98:64  expr  'ov' def=n::ov@28:15
@@ -401,12 +401,12 @@
 98:57-98:58  operator  '+' -> (builtin) spec=Box<n::A>::run@96:8 how=builtin routes=none
 98:72-98:73  expr  'x' -> x@98:28 in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16
 98:70-98:71  operator  '+' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-99:38-99:39  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
+99:38-99:39  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 routes=ord(::->n@17:11)
 99:52-99:53  nns  'T' -> T@93:17 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
 99:55-99:57  type  'ty' -> (dependent) q=99:52 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
 99:55-99:57  type  'ty' -> n::A::ty@20:9 spec=Box<n::A>::run(A)::(lambda)::operator()@99:16
 99:41-99:42  concept  'C' -> n::C@18:28 q=99:38 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 routes=qual(n@17:11->n::C@18:28)
-99:62-99:63  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
+99:62-99:63  nns  'n' -> n@17:11 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 routes=ord(::->n@17:11)
 99:65-99:67  expr  'ov' -> (dependent) q=99:62 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 routes=qual(n@17:11->n::ov@27:15),qual(n@17:11->n::ov@28:15) def=2
 99:65-99:67  expr  'ov' def=n::ov@27:15
 99:65-99:67  expr  'ov' def=n::ov@28:15
@@ -424,12 +424,12 @@
 102:8-102:9  operator  '(' -> (dependent) close=102:10 in=Box::run@96:8 search=operator():per-instantiation(member,conversions)
 102:8-102:9  operator  '(' -> Box<n::A>::run(A)::(lambda)::operator()<int>@99:16 found=Box<n::A>::run(A)::(lambda)::operator()@99:16 spec=Box<n::A>::run@96:8 how=member routes=none search=operator():member+conversions
 104:74-104:75  expr  'a' -> a@104:20 in=Box::run_def@104:8
-108:7-108:8  nns  'n' -> n@17:11 in=b@108:13
+108:7-108:8  nns  'n' -> n@17:11 in=b@108:13 routes=ord(::->n@17:11)
 108:10-108:11  type  'A' -> n::A@19:8 q=108:7 in=b@108:13 routes=qual(n@17:11->n::A@19:8)
 108:3-108:6  template  'Box' -> Box@93:27 in=b@108:13
 109:3-109:4  expr  'b' -> b@108:13 in=use_box@107:6
 109:5-109:8  member  'run' -> Box<n::A>::run@96:8 in=use_box@107:6
-109:9-109:10  nns  'n' -> n@17:11 in=use_box@107:6
+109:9-109:10  nns  'n' -> n@17:11 in=use_box@107:6 routes=ord(::->n@17:11)
 109:12-109:13  type  'A' -> n::A@19:8 q=109:9 in=use_box@107:6 routes=qual(n@17:11->n::A@19:8)
 110:3-110:4  expr  'b' -> b@108:13 in=use_box@107:6
 110:5-110:12  member  'run_def' -> Box<n::A>::run_def@104:8 in=use_box@107:6

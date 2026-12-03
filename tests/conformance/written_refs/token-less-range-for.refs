@@ -45,15 +45,15 @@
 38:15-38:18  type  'UIt' -> udir_ns::UIt@33:8 in=a@38:19
 38:32-38:33  expr  'a' -> a@38:19 in=udir_ns::operator*@38:5
 38:34-38:35  member  'p' -> udir_ns::UIt::p@34:8 in=udir_ns::operator*@38:5
-43:3-43:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::begin@43:16
+43:3-43:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::begin@43:16 routes=ord(::->udir_ns@32:11)
 43:12-43:15  type  'UIt' -> udir_ns::UIt@33:8 q=43:3 in=URange::begin@43:16 routes=qual(udir_ns@32:11->udir_ns::UIt@33:8)
-44:3-44:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::end@44:16
+44:3-44:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::end@44:16 routes=ord(::->udir_ns@32:11)
 44:12-44:15  type  'UIt' -> udir_ns::UIt@33:8 q=44:3 in=URange::end@44:16 routes=qual(udir_ns@32:11->udir_ns::UIt@33:8)
 43:34-43:35  expr  'a' -> URange::a@42:7 in=URange::begin@43:16
 44:32-44:33  expr  'a' -> URange::a@42:7 in=URange::end@44:16
-47:14-47:15  nns  'n' -> n@7:11 in=v@47:20
+47:14-47:15  nns  'n' -> n@7:11 in=v@47:20 routes=ord(::->n@7:11)
 47:17-47:18  type  'V' -> n::V@14:8 q=47:14 in=v@47:20 routes=qual(n@7:11->n::V@14:8)
-47:23-47:24  nns  'n' -> n@7:11 in=w@47:29
+47:23-47:24  nns  'n' -> n@7:11 in=w@47:29 routes=ord(::->n@7:11)
 47:26-47:27  type  'W' -> n::W@25:8 q=47:23 in=w@47:29 routes=qual(n@7:11->n::W@25:8)
 47:32-47:38  type  'URange' -> URange@41:8 in=u@47:40
 49:17-49:18  expr  'v' -> v@47:20 in=non_dep@47:6
@@ -65,11 +65,11 @@
 52:17-52:20  expr  'arr' -> arr@51:7 in=non_dep@47:6
 52:22-52:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 52:29-52:30  expr  'x' -> x@52:13 in=non_dep@47:6
-54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=using-directive@54:5
+54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=using-directive@54:5 routes=ord(::->udir_ns@32:11)
 55:19-55:20  expr  'u' -> u@47:40 in=non_dep@47:6
 55:22-55:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 55:29-55:30  expr  'x' -> x@55:15 in=non_dep@47:6
-59:1-59:2  nns  'n' -> n@7:11 in=global_v@59:6
+59:1-59:2  nns  'n' -> n@7:11 in=global_v@59:6 routes=ord(::->n@7:11)
 59:4-59:5  type  'V' -> n::V@14:8 q=59:1 in=global_v@59:6 routes=qual(n@7:11->n::V@14:8)
 60:33-60:34  type  'R' -> R@60:17 in=r@60:36
 62:17-62:25  expr  'global_v' -> global_v@59:6 in=dep_loop@60:24
@@ -83,9 +83,9 @@
 63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::V>@60:24 how=builtin routes=none
 63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::W>@60:24 how=builtin routes=none
 64:10-64:13  expr  'sum' -> sum@61:7 in=dep_loop@60:24
-67:14-67:15  nns  'n' -> n@7:11 in=v@67:20
+67:14-67:15  nns  'n' -> n@7:11 in=v@67:20 routes=ord(::->n@7:11)
 67:17-67:18  type  'V' -> n::V@14:8 q=67:14 in=v@67:20 routes=qual(n@7:11->n::V@14:8)
-67:23-67:24  nns  'n' -> n@7:11 in=w@67:29
+67:23-67:24  nns  'n' -> n@7:11 in=w@67:29 routes=ord(::->n@7:11)
 67:26-67:27  type  'W' -> n::W@25:8 q=67:23 in=w@67:29 routes=qual(n@7:11->n::W@25:8)
 69:3-69:11  expr  'dep_loop' -> dep_loop<n::V>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::V@14:8 adl-bring=n@7:11<-n::V@14:8 routes=ord(::->dep_loop@60:24)
 69:12-69:13  expr  'v' -> v@67:20 in=use_dep@67:6

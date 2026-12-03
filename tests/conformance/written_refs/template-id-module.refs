@@ -20,10 +20,10 @@ tid_mod.cppm:9:45-9:46  type  'T' -> T@tid_mod.cppm:7:17 in=tm::S::a@tid_mod.cpp
 tid_mod.cppm:9:43-9:44  expr  'v' -> tm::v@tid_mod.cppm:3:34 in=tm::S::a@tid_mod.cppm:9:7
 tid_mod.cppm:9:41-9:42  operator  '+' -> (dependent) in=tm::S::a@tid_mod.cppm:9:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 tid_mod.cppm:9:41-9:42  operator  '+' -> (builtin) spec=tm::S<int>::a@tid_mod.cppm:9:7 how=builtin routes=none
-11:20-11:22  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5
+11:20-11:22  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5 routes=ord(::->tm@tid_mod.cppm:2:18)
 11:24-11:25  expr  'g' -> tm::g<int>@tid_mod.cppm:6:24 found=tm::g@tid_mod.cppm:6:24 q=11:20 in=run@11:5 routes=qual(tm@tid_mod.cppm:2:18->tm::g@tid_mod.cppm:6:24)
-11:31-11:33  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5
+11:31-11:33  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5 routes=ord(::->tm@tid_mod.cppm:2:18)
 11:35-11:36  template  'S' -> tm::S@tid_mod.cppm:7:27 q=11:31 in=run@11:5 routes=qual(tm@tid_mod.cppm:2:18->tm::S@tid_mod.cppm:7:27)
 11:44-11:45  member  'a' -> tm::S<int>::a@tid_mod.cppm:9:7 in=run@11:5
-11:50-11:52  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5
+11:50-11:52  nns  'tm' -> tm@tid_mod.cppm:2:18 in=run@11:5 routes=ord(::->tm@tid_mod.cppm:2:18)
 11:54-11:55  expr  'v' -> tm::v@tid_mod.cppm:3:34 found=tm::v@tid_mod.cppm:3:34 q=11:50 in=run@11:5 routes=qual(tm@tid_mod.cppm:2:18->tm::v@tid_mod.cppm:3:34)

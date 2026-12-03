@@ -15585,7 +15585,15 @@ impl Sema<'_, '_> {
             Some((q, _)) => self.lookup_qualified(q, name, LookupKind::Nested),
             None => self.lookup_name(name, LookupKind::Nested),
         };
-        self.nested_name_from_found_written(prefix, name, &found, loc, require_complete)
+        let resolved =
+            self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
+        if prefix.is_none()
+            && let Some((_, d)) = resolved
+            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        {
+            self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
+        }
+        resolved
     }
 
     /// [`Sema::act_on_nested_name_spelled`] once lookup of `name` (after

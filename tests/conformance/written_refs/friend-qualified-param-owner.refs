@@ -2,16 +2,16 @@
 13:54-13:55  expr  'u' -> u@13:42 in=top_g@13:34
 13:56-13:57  member  'p' -> (dependent) in=top_g@13:34
 13:56-13:57  member  'p' -> legacy::C::p@40:7 spec=top_g<legacy::C>@13:34
-17:12-17:18  nns  'legacy' -> legacy@14:11 in=(anonymous)@17:21
+17:12-17:18  nns  'legacy' -> legacy@14:11 in=(anonymous)@17:21 routes=ord(::->legacy@14:11)
 17:20-17:21  type  'C' -> legacy::C@15:8 q=17:12 in=(anonymous)@17:21 routes=qual(legacy@14:11->legacy::C@15:8)
 20:36-20:37  type  'U' -> U@20:17 in=u@20:38
 20:50-20:51  expr  'u' -> u@20:38 in=acme::g@20:34
 20:52-20:53  member  'p' -> (dependent) in=acme::g@20:34
 20:52-20:53  member  'p' -> legacy::Box<int>::p@48:7 spec=acme::g<legacy::Box<int>>@20:34
 20:52-20:53  member  'p' -> legacy::C::p@40:7 spec=acme::g<legacy::C>@20:34
-21:7-21:13  nns  'legacy' -> legacy@14:11 in=(anonymous)@21:16
+21:7-21:13  nns  'legacy' -> legacy@14:11 in=(anonymous)@21:16 routes=ord(::->legacy@14:11)
 21:15-21:16  type  'C' -> legacy::C@15:8 q=21:7 in=(anonymous)@21:16 routes=qual(legacy@14:11->legacy::C@15:8)
-23:9-23:15  nns  'legacy' -> legacy@14:11 in=(anonymous)@23:18
+23:9-23:15  nns  'legacy' -> legacy@14:11 in=(anonymous)@23:18 routes=ord(::->legacy@14:11)
 23:17-23:18  type  'C' -> legacy::C@15:8 q=23:9 in=(anonymous)@23:18 routes=qual(legacy@14:11->legacy::C@15:8)
 24:29-24:30  type  'U' -> U@24:19 in=u@24:31
 25:30-25:31  type  'U' -> U@25:19 in=u@25:32
@@ -64,7 +64,7 @@
 53:51-53:52  expr  'u' -> u@53:39 in=outer::og@53:34
 53:53-53:54  member  'p' -> (dependent) in=outer::og@53:34
 53:53-53:54  member  'p' -> outer::inner::E::p@63:7 spec=outer::og<outer::inner::E>@53:34
-57:9-57:14  nns  'inner' -> outer::inner@54:11 in=(anonymous)@57:17
+57:9-57:14  nns  'inner' -> outer::inner@54:11 in=(anonymous)@57:17 routes=ord(outer@52:11->outer::inner@54:11)
 57:16-57:17  type  'E' -> outer::inner::E@55:8 q=57:9 in=(anonymous)@57:17 routes=qual(outer::inner@54:11->outer::inner::E@55:8)
 60:26-60:31  nns  'outer' -> outer@52:11 q=::60:24 in=outer::inner::E::@60:33 routes=qual(::->outer@52:11)
 60:33-60:35  elaborated  'og' -> outer::og@53:34 q=60:26 args=60:35-60:36 in=outer::inner::E::@60:33 routes=qual(outer@52:11->outer::og@53:34)
@@ -74,17 +74,17 @@
 61:24-61:26  elaborated  'of' -> outer::of@57:6 q=61:17 in=outer::inner::E::@61:24 routes=qual(outer@52:11->outer::of@57:6)
 68:17-68:21  nns  'acme' -> acme@19:11 q=::68:15 in=static_assert@68:1 routes=qual(::->acme@19:11)
 68:23-68:24  expr  'g' -> acme::g<C>@20:34 found=acme::g@20:34 q=68:17 in=static_assert@68:1 routes=qual(acme@19:11->acme::g@20:34)
-68:25-68:31  nns  'legacy' -> legacy@14:11 in=static_assert@68:1
+68:25-68:31  nns  'legacy' -> legacy@14:11 in=static_assert@68:1 routes=ord(::->legacy@29:11)
 68:33-68:34  type  'C' -> legacy::C@15:8 q=68:25 in=static_assert@68:1 routes=qual(legacy@14:11->legacy::C@30:8)
 69:17-69:22  expr  'top_g' -> top_g<C>@13:34 found=top_g@13:34 q=::69:15 in=static_assert@69:1 routes=qual(::->top_g@13:34)
-69:23-69:29  nns  'legacy' -> legacy@14:11 in=static_assert@69:1
+69:23-69:29  nns  'legacy' -> legacy@14:11 in=static_assert@69:1 routes=ord(::->legacy@29:11)
 69:31-69:32  type  'C' -> legacy::C@15:8 q=69:23 in=static_assert@69:1 routes=qual(legacy@14:11->legacy::C@30:8)
 70:17-70:21  nns  'acme' -> acme@19:11 q=::70:15 in=static_assert@70:1 routes=qual(::->acme@19:11)
 70:23-70:24  expr  'g' -> acme::g<Box<int>>@20:34 found=acme::g@20:34 q=70:17 in=static_assert@70:1 routes=qual(acme@19:11->acme::g@20:34)
-70:25-70:31  nns  'legacy' -> legacy@14:11 in=static_assert@70:1
+70:25-70:31  nns  'legacy' -> legacy@14:11 in=static_assert@70:1 routes=ord(::->legacy@29:11)
 70:33-70:36  template  'Box' -> legacy::Box@43:27 q=70:25 in=static_assert@70:1 routes=qual(legacy@14:11->legacy::Box@43:27)
 71:17-71:22  nns  'outer' -> outer@52:11 q=::71:15 in=static_assert@71:1 routes=qual(::->outer@52:11)
 71:24-71:26  expr  'og' -> outer::og<E>@53:34 found=outer::og@53:34 q=71:17 in=static_assert@71:1 routes=qual(outer@52:11->outer::og@53:34)
-71:27-71:32  nns  'outer' -> outer@52:11 in=static_assert@71:1
+71:27-71:32  nns  'outer' -> outer@52:11 in=static_assert@71:1 routes=ord(::->outer@52:11)
 71:34-71:39  nns  'inner' -> outer::inner@54:11 q=71:27 in=static_assert@71:1 routes=qual(outer@52:11->outer::inner@58:11)
 71:41-71:42  type  'E' -> outer::inner::E@55:8 q=71:34 in=static_assert@71:1 routes=qual(outer::inner@54:11->outer::inner::E@59:8)

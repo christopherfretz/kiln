@@ -1581,11 +1581,12 @@ impl Sema<'_, '_> {
         name: Symbol,
         loc: Loc,
     ) -> Found {
-        match qual {
-            Some(q) => {
-                self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Namespace, loc)
-            }
-            None => self.lookup_name(name, LookupKind::Namespace),
+        if let Some(q) = qual {
+            self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Namespace, loc)
+        } else {
+            let found = self.lookup_name(name, LookupKind::Namespace);
+            self.remember_written_namespace_walk(name, LookupKind::Namespace, loc, Some(&found));
+            found
         }
     }
 

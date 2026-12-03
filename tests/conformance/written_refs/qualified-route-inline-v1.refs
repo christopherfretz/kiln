@@ -1,3 +1,3 @@
-8:15-8:24  nns  'versioned' -> versioned@4:11 in=static_assert@8:1
+8:15-8:24  nns  'versioned' -> versioned@4:11 in=static_assert@8:1 routes=ord(::->versioned@4:11)
 8:26-8:30  expr  'read' -> versioned::read@5:37 q=8:15 in=static_assert@8:1 routes=qual(versioned@4:11,steps=inline:versioned::v1@5:18->versioned::read@5:37)
 10:15-10:19  expr  'read' -> versioned::read@5:37 in=static_assert@10:1 adl-ns= routes=ord(versioned@4:11,steps=inline:versioned::v1@5:18->versioned::read@5:37)

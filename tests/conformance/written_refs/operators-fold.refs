@@ -32,7 +32,7 @@
 29:34-29:35  type  'T' -> T@29:20 in=t@29:39
 29:52-29:53  expr  't' -> t@29:39 in=never@29:28
 29:54-29:55  operator  '+' -> (dependent) in=never@29:28 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-32:3-32:6  nns  'lib' -> lib@15:11 in=s@32:10
+32:3-32:6  nns  'lib' -> lib@15:11 in=s@32:10 routes=ord(::->lib@15:11)
 32:8-32:9  type  'S' -> lib::S@16:8 q=32:3 in=s@32:10 routes=qual(lib@15:11->lib::S@16:8)
 33:3-33:6  expr  'sum' -> sum<S, S, S>@24:28 found=sum@24:28 in=run@31:5 adl-ns=lib@15:11 adl-cls=lib::S@16:8 adl-bring=lib@15:11<-lib::S@16:8 routes=ord(::->sum@24:28)
 33:7-33:8  expr  's' -> s@32:10 in=run@31:5

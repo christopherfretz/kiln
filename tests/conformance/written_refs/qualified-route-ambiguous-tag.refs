@@ -1,8 +1,8 @@
-11:17-11:19  using-directive  'l1' -> l1@8:11 in=using-directive@11:1
-12:17-12:19  using-directive  'r1' -> r1@9:11 in=using-directive@12:1
-14:1-14:3  nns  'l2' -> l2@10:11 in=bad@14:7
+11:17-11:19  using-directive  'l1' -> l1@8:11 in=using-directive@11:1 routes=ord(::->l1@8:11)
+12:17-12:19  using-directive  'r1' -> r1@9:11 in=using-directive@12:1 routes=ord(::->r1@9:11)
+14:1-14:3  nns  'l2' -> l2@10:11 in=bad@14:7 routes=ord(::->l2@10:11)
 14:5-14:6  type  'T' -> l1::T@8:23 q=14:1 in=bad@14:7 udir=l1@11:1 routes=qual(l2@10:11,steps=udir:l1@11:1->l1::T@8:23),qual(l2@10:11,steps=udir:r1@12:1->r1::T@9:23)
-15:7-15:9  nns  'l2' -> l2@10:11 in=(tu)
+15:7-15:9  nns  'l2' -> l2@10:11 in=(tu) routes=ord(::->l2@10:11)
 15:11-15:18  using-decl  'missing' -> (unresolved) q=15:7 in=(tu) routes=none
-16:33-16:35  nns  'l2' -> l2@10:11 in=missing_function@16:5
+16:33-16:35  nns  'l2' -> l2@10:11 in=missing_function@16:5 routes=ord(::->l2@10:11)
 16:37-16:43  expr  'absent' -> (unresolved) q=16:33 in=missing_function@16:5 routes=none
