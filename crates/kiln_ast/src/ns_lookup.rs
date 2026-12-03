@@ -28,7 +28,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
+use kiln_source::{FileId, Loc, Span};
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
@@ -2424,8 +2424,8 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
-    /// PP2/PP3. A temporary tally can clip by a source point without
-    /// changing the public view's placement contract.
+    /// PP2/PP3. The floor is for the lookup tally harness until WP-4076.
+    /// Production checks every placement by passing `None`.
     fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
         if self.cf.new_ns.is_empty() && self.cf.add.is_empty() && self.cf.remove.is_empty() {
             return Ok(());
@@ -2458,21 +2458,26 @@ impl<'a, 'c> View<'a, 'c> {
             if !table.check_position_builtins(extent, adding, history) {
                 return Err(position_error());
             }
-            if !adding && !has_hazards {
-                continue;
-            }
             let names = adding.then(|| table.macro_names(extent, history));
-            if !has_hazards && names.as_ref().is_none_or(|names| names.is_empty()) {
+            if !has_hazards
+                && names.as_ref().map_or(history.counter_sites.is_empty(), |names| names.is_empty())
+            {
                 continue;
             }
             let source = history.run_at(extent.lo).ok_or_else(unknown)?;
-            let hazards = history.hazards_after(source.file, extent.lo);
+            let offset = source.offset_of(extent.lo);
+            let end = source.offset_of(extent.hi);
+            let hazards = history.hazards_after(source.file, offset);
             let hazard_changes = if adding {
-                hazards.first().is_some_and(|&site| site < extent.hi)
-            } else {
                 hazards
                     .iter()
-                    .any(|&site| site >= extent.hi && self.keeps_position_site(site, table))
+                    .take_while(|&&(byte, _)| byte < end)
+                    .any(|&(_, site)| extent.lo <= site && site < extent.hi)
+            } else {
+                // A physical cut can also delete an expansion that a
+                // different inclusion still keeps under the view.
+                history.counter_in(source.file, offset, end)
+                    || hazards.iter().any(|&(_, site)| self.keeps_position_site(site, table))
             };
             if hazard_changes {
                 return Err(position_error());
@@ -2616,14 +2621,21 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         out.epochs = merged;
-        sensitive_gaps.sort_unstable_by_key(|(file, span)| (*file, span.lo, span.hi));
-        for gaps in sensitive_gaps.chunk_by(|a, b| a.0 == b.0) {
-            for &site in history.hazards_after(gaps[0].0, gaps[0].1.lo) {
-                let end = gaps.partition_point(|(_, span)| span.lo <= site);
-                let latest = gaps[end - 1].1.hi.min(site);
+        sensitive_gaps.sort_unstable_by_key(|&(_, base, span)| (base, span.lo, span.hi));
+        for gaps in sensitive_gaps.chunk_by(|a, b| a.1 == b.1) {
+            let (file, base, first) = gaps[0];
+            let start = first.lo.to_raw() - base.to_raw();
+            for &(byte, site) in history.hazards_after(file, start) {
+                // Compare positions in this inclusion to find the latest
+                // paste. The hazardous occurrence may be in another one.
+                let here = base.with_offset(byte);
+                let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
+                let latest = gaps[end - 1].2.hi.min(here);
                 out.hazards.push((site, history.epoch_at(latest)?));
             }
         }
+        out.hazards.sort_unstable_by_key(|&(site, epoch)| (site, std::cmp::Reverse(epoch)));
+        out.hazards.dedup_by_key(|entry| entry.0);
         (!out.epochs.is_empty()).then_some(out)
     }
 
@@ -2658,7 +2670,7 @@ impl<'a, 'c> View<'a, 'c> {
         blocks: &[Span],
         history: &kiln_source::macro_history::MacroHistory,
         epochs: &mut Vec<(u32, u32)>,
-        sensitive_gaps: &mut Vec<(Loc, Span)>,
+        sensitive_gaps: &mut Vec<(FileId, Loc, Span)>,
     ) {
         let mut gap = |lo, hi| {
             let i = history.runs.partition_point(|r| r.span.hi < lo);
@@ -2666,8 +2678,8 @@ impl<'a, 'c> View<'a, 'c> {
                 let lo = lo.max(run.span.lo);
                 let hi = hi.min(run.span.hi);
                 epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
-                if !history.hazards_after(run.file, lo).is_empty() {
-                    sensitive_gaps.push((run.file, Span::new(lo, hi)));
+                if !history.hazards_after(run.file, run.offset_of(lo)).is_empty() {
+                    sensitive_gaps.push((run.file, run.base, Span::new(lo, hi)));
                 }
             }
         };

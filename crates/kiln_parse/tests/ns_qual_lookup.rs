@@ -5317,6 +5317,150 @@ fn kept_position_expansions_can_change_after_a_paste() {
 }
 
 #[test]
+fn edits_in_repeated_headers_check_hazards_in_other_inclusions() {
+    let includes = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let found_kept = |u: &Unit| {
+        lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id("kept"), &NsCounterfactual::NONE)
+            .unwrap()
+            .found
+            .len()
+    };
+    let mut refusals = Vec::new();
+    for moving in [true, false] {
+        let decl = "void\nmoved();";
+        let (src, header) = if moving {
+            (
+                format!("namespace S {{ {decl} }}\n{includes}"),
+                "#ifndef SECOND\nnamespace T { }\n#endif\n#ifdef SECOND\n#if __LINE__ == 5\nnamespace T { void kept(); }\n#endif\n#endif\n".to_owned(),
+            )
+        } else {
+            (
+                includes.to_owned(),
+                format!(
+                    "#ifndef SECOND\nnamespace S {{ {decl} }}\n#endif\n#ifdef SECOND\n#if __LINE__ == 6\nnamespace T {{ void kept(); }}\n#endif\n#endif\n"
+                ),
+            )
+        };
+        for hazardous in [true, false] {
+            let header = if hazardous {
+                header.clone()
+            } else {
+                header.replace("__LINE__ == 5", "1").replace("__LINE__ == 6", "1")
+            };
+            let unit = parse_checked_with_headers(&src, true, &[("h.h", &header)]).unwrap();
+            assert_eq!(found_kept(&unit), 1);
+            let edited = if moving {
+                header.replace("namespace T { }", &format!("namespace T {{ {decl} }}"))
+            } else {
+                header.replace(decl, "")
+            };
+            let edited_src = src.replace(decl, "");
+            let moved = parse_checked_with_headers(&edited_src, true, &[("h.h", &edited)]).unwrap();
+            // T disappears completely in the hazardous cut.
+            let kept = moved.ast.lookup_local(moved.ast.tu, moved.id("T")).iter().next();
+            assert_eq!(kept.map_or(0, |_| found_kept(&moved)), usize::from(!hazardous));
+
+            let t = NsRef::Real(unit.ns("T"));
+            let d = unit.decl("S", "moved");
+            let add = [(t, d)];
+            let cf = NsCounterfactual {
+                add: if moving { &add } else { &[] },
+                remove: &[(NsRef::Real(unit.ns("S")), d)],
+                ..Default::default()
+            };
+            let answer = lookup_in_namespace(&unit.ast, t, unit.id("kept"), &cf);
+            if hazardous {
+                refusals.push(answer);
+            } else {
+                assert_eq!(answer.unwrap().found.len(), 1, "moving={moving}");
+            }
+        }
+    }
+    assert_eq!(refusals, [Err(NsViewError::PositionBuiltin), Err(NsViewError::PositionBuiltin)]);
+}
+
+#[test]
+fn a_cut_cannot_delete_a_hazard_kept_in_another_inclusion() {
+    let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let header = "#ifndef SECOND
+#define SIDE S
+#define NAME moved
+#else
+#define SIDE R
+#define GLUE0(a,b) a##b
+#define GLUE(a,b) GLUE0(a,b)
+#define NAME GLUE(kept,__LINE__)
+#endif
+namespace SIDE { void NAME(); }
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let kept = unit.id("kept10");
+    assert_eq!(unit.ast.lookup_local(unit.ns("R"), kept).iter().count(), 1);
+    let edited_header = header.replace("void NAME();", "");
+    let edited = parse_checked_with_headers(src, true, &[("h.h", &edited_header)]).unwrap();
+    assert!(edited.ast.lookup_local(edited.ns("R"), edited.id("kept10")).is_empty());
+
+    let removed = unit.decl("S", "moved");
+    let cf =
+        NsCounterfactual { remove: &[(NsRef::Real(unit.ns("S")), removed)], ..Default::default() };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ns("R")), kept, &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+}
+
+#[test]
+fn a_hazard_earlier_in_a_repeated_header_does_not_refuse_a_paste() {
+    let src =
+        "namespace S { void\nmoved(); }\n#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let header = "#ifdef SECOND
+#if __LINE__ == 2
+namespace T { void kept(); }
+#endif
+#else
+namespace T { }
+#endif
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let edited = header.replace("namespace T { }", "namespace T { void\nmoved(); }");
+    let edited_src = src.replace("void\nmoved();", "");
+    let edited = parse_checked_with_headers(&edited_src, true, &[("h.h", &edited)]).unwrap();
+    assert_eq!(edited.ast.lookup_local(edited.ns("T"), edited.id("kept")).iter().count(), 1);
+    assert_eq!(pp_move(&unit, "moved").unwrap().found.len(), 1);
+}
+
+#[test]
+fn a_cut_can_remove_a_counter_expanded_in_another_inclusion() {
+    let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\nconstexpr int observed = __COUNTER__;\nstatic_assert(observed == 1);";
+    let decl = "int moved() { return VALUE; }";
+    let header = format!(
+        "#ifndef SECOND
+#define SIDE S
+#define VALUE 0
+namespace S {{ void earlier(); }}
+#else
+#define SIDE R
+#define VALUE __COUNTER__
+#endif
+namespace SIDE {{ {decl} }}
+"
+    );
+    let unit = parse_checked_with_headers(src, true, &[("h.h", &header)]).unwrap();
+    let edited = header.replace(decl, "");
+    parse_checked_with_headers(&src.replace("== 1", "== 0"), true, &[("h.h", &edited)]).unwrap();
+
+    let query = |name| {
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(unit.ns("S")), unit.decl("S", name))],
+            ..Default::default()
+        };
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf)
+    };
+    assert_eq!(query("earlier").unwrap().found.len(), 1);
+    assert_eq!(query("moved"), Err(NsViewError::PositionBuiltin));
+}
+
+#[test]
 fn counter_removal_would_shift_an_expansion_in_a_later_header() {
     let src = "namespace S { int f() { return __COUNTER__; } }\n#include \"counter.h\"\nstatic_assert(observed == 1);";
     let headers = [("counter.h", "constexpr int observed = __COUNTER__;")];

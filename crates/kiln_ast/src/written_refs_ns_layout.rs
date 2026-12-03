@@ -50,7 +50,8 @@ pub(crate) struct MacroDestination {
     /// Eligible placement epochs, in translation order.
     pub epochs: Vec<(u32, u32)>,
     /// Kept preprocessing sites that a paste could shift. The epoch is
-    /// the latest eligible placement at or before the site.
+    /// the latest eligible placement at or before the site's byte offset
+    /// in the physical file, across the destination's inclusions.
     pub hazards: Vec<(Loc, u32)>,
 }
 type MacroNames = Arc<[Symbol]>;

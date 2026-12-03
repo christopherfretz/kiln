@@ -1108,9 +1108,11 @@ pub enum MacroState { Undefined, Defined(u32) }
     forwarded through a macro. Position-dependent tokens that reach
     directives, token pastes or an executed `_Pragma` can change
     preprocessing. The view refuses an edit that moves one of these
-    uses or can shift a kept use in its file instance. A counter
-    expansion in an edited extent affects the entire translation order,
-    including later headers. The refusal is `PositionBuiltin`
+    uses or can shift or delete a kept use in its file, including
+    uses reached through another inclusion of that file. A cut checks
+    for counter expansions in the same bytes of every inclusion. Deleting
+    such an expansion affects the entire translation order, including
+    later headers. The refusal is `PositionBuiltin`
     (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes

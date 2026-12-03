@@ -114,14 +114,26 @@ impl Preprocessor<'_, '_> {
         r.expansions.dedup();
         r.expansions.shrink_to_fit();
         r.positions.sort_unstable_by_key(|u| u.at);
+        for pos in r.positions.iter().filter(|u| u.counter) {
+            if let Some((file, offset)) =
+                r.run_at(pos.at).map(|run| (run.file, run.offset_of(pos.at)))
+            {
+                r.counter_sites.push((file, offset));
+            }
+        }
+        r.counter_sites.sort_unstable();
+        r.counter_sites.dedup();
         r.namespace_macro = self.interner.get("namespace").filter(|s| r.events.contains_key(s));
         r.inline_macro = self.interner.get("inline").filter(|s| r.events.contains_key(s));
         kept_hazards.sort_unstable();
         kept_hazards.dedup();
         for at in kept_hazards {
-            if let Some(file) = r.run_at(at).map(|run| run.file) {
-                r.kept_hazards.entry(file).or_default().push(at);
+            if let Some((file, offset)) = r.run_at(at).map(|run| (run.file, run.offset_of(at))) {
+                r.kept_hazards.entry(file).or_default().push((offset, at));
             }
+        }
+        for sites in r.kept_hazards.values_mut() {
+            sites.sort_unstable();
         }
         Some(r)
     }
@@ -147,6 +159,7 @@ impl Preprocessor<'_, '_> {
         if self.predef_file == Some(file.file) || self.is_builtin_file(file.file) {
             return;
         }
+        let physical = file.file;
         let base = file.base;
         let at = at.unwrap_or_else(|| base.with_offset(file.lx.offset()));
         let included_from = self.sm.include_loc(at);
@@ -156,7 +169,8 @@ impl Preprocessor<'_, '_> {
         let p = r.history.points.len();
         r.file = Some(MacroRun {
             span: Span::new(at, at),
-            file: base,
+            base,
+            file: physical,
             included_from,
             initial: r.epoch,
             points: p..p,
