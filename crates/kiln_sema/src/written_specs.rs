@@ -17,6 +17,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, NnsId};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
@@ -61,6 +62,13 @@ pub(crate) struct AliasGuideScope {
     owner: DeclId,
 }
 
+#[derive(Debug)]
+pub(crate) struct CurrentInstantiationRebuild {
+    depth: usize,
+    class: DeclId,
+    members: FxHashSet<WrittenRefId>,
+}
+
 impl Sema<'_, '_> {
     /// The specialization the lookups running now resolve names for
     /// (spec/ast.md §18.9.2): the innermost instantiation frame's entity
@@ -100,20 +108,42 @@ impl Sema<'_, '_> {
     /// by the rebuild still records as it does outside this scope.
     pub(crate) fn with_written_current_instantiation_rebuild<T>(
         &mut self,
+        class: DeclId,
         rebuild: impl FnOnce(&mut Self) -> T,
     ) -> T {
         if !self.records_written_refs() {
             return rebuild(self);
         }
         let depth = self.inst.stack.len();
-        let previous = self.key_scopes.current_instantiation_rebuild.replace(depth);
+        let previous = self
+            .key_scopes
+            .current_instantiation_rebuild
+            .replace(CurrentInstantiationRebuild { depth, class, members: FxHashSet::default() });
         let result = rebuild(self);
         self.key_scopes.current_instantiation_rebuild = previous;
         result
     }
 
     pub(crate) fn in_written_current_instantiation_rebuild(&self) -> bool {
-        self.key_scopes.current_instantiation_rebuild == Some(self.inst.stack.len())
+        self.written_current_instantiation_rebuild().is_some()
+    }
+
+    fn written_current_instantiation_rebuild(&self) -> Option<&CurrentInstantiationRebuild> {
+        self.key_scopes
+            .current_instantiation_rebuild
+            .as_ref()
+            .filter(|scope| scope.depth == self.inst.stack.len())
+    }
+
+    /// The rebuilt qualified expression searched a class of the current
+    /// instantiation. Only that exact written name has the temporary exemption.
+    pub(crate) fn note_rebuilt_current_instantiation_member(&mut self, pattern: ExprId) {
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern))
+        {
+            scope.members.insert(w);
+        }
     }
 
     fn written_spec_context(&self) -> Option<WrittenSpecContext> {
@@ -478,9 +508,6 @@ impl Sema<'_, '_> {
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if self.in_written_current_instantiation_rebuild() {
-            return;
-        }
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
@@ -561,14 +588,17 @@ impl Sema<'_, '_> {
     }
 
     fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
-        if self.in_written_current_instantiation_rebuild() {
-            return MissingSpecRow::Exempt(SpecExemption::DefinitionTimeRebuild);
-        }
         if !concrete {
             return MissingSpecRow::Exempt(SpecExemption::FailedSubstitution);
         }
         if self.in_written_resolution_trial() {
             return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
+        }
+        let rebuild = self.written_current_instantiation_rebuild();
+        if let (Some(scope), Some(w)) = (rebuild, w)
+            && scope.members.contains(&w)
+        {
+            return MissingSpecRow::Exempt(SpecExemption::DefinitionTimeRebuild);
         }
         if !self.ast.written_refs.subst_keys_on()
             && self
@@ -588,12 +618,16 @@ impl Sema<'_, '_> {
             .rev()
             .find_map(|f| self.written_template_owner(f.template))
             .or_else(|| w.and_then(|w| self.lexical_written_template(w)))
+            .or_else(|| rebuild.and_then(|s| self.enclosing_written_template(Some(s.class))))
             .unwrap_or(self.ast.tu);
         MissingSpecRow::Miss(owner)
     }
 
     fn lexical_written_template(&self, w: WrittenRefId) -> Option<DeclId> {
-        let mut decl = self.ast.written_refs.get(w).enclosing;
+        self.enclosing_written_template(self.ast.written_refs.get(w).enclosing)
+    }
+
+    fn enclosing_written_template(&self, mut decl: Option<DeclId>) -> Option<DeclId> {
         while let Some(d) = decl {
             let template =
                 self.template_of(d).or_else(|| self.ast.spec_info(d).map(|(_, i)| i.template));

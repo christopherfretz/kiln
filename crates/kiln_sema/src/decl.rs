@@ -883,7 +883,9 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.view(base.ty()), TypeView::PackIndexing { .. }) {
             return base;
         }
-        self.with_written_current_instantiation_rebuild(|s| s.rebuild_ci_type(base, qual, d.loc, 0))
+        self.with_written_current_instantiation_rebuild(qual, |s| {
+            s.rebuild_ci_type(base, qual, d.loc, 0)
+        })
     }
 
     /// [`Sema::rebuild_ci_type`] through an elaborated type and through
