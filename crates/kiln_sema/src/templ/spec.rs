@@ -20,6 +20,7 @@ use kiln_diag::FixIt;
 use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, Span};
 
+use super::SpecHeadTarget;
 use crate::Sema;
 use crate::decl::TagUse;
 use crate::declspec::{DeclSpec, Declarator};
@@ -277,7 +278,11 @@ impl Sema<'_, '_> {
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
-            let _ = self.check_extra_spec_headers(qualifier, 0, Some(range));
+            let _ = self.check_extra_spec_headers(
+                qualifier,
+                &[],
+                Some(SpecHeadTarget::TemplateId(range)),
+            );
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
             if self.check_template_c_linkage(Loc::INVALID) {

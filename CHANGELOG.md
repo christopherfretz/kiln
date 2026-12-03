@@ -33,6 +33,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   classes inside the lambda replay their complete-class contexts while
   the lambda's parameters are still in scope.
 
+### Fixed (WP-4104, WP-4105)
+
+- Diagnose missing empty template heads on ordinary members of nested class
+  template specializations.
+- Diagnose non-empty heads matched to implicitly instantiated classes and
+  an extra empty head on an ordinary qualified variable.
+
 ### Added (WP-4058)
 
 - Dependent function and function-template friend rows expose the
