@@ -1946,11 +1946,14 @@ impl Sema<'_, '_> {
                 x.kind = SpecKind::ExplicitSpecialization;
                 x.point_of_instantiation = Loc::INVALID;
             });
-            // [temp.expl.spec]/12: only the specialization's own
-            // declarations determine whether it is inline. Clear the
-            // pattern's flags before the new declaration inherits any.
-            let spec = self.fn_spec(first).with_inline(false).with_implicit_inline(false);
-            self.ast.decls.respecify_function(first, spec);
+            if !self.ast.decls.get(first).has(DeclFlags::USED) {
+                // [temp.expl.spec]/12: clear the unused instantiation's
+                // inline flags before the specialization can inherit
+                // them. A used destructor with a deferred definition
+                // keeps the inline status of its existing declaration.
+                let spec = self.fn_spec(first).with_inline(false).with_implicit_inline(false);
+                self.ast.decls.respecify_function(first, spec);
+            }
         }
         true
     }
