@@ -12,6 +12,7 @@
 //! [`run_step`] runs a cargo step the same way, but without a timeout or a
 //! jobserver token, and is stopped with `SIGTERM` before `SIGKILL`.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use super::CompilerKind;
 
 /// The result of a finished (or killed) child.
 #[derive(Debug)]
@@ -122,10 +125,10 @@ impl MemLimit {
         (mib > 0).then_some(Self { mib })
     }
 
-    /// The cap raised by `extra_mib` (saturating).
+    /// The compile budget plus the stack Kiln reserves under this cap.
     #[must_use]
-    pub fn plus(self, extra_mib: u64) -> Self {
-        Self { mib: self.mib.saturating_add(extra_mib) }
+    pub fn with_kiln_stack<S: AsRef<OsStr>>(self, args: &[S]) -> Self {
+        Self { mib: self.mib.saturating_add(kiln_stack_reservation_mib(self.mib, args)) }
     }
 
     /// `cmd` run under this cap: same program, arguments, working directory
@@ -256,12 +259,70 @@ pub fn limited(cmd: &Command, limit: Option<MemLimit>) -> Command {
     }
 }
 
-/// The address space kiln reserves up front for its compiling thread's
-/// stack, in MiB: the last valid `-fkiln-stack-size=N[K|M|G]` in `args`,
-/// else 1 GiB (`kiln_sema::stack_guard`; spec/sema-templates.md Q4). The
-/// harness adds it to the cap of kiln invocations, so a budget measures
-/// what the compile allocates rather than the reservation.
-pub fn kiln_stack_reservation_mib<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> u64 {
+/// Whether a capped compiler gets the Linux GNU single-arena default.
+pub fn kiln_arena_default(limit: Option<MemLimit>, kind: CompilerKind) -> bool {
+    cfg!(all(target_os = "linux", target_env = "gnu"))
+        && limit.is_some()
+        && kind == CompilerKind::Kiln
+}
+
+/// A compiler under its existing cap, with Kiln's capped allocator
+/// default applied at exec. An inherited value, an explicit override or
+/// removal, and glibc's higher-priority tunable keep their meaning.
+pub fn limited_compiler(cmd: &Command, limit: Option<MemLimit>, kind: CompilerKind) -> Command {
+    let mut wrapped = limited(cmd, limit);
+    if kiln_arena_default(limit, kind)
+        && std::env::var_os("MALLOC_ARENA_MAX").is_none()
+        && !cmd.get_envs().any(|(key, _)| key == "MALLOC_ARENA_MAX")
+    {
+        wrapped.env("MALLOC_ARENA_MAX", "1");
+    }
+    wrapped
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod arena_tests {
+    use super::*;
+
+    fn arena_max(cmd: &Command) -> Option<(&OsStr, Option<&OsStr>)> {
+        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX")
+    }
+
+    #[test]
+    fn only_a_capped_kiln_compiler_defaults_to_one_arena() {
+        let cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        let limited = limited_compiler(&cmd, cap, CompilerKind::Kiln);
+        let inherited = std::env::var_os("MALLOC_ARENA_MAX");
+        let default =
+            inherited.is_none().then_some(("MALLOC_ARENA_MAX".as_ref(), Some("1".as_ref())));
+        assert_eq!(arena_max(&limited), default);
+        assert_eq!(limited.get_args().nth(3), Some(OsStr::new("1310720")));
+        assert_eq!(limited.get_args().nth(4), Some(OsStr::new("kiln++")));
+        assert_eq!(arena_max(&limited_compiler(&cmd, None, CompilerKind::Kiln)), None);
+        for kind in [CompilerKind::Clang, CompilerKind::Gcc, CompilerKind::Other] {
+            assert_eq!(arena_max(&limited_compiler(&cmd, cap, kind)), None);
+        }
+    }
+
+    #[test]
+    fn a_capped_kiln_compiler_preserves_explicit_allocator_settings() {
+        let mut cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        let key = OsStr::new("MALLOC_ARENA_MAX");
+        cmd.env(key, "4");
+        assert_eq!(
+            arena_max(&limited_compiler(&cmd, cap, CompilerKind::Kiln)),
+            Some((key, Some("4".as_ref())))
+        );
+        cmd.env_remove(key);
+        assert_eq!(arena_max(&limited_compiler(&cmd, cap, CompilerKind::Kiln)), Some((key, None)));
+    }
+}
+
+/// The stack allowance of a Kiln compile, in MiB. Explicit flags use
+/// the same minimum and last-valid rule as the driver's stack parser.
+fn kiln_stack_reservation_mib<S: AsRef<OsStr>>(budget: u64, args: &[S]) -> u64 {
     const DEFAULT_MIB: u64 = 1024;
     const MIN_MIB: u64 = 4;
     let parse = |v: &str| -> Option<u64> {
@@ -279,7 +340,16 @@ pub fn kiln_stack_reservation_mib<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> u64 
         .rev()
         .filter_map(|a| a.as_ref().to_str()?.strip_prefix("-fkiln-stack-size="))
         .find_map(parse)
-        .unwrap_or(DEFAULT_MIB)
+        .unwrap_or_else(|| {
+            // On Linux the driver reserves a quarter of the combined
+            // cap. One third of the compile budget is that same share,
+            // rounded up to match the harness's MiB cap.
+            if cfg!(target_os = "linux") {
+                budget.div_ceil(3).clamp(MIN_MIB, DEFAULT_MIB)
+            } else {
+                DEFAULT_MIB
+            }
+        })
 }
 
 /// Did a process that ended with `status` and wrote `stderr` fail because an
@@ -640,6 +710,7 @@ pub fn run_measured(
     rss_file: &Path,
     timeout: Duration,
     limit: Option<MemLimit>,
+    kind: CompilerKind,
 ) -> io::Result<Measured> {
     let probed = match probe {
         RssProbe::GnuTime(time) => {
@@ -652,7 +723,7 @@ pub fn run_measured(
     // The cap goes outside GNU time: `ulimit` then `exec`s time, which
     // forks the compiler with the limit inherited (time's own few hundred
     // KiB count against the cap; its RSS report is the compiler's alone).
-    let mut cmd = limited(&clone_command(inner, probed), limit);
+    let mut cmd = limited_compiler(&clone_command(inner, probed), limit, kind);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -959,7 +1030,15 @@ mod tests {
         let probe = RssProbe::detect(&dir);
         let mut c = Command::new("sh");
         c.args(["-c", "echo diag >&2; exit 2"]);
-        let m = run_measured(&c, &probe, &dir.join("rss"), Duration::from_secs(30), None).unwrap();
+        let m = run_measured(
+            &c,
+            &probe,
+            &dir.join("rss"),
+            Duration::from_secs(30),
+            None,
+            CompilerKind::Other,
+        )
+        .unwrap();
         assert_eq!(m.status.and_then(|s| s.code()), Some(2));
         assert_eq!(String::from_utf8_lossy(&m.stderr), "diag\n");
         assert!(m.wall > Duration::ZERO && m.wall < Duration::from_secs(20));
@@ -1095,8 +1174,15 @@ mod tests {
         let probe = RssProbe::detect(&dir);
         let mut c = Command::new("sleep");
         c.arg("30");
-        let m =
-            run_measured(&c, &probe, &dir.join("rss"), Duration::from_millis(200), None).unwrap();
+        let m = run_measured(
+            &c,
+            &probe,
+            &dir.join("rss"),
+            Duration::from_millis(200),
+            None,
+            CompilerKind::Other,
+        )
+        .unwrap();
         assert!(m.status.is_none());
         assert!(m.wall < Duration::from_secs(10), "{m:?}");
         assert_eq!(m.max_rss_kb, None);
@@ -1188,8 +1274,14 @@ mod tests {
                 assert!(o.success() && s.as_deref() == Some("x\n"));
             }
             6 => {
-                let m =
-                    run_measured(&Command::new("true"), &RssProbe::Unavailable, &rss_file, t, cap);
+                let m = run_measured(
+                    &Command::new("true"),
+                    &RssProbe::Unavailable,
+                    &rss_file,
+                    t,
+                    cap,
+                    CompilerKind::Other,
+                );
                 assert!(m.unwrap().status.is_some_and(|s| s.success()));
             }
             _ if i % 80 == 7 => {
@@ -1298,7 +1390,6 @@ mod tests {
         assert_eq!(MemLimit::from_mib(0), None);
         let o = run(&mut limited(&c, None), Duration::from_secs(10)).unwrap();
         assert!(o.stdout_str().ends_with("|unlimited\n"), "{}", o.stdout_str());
-        assert_eq!(MemLimit { mib: 10 }.plus(1024), MemLimit { mib: 1034 });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1332,6 +1423,7 @@ mod tests {
             &dir.join("rss"),
             Duration::from_secs(30),
             MemLimit::from_mib(256),
+            CompilerKind::Other,
         )
         .unwrap();
         assert!(m.as_output().out_of_memory(), "{m:?}");
@@ -1370,25 +1462,30 @@ mod tests {
 
     #[test]
     fn kiln_stack_reservation() {
-        assert_eq!(kiln_stack_reservation_mib::<&str>(&[]), 1024);
-        assert_eq!(kiln_stack_reservation_mib(&["-O2", "-fkiln-stack-size=8M"]), 8);
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=2G"]), 2048);
+        let small_default = if cfg!(target_os = "linux") { 86 } else { 1024 };
+        let min_default = if cfg!(target_os = "linux") { 4 } else { 1024 };
+        let below_max = if cfg!(target_os = "linux") { 1023 } else { 1024 };
+        let capped = |mib| MemLimit { mib };
+        assert_eq!(capped(256).with_kiln_stack::<&str>(&[]).mib, 256 + small_default);
+        assert_eq!(capped(1).with_kiln_stack::<&str>(&[]).mib, 1 + min_default);
+        assert_eq!(capped(3069).with_kiln_stack::<&str>(&[]).mib, 3069 + below_max);
+        assert_eq!(capped(3070).with_kiln_stack::<&str>(&[]).mib, 4094);
+        assert_eq!(capped(8192).with_kiln_stack::<&str>(&[]).mib, 9216);
+        assert_eq!(capped(u64::MAX).with_kiln_stack::<&str>(&[]).mib, u64::MAX);
+        assert_eq!(capped(256).with_kiln_stack(&["-O2", "-fkiln-stack-size=8M"]).mib, 264);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=2G"]).mib, 2304);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=100k"]).mib, 260);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=5242881"]).mib, 262);
+        // The last valid one wins, as in Kiln; an invalid one is skipped.
         assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=100k"]),
-            4,
-            "raised to the minimum"
-        );
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=5242881"]), 6, "rounded up");
-        // The last valid one wins, as in kiln; an invalid one is skipped.
-        assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=64M", "-fkiln-stack-size=x"]),
-            64
+            capped(256).with_kiln_stack(&["-fkiln-stack-size=64M", "-fkiln-stack-size=x"]).mib,
+            320
         );
         assert_eq!(
-            kiln_stack_reservation_mib(&["-fkiln-stack-size=64M", "-fkiln-stack-size=32M"]),
-            32
+            capped(256).with_kiln_stack(&["-fkiln-stack-size=64M", "-fkiln-stack-size=32M"]).mib,
+            288
         );
-        assert_eq!(kiln_stack_reservation_mib(&["-fkiln-stack-size=0"]), 1024);
+        assert_eq!(capped(256).with_kiln_stack(&["-fkiln-stack-size=0"]).mib, 256 + small_default);
     }
 
     #[test]

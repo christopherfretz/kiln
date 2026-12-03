@@ -817,9 +817,17 @@ impl<'a> Emit<'a> {
         if mangle::class_is_internal(self.ast, first) {
             return Emission::OnUse(OnUse::Internal);
         }
-        if self.is_implicit_instantiation(first)
-            && self.ast.class_scope_specialization_pattern(first).is_none()
-        {
+        // A member class's vtable follows the class that was completed.
+        // Its members may acquire an explicit instantiation kind from
+        // an enclosing class while the member class itself stays implicit.
+        let implicit = self.ast.member_spec_info(first).map_or_else(
+            || self.is_implicit_instantiation(first),
+            |(_, m)| {
+                m.kind == SpecKind::ImplicitInstantiation
+                    && !self.ast.has_written_out_of_class_member_def(first)
+            },
+        );
+        if implicit && self.ast.class_scope_specialization_pattern(first).is_none() {
             return Emission::OnUse(OnUse::ImplicitInstantiation);
         }
         // [temp.explicit]/14: `extern template` — the vtable is defined

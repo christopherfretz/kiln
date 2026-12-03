@@ -179,7 +179,7 @@ mod x86_interrupt;
 use kiln_abi::Target;
 use kiln_ast::types::{PrintOptions, TargetTypes, print_type};
 use kiln_ast::{Ast, AstBuilder, DeclId, ExprId, QualType};
-use kiln_diag::{Diag, DiagEngine, DiagId};
+use kiln_diag::{Diag, DiagClass, DiagEngine, DiagId};
 use kiln_source::{Loc, Span};
 
 pub use bmi_ast::CarriedSection as CarriedConstants;
@@ -2071,15 +2071,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// code-synthesis context.
     pub fn emit(&self, mut d: Diag) {
         if self.extensions_silenced.get() > 0
-            && d.id().is_some_and(|id| id.class() == kiln_diag::DiagClass::Extension)
+            && d.id().is_some_and(|id| id.class() == DiagClass::Extension)
         {
             return;
         }
         if d.id().is_some_and(|id| {
-            id.class() == kiln_diag::DiagClass::Error
-                || id.is_default_error()
-                || is_sfinae_failure(id)
-                || self.diags.severity_at(id, d.loc()) >= kiln_diag::Severity::Error
+            id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
         }) {
             self.failures.set(self.failures.get() + 1);
             for &o in self.omitted_inits.iter().rev() {
@@ -2114,10 +2111,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         {
             // Dedup is per instantiation (spec/diag.md §7.4).
             d = d.context(self.inst.stack.context_key());
-            let sev = self.diags.severity_at(id, d.loc());
+            let hard_error = id.class() == DiagClass::Error;
             // clang's `NoSFINAE` errors (`SFINAE_Report`) print even in
             // a SFINAE context, with the context notes.
-            if self.sfinae_traps() && !is_sfinae_report(id) && !self.host_failure_escapes(sev) {
+            if self.sfinae_traps()
+                && !is_sfinae_report(id)
+                && !(hard_error && self.host_failure_escapes())
+            {
                 if self.inst.suppress_access.get() && is_access_error(id) {
                     if let Some(s) = self.inst.sfinae.borrow_mut().last_mut()
                         && s.first.is_none()
@@ -2126,12 +2126,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                     }
                     return;
                 }
-                // A warning that is an error only through `-Werror` is
-                // still a warning here (clang's SFINAE response follows
-                // the diagnostic's class, not its mapped severity).
-                let failure = (sev >= kiln_diag::Severity::Error
-                    && (id.class() != kiln_diag::DiagClass::Warning || id.is_default_error()))
-                    || is_sfinae_failure(id);
+                // Clang's SFINAE response is fixed by the diagnostic ID.
+                let failure = hard_error || is_sfinae_failure(id);
                 if failure && let Some(s) = self.inst.sfinae.borrow_mut().last_mut() {
                     s.errors += 1;
                     if s.first.is_none() {
@@ -2171,16 +2167,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         d.emit(self.diags);
     }
 
-    /// Whether an error of severity `sev` emitted in a SFINAE context
-    /// reports a constant evaluation that failed at a host call there
+    /// Whether a hard error emitted in a SFINAE context reports a
+    /// constant evaluation that failed at a host call there
     /// (`Sema::note_host_failure_in_sfinae`, WP-2501): it prints, with
     /// the context notes, as clang's `SFINAE_Report` errors do, and the
     /// mark (`SfinaeState::host_failure` of the innermost SFINAE context)
     /// is spent; it ends with its context.
-    fn host_failure_escapes(&self, sev: kiln_diag::Severity) -> bool {
-        if sev < kiln_diag::Severity::Error {
-            return false;
-        }
+    fn host_failure_escapes(&self) -> bool {
         match self.inst.sfinae.borrow_mut().last_mut() {
             Some(s) if s.host_failure => {
                 s.host_failure = false;
@@ -2752,13 +2745,16 @@ fn is_access_error(id: DiagId) -> bool {
 /// scalar initializer and brace elision in a designated initializer
 /// (clang 19 marks each `SFINAEFailure`, WP-1236). So is a qualified
 /// injected-class-name taken for its type or template despite the
-/// `typename`/`template` keyword ([class.qual]/2, WP-1889).
+/// `typename`/`template` keyword ([class.qual]/2, WP-1889). Clang also
+/// marks C++17 bool increment ([expr.pre.incr]/1) and the C++11
+/// extension converting a string literal to `char*` (WP-4084).
 fn is_sfinae_failure(id: DiagId) -> bool {
     matches!(
         id,
         DiagId::sema_cce_narrowing_value
             | DiagId::sema_designated_init_brace_elision
             | DiagId::sema_designated_init_reordered
+            | DiagId::sema_increment_bool
             | DiagId::sema_init_list_constant_narrowing
             | DiagId::sema_init_list_constant_narrowing_const_reference
             | DiagId::sema_init_list_type_narrowing
@@ -2771,5 +2767,6 @@ fn is_sfinae_failure(id: DiagId) -> bool {
             | DiagId::sema_ovl_ambiguous_reversed_operator
             | DiagId::sema_ovl_rewrite_equalequal_not_bool_ext
             | DiagId::sema_qualified_ctor_name_despite_keyword
+            | DiagId::sema_writable_string_conversion
     )
 }

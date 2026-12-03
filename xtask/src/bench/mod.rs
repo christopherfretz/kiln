@@ -459,7 +459,7 @@ pub fn train(
             let e = resolved.as_ref().unwrap_or(e);
             let spec = spec?;
             let p = prepare(&cx, e, &spec, &subject, env)?;
-            let m = process::run_measured(&p.cmd, &cx.probe, &rss_file, RUN_TIMEOUT, p.cap)
+            let m = process::run_measured(&p.cmd, &cx.probe, &rss_file, RUN_TIMEOUT, p.cap, p.kind)
                 .map_err(|err| format!("cannot run {}: {err}", compiler.display()))?;
             let o = m.as_output();
             if o.success() { Ok(m.wall) } else { Err(describe_failure(&o, p.cap)) }
@@ -617,11 +617,10 @@ fn slice_setup(
     let mut test_root = None;
     for (i, s) in subjects.into_iter().flatten().enumerate() {
         let scratch = layout.scratch.join(format!("libcxx-{i}"));
-        let clang = s.id.kind == CompilerKind::Clang;
         let sc = crate::libcxx::syntax_compiles(
             &layout.root,
             &s.path,
-            clang,
+            s.id.kind,
             slice::TAG,
             &rels,
             &scratch,
@@ -1187,7 +1186,8 @@ fn measure(cx: &Ctx<'_>, e: &Entry, spec: &BenchSpec, hash: &str, s: &Subject) -
         Err(why) => return Outcome::Failed(why),
     };
     let counters = Reports { constexpr: p.report.as_deref(), inst: p.inst_report };
-    let outcome = sample(cx, e, spec, s, &p.cmd, p.cap, counters, (recorded_flags(&p.flags), hash));
+    let outcome =
+        sample(cx, e, spec, s, &p.cmd, p.cap, p.kind, counters, (recorded_flags(&p.flags), hash));
     match outcome {
         Outcome::Measured(mut meas) if records_accounted(s.id.kind, &e.group, spec.mode) => {
             match measure_accounted(cx, e, &p.flags, s, p.cap) {
@@ -1234,7 +1234,7 @@ fn measure_accounted(
     if cx.verbose {
         eprintln!("  $ {}", Shown(&cmd));
     }
-    let mut c = process::limited(&cmd, cap);
+    let mut c = process::limited_compiler(&cmd, cap, s.id.kind);
     let out = process::run(&mut c, RUN_TIMEOUT)
         .map_err(|err| format!("cannot run {}: {err}", s.path.display()))?;
     if !out.success() {
@@ -1250,6 +1250,8 @@ struct Prepared {
     flags: Vec<String>,
     /// The address-space cap of the measured command.
     cap: Option<process::MemLimit>,
+    /// Compiler family, or Other for a measured executable.
+    kind: CompilerKind,
     /// kiln's constexpr report file, when the command writes one.
     report: Option<PathBuf>,
     /// Whether the command prints kiln's instantiation totals.
@@ -1300,13 +1302,10 @@ fn prepare(
     }
     // kiln reserves its compiling thread's stack up front; the cap is on top.
     let cap = cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln && !run {
-            l.plus(process::kiln_stack_reservation_mib(&flags))
-        } else {
-            l
-        }
+        if s.id.kind == CompilerKind::Kiln && !run { l.with_kiln_stack(&flags) } else { l }
     });
-    Ok(Prepared { cmd, flags, cap, report, inst_report })
+    let kind = if run { CompilerKind::Other } else { s.id.kind };
+    Ok(Prepared { cmd, flags, cap, kind, report, inst_report })
 }
 
 /// Which counter reports a measured command writes.
@@ -1334,16 +1333,12 @@ fn measure_slice(cx: &Ctx<'_>, e: &Entry, spec: &BenchSpec, hash: &str, s: &Subj
     if cx.verbose {
         eprintln!("  $ {}", Shown(&cmd));
     }
-    let cap = cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln {
-            l.plus(process::kiln_stack_reservation_mib(&c.args))
-        } else {
-            l
-        }
-    });
+    let cap = cx
+        .mem_limit
+        .map(|l| if s.id.kind == CompilerKind::Kiln { l.with_kiln_stack(&c.args) } else { l });
     let flags = slice::shown_flags(&c.args, &cx.layout.root);
     let none = Reports { constexpr: None, inst: false };
-    sample(cx, e, spec, s, &cmd, cap, none, (flags, hash))
+    sample(cx, e, spec, s, &cmd, cap, s.id.kind, none, (flags, hash))
 }
 
 /// Why kiln's fastest run `min_ms` (of `runs`) breaks the entry's `budget-time:`, if
@@ -1370,6 +1365,7 @@ fn sample(
     s: &Subject,
     cmd: &Command,
     cap: Option<process::MemLimit>,
+    kind: CompilerKind,
     reports: Reports<'_>,
     (flags, hash): (String, &str),
 ) -> Outcome {
@@ -1383,7 +1379,7 @@ fn sample(
         if let Some(r) = report {
             let _ = std::fs::remove_file(r);
         }
-        let m = match process::run_measured(cmd, &cx.probe, &rss_file, RUN_TIMEOUT, cap) {
+        let m = match process::run_measured(cmd, &cx.probe, &rss_file, RUN_TIMEOUT, cap, kind) {
             Ok(m) => m,
             Err(err) => return Outcome::Failed(format!("cannot run {}: {err}", s.path.display())),
         };

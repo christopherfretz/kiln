@@ -447,8 +447,10 @@ when nothing was pushed: kiln_pp's "could not pop") and
   the state at the diagnostic's location, so a diagnostic emitted late
   (an instantiation at the end of the TU) sees the pragmas around its
   location. `severity(id)` stays the command-line severity;
-  `is_enabled(id)` is also true for an id some pragma enables. Sema's
-  error checks (trailing notes, SFINAE) use `severity_at`.
+  `is_enabled(id)` is also true for an id some pragma enables. Sema uses
+  `severity_at` when attaching trailing notes to a diagnostic reported as
+  an error. Its semantic decisions use the diagnostic ID's class and
+  SFINAE response ([WP-4084](landed/diag/WP-4084.md)).
 - Cost: none until the first pragma (an atomic flag); then a read lock
   and a binary search over the transition points per severity query.
 

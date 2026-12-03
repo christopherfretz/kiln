@@ -326,7 +326,14 @@ impl Sema<'_, '_> {
                     } else {
                         prev_ok = Some(p);
                         let pspec = self.ast.decls.var(p).map(|x| x.spec).unwrap_or_default();
-                        if pspec.is_constexpr() {
+                        // An explicit specialization of a static data member
+                        // does not inherit `constexpr` or `inline` from the
+                        // primary template's in-class declaration; later
+                        // redeclarations of the explicit specialization still
+                        // inherit from earlier ones ([temp.expl.spec]).
+                        let inherit_prev =
+                            !(self.has_explicit_spec_head() && self.ast.is_in_class_static(p));
+                        if inherit_prev && pspec.is_constexpr() {
                             spec = spec.with_constexpr(true);
                         }
                         // Inherited, or implied by `constexpr` from C++17
@@ -334,7 +341,7 @@ impl Sema<'_, '_> {
                         // in-class declaration is not inline yet): not
                         // written here unless `inline` is (clang
                         // `isInlineSpecified`, WP-1517).
-                        let implied = pspec.is_inline()
+                        let implied = (inherit_prev && pspec.is_inline())
                             || (spec.is_constexpr() && self.implies_inline_static());
                         if implied && !spec.is_inline() {
                             spec = spec.with_inline(true).with_inline_implied(true);
