@@ -92,37 +92,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_no_matching_local_friend, loc);
             return LocalFriend::Invalid;
         }
-        // The enclosing block scopes, innermost first, up to the
-        // function's outermost one (clang `LookupLocalFriendName`).
-        let mut blocks = self
-            .scopes
-            .iter()
-            .rev()
-            .skip_while(|s| s.is_transparent() || s.kind == ScopeKind::Record)
-            .filter(|s| !s.is_transparent());
-        let mut found: Vec<DeclId> = Vec::new();
-        let mut innermost = true;
-        for s in blocks.by_ref() {
-            if !s.is_local() {
-                break;
-            }
-            match (name, op) {
-                (Some(name), _) => found.extend(
-                    s.locals
-                        .iter()
-                        .filter(|&&(n, _, k)| n == name && k == Ns::Ordinary)
-                        .map(|e| e.1),
-                ),
-                (None, Some(op)) => {
-                    found.extend(s.local_ops.iter().filter(|e| e.0 == op).map(|e| e.1));
-                }
-                (None, None) => {}
-            }
-            if !found.is_empty() || s.kind == ScopeKind::Function {
-                break;
-            }
-            innermost = false;
-        }
+        let (found, innermost) = self.local_friend_lookup(dname);
         let fns: Vec<DeclId> = found
             .iter()
             .copied()
@@ -160,6 +130,44 @@ impl Sema<'_, '_> {
         };
         self.emit(msg);
         LocalFriend::Invalid
+    }
+
+    /// The nearest enclosing block that declares the name, and whether
+    /// it is the innermost non-class scope eligible for a local friend.
+    pub(crate) fn local_friend_lookup(&self, dname: DeclName) -> (Vec<DeclId>, bool) {
+        let (name, op) = (dname.as_ident(), dname.as_operator());
+        // The enclosing block scopes, innermost first, up to the
+        // function's outermost one (clang `LookupLocalFriendName`).
+        let mut blocks = self
+            .scopes
+            .iter()
+            .rev()
+            .skip_while(|s| s.is_transparent() || s.kind == ScopeKind::Record)
+            .filter(|s| !s.is_transparent());
+        let mut found: Vec<DeclId> = Vec::new();
+        let mut innermost = true;
+        for s in blocks.by_ref() {
+            if !s.is_local() {
+                break;
+            }
+            match (name, op) {
+                (Some(name), _) => found.extend(
+                    s.locals
+                        .iter()
+                        .filter(|&&(n, _, k)| n == name && k == Ns::Ordinary)
+                        .map(|e| e.1),
+                ),
+                (None, Some(op)) => {
+                    found.extend(s.local_ops.iter().filter(|e| e.0 == op).map(|e| e.1));
+                }
+                (None, None) => {}
+            }
+            if !found.is_empty() || s.kind == ScopeKind::Function {
+                break;
+            }
+            innermost = false;
+        }
+        (found, innermost)
     }
 
     /// Clang's near-match notes on "no matching function found in local

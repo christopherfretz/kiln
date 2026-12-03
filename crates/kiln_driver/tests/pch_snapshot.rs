@@ -311,6 +311,76 @@ mod product {
         }
     }
 
+    /// WP-4050: old closure numbers can be stored in a snapshot of the
+    /// same schema from a build with the same version and no commit ID.
+    #[test]
+    fn old_closure_numbering_replays() {
+        let d = built("old-closure-numbering", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("2"), Some("3")].map(|policy| {
+            with_section(&pch, |bytes| {
+                let (header, body) = bytes.split_at(12); // magic and format version
+                let mut reader = kiln_snap::Reader::new(body);
+                let hash: u64 = reader.get().unwrap();
+                let mut id: Vec<(String, String)> = reader.get().unwrap();
+                let index =
+                    id.iter().position(|(name, _)| name == "Itanium closure numbering").unwrap();
+                if let Some(policy) = policy {
+                    id[index].1 = policy.to_owned();
+                } else {
+                    id.remove(index);
+                }
+                let mut writer = kiln_snap::Writer::new();
+                writer.put(&hash);
+                writer.put(&id);
+                [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+            })
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4050: the specialization's body takes a number in the prefix,
+    /// and its inherited default takes the next one after restore.
+    #[test]
+    fn specialized_member_closure_numbering_continues_after_restore() {
+        let d = scratch("specialized-member-closure-numbering");
+        let header = include_str!(
+            "../../../tests/codegen/Inputs/lambda_specialized_member_default_arg_pch.h"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(d.join("t.cpp"), "int use() { return C<int>{}.f(); }\n").unwrap();
+        for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
+            let base = [target, "-std=c++20", "-fclang-compat=19"];
+            let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
+            assert_eq!(note(&ok(&d, &produce.concat())), "written");
+            let emit = &["-include-pch", "h.pch", "-S", "-emit-llvm", "-v", "t.cpp", "-o", "-"];
+            let restored = ok(&d, &[base.as_slice(), emit].concat());
+            assert_eq!(note(&restored), USED);
+            let replay = ok(&d, &[base.as_slice(), &["-fno-kiln-pch-snapshot"], emit].concat());
+            assert_eq!(restored.stdout, replay.stdout);
+            for symbol in ["_ZZN1CIiE1fEiENKUlvE_clEv", "_ZZN1CIiE1fEiENKUlvE0_clEv"] {
+                assert!(
+                    restored
+                        .stdout
+                        .lines()
+                        .any(|line| line.starts_with("define") && line.contains(symbol)),
+                    "{target}: missing definition of {symbol}\n{}",
+                    restored.stdout
+                );
+            }
+        }
+    }
+
     /// `pch` with its record text's lines rewritten by `edit` (a line it
     /// maps to `None` is kept) and the `end` checksum written again; the
     /// section block after the text is kept.

@@ -2488,6 +2488,33 @@ fn kind2_declaration_image_lambdas() {
     assert!(errs.contains(want), "{errs}");
 }
 
+/// WP-4050: a carried call with a function-template default argument
+/// instantiates the numbered closure from the pattern, as replay does.
+#[test]
+fn kind2_declaration_image_inline_default_lambda() {
+    let src = "\
+export module m;
+using Callback = int (*)();
+template<class T> constexpr Callback get_callback(T, Callback cb = [] { return 8; }) {
+  return cb;
+}
+export inline constexpr Callback carried() { return get_callback(1); }
+";
+    let run = "\
+import m;
+extern \"C\" int printf(const char *, ...);
+int main() { printf(\"%d\\n\", carried()()); }
+";
+    let err = "import m;\nstatic_assert(carried()() == 9);\n";
+    let (dir, errs) = image_round_trip("image-inline-default-lambda", "m", src, run, err, "8\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
+    let ir = std::fs::read_to_string(dir.join("u.ll")).unwrap();
+    let invoke = ir.lines().find(|l| {
+        l.starts_with("define ") && l.contains("get_callback") && l.contains("__invokeEv")
+    });
+    assert!(invoke.is_some_and(|l| l.contains("linkonce_odr") && l.contains("UlvE_")), "{ir}");
+}
+
 /// WP-1350: designated initializers in templates, vectors of a dependent
 /// count, a member typedef named in a member alias template and default
 /// argument uses of a specialization's parameters come from the image; a

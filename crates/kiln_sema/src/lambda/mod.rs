@@ -21,6 +21,7 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
+use crate::decl::MergedDefault;
 use crate::declspec::{Chunk, Declarator, DefaultArg, ParamInfo};
 use crate::scope::{Scope, ScopeKind};
 
@@ -581,7 +582,7 @@ impl Sema<'_, '_> {
     /// The default arguments of lambda parameters `params`, checking
     /// that every parameter after one with a default argument has one
     /// too ([dcl.fct.default]/4).
-    fn lambda_default_args(&mut self, params: &[ParamInfo]) -> Vec<Option<ExprId>> {
+    fn lambda_default_args(&mut self, params: &[ParamInfo]) -> Vec<MergedDefault> {
         if let Some(first) = params.iter().position(|p| p.default_arg != DefaultArg::None) {
             for p in params.iter().skip(first + 1) {
                 if p.default_arg != DefaultArg::None
@@ -602,8 +603,8 @@ impl Sema<'_, '_> {
         params
             .iter()
             .map(|p| match p.default_arg {
-                DefaultArg::Parsed(e) => Some(e),
-                _ => None,
+                DefaultArg::Parsed(e) => MergedDefault::Parsed(e),
+                _ => MergedDefault::None,
             })
             .collect()
     }
@@ -939,8 +940,9 @@ impl Sema<'_, '_> {
     /// its mangling number and context (clang `handleLambdaNumbering`):
     /// lambdas in the body of an inline or templated function (one in a
     /// template definition or being instantiated), in a default argument
-    /// in a class definition, in a default member initializer or in the
-    /// initializer of an inline variable are numbered per context and
+    /// in a class definition or instantiated in an inline function, in a
+    /// default member initializer or in the initializer of an inline
+    /// variable are numbered per context and
     /// <lambda-sig>; any other has internal linkage and
     /// no number.
     fn number_lambda(&mut self, id: LambdaId, closure: DeclId, f: DeclId) {
@@ -980,7 +982,7 @@ impl Sema<'_, '_> {
                 || self.is_dependent_decl_context(ctx)
                 || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
-                .then_some((ctx, None));
+                .then(|| (self.ast.first(ctx), None));
         }
         let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
         if !no_context_decl
@@ -990,15 +992,37 @@ impl Sema<'_, '_> {
         {
             // An instantiated default argument of `ctx`'s parameter `p`
             // (clang `getCurrentMangleNumberContext`, `DefaultArgument`):
-            // numbered per parameter only for a member function defined
-            // in its class; otherwise it has no number.
-            let in_class = self
+            // The in-class case uses a separate stream per parameter.
+            let (formation, explicit) = self.default_arg_formation(ctx);
+            if self
                 .ast
                 .decls
-                .lexical_ctx(ctx)
+                .lexical_ctx(formation)
                 .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
-                && !self.spec_formed_out_of_line(ctx);
-            return in_class.then_some((p, Some(p)));
+            {
+                return Some((p, Some(p)));
+            }
+            // An early use of an explicit specialization cannot reserve
+            // names for its yet-unparsed body. Keep its default local so it
+            // cannot replace the body closure emitted by a definition-first
+            // translation unit.
+            let first = self.ast.first(ctx);
+            if explicit
+                && self.ast.definition(first).is_none()
+                && !self
+                    .func
+                    .iter()
+                    .chain(self.fn_saved.iter().filter_map(|f| f.func.as_ref()))
+                    .any(|f| self.ast.first(f.decl) == first)
+            {
+                return None;
+            }
+            // Clang's Normal case suppresses numbering based solely on
+            // instantiation for a ParmVarDecl context. Inline functions
+            // (including constexpr functions) share a stream with the body,
+            // even if a different redeclaration provides the definition.
+            return (self.in_inline_function(ctx) || self.spec_formed_inline(ctx))
+                .then_some((first, None));
         }
         if is_function(kind) {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()
@@ -1007,7 +1031,8 @@ impl Sema<'_, '_> {
             let templated = self.inst.stack.in_non_alias_instantiation()
                 || self.is_dependent_decl_context(ctx)
                 || self.lambdas.last().is_some_and(|t| t.heads > 0);
-            return (templated || self.in_inline_function(ctx)).then_some((ctx, None));
+            return (templated || self.in_inline_function(ctx))
+                .then(|| (self.ast.first(ctx), None));
         }
         if !no_context_decl && kind == DeclKind::CXXRecord {
             if let Some(p) = self.lambda_mangle.default_arg {
@@ -1091,47 +1116,54 @@ impl Sema<'_, '_> {
         (inline || templated).then_some((v, Some(v)))
     }
 
-    /// True if the default arguments of function `f` (a specialization or
-    /// a member of a class template specialization) are not ones in a
-    /// class definition, though its template's are, because clang takes
-    /// the function from a declaration outside the class:
+    /// The declaration used to classify the default arguments of `f`,
+    /// and whether `f` is an explicit specialization.
+    /// Clang uses the declaration the function was formed from:
     /// - an explicit specialization (of a function template, or of a
     ///   member of a class template specialization) is its own latest
     ///   declaration (`template<> int G::f<int>(int);` gives
     ///   `_ZZN1G1fIiEEiiENK3$_0clEv`, as does `template<> int
     ///   C<int>::f(int);`, `_ZZN1CIiE1fEiENK3$_0clEv`);
     /// - an implicit specialization is formed from the template's latest
-    ///   declaration, whose lexical context it keeps
+    ///   declaration, whose lexical context Clang keeps
     ///   (`TemplateDeclInstantiator::VisitCXXMethodDecl`): `DM::f<int>()`
     ///   after `template<class T> int DM::f(int) {…}` gives
     ///   `_ZZN2DM1fIiEEiiENK3$_0clEv`, one before it `…Ed_NKUlvE_…`.
+    ///   A friend function template's declaration can be lexical in a
+    ///   class even though kiln builds the specialization in the namespace.
     ///
     /// Declarations are numbered in creation order, so the latest one
     /// before `f` is the one it was formed from. clang 19 and 22; WP-3942.
-    fn spec_formed_out_of_line(&self, f: DeclId) -> bool {
-        use kiln_ast::decl::TemplLinkKind;
+    fn default_arg_formation(&self, f: DeclId) -> (DeclId, bool) {
         use kiln_ast::templates::SpecKind;
-        let out_of_class = |r: DeclId| {
-            self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord)
-        };
         let first = self.ast.first(f);
-        let explicit = match self.ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => self
-                .ast
-                .templates
-                .member_spec(i)
-                .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization),
-            Some((TemplLinkKind::Specialization, _)) => self
+        let explicit = self
+            .ast
+            .member_spec_info(first)
+            .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+            || self
                 .ast
                 .spec_info(first)
-                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization),
-            _ => false,
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization);
+        let formed_from = if explicit {
+            self.ast.redecls_of(first).max()
+        } else {
+            self.ast.spec_info(first).and_then(|(_, info)| {
+                self.ast.redecls_of(info.template).filter(|&r| r < first).max()
+            })
         };
-        if explicit {
-            return self.ast.redecls_of(first).max().is_some_and(out_of_class);
-        }
-        let Some((_, info)) = self.ast.spec_info(first) else { return false };
-        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(out_of_class)
+        (formed_from.unwrap_or(f), explicit)
+    }
+
+    /// The function-template redeclarations present when `f` was formed
+    /// can add `inline` to its original pattern. An explicit specialization
+    /// gets its specifiers from its own declaration ([temp.expl.spec]/12).
+    fn spec_formed_inline(&self, f: DeclId) -> bool {
+        let first = self.ast.first(f);
+        self.ast.spec_info(first).is_some_and(|(_, info)| {
+            info.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                && self.ast.redecls_of(info.from).any(|r| r < first && self.fn_spec(r).is_inline())
+        })
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in

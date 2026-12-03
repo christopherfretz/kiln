@@ -68,7 +68,12 @@ impl Sema<'_, '_> {
             let fa = self.ast.spec_info(f).map(|(_, i)| i.args);
             (f, args, pairs, fa)
         } else {
-            let Some(spec) = self.inst_owner(f) else { return false };
+            // A written out-of-line redeclaration inherits the default
+            // from the in-class instantiation's template context.
+            let Some(spec) = self.inst_owner(f).or_else(|| self.inst_owner(self.ast.first(f)))
+            else {
+                return false;
+            };
             let Some((tmpl, args)) = self.spec_args(spec) else { return false };
             let Some(pclass) = self.spec_pattern_class(spec, tmpl) else { return false };
             let mut pairs = self.inst_context_pairs(spec);
@@ -86,8 +91,9 @@ impl Sema<'_, '_> {
         }
         // The default argument is instantiated in `f`'s context (clang
         // `SubstDefaultArgument`'s `ContextRAII(FD)`): a closure type
-        // created in it is a local class of `f`, numbered per the
-        // parameter (or not at all) rather than in `f`'s body.
+        // created in it is a local class of `f`. Numbering uses the
+        // parameter for an in-class default or the function for another
+        // default of an inline function.
         self.in_inst_context(f, |s| {
             let saved = s.lambda_mangle.default_arg.replace(p);
             let mut sub = Substituter::new(s, &args);
