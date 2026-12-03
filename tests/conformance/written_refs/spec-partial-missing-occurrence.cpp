@@ -1,5 +1,5 @@
-// The head and body use the same interned dependent type.
-// A match without the head's exact occurrence must not blame the body.
+// P's match gives the head a keyed row and the body a specialization row.
+// F's failed match discards the head lookup and never instantiates the body.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: spec-partial-missing-occurrence.refs

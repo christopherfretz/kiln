@@ -9025,6 +9025,17 @@ without an instantiation frame of its own: it runs suspended and records
 nothing. A repeated match of one (partial specialization, arguments)
 opens `Skip`.
 
+Class and variable partial specializations substitute their written
+argument list with an occurrence scope bounded by the template-id
+(WP-4193). The substitution consumes repeated occurrences of an
+interned dependent type in written order, including types written
+inside expression arguments. A spelling in the body, base list or
+requires-clause cannot supply an argument's row. The
+scope leaves the key's argument roots and the body's separate
+`specs()` rows intact. PCH snapshots and declaration images carry
+the bound when the producer records written references; a missing
+occurrence still yields the §18.9.1 miss when the match succeeds.
+
 Where each kind's scope opens and closes (stage 1 opens `PartialMatch`
 only):
 
