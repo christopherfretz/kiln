@@ -37,6 +37,7 @@ pub mod fx;
 pub mod hash;
 pub mod image_locs;
 mod loc;
+pub mod macro_history;
 mod manager;
 mod overlay;
 pub mod symbol;

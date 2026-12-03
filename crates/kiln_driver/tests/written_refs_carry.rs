@@ -2618,6 +2618,200 @@ export namespace api {
     assert!(result.value.is_some());
 }
 
+/// WP-4083: `FoundDecl.found` (visible redeclaration in a reopened namespace,
+/// agreeing with `Route.found`) survives both PCH snapshot restore and C++20
+/// module declaration-image import.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips of FoundDecl.found")]
+fn found_decl_redecl_round_trips_through_pch_and_module_image() {
+    let check_ast = |ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager, shift: u32| {
+        let refs = &ast.written_refs;
+        let line_of = |d: kiln_ast::DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        let check_entry = |name: &str, want: &[(u32, u32)]| {
+            let matches: Vec<_> = refs
+                .iter()
+                .filter(|(id, r)| {
+                    sm.span_text(r.range) == Some(name) && refs.found_at_definition(*id).is_some()
+                })
+                .map(|(id, _)| id)
+                .collect();
+            assert!(!matches.is_empty(), "missing dependent entry for '{name}'");
+            let mut saw_spec = false;
+            for id in matches {
+                let set = refs.found_at_definition(id).expect("found_at_definition");
+                let mut got: Vec<(u32, u32)> =
+                    set.decls.iter().map(|fd| (line_of(fd.decl), line_of(fd.found))).collect();
+                got.sort_unstable();
+                let shifted: Vec<(u32, u32)> =
+                    want.iter().map(|&(a, b)| (a + shift, b + shift)).collect();
+                assert_eq!(got, shifted, "FoundDecl mismatch for '{name}'");
+                for (_, sr) in refs.specs_of(id) {
+                    saw_spec = true;
+                    for rt in refs.spec_routes(sr) {
+                        if matches!(rt.kind, RouteKind::Ordinary { .. }) {
+                            let key = ast.first(ast.strip_shadow(rt.found));
+                            let fd = set.decls.iter().find(|fd| fd.decl == key).expect("in set");
+                            assert_eq!(
+                                fd.found, rt.found,
+                                "FoundDecl.found != Route.found for '{name}'"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(saw_spec, "expected at least one SpecRef for '{name}'");
+        };
+        check_entry("f", &[(2, 9), (3, 10)]);
+        check_entry("ft", &[(4, 11)]);
+        check_entry("+", &[(6, 12)]);
+    };
+
+    // 1. PCH round trip.
+    let dir_pch = scratch("wp4083_pch");
+    let hdr = "\
+namespace N {
+  int f(int);
+  int f(double);
+  template <class T> int ft(T);
+  struct Box { int x; };
+  int operator+(Box, Box);
+}
+namespace N {
+  int f(int x) { return x; }
+  int f(double x) { return (int)x; }
+  template <class T> int ft(T x) { return (int)x; }
+  int operator+(Box a, Box b) { return a.x + b.x; }
+}
+using namespace N;
+template <class T> int run_tpl(T t) {
+  return f(t) + ft<T>(t);
+}
+template <class T> int run_op(T a, T b) {
+  return a + b;
+}
+";
+    let hdr_path = dir_pch.join("wp4083.h");
+    std::fs::write(&hdr_path, format!("#pragma once\n{hdr}")).unwrap();
+    let pch_path = dir_pch.join("wp4083.pch");
+    let made_pch = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-header",
+            hdr_path.to_str().unwrap(),
+            "-o",
+            pch_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(made_pch.code, 0, "{}", made_pch.stderr);
+    let main_pch = dir_pch.join("use.cpp");
+    std::fs::write(
+        &main_pch,
+        "#include \"wp4083.h\"\nint entry() { return run_tpl(1) + run_op(N::Box{2}, N::Box{3}); }\n",
+    )
+    .unwrap();
+    let direct_dump =
+        kiln(&dir_pch, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "use.cpp"]);
+    assert_eq!(direct_dump.code, 0, "{}", direct_dump.stderr);
+    let pch_dump = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            pch_path.to_str().unwrap(),
+            "-fkiln-dump-written-refs",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(pch_dump.code, 0, "{}", pch_dump.stderr);
+    assert_eq!(pch_dump.stdout, direct_dump.stdout, "PCH dump must match direct include");
+    assert!(
+        pch_dump.stdout.contains("def=N::f@wp4083.h:3:7 found=N::f@wp4083.h:10:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::f@wp4083.h:4:7 found=N::f@wp4083.h:11:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::ft@wp4083.h:5:26 found=N::ft@wp4083.h:12:26"),
+        "{}",
+        pch_dump.stdout
+    );
+    assert!(
+        pch_dump.stdout.contains("def=N::operator+@wp4083.h:7:7 found=N::operator+@wp4083.h:13:7"),
+        "{}",
+        pch_dump.stdout
+    );
+    let direct_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        main_pch.to_str().unwrap().to_owned(),
+    ];
+    let r_direct = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, fe.sm, 1);
+    })
+    .unwrap();
+    assert_eq!(r_direct.errors, 0, "{:?}", r_direct.first_error);
+    assert!(r_direct.value.is_some());
+
+    // 2. C++20 module declaration-image round trip.
+    let dir_bmi = scratch("wp4083_bmi");
+    let mod_src = format!("export module wp4083_mod;\nexport {{\n{hdr}}}\n");
+    std::fs::write(dir_bmi.join("wp4083_mod.cppm"), mod_src).unwrap();
+    let made_bmi = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4083_mod.cppm",
+            "-o",
+            "wp4083_mod.pcm",
+        ],
+    );
+    assert_eq!(made_bmi.code, 0, "{}", made_bmi.stderr);
+    let consumer = dir_bmi.join("use.cpp");
+    std::fs::write(
+        &consumer,
+        "import wp4083_mod;\nint entry() { return run_tpl(1) + run_op(N::Box{2}, N::Box{3}); }\n",
+    )
+    .unwrap();
+    let bmi_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file=wp4083_mod={}", dir_bmi.join("wp4083_mod.pcm").display()),
+        consumer.to_str().unwrap().to_owned(),
+    ];
+    let bmi_refs: Vec<&str> = bmi_args.iter().map(String::as_str).collect();
+    let used_bmi = kiln(&dir_bmi, &bmi_refs);
+    assert_eq!(used_bmi.code, 0, "{}", used_bmi.stderr);
+    assert!(
+        used_bmi.stderr.contains("imported 'wp4083_mod' from its declaration image"),
+        "{}",
+        used_bmi.stderr
+    );
+    let r_bmi = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        // Lines shifted +2 by `export module wp4083_mod;\nexport {\n`.
+        check_ast(fe.ast, fe.sm, 2);
+    })
+    .unwrap();
+    assert_eq!(r_bmi.errors, 0, "{:?}", r_bmi.first_error);
+    assert!(r_bmi.value.is_some());
+}
+
 const QUAL_PATH_SOURCE: &str = "\
 namespace RouteRoot {
   inline namespace v1 {

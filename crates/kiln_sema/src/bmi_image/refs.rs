@@ -2642,9 +2642,9 @@ impl Sema<'_, '_> {
     }
 
     /// The found sets of the unit's dependent entries (spec/ast.md
-    /// §18.12): `decl` a first declaration, `found` the same unless it was
-    /// a using-shadow; a set with an element the importer cannot map is
-    /// left out.
+    /// §18.12): `decl` a first declaration, `found` the visible
+    /// redeclaration (or using-shadow) lookup saw; a set with an element
+    /// the importer cannot map is left out.
     fn image_found(
         &mut self,
         t: &RefsRec,
@@ -2672,8 +2672,10 @@ impl Sema<'_, '_> {
         }
         let f = &t.found_sets[set as usize];
         let decls = f.decls.iter().map(|&[d, g]| {
-            let decl = self.ast.first(dec(d)?);
-            Some(FoundDecl { decl, found: if g == d { decl } else { dec(g)? } })
+            let raw_d = dec(d)?;
+            let decl = self.ast.first(raw_d);
+            let found = if g == d { raw_d } else { dec(g)? };
+            Some(FoundDecl { decl, found })
         });
         let decls = decls.collect::<Option<Vec<FoundDecl>>>()?;
         let how = RefLookup::from_u8(f.how).unwrap_or_default();

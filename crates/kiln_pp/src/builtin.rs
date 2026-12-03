@@ -52,6 +52,20 @@ pub enum Builtin {
 }
 
 impl Builtin {
+    pub(crate) fn is_position_sensitive(self) -> bool {
+        matches!(
+            self,
+            Self::Line
+                | Self::File
+                | Self::BaseFile
+                | Self::FileName
+                | Self::IncludeLevel
+                | Self::Timestamp
+        )
+    }
+}
+
+impl Builtin {
     /// Every builtin with its name, in clang's registration order.
     pub const ALL: &'static [(&'static str, Builtin)] = &[
         ("__LINE__", Builtin::Line),

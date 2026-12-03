@@ -38,8 +38,8 @@ pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
 };
-pub(crate) use ns_layout::NsLayout;
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
+pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -834,7 +834,10 @@ pub struct FoundDecl {
     /// The entity's first declaration: what a using-declaration names,
     /// or a dependent using-declarator's `UnresolvedUsingValue` member.
     pub decl: DeclId,
-    /// The using-shadow lookup found, else `decl`.
+    /// The declaration lookup actually saw at that point: the
+    /// using-shadow when found through a using-declaration, else the
+    /// visible redeclaration, matching [`Route::found`] (spec/ast.md
+    /// §18.12.3, §18.16.4).
     pub found: DeclId,
 }
 
@@ -3003,8 +3006,9 @@ impl WrittenRefs {
     }
 
     /// The dependent entries whose found set has `d` as an element's
-    /// `decl` (a first declaration) or `found` (a using-shadow), in entry
-    /// order: with the entries naming `d` and the pattern entries of
+    /// `decl` (a first declaration) or `found` (the visible redeclaration
+    /// or using-shadow lookup saw), in entry order: with the entries
+    /// naming `d` and the pattern entries of
     /// [`specs_naming`](Self::specs_naming)`(d)`, what a rename of `d`
     /// edits (§18.12).
     pub fn entries_finding(&self, d: DeclId) -> impl Iterator<Item = WrittenRefId> + '_ {

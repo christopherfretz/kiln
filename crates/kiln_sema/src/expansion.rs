@@ -17,7 +17,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
 use kiln_ast::types::{AutoKeyword, Quals};
 use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
-use kiln_diag::DiagId;
+use kiln_diag::{DiagClass, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
 
@@ -349,10 +349,7 @@ impl Sema<'_, '_> {
         let diags = diags
             .into_iter()
             .filter(|d| {
-                Self::is_capture_error(d)
-                    || d.id().is_some_and(|id| {
-                        self.diags.severity_at(id, d.loc()) < kiln_diag::Severity::Error
-                    })
+                Self::is_capture_error(d) || d.id().is_some_and(|id| id.class() != DiagClass::Error)
             })
             .collect();
         crate::subst_failed::Stash { diags, serial }
@@ -386,7 +383,7 @@ impl Sema<'_, '_> {
         let attempt = |s: &mut Self, bind: RangeBind| {
             let tl = s.token_less_rollback_mark();
             let (r, stash) = s.capturing(|s| f(s, bind));
-            let r = r.filter(|_| !s.stash_has_error(&stash));
+            let r = r.filter(|_| !stash.has_error());
             if r.is_none() {
                 s.rollback_token_less(tl);
             }
@@ -467,7 +464,7 @@ impl Sema<'_, '_> {
             s.note_expansion_uses(e);
             s.init_expansion_var(range, e, range_loc, DiagId::sema_for_range_deduction_failure)
         });
-        let ok = ok && !self.stash_has_error(&stash);
+        let ok = ok && !stash.has_error();
         if !ok {
             // A local of an enclosing function the lambda did not
             // capture: one error for one mistake. `__range` is invalid,
@@ -499,7 +496,7 @@ impl Sema<'_, '_> {
         let er = self.build_decl_ref(range, colon);
         let (ok, stash) =
             self.capturing(|s| s.expansion_begin_end(br, er, range_ty, (begin, end), colon));
-        let ok = ok && !self.stash_has_error(&stash);
+        let ok = ok && !stash.has_error();
         self.release(stash, Vec::new());
         if !ok || [begin, end].iter().any(|&v| self.ast.decls.get(v).has(DeclFlags::INVALID)) {
             return None;
@@ -707,7 +704,7 @@ impl Sema<'_, '_> {
             }
             Some(OnePass::Capped)
         });
-        if r.is_none() || self.stash_has_error(&stash) {
+        if r.is_none() || stash.has_error() {
             self.rollback_token_less(tl);
             return None;
         }
@@ -987,7 +984,7 @@ impl Sema<'_, '_> {
                 let n = s.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
                 u64::try_from(n).ok()
             });
-            if r.is_some() && !self.stash_has_error(&stash) {
+            if r.is_some() && !stash.has_error() {
                 self.release(stash, Vec::new());
                 return r;
             }

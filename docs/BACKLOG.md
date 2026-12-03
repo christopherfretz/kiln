@@ -1629,6 +1629,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
+| WP-4084 | Base semantic diagnostic decisions on diagnostic class and SFINAE response | WP-3994 | done (#1108) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
 | WP-3853 | written-reference accessors: the scope each found-set member was found in; a using-directive declaration's written row; a row's identifier symbol and first identifier (pasted names included); the pattern link of instantiated local declarator groups | WP-1930 | open |
@@ -1737,8 +1738,11 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3879 | `Ast::symbol_mentions(d)`: the class, enum and template entities in d's mangled name, with mangle.rs as the source of truth (`int g(N::X)` gives [X]; a non-template's return type and `extern "C"` give none); opt-in or on demand | WP-3851 | open |
 | WP-4007 | `#pragma GCC visibility push(default)` around an explicit specialization is ignored under -fvisibility=hidden: kiln emits hidden, clang 19/22 emit default; this also affects the visibility query | WP-3851 | open |
 | WP-3848 | tooling clients: qualified lookup into a namespace on the finished unit ([namespace.qual]/2), `kiln_ast::lookup_in_namespace` with how each declaration became visible and a counterfactual add/remove input; the using-directive closure walk shared with sema | WP-1930 | done: counterfactual namespace-qualified lookup view, stability tables A/B/C (spec/ast.md §4.3.1), differential harness + generator |
+| WP-4083 | ast: found_at_definition FoundDecl.found = visible redeclaration (as Route.found) | WP-3848 | done (#1111) |
 | WP-4032 | Namespace view widening, stage 0 adds differential coverage for new destinations and refuses inline ancestor collisions, unstable moved and kept tag declarations (`-layout:elaborated-tag`), and edits that cannot be pasted as one file-text run | WP-3848 | in progress |
 | WP-4046 | placement_admissible query for namespace-view pastes | WP-4032 | done (#1092) |
+| WP-4045 | ns view PR B: PP2 macro state, PP3 position builtins, macro event index, new refusal reasons | WP-4032 | done (#1102) |
+| WP-4076 | ns view: wire or remove the paste floor parameter of the tally harness (after WP-4065 P1-P3) | WP-4045 | open |
 | WP-4033 | namespace view: reusable view session, so `NsCounterfactual`/`View` indexes are built once per view, not per query (measured on LLVM lib/Support + lib/IR: 282 us/query, 64.6 ms/view average, 638 ms worst) | WP-3848 | open |
 | WP-3872 | designator query: parse a qualified declarator-id (optionally with a parameter clause) at the end of the unit and return the designated declarations by the [dcl.meaning]/1 redeclaration lookup (inline namespaces, templates), hidden friends opt-in; errors as values | WP-3848 | open |
 | WP-3878 | insertion anchor for `NsCounterfactual` `add` (before or after a given declaration or namespace block), so an added declaration or directive gets an exact point of declaration; such queries refuse with `NotRecomputed` today | WP-3848 | open |
