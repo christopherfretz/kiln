@@ -2495,9 +2495,9 @@ impl Sema<'_, '_> {
     }
 
     /// The found sets of the unit's dependent entries (spec/ast.md
-    /// §18.12): `decl` a first declaration, `found` the same unless it was
-    /// a using-shadow; a set with an element the importer cannot map is
-    /// left out.
+    /// §18.12): `decl` a first declaration, `found` the visible
+    /// redeclaration (or using-shadow) lookup saw; a set with an element
+    /// the importer cannot map is left out.
     fn image_found(
         &mut self,
         t: &RefsRec,
