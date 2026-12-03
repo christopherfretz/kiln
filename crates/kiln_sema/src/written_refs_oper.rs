@@ -438,6 +438,11 @@ impl Sema<'_, '_> {
     /// are dependent, a delete-expression whose operand is type-dependent
     /// ([temp.dep.expr]/3).
     fn written_alloc_dependent(&self, x: ExprId) -> bool {
+        // A dependent initializer can leave the allocation function fixed
+        // at definition time, including after class template argument deduction.
+        if self.written_alloc_fn(x).is_some() {
+            return false;
+        }
         let ex = &self.ast.exprs;
         match ex.get(x).kind() {
             ExprKind::CXXNewExpr => {
@@ -922,9 +927,7 @@ impl Sema<'_, '_> {
             return true;
         }
         match n.kind() {
-            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
-                self.written_alloc_fn(x).is_none() && self.written_alloc_dependent(x)
-            }
+            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => self.written_alloc_dependent(x),
             ExprKind::DependentCoawaitExpr => true,
             _ => false,
         }

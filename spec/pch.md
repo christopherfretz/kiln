@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 237)
+u32 FORMAT_VERSION                      little-endian (now 238)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -160,8 +160,11 @@ log's dropped search directories and module probes; from it the schema
 hash covers the head's lookup log as well as the roots.
 Version 237 (WP-4142) extends the written-reference section with
 namespace lookup paths and the recorded namespace of a splice
-qualifier (spec/ast.md §18.16.4).
-Version 238 (WP-4171) also carries the reflected typedef alignment in the
+qualifier (spec/ast.md §18.16.4). Version 238 (WP-4189) carries the
+written lookups cached with alias substitutions and constraint checks,
+so a cache hit after restore can record the deduction guide's rows
+(spec/ast.md §18.9.2).
+Version 239 (WP-4171) also carries the reflected typedef alignment in the
 constant value's second payload word and the map of canonical template
 argument values in `TypeContext`.
 

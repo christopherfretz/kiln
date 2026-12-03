@@ -3245,6 +3245,14 @@ impl DeclArena {
         d.spec = VarSpec(d.spec.0 | bits.0);
     }
 
+    /// Clears `constexpr` on variable `v` when an explicit specialization of
+    /// a deferred C++17+ `static constexpr` data member replaces the in-class
+    /// definition without `constexpr` ([temp.expl.spec]/1).
+    pub fn clear_var_constexpr(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        d.spec = d.spec.with_constexpr(false);
+    }
+
     /// Records variable `v`'s static-initialization fact (spec/ast.md
     /// §25), replacing any recorded before.
     pub fn set_static_init_fact(&mut self, v: DeclId, fact: crate::static_init::StaticInitFact) {

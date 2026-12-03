@@ -514,6 +514,11 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
         Some(r)
     }
 
+    fn requested_path(&self, req: &IncludeRequest, result: &ResolvedInclude) -> Option<String> {
+        let dir = self.list.dirs().get(result.lookup_index? as usize)?;
+        Some(join_path(dir.requested_path()?, &req.name))
+    }
+
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
         let found = self.lookup_embed(sm, req);
         self.record_embed(sm, req, found.as_ref().map(|f| (f.0.as_str(), f.2)));

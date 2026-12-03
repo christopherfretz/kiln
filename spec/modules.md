@@ -154,12 +154,16 @@ and pushes the unit's file. When that file ends, the importer's state is
 restored and `Marker::UnitEnd` is queued. The unit's tokens therefore reach
 the parser between the two markers.
 
-**Header units** ([cpp.import]/5, [module.import]/5). Given a
-header-unit module file for the header (§11.6), the unit is replayed from
-it. Otherwise the header is built as an implicit header unit in-process:
-no `-fmodule-header` is needed. When it ends, the macros it defined (all definitions whose location is outside
-`<built-in>`) become visible in the importer at the import, and are
-re-applied on every later import of the same header. An `#include` of an
+**Header units** ([cpp.import]/5, [module.import]/5). A live import that
+has to build a header unit compares the primary text of a supplied
+module file with the source (§11.6). It replays the file when the text
+matches, or builds an implicit header unit in-process when the text
+differs or no module file was supplied. No `-fmodule-header` is needed.
+A preceding named-module import can already have built the header unit
+from recorded text, in which case the live import reuses it (WP-4194).
+When the unit ends, the macros it defined (all definitions whose
+location is outside `<built-in>`) become visible in the importer at
+the import, and are re-applied on every later import of the same header. An `#include` of an
 importable header stays a textual include: the include-to-import
 translation of [cpp.include]/10 is implementation-defined and not done.
 
@@ -220,7 +224,10 @@ Imports are allowed at the start of the private module fragment
 ([module.import]/1, "and of the private-module-fragment"), as clang does.
 
 `export` declarations build `DeclKind::Export` contexts (transparent, like
-linkage specifications). `export import M;` re-exports `M`.
+linkage specifications). `export import M;` re-exports `M`. Inside a header
+unit, `export import` (re-exporting another header unit or module) is accepted
+as in clang 19 and 22 (WP-4165), while other `export` declarations remain
+diagnosed with `export declaration can only be used within a module interface`.
 
 `__cpp_modules` is defined as `1` from C++20 on: clang 22's value
 (verified with `clang++-22 -std=c++20 -dM -E`; it does not claim `201907L`
@@ -762,14 +769,30 @@ non-trivial destructor, `used`): their owning unit's object file runs
 their ordered/TLS initializer once (via `_ZGIW...` or `__tls_init`), and
 importers defer them to first use unless the main unit also parsed the
 same declaration through a shared header (`ModuleTable::is_merged_into_main`;
-WP-4143). Non-internal discardable variables (inline variables, inline
-static data members, implicit instantiations) keep their eager
-comdat-keyed guarded initializer so partially-ordered initialization
-precedes the importer's own (WP-1653). Direct imports of a header unit
-still emit and initialize the header unit's internal-linkage variables
-once per importing translation unit, as clang 22 does. Compiling the
-module unit itself emits everything, its global module fragment
-included.
+WP-4143). Header-unit reachability from unit 0 is precomputed once per
+translation unit via `ModuleTable::main_header_units` (WP-4165). Note that
+clang 19 and 22 re-run the dynamic initializer of a file-scope `static`
+variable such as `static int s = bump(); export int get() { return s; }`
+in every importer and module implementation unit (executing `bump()` once
+per translation unit rather than once in the module interface unit); kiln
+follows the C++ standard ([basic.start.dynamic], [basic.link]) and
+initializes `s` once in the owning interface unit (`module.interface/
+internal-var-init-static-getter-run.cpp`, oracle-exempt because clang 19
+and 22 are not valid once-only oracles for that shape; WP-4165). Non-internal
+discardable variables (inline variables, inline static data members,
+implicit instantiations) keep their eager comdat-keyed guarded initializer
+so partially-ordered initialization precedes the importer's own (WP-1653).
+Direct imports of a header unit still emit and initialize the header unit's
+internal-linkage variables once per importing translation unit, as clang 22
+does. GNU `alias` / `ifunc` target lookup (`deferred_visible_to_alias`)
+ignores deferred definitions owned solely by an imported named-module unit
+(not merged into unit 0) when attached to the named module
+(`Ast::module_attachment(d).is_some()`) or having internal linkage;
+global-module non-internal inline entities (from a module's global module
+fragment or `extern "C"` / `extern "C++"` linkage specifications) and
+header-unit statics remain visible to `alias` / `ifunc`, matching clang 19
+and 22 (WP-4165). Compiling the module unit itself emits everything, its
+global module fragment included.
 
 **Classes attached to a named module** ([class.mfct]/1,
 [class.friend]/7): a member or friend function defined in the class
@@ -1278,10 +1301,14 @@ compared with the recorded one. Either way an unchanged file keeps one
 `FileId` (so the unit and an importer that includes the same header share
 the `FileId` that §6 dedup and `#pragma once` key on); a changed or
 missing file is added as a virtual buffer under the recorded path, which
-keeps the build hermetic when headers have changed or moved. (A same-size
-edit made after the module file was written is not detected; clang checks
-size and mtime and reports the file as modified.) The unit enters its own `<built-in>` buffer, holding the recorded
-predefines, instead of the importer's. A request missing from the log
+keeps the build hermetic when headers have changed or moved. The
+size-only admission can miss a same-size edit. A textual include
+after a named-module import can then read the recorded text of a
+header included in the module's global module fragment. Clang 22
+reads the current text in that case (WP-4195). A live header-unit
+import checks the primary buffer when it builds the unit (§11.6).
+The replayed unit enters its own `<built-in>` buffer, holding the
+recorded predefines, instead of the importer's. A request missing from the log
 (possible only for a hand-made file) is "file not found". The resolver of
 the enclosing named-module unit also serves header units nested in a
 capsule unit. Diagnostic suggestions (`missing '#include <h>'`, §5) still
@@ -1464,10 +1491,22 @@ clang's spellings (spec/driver.md, "Modules"):
   in-memory buffer (`SourceManager::add_virtual`, `FileOrigin::Virtual`)
   is keyed by `"` plus its name as given, with no file-system call: its
   name is not a host path, so no host file of that name, nor a module
-  file built from one, stands for it. The importer replays the capsule as a header unit (§3: its macros are
-  exported); the header is not read and the module file, not the header,
-  is a dependency. A named module built against one records the module
-  file among its imports, so the module's importers find it there.
+  file built from one, stands for it. When a live import builds a
+  header unit, kiln compares the primary header buffer already read by
+  import resolution with the capsule's primary text (WP-4187). It first
+  verifies a buffer previously admitted by size alone against the disk
+  file. Matching text allows replay, with the module file as the
+  dependency. A mismatch silently rebuilds the unit from current source
+  with the importer's `-D`, `-I` and `-std` options. This applies to
+  same-size edits and size changes. Clang reports a fatal error for a
+  size change. After a rebuild, dependency output includes the source
+  and the module file consulted.
+  A named module that uses the header-unit capsule records it among
+  its imports. Named capsule replay uses its recorded input state.
+  If a named-module import comes first and loads a stale header unit,
+  a subsequent direct import reuses that unit. If the direct import
+  comes first, it can rebuild the header unit and the subsequent
+  named replay can mix the rebuilt and recorded layouts (WP-4194).
   `-fmodule-header` with an input that is not a header follows clang's
   driver (WP-1801): a source (`.cpp`, `-x c`, `-`, `.S`) has no
   precompile phase, so it is preprocessed, to `-o` or standard output,

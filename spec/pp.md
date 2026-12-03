@@ -146,6 +146,15 @@ WP-3275).
 
 - A nonexistent directory is dropped with an
   `ignoring nonexistent directory` note.
+- Realizing an existing search directory removes one trailing slash
+  except for the root path `/` (WP-4154). File lookup and duplicate
+  notes use this spelling. The dropped-directory records preserve the
+  requested spelling. GCC source-location builtins join the requested
+  directory with the header name. Clang source locations and dependency
+  output use the realized directory. A BMI lookup log keeps the requested
+  spelling so replay can reproduce both paths. PCH identity records
+  the contributing requested directories for GCC source locations when
+  their header spelling differs from the realized one.
 - The list is ordered by group:
   1. `-iquote`;
   2. `-I` (`<...>` searches start here: `angled_start`);
@@ -1257,8 +1266,10 @@ A file needs at most one verification read. Reading the buffer before
 the query or querying a different location first gives the same result.
 
 Header-unit import reads the file during include resolution, so the
-replay can reuse it when its contents match the capsule. An overlay
-alone cannot verify a capsule's disk spelling. A size-only capsule
+replay can reuse it when its contents match the capsule. A changed
+primary header is processed from source during a live import
+(spec/modules.md §11.6). An overlay alone cannot verify a capsule's
+disk spelling. A size-only capsule
 load or PCH metadata validation alone supplies no content proof.
 Answers based on a provisional buffer give `Outside` if verification
 fails or is unavailable. The query stores no additional per-token data.

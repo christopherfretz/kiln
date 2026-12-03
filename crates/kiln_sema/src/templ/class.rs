@@ -559,6 +559,9 @@ impl Sema<'_, '_> {
         let sugared = self.clang_compat >= 22;
         let key = (tmpl, if sugared { conv.sugared } else { conv.canonical });
         if let Some(&u) = self.inst.alias_cache.get(&key) {
+            if let Some(facts) = self.written_memos.rhs.get(&key).cloned() {
+                self.replay_alias_written_memo(&facts, tmpl);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
@@ -636,6 +639,7 @@ impl Sema<'_, '_> {
         // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
         // WP-3860).
         let saved_dep = self.enter_dependent_subst_frame(dependent);
+        let memo = self.begin_alias_written_memo(tmpl);
         let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
@@ -648,6 +652,7 @@ impl Sema<'_, '_> {
                 written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
             sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
+        let facts = self.finish_alias_written_memo(memo);
         self.templ.dependent_subst_frame = saved_dep;
         self.pop_inst_frame();
         let Ok(u) = r else {
@@ -665,6 +670,9 @@ impl Sema<'_, '_> {
             && self.ast.exprs.lambdas.len() == lambdas
         {
             let _ = self.inst.alias_cache.insert(key, u);
+            if let Some(facts) = facts {
+                self.written_memos.rhs.insert(key, facts);
+            }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
     }
