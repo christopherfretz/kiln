@@ -56,6 +56,96 @@ impl Scratch {
     }
 }
 
+#[test]
+fn spelling_provenance_checks_header_unit_source() {
+    use kiln_pp::{IncContext, IncOutcome, Origin, SpelledIn};
+
+    let s = Scratch::new("header-unit-spelling");
+    let original = b"#define HUV 7\n#define HU_JOIN(a, b) a##b\n";
+    let header = s.write("hu.h", original);
+    let main = s.write("main.cpp", b"import \"hu.h\";\nint n = HUV + HU_JOIN(4, 2);\n");
+    let pcm = s.path("hu.pcm");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let built = Command::new(kilnpp)
+        .args(["-std=c++20", "-fmodule-header", &header, "-o", &pcm])
+        .current_dir(&*s.0)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let import = format!("-fmodule-file={pcm}");
+
+    let check = |prebuilt, expected_spelling, value, use_overlay| {
+        let mut args = argv(&["-std=c++20", "-fsyntax-only", &main]);
+        if prebuilt {
+            args.push(import.clone());
+        }
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        if use_overlay {
+            let mut overlay = Overlay::new();
+            overlay.replace(&s.0.join("hu.h"), Arc::from(original.as_slice())).unwrap();
+            opts.overlay = Some(Arc::new(overlay));
+        }
+        let r = run_front_end("kiln++", &args, opts, |fe| {
+            if fe.diags.error_count() != 0 {
+                return;
+            }
+            let rec = fe.pp.record().unwrap();
+            let body = rec
+                .exps()
+                .iter()
+                .find(|e| fe.interner.as_str(rec.def(e.def).def.name()) == "HUV")
+                .unwrap();
+            let def = rec.def(body.def);
+            let IncContext::Inclusion(inc) = rec.inclusion_of(fe.sm, def.hash) else {
+                panic!("the definition's file instance must be recorded");
+            };
+            assert_eq!(matches!(rec.inc(inc).outcome, IncOutcome::Imported), prebuilt);
+            let loc = fe.sm.spelling_loc(body.entry);
+            let (file, offset) = fe.sm.offset_of(loc).unwrap();
+            assert_eq!(fe.sm.text(file).as_bytes()[offset as usize], value);
+            let (made, join, kind) = rec
+                .mades()
+                .find_map(|loc| match rec.origin(fe.sm, loc) {
+                    Origin::Made { exp: Some(exp), kind, .. }
+                        if fe.interner.as_str(rec.def(rec.exp(exp).def).def.name())
+                            == "HU_JOIN" =>
+                    {
+                        Some((loc, rec.exp(exp).def, kind))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            for (at, expected) in [
+                (def.hash, SpelledIn::File(def.hash)),
+                (body.entry, SpelledIn::Body(body.def, loc)),
+                (made, SpelledIn::Made(join, kind)),
+            ] {
+                assert_eq!(
+                    rec.spelled_in(fe.sm, at),
+                    if expected_spelling { expected } else { SpelledIn::Outside },
+                    "prebuilt={prebuilt}, value={value}, overlay={use_overlay}",
+                );
+            }
+        })
+        .unwrap();
+        if prebuilt && use_overlay {
+            assert_eq!(r.errors, 1);
+            assert_eq!(r.first_error.unwrap().id, Some(DiagId::drv_front_end_overlay_input),);
+            return;
+        }
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    };
+
+    check(false, true, b'7', false);
+    check(true, true, b'7', false);
+    s.write("hu.h", b"#define HUV 8\n#define HU_JOIN(a, b) a##b\n");
+    check(true, false, b'7', false);
+    check(false, true, b'8', false);
+    check(true, false, b'7', true);
+    check(false, true, b'7', true);
+}
+
 fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|&s| s.to_owned()).collect()
 }
