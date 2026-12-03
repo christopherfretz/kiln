@@ -309,6 +309,25 @@ impl Substituter<'_, '_, '_> {
         self.subst_attr_nodes(np, p, nodes)
     }
 
+    /// Runs `f` with an active CWG 1558 clang-divergence note on the
+    /// innermost instantiation frame when `active` holds (WP-4191).
+    pub(crate) fn with_cwg1558_clang_note<R>(
+        &mut self,
+        shape: &'static str,
+        loc: kiln_source::Loc,
+        active: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if active && let Some(frame) = self.sema.inst.stack.frames.last_mut() {
+            frame.cwg1558_clang_notes.push((shape, loc));
+        }
+        let r = f(self);
+        if active && let Some(frame) = self.sema.inst.stack.frames.last_mut() {
+            frame.cwg1558_clang_notes.pop();
+        }
+        r
+    }
+
     /// Fresh copies of the attribute `nodes` of pattern declaration `def`
     /// for its instantiation `spec`, each dependent argument substituted
     /// (clang `InstantiateAttrs`); one whose substitution fails is
@@ -335,7 +354,13 @@ impl Substituter<'_, '_, '_> {
                 // ([dcl.align]/1, [temp.variadic]/5; clang
                 // `instantiateDependentAlignedAttr`); the strictest wins.
                 if let Some(t) = QualType::from_raw(node.b) {
-                    let Ok(ts) = self.expand_types(&[t], node.loc) else { continue };
+                    let cwg1558 = self.sema.is_instantiation_dependent_type(t)
+                        && !self.sema.ast.types.is_dependent(t);
+                    let Ok(ts) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
+                        s.expand_types(&[t], node.loc)
+                    }) else {
+                        continue;
+                    };
                     for t in ts {
                         // [dcl.align]/3: each substituted type-id is an
                         // `alignof` operand, so it is complete; reported
@@ -355,7 +380,15 @@ impl Substituter<'_, '_, '_> {
                     }
                     continue;
                 } else if let Some(e) = ExprId::from_raw(node.a) {
-                    let Ok(es) = self.expand_exprs(&[e]) else { continue };
+                    let deps = self.sema.ast.exprs.get(e).deps();
+                    let cwg1558 = deps.contains(kiln_ast::expr::ExprDeps::INSTANTIATION)
+                        && !deps.contains(kiln_ast::expr::ExprDeps::TYPE)
+                        && !deps.contains(kiln_ast::expr::ExprDeps::VALUE);
+                    let Ok(es) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
+                        s.expand_exprs(&[e])
+                    }) else {
+                        continue;
+                    };
                     for e in es {
                         let Some(e) = self.sema.check_alignment_expr(e, node.loc, node.syntax)
                         else {

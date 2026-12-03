@@ -1592,10 +1592,15 @@ asks exactly one of:
     `function_spec_explicit` and member constructor/conversion
     substitution), including expressions that evaluated to `false` at
     template definition time;
-  - `alignas(sizeof(I *))` and base-specifier template arguments
-    `B<sizeof(I *)>` already substitute their instantiation-dependent
-    `sizeof` operands per CWG 1558 and GCC 16.1 (clang 19 and 22
-    prematurely fold them; pinned in
+  - `alignas(...)` and base-specifier operands that are
+    instantiation-dependent without being type- or value-dependent
+    (such as `alignas(sizeof(I *))`, `alignas(I *)`, `B<sizeof(I *)>`,
+    and `BT<I *>`) substitute per CWG 1558 and GCC 16.1; when
+    substitution diagnoses an error in one of these shapes (which clang
+    19 and 22 prematurely fold and accept), `Sema::emit` attaches an
+    explanatory note (`cwg1558_clang_notes`: `instantiation-dependent
+    <alignas|base-specifier> operand is substituted per CWG 1558 (clang
+    accepts this)`; pinned in
     `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
   Written-reference rows for dependent names inside these constructs
   arrive through the ordinary substitution path

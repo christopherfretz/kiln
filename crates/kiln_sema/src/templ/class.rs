@@ -2987,7 +2987,12 @@ impl Substituter<'_, '_, '_> {
             }
             // The base's type is written after its start (§5.8).
             let scope = written::WrittenScope::after(b.loc);
-            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
+            let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
+                && !self.sema.ast.types.is_dependent(b.ty);
+            let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {
+                s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
+            });
+            if let Ok(ty) = base_res {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {
