@@ -6295,8 +6295,11 @@ source guide whose dependent names resolve while building the alias
 guide. If the transform cannot attach a resolved row, it records a
 `SpecMiss` at the written occurrence, with the nearest written template
 declaration on the stack as its key. For an alias-owned transform that
-key is the written alias template. A synthesized template never serves
-as the fallback key (WP-4189).
+key is the written alias template (WP-4189). A separate case is a
+default argument substituted for an implicit deduction guide before
+a specialization exists. Its miss names the synthesized guide
+template. WP-4190 covers that default-argument contract and the
+associated keyed rows.
 `std::meta::substitute`
 ([meta.reflection.substitute]) forms its template-id under a
 `MetaSubstitution` SFINAE frame of the template; the frames inside it
