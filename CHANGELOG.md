@@ -30,6 +30,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   class, and `#pragma clang section` remains eager as in Clang 19/22 (zero
   PCH/BMI schema change).
 
+### Added (WP-4046)
+
+- `kiln_driver::placement_admissible` checks whether a source offset is
+  a namespace member boundary suitable for a paste. It returns the
+  opening and neighbouring members, or a closed refusal reason.
+
 ### Fixed (WP-4074)
 
 - Memory-capped `xtask test` compiles with Kiln default to one glibc
