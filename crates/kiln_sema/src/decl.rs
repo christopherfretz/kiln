@@ -164,9 +164,9 @@ pub(crate) struct PatternMemberTemplateState {
     indexed_defs: kiln_source::fx::FxHashSet<DeclId>,
     /// `(pattern_member_first, member_name) -> aggregated classification`.
     members: kiln_source::fx::FxHashMap<(DeclId, Symbol), PatternMemberSpecClass>,
-    /// Unique non-dependent base definitions inherited by specialized member
-    /// classes of `pattern_member_first` (typically empty).
-    inherited_bases: kiln_source::fx::FxHashMap<DeclId, Vec<DeclId>>,
+    /// Non-dependent base definitions whose members have already been folded
+    /// into `members` for `pattern_member_first` (O(1) query, O(1) base dedup).
+    indexed_bases: kiln_source::fx::FxHashMap<DeclId, kiln_source::fx::FxHashSet<DeclId>>,
     /// Pattern member classes whose explicit/partial specialization has a
     /// dependent base class.
     has_dep_base: kiln_source::fx::FxHashSet<DeclId>,
@@ -196,10 +196,13 @@ pub(crate) struct TemplateSpecState {
     outer_partials_scanned: usize,
     /// Specialized class definitions already indexed (idempotency guard).
     indexed_defs: kiln_source::fx::FxHashSet<DeclId>,
-    /// `member_name -> aggregated classification` across specialized defs.
+    /// `member_name -> aggregated classification` across specialized defs and
+    /// their non-dependent base classes.
     members: kiln_source::fx::FxHashMap<Symbol, PatternMemberSpecClass>,
-    /// Unique non-dependent base definitions inherited by specialized defs.
-    inherited_bases: Vec<DeclId>,
+    /// Non-dependent base definitions whose members have already been folded
+    /// into `members` (idempotency guard; keeps lookups O(1) even with N
+    /// distinct bases).
+    indexed_bases: kiln_source::fx::FxHashSet<DeclId>,
     /// Whether any specialized def has a dependent base class.
     has_dep_base: bool,
 }
@@ -14737,19 +14740,55 @@ impl Sema<'_, '_> {
         let Some(p) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
             return NameClass::Dependent;
         };
+        // An instantiated member class template (e.g. `W<0>::X` after `W<0>` is
+        // instantiated) has an un-defined pattern `p`; walk `instantiated_from`
+        // to its primary pattern so primary members are still checked against
+        // both `tmpl`'s own specializations and its origin template's
+        // specializations (WP-4197, WP-4240).
+        let mut primary_p = p;
+        let mut origin_tmpl = tmpl;
+        if self.ast.definition(primary_p).is_none() {
+            let mut cur = tmpl;
+            for _ in 0..8 {
+                let Some(from) = self.ast.instantiated_from(cur) else { break };
+                if from == cur || self.kind_of(from) != DeclKind::ClassTemplate {
+                    break;
+                }
+                cur = from;
+                if let Some(fp) = self.ast.template_info(from).and_then(|i| i.pattern)
+                    && self.ast.definition(fp).is_some()
+                {
+                    primary_p = fp;
+                    origin_tmpl = from;
+                    break;
+                }
+            }
+        }
         let noncurrent = !self.may_name_current_instantiation(tmpl);
-        let in_primary = self.ast.definition(p).and_then(|def| {
+        let in_primary = self.ast.definition(primary_p).and_then(|def| {
             self.lookup_qualified(def, name, LookupKind::Ordinary).decls.first().copied()
         });
         if let Some(d) = in_primary {
             let primary_class = self.spec_member_decl_class(d);
-            if noncurrent && self.template_member_conflicts_with_specs(tmpl, name, primary_class) {
+            if noncurrent
+                && (self.template_member_conflicts_with_specs(tmpl, name, primary_class)
+                    || (origin_tmpl != tmpl
+                        && self.template_member_conflicts_with_specs(
+                            origin_tmpl,
+                            name,
+                            primary_class,
+                        )))
+            {
                 return NameClass::Dependent;
             }
             return primary_class;
         }
-        if let Some(c) = self.classify_in_dependent_bases(p, name, depth) {
-            if noncurrent && self.template_member_conflicts_with_specs(tmpl, name, c) {
+        if let Some(c) = self.classify_in_dependent_bases(primary_p, name, depth) {
+            if noncurrent
+                && (self.template_member_conflicts_with_specs(tmpl, name, c)
+                    || (origin_tmpl != tmpl
+                        && self.template_member_conflicts_with_specs(origin_tmpl, name, c)))
+            {
                 return NameClass::Dependent;
             }
             return c;
@@ -15293,10 +15332,10 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Collects direct member classifications and base classes of a single
-    /// specialized member class definition `def` (without borrowing
-    /// `classify_memo`).
-    fn scan_spec_member_def(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, Vec<DeclId>, bool) {
+    /// Collects direct member classifications of a single record definition
+    /// `def` (including unscoped enum enumerators, skipping friends; without
+    /// borrowing `classify_memo`).
+    fn scan_record_direct_members(&self, def: DeclId) -> Vec<(Symbol, NameClass)> {
         let mut entries = Vec::new();
         let mut seen = kiln_source::fx::FxHashSet::default();
         let mut record_name = |name: Symbol| {
@@ -15325,6 +15364,14 @@ impl Sema<'_, '_> {
                 record_name(mname);
             }
         }
+        entries
+    }
+
+    /// Collects direct member classifications and direct non-dependent base
+    /// class definitions of a single specialized class definition `def`
+    /// (without borrowing `classify_memo`).
+    fn scan_spec_member_def(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, Vec<DeclId>, bool) {
+        let entries = self.scan_record_direct_members(def);
         let has_dep = self.has_dependent_bases(def);
         let mut bases = Vec::new();
         if !has_dep {
@@ -15339,39 +15386,52 @@ impl Sema<'_, '_> {
         (entries, bases, has_dep)
     }
 
-    /// Merges one specialized member class definition's scanned data into
-    /// `state`.
-    fn merge_spec_member_def(
-        state: &mut PatternMemberTemplateState,
-        pm_first: DeclId,
-        def: DeclId,
-        entries: Vec<(Symbol, NameClass)>,
-        bases: Vec<DeclId>,
-        has_dep: bool,
+    /// Collects transitive non-dependent base definitions reachable from
+    /// `root_bases` that are neither in `already_indexed` nor in `queued`,
+    /// stopping at already-indexed bases (whose transitive bases are already
+    /// folded).
+    fn collect_unindexed_spec_bases(
+        &self,
+        root_bases: &[DeclId],
+        already_indexed: Option<&kiln_source::fx::FxHashSet<DeclId>>,
+        queued: &mut kiln_source::fx::FxHashSet<DeclId>,
+        out: &mut Vec<DeclId>,
     ) {
-        if !state.indexed_defs.insert(def) {
-            return;
-        }
-        if has_dep {
-            let _ = state.has_dep_base.insert(pm_first);
-        } else if !bases.is_empty() {
-            let list = state.inherited_bases.entry(pm_first).or_default();
-            for b in bases {
-                if !list.contains(&b) {
-                    list.push(b);
+        let mut stack: Vec<DeclId> = root_bases.to_vec();
+        while let Some(bdef) = stack.pop() {
+            if already_indexed.is_some_and(|s| s.contains(&bdef)) || !queued.insert(bdef) {
+                continue;
+            }
+            out.push(bdef);
+            for b in self.ast.decls.bases(bdef, &self.ast.lists) {
+                if let Some(br) = self.ast.types.as_record(b.ty)
+                    && let Some(next_def) = self.ast.definition(br)
+                {
+                    stack.push(next_def);
                 }
             }
         }
-        for (name, class) in entries {
+    }
+
+    /// Merges scanned member entries from `owner` into `state.members` for
+    /// `pm_first`.
+    fn merge_spec_member_entries(
+        state: &mut PatternMemberTemplateState,
+        pm_first: DeclId,
+        owner: DeclId,
+        entries: &[(Symbol, NameClass)],
+    ) {
+        for &(name, class) in entries {
             let entry = state.members.entry((pm_first, name));
             match entry {
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(PatternMemberSpecClass::Unique { class, owner_ctx: def });
+                    v.insert(PatternMemberSpecClass::Unique { class, owner_ctx: owner });
                 }
                 std::collections::hash_map::Entry::Occupied(mut o) => match *o.get() {
                     PatternMemberSpecClass::Unique { class: prev, owner_ctx } => {
-                        if owner_ctx == def {
-                            *o.get_mut() = PatternMemberSpecClass::Unique { class, owner_ctx: def };
+                        if owner_ctx == owner {
+                            *o.get_mut() =
+                                PatternMemberSpecClass::Unique { class, owner_ctx: owner };
                         } else if !same_name_class_kind(prev, class) {
                             *o.get_mut() = PatternMemberSpecClass::Conflict;
                         }
@@ -15382,8 +15442,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Merges one specialized member class definition's scanned data into
+    /// `state`.
+    fn merge_spec_member_def(
+        state: &mut PatternMemberTemplateState,
+        pm_first: DeclId,
+        def: DeclId,
+        entries: &[(Symbol, NameClass)],
+        has_dep: bool,
+    ) {
+        if !state.indexed_defs.insert(def) {
+            return;
+        }
+        if has_dep {
+            let _ = state.has_dep_base.insert(pm_first);
+        }
+        Self::merge_spec_member_entries(state, pm_first, def, entries);
+    }
+
     /// Ensures the incremental [`PatternMemberIndex`] for `tmpl_first` has
     /// scanned all specializations and partial specializations recorded so far.
+    #[allow(clippy::too_many_lines, reason = "incremental pattern-member index and base folding")]
     fn ensure_pattern_member_index(&self, tmpl_first: DeclId) {
         use kiln_ast::templates::SpecKind;
         let t = &self.ast.templates;
@@ -15449,13 +15528,53 @@ impl Sema<'_, '_> {
                 (pm, def, entries, bases, has_dep)
             })
             .collect();
+        let mut new_bases_by_pm: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+        let mut unique_bases = kiln_source::fx::FxHashSet::default();
+        {
+            let memo = self.classify_memo.borrow();
+            let existing =
+                if reset { None } else { memo.pattern_members.by_template.get(&tmpl_first) };
+            let mut queued_by_pm: kiln_source::fx::FxHashMap<
+                DeclId,
+                kiln_source::fx::FxHashSet<DeclId>,
+            > = kiln_source::fx::FxHashMap::default();
+            for (pm, _, _, bases, has_dep) in &scanned_defs {
+                if *has_dep || bases.is_empty() {
+                    continue;
+                }
+                let already = existing.and_then(|st| st.indexed_bases.get(pm));
+                let queued = queued_by_pm.entry(*pm).or_default();
+                let mut pm_new = Vec::new();
+                self.collect_unindexed_spec_bases(bases, already, queued, &mut pm_new);
+                if !pm_new.is_empty() {
+                    for &b in &pm_new {
+                        let _ = unique_bases.insert(b);
+                    }
+                    new_bases_by_pm.push((*pm, pm_new));
+                }
+            }
+        }
+        let scanned_bases: kiln_source::fx::FxHashMap<DeclId, Vec<(Symbol, NameClass)>> =
+            unique_bases
+                .into_iter()
+                .map(|bdef| (bdef, self.scan_record_direct_members(bdef)))
+                .collect();
         let mut memo = self.classify_memo.borrow_mut();
         let state = memo.pattern_members.by_template.entry(tmpl_first).or_default();
         if reset {
             *state = PatternMemberTemplateState::default();
         }
-        for (pm, def, entries, bases, has_dep) in scanned_defs {
-            Self::merge_spec_member_def(state, pm, def, entries, bases, has_dep);
+        for (pm, def, entries, _, has_dep) in &scanned_defs {
+            Self::merge_spec_member_def(state, *pm, *def, entries, *has_dep);
+        }
+        for (pm, pm_bases) in new_bases_by_pm {
+            for bdef in pm_bases {
+                if state.indexed_bases.entry(pm).or_default().insert(bdef)
+                    && let Some(entries) = scanned_bases.get(&bdef)
+                {
+                    Self::merge_spec_member_entries(state, pm, bdef, entries);
+                }
+            }
         }
         state.specs_scanned = specs.len();
         state.partials_scanned = partials.len();
@@ -15562,17 +15681,36 @@ impl Sema<'_, '_> {
             return;
         }
         let (entries, bases, has_dep) = self.scan_spec_member_def(r);
+        let mut new_bases = Vec::new();
+        if !has_dep && !bases.is_empty() {
+            let memo = self.classify_memo.borrow();
+            let already = memo
+                .pattern_members
+                .by_template
+                .get(&tmpl_first)
+                .and_then(|st| st.indexed_bases.get(&pm_first));
+            let mut queued = kiln_source::fx::FxHashSet::default();
+            self.collect_unindexed_spec_bases(&bases, already, &mut queued, &mut new_bases);
+        }
+        let scanned_bases: Vec<(DeclId, Vec<(Symbol, NameClass)>)> = new_bases
+            .into_iter()
+            .map(|bdef| (bdef, self.scan_record_direct_members(bdef)))
+            .collect();
         let mut memo = self.classify_memo.borrow_mut();
         if let Some(state) = memo.pattern_members.by_template.get_mut(&tmpl_first) {
-            Self::merge_spec_member_def(state, pm_first, r, entries, bases, has_dep);
+            Self::merge_spec_member_def(state, pm_first, r, &entries, has_dep);
+            for (bdef, b_entries) in &scanned_bases {
+                if state.indexed_bases.entry(pm_first).or_default().insert(*bdef) {
+                    Self::merge_spec_member_entries(state, pm_first, *bdef, b_entries);
+                }
+            }
         }
     }
 
     /// Queries the aggregated specialized classification of `(q, name)` from
-    /// [`ClassifyMemo::pattern_members`] (plus any unique inherited bases and
-    /// any currently-open specialized record in `self.defining`), in O(1)
-    /// amortized time (WP-4150).
-    /// Returns `Some(Ok(spec_class))` when at least one specialized member
+    /// [`ClassifyMemo::pattern_members`] (plus any currently-open specialized
+    /// record in `self.defining`), in O(1) amortized time (WP-4150).
+    /// Returns `Some(spec_class)` when at least one specialized member
     /// class defines `name` (or has a dependent base -> `Conflict`), or `None`
     /// when no specialized member class defines `name`.
     fn query_pattern_member_specs(
@@ -15586,13 +15724,12 @@ impl Sema<'_, '_> {
             return None;
         }
         self.ensure_pattern_member_index(tmpl_first);
-        let (mut agg, bases, has_dep) = {
+        let (mut agg, has_dep) = {
             let memo = self.classify_memo.borrow();
             let st = memo.pattern_members.by_template.get(&tmpl_first)?;
             let agg = st.members.get(&(q_first, name)).copied();
             let has_dep = st.has_dep_base.contains(&q_first);
-            let bases = st.inherited_bases.get(&q_first).cloned().unwrap_or_default();
-            (agg, bases, has_dep)
+            (agg, has_dep)
         };
         if has_dep {
             return Some(PatternMemberSpecClass::Conflict);
@@ -15611,14 +15748,6 @@ impl Sema<'_, '_> {
             }
             matches!(agg, Some(PatternMemberSpecClass::Conflict))
         };
-        for bdef in bases {
-            if let Some(d) =
-                self.lookup_qualified(bdef, name, LookupKind::Ordinary).decls.first().copied()
-                && merge(self.spec_member_decl_class(d), bdef)
-            {
-                return Some(PatternMemberSpecClass::Conflict);
-            }
-        }
         // Also check any currently-open specialized member class definition
         // (self-referential lookup inside a member spec body before `}`).
         for &open_r in &self.defining {
@@ -15772,36 +15901,22 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Merges one specialized class definition's scanned members into
-    /// `TemplateSpecState` (WP-4133, WP-4197).
-    fn merge_template_spec_def(
+    /// Merges scanned member entries from `owner` into `state.members`.
+    fn merge_template_spec_entries(
         state: &mut TemplateSpecState,
-        def: DeclId,
-        entries: Vec<(Symbol, NameClass)>,
-        bases: Vec<DeclId>,
-        has_dep: bool,
+        owner: DeclId,
+        entries: &[(Symbol, NameClass)],
     ) {
-        if !state.indexed_defs.insert(def) {
-            return;
-        }
-        if has_dep {
-            state.has_dep_base = true;
-        } else {
-            for b in bases {
-                if !state.inherited_bases.contains(&b) {
-                    state.inherited_bases.push(b);
-                }
-            }
-        }
-        for (name, class) in entries {
+        for &(name, class) in entries {
             match state.members.entry(name) {
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(PatternMemberSpecClass::Unique { class, owner_ctx: def });
+                    v.insert(PatternMemberSpecClass::Unique { class, owner_ctx: owner });
                 }
                 std::collections::hash_map::Entry::Occupied(mut o) => match *o.get() {
                     PatternMemberSpecClass::Unique { class: prev, owner_ctx } => {
-                        if owner_ctx == def {
-                            *o.get_mut() = PatternMemberSpecClass::Unique { class, owner_ctx: def };
+                        if owner_ctx == owner {
+                            *o.get_mut() =
+                                PatternMemberSpecClass::Unique { class, owner_ctx: owner };
                         } else if !same_name_class_kind(prev, class) {
                             *o.get_mut() = PatternMemberSpecClass::Conflict;
                         }
@@ -15810,6 +15925,23 @@ impl Sema<'_, '_> {
                 },
             }
         }
+    }
+
+    /// Merges one specialized class definition's scanned members into
+    /// `TemplateSpecState` (WP-4133, WP-4197).
+    fn merge_template_spec_def(
+        state: &mut TemplateSpecState,
+        def: DeclId,
+        entries: &[(Symbol, NameClass)],
+        has_dep: bool,
+    ) {
+        if !state.indexed_defs.insert(def) {
+            return;
+        }
+        if has_dep {
+            state.has_dep_base = true;
+        }
+        Self::merge_template_spec_entries(state, def, entries);
     }
 
     /// Collects newly-added explicit and partial specialization definitions for
@@ -15933,13 +16065,37 @@ impl Sema<'_, '_> {
                 (def, entries, bases, has_dep)
             })
             .collect();
+        let mut new_bases = Vec::new();
+        {
+            let memo = self.classify_memo.borrow();
+            let already = if reset {
+                None
+            } else {
+                memo.template_spec_members.by_template.get(&tmpl_first).map(|st| &st.indexed_bases)
+            };
+            let mut queued = kiln_source::fx::FxHashSet::default();
+            for (_, _, bases, has_dep) in &scanned_defs {
+                if !*has_dep && !bases.is_empty() {
+                    self.collect_unindexed_spec_bases(bases, already, &mut queued, &mut new_bases);
+                }
+            }
+        }
+        let scanned_bases: Vec<(DeclId, Vec<(Symbol, NameClass)>)> = new_bases
+            .into_iter()
+            .map(|bdef| (bdef, self.scan_record_direct_members(bdef)))
+            .collect();
         let mut memo = self.classify_memo.borrow_mut();
         let state = memo.template_spec_members.by_template.entry(tmpl_first).or_default();
         if reset {
             *state = TemplateSpecState::default();
         }
-        for (def, entries, bases, has_dep) in scanned_defs {
-            Self::merge_template_spec_def(state, def, entries, bases, has_dep);
+        for (def, entries, _, has_dep) in &scanned_defs {
+            Self::merge_template_spec_def(state, *def, entries, *has_dep);
+        }
+        for (bdef, b_entries) in &scanned_bases {
+            if state.indexed_bases.insert(*bdef) {
+                Self::merge_template_spec_entries(state, *bdef, b_entries);
+            }
         }
         state.specs_scanned = specs_len;
         state.partials_scanned = partials_len;
@@ -16081,10 +16237,44 @@ impl Sema<'_, '_> {
             return;
         }
         let (entries, bases, has_dep) = self.scan_spec_member_def(r);
+        let mut new_bases_by_target: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+        let mut unique_bases = kiln_source::fx::FxHashSet::default();
+        if !has_dep && !bases.is_empty() {
+            let memo = self.classify_memo.borrow();
+            for &t in &tracked {
+                let already =
+                    memo.template_spec_members.by_template.get(&t).map(|st| &st.indexed_bases);
+                let mut queued = kiln_source::fx::FxHashSet::default();
+                let mut t_new = Vec::new();
+                self.collect_unindexed_spec_bases(&bases, already, &mut queued, &mut t_new);
+                if !t_new.is_empty() {
+                    for &b in &t_new {
+                        let _ = unique_bases.insert(b);
+                    }
+                    new_bases_by_target.push((t, t_new));
+                }
+            }
+        }
+        let scanned_bases: kiln_source::fx::FxHashMap<DeclId, Vec<(Symbol, NameClass)>> =
+            unique_bases
+                .into_iter()
+                .map(|bdef| (bdef, self.scan_record_direct_members(bdef)))
+                .collect();
         let mut memo = self.classify_memo.borrow_mut();
         for t in tracked {
             if let Some(state) = memo.template_spec_members.by_template.get_mut(&t) {
-                Self::merge_template_spec_def(state, r, entries.clone(), bases.clone(), has_dep);
+                Self::merge_template_spec_def(state, r, &entries, has_dep);
+            }
+        }
+        for (t, t_bases) in new_bases_by_target {
+            if let Some(state) = memo.template_spec_members.by_template.get_mut(&t) {
+                for bdef in t_bases {
+                    if state.indexed_bases.insert(bdef)
+                        && let Some(b_entries) = scanned_bases.get(&bdef)
+                    {
+                        Self::merge_template_spec_entries(state, bdef, b_entries);
+                    }
+                }
             }
         }
     }
@@ -16110,11 +16300,11 @@ impl Sema<'_, '_> {
             return None;
         }
         self.ensure_template_spec_index(tmpl_first);
-        let (mut agg, bases, has_dep) = {
+        let (mut agg, has_dep) = {
             let memo = self.classify_memo.borrow();
             let st = memo.template_spec_members.by_template.get(&tmpl_first)?;
             let agg = st.members.get(&name).copied();
-            (agg, st.inherited_bases.clone(), st.has_dep_base)
+            (agg, st.has_dep_base)
         };
         if has_dep {
             return Some(PatternMemberSpecClass::Conflict);
@@ -16133,14 +16323,6 @@ impl Sema<'_, '_> {
             }
             matches!(agg, Some(PatternMemberSpecClass::Conflict))
         };
-        for bdef in bases {
-            if let Some(d) =
-                self.lookup_qualified(bdef, name, LookupKind::Ordinary).decls.first().copied()
-                && merge(self.spec_member_decl_class(d), bdef)
-            {
-                return Some(PatternMemberSpecClass::Conflict);
-            }
-        }
         for &open_r in &self.defining {
             if self.template_spec_targets_for_record(open_r).contains(&tmpl_first)
                 && let Some(d) =

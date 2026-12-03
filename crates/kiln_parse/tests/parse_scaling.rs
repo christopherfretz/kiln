@@ -434,4 +434,19 @@ fn template_spec_lookahead_scaling() {
         }
         s
     });
+
+    assert_linear("explicit class template specs with distinct bases", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "struct B{i} {{ static const int other{i} = {i}; }};");
+        }
+        for i in 0..n {
+            let _ =
+                writeln!(s, "template<> struct X<{i}> : B{i} {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int v{i}(X<{i} + 0>::name);");
+        }
+        s
+    });
 }

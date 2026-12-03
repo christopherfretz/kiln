@@ -98,6 +98,58 @@ int v9(Deep<1 + 2>::Regular::New<1 + 1>::T);
 int f10(W1<0 + 1>::template X<2 + 2>::name);
 int f10(int x) { return x + 40; }
 
+// 11. Already-instantiated outer class template (`W<0> w;`) with in-class
+//     CWG 727 member-class-template specialization (both directions).
+template<int N> struct WInst1 {
+  template<int M> struct X { using name = int; };
+  template<> struct X<2> { static constexpr int name = 3; };
+};
+WInst1<0> w_inst1;
+int g_inst1_type(int p) {
+  WInst1<0>::X<0 + 1>::name* q = &p;
+  return *q;
+}
+int g_inst1_val(int p) { return WInst1<0>::X<1 + 1>::name * p; }
+
+template<int N> struct WInst2 {
+  template<int M> struct X { static constexpr int name = 5; };
+  template<> struct X<2> { using name = int; };
+};
+WInst2<0> w_inst2;
+int g_inst2_type(int p) {
+  WInst2<0>::X<1 + 1>::name* q = &p;
+  return *q;
+}
+int g_inst2_val(int p) { return WInst2<0>::X<0 + 1>::name * p; }
+
+// 12. Already-instantiated outer class template with out-of-line member spec,
+//     plus outer instantiation triggered by an earlier computed-arg use.
+template<int N> struct WInstOut {
+  template<int M> struct X { using name = int; };
+};
+template<> template<> struct WInstOut<0>::X<2> { static constexpr int name = 6; };
+WInstOut<0> w_inst_out;
+int g_inst_out(int p) {
+  WInstOut<0>::X<0 + 1>::name* q = &p;
+  return *q;
+}
+
+template<int N> struct WInstLazy {
+  template<int M> struct X { using name = int; };
+  template<> struct X<2> { static constexpr int name = 4; };
+};
+int g_inst_lazy_val(int p) { return WInstLazy<0>::X<1 + 1>::name * p; }
+int g_inst_lazy_type(int p) {
+  WInstLazy<0>::X<0 + 1>::name* q = &p;
+  return *q;
+}
+
+// 13. Specialization inheriting conflicting member from a non-dependent base.
+struct BaseVal { static constexpr int name = 29; };
+template<int N> struct WBase { using name = int; };
+template<> struct WBase<2> : BaseVal {};
+int v13(WBase<1 + 1>::name);
+
 int main() {
   if (v1_kw != 7) return 1;
   if (v1_nokw != 7) return 2;
@@ -118,6 +170,15 @@ int main() {
   if (lv1 != 7) return 14;
   int lv9(Deep<1 + 2>::Regular::New<1 + 1>::T);
   if (lv9 != 23) return 15;
+
+  if (g_inst1_type(41) != 41) return 16;
+  if (g_inst1_val(7) != 21) return 17;
+  if (g_inst2_type(42) != 42) return 18;
+  if (g_inst2_val(7) != 35) return 19;
+  if (g_inst_out(43) != 43) return 20;
+  if (g_inst_lazy_val(7) != 28) return 21;
+  if (g_inst_lazy_type(44) != 44) return 22;
+  if (v13 != 29) return 23;
 
   return 0;
 }

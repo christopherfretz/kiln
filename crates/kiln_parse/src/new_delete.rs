@@ -249,21 +249,12 @@ impl Parser<'_, '_> {
                 || (k.kind == TokKind::Punct(Punct::Arrow)
                     && self.kw_of(self.tok_at(i)) == Some(Kw::Auto));
         }
-        match after.kind {
-            TokKind::Punct(
-                Punct::Star
-                | Punct::Amp
-                | Punct::AmpAmp
-                | Punct::Caret
-                | Punct::LSquare
-                | Punct::LParen
-                | Punct::Ellipsis,
-            ) => true,
-            // `new (void (T::*)())`, `new (S(T(1))) int`, `new (S(O<1+1>::Regular::name))`:
-            // let tentative type-id disambiguation resolve nested parameter lists
-            // vs functional casts (WP-4196).
-            _ => self.is_cxx_type_id_annotating_at(i, crate::tentative::TypeIdContext::InParens).0,
-        }
+        // Let tentative type-id disambiguation resolve nested abstract
+        // declarators / parameter lists vs placement expressions
+        // (`new (void (T::*)())`, `new (S(T(1))) int`, `new (Arena(*pb)) int`,
+        // `new (Arena((int)b)) int`, `new (S(O<1+1>::Regular::name))`;
+        // WP-4196, WP-4241).
+        self.is_cxx_type_id_annotating_at(i, crate::tentative::TypeIdContext::InParens).0
     }
 
     /// expression-list in a new-placement; `None`

@@ -132,5 +132,27 @@ int main() {
   if (*p14 != 27) return 14;
   delete p14;
 
+  // 6. Placement-new with functional cast whose operand starts with `*`, `(`,
+  //    or `&` (`new (Arena(*pb)) int(3)`, `new (Arena((int)b)) int(14)`), and
+  //    parenthesized abstract declarator type-ids with `(*)`.
+  int tag_val = 71;
+  int* ptag = &tag_val;
+  last_tag = 0;
+  int* p15 = new (PlacementTag(*ptag)) int(28);
+  if (last_tag != 71 || *p15 != 28) return 15;
+
+  double dbl = 72.5;
+  last_tag = 0;
+  int* p16 = new (PlacementTag((int)dbl)) int(29);
+  if (last_tag != 72 || *p16 != 29) return 16;
+
+  last_tag = 0;
+  int* p17 = new (PlacementTag(&tag_val != nullptr ? 73 : 0)) int(30);
+  if (last_tag != 73 || *p17 != 30) return 17;
+
+  int (**p18)[2] = new (int (*)[2])(nullptr);
+  if (*p18 != nullptr) return 18;
+  delete p18;
+
   return 0;
 }
