@@ -2301,10 +2301,28 @@ fn compile_thread_spawn_failure_is_diagnosed() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
+fn capped_compile(mib: u32) -> std::process::Command {
     use std::process::{Command, Stdio};
 
+    let kib = (u64::from(mib) * 1024).to_string();
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        r#"ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec "$@""#,
+        "kiln-mem-limit",
+        &kib,
+        env!("CARGO_BIN_EXE_kiln"),
+        "-std=c++26",
+        "-fsyntax-only",
+        "-fno-crash-diagnostics",
+    ])
+    .stdin(Stdio::null());
+    cmd
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
     let dir = scratch("capped-constexpr-stack");
     let src = dir.join("depth.cpp");
     std::fs::write(
@@ -2314,23 +2332,7 @@ fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
     )
     .unwrap();
     let compile = |stack: Option<&str>| {
-        Command::new("sh")
-            .args([
-                "-c",
-                r#"ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec "$@""#,
-                "kiln-mem-limit",
-                "786432",
-                env!("CARGO_BIN_EXE_kiln"),
-                "-std=c++26",
-                "-fsyntax-only",
-                "-fno-crash-diagnostics",
-                "-fconstexpr-depth=8192",
-            ])
-            .args(stack)
-            .arg(&src)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+        capped_compile(768).arg("-fconstexpr-depth=8192").args(stack).arg(&src).output().unwrap()
     };
     let default = compile(None);
     let explicit = compile(Some("-fkiln-stack-size=1G"));
@@ -2342,6 +2344,25 @@ fn compile_thread_handles_deep_constexpr_under_address_space_cap() {
         "{}",
         String::from_utf8_lossy(&explicit.stderr)
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_thread_caps_oversized_constexpr_allocation() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../xtask/fixtures/memory-adaptive/over-cap.cpp");
+    // The harness adds 86 MiB for the adaptive stack to a 256 MiB budget.
+    let out = capped_compile(342)
+        .env("MALLOC_ARENA_MAX", "1")
+        .args(["-fconstexpr-memory=4294967296", "-fconstexpr-steps=67108864"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.signal().is_some(), "{stderr}");
+    assert!(stderr.contains("memory allocation of 480000000 bytes failed"), "{stderr}");
 }
 
 /// The debug information flags end to end (spec/driver.md "Debug

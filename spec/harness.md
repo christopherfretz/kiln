@@ -1639,7 +1639,8 @@ has an **address-space cap** (`RLIMIT_AS`), on by default:
   to 4–1024 MiB. This matches the driver's default reservation of one
   quarter of the combined cap, within MiB rounding
   (`spec/sema-templates.md` §10.3). Other platforms retain the 1024 MiB
-  default allowance. Test binaries get the bare cap.
+  default allowance. A budget therefore measures what the compile
+  allocates. Test binaries get the bare cap.
 - **glibc arenas** (WP-4074, WP-4077). On Linux with glibc, the harness
   defaults `MALLOC_ARENA_MAX` to 1 for capped Kiln compiler and oracle
   invocations in conformance, external, GCC, libc++, libstdc++, Kiln Hod,
