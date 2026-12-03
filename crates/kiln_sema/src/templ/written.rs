@@ -8,8 +8,8 @@
 //! the one on the declared type's side of the declarator-id (clang keeps a
 //! `TypeLoc` per occurrence and reports at the name).
 
-use kiln_ast::ids::{NnsId, QualType, TemplateNameId};
-use kiln_source::Loc;
+use kiln_ast::ids::{DeclId, NnsId, QualType, TemplateNameId};
+use kiln_source::{Loc, Span};
 
 use crate::Sema;
 
@@ -100,6 +100,62 @@ impl Sema<'_, '_> {
         }
         order[depth..].reverse();
         order
+    }
+
+    /// Keeps the partial's written template-id separate from its body.
+    pub(crate) fn note_partial_arg_range(&mut self, partial: DeclId, range: Span) {
+        if !self.records_written_refs() || range.hi <= range.lo {
+            return;
+        }
+        let end = Loc::from_raw(range.hi.to_raw() - 1);
+        let sm = self.diags.sm();
+        if !sm.has_inclusion_or_embed_in(range.lo, range.hi) {
+            self.note_partial_arg_end(partial, end);
+        }
+    }
+
+    /// Restores the same bound when reading a declaration image.
+    pub(crate) fn note_partial_arg_end(&mut self, partial: DeclId, end: Loc) {
+        if !self.records_written_refs() || !end.is_valid() {
+            return;
+        }
+        let bound = self.ast.decls.get(partial).loc();
+        let sm = self.diags.sm();
+        if let (Some((first_file, lo)), Some((last_file, hi))) =
+            (sm.offset_of(bound), sm.offset_of(end))
+            && first_file == last_file
+            && bound < end
+            && end.to_raw() - bound.to_raw() == hi.saturating_sub(lo)
+        {
+            self.templ.partial_arg_ends.insert(partial, end);
+        }
+    }
+
+    /// The written partial's occurrence scope, including for a member
+    /// partial copied while instantiating its enclosing class.
+    pub(crate) fn partial_arg_scope(
+        &self,
+        mut partial: DeclId,
+        anchor: Loc,
+    ) -> Option<WrittenScope> {
+        if !self.records_written_refs() {
+            return None;
+        }
+        for _ in 0..64 {
+            if let Some(&limit) = self.templ.partial_arg_ends.get(&partial) {
+                let bound = self.ast.decls.get(partial).loc();
+                if bound.is_valid() && limit > bound {
+                    return Some(WrittenScope { anchor, limit, ..WrittenScope::after(bound) });
+                }
+                return None;
+            }
+            let source = self.ast.instantiated_from(partial)?;
+            if source == partial {
+                break;
+            }
+            partial = source;
+        }
+        None
     }
 
     /// Records that `key` was written at `loc` (kept sorted, so the

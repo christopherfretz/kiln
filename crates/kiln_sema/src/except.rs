@@ -3,9 +3,10 @@
 //! ([expr.unary.noexcept]) (spec/sema.md §5.3).
 
 use kiln_ast::decl::{DeclFlags, DefinitionBits};
-use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::expr::{CastKind, ExprDeps, ExprKind};
 use kiln_ast::types::{
-    BuiltinType, ExcSpec, FuncProto, NoexceptValue, Quals, TypeKind, TypeList, TypeView,
+    BuiltinType, ExcSpec, FuncInfo, FuncProto, NoexceptValue, Quals, TypeFlags, TypeKind, TypeList,
+    TypeView,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_ast::{QualType, expr::ValueCategory};
@@ -37,6 +38,50 @@ enum BoolCce {
 }
 
 impl Sema<'_, '_> {
+    /// Whether `e` needs substitution when instantiating: it is type-,
+    /// value-, or instantiation-dependent, or contains an unexpanded pack
+    /// (CWG 1558: e.g. `sizeof(void_t<typename T::Nope> *) > 0`).
+    pub(crate) fn expr_needs_subst(&self, e: ExprId) -> bool {
+        self.ast
+            .exprs
+            .get(e)
+            .deps()
+            .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
+    }
+
+    /// Whether `exc` needs substitution when instantiating: either its
+    /// `noexcept(expr)` is value-dependent, or its operand is
+    /// instantiation-dependent (CWG 1558).
+    pub(crate) fn noexcept_needs_subst(&self, exc: ExcSpec) -> bool {
+        match exc {
+            ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+            | ExcSpec::DependentNoexcept(_) => true,
+            ExcSpec::NoexceptExpr { expr, .. } => self.expr_needs_subst(expr),
+            _ => false,
+        }
+    }
+
+    /// Builds a function prototype type, marking the sugared node
+    /// `INSTANTIATION_DEPENDENT` when `exc` is a non-value-dependent
+    /// `noexcept(expr)` whose operand is instantiation-dependent (CWG 1558).
+    pub(crate) fn fn_type(
+        &mut self,
+        ret: QualType,
+        params: &[QualType],
+        info: FuncInfo,
+        exc: ExcSpec,
+    ) -> QualType {
+        let extra = match exc {
+            ExcSpec::NoexceptExpr { expr, value: NoexceptValue::True | NoexceptValue::False }
+                if self.expr_needs_subst(expr) =>
+            {
+                TypeFlags::INSTANTIATION_DEPENDENT
+            }
+            _ => TypeFlags::NONE,
+        };
+        self.ast.types.function_with_flags(ret, params, info, exc, extra)
+    }
+
     /// `noexcept ( e )` on a function declarator ([except.spec]/2): `e`
     /// is a contextually converted constant expression of type `bool`,
     /// evaluated by the Oven. Returns `NoexceptExpr` with the
@@ -740,10 +785,11 @@ impl Sema<'_, '_> {
             && !self.ast.decls.get(self.ctx).has(DeclFlags::DEPENDENT_CTX)
             && match self.ast.types.exc_spec(p) {
                 ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. } => true,
-                // The value is already known, but the pattern has not
-                // replayed the references from an omitted argument.
+                // The value is already known, but the operand is
+                // instantiation-dependent (CWG 1558) or the pattern has
+                // not replayed the references from an omitted argument.
                 ExcSpec::NoexceptExpr { expr, .. } => {
-                    !self.deferred_default_args_in(expr).is_empty()
+                    self.expr_needs_subst(expr) || !self.deferred_default_args_in(expr).is_empty()
                 }
                 _ => self.deferred_dynamic_exc_spec(p) && !self.decl_in_local_scope(d),
             }
@@ -759,9 +805,12 @@ impl Sema<'_, '_> {
     pub(crate) fn deferred_dynamic_exc_spec(&self, p: &FuncProto) -> bool {
         self.std >= kiln_lex::Std::Cxx11
             && match self.ast.types.exc_spec(p) {
-                ExcSpec::Dynamic(l) => {
-                    self.ast.types.type_list_types(l).iter().any(|&t| self.is_dependent_type(t))
-                }
+                ExcSpec::Dynamic(l) => self
+                    .ast
+                    .types
+                    .type_list_types(l)
+                    .iter()
+                    .any(|&t| self.is_instantiation_dependent_type(t)),
                 _ => false,
             }
     }
@@ -886,7 +935,9 @@ impl Sema<'_, '_> {
         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let Some(pp) = self.sugared_proto(pty) else { return };
         let spec = match self.ast.types.exc_spec(&pp) {
-            ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } => {
+            ExcSpec::NoexceptExpr { expr, value }
+                if matches!(value, NoexceptValue::Dependent(_)) || self.expr_needs_subst(expr) =>
+            {
                 let quals = pp.info().this_quals();
                 let what = ExcSource::Noexcept(expr, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);

@@ -2,7 +2,9 @@
 
 use kiln_lex::{TokFlags, TokKind};
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::macro_history::{MacroHazard, MacroHistory, MacroRun, MacroState, PositionUse};
+use kiln_source::macro_history::{
+    LineReset, MacroHazard, MacroHistory, MacroRun, MacroState, PositionUse,
+};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
@@ -167,6 +169,9 @@ impl Preprocessor<'_, '_> {
             r.positions.iter().filter(|u| u.counter).map(|u| (u.span, true)),
         )?;
         r.kept_hazards = physical_hazards(self.sm, kept_hazards)?;
+        r.line_resets.sort_unstable_by_key(|lr| (lr.directive, lr.effective));
+        r.line_resets.dedup();
+        r.line_resets.shrink_to_fit();
         r.namespace_macro = self.interner.get("namespace").filter(|s| r.events.contains_key(s));
         r.inline_macro = self.interner.get("inline").filter(|s| r.events.contains_key(s));
         Some(r)
@@ -255,6 +260,16 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn macro_history_position_use(&mut self, span: Span) {
         if let Some(r) = &mut self.macro_history {
             r.kept_hazards.push((position_range(self.sm, span), true));
+        }
+    }
+
+    pub(crate) fn record_macro_history_line_reset(&mut self, directive: Loc, effective: Loc) {
+        if let Some(r) = &mut self.macro_history
+            && directive.is_file()
+            && effective.is_file()
+            && self.sm.same_entry_distance(directive, effective).is_some_and(|d| d > 0)
+        {
+            r.history.line_resets.push(LineReset { directive, effective });
         }
     }
 
@@ -441,5 +456,59 @@ mod tests {
         let a_state = h.state_at(sym_t, h.epoch_at(a_loc).unwrap());
         let b_state = h.state_at(sym_t, h.epoch_at(b_loc).unwrap());
         assert_ne!(a_state, b_state, "header unit import must change macro state of T");
+    }
+
+    #[test]
+    fn line_reset_shields_hazards_after_but_not_before_or_self() {
+        // 1. `#line 100` strictly between edit and kept `__LINE__` shields it.
+        let src = "namespace A {\nvoid moved();\n}\n#line 100\nnamespace B { void f(char (*)[__LINE__]); }\n";
+        let (_sm, file, _i, h) = collect_history(src, &[], false);
+        assert_eq!(h.line_resets.len(), 1);
+        let hazards = h.kept_hazards.get(&file).expect("kept_hazards");
+        assert_eq!(hazards.len(), 1);
+        let cut_end = (src.find("moved();").unwrap() + "moved();".len()) as u32;
+        assert!(h.has_line_reset_between(hazards[0], cut_end));
+        // An edit AFTER `#line 100` is NOT shielded.
+        let after_line_dir = src.find("namespace B").unwrap() as u32;
+        assert!(!h.has_line_reset_between(hazards[0], after_line_dir));
+
+        // 2. GNU linemarker `# 200 "v.cpp"` also shields hazards after it.
+        let gnu = "namespace A {\nvoid moved();\n}\n# 200 \"v.cpp\"\nnamespace B { void f(char (*)[__LINE__]); }\n";
+        let (_sm, file, _i, h) = collect_history(gnu, &[], false);
+        assert_eq!(h.line_resets.len(), 1);
+        let hazards = h.kept_hazards.get(&file).expect("kept_hazards");
+        let cut_end = (gnu.find("moved();").unwrap() + "moved();".len()) as u32;
+        assert!(h.has_line_reset_between(hazards[0], cut_end));
+
+        // 3. `#line __LINE__` itself produces a hazard BEFORE the reset's effective offset,
+        //    so `#line __LINE__` is NOT shielded by itself!
+        let self_line = "namespace A {\nvoid moved();\n}\n#line __LINE__\nnamespace B { void f(char (*)[__LINE__]); }\n";
+        let (_sm, file, _i, h) = collect_history(self_line, &[], false);
+        let hazards = h.kept_hazards.get(&file).expect("kept_hazards");
+        assert_eq!(hazards.len(), 2);
+        let cut_end = (self_line.find("moved();").unwrap() + "moved();".len()) as u32;
+        assert!(hazards[0].preprocessing, "#line __LINE__ is a preprocessing hazard");
+        assert!(
+            !h.has_line_reset_between(hazards[0], cut_end),
+            "#line __LINE__ must NOT shield itself"
+        );
+        assert!(h.has_line_reset_between(hazards[1], cut_end));
+
+        // 4. Repeated header: `#line 100` active only in first inclusion must NOT shield
+        //    the second inclusion's `__LINE__`.
+        let header = "#ifndef SECOND\nnamespace A {\nvoid moved();\n}\n#line 100\n#endif\nnamespace B { void f(char (*)[__LINE__]); }\n";
+        let main = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+        let (_sm, _main_file, _i, h) = collect_history(main, &[("h.h", header)], false);
+        let (&h_file, hazards) =
+            h.kept_hazards.iter().find(|(_, v)| v.len() == 2).expect("two inclusions of h.h");
+        let _ = h_file;
+        let cut_end = (header.find("moved();").unwrap() + "moved();".len()) as u32;
+        let shielded: Vec<bool> =
+            hazards.iter().map(|&site| h.has_line_reset_between(site, cut_end)).collect();
+        assert_eq!(
+            shielded.iter().filter(|&&b| b).count(),
+            1,
+            "only the inclusion that executed #line 100 should be shielded: {shielded:?}"
+        );
     }
 }

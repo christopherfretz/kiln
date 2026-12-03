@@ -418,14 +418,14 @@ impl Sema<'_, '_> {
             // call's arguments convert to its parameters: a candidate that
             // is not viable leaves the name unresolved, as a set of two
             // does (spec/ast.md §18.9.4).
-            let parked = self.ast.written_refs.take_spec_pending(ule);
+            let parked = self.ast.written_refs.take_spec_outcome(ule);
             let e = self.finish_overload_ref(d, f, naming, n.loc(), nns, ule, true);
-            if let Some((entry, spec)) = parked {
+            if let Some((entry, target)) = parked {
                 self.ovl.single_specs.push(super::SingleWrittenSpec {
                     callee: e,
                     set: ule,
                     entry,
-                    spec,
+                    target,
                     func: d,
                     found: f,
                     naming,

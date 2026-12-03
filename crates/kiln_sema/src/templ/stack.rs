@@ -252,6 +252,10 @@ pub struct InstFrame {
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
     /// before the body is attached to the declaration; WP-3953).
     pub(crate) subst_locals: Vec<DeclId>,
+    /// Active instantiation-dependent, non-dependent CWG 1558 constructs
+    /// (`alignas`, `base-specifier`) whose substitution is rejected per
+    /// CWG 1558 while clang prematurely folds and accepts them (WP-4191).
+    pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
 }
 
 impl InstFrame {
@@ -278,6 +282,7 @@ impl InstFrame {
             trace: None,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
         }
     }
 }
@@ -612,6 +617,7 @@ impl Sema<'_, '_> {
             child_ns: 0,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -1011,6 +1017,7 @@ mod tests {
             trace: None,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
         }
     }
 
