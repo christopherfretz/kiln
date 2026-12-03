@@ -650,8 +650,8 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The dependent operator entries made from the pattern node `p`
-    /// (a binary fold has two).
+    /// The operator entries made from the pattern node `p` (a binary
+    /// fold has two). A definition-time builtin keeps its join to `p`.
     fn written_oper_entries(&self, p: ExprId) -> [Option<WrittenRefId>; 2] {
         let t = &self.ast.written_refs;
         let first = t.pattern_entry(PatternNode::Oper(p, 0));
@@ -695,6 +695,9 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return;
         };
+        if self.ast.written_refs.get(w).flags & REF_BUILTIN != 0 {
+            return;
+        }
         let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
@@ -707,13 +710,7 @@ impl Sema<'_, '_> {
                 if self.written_ci_contains(w)
                     && let [OperSel::Builtin(adl, routes, search)] = picks.as_slice()
                 {
-                    self.resolve_written_ci_builtin_oper(
-                        w,
-                        PatternNode::Oper(pattern, slot),
-                        adl.as_ref(),
-                        *routes,
-                        *search,
-                    );
+                    self.resolve_written_ci_builtin_oper(w, adl.as_ref(), *routes, *search);
                 } else {
                     self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
                 }
@@ -723,10 +720,11 @@ impl Sema<'_, '_> {
 
     /// A builtin selected during a leading-type rebuild belongs to the
     /// written definition, where the operator's dependent entry was made.
+    /// The old node still carries the semantic candidate set, so its
+    /// pattern link stays available to clients joining it to this entry.
     fn resolve_written_ci_builtin_oper(
         &mut self,
         w: WrittenRefId,
-        node: PatternNode,
         adl: Option<&(AdlSet, usize)>,
         routes: Option<RouteSetId>,
         search: Option<OperSearch>,
@@ -748,7 +746,6 @@ impl Sema<'_, '_> {
         {
             refs.set_search(w, search);
         }
-        refs.forget_pattern_node(node, w);
         self.mark_written_ref_now(w);
     }
 

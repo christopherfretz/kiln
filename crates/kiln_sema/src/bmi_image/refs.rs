@@ -42,7 +42,7 @@ use kiln_ast::written_refs::{
     SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
     WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, REF_BUILTIN};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -1024,9 +1024,9 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    /// The pattern nodes of the section's dependent entries and the
-    /// using-directives their candidates were found through (§18.9.1),
-    /// by `map` (the unit's entry to its index in the section).
+    /// The section's pattern nodes and the using-directives their
+    /// candidates were found through (§18.9.1), by `map` (the unit's
+    /// entry to its index in the section).
     fn ref_nodes(&mut self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
         let t = &self.s.ast.written_refs;
@@ -1051,13 +1051,23 @@ impl Writer<'_, '_, '_> {
                 PatternNode::Decl(d) => {
                     NodeRec::Decl { entry, decl: self.ref_word(d).ok_or(UNCARRIED)? }
                 }
-                PatternNode::Oper(e, slot) => NodeRec::Oper {
-                    entry,
-                    expr: self
-                        .expr_word(e)
-                        .map_err(|_| "a dependent written operator outside the image's bodies")?,
-                    slot,
-                },
+                PatternNode::Oper(e, slot) => {
+                    let expr = match self.expr_word(e) {
+                        Ok(expr) => expr,
+                        // A leading type can resolve the entry to a
+                        // builtin before the old node enters any body.
+                        // The image carries the entry without that node.
+                        Err(_)
+                            if t.get(id).flags & (REF_BUILTIN | REF_DEPENDENT) == REF_BUILTIN =>
+                        {
+                            continue;
+                        }
+                        Err(_) => {
+                            return Err("a dependent written operator outside the image's bodies");
+                        }
+                    };
+                    NodeRec::Oper { entry, expr, slot }
+                }
                 PatternNode::Template(n, l) => {
                     let TemplateName::DependentIdentifier { nns, name } =
                         self.s.ast.types.template_name_view(n)

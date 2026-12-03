@@ -3190,3 +3190,70 @@ fn namespace_lookup_paths_round_trip_through_module_image() {
     assert_eq!(result.errors, 0, "{:?}", result.first_error);
     assert!(result.value.is_some());
 }
+
+/// A leading-type rebuild can leave a definition-resolved builtin's old
+/// dependent expression outside the BMI body graph. The emitted image
+/// still carries the builtin name at its written location.
+#[test]
+fn rebuilt_builtin_operator_keeps_its_bmi_declaration_image() {
+    let dir = scratch("rebuilt-builtin-bmi");
+    std::fs::write(
+        dir.join("ready.cppm"),
+        "\
+export module ready;
+export {
+template<int N> struct I {};
+template<class T> struct C {
+    static constexpr int K = 2;
+    static I<K * 2> ready();
+};
+}
+template<class T> I<C<T>::K * 2> C<T>::ready() { return {}; }
+",
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), "import ready;\nauto a = C<int>::ready();\n").unwrap();
+
+    for keys in [false, true] {
+        let key_flag = keys.then_some("-fkiln-written-ref-keys");
+        let mut build = vec![
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "ready.cppm",
+            "-o",
+            "ready.pcm",
+        ];
+        build.extend(key_flag);
+        let built = kiln(&dir, &build);
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        let import = |mode| {
+            let mut args = vec![
+                "-std=c++20",
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=ready=ready.pcm",
+                "use.cpp",
+                mode,
+            ];
+            args.extend(key_flag);
+            kiln(&dir, &args)
+        };
+        let image = import("-fkiln-bmi-image");
+        assert_eq!(image.code, 0, "{}", image.stderr);
+        assert!(
+            image.stderr.contains("imported 'ready' from its declaration image"),
+            "{}",
+            image.stderr
+        );
+        let replay = import("-fno-kiln-bmi-image");
+        assert_eq!(replay.code, 0, "{}", replay.stderr);
+        assert_eq!(image.stdout, replay.stdout);
+        assert!(image.stdout.contains("ready.cppm:9:29-9:30  operator  '*' -> (builtin)"));
+        assert!(!image.stdout.contains("spec-miss"), "{}", image.stdout);
+    }
+}

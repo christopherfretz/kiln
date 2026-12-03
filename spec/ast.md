@@ -7608,6 +7608,13 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   definition still maps via `pattern_entry(PatternNode::Expr(e))` to its
   entry, but `WrittenRefs::resolve` cleared `REF_DEPENDENT`, filled
   `entity`, and dropped its found-set row (`found_at_definition == None`).
+- **Builtin operator resolved while rebuilding a leading type.** The old
+  operator node remains in the arena outside the written AST and keeps
+  its definition-context candidates and `PatternNode::Oper` link. Its
+  entry has `REF_BUILTIN`, `how == Builtin`, and no declaration or
+  definition found set. Written-reference substitution skips this
+  definition-resolved entry. A BMI declaration image carries the entry
+  and includes the link when it carries the old operator node.
 - **Failed call (`UNRESOLVED`).** A failed non-dependent call in a
   template pattern has `REF_UNRESOLVED` set and `REF_DEPENDENT` cleared
   with `found_at_definition == None` (`written_call_failed`); a failed

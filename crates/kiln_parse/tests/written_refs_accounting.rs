@@ -1523,6 +1523,7 @@ struct NodeJoinCounts {
     oper_total: usize,
     oper_joined: usize,
     oper_tokens_joined: usize,
+    exc_oper_resolved_at_def: usize,
     exc_oper_rebuilt_subst: usize,
     exc_oper_table_only: usize,
     exc_oper_coyield: usize,
@@ -1546,6 +1547,7 @@ impl NodeJoinCounts {
         self.oper_total += other.oper_total;
         self.oper_joined += other.oper_joined;
         self.oper_tokens_joined += other.oper_tokens_joined;
+        self.exc_oper_resolved_at_def += other.exc_oper_resolved_at_def;
         self.exc_oper_rebuilt_subst += other.exc_oper_rebuilt_subst;
         self.exc_oper_table_only += other.exc_oper_table_only;
         self.exc_oper_coyield += other.exc_oper_coyield;
@@ -1608,7 +1610,9 @@ fn pattern_node_join(
 ) -> Option<(NodeJoinCounts, Vec<(String, String)>)> {
     use kiln_ast::expr::ExprKind;
     use kiln_ast::names::{DeclName, OverloadedOperator as OO};
-    use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, REF_UNRESOLVED, WrittenRefId};
+    use kiln_ast::written_refs::{
+        PatternNode, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, RefLookup, RefRole, WrittenRefId,
+    };
     use std::collections::HashMap;
 
     let sm = SourceManager::new();
@@ -1868,6 +1872,7 @@ fn pattern_node_join(
                     continue;
                 }
                 let mut ok = true;
+                let mut resolved_at_definition = false;
                 for &slot in slots {
                     let Some(id) = refs.pattern_entry(PatternNode::Oper(e, slot)) else {
                         bad.push((at(), format!("{:?} missing slot {slot}", n.kind())));
@@ -1876,11 +1881,24 @@ fn pattern_node_join(
                     };
                     let r = refs.get(id);
                     if r.flags & REF_DEPENDENT == 0 {
-                        bad.push((
-                            at(),
-                            format!("{:?} slot {slot} entry is not DEPENDENT", n.kind()),
-                        ));
-                        ok = false;
+                        // The old node of a leading-type rebuild still
+                        // has its semantic candidates and written link.
+                        if !in_w
+                            && r.role == RefRole::Operator
+                            && r.flags & (REF_BUILTIN | REF_UNRESOLVED) == REF_BUILTIN
+                            && r.how == RefLookup::Builtin
+                            && r.entity.is_none()
+                            && r.found.is_none()
+                            && refs.found_at_definition(id).is_none()
+                        {
+                            resolved_at_definition = true;
+                        } else {
+                            bad.push((
+                                at(),
+                                format!("{:?} slot {slot} entry is not DEPENDENT", n.kind()),
+                            ));
+                            ok = false;
+                        }
                         continue;
                     }
                     match refs.found_at_definition(id) {
@@ -1914,8 +1932,12 @@ fn pattern_node_join(
                     }
                 }
                 if ok {
-                    counts.oper_joined += 1;
-                    counts.oper_tokens_joined += slots.len();
+                    if resolved_at_definition {
+                        counts.exc_oper_resolved_at_def += 1;
+                    } else {
+                        counts.oper_joined += 1;
+                        counts.oper_tokens_joined += slots.len();
+                    }
                 }
             } else {
                 let root = root_of(e);
@@ -2061,7 +2083,7 @@ fn pattern_nodes_join_definition_sets() {
         "pattern-node join: {} TUs | ULE(ADL)={} (joined={}, non-ADL checked={}, \
          exc: resolved_at_def={}, failed_call={}, synthetic_subscript={}, unattached={}, \
          rebuilt_call={}, sfinae_recovery={}, table_only={}) | \
-         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}, coyield={}) | \
+         oper={} (joined={} [{} tokens], exc: resolved_at_def={}, rebuilt_subst={}, table_only={}, coyield={}) | \
          reverse DEPENDENT+ADL={} (joined={}) | {} mismatches",
         counts.tus,
         counts.ule_adl_total,
@@ -2077,6 +2099,7 @@ fn pattern_nodes_join_definition_sets() {
         counts.oper_total,
         counts.oper_joined,
         counts.oper_tokens_joined,
+        counts.exc_oper_resolved_at_def,
         counts.exc_oper_rebuilt_subst,
         counts.exc_oper_table_only,
         counts.exc_oper_coyield,
