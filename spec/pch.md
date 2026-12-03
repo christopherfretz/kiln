@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 189)
+u32 FORMAT_VERSION                      little-endian (now 237)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -166,6 +166,9 @@ schema hash; version 4 (WP-1417) is two more diagnostic ids and the
 `target_attr_features`). Version 174 (WP-3275, WP-3276) is the lookup
 log's dropped search directories and module probes; from it the schema
 hash covers the head's lookup log as well as the roots.
+Version 237 (WP-4142) extends the written-reference section with
+namespace lookup paths and the recorded namespace of a splice
+qualifier (spec/ast.md §18.16.4).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

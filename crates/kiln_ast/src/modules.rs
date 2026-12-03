@@ -216,6 +216,48 @@ impl ModuleTable {
         ModuleVisibility { active: true, cur, visible: vis, same }
     }
 
+    /// True if declaration `d` was merged into the main unit (unit 0) by
+    /// cross-unit deduplication (spec/modules.md §6), meaning the main
+    /// unit saw the declaration in its own text too.
+    pub fn is_merged_into_main(&self, d: DeclId) -> bool {
+        let Some(u) = self.units.first() else { return false };
+        let i = d.index();
+        let k = u.merged.partition_point(|&(_, hi)| hi <= i);
+        u.merged.get(k).is_some_and(|&(lo, _)| lo <= i)
+    }
+
+    /// True if unit `unit` is a header unit reached from the main unit
+    /// (unit 0) through header-unit imports alone, without passing
+    /// through any imported named-module unit. A header unit reached
+    /// only through an imported named-module unit has its
+    /// internal-linkage dynamic initializers run by that named module's
+    /// `_ZGIW` instead of this unit.
+    pub fn is_main_header_unit(&self, unit: u16) -> bool {
+        if unit == 0
+            || !self.units.get(usize::from(unit)).is_some_and(|u| u.kind == UnitKind::Header)
+        {
+            return false;
+        }
+        let n = self.units.len();
+        let mut seen = vec![false; n];
+        let mut stack = vec![0usize];
+        seen[0] = true;
+        while let Some(cur) = stack.pop() {
+            for (k, _) in &self.units[cur].imports {
+                let Some(v) = self.unit_by_key(k) else { continue };
+                let vi = usize::from(v);
+                if vi < n && !seen[vi] && self.units[vi].kind == UnitKind::Header {
+                    if v == unit {
+                        return true;
+                    }
+                    seen[vi] = true;
+                    stack.push(vi);
+                }
+            }
+        }
+        false
+    }
+
     /// Heap bytes.
     pub fn heap_bytes(&self) -> usize {
         self.points.capacity() * size_of::<(u32, Owner)>()

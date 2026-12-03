@@ -4,9 +4,9 @@ marks_pch.h:4:43-4:44  expr  'f' -> (dependent) in=mp::call@marks_pch.h:4:24 mar
 marks_pch.h:4:43-4:44  expr  'f' def=mp::f@marks_pch.h:2:5
 marks_pch.h:4:43-4:44  expr  'f' -> mp::f@marks_pch.h:2:5 spec=mp::call<int>@marks_pch.h:4:24 adl-ns= routes=ord(mp@marks_pch.h:1:11->mp::f@marks_pch.h:2:5) adl-mark=@9:5
 marks_pch.h:4:45-4:46  expr  't' -> t@marks_pch.h:4:31 in=mp::call@marks_pch.h:4:24 mark=@marks_pch.h:4:24
-9:20-9:22  nns  'mp' -> mp@marks_pch.h:1:11 in=use@9:5 mark=@9:5
-9:24-9:28  expr  'call' -> mp::call<int>@marks_pch.h:4:24 found=mp::call@marks_pch.h:4:24 q=9:20 in=use@9:5 mark=@9:5
-9:34-9:36  nns  'mp' -> mp@marks_pch.h:1:11 in=use@9:5 mark=@9:5
-9:38-9:39  type  'S' -> mp::S@marks_pch.h:3:8 q=9:34 in=use@9:5 mark=@9:5
+9:20-9:22  nns  'mp' -> mp@marks_pch.h:1:11 in=use@9:5 routes=ord(::->mp@marks_pch.h:1:11) mark=@9:5
+9:24-9:28  expr  'call' -> mp::call<int>@marks_pch.h:4:24 found=mp::call@marks_pch.h:4:24 q=9:20 in=use@9:5 routes=qual(mp@marks_pch.h:1:11->mp::call@marks_pch.h:4:24) mark=@9:5
+9:34-9:36  nns  'mp' -> mp@marks_pch.h:1:11 in=use@9:5 routes=ord(::->mp@marks_pch.h:1:11) mark=@9:5
+9:38-9:39  type  'S' -> mp::S@marks_pch.h:3:8 q=9:34 in=use@9:5 routes=qual(mp@marks_pch.h:1:11->mp::S@marks_pch.h:3:8) mark=@9:5
 9:42-9:45  member  'get' -> mp::S::get@marks_pch.h:3:16 in=use@9:5 mark=@9:5
 marks: 9 rows, 0 no-context, 0 imported, 0 directives

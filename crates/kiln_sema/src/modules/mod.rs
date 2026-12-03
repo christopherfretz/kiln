@@ -329,6 +329,26 @@ impl Sema<'_, '_> {
         self.ast.modules.active
     }
 
+    /// Whether `d` belongs to a named module unit for lambda mangling
+    /// numbering (clang 20+; WP-4117): either the unit currently being
+    /// parsed is a named module unit (its global module fragment, purview,
+    /// or private module fragment), or `d` (or the template pattern it was
+    /// instantiated from) is owned by a named module's purview.
+    pub(crate) fn decl_in_named_module_for_lambda(&self, d: DeclId) -> bool {
+        if self.clang_compat < 20 {
+            return false;
+        }
+        if self.ambient().module_ambient.phase() != ModulePhase::Start {
+            return true;
+        }
+        if !self.ast.modules.active {
+            return false;
+        }
+        let first = self.ast.first(d);
+        let origin = self.ast.instantiated_from(first).map_or(first, |p| self.ast.first(p));
+        self.ast.modules.purview_module(origin).is_some()
+    }
+
     /// The tokens of the imported unit `key` start (spec/modules.md §3).
     pub fn act_on_unit_begin(&mut self, key: &str, header: bool) {
         self.module_activate();

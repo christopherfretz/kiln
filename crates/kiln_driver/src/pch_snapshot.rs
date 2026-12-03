@@ -270,10 +270,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 235 (WP-3861) `TemplState::dependent_member_specs`.
 /// version 236 (WP-3933) `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`) for
 /// definition-resolved template-pattern expression and mem-initializer entries.
-/// version 237 (WP-3994) `Sema::ambient` (`Ambient` struct encapsulating the
+/// version 237 (WP-4142) qualified routes and interned namespace steps in
+/// `WrittenRefsSection`.
+/// version 238 (WP-3994) `Sema::ambient` (`Ambient` struct encapsulating the
 /// ambient state fields) and `sema_fields!` four-way state census (`entity`,
 /// `ambient`, `order`, `diag`).
-pub(crate) const FORMAT_VERSION: u32 = 237;
+pub(crate) const FORMAT_VERSION: u32 = 238;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

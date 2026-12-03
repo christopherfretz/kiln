@@ -1740,33 +1740,27 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             && !self.template_args_dependent(open, close)
     }
 
-    /// The explicit specialization of class template `d` named by the
-    /// template-id whose arguments lie between `open` and `close`, when each
-    /// argument is a decimal literal without a suffix or `sizeof(name)`
-    /// (any other literal form, octal included, gives `None`). The lookahead does
-    /// not form the specialization, and its members may differ from the
-    /// primary template's and the other specializations' (Boost.ScopeExit's
-    /// `resolve<sizeof(args)>::cmp1<0>::cmp2`: `cmp1` is a member template
-    /// of one explicit specialization and a variable of another).
-    fn lookahead_explicit_spec(&self, d: DeclId, open: usize, close: usize) -> Option<DeclId> {
-        if self.s.ast.decls.get(d).kind() != DeclKind::ClassTemplate {
+    /// An already-defined specialization of class template `d` whose
+    /// canonical arguments match the tokens between `open` and `close`,
+    /// found read-only without instantiating anything (WP-4103). Handles
+    /// simple type arguments (builtins, cv/pointer/reference modifiers,
+    /// named types) and integer/bool/`sizeof(name)` non-type arguments;
+    /// complex arguments return `None` and fall back to
+    /// [`Parser::annotate_template_scope`].
+    ///
+    /// Matches both explicit specializations (`template<> struct O<int>`)
+    /// and already-instantiated specializations (e.g. `O<int>` whose member
+    /// class `O<int>::Regular` is explicitly specialized, or Boost.ScopeExit's
+    /// `resolve<sizeof(args)>::cmp1<0>::cmp2`).
+    fn lookahead_existing_spec(&self, d: DeclId, open: usize, close: usize) -> Option<DeclId> {
+        if self.s.ast.decls.get(d).kind() != DeclKind::ClassTemplate || !self.s.has_class_specs(d) {
             return None;
         }
-        let mut vals = Vec::new();
+        let mut args = Vec::new();
         let mut i = open + 1;
         while i < close {
-            let t = self.tok_at(i);
-            let (v, next) = if t.kind == TokKind::PpNumber {
-                (decimal_literal(&self.spelling_of(&t))?, i + 1)
-            } else if self.kw_of(t) == Some(Kw::Sizeof)
-                && self.tok_at(i + 1).kind == TokKind::Punct(Punct::LParen)
-                && self.tok_at(i + 3).kind == TokKind::Punct(Punct::RParen)
-            {
-                (self.s.lookahead_sizeof_name(self.ident_of(self.tok_at(i + 2))?)?, i + 4)
-            } else {
-                return None;
-            };
-            vals.push(v);
+            let (arg, next) = self.lookahead_template_arg(i, close)?;
+            args.push(arg);
             i = if next == close {
                 next
             } else if self.tok_at(next).kind == TokKind::Punct(Punct::Comma) {
@@ -1775,15 +1769,227 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return None;
             };
         }
-        self.s.explicit_spec_for_int_args(d, &vals)
+        self.s.existing_spec_for_lookahead_args(d, &args)
+    }
+
+    /// Parses one simple template argument starting at `i` (before `close`)
+    /// for [`Parser::lookahead_existing_spec`], returning the argument and
+    /// the token index right after it (`close` or `,`).
+    fn lookahead_template_arg(
+        &self,
+        i: usize,
+        close: usize,
+    ) -> Option<(kiln_sema::decl::LookaheadArg, usize)> {
+        use kiln_sema::decl::LookaheadArg;
+        let t = self.tok_at(i);
+        let at_end = |next: usize| {
+            next == close
+                || (next < close && self.tok_at(next).kind == TokKind::Punct(Punct::Comma))
+        };
+        if self.kw_of(t) == Some(Kw::True) && at_end(i + 1) {
+            return Some((LookaheadArg::Int(1), i + 1));
+        }
+        if self.kw_of(t) == Some(Kw::False) && at_end(i + 1) {
+            return Some((LookaheadArg::Int(0), i + 1));
+        }
+        if t.kind == TokKind::PpNumber && at_end(i + 1) {
+            return Some((LookaheadArg::Int(decimal_literal(&self.spelling_of(&t))?), i + 1));
+        }
+        if matches!(t.kind, TokKind::Punct(Punct::Minus | Punct::Plus))
+            && i + 1 < close
+            && self.tok_at(i + 1).kind == TokKind::PpNumber
+            && at_end(i + 2)
+        {
+            let v = decimal_literal(&self.spelling_of(&self.tok_at(i + 1)))?;
+            let v = if t.kind == TokKind::Punct(Punct::Minus) { v.checked_neg()? } else { v };
+            return Some((LookaheadArg::Int(v), i + 2));
+        }
+        if self.kw_of(t) == Some(Kw::Sizeof)
+            && i + 3 < close
+            && self.tok_at(i + 1).kind == TokKind::Punct(Punct::LParen)
+            && self.tok_at(i + 3).kind == TokKind::Punct(Punct::RParen)
+            && at_end(i + 4)
+        {
+            let v = self.s.lookahead_sizeof_name(self.ident_of(self.tok_at(i + 2))?)?;
+            return Some((LookaheadArg::Int(v), i + 4));
+        }
+        let (ty, next) = self.lookahead_type_arg(i, close)?;
+        at_end(next).then_some((LookaheadArg::Type(ty), next))
+    }
+
+    /// Parses a simple type-id (builtin or named type with cv-qualifiers
+    /// and `*`/`&`/`&&` suffixes) starting at `i` (before `close`) for
+    /// [`Parser::lookahead_template_arg`].
+    fn lookahead_type_arg(
+        &self,
+        mut j: usize,
+        close: usize,
+    ) -> Option<(kiln_sema::decl::LookaheadType, usize)> {
+        use kiln_ast::types::Quals;
+        use kiln_sema::decl::LookaheadType;
+        let mut quals = Quals::NONE;
+        let mut signed = false;
+        let mut unsigned = false;
+        let mut short = false;
+        let mut longs = 0u8;
+        let mut builtin: Option<Kw> = None;
+        let mut named: Option<QualType> = None;
+        let mut any_spec = false;
+        while j < close {
+            let tok = self.tok_at(j);
+            match self.kw_of(tok) {
+                Some(Kw::Const) => {
+                    quals |= Quals::CONST;
+                    j += 1;
+                }
+                Some(Kw::Volatile) => {
+                    quals |= Quals::VOLATILE;
+                    j += 1;
+                }
+                Some(Kw::Signed) if named.is_none() && !signed && !unsigned => {
+                    signed = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Unsigned) if named.is_none() && !signed && !unsigned => {
+                    unsigned = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Short) if named.is_none() && !short && longs == 0 => {
+                    short = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Long) if named.is_none() && !short && longs < 2 => {
+                    longs += 1;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(
+                    k @ (Kw::Void
+                    | Kw::Bool
+                    | Kw::Char
+                    | Kw::WChar
+                    | Kw::Char8
+                    | Kw::Char16
+                    | Kw::Char32
+                    | Kw::Int
+                    | Kw::Float
+                    | Kw::Double
+                    | Kw::Int128),
+                ) if named.is_none() && builtin.is_none() => {
+                    builtin = Some(k);
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Struct | Kw::Class | Kw::Union | Kw::Enum) if !any_spec => {
+                    j += 1;
+                    let (end, split, class, _, _) = self.scan_name_walk_in(j, None).ok()?;
+                    if split || end > close {
+                        return None;
+                    }
+                    named = Some(self.lookahead_named_type(class)?);
+                    any_spec = true;
+                    j = end;
+                }
+                None if !any_spec
+                    && (self.ident_of(tok).is_some()
+                        || tok.kind == TokKind::Punct(Punct::ColonColon)) =>
+                {
+                    let (end, split, class, _, _) = self.scan_name_walk_in(j, None).ok()?;
+                    if split || end > close {
+                        return None;
+                    }
+                    named = Some(self.lookahead_named_type(class)?);
+                    any_spec = true;
+                    j = end;
+                }
+                _ => break,
+            }
+        }
+        let base = if let Some(ty) = named {
+            ty
+        } else if any_spec {
+            lookahead_builtin_type(builtin, signed, unsigned, short, longs)?
+        } else {
+            return None;
+        };
+        let mut ty = LookaheadType::Exact(base);
+        if !quals.is_empty() {
+            ty = LookaheadType::Qualified { inner: Box::new(ty), quals };
+        }
+        Some(self.lookahead_ptr_ref_suffixes(ty, j, close))
+    }
+
+    /// Consumes trailing `* [const] [volatile]`, `&`, and `&&` suffixes on
+    /// a lookahead type argument before `close`.
+    fn lookahead_ptr_ref_suffixes(
+        &self,
+        mut ty: kiln_sema::decl::LookaheadType,
+        mut j: usize,
+        close: usize,
+    ) -> (kiln_sema::decl::LookaheadType, usize) {
+        use kiln_ast::types::Quals;
+        use kiln_sema::decl::LookaheadType;
+        while j < close {
+            match self.tok_at(j).kind {
+                TokKind::Punct(Punct::Star) => {
+                    j += 1;
+                    let mut pquals = Quals::NONE;
+                    while j < close {
+                        match self.kw_of(self.tok_at(j)) {
+                            Some(Kw::Const) => {
+                                pquals |= Quals::CONST;
+                                j += 1;
+                            }
+                            Some(Kw::Volatile) => {
+                                pquals |= Quals::VOLATILE;
+                                j += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    ty = LookaheadType::Pointer { pointee: Box::new(ty), quals: pquals };
+                }
+                TokKind::Punct(Punct::Amp) => {
+                    j += 1;
+                    ty = LookaheadType::LValueRef(Box::new(ty));
+                }
+                TokKind::Punct(Punct::AmpAmp) => {
+                    j += 1;
+                    ty = LookaheadType::RValueRef(Box::new(ty));
+                }
+                _ => break,
+            }
+        }
+        (ty, j)
+    }
+
+    /// Extracts a concrete `QualType` from a `NameClass::Type` scanned by
+    /// lookahead (returning `None` for dependent/error/unresolved template
+    /// placeholders).
+    fn lookahead_named_type(&self, class: NameClass) -> Option<QualType> {
+        let NameClass::Type(ty, d) = class else { return None };
+        let ty = if ty == QualType::DEPENDENT
+            && matches!(self.s.ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        {
+            self.s.tag_type(d)
+        } else {
+            ty
+        };
+        if ty == QualType::DEPENDENT || ty == QualType::ERROR || self.s.is_dependent_type(ty) {
+            return None;
+        }
+        Some(ty)
     }
 
     /// What `class` names once followed by the template argument list
     /// between `open` and `close`, and whether it is a class template with
     /// non-dependent arguments ([`Parser::nondependent_template_qualifier`];
     /// never when the list was `split`). Such a template-id names the
-    /// explicit specialization its arguments select, when the lookahead can
-    /// tell ([`Parser::lookahead_explicit_spec`]).
+    /// already-defined specialization its arguments select, when the
+    /// lookahead can tell ([`Parser::lookahead_existing_spec`]).
     fn class_with_args(
         &self,
         class: NameClass,
@@ -1793,11 +1999,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     ) -> (bool, NameClass) {
         let nondep = !split && self.nondependent_template_qualifier(class, open, close);
         let spec = match class {
-            NameClass::TypeTemplate(d) if nondep => self.lookahead_explicit_spec(d, open, close),
+            NameClass::TypeTemplate(d) if nondep => self.lookahead_existing_spec(d, open, close),
             _ => None,
         };
         let with_args = match spec {
-            Some(s) => NameClass::Type(QualType::DEPENDENT, s),
+            Some(s) => NameClass::Type(self.s.tag_type(s), s),
             None => type_if_args(class),
         };
         (nondep, with_args)
@@ -2404,7 +2610,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             let require_complete = !self.peek_is(1, Punct::Star);
             let qual = e.and_then(|e| self.s.act_on_nested_name_splice(e, loc, require_complete));
-            let link = self.s.ast.written_refs.specifier_link(loc);
+            let link = if let Some((ns, _)) = qual
+                && matches!(
+                    self.s.ast.decls.get(ns).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                self.s.ast.written_refs.specifier_link_in_namespace(loc, ns)
+            } else {
+                self.s.ast.written_refs.specifier_link(loc)
+            };
             self.decltype_scope =
                 Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
             return true;
@@ -2517,35 +2731,62 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// True if the lookahead's scope `q` stands for a class template
     /// specialization it cannot look into: a class template (`X<A>::`,
-    /// looked up in the primary pattern), or a typedef naming a
-    /// specialization that is not instantiated yet (`hours::period` with
-    /// `typedef duration<long, ratio<3600>> hours`), or an alias template
-    /// whose pattern names no class template it can follow (`A<R>::` with
-    /// `template<class T> using A = decltype(f(T()))`), or a member
-    /// typedef of a class template's pattern naming a dependent type
-    /// (`rr<V>::type::`; WP-724), or a member typedef of a class
+    /// looked up in the primary pattern), a member class of a class
+    /// template's pattern (`X<A>::Regular::`, `X<A>::Mid::Regular::`;
+    /// WP-4103) or an uninstantiated specialization / member class of one,
+    /// a typedef naming a specialization that is not instantiated yet
+    /// (`hours::period` with `typedef duration<long, ratio<3600>> hours`),
+    /// an alias template whose pattern names no class template it can
+    /// follow (`A<R>::` with `template<class T> using A = decltype(f(T()))`),
+    /// a member typedef of a class template's pattern naming a dependent
+    /// type (`rr<V>::type::`; WP-724), or a member typedef of a class
     /// template's primary pattern reached through `X<A>::m::` (an explicit
     /// or partial specialization may declare `m` otherwise: folly's
     /// `clock_traits<steady_clock>::spec::`; WP-726).
-    fn unresolved_specialization_scope(&self, q: DeclId) -> bool {
+    pub(crate) fn unresolved_specialization_scope(&self, q: DeclId) -> bool {
         use kiln_ast::decl::DeclKind;
         let ast = &self.s.ast;
         match ast.decls.get(q).kind() {
             DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate => true,
+            DeclKind::CXXRecord => {
+                (ast.definition(q).is_none()
+                    && (ast.spec_info(ast.first(q)).is_some()
+                        || ast.member_spec_info(ast.first(q)).is_some()))
+                    || self.in_noncurrent_class_template_pattern(q)
+            }
             DeclKind::Typedef | DeclKind::TypeAlias => {
                 let ty = ast.decls.get(q).ty().unwrap_or(QualType::ERROR);
                 ast.types.as_record(ty).is_some_and(|r| {
-                    ast.definition(r).is_none() && ast.spec_info(ast.first(r)).is_some()
+                    ast.definition(r).is_none()
+                        && (ast.spec_info(ast.first(r)).is_some()
+                            || ast.member_spec_info(ast.first(r)).is_some())
                 }) || self.s.is_dependent_type(ty) && self.in_class_template_pattern(q)
-                    || ast
-                        .decls
-                        .get(q)
-                        .ctx()
-                        .and_then(|c| ast.described_template(ast.first(c)))
-                        .is_some_and(|t| !self.s.may_name_current_instantiation(t))
+                    || self.in_noncurrent_class_template_pattern(q)
             }
             _ => false,
         }
+    }
+
+    /// Whether `d` is declared inside a class template's pattern (at any
+    /// member class nesting depth, e.g. `O<T>::Regular` or
+    /// `O<T>::Mid::Regular`) that cannot name the current instantiation here.
+    fn in_noncurrent_class_template_pattern(&self, d: DeclId) -> bool {
+        use kiln_ast::decl::DeclKind;
+        let ast = &self.s.ast;
+        let mut cur = ast.decls.get(d).ctx();
+        for _ in 0..64 {
+            let Some(c) = cur else { return false };
+            if ast.decls.get(c).kind() != DeclKind::CXXRecord {
+                return false;
+            }
+            if let Some(t) = ast.described_template(ast.first(c))
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
+            {
+                return !self.s.may_name_current_instantiation(t);
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+        false
     }
 
     /// Whether `d` is a member of a class template's pattern: a member
@@ -3060,4 +3301,53 @@ fn builtin_macro(b: kiln_pp::Builtin) -> Option<kiln_ast::builtin_literals::Buil
         B::FltEvalMethod => M::FltEvalMethod,
         _ => return None,
     })
+}
+
+/// Maps a combination of builtin type-specifier keywords scanned during
+/// read-only template-argument lookahead to its canonical `QualType`.
+fn lookahead_builtin_type(
+    base: Option<Kw>,
+    signed: bool,
+    unsigned: bool,
+    short: bool,
+    longs: u8,
+) -> Option<QualType> {
+    if signed && unsigned {
+        return None;
+    }
+    match base {
+        Some(Kw::Void) if !signed && !unsigned && !short && longs == 0 => Some(QualType::VOID),
+        Some(Kw::Bool) if !signed && !unsigned && !short && longs == 0 => Some(QualType::BOOL),
+        Some(Kw::Char) if !short && longs == 0 => Some(if signed {
+            QualType::SCHAR
+        } else if unsigned {
+            QualType::UCHAR
+        } else {
+            QualType::CHAR
+        }),
+        Some(Kw::WChar) if !signed && !unsigned && !short && longs == 0 => Some(QualType::WCHAR),
+        Some(Kw::Char8) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR8),
+        Some(Kw::Char16) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR16),
+        Some(Kw::Char32) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR32),
+        Some(Kw::Float) if !signed && !unsigned && !short && longs == 0 => Some(QualType::FLOAT),
+        Some(Kw::Double) if !signed && !unsigned && !short && longs == 0 => Some(QualType::DOUBLE),
+        Some(Kw::Double) if !signed && !unsigned && !short && longs == 1 => {
+            Some(QualType::LONGDOUBLE)
+        }
+        Some(Kw::Int128) if !short && longs == 0 => {
+            Some(if unsigned { QualType::UINT128 } else { QualType::INT128 })
+        }
+        Some(Kw::Int) | None => Some(match (short, longs, unsigned) {
+            (true, 0, false) => QualType::SHORT,
+            (true, 0, true) => QualType::USHORT,
+            (false, 0, false) => QualType::INT,
+            (false, 0, true) => QualType::UINT,
+            (false, 1, false) => QualType::LONG,
+            (false, 1, true) => QualType::ULONG,
+            (false, 2, false) => QualType::LONGLONG,
+            (false, 2, true) => QualType::ULONGLONG,
+            _ => return None,
+        }),
+        _ => None,
+    }
 }

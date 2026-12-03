@@ -1639,6 +1639,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // The splice fast path's count goes to the Oven's report: the
         // evaluations it saved (spec/reflection.md §5).
         oven.note_splice_fast(self.splice_fast);
+        self.ast.build_route_selection_keys();
         (self.ast, *oven)
     }
 }

@@ -710,7 +710,12 @@ impl Parser<'_, '_> {
         if self.s.records_written_refs() {
             // The target as written (an alias names the alias; spec/ast.md
             // §18.4); the alias's own name is a declaration.
-            let ns = self.s.lookup_namespace_name(qual.map(|q| q.ctx), target);
+            let ns = self
+                .s
+                .lookup_written_namespace_candidates(qual.map(|q| q.ctx), target, tl)
+                .decls
+                .first()
+                .copied();
             let range = Span::new(tl, self.prev_end());
             self.s.note_written_decl_name(range, ns, RefRole::NamespaceAlias, link, false);
         }
@@ -771,7 +776,7 @@ impl Parser<'_, '_> {
             };
             let nl = self.bump().span.lo;
             let n_hi = self.prev_end();
-            let found = self.s.lookup_namespace_candidates(qual, n);
+            let found = self.s.lookup_written_namespace_candidates(qual, n, nl);
             let named = found.decls.first().copied();
             if self.s.records_written_refs() {
                 // The nominated namespace as written: a namespace alias

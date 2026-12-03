@@ -181,7 +181,7 @@ mod x86_interrupt;
 use kiln_abi::Target;
 use kiln_ast::types::{PrintOptions, TargetTypes, print_type};
 use kiln_ast::{Ast, AstBuilder, DeclId, ExprId, QualType};
-use kiln_diag::{Diag, DiagClass, DiagEngine, DiagId};
+use kiln_diag::{Diag, DiagClass, DiagEngine, DiagId, DiagKind};
 use kiln_source::{Loc, Span};
 
 pub use ambient::{
@@ -1024,11 +1024,10 @@ pub struct Sema<'a, 'sm> {
     /// proves a failed instantiation step was diagnosed
     /// ([`Sema::failure_mark`]; spec/sema-templates.md §4.6, WP-1054).
     pub(crate) failures: std::cell::Cell<u64>,
-    /// The depth of GNU `__extension__` the parser is inside: while it
-    /// is positive, [`Sema::emit`] drops extension diagnostics (the ones
-    /// `-pedantic` turns on; clang's `ExtensionRAIIObject` and
-    /// `AllExtensionsSilenced`). Only the parse is covered: a template
-    /// instantiated later reports them again, as clang does
+    /// The parser's nesting depth of GNU `__extension__`. It silences
+    /// default-off extension diagnostics in this scope (clang's
+    /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
+    /// Substitution failures still reach the active SFINAE trap
     /// (spec/parse.md "`__extension__`").
     pub extensions_silenced: std::cell::Cell<u32>,
     /// The designator warnings of a braced list checked in a template
@@ -2030,8 +2029,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// here` note (spec/sema-class.md §4.5) goes first, as the innermost
     /// code-synthesis context.
     pub fn emit(&self, mut d: Diag) {
+        // Clang classifies substitution failures before diagnostic
+        // suppression. Outside that path, __extension__ silences only
+        // extensions disabled by default, even if flags enable them.
         if self.extensions_silenced.get() > 0
-            && d.id().is_some_and(|id| id.class() == DiagClass::Extension)
+            && d.id().is_some_and(|id| {
+                id.kind() == DiagKind::Extension && !(is_sfinae_failure(id) && self.sfinae_traps())
+            })
         {
             return;
         }

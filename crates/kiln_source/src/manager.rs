@@ -9,6 +9,7 @@ use std::{error, fmt, fs, io};
 use kiln_snap::Snap;
 
 use crate::arena::AppendVec;
+use crate::filesystem::{CanonicalPathAliases, canonical_paths_equal};
 use crate::fx::FxHashMap;
 use crate::hash::content_hash;
 use crate::loc::{FileId, Loc, MACRO_BIT, Span};
@@ -879,14 +880,10 @@ impl FileKey {
         FileKey::Created(Box::new(anchor.clone()), rel.iter().map(AsRef::as_ref).collect())
     }
 
-    /// A directory's identity as header search compares directories
-    /// (`kiln_pp`'s `dir_identity`: `<dev>:<ino>` on Unix).
+    /// A created directory identity for header search. This representation
+    /// keeps the anchor and relative path distinct from disk paths.
     pub(crate) fn identity(&self) -> String {
-        match self {
-            FileKey::Unique(dev, ino) => format!("{dev}:{ino}"),
-            FileKey::Canonical(p) => p.to_string_lossy().into_owned(),
-            FileKey::Created(anchor, rel) => format!("{}/{}", anchor.identity(), rel.display()),
-        }
+        format!("{self:?}")
     }
 
     pub(crate) fn to_loaded_key(&self) -> LoadedFileKey {
@@ -898,15 +895,44 @@ impl FileKey {
     }
 }
 
-/// The [`FileKey`] of the file at `path`, whose metadata is `meta`.
+/// The key for a canonical path. Directory callers verify the file type
+/// before resolving this key.
+pub(crate) fn canonical_key(path: &Path) -> io::Result<FileKey> {
+    fs::canonicalize(path).map(|p| FileKey::Canonical(p.into()))
+}
+
+/// Device and inode for a regular file with another hard link on Unix.
+/// A directory's link count does not identify a hard-linked alias.
+pub fn hard_link_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    spelling_inode(meta).filter(|_| has_hard_links(meta))
+}
+
 #[cfg(unix)]
-#[allow(clippy::unnecessary_wraps)] // the non-Unix twin can fail
-pub(crate) fn file_key(_path: &Path, meta: &fs::Metadata) -> io::Result<FileKey> {
+pub(crate) fn has_hard_links(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.is_file() && meta.nlink() > 1
+}
+
+#[cfg(not(unix))]
+pub(crate) fn has_hard_links(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+// A metadata hint to invalidate a cached spelling. It never aliases
+// one path with another.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)] // the non-Unix twin has no inode hint
+fn spelling_inode(meta: &fs::Metadata) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let ino = meta.ino();
     #[cfg(test)]
     let ino = test_inode(ino);
-    Ok(FileKey::Unique(meta.dev(), ino))
+    Some((meta.dev(), ino))
+}
+
+#[cfg(not(unix))]
+fn spelling_inode(_meta: &fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(all(unix, test))]
@@ -924,17 +950,9 @@ fn test_inode(ino: u64) -> u64 {
     })
 }
 
-/// The [`FileKey`] of the file at `path`, whose metadata is `meta`.
-#[cfg(not(unix))]
-pub(crate) fn file_key(path: &Path, _meta: &fs::Metadata) -> io::Result<FileKey> {
-    fs::canonicalize(path).map(|p| FileKey::Canonical(p.into()))
-}
-
-/// The path takes precedence if an inode observation disagrees with it.
-/// The inode key still recognizes hard links, whose paths stay distinct.
-#[derive(Clone)]
-struct FileIdentity {
-    primary: FileKey,
+/// A canonical path has priority over an observed hard-link alias.
+pub(crate) struct FileIdentity {
+    pub(crate) primary: FileKey,
     alias: Option<FileKey>,
 }
 
@@ -942,85 +960,198 @@ impl FileIdentity {
     fn single(primary: FileKey) -> Self {
         Self { primary, alias: None }
     }
-}
 
-#[derive(Default)]
-struct FileIndex {
-    /// `None` marks an inode reported for two independently known groups.
-    keys: HashMap<FileKey, Option<usize>>,
-    /// Every alias in a group sees the same current `FileId`, including after
-    /// an outdated lazy buffer is replaced by a new disk buffer.
-    groups: Vec<FileId>,
-    #[cfg(unix)]
-    real_paths: HashMap<std::ffi::OsString, (FileKey, Arc<Path>)>,
-}
-
-impl FileIndex {
-    fn disk_identity(&mut self, path: &Path, alias: FileKey) -> FileIdentity {
-        #[cfg(unix)]
-        {
-            let spelling = path.as_os_str();
-            if let Some((_, canonical)) = self.real_paths.get(spelling).filter(|(k, _)| k == &alias)
-            {
-                return FileIdentity {
-                    primary: FileKey::Canonical(Arc::clone(canonical)),
-                    alias: Some(alias),
-                };
-            }
-            if let Ok(canonical) = fs::canonicalize(path) {
-                let canonical: Arc<Path> = canonical.into();
-                // Relative process paths may resolve against a different
-                // working directory on the next call.
-                if path.is_absolute() {
-                    self.real_paths
-                        .insert(spelling.to_owned(), (alias.clone(), Arc::clone(&canonical)));
-                }
-                return FileIdentity { primary: FileKey::Canonical(canonical), alias: Some(alias) };
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = path;
-        // Keep the metadata identity if realpath fails after a successful
-        // open/stat (for example, the pathname has just been unlinked).
-        FileIdentity::single(alias)
+    pub(crate) fn on_disk(path: &Path, meta: &fs::Metadata) -> io::Result<Self> {
+        Self::with_canonical(canonical_key(path), hard_link_identity(meta))
     }
 
-    fn group(&self, identity: &FileIdentity) -> Option<usize> {
+    fn with_canonical(primary: io::Result<FileKey>, inode: Option<(u64, u64)>) -> io::Result<Self> {
+        let alias = inode.map(|(dev, ino)| FileKey::Unique(dev, ino));
+        match primary {
+            Ok(primary) => Ok(Self { primary, alias }),
+            Err(e) => alias.map(Self::single).ok_or(e),
+        }
+    }
+}
+
+/// Keys for file groups. A conflicting inode is no longer a usable alias.
+#[derive(Clone, Debug)]
+pub(crate) struct AliasIndex<T> {
+    keys: HashMap<FileKey, Option<T>>,
+    canonicals: CanonicalPathAliases,
+}
+
+impl<T> Default for AliasIndex<T> {
+    fn default() -> Self {
+        Self { keys: HashMap::new(), canonicals: CanonicalPathAliases::default() }
+    }
+}
+
+impl<T: Clone + Eq> AliasIndex<T> {
+    pub(crate) fn get(&self, identity: &FileIdentity) -> Option<&T> {
         self.keys
             .get(&identity.primary)
-            .copied()
-            .flatten()
-            .or_else(|| self.keys.get(identity.alias.as_ref()?).copied().flatten())
+            .and_then(Option::as_ref)
+            .or_else(|| {
+                let FileKey::Canonical(path) = &identity.primary else { return None };
+                let prior = self.canonicals.get(path)?;
+                self.keys.get(&FileKey::Canonical(Arc::clone(prior)))?.as_ref()
+            })
+            .or_else(|| self.keys.get(identity.alias.as_ref()?).and_then(Option::as_ref))
     }
 
-    fn record_key(&mut self, key: FileKey, group: usize) {
-        let slot = self.keys.entry(key).or_insert(Some(group));
-        if slot.is_some_and(|old| old != group) {
-            *slot = None;
+    fn record_key(&mut self, key: &FileKey, group: &T) {
+        use std::collections::hash_map::Entry;
+        match self.keys.entry(key.clone()) {
+            Entry::Vacant(slot) => {
+                if let FileKey::Canonical(path) = key {
+                    self.canonicals.insert(Arc::clone(path));
+                }
+                slot.insert(Some(group.clone()));
+            }
+            Entry::Occupied(mut slot) => {
+                if slot.get().as_ref().is_some_and(|old| old != group) {
+                    slot.insert(None);
+                }
+            }
         }
     }
 
-    fn record_aliases(&mut self, identity: FileIdentity, group: usize) {
-        self.record_key(identity.primary, group);
-        if let Some(alias) = identity.alias {
+    pub(crate) fn record(&mut self, identity: &FileIdentity, group: &T) {
+        self.record_key(&identity.primary, group);
+        if let Some(alias) = &identity.alias {
             self.record_key(alias, group);
         }
     }
 
+    fn compatible(&self, first: &FileIdentity, second: &FileIdentity) -> bool {
+        matches!(
+            (&first.primary, &second.primary),
+            (FileKey::Canonical(a), FileKey::Canonical(b)) if canonical_paths_equal(a, b)
+        ) || first.alias.as_ref().is_some_and(|key| {
+            second.alias.as_ref() == Some(key) && self.keys.get(key) != Some(&None)
+        })
+    }
+}
+
+/// Canonical names cached for absolute spellings with unchanged metadata.
+#[derive(Default)]
+struct CanonicalFiles {
+    files: HashMap<std::ffi::OsString, CanonicalSpelling>,
+}
+
+struct CanonicalSpelling {
+    inode: (u64, u64),
+    path: Arc<Path>,
+}
+
+impl CanonicalFiles {
+    fn key(
+        &mut self,
+        path: &Path,
+        inode: Option<(u64, u64)>,
+        opened: Option<&fs::File>,
+    ) -> io::Result<FileKey> {
+        let Some(inode) = inode.filter(|_| path.is_absolute()) else {
+            // A process-relative path resolves against the current
+            // working directory on each operation.
+            return canonical_open_path(path, opened).map(|path| FileKey::Canonical(path.into()));
+        };
+        if let Some(cached) = self.files.get(path.as_os_str()).filter(|f| f.inode == inode) {
+            return Ok(FileKey::Canonical(Arc::clone(&cached.path)));
+        }
+        let canonical: Arc<Path> = canonical_open_path(path, opened)?.into();
+        self.files.insert(
+            path.as_os_str().to_owned(),
+            CanonicalSpelling { inode, path: Arc::clone(&canonical) },
+        );
+        Ok(FileKey::Canonical(canonical))
+    }
+}
+
+/// The held regular file's current resolved path on Linux. This costs
+/// one readlink per new spelling and does not reuse a previous parent
+/// target after a directory symlink is retargeted.
+fn canonical_open_path(path: &Path, opened: Option<&fs::File>) -> io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        if let Some(file) = opened
+            && let Ok(name) = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+            && name.is_absolute()
+            && !name.as_os_str().as_encoded_bytes().ends_with(b" (deleted)")
+        {
+            return Ok(name);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = opened;
+    fs::canonicalize(path)
+}
+
+#[derive(Default)]
+struct FileIndex {
+    aliases: AliasIndex<usize>,
+    /// Every alias in a group sees the same current `FileId`, including after
+    /// an outdated lazy buffer is replaced by a new disk buffer.
+    groups: Vec<FileId>,
+    canonical: CanonicalFiles,
+    /// A file may gain its first hard link after it was loaded. A name
+    /// observed with one link is only a candidate for a fresh check.
+    single_link_paths: HashMap<(u64, u64), Arc<Path>>,
+}
+
+impl FileIndex {
+    fn disk_identity(
+        &mut self,
+        path: &Path,
+        meta: &fs::Metadata,
+        opened: Option<&fs::File>,
+    ) -> io::Result<FileIdentity> {
+        let inode = spelling_inode(meta);
+        let alias = inode.filter(|_| has_hard_links(meta));
+        let opened = opened.filter(|_| meta.is_file());
+        let identity =
+            FileIdentity::with_canonical(self.canonical.key(path, inode, opened), alias)?;
+        if let Some(FileKey::Unique(dev, ino)) = identity.alias {
+            self.register_new_hard_link(&identity, (dev, ino));
+        } else if meta.is_file()
+            && let FileKey::Canonical(path) = &identity.primary
+            && let Some(inode) = inode
+        {
+            self.single_link_paths.entry(inode).or_insert_with(|| Arc::clone(path));
+        }
+        Ok(identity)
+    }
+
+    fn register_new_hard_link(&mut self, identity: &FileIdentity, inode: (u64, u64)) {
+        let Some(prior) = self.single_link_paths.get(&inode) else { return };
+        if self.aliases.get(identity).is_some()
+            || self.aliases.keys.get(&FileKey::Unique(inode.0, inode.1)) == Some(&None)
+        {
+            return;
+        }
+        let original = FileIdentity::single(FileKey::Canonical(Arc::clone(prior)));
+        let Some(&group) = self.aliases.get(&original) else { return };
+        if fs::metadata(prior).ok().and_then(|m| hard_link_identity(&m)) == Some(inode) {
+            self.aliases.record(identity, &group);
+        }
+    }
+
     fn get(&mut self, identity: &FileIdentity) -> Option<FileId> {
-        let group = self.group(identity)?;
-        self.record_aliases(identity.clone(), group);
+        let group = *self.aliases.get(identity)?;
+        self.aliases.record(identity, &group);
         Some(self.groups[group])
     }
 
-    fn insert(&mut self, identity: FileIdentity, id: FileId) {
-        let group = self.group(&identity).unwrap_or_else(|| {
+    fn insert(&mut self, identity: &FileIdentity, id: FileId) {
+        let group = self.aliases.get(identity).copied().unwrap_or_else(|| {
             let group = self.groups.len();
             self.groups.push(id);
             group
         });
         self.groups[group] = id;
-        self.record_aliases(identity, group);
+        self.aliases.record(identity, &group);
     }
 }
 
@@ -1139,8 +1270,8 @@ impl SourceManager {
     }
 
     /// What the overlay holds for the file on disk identified by `key`.
-    fn overlaid(&self, key: &FileKey) -> Option<Held<'_>> {
-        self.overlay.get().and_then(|o| o.lookup(key))
+    fn overlaid(&self, identity: &FileIdentity) -> Option<Held<'_>> {
+        self.overlay.get().and_then(|o| o.lookup(identity))
     }
 
     /// [`Overlay::absent_path`] of `disk`, with this run's directory cache.
@@ -1319,19 +1450,18 @@ impl SourceManager {
         if !meta.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
         }
-        let key = file_key(disk, &meta)?;
-        if matches!(self.overlaid(&key), Some(Held::Removed)) {
+        let mut by_path = lock(&self.by_path);
+        let identity = by_path.disk_identity(disk, &meta, None)?;
+        if matches!(self.overlaid(&identity), Some(Held::Removed)) {
             return Err(overlay::not_found());
         }
-        let mut by_path = lock(&self.by_path);
-        let identity = by_path.disk_identity(disk, key);
         if let Some(id) = by_path.get(&identity)
             && self.file(id).reusable_for_identify()
         {
             return Ok(id);
         }
         let id = self.push_identified(path.to_string_lossy().into(), Some(disk.to_owned()));
-        by_path.insert(identity, id);
+        by_path.insert(&identity, id);
         Ok(id)
     }
 
@@ -1358,7 +1488,7 @@ impl SourceManager {
             return Ok(id);
         }
         let id = self.push_identified(path.to_string_lossy().into(), None);
-        by_path.insert(identity, id);
+        by_path.insert(&identity, id);
         Ok(id)
     }
 
@@ -1413,12 +1543,14 @@ impl SourceManager {
                 Err(e) => Err((e, text)),
             };
         }
-        let key = match file_key(&disk, &meta) {
+        let mut by_path = lock(&self.by_path);
+        let identity = match by_path.disk_identity(&disk, &meta, Some(&file)) {
             Ok(k) => k,
             Err(e) => return Err((e.into(), text)),
         };
         drop(file);
-        if self.overlaid(&key).is_some() {
+        if self.overlaid(&identity).is_some() {
+            drop(by_path);
             // The expected text is the disk's, which the overlay replaces
             // (or removes).
             return match self.load(path, true) {
@@ -1426,8 +1558,6 @@ impl SourceManager {
                 Err(e) => Err((e, text)),
             };
         }
-        let mut by_path = lock(&self.by_path);
-        let identity = by_path.disk_identity(&disk, key);
         let existing_identified = match by_path.get(&identity) {
             Some(id) if self.file(id).is_identified_only() => Some(id),
             Some(id) if self.file(id).available_as_disk(self.work_dir()) => {
@@ -1445,7 +1575,7 @@ impl SourceManager {
         }
         match self.push_file(name, text, LoadReport::default(), origin) {
             Ok(id) => {
-                by_path.insert(identity, id);
+                by_path.insert(&identity, id);
                 Ok((id, None))
             }
             Err(e) => Err((e.into(), String::new())),
@@ -1475,14 +1605,13 @@ impl SourceManager {
         if regular_only && !meta.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file").into());
         }
-        let key = file_key(disk, &meta)?;
-        let replaced = match self.overlaid(&key) {
+        let mut by_path = lock(&self.by_path);
+        let identity = by_path.disk_identity(disk, &meta, Some(&file))?;
+        let replaced = match self.overlaid(&identity) {
             Some(Held::Removed) => return Err(overlay::not_found().into()),
             Some(Held::Replaced(c)) => Some(c),
             None => None,
         };
-        let mut by_path = lock(&self.by_path);
-        let identity = by_path.disk_identity(disk, key);
         let existing_identified = match by_path.get(&identity) {
             Some(id) if self.file(id).is_identified_only() => Some(id),
             Some(id) if self.file(id).available_as_disk(self.work_dir()) => return Ok(id),
@@ -1516,7 +1645,7 @@ impl SourceManager {
             return Ok(id);
         }
         let id = self.push_file_boxed(name, text, original, report, origin)?;
-        by_path.insert(identity, id);
+        by_path.insert(&identity, id);
         Ok(id)
     }
 
@@ -1562,7 +1691,7 @@ impl SourceManager {
             return Ok(id);
         }
         let id = self.push_file_boxed(name, text, Some(bytes), report, Origin::Overlay)?;
-        by_path.insert(identity, id);
+        by_path.insert(&identity, id);
         Ok(id)
     }
 
@@ -1632,15 +1761,16 @@ impl SourceManager {
         if !meta.is_file() {
             return LazyFile::Missing;
         }
-        let Ok(key) = file_key(path, &meta) else { return LazyFile::Missing };
-        match self.overlaid(&key) {
+        let mut by_path = lock(&self.by_path);
+        let Ok(identity) = by_path.disk_identity(path, &meta, None) else {
+            return LazyFile::Missing;
+        };
+        match self.overlaid(&identity) {
             Some(Held::Removed) => return LazyFile::Missing,
             // The recorded text is the disk's, which the overlay replaces.
             Some(Held::Replaced(_)) => return LazyFile::Changed,
             None => {}
         }
-        let mut by_path = lock(&self.by_path);
-        let identity = by_path.disk_identity(path, key);
         let existing_identified = match by_path.get(&identity) {
             Some(id) if self.file(id).is_identified_only() => Some(id),
             Some(id) => return LazyFile::Loaded(id),
@@ -1659,7 +1789,7 @@ impl SourceManager {
         }
         match self.push_entry(name.into(), len, None, origin) {
             Ok(id) => {
-                by_path.insert(identity, id);
+                by_path.insert(&identity, id);
                 LazyFile::Added(id)
             }
             Err(LocSpaceExhausted) => LazyFile::Exhausted,
@@ -1715,24 +1845,20 @@ impl SourceManager {
     /// Returns `None` for an identify-only entry whose bytes were not loaded.
     pub fn loaded_file(&self, path: &Path) -> Option<FileId> {
         let disk = self.work_dir().join(path);
-        let (path, key) = match fs::metadata(&disk) {
-            Ok(meta) => {
-                let key = file_key(&disk, &meta).ok()?;
-                (Some(disk), key)
-            }
+        let resolved = match fs::metadata(&disk) {
+            Ok(meta) => Ok((disk, meta)),
             Err(_) => match self.absent(self.overlay.get()?, &disk) {
-                Resolved::Created { key, .. } => (None, key.0),
+                Resolved::Created { key, .. } => Err(key.0),
                 Resolved::Disk { meta, redirected: Some(at), .. } => {
-                    let key = file_key(&at, &meta).ok()?;
-                    (Some(std::borrow::Cow::Owned(at)), key)
+                    Ok((std::borrow::Cow::Owned(at), meta))
                 }
                 _ => return None,
             },
         };
         let mut by_path = lock(&self.by_path);
-        let identity = match path {
-            Some(path) => by_path.disk_identity(&path, key),
-            None => FileIdentity::single(key),
+        let identity = match resolved {
+            Ok((path, meta)) => by_path.disk_identity(&path, &meta, None).ok()?,
+            Err(created) => FileIdentity::single(created),
         };
         let id = by_path.get(&identity)?;
         self.file(id).is_loaded().then_some(id)
@@ -1753,7 +1879,7 @@ impl SourceManager {
         let by_path = lock(&self.by_path);
         let mut best: std::collections::BTreeMap<FileId, LoadedFileKey> =
             std::collections::BTreeMap::new();
-        for (k, group) in &by_path.keys {
+        for (k, group) in &by_path.aliases.keys {
             let Some(&g) = group.as_ref() else {
                 continue;
             };
@@ -1762,6 +1888,28 @@ impl SourceManager {
                 continue;
             }
             let lk = k.to_loaded_key();
+            match best.entry(id) {
+                std::collections::btree_map::Entry::Vacant(v) => {
+                    v.insert(lk);
+                }
+                std::collections::btree_map::Entry::Occupied(mut o) => {
+                    if lk < *o.get() {
+                        o.insert(lk);
+                    }
+                }
+            }
+        }
+        for (&(dev, ino), canonical) in &by_path.single_link_paths {
+            let Some(&Some(g)) =
+                by_path.aliases.keys.get(&FileKey::Canonical(Arc::clone(canonical)))
+            else {
+                continue;
+            };
+            let id = by_path.groups[g];
+            if !self.file(id).is_loaded() {
+                continue;
+            }
+            let lk = LoadedFileKey::Disk(dev, ino);
             match best.entry(id) {
                 std::collections::btree_map::Entry::Vacant(v) => {
                     v.insert(lk);
@@ -1783,14 +1931,27 @@ impl SourceManager {
             return None;
         }
         let by_path = lock(&self.by_path);
-        by_path
+        let from_aliases = by_path
+            .aliases
             .keys
             .iter()
             .filter_map(|(k, group)| {
                 let g = (*group)?;
                 (by_path.groups[g] == file).then(|| k.to_loaded_key())
             })
-            .min()
+            .min();
+        let from_single = by_path
+            .single_link_paths
+            .iter()
+            .filter_map(|(&(dev, ino), canonical)| {
+                let g = (*by_path.aliases.keys.get(&FileKey::Canonical(Arc::clone(canonical)))?)?;
+                (by_path.groups[g] == file).then_some(LoadedFileKey::Disk(dev, ino))
+            })
+            .min();
+        match (from_aliases, from_single) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Total file location-space positions allocated so far (out of 2^31 - 1).
@@ -1835,17 +1996,11 @@ impl SourceManager {
         if !verified_meta.is_file() {
             return false;
         }
-        let Ok(named_key) = file_key(&named, &named_meta) else { return false };
-        let Ok(verified_key) = file_key(&verified, &verified_meta) else { return false };
-        if self.overlaid(&named_key).is_some() || self.overlaid(&verified_key).is_some() {
-            return false;
-        }
-        named.as_os_str() == verified.as_os_str()
-            || (named_key == verified_key
-                && lock(&self.by_path).keys.get(&named_key) != Some(&None))
-            || fs::canonicalize(&named)
-                .ok()
-                .is_some_and(|path| fs::canonicalize(&verified).is_ok_and(|other| other == path))
+        let Ok(named) = FileIdentity::on_disk(&named, &named_meta) else { return false };
+        let Ok(verified) = FileIdentity::on_disk(&verified, &verified_meta) else { return false };
+        self.overlaid(&named).is_none()
+            && self.overlaid(&verified).is_none()
+            && lock(&self.by_path).aliases.compatible(&named, &verified)
     }
 
     /// Returns `true` when `file`'s buffer text is known to match its source:
@@ -3446,19 +3601,19 @@ mod tests {
         let abs_bytes = kiln_snap::to_bytes(&sm_abs_build);
 
         let sm_proc: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
-        lock(&sm_proc.by_path).insert(FileIdentity::single(sentinel.clone()), sentinel_id);
+        lock(&sm_proc.by_path).insert(&FileIdentity::single(sentinel.clone()), sentinel_id);
         sm_proc.set_work_dir(WorkDir::process());
         assert!(
-            lock(&sm_proc.by_path).keys.contains_key(&sentinel),
+            lock(&sm_proc.by_path).aliases.keys.contains_key(&sentinel),
             "WorkDir::process() must not rebuild by_path"
         );
         assert_eq!(sm_proc.loaded_file(&abs_path), Some(abs_id));
 
         let sm_fixed_abs: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
-        lock(&sm_fixed_abs.by_path).insert(FileIdentity::single(sentinel.clone()), sentinel_id);
+        lock(&sm_fixed_abs.by_path).insert(&FileIdentity::single(sentinel.clone()), sentinel_id);
         sm_fixed_abs.set_work_dir(WorkDir::at(&dir_b).unwrap());
         assert!(
-            lock(&sm_fixed_abs.by_path).keys.contains_key(&sentinel),
+            lock(&sm_fixed_abs.by_path).aliases.keys.contains_key(&sentinel),
             "fixed WorkDir with only absolute/virtual entries must not rebuild by_path"
         );
         assert_eq!(sm_fixed_abs.loaded_file(&abs_path), Some(abs_id));
@@ -3475,25 +3630,25 @@ mod tests {
         let rel_bytes = kiln_snap::to_bytes(&sm_rel_build);
 
         let sm_rel_proc: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
-        lock(&sm_rel_proc.by_path).insert(FileIdentity::single(sentinel.clone()), sentinel_id);
+        lock(&sm_rel_proc.by_path).insert(&FileIdentity::single(sentinel.clone()), sentinel_id);
         sm_rel_proc.set_work_dir(WorkDir::process());
         assert!(
-            lock(&sm_rel_proc.by_path).keys.contains_key(&sentinel),
+            lock(&sm_rel_proc.by_path).aliases.keys.contains_key(&sentinel),
             "WorkDir::process() must not rebuild by_path even with relative paths"
         );
         // Second call must have no effect (first call locked `work_dir`).
         sm_rel_proc.set_work_dir(WorkDir::at(&dir_a).unwrap());
         assert!(
-            lock(&sm_rel_proc.by_path).keys.contains_key(&sentinel),
+            lock(&sm_rel_proc.by_path).aliases.keys.contains_key(&sentinel),
             "second set_work_dir call must be ignored"
         );
         assert_eq!(sm_rel_proc.work_dir(), &WorkDir::process());
 
         let sm_rel_fixed: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
-        lock(&sm_rel_fixed.by_path).insert(FileIdentity::single(sentinel.clone()), sentinel_id);
+        lock(&sm_rel_fixed.by_path).insert(&FileIdentity::single(sentinel.clone()), sentinel_id);
         sm_rel_fixed.set_work_dir(WorkDir::at(&dir_a).unwrap());
         assert!(
-            !lock(&sm_rel_fixed.by_path).keys.contains_key(&sentinel),
+            !lock(&sm_rel_fixed.by_path).aliases.keys.contains_key(&sentinel),
             "fixed WorkDir with a relative path must rebuild by_path"
         );
         assert_eq!(sm_rel_fixed.loaded_file(rel), Some(rel_id));
@@ -3609,14 +3764,15 @@ mod tests {
         let text = "int header;\n";
         fs::write(&path, text).unwrap();
         std::os::unix::fs::symlink("header.h", &symlink).unwrap();
-
         // Every call gets real filesystem metadata with a fresh inode
         // value, simulating inode drift through a virtiofs mount.
         INODE_PROBE.set(Some(1));
         let sm = SourceManager::new();
         let identified = sm.identify_regular_file(&other_spelling).unwrap();
         let first = sm.load_regular_file(&path).unwrap();
+        let first_inode = lock(&sm.by_path).canonical.files[path.as_os_str()].inode;
         let again = sm.load_regular_file(&path).unwrap();
+        let next_inode = lock(&sm.by_path).canonical.files[path.as_os_str()].inode;
         let via_link = sm.load_regular_file(&symlink).unwrap();
         let found = sm.loaded_file(&other_spelling);
         let snapshot = kiln_snap::to_bytes(&sm);
@@ -3632,6 +3788,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
 
         assert!(probes > 6, "the seam must inject multiple inode values");
+        assert_ne!(first_inode, next_inode, "the cached spelling observes the drift");
         assert_eq!(first, identified, "a load must promote the identified file");
         assert_eq!(again, first, "repeat loads must reuse the existing file");
         assert_eq!(via_link, first, "a symlink names the same canonical file");
@@ -3695,8 +3852,8 @@ mod tests {
         };
         let a = FileId(0);
         let b = FileId(1);
-        index.insert(identity("/a.h", 101), a);
-        index.insert(identity("/b.h", 102), b);
+        index.insert(&identity("/a.h", 101), a);
+        index.insert(&identity("/b.h", 102), b);
 
         // The files were independently known when b's metadata began
         // reporting the inode already assigned to a.
@@ -3705,7 +3862,124 @@ mod tests {
         assert_eq!(index.get(&identity("/a.h", 101)), Some(a));
         assert_eq!(index.get(&identity("/b.h", 101)), Some(b));
         assert_eq!(index.get(&identity("/alias-of-b.h", 102)), Some(b));
-        index.insert(identity("/c.h", 101), FileId(2));
+        index.insert(&identity("/c.h", 101), FileId(2));
         assert_eq!(index.get(&identity("/still-unknown.h", 101)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_resolution_survives_inode_drift() {
+        use crate::EntryState::{Created, Removed, Replaced};
+
+        let root =
+            std::env::temp_dir().join(format!("kiln-sm-overlay-drift-{}", std::process::id()));
+        let real = root.join("real");
+        let through = root.join("through");
+        fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink("real", &through).unwrap();
+        let replaced = real.join("replace.h");
+        let removed = real.join("remove.h");
+        fs::write(&replaced, "original\n").unwrap();
+        fs::write(&removed, "removed\n").unwrap();
+
+        let mut overlay = Overlay::new();
+        INODE_PROBE.set(Some(1));
+        overlay.replace(&replaced, Arc::from(b"replacement\n".as_slice())).unwrap();
+        overlay.remove(&removed).unwrap();
+        overlay.create(&real.join("new/created.h"), Arc::from(b"created\n".as_slice())).unwrap();
+        let replaced_alias = through.join("replace.h");
+        let removed_alias = through.join("remove.h");
+        let created_alias = through.join("new/created.h");
+        let report = [
+            overlay.state(&replaced_alias),
+            overlay.state(&removed_alias),
+            overlay.state(&created_alias),
+        ];
+        let mut dirs = DirCache::default();
+        let created_dirs = overlay.created_in(&through, &mut dirs);
+        let visible = overlay.bytes_of(&replaced_alias, &fs::metadata(&replaced_alias).unwrap());
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(overlay.clone()));
+        let id = sm.identify_regular_file(&replaced_alias);
+        let loaded = sm.load_regular_file(&replaced);
+        let absent = sm.load_regular_file(&removed_alias);
+        let new = sm.load_regular_file(&created_alias);
+        INODE_PROBE.set(None);
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(report, [Some(Replaced), Some(Removed), Some(Created)]);
+        assert_eq!(created_dirs, [std::ffi::OsStr::new("new")]);
+        assert_eq!(visible.unwrap().unwrap().as_ref(), b"replacement\n");
+        let id = id.unwrap();
+        assert_eq!(loaded.unwrap(), id);
+        assert_eq!(sm.text(id), "replacement\n");
+        assert_eq!(sm.file_origin(id), FileOrigin::Overlay);
+        assert!(absent.is_err());
+        assert_eq!(sm.text(new.unwrap()), "created\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_symlink_retarget_refreshes_existing_and_new_headers() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-retarget-{}", std::process::id()));
+        let old = root.join("old");
+        let new = root.join("new");
+        let alias = root.join("include");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        fs::write(old.join("x.h"), "old x\n").unwrap();
+        fs::write(new.join("x.h"), "new x\n").unwrap();
+        fs::write(old.join("y.h"), "old y\n").unwrap();
+        fs::write(new.join("y.h"), "new y\n").unwrap();
+        std::os::unix::fs::symlink("old", &alias).unwrap();
+
+        let mut overlay = Overlay::new();
+        overlay.replace(&old.join("y.h"), Arc::from(b"old overlay\n".as_slice())).unwrap();
+        overlay.replace(&new.join("y.h"), Arc::from(b"new overlay\n".as_slice())).unwrap();
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(overlay));
+        let first = sm.load_regular_file(&alias.join("x.h")).unwrap();
+        std::os::unix::fs::symlink("new", root.join("replacement")).unwrap();
+        fs::rename(root.join("replacement"), &alias).unwrap();
+        let loaded_x = sm.load_regular_file(&alias.join("x.h")).unwrap();
+        let identified_y = sm.identify_regular_file(&alias.join("y.h")).unwrap();
+        let loaded_y = sm.load_regular_file(&alias.join("y.h")).unwrap();
+        let direct_x = sm.loaded_file(&new.join("x.h"));
+        let direct_y = sm.loaded_file(&new.join("y.h"));
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(sm.text(first), "old x\n");
+        assert_eq!(sm.text(loaded_x), "new x\n");
+        assert_eq!(Some(loaded_x), direct_x);
+        assert_eq!(loaded_y, identified_y);
+        assert_eq!(sm.text(loaded_y), "new overlay\n");
+        assert_eq!(Some(loaded_y), direct_y);
+    }
+
+    #[test]
+    fn canonical_case_aliases_require_one_actual_entry() {
+        let root =
+            std::env::temp_dir().join(format!("kiln-sm-case-entries-{}", std::process::id()));
+        let lower = root.join("headers");
+        let upper = root.join("HEADERS");
+        fs::create_dir_all(&lower).unwrap();
+        fs::write(lower.join("file.h"), "lower\n").unwrap();
+        let is_alias = upper.exists();
+        if !is_alias {
+            fs::create_dir(&upper).unwrap();
+            fs::write(upper.join("FILE.H"), "upper\n").unwrap();
+        }
+        let lower_file = lower.join("file.h");
+        let upper_file = upper.join("FILE.H");
+        let sm = SourceManager::new();
+        let first = sm.load_regular_file(&lower_file).unwrap();
+        let second = sm.load_regular_file(&upper_file).unwrap();
+        let mut overlay = Overlay::new();
+        overlay.replace(&lower_file, Arc::from(b"replaced\n".as_slice())).unwrap();
+        overlay.create(&lower.join("created.h"), Arc::from(b"created\n".as_slice())).unwrap();
+        assert_eq!(first == second, is_alias);
+        assert_eq!(overlay.contains(&upper_file), is_alias);
+        assert_eq!(overlay.contains(&upper.join("created.h")), is_alias);
+        fs::remove_dir_all(&root).unwrap();
     }
 }
