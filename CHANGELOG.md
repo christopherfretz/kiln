@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4156)
+
+- A namespace-qualified friend function lookup that finds no declaration
+  records a complete empty written-reference route set.
+
 ### Added (WP-4163)
 
 - Written-reference routes cover unqualified namespace names and namespace

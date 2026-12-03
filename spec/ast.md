@@ -9559,8 +9559,9 @@ namespace whose lookup table holds `Route::found`, including its
 found in `ns` itself. Each declaration retained by lookup in an overload
 or ambiguous set has its own route. Qualifier components and terminal
 names each record the lookup of that component. A component looked up
-in a class is outside this rule. A lookup miss, including a failed
-qualified redeclaration lookup, has a complete empty route set.
+in a class is outside this rule. A lookup miss, including one in a
+qualified redeclaration or a namespace-qualified friend function
+declarator (WP-4156), has a complete empty route set.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected

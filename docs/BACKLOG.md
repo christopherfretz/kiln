@@ -1733,6 +1733,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3961 | written-reference lookup routes: one complete `Ordinary` route per using-directive path (several directives to one namespace, directive chains as `UdirPath::Chain`, `udir=X>Y` dump), carried by PCH and BMI image | WP-3885 | done: one Ordinary route per using-directive path, carried by PCH and image (#1064) |
 | WP-4142 | written references: qualified namespace lookup routes and inline namespace steps | WP-3961 | done |
 | WP-4163 | written references: ordinary namespace and namespace-alias lookup routes | WP-4142 | done |
+| WP-4156 | written references: complete empty route sets for failed qualified friend function lookups | WP-4142 | done (#1136) |
 | WP-3983 | `validate_udir_chains` and `ok_chains` accept a chain that repeats a directive or holds a non-directive (written_refs_carry.rs ~396, bmi_image/refs.rs); a fail-closed route result is not cached (~55 ms per use on a 40-namespace lattice) | WP-3961 | open |
 | WP-4004 | report the first verified using-directive path of every written-reference row | WP-3961 | done: independent path status and PCH/BMI carriage for entries and dependent candidates |
 | WP-3982 | scale unqualified namespace-name lookup and isolate driver test scratch directories | WP-3961 | done: declaration index bypasses using-directive walks for namespace names, and driver scratch guards isolate each test and clean up on success |
