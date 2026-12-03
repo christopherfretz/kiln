@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Added (WP-4046)
 
 - `kiln_driver::placement_admissible` checks whether a source offset is
