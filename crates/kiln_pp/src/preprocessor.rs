@@ -44,9 +44,12 @@ pub enum Marker {
         /// Where the pragma starts: the `#` of a directive, the `_Pragma`
         /// token of an operator (clang's `PragmaIntroducer::Loc`).
         start: Loc,
+        /// The `Eod` token's location (where clang diagnoses a missing token at
+        /// the end of the pragma line, even after macro expansion).
+        eod: Loc,
         /// The tokens after `pragma`, without the `Eod`: unexpanded, but
-        /// for those clang's handlers expand (`omp`; the loop hints under
-        /// [`crate::PpOptions::parser_pragmas`]).
+        /// for those clang's handlers expand (`omp`; `pack`, `clang attribute`,
+        /// and the loop hints under [`crate::PpOptions::parser_pragmas`]).
         tokens: Vec<Token>,
     },
     /// `#pragma message` / `GCC warning` / `GCC error` (already diagnosed).
@@ -980,6 +983,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             return PpItem::Token(t);
         }
         let t = self.lex().tok;
+        if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
+            self.sm.record_macro_output(t.span.lo);
+        }
         if let Some(g) = &mut self.name_gate {
             g.token(&t);
         }
