@@ -1698,7 +1698,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4104 | diagnose missing empty template heads on ordinary members of nested class template specializations | WP-4070 | done (#1122) |
 | WP-4182 | preserve definition-time allocation written references when class template argument deduction succeeds in a value-dependent expression | WP-4104 | done (#1140) |
 | WP-4189 | record alias deduction-guide substitutions and check alias deducibility | WP-4182 | done (#1146) |
-| WP-4192 | account for concrete substitution lookups with a specialization row, keyed row or miss | WP-4189 | done |
+| WP-4192 | account for concrete substitution lookups with a specialization row, keyed row or miss | WP-4189 | done (#1150) |
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |
 | WP-4071 | codegen: emit linkonce_odr/comdat for implicitly inline constexpr static member variable-template explicit specializations and sibling inline forms | WP-4061 | done (#1110) |
