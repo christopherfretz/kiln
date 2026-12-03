@@ -383,7 +383,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template patterns at point of definition (inherited by specializations on
   instantiation) — silently skipping functions with `always_inline`,
   `minsize`, or existing `optnone`. Open `optimize off` state carries across
-  PCH boundaries (both snapshot and replay PCH; `FORMAT_VERSION` 237).
+  PCH boundaries (both snapshot and replay PCH; `FORMAT_VERSION` 239).
 - `#pragma comment` (ELF) and `#pragma unused` (and their `_Pragma(...)`
   forms) now macro-expand their operands during compilation while keeping
   standalone `-E` output unexpanded: `#pragma comment(lib, ...)` emits
