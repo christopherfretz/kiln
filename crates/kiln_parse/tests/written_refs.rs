@@ -6584,6 +6584,52 @@ fn definition_time_rebuild_resolves_current_instantiation_members() {
 }
 
 #[test]
+fn definition_time_rebuild_resolves_inherited_leading_type_members() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/current-instantiation-inherited-leading-type.cpp"
+    );
+    let (pattern, _) = src.split_once("int run()").expect("instantiation control");
+    let cases = [
+        ((8, 34), "In", RefRole::Nns, (6, 20), (8, 49)),
+        ((8, 38), "type", RefRole::Type, (6, 59), (8, 49)),
+        ((9, 27), "In", RefRole::Nns, (6, 20), (9, 40)),
+        ((9, 31), "Q", RefRole::Expr, (6, 46), (9, 40)),
+    ];
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        for src in [pattern, src] {
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                for (position, name, role, member, owner) in cases {
+                    let mut entries = refs.iter().filter(|(_, entry)| {
+                        line_col(sm, entry.range.lo) == position
+                            && sm.span_text(entry.range) == Some(name)
+                    });
+                    let (id, entry) = entries.next().expect("the inherited member's pattern row");
+                    assert!(entries.next().is_none(), "duplicate pattern row at {position:?}");
+                    let entity = entry.entity.expect("the inherited member");
+                    let enclosing = entry.enclosing.expect("the out-of-line definition");
+                    assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member);
+                    assert_eq!(line_col(sm, ast.decls.get(enclosing).loc()), owner);
+                    assert_eq!(entry.role, role);
+                    assert_eq!(entry.how, RefLookup::Qualified);
+                    assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                    assert_eq!(entry.would_be_dependent(), name == "Q");
+                    assert!(refs.specs_of(id).next().is_none());
+                    assert!(refs.subst_keys().all(|(key, _)| {
+                        refs.subst_rows(key).iter().all(|row| row.entry != id)
+                    }));
+                }
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            });
+        }
+    }
+}
+
+#[test]
 fn definition_time_rebuild_uses_the_base_type_occurrence() {
     let src = "\
 template<class T> struct C { using Type = int; static Type value; };\n\
