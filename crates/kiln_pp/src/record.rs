@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use kiln_lex::{Interner, Symbol};
 use kiln_source::fx::FxHashMap;
-use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, FileOrigin, Loc, SourceManager, Span};
 
 use kiln_snap::Snap;
 
@@ -1083,6 +1083,21 @@ pub enum Origin {
     },
     /// A macro location the record did not see made.
     Unknown,
+}
+
+/// Where a source token is written, after following argument substitutions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpelledIn {
+    /// The location is directly in a main or included source file.
+    File(Loc),
+    /// A substituted argument written at this file location.
+    Arg(Loc),
+    /// A replacement-list byte at this location in a source definition.
+    Body(DefIx, Loc),
+    /// A token made by this source definition.
+    Made(DefIx, MadeKind),
+    /// No recorded source spelling or source definition applies.
+    Outside,
 }
 
 /// One use of a parameter in a replacement list.
@@ -2254,7 +2269,7 @@ impl PpRecord {
 
     /// Where the token at `loc` came from. O(log n).
     pub fn origin(&self, sm: &SourceManager, loc: Loc) -> Origin {
-        match self.origin_seen(sm, loc) {
+        match self.origin_seen::<true>(sm, loc) {
             Origin::Unknown if !self.images.is_empty() => {
                 let at = sm.expansion_loc(loc);
                 match sm.offset_of(at).and_then(|(f, _)| self.image_of_file(f)) {
@@ -2266,8 +2281,69 @@ impl PpRecord {
         }
     }
 
-    /// [`Self::origin`] from the tables alone.
-    fn origin_seen(&self, sm: &SourceManager, loc: Loc) -> Origin {
+    /// Finds the source spelling of `loc` for a preprocessing client.
+    /// Follows each argument substitution to its input, preserving the exact
+    /// byte offset for spellings in source files and macro replacement lists.
+    /// `Body` and `Made` require a definition seen in a source file.
+    /// A recorded file buffer must match the disk file in path and
+    /// content. The source manager verifies a provisional buffer once.
+    /// Locations outside the record's source or unknown to `sm` are `Outside`.
+    pub fn spelled_in(&self, sm: &SourceManager, loc: Loc) -> SpelledIn {
+        let mut at = loc;
+        loop {
+            match self.origin_seen::<false>(sm, at) {
+                // Spelling entries always refer to earlier locations.
+                Origin::Arg { from, .. } => at = from,
+                Origin::File(file)
+                    if matches!(
+                        self.inclusion_of(sm, file),
+                        IncContext::Main | IncContext::Inclusion(_)
+                    ) && self.spelling_has_current_source(sm, file) =>
+                {
+                    return if at == loc { SpelledIn::File(file) } else { SpelledIn::Arg(file) };
+                }
+                Origin::Body { exp, .. } => {
+                    let def = self.exp(exp).def;
+                    let definition = self.def(def);
+                    if definition.source.is_file()
+                        && self.spelling_has_current_source(sm, definition.hash)
+                    {
+                        return SpelledIn::Body(def, sm.spelling_loc(at));
+                    }
+                    return SpelledIn::Outside;
+                }
+                Origin::Made { exp: Some(exp), kind, .. } => {
+                    let def = self.exp(exp).def;
+                    let definition = self.def(def);
+                    if definition.source.is_file()
+                        && self.spelling_has_current_source(sm, definition.hash)
+                    {
+                        return SpelledIn::Made(def, kind);
+                    }
+                    return SpelledIn::Outside;
+                }
+                _ => return SpelledIn::Outside,
+            }
+        }
+    }
+
+    fn spelling_has_current_source(&self, sm: &SourceManager, loc: Loc) -> bool {
+        if !sm.file_loc_has_current_text(loc) {
+            return false;
+        }
+        // Capsule replay needs disk evidence even if its text matches a
+        // source overlay.
+        if sm.offset_of(loc).is_some_and(|(file, _)| sm.file_origin(file) == FileOrigin::Overlay)
+            && let IncContext::Inclusion(i) = self.inclusion_of(sm, loc)
+        {
+            return self.context(i).all(|i| self.inc(i).outcome != IncOutcome::Imported);
+        }
+        true
+    }
+
+    /// Origin from the tables alone. Only the full query needs the
+    /// substituted token's index among the original argument tokens.
+    fn origin_seen<const ARG_INDEX: bool>(&self, sm: &SourceManager, loc: Loc) -> Origin {
         if !sm.is_macro_loc(loc) {
             return Origin::File(loc);
         }
@@ -2306,13 +2382,17 @@ impl PpRecord {
                     return Origin::Unknown;
                 };
                 let from = sm.immediate_spelling_loc(loc);
-                let index = self.args(e).nth(arg).and_then(|a| {
-                    let i = match a.toks.binary_search(&from) {
-                        Ok(i) => Some(i),
-                        Err(_) => a.toks.iter().position(|&t| t == from),
-                    };
-                    i.and_then(|i| u32::try_from(i).ok())
-                });
+                let index = if ARG_INDEX {
+                    self.args(e).nth(arg).and_then(|a| {
+                        let i = match a.toks.binary_search(&from) {
+                            Ok(i) => Some(i),
+                            Err(_) => a.toks.iter().position(|&t| t == from),
+                        };
+                        i.and_then(|i| u32::try_from(i).ok())
+                    })
+                } else {
+                    None
+                };
                 Origin::Arg {
                     exp: e,
                     arg: u32::try_from(arg).unwrap_or(u32::MAX),
@@ -3048,12 +3128,13 @@ mod tests {
     /// the image does not list stays `Unknown`.
     #[test]
     fn image_locations_answer_imported() {
-        use super::{IncContext, Origin, PpRecord, PpRecordScope, RecordFlags};
+        use super::{IncContext, Origin, PpRecord, PpRecordScope, RecordFlags, SpelledIn};
         use kiln_source::{ExpansionKind, SourceManager, Span};
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
         let m = sm.add_virtual("m.cppm", "export module M;\nexport int n = X;\n".into()).unwrap();
         let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
+        let scratch = sm.add_virtual("<scratch space>", "synthetic".into()).unwrap();
         for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
             let mut r = PpRecord::new(interner.intern("__VA_OPT__"), scope);
             assert!(r.is_complete());
@@ -3067,6 +3148,64 @@ mod tests {
             assert_eq!(r.origin(&sm, mac), Origin::Imported { image: 0 });
             assert_eq!(r.inclusion_of(&sm, sm.loc(other, 2)), IncContext::Unknown);
             assert_eq!(r.images()[0].module.as_ref(), "M");
+            for loc in [at, mac, sm.loc(other, 2), sm.loc(scratch, 0), Loc::INVALID] {
+                assert_eq!(r.spelled_in(&sm, loc), SpelledIn::Outside);
+            }
+            for raw in [0x7fff_ffff, u32::MAX] {
+                assert_eq!(r.spelled_in(&sm, Loc::from_raw(raw)), SpelledIn::Outside);
+            }
+        }
+    }
+
+    #[test]
+    fn spelled_in_accepts_source_overlay_but_rejects_imported_overlay() {
+        use super::{
+            DefSource, IncContext, IncIx, IncKind, IncOutcome, NONE, PpRecord, PpRecordScope,
+            SpelledIn,
+        };
+        use kiln_source::{FileOrigin, Overlay, SourceManager, Span};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let path = std::env::temp_dir().join(format!("kiln-pp-wp4183-{}.h", std::process::id()));
+        let mut overlay = Overlay::new();
+        overlay.create(&path, Arc::from(b"int edited;\n".as_slice())).unwrap();
+        sm.set_overlay(Arc::new(overlay));
+        let header = sm.load_regular_file(&path).unwrap();
+        assert_eq!(sm.file_origin(header), FileOrigin::Overlay);
+
+        let main = sm.add_virtual("t.cpp", "#include \"h.h\"\nimport \"h.h\";\n".into()).unwrap();
+        let interner = kiln_lex::Interner::new();
+        let mut rec = PpRecord::new(interner.intern("__VA_OPT__"), PpRecordScope::Full);
+        rec.main_file = Some(main);
+        for (kind, start, name_offset) in
+            [(IncKind::Include, 0, 9), (IncKind::HeaderImport, 15, 22)]
+        {
+            let at = sm.loc(main, start);
+            let name = Span::new(sm.loc(main, name_offset), sm.loc(main, name_offset + 5));
+            let base = sm.add_inclusion(header, at).unwrap();
+            let index = rec.inclusion(
+                kind,
+                DefSource::File,
+                at,
+                name,
+                "\"h.h\"",
+                NONE,
+                NONE,
+                Provenance::EMPTY,
+                NONE,
+            );
+            let (outcome, expected) = if kind == IncKind::HeaderImport {
+                // Model a capsule replay instance without invoking the loader.
+                rec.set_inc_base(index, base);
+                (IncOutcome::Imported, SpelledIn::Outside)
+            } else {
+                (IncOutcome::Entered { base }, SpelledIn::File(base))
+            };
+            rec.set_inc_outcome(index, outcome, Some(header), None, &interner);
+            assert_eq!(rec.inclusion_of(&sm, base), IncContext::Inclusion(IncIx(index)));
+            assert!(sm.file_loc_has_current_text(base));
+            assert_eq!(rec.spelled_in(&sm, base), expected);
         }
     }
 

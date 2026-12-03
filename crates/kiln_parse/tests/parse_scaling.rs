@@ -323,3 +323,82 @@ fn token_less_replace_cause_fold_scaling() {
         s
     });
 }
+
+/// WP-4150: N explicit member class specializations with N computed-arg
+/// (`O<i + 0>::Regular::val`), simple-arg (`O<i>::Regular::val`), and
+/// `constexpr`-arg (`O<kN>::Regular::val`) uses — both batched and
+/// interleaved — plus N implicit instantiations alongside 1 explicit member
+/// class specialization must scale linearly in N (`PatternMemberIndex` and
+/// `SpecLookaheadEntry`, never rescanning `specs_of` per use).
+#[test]
+fn member_class_spec_lookahead_scaling() {
+    assert_linear("explicit member specs x computed uses", 100, false, |n| {
+        let mut s = String::from("template<int N> struct O { struct Regular; };\n");
+        for i in 0..n {
+            let _ =
+                writeln!(s, "template<> struct O<{i}>::Regular {{ static const int val = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int v{i}(O<{i} + 0>::Regular::val);");
+        }
+        s
+    });
+
+    assert_linear("interleaved explicit member specs x computed uses", 100, false, |n| {
+        let mut s = String::from("template<int N> struct O { struct Regular; };\n");
+        for i in 0..n {
+            let _ =
+                writeln!(s, "template<> struct O<{i}>::Regular {{ static const int val = {i}; }};");
+            let _ = writeln!(s, "int v{i}(O<{i} + 0>::Regular::val);");
+        }
+        s
+    });
+
+    assert_linear("implicit instantiations + 1 explicit member spec x uses", 100, false, |n| {
+        let mut s = String::from(
+            "template<int N> struct O { struct Regular; int pad; };\n\
+             template<> struct O<0>::Regular { static const int val = 7; };\n",
+        );
+        for i in 1..=n {
+            let _ = writeln!(s, "O<{i}> inst{i};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int u{i}(O<0 + 0>::Regular::val);");
+        }
+        s
+    });
+
+    assert_linear("explicit member specs x simple and constexpr uses", 100, false, |n| {
+        let mut s = String::from("template<int N> struct O { struct Regular; };\n");
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "constexpr int k{i} = {i};\n\
+                 template<> struct O<{i}>::Regular {{ static const int val = {i}; }};"
+            );
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int a{i}(O<{i}>::Regular::val); int b{i}(O<k{i}>::Regular::val);");
+        }
+        s
+    });
+
+    // Wall-time sanity bound at N = 1000 so release builds (where debug step
+    // counters are compiled out) also guard against quadratic regressions.
+    let mut big = String::from("template<int N> struct O { struct Regular; };\n");
+    for i in 0..1000 {
+        let _ =
+            writeln!(big, "template<> struct O<{i}>::Regular {{ static const int val = {i}; }};");
+    }
+    for i in 0..1000 {
+        let _ = writeln!(big, "int v{i}(O<{i} + 0>::Regular::val);");
+    }
+    let t0 = std::time::Instant::now();
+    let _ = cost("1000 explicit member specs x 1000 computed uses", big, ParseOptions::default());
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed.as_secs_f64() < 15.0,
+        "1000 explicit member specs x 1000 uses took {:.2}s (quadratic scan?)",
+        elapsed.as_secs_f64()
+    );
+}

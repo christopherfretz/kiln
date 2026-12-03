@@ -31,6 +31,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   translation units).
 - Zero PCH/BMI schema change.
 
+### Fixed (WP-4156)
+### Fixed (WP-4189)
+
+- Alias template deduction guides check the alias's defaults, associated
+  constraints and defining type. Successful substitutions contribute
+  written-reference rows for the guide specialization.
+
+### Fixed (WP-4182)
+
+- A namespace-qualified friend function lookup that finds no declaration
+  records a complete empty written-reference route set.
+### Fixed (WP-4187)
+
+- Imports rebuild a header unit from source when its primary header
+  differs from a supplied module file, including same-size edits.
+
+### Added (WP-4183)
+
+- `PpRecord::spelled_in` distinguishes file, macro argument,
+  replacement-list, and macro-made spellings. It follows nested argument
+  substitutions and preserves exact byte offsets in source files.
+
 ### Fixed (WP-4113, WP-4120, WP-4174)
 
 - Defer instantiation of initializer-less `static inline` data members in class
@@ -79,6 +101,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     variable-template explicit specializations inside class-scope explicit
     specializations (`O<char>::I<int>::vt<long>`, `O<char>::I<int>::Nn::nvt<long>`).
   Zero PCH/BMI schema change.
+### Fixed (WP-4149, WP-4150)
+
+- Tentative disambiguation (`is_cxx_function_declarator`, `is_cxx_type_id`)
+  now annotates unannotated non-dependent template specialization and
+  `decltype` scopes ahead (`Parser::annotate_scope_at`,
+  `Parser::promote_annotated_scope_here`) instead of treating unresolved
+  qualified names as ambiguous parameter types. Direct-initializations such
+  as `S s(O<0+1>::Regular::name);`, `S s(O<decltype(ip)>::Regular::name);`,
+  `S s(Def<int>::Regular::name);`, and `S s(O<0+1>::Mid::Regular::name);`
+  now disambiguate accurately at both namespace and block scope even when
+  explicit or partial specializations disagree on the member's kind or
+  override a primary-pattern member with the opposite kind.
+- Eliminated the quadratic per-use specialization scans in
+  `Sema::classify_pattern_member_in_specs` and
+  `Sema::existing_spec_for_lookahead_args` via incremental per-template
+  caches in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; rebuilt,
+  so PCH/BMI schemas are unchanged), plus read-only lookahead support for
+  default template arguments and named `constexpr`/`const` integral
+  constants (`O<kN>::Regular::name`).
+### Fixed (WP-4165)
+
+- Precomputed header-unit reachability once per translation unit in codegen
+  (`ModuleTable::main_header_units`, cached on `Cg` with zero AST/PCH/BMI
+  schema change) instead of running a graph walk per deferred variable.
+- Tightened GNU `alias` / `ifunc` target resolution (`deferred_visible_to_alias`)
+  so deferred declarations owned solely by an imported named-module unit (not
+  merged into the main unit via a shared header) and internal-linkage
+  variables of header units reached only through a named module are not forced
+  out of `deferred` by an alias in an importer; aliases to unused imported
+  inline variables, internal variables, and inline functions are now rejected
+  as undefined unless odr-used in the importer, matching clang 19 and 22.
+- Accepted `export import` directives inside C++20 header units (re-exporting
+  another header unit or module), matching clang 19 and 22, while continuing
+  to reject other `export` declarations inside header units.
+- Documented clang 19/22's re-execution of `static int s = bump(); export int
+  get() { return s; }` in importers and module implementation units in
+  `spec/modules.md` §7 and added an oracle-exempt conformance run test plus
+  BMI-mode driver tests verifying once-only initialization.
 
 ### Added (WP-4163)
 
@@ -91,6 +151,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Written-reference routes record namespace-qualified lookup, including
   using-directive and inline-namespace steps. Ordinary routes also expose
   inline steps and retain their existing using-directive paths.
+### Fixed (WP-4154)
+
+- Include paths and dependency files match Clang when a search directory
+  ends in repeated slashes. Header search removes one trailing slash
+  when it realizes each directory. GCC source-location builtins use the
+  directory's requested spelling.
+### Fixed (WP-4182)
+
+- A `new` expression whose value-dependent initializer deduces a fixed
+  class type uses the definition-time allocation written-reference row.
+
 ### Fixed (WP-4124, WP-4125)
 
 - Overlays and header search identify files and directories by canonical
@@ -98,6 +169,50 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   new header spellings from their open files. Dependency files retain
   distinct paths with interior dots and separators. Module cache identity checks
   can verify a still-named Linux descriptor after inode drift.
+### Fixed (WP-4131)
+
+- Counterfactual namespace and friend views (`FriendView::new`,
+  `lookup_in_namespace`, `resolve_ns_path`, `ns_closure`) now refuse with
+  `NsViewError::PositionBuiltin` (`-layout:position-builtin`) whenever a cut,
+  paste, or generated namespace opening can shift any kept (stationary)
+  `__LINE__` expansion later in the same physical file (across all inclusions
+  and destination openings), fixing a wrong `Bound` answer when shifting a
+  stationary declaration's signature such as `void f(char (*)[__LINE__]);`
+  while keeping stationary `__LINE__` strictly before edits unrefused.
+- Refined preprocessing-state checking to avoid two over-refusals:
+  `__BASE_FILE__` is treated as a translation-unit constant rather than
+  position-dependent, and identifiers consumed solely as unexpanded `#x`
+  stringize operands (as well as macro parameter placeholders in replacement
+  lists) no longer create spurious `MacroStateDiffers` refusals while
+  indirectly expanded stringize macros (`XSTR(T)`) continue to track `T`.
+- Added regression, header-unit import (`import "t.h";`), `clang++-19` AST
+  differential, and 250-seed randomized macro-redefinition soak coverage
+  across all four namespace/friend views (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+### Added (WP-4168)
+
+- Added `kiln_ast::visibility::VisKind` (`Value`, `Type`) and
+  `VisibilityQuery::namespace_explicit(decl, kind) -> Option<Visibility>`
+  sharing the internal namespace-visibility walk with `lv`/`value_lv`/
+  `class_lv`, so tooling clients can query the explicit visibility
+  inherited from enclosing namespace openings (innermost opening with
+  `visibility`/`type_visibility` wins; reopenings do not inherit an
+  earlier opening's attribute; `#pragma GCC visibility` is suspended
+  inside an attributed opening).
+
+### Fixed (WP-4169)
+
+- `Sema::act_on_namespace_attrs` now checks attribute subjects against
+  `NamespaceDecl` (`Sema::check_namespace_attr`) and drops attributes
+  that clang drops on namespace definitions (`maybe_unused`, `unused`,
+  `nodiscard`, `warn_unused_result`, `weak`, `used`, `always_inline`,
+  `noinline`, `cold`, `hot`, `packed`, `retain`, `nodebug`, `no_destroy`,
+  `always_destroy`, `section`, `noreturn`, statement and class B
+  attributes, etc.) with clang's diagnostic wording, attaching no
+  attribute node in the AST while keeping valid namespace attributes
+  (`deprecated`, `unavailable`, `visibility`, `type_visibility`,
+  `abi_tag`, `annotate`, GNU `aligned`, `const`, `pure`, `may_alias`,
+  `selectany`).
+
 ### Fixed (WP-4086)
 
 - `FriendView::binding` now answers for non-macro declaring
@@ -153,6 +268,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     definition and `explicit instantiation of undefined member class`
     before it (with `note: non-templated declaration is here` pointing to
     the latest declaration).
+### Fixed (WP-4161)
+
+- Library LLVM discovery errors use the same diagnostic messages and
+  installation hints as the command-line driver.
 
 ### Added (WP-4157)
 
