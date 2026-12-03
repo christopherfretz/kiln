@@ -805,6 +805,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(f, &attrs);
         }
+        self.add_range_based_optnone(f);
     }
 
     /// Whether the call operator of a lambda with parameters `params` and

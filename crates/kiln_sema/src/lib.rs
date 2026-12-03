@@ -284,6 +284,9 @@ pub struct Sema<'a, 'sm> {
     /// The current section of each `#pragma clang section` kind
     /// ([`section`]).
     pub(crate) clang_sections: section::ClangSections,
+    /// Active `#pragma clang optimize off` location (clang's
+    /// `OptimizeOffBegin`; `None` when optimization is on).
+    pub(crate) optimize_off: Option<Loc>,
     /// The known `no_sanitize("...")` arguments clang does not allow on a
     /// global variable, by attribute: warned about once the subject is
     /// known to be one (WP-675; `class_b_attrs`).
@@ -1675,6 +1678,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             layout_cache: kiln_abi::LayoutCache::default(),
             sections: kiln_source::fx::FxHashMap::default(),
             clang_sections: section::ClangSections::default(),
+            optimize_off: None,
             no_sanitize_not_global: kiln_source::fx::FxHashMap::default(),
             attr_spellings: kiln_source::fx::FxHashMap::default(),
             traits: templ::builtins::TraitState::default(),

@@ -673,6 +673,7 @@ impl Parser<'_, '_> {
                 self.s.act_on_end_abbreviated();
             }
             self.take_fp_pragmas(FpAt::Class(self.class_key_name()));
+            self.take_unused_pragmas();
             self.expect_closing(Punct::RBrace, Punct::LBrace, open);
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
@@ -1373,6 +1374,7 @@ impl Parser<'_, '_> {
             self.emit(d);
             return true;
         }
+        self.take_unused_pragmas();
         if self.take_fp_pragmas(FpAt::Class(self.class_key_name())) {
             return true;
         }

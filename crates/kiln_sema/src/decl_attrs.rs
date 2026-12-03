@@ -1381,7 +1381,7 @@ impl Sema<'_, '_> {
             attrs.iter().map(|&a| *s.ast.attrs.get(a)).find(|n| n.kind == k)
         };
         let prior = |s: &Self, k: AttrKind| {
-            s.ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+            s.ast.redecls_of(d).find_map(|r| {
                 s.ast
                     .lists
                     .iter::<AttrId>(s.ast.attrs.of_decl(r))
