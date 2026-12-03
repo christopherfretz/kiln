@@ -18,6 +18,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images retain available candidates even when the set is
   incomplete (spec/ast.md §23).
 
+### Fixed (WP-4063)
+
+- Out-of-line constructor specializations inherit the class template
+  member's default arguments, including defaults that still await
+  instantiation. A specialization after the member's first instantiating
+  use is diagnosed.
+
 ### Fixed (WP-4050)
 
 - Lambdas in instantiated default arguments of inline function templates
