@@ -71,6 +71,50 @@ impl ParsedIgnoredPragma {
         }
     }
 
+    const ALL: &[Self] = &[
+        Self::Comment,
+        Self::Unused,
+        Self::Omp,
+        Self::GccDiagnostic,
+        Self::ClangDiagnostic,
+        Self::ClangOptimize,
+        Self::ClangMaxTokensHere,
+        Self::ClangMaxTokensTotal,
+        Self::ClangDebug,
+    ];
+
+    /// Exhaustive `(label, open, close)` wrap-differential perturbation pair
+    /// for every [`ParsedIgnoredPragma`] variant (zero `_ =>` wildcard).
+    const fn wrap_sample(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Comment => ("parse:comment", "#pragma comment(lib, \"m\")\n", ""),
+            Self::Unused => ("parse:unused", "#pragma unused(WRAP_UNUSED)\n", ""),
+            Self::Omp => ("parse:omp", "#pragma omp barrier\n", ""),
+            Self::GccDiagnostic => (
+                "parse:gcc_diagnostic",
+                "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n",
+                "#pragma GCC diagnostic pop\n",
+            ),
+            Self::ClangDiagnostic => (
+                "parse:clang_diagnostic",
+                "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Wunused-variable\"\n",
+                "#pragma clang diagnostic pop\n",
+            ),
+            Self::ClangOptimize => (
+                "parse:clang_optimize",
+                "#pragma clang optimize off\n",
+                "#pragma clang optimize on\n",
+            ),
+            Self::ClangMaxTokensHere => {
+                ("parse:clang_max_tokens_here", "#pragma clang max_tokens_here 100000\n", "")
+            }
+            Self::ClangMaxTokensTotal => {
+                ("parse:clang_max_tokens_total", "#pragma clang max_tokens_total 100000\n", "")
+            }
+            Self::ClangDebug => ("parse:clang_debug", "#pragma clang __debug captured\n", ""),
+        }
+    }
+
     fn from_top_level(name: &str) -> Option<Self> {
         match name {
             "comment" => Some(Self::Comment),
@@ -108,6 +152,95 @@ pub(crate) fn classify_event_for_exact_path(e: &Event) -> Option<PragmaExactClas
         Event::LoopHints { .. } => Some(PragmaExactClass::Inert),
         Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
     }
+}
+
+/// Test-only exhaustive list of `(label, open, close)` wrap-differential
+/// perturbation pairs covering every [`ParsedIgnoredPragma`] AND every pragma
+/// [`Event`] variant (zero wildcard arms).
+#[doc(hidden)]
+#[must_use]
+pub fn wrap_differential_parse_pragmas() -> Vec<(&'static str, &'static str, &'static str)> {
+    // Exhaustive compile-time check over every `Event` variant so adding a new
+    // `Event` fails to compile until it is accounted for here.
+    fn event_sample(e: &Event) -> Option<(&'static str, &'static str, &'static str)> {
+        match e {
+            Event::PragmaPack { .. } => {
+                Some(("event:pack", "#pragma pack(push, 1)\n", "#pragma pack(pop)\n"))
+            }
+            Event::PragmaOptionsAlign { .. } => Some((
+                "event:options_align",
+                "#pragma options align=packed\n",
+                "#pragma options align=reset\n",
+            )),
+            Event::PragmaMsStruct { .. } => {
+                Some(("event:ms_struct", "#pragma ms_struct on\n", "#pragma ms_struct off\n"))
+            }
+            Event::Visibility { .. } => Some((
+                "event:visibility",
+                "#pragma GCC visibility push(hidden)\n",
+                "#pragma GCC visibility pop\n",
+            )),
+            Event::PragmaAttribute(_) => Some((
+                "event:clang_attribute",
+                "#pragma clang attribute push(__attribute__((annotate(\"wrap\"))), apply_to = any(variable, function, record))\n",
+                "#pragma clang attribute pop\n",
+            )),
+            Event::PragmaClangSection(_) => Some((
+                "event:clang_section",
+                "#pragma clang section data=\".wrap_data\"\n",
+                "#pragma clang section data=\"\"\n",
+            )),
+            Event::FpPragma { .. } => Some((
+                "event:fp_pragma",
+                "#pragma STDC FENV_ROUND FE_UPWARD\n",
+                "#pragma STDC FENV_ROUND FE_TONEAREST\n",
+            )),
+            Event::PragmaWeak { .. } => Some(("event:weak", "#pragma weak wrap_target\n", "")),
+            Event::RedefineExtname { .. } => Some((
+                "event:redefine_extname",
+                "#pragma redefine_extname wrap_target wrap_renamed\n",
+                "",
+            )),
+            Event::LoopHints { .. } => Some(("event:loop_hints", "", "")),
+            Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
+        }
+    }
+    let _ = event_sample as fn(&Event) -> Option<(&'static str, &'static str, &'static str)>;
+
+    let mut out: Vec<(&'static str, &'static str, &'static str)> =
+        ParsedIgnoredPragma::ALL.iter().map(|p| p.wrap_sample()).collect();
+    out.extend([
+        ("event:pack", "#pragma pack(push, 1)\n", "#pragma pack(pop)\n"),
+        (
+            "event:options_align",
+            "#pragma options align=packed\n",
+            "#pragma options align=reset\n",
+        ),
+        ("event:ms_struct", "#pragma ms_struct on\n", "#pragma ms_struct off\n"),
+        (
+            "event:visibility",
+            "#pragma GCC visibility push(hidden)\n",
+            "#pragma GCC visibility pop\n",
+        ),
+        (
+            "event:clang_attribute",
+            "#pragma clang attribute push(__attribute__((annotate(\"wrap\"))), apply_to = any(variable, function, record))\n",
+            "#pragma clang attribute pop\n",
+        ),
+        (
+            "event:clang_section",
+            "#pragma clang section data=\".wrap_data\"\n",
+            "#pragma clang section data=\"\"\n",
+        ),
+        (
+            "event:fp_pragma",
+            "#pragma STDC FENV_ROUND FE_UPWARD\n",
+            "#pragma STDC FENV_ROUND FE_TONEAREST\n",
+        ),
+        ("event:weak", "#pragma weak wrap_target\n", ""),
+        ("event:redefine_extname", "#pragma redefine_extname wrap_target wrap_renamed\n", ""),
+    ]);
+    out
 }
 
 /// The `#pragma STDC` pragmas ([cpp.pragma]/2; C23 7.12.2, 7.6.1,

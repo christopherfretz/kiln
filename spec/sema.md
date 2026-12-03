@@ -14575,20 +14575,55 @@ Everything is gated on `Sema::reflection` (driver `-freflection`).
 `sema_fields!`, in exactly one class each; `SNAPSHOT_FIELDS` exports the
 table and the module docs give each non-state field its reason.
 
-- **Classification rule.** *State* (written) is the default when in
-  doubt: anything that accumulates or lingers after its construct ends
-  (end-of-TU lists, "already warned" tables, pragma stacks, memos whose
-  hits suppress a diagnostic, counters that number things).
-  *Configuration* (32 fields: the target, `-std=`, the language switches
-  `kiln_parse`'s `configure` sets) is not written; the consumer sets it
-  and WP-1383's fingerprint covers it. `inst.limits` and
-  `inst.report.format` inside the state `inst`, and the thread's stack
-  guard `inst.guard`, are kept from the consumer's `Sema` on restore.
-  *Transient* fields (construct stacks, per-call flags) are not written
-  and must be at rest. *Scratch* buffers and *rebuilt* caches
-  (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
-  is a *reference*; the AST and the Oven are *owned roots*, written by
-  their crates' roots.
+- **Classification rule and exact-path state census (WP-3994).**
+  *State* (written) is the default when in doubt: anything that accumulates or
+  lingers after its construct ends. Every `Sema` state field in `sema_fields!`
+  (and every `Preprocessor` state field in `pp_fields!`) is classified into one
+  of four closed sub-classes (`FieldClass` / `PpFieldClass`) checked by
+  exhaustive destructuring and a compile-fail census test:
+  - `entity`: state owned by or keyed by a declaration, type, or expression
+    (exact-path input `N`, covered by `DeclMap` certification and written
+    references).
+  - `ambient`: state set by a directive, pragma, or declaration side effect and
+    read by later unrelated declarations (exact-path input `A`). On `Sema`,
+    every ambient field lives privately inside `Ambient` (`crates/kiln_sema/src/ambient.rs`):
+    reads go through `Sema::ambient()` (which increments a Rule A-pattern debug
+    counter when called inside an active template-instantiation frame) or
+    `Sema::ambient_of_pattern()`, and every mutation flows through
+    `Sema::ambient_mut()`, which advances `Ambient::epoch`.
+    `Ambient::portable()` destructures `AmbientState` exhaustively with zero
+    wildcard arm.
+  - `order`: state that numbers or accumulates in translation order; audited in
+    the table below.
+  - `diag`: diagnostic-only state ("already warned" memos, re-warn tables,
+    diagnostic spellings/locations, error-recovery state).
+  *Configuration* (the target, `-std=`, the language switches `kiln_parse`'s
+  `configure` sets) is not written; the consumer sets it and WP-1383's
+  fingerprint covers it. `inst.limits` and `inst.report.format` inside the
+  state `inst`, and the thread's stack guard `inst.guard`, are kept from the
+  consumer's `Sema` on restore. *Transient* fields (construct stacks, per-call
+  flags) are not written and must be at rest. *Scratch* buffers and *rebuilt*
+  caches (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
+  is a *reference*; the AST and the Oven are *owned roots*, written by their
+  crates' roots.
+
+  **Order-classified fields (`Sema` and `Preprocessor`):**
+
+  | root | field | role and position sensitivity |
+  |---|---|---|
+  | `Sema` | `sections` | records first-seen section kind per section name for `#pragma clang section` / `section(...)` conflict diagnostics |
+  | `Sema` | `ext_vector_typedefs` | caches first `ext_vector_type` typedef sugar per `(element, count)` |
+  | `Sema` | `lambda_mangle` | per-scope closure numbering counters for Itanium ABI lambda mangling |
+  | `Sema` | `anon_namespaces` | assigns internal identities to unnamed namespaces per enclosing scope (moves across unnamed namespaces are refused by Rule A-chain) |
+  | `Sema` | `typo_count` | cumulative typo-correction budget cap during error recovery (diagnostic-only on error-free units) |
+  | `Sema` | `failures` | count of suppressed/recovery failures across the unit (error-free units stay 0) |
+  | `Sema` | `access_checks` | deferred end-of-TU access checks queued in parse order (errors caught by symmetric error gate) |
+  | `Sema` | `splice_fast` | unit-wide flag set once any reflection splice is parsed (optimization gate only) |
+  | `Sema` | `cfg_out` | accumulated `-fkiln-dump-cfg` text output (diagnostic/dump only) |
+  | `Sema` | `has_contracts` | unit-wide flag set once any contract specifier is parsed (marks whether contract checks exist in the TU) |
+  | `Preprocessor` | `gcc_dirs` | caches first GCC relative include-directory spelling per directory |
+  | `Preprocessor` | `unit_first_hash` | P3868R1 bookkeeping for the main file's first `#` directive |
+  | `Preprocessor` | `unit_pre_directive` | P3868R1 pre-directive state of the main file |
 - **Snapshot point.** The end of a prefix's main file, at top level,
   before the end-of-translation-unit work (pending instantiations,
   `act_on_end_of_translation_unit`): `kiln_parse::parse_prefix`.

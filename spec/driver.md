@@ -2014,44 +2014,77 @@ lookup on the edited program `P'`:
   line-spliced, block-comment-swallowed, or macro-argument-embedded directives,
   flipped conditions, expanded-pragma token drift, or moved `_Pragma`); any
   unedited-file divergence refuses with `ExactPathError::InputDrift`.
-  **Exhaustive pragma classification, deny-by-default macro environment, and
-  symmetric error multiset gate:** `ExactPathError::InvalidMove` carries a
-  closed `reason: InvalidMoveReason` enum (no free-text parsing required):
-  - `InvalidMoveReason::PragmaStateMismatch`: any `MovedDecl`'s active `STATE`
-    pragma snapshot (`#pragma pack`, `#pragma options align`, `#pragma align`,
-    `#pragma ms_struct`, `#pragma GCC visibility`, enclosing namespace
-    `visibility`/`type_visibility` attributes, `#pragma clang attribute`
-    macro-expanded token digest, `#pragma clang section`, file-scope FP pragmas
-    `STDC FENV_ROUND`/`FP_CONTRACT`/`FENV_ACCESS`/`CX_LIMITED_RANGE`/
-    `clang fp`/`float_control`, or `#pragma GCC system_header` state) differs
-    between its original location in `P` and target location in `P'`.
-  - `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`: any
-    `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) lies between a
-    `MovedDecl`'s source and destination in TU order or names an identifier
+  **Position-state verification (`T` / `N` / `A` / `C` / `K`, spec/ast.md §4.3.3):**
+  `ExactPathError::InvalidMove` carries a closed `reason: InvalidMoveReason`
+  enum (no free-text parsing required):
+  - `InvalidMoveReason::AmbientStateMismatch { field: AmbientField }`: active
+    ambient state sampled at any entry (including late-parsed class member
+    parts) of a `MovedDecl`—covering `#pragma pack` / `#pragma options align`,
+    `#pragma ms_struct`, file-scope FP pragmas (`STDC FENV_ROUND`/`FP_CONTRACT`/
+    `FENV_ACCESS`/`CX_LIMITED_RANGE`/`clang fp`/`float_control`),
+    `#pragma GCC visibility`, `#pragma clang attribute` (macro-expanded token
+    digest), `#pragma clang section`, pending `#pragma weak` /
+    `#pragma redefine_extname`, reverted trait keywords,
+    `glibc_float128_alias`, C++20 module phase/visible imports, or
+    `SourceManager::is_in_system_header`—differs between `P` and `P'` (Rule
+    A-equal).
+  - `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`:
+    a moved declaration or edited span itself mutates ambient state in `P` or
+    `P'` (Rule A-inert).
+  - `InvalidMoveReason::LexicalContextMismatch { component: LexicalContextComponent }`:
+    a `MovedDecl`'s enclosing lexical block chain (with plain named namespaces
+    erased) or TU `ModuleRegion` differs between source in `P` and destination
+    in `P'` (`ModuleRegion`, `Export`, `LinkageSpec`, `NamespaceAttributes`,
+    `InlineNamespace`, `UnnamedNamespace`, `EnclosingScope`; Rule A-chain).
+  - `InvalidMoveReason::DiagnosticStateMismatch`: active `#pragma clang
+    diagnostic` / `#pragma GCC diagnostic` severity mapping differs between a
+    `MovedDecl`'s source in `P` and destination in `P'` (Rule S-state;
+    identical mappings stay `Ok`).
+  - `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`: an
+    `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) lies between
+    a `MovedDecl`'s source and destination in TU order or names an identifier
     declared by the moved declaration or its subtree.
   - `InvalidMoveReason::MacroBindingMismatch(Box<MacroBindingMismatch>)`: any
     identifier written in a `MovedDecl` (lexed with `kiln_lex`, including
     function-like macro names without `(`) or mentioned/expanded directly or
     transitively from its source or target span has a different active
-    `MacroBindingState` (definedness, function-like flag, or canonical
-    definition digest — covering `#define`, `#undef`, `#pragma push_macro`/
-    `pop_macro`, `-D`/`-U`, and header-unit macros) at source in `P` vs target
-    in `P'`.
+    `MacroBindingState` at source in `P` vs target in `P'` (Rule T).
+  - `InvalidMoveReason::BuiltinValueChanged { builtin: PositionBuiltin }`: a
+    coordinate builtin whose changed value is refused rather than noted
+    (`PositionBuiltin::IncludeLevel` for `__INCLUDE_LEVEL__`) evaluated
+    differently between `P` and `P'` (same-depth moves stay `Ok`; Rule C-pp).
   - `InvalidMoveReason::CounterConflict { use_file, use_offset, kind }`:
     `__COUNTER__` appears directly in or expands transitively inside a moved
-    declaration (`CounterConflictKind::InMovedSpan`) or a kept `__COUNTER__`
-    expansion lies strictly between source and target in TU order
+    declaration (`CounterConflictKind::InMovedSpan`), a kept `__COUNTER__`
+    expansion lies strictly between source and target in TU order, or an
+    in-place edit changes the count or order of `__COUNTER__` expansions
     (`CounterConflictKind::CrossedKeptUse`).
-  - `__LINE__`, `__FILE__` (including `__FILE_NAME__`), and `__BASE_FILE__`
-    expanding directly or transitively inside a moved declaration (e.g. via
-    `assert`) do **not** cause a refusal; they attach closed, counted
-    `MovedLineFileNote { decl, kind: LineFileMacroKind, count }` entries on
-    `ExactPathUnit::line_file_notes` and `ExactPathReport::line_file_notes`.
+  - **Coordinate notes, kept shifts, and audit count (Rule C):** preprocessor
+    coordinate builtins (`__LINE__`, `__FILE__`, `__FILE_NAME__`,
+    `__BASE_FILE__`) and semantic coordinate reads (`__builtin_LINE()`,
+    `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+    `std::source_location::current()`, contract sites,
+    `std::meta::source_location_of`, `[[clang::annotate]]`) do **not** refuse;
+    only reads whose evaluated value actually changed between `P` and `P'` are
+    reported—as closed, counted
+    `MovedLineFileNote { decl, kind: LineFileMacroKind::{Line, Column, File, BaseFile}, count }`
+    entries on moved declarations (`line_file_notes`) and per-file
+    `KeptLineShift { file, uses, declarations, sample_locations }` aggregates
+    (up to 5 sample locations) on kept declarations (`kept_line_shifts`).
+    `ExactPathUnit::coordinate_read_count` and
+    `ExactPathReport::coordinate_read_count` expose the plain audit count of
+    all coordinate reads observed in `P`. Function-name values (`__func__`,
+    `__FUNCTION__`, `__builtin_FUNCTION()`, `source_location::function_name`)
+    emit no coordinate note.
+  - **In-place-edit property:** an in-place rename of a namespace opening
+    containing `__COUNTER__`, `__LINE__`, `__INCLUDE_LEVEL__`, or
+    `#pragma clang diagnostic` is `Ok` with zero refusals; a respelled
+    qualifier changing only columns on its line yields at most a `Column` note
+    (or `KeptLineShift` for kept column reads).
   - `InvalidMoveReason::DiagnosticErrorMismatch`: `P'`'s error diagnostic count
     or `(Option<DiagId>, String)` multiset differs from `P`'s in either
     direction.
-  Every pragma kind recognized by Kiln is classified exhaustively (`INERT`,
-  `STATE`, or `ORDERED`) with zero wildcard arm (spec/ast.md §4.3.3). When `paste_floor: Some(floor)` is supplied,
+  When `paste_floor: Some(floor)` is supplied,
   `run_exact_path` enforces WP-4032 condition (d) both pre-parse (via
   `validate_paste_floor_in_p`) and post-parse on the real `P'` (via
   `validate_paste_floor_in_p_prime`), refusing invalid, modified/touched
@@ -2142,7 +2175,7 @@ lookup on the edited program `P'`:
   visibility so non-exported imported module declarations are hidden) and
   returning `MappedNsLookupResult` (`P'` `DeclId`s annotated with `P`
   pre-images). `run_exact_path` returns
-  `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap>, line_file_notes: Vec<MovedLineFileNote> }`.
+  `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap>, line_file_notes: Vec<MovedLineFileNote>, kept_line_shifts: Vec<KeptLineShift>, coordinate_read_count: u64 }`.
 - **Parallel safety, bounded memory, and determinism:** zero global mutable
   state; many worker threads may call `run_exact_path` concurrently sharing
   `&p_ast`, `&p_sm`, and `&ExactPathConfig` read-only. Every `P'` AST, source

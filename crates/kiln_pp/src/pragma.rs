@@ -261,6 +261,63 @@ impl PpBuiltinPragma {
             Self::SystemHeader => PpPragmaExactClass::SystemHeaderState,
         }
     }
+
+    const ALL: &[Self] = &[
+        Self::Once,
+        Self::MarkRegion,
+        Self::PushMacro,
+        Self::PopMacro,
+        Self::Message,
+        Self::Poison,
+        Self::SystemHeader,
+        Self::Dependency,
+        Self::MacroAnnotation("deprecated"),
+        Self::Diagnostic,
+        Self::GccMessage(PragmaMessageKind::Warning),
+    ];
+
+    /// Exhaustive `(label, open, close)` perturbation pair for every
+    /// [`PpBuiltinPragma`] variant (zero `_ =>` wildcard; spec/ast.md §4.3.3
+    /// wrap differential).
+    const fn wrap_sample(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Once => ("pp:once", "#pragma once\n", ""),
+            Self::MarkRegion => ("pp:mark_region", "#pragma region wrap\n", "#pragma endregion\n"),
+            Self::PushMacro => (
+                "pp:push_macro",
+                "#pragma push_macro(\"WRAP_M\")\n#undef WRAP_M\n#define WRAP_M 99\n",
+                "#pragma pop_macro(\"WRAP_M\")\n",
+            ),
+            Self::PopMacro => (
+                "pp:pop_macro",
+                "#pragma push_macro(\"WRAP_M\")\n#undef WRAP_M\n#define WRAP_M 77\n",
+                "#pragma pop_macro(\"WRAP_M\")\n",
+            ),
+            Self::Message => ("pp:message", "#pragma message(\"wrap\")\n", ""),
+            Self::Poison => ("pp:poison", "#pragma GCC poison WRAP_POISONED_UNUSED\n", ""),
+            Self::SystemHeader => {
+                ("pp:system_header", "# 1 \"<wrap-sys>\" 1 3\n", "# 1 \"t.cpp\" 2\n")
+            }
+            Self::Dependency => ("pp:dependency", "#pragma GCC dependency \"t.cpp\"\n", ""),
+            Self::MacroAnnotation(_) => {
+                ("pp:macro_annotation", "#pragma clang deprecated(WRAP_M)\n", "")
+            }
+            Self::Diagnostic => (
+                "pp:diagnostic",
+                "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Weverything\"\n",
+                "#pragma clang diagnostic pop\n",
+            ),
+            Self::GccMessage(_) => ("pp:gcc_message", "#pragma GCC warning \"wrap\"\n", ""),
+        }
+    }
+}
+
+/// Test-only exhaustive list of `(label, open, close)` perturbation pairs
+/// covering every [`PpBuiltinPragma`] variant (zero wildcard arm).
+#[doc(hidden)]
+#[must_use]
+pub fn wrap_differential_pp_pragmas() -> Vec<(&'static str, &'static str, &'static str)> {
+    PpBuiltinPragma::ALL.iter().map(|p| p.wrap_sample()).collect()
 }
 
 impl Preprocessor<'_, '_> {

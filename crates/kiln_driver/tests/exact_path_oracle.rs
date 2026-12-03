@@ -8307,3 +8307,371 @@ fn stage2_r5_item12_in_place_edits() {
         assert_eq!(r.errors, 0);
     }
 }
+
+/// Stage-2 r5 T-oracle (spec/ast.md §4.3.3, Rule T): preprocesses `P` and `P'`
+/// with `token_table = true` and compares the exact preprocessed token streams
+/// on every moved range and every kept range, replacing coordinate builtins
+/// (`__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`,
+/// `__INCLUDE_LEVEL__`) with a placeholder. Any token difference on a run
+/// `run_exact_path` accepted is a bug in Rule T.
+#[test]
+#[allow(clippy::too_many_lines, clippy::similar_names, clippy::type_complexity)]
+fn stage2_r5_t_oracle_across_moves_and_macros() {
+    use std::collections::BTreeSet;
+
+    use kiln_ast::exact_map::{FileIdentity, build_file_id_map, file_identity_of_path};
+    use kiln_driver::front_end::FrontEnd;
+    use kiln_lex::TokKind;
+    use kiln_pp::ObservedBuiltinMacroKind;
+    use kiln_source::{Loc, Span};
+
+    fn opts_t_oracle() -> FrontEndOptions {
+        let mut o = opts_with_extents();
+        o.token_table = true;
+        o
+    }
+
+    fn canonical_tok(
+        fe: &FrontEnd<'_, '_>,
+        row: kiln_parse::TokenRow,
+        coord_sites: &BTreeSet<(FileIdentity, u32)>,
+        id_map: &BTreeMap<kiln_source::FileId, FileIdentity>,
+    ) -> (Option<(FileIdentity, u32)>, String) {
+        let sm = fe.sm;
+        let exp = sm.expansion_loc(row.loc());
+        let exp_pos = sm
+            .offset_of(exp)
+            .and_then(|(fid, off)| id_map.get(&fid).map(|ident| (ident.clone(), off)));
+        if let Some(ref pos) = exp_pos
+            && coord_sites.contains(pos)
+            && row.from_macro()
+            && matches!(row.kind(), TokKind::PpNumber | TokKind::StringLit(_))
+        {
+            return (exp_pos, "<COORD_BUILTIN>".to_owned());
+        }
+        let repr = match row.kind() {
+            TokKind::Identifier(sym) => format!("id:{}", fe.interner.as_str(sym)),
+            TokKind::Punct(p) => format!("p:{p:?}"),
+            k => {
+                let sp_lo = sm.spelling_loc(row.loc());
+                let sp_hi = Loc::from_raw(sp_lo.to_raw().saturating_add(row.len()));
+                let txt = sm.span_text(Span::new(sp_lo, sp_hi)).unwrap_or("");
+                format!("{k:?}:{txt}")
+            }
+        };
+        (exp_pos, repr)
+    }
+
+    fn coord_site_set(
+        fe: &FrontEnd<'_, '_>,
+        id_map: &BTreeMap<kiln_source::FileId, FileIdentity>,
+    ) -> BTreeSet<(FileIdentity, u32)> {
+        let mut out = BTreeSet::new();
+        for u in fe.pp.observed_builtin_uses() {
+            if matches!(
+                u.kind,
+                ObservedBuiltinMacroKind::Line
+                    | ObservedBuiltinMacroKind::File
+                    | ObservedBuiltinMacroKind::FileName
+                    | ObservedBuiltinMacroKind::BaseFile
+                    | ObservedBuiltinMacroKind::IncludeLevel
+            ) && let Some(ident) = id_map.get(&u.file)
+            {
+                out.insert((ident.clone(), u.offset));
+            }
+        }
+        out
+    }
+
+    fn extract_canonical_tokens(
+        fe: &FrontEnd<'_, '_>,
+    ) -> (BTreeMap<kiln_source::FileId, FileIdentity>, Vec<(Option<(FileIdentity, u32)>, String)>)
+    {
+        let table = fe.token_table.expect("token_table enabled");
+        let ids = build_file_id_map(fe.sm);
+        let coords = coord_site_set(fe, &ids);
+        let toks = table.rows().iter().map(|&r| canonical_tok(fe, r, &coords, &ids)).collect();
+        (ids, toks)
+    }
+
+    fn verify_t_oracle(
+        label: &str,
+        p_ast: &Ast,
+        p_sm: &SourceManager,
+        p_ids: &BTreeMap<kiln_source::FileId, FileIdentity>,
+        p_toks: &[(Option<(FileIdentity, u32)>, String)],
+        pp_fe: &FrontEnd<'_, '_>,
+        edit: &ExactPathEdit,
+    ) {
+        let (_, pp_toks) = extract_canonical_tokens(pp_fe);
+
+        // 1. Every moved declaration's preprocessed token stream in P must equal
+        //    its preprocessed token stream in P' (with coordinate builtins replaced).
+        for m in &edit.moves {
+            let orig_fr = p_ast.decl_extents.decl_file_range(m.decl, p_sm).unwrap();
+            let orig_file = p_ids.get(&orig_fr.file).unwrap().clone();
+            let tgt_file = file_identity_of_path(&m.target_file);
+            let p_moved: Vec<&str> = p_toks
+                .iter()
+                .filter_map(|(pos, s)| {
+                    let (f, off) = pos.as_ref()?;
+                    (*f == orig_file && orig_fr.start <= *off && *off < orig_fr.end)
+                        .then_some(s.as_str())
+                })
+                .collect();
+            let pp_moved: Vec<&str> = pp_toks
+                .iter()
+                .filter_map(|(pos, s)| {
+                    let (f, off) = pos.as_ref()?;
+                    (*f == tgt_file && m.target_start <= *off && *off < m.target_end)
+                        .then_some(s.as_str())
+                })
+                .collect();
+            assert_eq!(
+                p_moved, pp_moved,
+                "T-oracle mismatch on moved decl {:?} in '{label}'",
+                m.decl
+            );
+        }
+
+        // 2. All kept tokens (outside removed spans in P and outside inserted
+        //    spans in P') must match identically in order!
+        let mut removed_by_file: BTreeMap<FileIdentity, Vec<(u32, u32)>> = BTreeMap::new();
+        let mut inserted_by_file: BTreeMap<FileIdentity, Vec<(u32, u32)>> = BTreeMap::new();
+        for fe in &edit.file_edits {
+            let ident = file_identity_of_path(&fe.path);
+            let mut reps = fe.replacements.clone();
+            reps.sort_by_key(|r| (r.start, r.end));
+            let mut delta: i64 = 0;
+            for r in &reps {
+                if r.start < r.end {
+                    removed_by_file.entry(ident.clone()).or_default().push((r.start, r.end));
+                }
+                let ns = u32::try_from(i64::from(r.start) + delta).unwrap();
+                let ilen = u32::try_from(r.text.len()).unwrap();
+                if ilen > 0 {
+                    inserted_by_file.entry(ident.clone()).or_default().push((ns, ns + ilen));
+                }
+                delta += i64::from(ilen) - i64::from(r.end - r.start);
+            }
+        }
+        let p_kept: Vec<&str> = p_toks
+            .iter()
+            .filter_map(|(pos, s)| {
+                if let Some((f, off)) = pos
+                    && removed_by_file
+                        .get(f)
+                        .is_some_and(|v| v.iter().any(|&(a, b)| a <= *off && *off < b))
+                {
+                    return None;
+                }
+                Some(s.as_str())
+            })
+            .collect();
+        let pp_kept: Vec<&str> = pp_toks
+            .iter()
+            .filter_map(|(pos, s)| {
+                if let Some((f, off)) = pos
+                    && inserted_by_file
+                        .get(f)
+                        .is_some_and(|v| v.iter().any(|&(a, b)| a <= *off && *off < b))
+                {
+                    return None;
+                }
+                Some(s.as_str())
+            })
+            .collect();
+        assert_eq!(p_kept, pp_kept, "T-oracle mismatch on kept token stream in '{label}'");
+    }
+
+    // Run T-oracle across diverse accepted exact-path edits:
+    // (1) Same-file move with macros + __LINE__ + __FILE__ + __FILE_NAME__ + __BASE_FILE__.
+    {
+        let dir = Scratch::new("t-oracle-macros-coords");
+        let code = concat!(
+            "#define ADD(x, y) ((x) + (y))\n",
+            "#define TAG(v) ADD((v), __LINE__)\n",
+            "namespace N { }\n",
+            "\n",
+            "namespace N {\n",
+            "constexpr int kept_before = 1;\n",
+            "int moved_fn(int a) {\n",
+            "  const char *f = __FILE__;\n",
+            "  const char *fn = __FILE_NAME__;\n",
+            "  const char *bf = __BASE_FILE__;\n",
+            "  return TAG(a) + (f != nullptr) + (fn != nullptr) + (bf != nullptr);\n",
+            "}\n",
+            "constexpr int kept_after = __LINE__;\n",
+            "}\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_t_oracle(), |p_fe| {
+            let (p_ast, p_sm) = (p_fe.ast, p_fe.sm);
+            let cfg = ExactPathConfig::from_front_end(p_fe);
+            let (p_ids, p_toks) = extract_canonical_tokens(p_fe);
+            let moved_fn = named(p_ast, DeclKind::Function, "moved_fn")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, moved_fn, "N", 0);
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_t_oracle(), &edit, |u| {
+                verify_t_oracle(
+                    "same-file-macros-coords",
+                    p_ast,
+                    p_sm,
+                    &p_ids,
+                    &p_toks,
+                    u.front_end,
+                    &edit,
+                );
+            })
+            .expect("exact path should succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (2) Cross-file move from header to main file with __FILE__ + macros + template.
+    {
+        let dir = Scratch::new("t-oracle-cross-file");
+        let hdr = dir.write(
+            "h.h",
+            concat!(
+                "#define SCALE(x) ((x) * 2)\n",
+                "namespace N {\n",
+                "template <class T> T helper(T x) { return SCALE(x) + (int)(__FILE__[0]); }\n",
+                "}\n",
+            ),
+        );
+        let main = dir.write(
+            "t.cpp",
+            concat!(
+                "#include \"h.h\"\n",
+                "namespace N { }\n",
+                "int use_it() { return N::helper(3); }\n",
+            ),
+        );
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_t_oracle(), |p_fe| {
+            let (p_ast, p_sm) = (p_fe.ast, p_fe.sm);
+            let cfg = ExactPathConfig::from_front_end(p_fe);
+            let (p_ids, p_toks) = extract_canonical_tokens(p_fe);
+            let helper = named(p_ast, DeclKind::FunctionTemplate, "helper")[0];
+            let fr = p_ast.decl_extents.decl_file_range(helper, p_sm).unwrap();
+            let hdr_text = std::fs::read_to_string(&hdr).unwrap();
+            let snippet = hdr_text[fr.start as usize..fr.end as usize].to_owned();
+            let main_text = std::fs::read_to_string(&main).unwrap();
+            let ins = (main_text.find("namespace N {").unwrap() + "namespace N {".len()) as u32;
+            let pasted = format!(" {snippet} ");
+            let edit = ExactPathEdit {
+                file_edits: vec![
+                    FileEdit {
+                        path: hdr.clone(),
+                        replacements: vec![TextReplacement::delete(fr.start, fr.end)],
+                    },
+                    FileEdit {
+                        path: main.clone(),
+                        replacements: vec![TextReplacement::insert(ins, pasted)],
+                    },
+                ],
+                moves: vec![MovedDecl {
+                    decl: helper,
+                    target_file: main.clone(),
+                    target_start: ins + 1,
+                    target_end: ins + 1 + snippet.len() as u32,
+                }],
+                paste_floor: None,
+            };
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_t_oracle(), &edit, |u| {
+                verify_t_oracle(
+                    "cross-file-template-macro",
+                    p_ast,
+                    p_sm,
+                    &p_ids,
+                    &p_toks,
+                    u.front_end,
+                    &edit,
+                );
+            })
+            .expect("cross-file move should succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // (3) Same-depth header move with __INCLUDE_LEVEL__ and in-place opening rename.
+    {
+        let dir = Scratch::new("t-oracle-same-depth-and-rename");
+        let hdr = dir.write(
+            "h.h",
+            concat!(
+                "namespace Old {\n",
+                "constexpr int lvl = __INCLUDE_LEVEL__;\n",
+                "constexpr int ln = __LINE__;\n",
+                "}\n",
+            ),
+        );
+        let main = dir.write("t.cpp", "#include \"h.h\"\nint k = Old::lvl + Old::ln;\n");
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_t_oracle(), |p_fe| {
+            let (p_ast, p_sm) = (p_fe.ast, p_fe.sm);
+            let cfg = ExactPathConfig::from_front_end(p_fe);
+            let (p_ids, p_toks) = extract_canonical_tokens(p_fe);
+            let hdr_text = std::fs::read_to_string(&hdr).unwrap();
+            let main_text = std::fs::read_to_string(&main).unwrap();
+            let h_old = hdr_text.find("Old").unwrap() as u32;
+            let m_old1 = main_text.find("Old").unwrap() as u32;
+            let m_old2 = main_text.rfind("Old").unwrap() as u32;
+            let edit = ExactPathEdit {
+                file_edits: vec![
+                    FileEdit {
+                        path: hdr.clone(),
+                        replacements: vec![TextReplacement {
+                            start: h_old,
+                            end: h_old + 3,
+                            text: "NewNs".to_owned(),
+                        }],
+                    },
+                    FileEdit {
+                        path: main.clone(),
+                        replacements: vec![
+                            TextReplacement {
+                                start: m_old1,
+                                end: m_old1 + 3,
+                                text: "NewNs".to_owned(),
+                            },
+                            TextReplacement {
+                                start: m_old2,
+                                end: m_old2 + 3,
+                                text: "NewNs".to_owned(),
+                            },
+                        ],
+                    },
+                ],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_t_oracle(), &edit, |u| {
+                verify_t_oracle(
+                    "in-place-rename-with-coords",
+                    p_ast,
+                    p_sm,
+                    &p_ids,
+                    &p_toks,
+                    u.front_end,
+                    &edit,
+                );
+            })
+            .expect("in-place rename should succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}

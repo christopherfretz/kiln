@@ -79,6 +79,8 @@ pub use options::{
     ClangCompat, Havoc, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope, Shadow,
     ShadowFile, VolatileFn,
 };
+#[doc(hidden)]
+pub use pragma::wrap_differential_pp_pragmas;
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
 };

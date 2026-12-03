@@ -61,6 +61,8 @@ pub use kiln_sema::session::{
 };
 pub use kiln_sema::{HostCalls, HostError, HostOut};
 pub use parser::{PExpr, Parser};
+#[doc(hidden)]
+pub use pragma::wrap_differential_parse_pragmas;
 pub use stmt_extents::StmtExtents;
 pub use tentative::TypeIdContext;
 pub use token_table::{TokenRow, TokenTable};

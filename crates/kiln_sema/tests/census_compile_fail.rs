@@ -48,7 +48,7 @@ fn unclassified_field_fails_to_compile() {
     // Exact same exhaustive destructuring macro pattern used by `sema_fields!`
     // and `pp_fields!`: adding `unclassified_field` to the struct MUST fail
     // compilation with E0027 ("pattern does not mention field `unclassified_field`").
-    let code = r#"
+    let code = r"
 macro_rules! check_census {
     ($val:expr, $ty:ident {
         entity: [$($e:ident),* $(,)?],
@@ -74,7 +74,7 @@ pub fn enforce(s: &SampleSema) {
         diag: [],
     });
 }
-"#;
+";
     std::fs::write(&tmp, code).expect("write compile-fail probe");
     let status = std::process::Command::new("rustc")
         .args(["--crate-type", "lib", "--edition", "2024", "-o"])
