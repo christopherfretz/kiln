@@ -8,6 +8,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4168)
+
+- Added `kiln_ast::visibility::VisKind` (`Value`, `Type`) and
+  `VisibilityQuery::namespace_explicit(decl, kind) -> Option<Visibility>`
+  sharing the internal namespace-visibility walk with `lv`/`value_lv`/
+  `class_lv`, so tooling clients can query the explicit visibility
+  inherited from enclosing namespace openings (innermost opening with
+  `visibility`/`type_visibility` wins; reopenings do not inherit an
+  earlier opening's attribute; `#pragma GCC visibility` is suspended
+  inside an attributed opening).
+
+### Fixed (WP-4169)
+
+- `Sema::act_on_namespace_attrs` now checks attribute subjects against
+  `NamespaceDecl` (`Sema::check_namespace_attr`) and drops attributes
+  that clang drops on namespace definitions (`maybe_unused`, `unused`,
+  `nodiscard`, `warn_unused_result`, `weak`, `used`, `always_inline`,
+  `noinline`, `cold`, `hot`, `packed`, `retain`, `nodebug`, `no_destroy`,
+  `always_destroy`, `section`, `noreturn`, statement and class B
+  attributes, etc.) with clang's diagnostic wording, attaching no
+  attribute node in the AST while keeping valid namespace attributes
+  (`deprecated`, `unavailable`, `visibility`, `type_visibility`,
+  `abi_tag`, `annotate`, GNU `aligned`, `const`, `pure`, `may_alias`,
+  `selectany`).
+
 ### Fixed (WP-4086)
 
 - `FriendView::binding` now answers for non-macro declaring
