@@ -658,6 +658,26 @@ impl Parser<'_, '_> {
             .map_or_else(|| "<anon>".to_owned(), |n| self.s.ast.symbols().as_str(n).to_owned())
     }
 
+    /// Record the parsed base-clause extents and bind any per-base attribute
+    /// ranges on `r`.
+    fn record_base_clause_extents(
+        &mut self,
+        r: DeclId,
+        base_colon: Loc,
+        base_items: Vec<(kiln_ast::clause_extents::BaseItemExtent, u32, u32)>,
+    ) {
+        let mut items = Vec::with_capacity(base_items.len());
+        for (i, (item, amark, amark_end)) in base_items.into_iter().enumerate() {
+            self.s.ast.clause_extents.bind_attrs_range(
+                amark,
+                amark_end,
+                kiln_ast::clause_extents::AttrTarget::Base(r, u32::try_from(i).unwrap_or(u32::MAX)),
+            );
+            items.push(item);
+        }
+        self.s.ast.clause_extents.record_bases(r, base_colon, items);
+    }
+
     /// The base-clause and `{ member-specification }` of class `r`
     /// ([class.pre], [class.mem]; spec/sema-class.md §2.1), at `:` or
     /// `{`; `final_loc` is its class-virt-specifier. For the outermost
@@ -701,19 +721,7 @@ impl Parser<'_, '_> {
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
         if record_clauses && base_colon.is_valid() {
-            let mut items = Vec::with_capacity(base_items.len());
-            for (i, (item, amark, amark_end)) in base_items.into_iter().enumerate() {
-                self.s.ast.clause_extents.bind_attrs_range(
-                    amark,
-                    amark_end,
-                    kiln_ast::clause_extents::AttrTarget::Base(
-                        r,
-                        u32::try_from(i).unwrap_or(u32::MAX),
-                    ),
-                );
-                items.push(item);
-            }
-            self.s.ast.clause_extents.record_bases(r, base_colon, items);
+            self.record_base_clause_extents(r, base_colon, base_items);
         }
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
@@ -725,6 +733,7 @@ impl Parser<'_, '_> {
                 self.s.act_on_end_abbreviated();
             }
             self.take_fp_pragmas(FpAt::Class(self.class_key_name()));
+            self.reject_unused_pragmas_in_class();
             // For an outermost class, defer pragmas appearing between `}` (or
             // trailing GNU attributes) and `;` until after complete-class
             // contexts finish replaying, matching Clang 19/22.
@@ -1420,7 +1429,7 @@ impl Parser<'_, '_> {
     /// templates): parses one and returns true, or returns false.
     /// The class-key of the class being defined, as clang's
     /// `err_pragma_misplaced_in_decl` names it.
-    fn class_key_name(&self) -> &'static str {
+    pub(crate) fn class_key_name(&self) -> &'static str {
         let tag = self.late.last().and_then(|c| self.s.ast.decls.record(c.record));
         match tag.map(|r| r.tag) {
             Some(kiln_ast::decl::TagKind::Class) => "class",
@@ -1438,6 +1447,9 @@ impl Parser<'_, '_> {
             let tag = self.class_key_name();
             let d = self.s.diag(DiagId::parse_pragma_misplaced_in_decl, h[0].start).arg(tag);
             self.emit(d);
+            return true;
+        }
+        if self.reject_unused_pragmas_in_class() {
             return true;
         }
         if self.take_fp_pragmas(FpAt::Class(self.class_key_name())) {

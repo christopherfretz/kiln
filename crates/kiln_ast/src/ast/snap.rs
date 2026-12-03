@@ -194,6 +194,7 @@ impl Snap for Ast {
             builtin_literals: _,
             static_init_facts: _,
             eval_rejected,
+            dependent_libraries,
             instance_id: _,
             eval_rejected_gen: _,
             symbols,
@@ -228,6 +229,7 @@ impl Snap for Ast {
         clause_extents.put(w);
         split_greaters.put(w);
         eval_rejected.put(w);
+        dependent_libraries.put(w);
         inst.put(w);
     }
 
@@ -261,6 +263,7 @@ impl Snap for Ast {
         let clause_extents: crate::clause_extents::ClauseExtents = timed(r, "Ast.clause_extents")?;
         let split_greaters = timed(r, "Ast.split_greaters")?;
         let eval_rejected = timed(r, "Ast.eval_rejected")?;
+        let dependent_libraries = timed(r, "Ast.dependent_libraries")?;
         let inst = timed(r, "Ast.inst")?;
         let ast = Ast {
             types,
@@ -297,6 +300,7 @@ impl Snap for Ast {
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
             eval_rejected,
+            dependent_libraries,
             instance_id: super::next_ast_id(),
             eval_rejected_gen: 0,
             symbols,
@@ -338,6 +342,7 @@ impl Snap for Ast {
         .field::<crate::clause_extents::ClauseExtents>("clause_extents")
         .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
         .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
+        .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
         .field::<InstantiationMeter>("inst")
         .finish();
     fn schema(s: &mut Schema) {
@@ -372,6 +377,7 @@ impl Snap for Ast {
             .field::<crate::clause_extents::ClauseExtents>("clause_extents")
             .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
             .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
+            .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
             .field::<InstantiationMeter>("inst");
         if s.register::<Self>(d) {
             Arc::<Interner>::schema(s);
@@ -402,6 +408,7 @@ impl Snap for Ast {
             crate::clause_extents::ClauseExtents::schema(s);
             kiln_source::fx::FxHashSet::<kiln_source::Loc>::schema(s);
             Option::<Box<super::EvalRejected>>::schema(s);
+            Vec::<crate::ids::StringLitId>::schema(s);
             InstantiationMeter::schema(s);
         }
     }

@@ -411,13 +411,7 @@ impl Substituter<'_, '_, '_> {
         // context an error in it is an error, under an exception
         // specification frame. (clang 22 still treats it as a
         // substitution failure; outside SFINAE nothing changes.)
-        let dependent = matches!(
-            self.sema.ast.types.exc_spec(&p),
-            kiln_ast::types::ExcSpec::NoexceptExpr {
-                value: kiln_ast::types::NoexceptValue::Dependent(_),
-                ..
-            } | kiln_ast::types::ExcSpec::DependentNoexcept(_)
-        );
+        let dependent = self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(&p));
         let framed = dependent
             && self.sema.inst.stack.is_sfinae()
             && self.sema.push_inst_frame(FrameKind::ExceptionSpec, call_op, call_op, loc);

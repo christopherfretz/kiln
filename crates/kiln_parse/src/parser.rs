@@ -335,9 +335,32 @@ pub struct Parser<'a, 'sm> {
     /// The FP pragmas not yet taken, keyed by the token they precede
     /// (spec/parse.md §2.3).
     pub(crate) fp_pragmas: Vec<(Loc, crate::tokens::FpPragma)>,
+    /// Queued `#pragma unused(...)` pragmas, keyed by the token they precede
+    /// (so delayed member function bodies apply them in the method's scope
+    /// rather than during class-body capture; WP-4111).
+    pub(crate) unused_pragmas: Vec<UnusedPragma>,
     /// A scope of the function body being parsed is FP-constrained: the
     /// function is `strictfp` (`Parser::fn_body_fp`, WP-1744).
     pub(crate) fp_intrin: bool,
+}
+
+/// A queued `#pragma unused(...)` pragma or syntax diagnostic waiting for its
+/// token `before` (WP-4111, WP-4162).
+pub(crate) enum UnusedPragma {
+    /// Valid `#pragma unused(id1, ...)` to apply at a TU or compound-statement
+    /// position (and reject in invalid contexts).
+    Apply { before: Loc, loc: Loc, idents: Vec<(Symbol, Loc)> },
+    /// Syntax warning queued behind an earlier `Apply` at the same `before`
+    /// token so warnings emit in Clang's source order.
+    Diag { before: Loc, id: DiagId, loc: Loc, what: Option<&'static str> },
+}
+
+impl UnusedPragma {
+    pub(crate) fn before(&self) -> Loc {
+        match self {
+            Self::Apply { before, .. } | Self::Diag { before, .. } => *before,
+        }
+    }
 }
 
 /// A `decltype(e)` parsed ahead as a nested-name-specifier
@@ -571,6 +594,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             stmt_attrs_loc: None,
             loop_hints: Vec::new(),
             fp_pragmas: Vec::new(),
+            unused_pragmas: Vec::new(),
             fp_intrin: false,
         };
         if p.src.get_mut().module_lines() {
@@ -611,6 +635,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub(crate) fn end_prefix(&mut self) {
         self.handle_events(usize::MAX);
         self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
+        self.take_unused_pragmas();
+        self.flush_unused_pragmas();
     }
 
     /// Whether the parser is at rest for a snapshot of the semantic state
@@ -712,6 +738,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             stmt_attrs_loc: _,
             loop_hints,
             fp_pragmas,
+            unused_pragmas,
             fp_intrin: _,
             attr_ends,
         } = self;
@@ -724,6 +751,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("depth", *depth != [0; 3]),
             ("fp_pragmas", !fp_pragmas.is_empty()),
             ("loop_hints", !loop_hints.is_empty()),
+            ("unused_pragmas", !unused_pragmas.is_empty()),
             ("stmt_attrs", !stmt_attrs.is_empty()),
             ("lead_decl_attrs", !lead_decl_attrs.is_empty()),
             ("chunk_decl_attrs", !chunk_decl_attrs.is_empty()),

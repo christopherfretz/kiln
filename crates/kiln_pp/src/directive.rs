@@ -2882,6 +2882,9 @@ impl Preprocessor<'_, '_> {
         let at = u32::try_from(at.min(text.len())).unwrap_or(off);
         self.sm.add_line_directive(file, at, line, name);
         let loc = base.with_offset(at);
+        if self.in_args.is_none() && self.predef_file != Some(file) && !self.is_builtin_file(file) {
+            self.record_macro_history_line_reset(self.dir_hash, loc);
+        }
         if kind.is_some() {
             self.sm.set_file_kind(loc, crate::preprocessor::file_kind(system, extern_c));
         }
