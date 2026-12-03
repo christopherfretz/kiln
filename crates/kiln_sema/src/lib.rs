@@ -2053,6 +2053,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             for &o in self.omitted_inits.iter().rev() {
                 d = d.with_note(self.omitted_init_note(o));
             }
+            if let Some(frame) = self.inst.stack.frames.last() {
+                for &(shape, loc) in frame.cwg1558_clang_notes.iter().rev() {
+                    d = d.with_note(Diag::text_note(
+                        format!(
+                            "instantiation-dependent {shape} operand is substituted per CWG 1558 (clang accepts this)"
+                        ),
+                        Span::empty(loc),
+                    ));
+                }
+            }
         }
         // The overload candidates' notes go with the error they explain,
         // also when a range-based `for` holds it back.

@@ -2475,9 +2475,21 @@ impl Sema<'_, '_> {
 
     /// Instantiates the deferred initializer of static data member `v`.
     pub fn instantiate_static_member_init(&mut self, v: DeclId, poi: Loc) {
-        if self.inst.fatal || !self.inst.deferred_inits.remove(&v) {
+        if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
             return;
         }
+        // [temp.explicit]/12: an explicit instantiation declaration
+        // suppresses the definition unless the member may be usable in
+        // constant expressions (clang `InstantiateVariableDefinition`).
+        // The member stays deferred so a later explicit instantiation
+        // definition still instantiates it.
+        if self.ast.governing_explicit_inst_kind(v)
+            == Some(SpecKind::ExplicitInstantiationDeclaration)
+            && !self.might_be_constant_var(v)
+        {
+            return;
+        }
+        self.inst.deferred_inits.remove(&v);
         self.subst_static_member_init(v, poi, true);
     }
 
@@ -2995,7 +3007,12 @@ impl Substituter<'_, '_, '_> {
             }
             // The base's type is written after its start (§5.8).
             let scope = written::WrittenScope::after(b.loc);
-            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
+            let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
+                && !self.sema.ast.types.is_dependent(b.ty);
+            let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {
+                s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
+            });
+            if let Ok(ty) = base_res {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {

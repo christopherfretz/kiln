@@ -36,6 +36,7 @@ use crate::lookup::{LookupKind, is_tag_kind, is_type_kind};
 use crate::overload::redecl::NewFn;
 use crate::qualified_decl::QualifiedDecl;
 use crate::scope::{Ns, Scope, ScopeKind};
+use crate::templ::written::WrittenKey;
 use crate::type_diff::DiffArgs as _;
 use crate::vector::VectorAttrPos;
 use crate::{Sema, target};
@@ -948,7 +949,12 @@ impl Sema<'_, '_> {
     /// written before the declarator-id of a member of the class template
     /// `X` names the member of the current instantiation
     /// ([temp.dep.type]/6), as it does inside the class.
-    pub fn rebuild_in_current_instantiation(&mut self, base: QualType, d: &Declarator) -> QualType {
+    pub fn rebuild_in_current_instantiation(
+        &mut self,
+        base: QualType,
+        d: &Declarator,
+        specifier_refs: std::ops::Range<usize>,
+    ) -> QualType {
         let Some(qual) = d.qualifier else { return base };
         if self.kind_of(qual) != DeclKind::CXXRecord {
             return base;
@@ -961,7 +967,9 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.view(base.ty()), TypeView::PackIndexing { .. }) {
             return base;
         }
-        self.rebuild_ci_type(base, qual, d.loc, 0)
+        self.with_written_current_instantiation_rebuild(qual, specifier_refs, |s| {
+            s.rebuild_ci_type(base, qual, d.loc, 0)
+        })
     }
 
     /// [`Sema::rebuild_ci_type`] through an elaborated type and through
@@ -1024,19 +1032,21 @@ impl Sema<'_, '_> {
                 // ([except.spec]/3, [temp.over.link]/5; WP-1154).
                 let exc = self.ast.types.exc_spec(&f);
                 let new_exc = match exc {
-                    ExcSpec::NoexceptExpr {
-                        expr,
-                        value: kiln_ast::types::NoexceptValue::Dependent(_),
-                    } => match self.rebuild_ci_expr(expr, qual) {
-                        r if r == expr => exc,
-                        r => self.act_on_noexcept_spec(r, loc, loc),
-                    },
+                    ExcSpec::NoexceptExpr { expr, value }
+                        if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
+                            || self.expr_needs_subst(expr) =>
+                    {
+                        match self.rebuild_ci_expr(expr, qual) {
+                            r if r == expr => exc,
+                            r => self.act_on_noexcept_spec(r, loc, loc),
+                        }
+                    }
                     _ => exc,
                 };
                 if ret == f.ret() && out == params && new_exc == exc {
                     return Some(base);
                 }
-                self.ast.types.function(ret, &out, f.info(), new_exc)
+                self.fn_type(ret, &out, f.info(), new_exc)
             }
             TypeView::MemberPointer { pointee, class } => {
                 let r = self.rebuild_ci_type(pointee, qual, loc, depth + 1);
@@ -1179,7 +1189,7 @@ impl Sema<'_, '_> {
         }
         if let TypeView::DependentTemplateSpecialization { keyword, nns, .. } = view {
             // `typename X<P...>::template M<A...>` itself.
-            let Some(t) = self.rebuild_ci_member_template_id(base, qual, loc) else {
+            let Some(t) = self.rebuild_ci_member_template_id(base, qual, loc, false) else {
                 return base;
             };
             let t = self.ast.types.elaborated(keyword, Some(nns), t);
@@ -1192,10 +1202,11 @@ impl Sema<'_, '_> {
         // member template `M` of the current instantiation (libstdc++
         // `valarray<_Tp>::template _UnaryOp<_Name>::_Rt`).
         if let kiln_ast::types::Nns::Type { prefix, ty, template_kw } = self.ast.types.nns_view(nns)
-            && let Some(r) = self.rebuild_ci_member_template_id(ty, qual, loc)
+            && let Some(r) = self.rebuild_ci_member_template_id(ty, qual, loc, true)
         {
             let n = self.ast.types.nns(kiln_ast::types::Nns::Type { prefix, ty: r, template_kw });
             let t = self.ast.types.dependent_name(keyword, n, name);
+            self.relink_ci_type(base, t);
             return self.ast.types.qualify(t, base.quals());
         }
         let Some(pat) = self.rebuild_ci_nns_record(nns, qual, loc, depth) else {
@@ -1206,6 +1217,7 @@ impl Sema<'_, '_> {
             // (`typename add_lvalue_reference<typename shared_ptr<E>::element_type>::type`).
             let Some(n) = self.rebuild_ci_nns(nns, qual, loc, depth) else { return base };
             let t = self.ast.types.dependent_name(keyword, n, name);
+            self.relink_ci_type(base, t);
             return self.ast.types.qualify(t, base.quals());
         };
         let found = self.lookup_qualified(pat, name, LookupKind::Ordinary);
@@ -1222,6 +1234,7 @@ impl Sema<'_, '_> {
             }
             _ => self.tag_type(m),
         };
+        self.note_ci_type(base, &found);
         let t = self.ast.types.elaborated(keyword, Some(nns), t);
         self.ast.types.qualify(t, base.quals())
     }
@@ -1256,6 +1269,7 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 let ty = self.ast.decls.get(m).ty()?;
+                self.note_ci_qualifier(WrittenKey::Nns(nns), &found);
                 Some(self.ast.types.nns(kiln_ast::types::Nns::Type {
                     prefix: None,
                     ty,
@@ -1299,8 +1313,11 @@ impl Sema<'_, '_> {
                 let outer = self.rebuild_ci_nns_record(prefix, qual, loc, depth + 1)?;
                 let found = self.lookup_qualified(outer, name, LookupKind::Ordinary);
                 let &[m] = found.decls.as_slice() else { return None };
-                (self.kind_of(m) == DeclKind::CXXRecord)
-                    .then(|| self.ast.definition(m).unwrap_or(m))
+                if self.kind_of(m) != DeclKind::CXXRecord {
+                    return None;
+                }
+                self.note_ci_qualifier(WrittenKey::Nns(nns), &found);
+                Some(self.ast.definition(m).unwrap_or(m))
             }
             _ => None,
         }
@@ -1316,6 +1333,7 @@ impl Sema<'_, '_> {
         ty: QualType,
         qual: DeclId,
         loc: Loc,
+        qualifier: bool,
     ) -> Option<QualType> {
         let TypeView::DependentTemplateSpecialization { nns, name, args, .. } =
             self.ast.types.view(ty.ty())
@@ -1345,6 +1363,11 @@ impl Sema<'_, '_> {
         else {
             return None;
         };
+        if qualifier {
+            self.note_ci_qualifier(WrittenKey::Type(ty.without_quals()), &found);
+        } else {
+            self.note_ci_type(ty, &found);
+        }
         Some(self.ast.types.qualify(t, ty.quals()))
     }
 
@@ -2220,7 +2243,7 @@ impl Sema<'_, '_> {
                     if !abis.is_empty() {
                         info = info.with_param_abis(self.ast.types.intern_param_abis(&abis));
                     }
-                    ty = self.ast.types.function(ty, &ptys, info, *exc);
+                    ty = self.fn_type(ty, &ptys, info, *exc);
                     // The parameters of a function type inside another
                     // declarator, or of a typedef's or type-id's, are
                     // checked again when it is substituted (clang

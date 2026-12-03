@@ -106,7 +106,7 @@ use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
 /// Version 132 (WP-4142) carries qualified routes and namespace path steps.
-pub(crate) const IMAGE_VERSION: u32 = 132;
+pub(crate) const IMAGE_VERSION: u32 = 133;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7437,7 +7437,7 @@ impl Sema<'_, '_> {
                     let list: Vec<ParamAbi> = abis.iter().map(|&a| ParamAbi::from_u8(a)).collect();
                     info = info.with_param_abis(self.ast.types.intern_param_abis(&list));
                 }
-                self.ast.types.function(r, &ps, info, exc)
+                self.fn_type(r, &ps, info, exc)
             }
             TyRec::Enum(d) | TyRec::Typedef(d) | TyRec::Record(d) | TyRec::Ttp(d) => {
                 decl_ty(self, *d)

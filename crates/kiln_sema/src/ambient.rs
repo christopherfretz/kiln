@@ -43,6 +43,8 @@ pub enum AmbientField {
     ClangAttribute,
     /// `#pragma clang section` active section names (`clang_sections`).
     ClangSection,
+    /// `#pragma clang optimize off|on` range state (`optimize_off`).
+    OptimizeOff,
     /// Pending `#pragma weak` targets (`weak_pending`).
     WeakPending,
     /// Pending `#pragma redefine_extname` targets (`extname_pending`).
@@ -68,6 +70,7 @@ impl AmbientField {
             Self::Visibility => "visibility",
             Self::ClangAttribute => "clang_attribute",
             Self::ClangSection => "clang_section",
+            Self::OptimizeOff => "optimize_off",
             Self::WeakPending => "weak_pending",
             Self::RedefineExtnamePending => "redefine_extname_pending",
             Self::RevertedTraits => "reverted_traits",
@@ -101,6 +104,8 @@ pub(crate) struct AmbientState {
     pub(crate) pragma_attrs: Vec<PragmaAttrGroup>,
     /// Active `#pragma clang section` names.
     pub(crate) clang_sections: ClangSections,
+    /// Active `#pragma clang optimize off` location (`None` when optimization is on).
+    pub(crate) optimize_off: Option<Loc>,
     /// `#pragma weak` directives awaiting an `extern "C"` declaration.
     pub(crate) weak_pending: Vec<WeakPending>,
     /// `#pragma redefine_extname` directives awaiting an `extern "C"` declaration.
@@ -122,6 +127,7 @@ impl Default for AmbientState {
             vis_stack: Vec::new(),
             pragma_attrs: Vec::new(),
             clang_sections: ClangSections::default(),
+            optimize_off: None,
             weak_pending: Vec::new(),
             extname_pending: Vec::new(),
             reverted_traits: Vec::new(),
@@ -228,6 +234,8 @@ pub struct AmbientSnapshot {
     pub clang_attrs: Vec<(Option<String>, String, Vec<u16>, u128)>,
     /// Active `#pragma clang section` names `(bss, data, rodata, text, relro)`.
     pub clang_sections: [Option<Vec<u8>>; 5],
+    /// Whether `#pragma clang optimize off` is active.
+    pub optimize_off: bool,
     /// Pending `#pragma weak` entries as `(target_name, optional_alias_name)`.
     pub weak_pending: Vec<(String, Option<String>)>,
     /// Pending `#pragma redefine_extname` entries as `(old_name, new_name)`.
@@ -249,6 +257,7 @@ impl Default for AmbientSnapshot {
             pragma_visibility: None,
             clang_attrs: Vec::new(),
             clang_sections: [None, None, None, None, None],
+            optimize_off: false,
             weak_pending: Vec::new(),
             extname_pending: Vec::new(),
             reverted_traits: Vec::new(),
@@ -271,6 +280,7 @@ impl AmbientSnapshot {
             pragma_visibility,
             clang_attrs,
             clang_sections,
+            optimize_off,
             weak_pending,
             extname_pending,
             reverted_traits,
@@ -294,6 +304,9 @@ impl AmbientSnapshot {
         }
         if clang_sections != &other.clang_sections {
             return Some(AmbientField::ClangSection);
+        }
+        if optimize_off != &other.optimize_off {
+            return Some(AmbientField::OptimizeOff);
         }
         if weak_pending != &other.weak_pending {
             return Some(AmbientField::WeakPending);
@@ -325,6 +338,7 @@ impl Ambient {
             vis_stack,
             pragma_attrs,
             clang_sections,
+            optimize_off,
             weak_pending,
             extname_pending,
             reverted_traits,
@@ -360,6 +374,7 @@ impl Ambient {
             pragma_visibility: vis_stack.last().and_then(|top| top.map(|(v, _)| v)),
             clang_attrs: attrs,
             clang_sections: sections,
+            optimize_off: optimize_off.is_some(),
             weak_pending: weak,
             extname_pending: extname,
             reverted_traits: traits,

@@ -103,6 +103,10 @@ pub struct AstNames<'a> {
     /// etc.), receives the declaration `Loc` of every unnamed tag or lambda
     /// whose presumed `(file, line, col)` is embedded into the formatted string.
     pub pos_observer: Option<&'a RefCell<Vec<kiln_source::Loc>>>,
+    /// Optional sink collecting the source locations of unnamed tags and
+    /// lambdas whose presumed `file:line:col` is formatted into the string
+    /// (for namespace-view position-builtin checks, WP-4176).
+    pub unnamed_locs: Option<&'a RefCell<Vec<kiln_source::Loc>>>,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -130,6 +134,7 @@ impl<'a> AstNames<'a> {
             exact_floats: false,
             basename_locations: false,
             pos_observer: None,
+            unnamed_locs: None,
         }
     }
 
@@ -151,6 +156,7 @@ impl<'a> AstNames<'a> {
             exact_floats: false,
             basename_locations: false,
             pos_observer: None,
+            unnamed_locs: None,
         }
     }
 
@@ -971,6 +977,9 @@ impl<'a> AstNames<'a> {
         {
             if let Some(obs) = self.pos_observer {
                 obs.borrow_mut().push(n.loc());
+            }
+            if let Some(locs) = self.unnamed_locs {
+                locs.borrow_mut().push(n.loc());
             }
             let file = if self.basename_locations {
                 p.file_name.rsplit(['/', '\\']).next().unwrap_or(p.file_name).to_string()

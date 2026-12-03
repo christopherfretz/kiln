@@ -149,6 +149,9 @@ pub struct Ast {
     /// behaviour rejected at `-fclang-compat=22` (WP-3772). `None` in clean
     /// and compat-22 translation units.
     pub(crate) eval_rejected: Option<Box<EvalRejected>>,
+    /// Libraries recorded by `#pragma comment(lib, "...")` (ELF
+    /// `!llvm.dependent-libraries`; WP-4111), in source order.
+    pub dependent_libraries: Vec<crate::ids::StringLitId>,
     /// Transient unique identity of this `Ast` instance (never serialized;
     /// used with `eval_rejected_gen` to key `Oven::type_rej_cache`; WP-3772).
     pub(crate) instance_id: u64,
@@ -586,6 +589,7 @@ impl Ast {
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
             eval_rejected: None,
+            dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
             symbols,

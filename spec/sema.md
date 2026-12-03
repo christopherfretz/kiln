@@ -4615,7 +4615,19 @@ instantiation unless stated.
     `type_visibility`, `abi_tag` on inline named namespaces, `annotate`,
     GNU `aligned`, `const`, `pure`, `may_alias`, `selectany`,
     `no_caller_saved_registers`).
-  - `maybe_unused` suppresses unused warnings.
+  - `maybe_unused` (`AttrKind::MAYBE_UNUSED`) and GNU `unused`
+    (`__attribute__((unused))`, `[[gnu::unused]]`, and `#pragma unused(...)`,
+    `AttrKind::UNUSED`) suppress unused-entity warnings. Under the
+    default-off `-Wused-but-marked-unused` (`Group::UsedButMarkedUnused`,
+    `DiagId::sema_used_but_marked_unused`, WP-4162), referencing a
+    declaration marked with GNU `unused` or `#pragma unused(...)` warns
+    `'<name>' was marked unused but was used` (matching clang's
+    `DiagnoseUseOfDecl`, and `ActOnPragmaUnused` when `#pragma unused`
+    names an already-used variable), whereas C++17 `[[maybe_unused]]`
+    remains silent. Uses inside a function whose immediate enclosing
+    function declaration (`self.func`) is itself marked `unused` or
+    `maybe_unused` are suppressed, while uses inside a nested lambda or
+    local-class member function still warn.
   - `alignas` is validated as a power of two and fed into layout
     (`check_alignment_expr`). `requested alignment is not a power of 2`
     and `requested alignment must be ... or smaller` are reported at the

@@ -21,6 +21,9 @@ impl Sema<'_, '_> {
     /// the specialization when an instantiation rebuilds it here, none
     /// outside a function.
     pub fn act_on_predefined_expr(&mut self, kind: PredefinedKind, loc: Loc) -> ExprId {
+        if kind == PredefinedKind::PrettyFunction && self.ast.written_refs.records_ns_layout() {
+            self.ast.written_refs.note_moved_position(loc);
+        }
         let func = self.enclosing_function(self.ctx);
         if func.is_none() {
             let msg = self.diag(DiagId::sema_predefined_identifier_outside_function, loc);
@@ -31,11 +34,19 @@ impl Sema<'_, '_> {
         {
             return self.builder().predefined_expr(kind, QualType::DEPENDENT, None, Some(f), loc);
         }
+        let unnamed = (kind == PredefinedKind::PrettyFunction
+            && self.ast.written_refs.records_ns_layout())
+        .then(std::cell::RefCell::default);
         let name = match func {
-            Some(f) => self.compute_predefined_name(kind, f, true),
+            Some(f) => self.compute_predefined_name_with_locs(kind, f, true, unnamed.as_ref()),
             None if kind == PredefinedKind::PrettyFunction => "top level".to_owned(),
             None => String::new(),
         };
+        if let Some(locs) = unnamed {
+            for tag_loc in locs.into_inner() {
+                self.ast.written_refs.note_compiler_position(tag_loc);
+            }
+        }
         let lit = self.ast.strings.intern(StringEncoding::Ordinary, name.as_bytes());
         let ty = crate::literal::string_literal_type(
             self,
@@ -100,11 +111,25 @@ impl Sema<'_, '_> {
         f: DeclId,
         record_pos: bool,
     ) -> String {
+        self.compute_predefined_name_with_locs(kind, f, record_pos, None)
+    }
+
+    /// Like [`Self::compute_predefined_name`], optionally also collecting the
+    /// source locations of any unnamed tags or lambdas formatted into the
+    /// string for namespace views (`unnamed_locs`, WP-4176).
+    pub(crate) fn compute_predefined_name_with_locs(
+        &mut self,
+        kind: PredefinedKind,
+        f: DeclId,
+        record_pos: bool,
+        unnamed_locs: Option<&std::cell::RefCell<Vec<Loc>>>,
+    ) -> String {
         let obs = (record_pos && self.ast.decl_extents.is_on())
             .then(|| std::cell::RefCell::new(Vec::new()));
         let text = {
             let mut names = self.predefined_names();
             names.pos_observer = obs.as_ref();
+            names.unnamed_locs = unnamed_locs;
             if kind == PredefinedKind::PrettyFunction {
                 kiln_ast::dump::pretty_function(&names, f, true)
             } else {

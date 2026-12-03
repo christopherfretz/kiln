@@ -301,8 +301,9 @@ pub enum Marker {
         /// the end of the pragma line, even after macro expansion).
         eod: Loc,
         /// The tokens after `pragma`, without the `Eod`: unexpanded, but
-        /// for those clang's handlers expand (`omp`; `pack`, `clang attribute`,
-        /// and the loop hints under [`crate::PpOptions::parser_pragmas`]).
+        /// for those clang's handlers expand (`omp` under `-E` only; `pack`,
+        /// `comment`, `unused`, `clang attribute`, `clang optimize`, and the
+        /// loop hints under [`crate::PpOptions::parser_pragmas`]).
         tokens: Vec<Token>,
     },
     /// `#pragma message` / `GCC warning` / `GCC error` (already diagnosed).

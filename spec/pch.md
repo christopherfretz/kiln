@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 238)
+u32 FORMAT_VERSION                      little-endian (now 241)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -171,7 +171,15 @@ namespace lookup paths and the recorded namespace of a splice
 qualifier (spec/ast.md §18.16.4). Version 238 (WP-4189) carries the
 written lookups cached with alias substitutions and constraint checks,
 so a cache hit after restore can record the deduction guide's rows
-(spec/ast.md §18.9.2).
+(spec/ast.md §18.9.2). Version 239 (WP-4111, WP-4162) adds
+`Sema::optimize_off`, the module frame's saved `optimize_off`,
+`Ast::dependent_libraries`, and the new `#pragma` and
+`-Wused-but-marked-unused` diagnostic ids. Version 240 (WP-4193) carries the location of
+each recorded partial specialization's closing template argument
+angle (spec/ast.md §18.14.3). Version 241 (WP-3994) encapsulates live
+ambient pragma/module state (including `optimize_off`) in `Sema::ambient`
+and splits `sema_fields!` into the four-way state census (`entity`,
+`ambient`, `order`, `diag`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

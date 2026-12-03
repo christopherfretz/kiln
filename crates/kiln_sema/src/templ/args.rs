@@ -746,7 +746,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        self.ast.types.is_dependent(declared)
+        self.is_instantiation_dependent_type(declared)
             && (self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
                 || prior.iter().any(|&a| {
                     self.ast
@@ -1226,7 +1226,7 @@ impl Sema<'_, '_> {
         at: Loc,
     ) -> Result<QualType, ()> {
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        if !self.ast.types.is_dependent(ty) {
+        if !self.is_instantiation_dependent_type(ty) {
             return Ok(ty);
         }
         let args = self.prior_levels(tmpl, depth, prior);
@@ -1366,7 +1366,7 @@ impl Sema<'_, '_> {
         let elem = self.templ.nttp_elem.take();
         let declared =
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
-        let substituted = elem.is_none() && self.ast.types.is_dependent(declared);
+        let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
         if substituted {
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
@@ -2523,7 +2523,7 @@ impl Sema<'_, '_> {
             })
         };
         orig_p.is_none_or(|op| {
-            self.ast.decls.get(op).ty().is_some_and(|t| self.ast.types.is_dependent(t))
+            self.ast.decls.get(op).ty().is_some_and(|t| self.is_instantiation_dependent_type(t))
         })
     }
 

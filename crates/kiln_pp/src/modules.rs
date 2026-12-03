@@ -24,6 +24,8 @@ use crate::include::{EmbedData, EmbedRequest, IncludeKind, IncludeRequest, Resol
 use crate::macros::{MacroDef, MacroTable, SymMap};
 use crate::preprocessor::{Frame, Marker, Preprocessor};
 
+pub(crate) mod capsule_inputs;
+
 /// Where module interfaces are found (spec/modules.md §2, §11).
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent command-line switches")]
@@ -378,6 +380,7 @@ pub(crate) struct Recorder {
     embeds: Vec<EmbedEntry>,
     embed_keys: HashSet<EmbedKey>,
     imports: Vec<(String, String)>,
+    varying_header_input: bool,
 }
 
 impl Recorder {
@@ -1582,6 +1585,10 @@ impl Preprocessor<'_, '_> {
         let rec = m.record.take()?;
         let (module, Some(kind)) = m.main_unit.clone()? else { return None };
         let predefines = m.builtin_file.map(|b| self.sm.text(b).to_owned()).unwrap_or_default();
+        let fingerprint = m.opts.fingerprint.clone();
+        // Command-line forced includes use the predefines buffer, without
+        // a physical includer in the log.
+        let forced_inputs = rec.includes.iter().any(|e| e.key.includer == bmi::INCLUDER_NONE);
         let files = rec
             .files
             .iter()
@@ -1600,14 +1607,30 @@ impl Preprocessor<'_, '_> {
             sha: bmi::kiln_sha().to_owned(),
             module,
             kind,
+            header_input_digest: if kind == UnitKind::HeaderUnit
+                && !rec.varying_header_input
+                && !forced_inputs
+            {
+                self.header_input_digest()
+            } else {
+                None
+            },
             predefines,
-            fingerprint: m.opts.fingerprint.clone(),
+            fingerprint,
             imports: rec.imports,
             files,
             includes: rec.includes,
             embeds: rec.embeds,
             sections: Vec::new(),
         })
+    }
+
+    /// Records that the producer's lookup sequence can depend on the run.
+    /// This includes expansions reached through pasting and nested headers.
+    pub(crate) fn note_varying_header_input(&mut self) {
+        if let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut()) {
+            rec.varying_header_input = true;
+        }
     }
 
     /// The main unit's module declaration: its key (`M`, `M:P`) and, when
@@ -1835,7 +1858,7 @@ impl Preprocessor<'_, '_> {
                 cache_inputs: None,
             });
             let read = bmi::read_file_with_digest(&self.sm.work_dir().join_str(&path));
-            let Some(c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
+            let Some(mut c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
             if c.kind != UnitKind::HeaderUnit {
                 let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
                     .arg(&path)
@@ -1850,6 +1873,11 @@ impl Preprocessor<'_, '_> {
             if matches!(ctx, Ctx::Replay(_))
                 || c.files.first().is_none_or(|root| self.sm.text(file) == root.text)
             {
+                if c.sections.iter().any(|s| s.tag == bmi::SECTION_CONSTS)
+                    && !self.header_carry_inputs_match(&c, &unit, file, ctx)
+                {
+                    c.sections.retain(|s| s.tag != bmi::SECTION_CONSTS);
+                }
                 if ctx == Ctx::Main
                     && let Some(rec) = self.modules.as_mut().and_then(|m| m.record.as_mut())
                     && !rec.imports.iter().any(|(k, _)| *k == unit)

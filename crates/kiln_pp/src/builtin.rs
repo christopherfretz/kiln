@@ -212,6 +212,13 @@ pub enum TargetQuery {
 /// builtins; the standard attributes of [cpp.cond] Table 23 (with
 /// clang 19's values); the C++26 keywords.
 pub trait FeatureQueries {
+    /// Stable digest of the inputs to these answers, for header-unit
+    /// constant reuse. An implementation without comparable evidence
+    /// returns `None`.
+    fn header_input_digest(&self) -> Option<u64> {
+        None
+    }
+
     /// `__has_feature(name)`.
     fn has_feature(&self, name: &str) -> bool {
         let _ = name;
@@ -306,7 +313,11 @@ pub trait FeatureQueries {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoFeatures;
 
-impl FeatureQueries for NoFeatures {}
+impl FeatureQueries for NoFeatures {
+    fn header_input_digest(&self) -> Option<u64> {
+        Some(kiln_source::hash::content_hash(b"NoFeatures"))
+    }
+}
 
 /// C++26 keywords ([lex.key] Table 5) and alternative tokens
 /// ([lex.digraph] Table 6), sorted.

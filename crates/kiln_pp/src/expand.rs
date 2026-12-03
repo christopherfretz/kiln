@@ -1436,6 +1436,22 @@ impl Preprocessor<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn expand_builtin(&mut self, t: PpTok, b: Builtin) -> Option<PpTok> {
         use std::fmt::Write as _;
+        // Header-unit input evidence (spec/modules.md §11.6) covers changes
+        // between runs as well as position changes within a TU.
+        if matches!(
+            b,
+            Builtin::Date
+                | Builtin::Time
+                | Builtin::Timestamp
+                | Builtin::BaseFile
+                | Builtin::File
+                | Builtin::FileName
+                | Builtin::Line
+                | Builtin::IncludeLevel
+                | Builtin::Counter
+        ) {
+            self.note_varying_header_input();
+        }
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();

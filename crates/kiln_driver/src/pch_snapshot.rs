@@ -274,10 +274,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `WrittenRefsSection`.
 /// version 238 (WP-4189) `Sema::written_memos` (alias-RHS, satisfaction, and
 /// atom written-lookup memos).
-/// version 239 (WP-3994) `Sema::ambient` (`Ambient` struct encapsulating the
-/// ambient state fields) and `sema_fields!` four-way state census (`entity`,
-/// `ambient`, `order`, `diag`).
-pub(crate) const FORMAT_VERSION: u32 = 239;
+/// version 239 (WP-4111 + WP-4162 on top of 238) `Sema::optimize_off`, `ModSema::Frame::saved_optimize_off`,
+/// `Ast::dependent_libraries`, `#pragma clang optimize` / `#pragma comment` /
+/// `#pragma unused` diagnostics, and `DiagId::sema_used_but_marked_unused`.
+/// version 240 (WP-4193 on top of 239) the location of each recorded partial
+/// specialization's closing template-argument angle in `WrittenRefsSection`.
+/// version 241 (WP-3994 on top of 240) `Sema::ambient` (`Ambient` struct
+/// encapsulating the ambient state fields, including `optimize_off`) and
+/// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
+pub(crate) const FORMAT_VERSION: u32 = 241;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
