@@ -17,7 +17,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
@@ -46,9 +46,6 @@ enum SpecExemption {
     FailedSubstitution,
     DiscardedTrial,
     PartialSpecDeductionWithoutKeys,
-    /// Temporary silent drop for a current-instantiation member name in
-    /// an out-of-line definition's leading type (WP-4212).
-    DefinitionTimeRebuild,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,11 +61,15 @@ pub(crate) struct AliasGuideScope {
 }
 
 #[derive(Debug)]
-pub(crate) struct CurrentInstantiationRebuild {
+pub(crate) struct CurrentInstantiationRefs {
     depth: usize,
     class: DeclId,
     entries: std::ops::Range<usize>,
-    members: FxHashSet<WrittenRefId>,
+    next_type: FxHashMap<QualType, usize>,
+    /// The link for a type rewritten once, or None once that type repeats.
+    relinked_types: FxHashMap<QualType, Option<(Loc, WrittenRefId)>>,
+    /// Resolved overload rows waiting for their call's ADL facts.
+    calls: FxHashMap<ExprId, WrittenRefId>,
 }
 
 impl Sema<'_, '_> {
@@ -119,11 +120,13 @@ impl Sema<'_, '_> {
         }
         let depth = self.inst.stack.len();
         let previous =
-            self.key_scopes.current_instantiation_rebuild.replace(CurrentInstantiationRebuild {
+            self.key_scopes.current_instantiation_rebuild.replace(CurrentInstantiationRefs {
                 depth,
                 class,
                 entries,
-                members: FxHashSet::default(),
+                next_type: FxHashMap::default(),
+                relinked_types: FxHashMap::default(),
+                calls: FxHashMap::default(),
             });
         let result = rebuild(self);
         self.key_scopes.current_instantiation_rebuild = previous;
@@ -134,75 +137,97 @@ impl Sema<'_, '_> {
         self.written_current_instantiation_rebuild().is_some()
     }
 
-    fn written_current_instantiation_rebuild(&self) -> Option<&CurrentInstantiationRebuild> {
+    fn written_current_instantiation_rebuild(&self) -> Option<&CurrentInstantiationRefs> {
         self.key_scopes
             .current_instantiation_rebuild
             .as_ref()
             .filter(|scope| scope.depth == self.inst.stack.len())
     }
 
-    fn owns_rebuilt_member(&self, class: DeclId, member: DeclId) -> bool {
-        let class = self.ast.first(class);
-        std::iter::successors(self.ast.decls.get(member).ctx(), |&d| self.ast.decls.get(d).ctx())
-            .any(|owner| self.ast.first(owner) == class)
+    /// Find the exact written occurrence of an interned type. The rebuild
+    /// walks types in their written order, including types inside expressions.
+    /// Its cursor is shared by the nested rebuilds and confined to the
+    /// decl-specifiers, so a suffix using the same type cannot supply a row.
+    fn ci_type_occurrence(&mut self, ty: QualType) -> Option<(Loc, WrittenRefId)> {
+        let scope = self.key_scopes.current_instantiation_rebuild.as_mut()?;
+        if scope.depth != self.inst.stack.len() {
+            return None;
+        }
+        let ty = ty.without_quals();
+        let next = scope.next_type.entry(ty).or_insert(scope.entries.start);
+        let refs = &self.ast.written_refs;
+        let matched = refs.iter_range(*next..scope.entries.end).find_map(|(id, _)| {
+            let at = refs.name_lo(id);
+            (refs.pattern_entry(PatternNode::Type(ty, at)) == Some(id)).then_some((at, id))
+        });
+        *next = matched.map_or(scope.entries.end, |(_, id)| id.index() + 1);
+        matched
     }
 
-    /// Exempt the written member expression only when lookup found members
-    /// owned by the rebuilt class or its nested classes. Lookup through a
-    /// base can also resolve at this depth, but needs an accounted miss.
-    pub(crate) fn note_rebuilt_current_instantiation_member(
-        &mut self,
-        pattern: ExprId,
-        candidates: &[DeclId],
-    ) {
-        if let Some(scope) = self.written_current_instantiation_rebuild()
-            && !candidates.is_empty()
-            && candidates.iter().all(|&d| self.owns_rebuilt_member(scope.class, d))
-            && let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern))
-            && let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
+        let &[entity] = found.decls.as_slice() else { return };
+        if found.ambiguity.is_none()
+            && let Some((at, id)) = self.ci_type_occurrence(ty)
         {
-            scope.members.insert(w);
+            self.resolve_written_ci_name(
+                id,
+                Some(PatternNode::Type(ty.without_quals(), at)),
+                entity,
+                found.found.first().copied(),
+                None,
+            );
         }
     }
 
-    /// The rebuild resolved a qualified type the current class does not
-    /// own. Its interned type can also appear in the class or elsewhere in
-    /// the declarator, so select only occurrences in these decl-specifiers.
-    pub(crate) fn note_ci_type(&mut self, ty: QualType, found: &crate::lookup::Found) {
-        let ty = ty.without_quals();
-        self.note_rebuilt_external_names(found, |sema, id, _| {
-            let refs = &sema.ast.written_refs;
-            refs.pattern_entry(PatternNode::Type(ty, refs.name_lo(id))) == Some(id)
-        });
-    }
+    /// Substitution of the rebuilt dependent type must use the same token
+    /// as the written type, even if another declaration used the rebuilt
+    /// type before this out-of-line definition.
+    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+        use std::collections::hash_map::Entry;
 
-    pub(crate) fn note_ci_nns(&mut self, nns: NnsId, found: &crate::lookup::Found) {
-        self.note_rebuilt_external_names(found, |sema, id, role| {
-            role == RefRole::Nns
-                && sema.templ.written_locs.get(&WrittenKey::Nns(nns)).is_some_and(|locs| {
-                    locs.binary_search(&sema.ast.written_refs.name_lo(id)).is_ok()
-                })
-        });
-    }
-
-    fn note_rebuilt_external_names(
-        &mut self,
-        found: &crate::lookup::Found,
-        matches: impl Fn(&Self, WrittenRefId, RefRole) -> bool,
-    ) {
-        let &[member] = found.decls.as_slice() else { return };
-        let Some(scope) = self.written_current_instantiation_rebuild() else { return };
-        if found.ambiguity.is_some() || self.owns_rebuilt_member(scope.class, member) {
+        let rebuilt = rebuilt.without_quals();
+        if rebuilt == original.without_quals() {
             return;
         }
+        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
+        self.note_written_loc(WrittenKey::Type(rebuilt), at);
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        let refs = &mut self.ast.written_refs;
+        match scope.relinked_types.entry(rebuilt) {
+            Entry::Vacant(link) => {
+                link.insert(Some((at, id)));
+                refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
+            }
+            Entry::Occupied(mut link) => {
+                // The leading type's Before scope can locate only its last
+                // occurrence of an identical type. Keep the written
+                // locations so substitution reports a miss at the
+                // definition instead of selecting an earlier declaration.
+                if let Some((previous, id)) = link.get_mut().take() {
+                    refs.forget_pattern_node(PatternNode::Type(rebuilt, previous), id);
+                }
+            }
+        }
+    }
+
+    /// A dependent qualifier has a written location but no type pattern
+    /// node. For a template-id, its type key gives the name's location.
+    pub(crate) fn note_ci_qualifier(&mut self, key: WrittenKey, found: &crate::lookup::Found) {
+        let &[entity] = found.decls.as_slice() else { return };
+        if found.ambiguity.is_some() || !self.in_written_current_instantiation_rebuild() {
+            return;
+        }
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_ref() else { return };
+        let Some(locs) = self.templ.written_locs.get(&key) else { return };
         let refs = &self.ast.written_refs;
-        let occurrences: Vec<_> = refs
-            .iter_range(scope.entries.clone())
-            .filter(|(id, r)| r.flags & REF_DEPENDENT != 0 && matches(self, *id, r.role))
-            .map(|(id, _)| (id, refs.name_lo(id)))
-            .collect();
-        for (id, at) in occurrences {
-            self.finish_missing_spec_row(Some(id), at, true);
+        let id = refs.iter_range(scope.entries.clone()).find_map(|(id, r)| {
+            (r.role == RefRole::Nns
+                && r.flags & REF_DEPENDENT != 0
+                && locs.binary_search(&refs.name_lo(id)).is_ok())
+            .then_some(id)
+        });
+        if let Some(id) = id {
+            self.resolve_written_ci_name(id, None, entity, found.found.first().copied(), None);
         }
     }
 
@@ -397,6 +422,14 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
+        if self
+            .written_current_instantiation_rebuild()
+            .is_some_and(|scope| scope.entries.contains(&w.index()))
+            && let Target::Decl(entity, found) = self.written_target(rebuilt)
+        {
+            self.resolve_written_ci_name(w, Some(node), entity, found, Some(rebuilt));
+            return;
+        }
         let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
@@ -660,11 +693,6 @@ impl Sema<'_, '_> {
             return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
         }
         let rebuild = self.written_current_instantiation_rebuild();
-        if let (Some(scope), Some(w)) = (rebuild, w)
-            && scope.members.contains(&w)
-        {
-            return MissingSpecRow::Exempt(SpecExemption::DefinitionTimeRebuild);
-        }
         if !self.ast.written_refs.subst_keys_on()
             && self
                 .inst
@@ -715,8 +743,7 @@ impl Sema<'_, '_> {
             MissingSpecRow::Exempt(
                 SpecExemption::FailedSubstitution
                 | SpecExemption::DiscardedTrial
-                | SpecExemption::PartialSpecDeductionWithoutKeys
-                | SpecExemption::DefinitionTimeRebuild,
+                | SpecExemption::PartialSpecDeductionWithoutKeys,
             ) => {}
         }
     }
@@ -873,6 +900,15 @@ impl Sema<'_, '_> {
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let w = spec.map(|p| p.0).or(key.map(|p| p.0))?;
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && scope.entries.contains(&w.index())
+            && let Some(d) = d
+        {
+            scope.calls.insert(x, w);
+            self.resolve_written_ci_name(w, Some(PatternNode::Expr(x)), d, found, Some(x));
+            return Some(WrittenPush::default());
+        }
         // Resolved in a context that is itself a pattern: a row, not a
         // further node.
         self.ast.written_refs.forget_pattern_node(PatternNode::Expr(x), w);
@@ -925,12 +961,23 @@ impl Sema<'_, '_> {
     /// saw `facts`: the entry gets `Adl`/`Both`, the associated set
     /// (§18.7.4, §18.9.4) and its lookup routes (§18.16, WP-3885), in its
     /// key scope's row as well.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "shared lookup facts for pattern, specialization and keyed calls"
+    )]
     pub(crate) fn note_written_spec_call(
         &mut self,
         x: ExprId,
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && let Some(w) = scope.calls.remove(&x)
+        {
+            self.note_written_call_lookup(w, x, name, facts);
+            return;
+        }
         let mut p = WrittenPush {
             spec: self.ast.written_refs.take_spec_last(x),
             key: self.ast.written_refs.take_subst_last(x),

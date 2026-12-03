@@ -6522,10 +6522,11 @@ int run() { return C<A>{}.f(); }\n";
     }
 }
 
-/// WP-4212 will replace these temporary silent drops with resolved pattern entries.
+/// A leading type is looked up in the current instantiation once the
+/// declarator-id is known. Its resolved names belong to the pattern.
 #[test]
-fn definition_time_rebuild_silently_drops_current_instantiation_members() {
-    use kiln_ast::written_refs::REF_DEPENDENT;
+fn definition_time_rebuild_resolves_current_instantiation_members() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
 
     let cases = [
         (
@@ -6534,6 +6535,7 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { C<int> c; return c.f(); }\n",
             (2, 34),
             "type",
+            (1, 36),
         ),
         (
             "struct A { static constexpr int value = 2; };\n\
@@ -6542,6 +6544,7 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { C<A> c; return c.h(); }\n",
             (3, 34),
             "N",
+            (2, 51),
         ),
         (
             "template<class T> struct C { using type = int; static type sm; };\n\
@@ -6549,12 +6552,13 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
              int run() { return C<int>::sm; }\n",
             (2, 34),
             "type",
+            (1, 36),
         ),
     ];
     for keys in [false, true] {
         let opts =
             ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
-        for (src, position, name) in cases {
+        for (src, position, name, member) in cases {
             with_ast_options(src, &opts, 0, |ast, sm| {
                 let refs = &ast.written_refs;
                 let (id, entry) = refs
@@ -6563,8 +6567,11 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
                         line_col(sm, r.range.lo) == position && sm.span_text(r.range) == Some(name)
                     })
                     .expect("the current-instantiation member's pattern row");
-                assert!(entry.entity.is_none());
-                assert_ne!(entry.flags & REF_DEPENDENT, 0);
+                let entity = entry.entity.expect("the written class member");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member);
+                assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                assert_eq!(entry.how, RefLookup::Qualified);
+                assert_eq!(entry.would_be_dependent(), name == "N");
                 assert!(refs.specs_of(id).next().is_none());
                 assert!(
                     refs.subst_keys()
@@ -6576,11 +6583,109 @@ fn definition_time_rebuild_silently_drops_current_instantiation_members() {
     }
 }
 
-/// Calls that become concrete during the rebuild account for their free
-/// functions even though the member arguments themselves are exempt.
 #[test]
-fn definition_time_rebuild_records_nonmember_lookup_misses() {
-    use kiln_ast::decl::DeclKind;
+fn definition_time_rebuild_resolves_inherited_leading_type_members() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/current-instantiation-inherited-leading-type.cpp"
+    );
+    let (pattern, _) = src.split_once("int run()").expect("instantiation control");
+    let cases = [
+        ((8, 34), "In", RefRole::Nns, (6, 20), (8, 49)),
+        ((8, 38), "type", RefRole::Type, (6, 59), (8, 49)),
+        ((9, 27), "In", RefRole::Nns, (6, 20), (9, 40)),
+        ((9, 31), "Q", RefRole::Expr, (6, 46), (9, 40)),
+    ];
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        for src in [pattern, src] {
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                for (position, name, role, member, owner) in cases {
+                    let mut entries = refs.iter().filter(|(_, entry)| {
+                        line_col(sm, entry.range.lo) == position
+                            && sm.span_text(entry.range) == Some(name)
+                    });
+                    let (id, entry) = entries.next().expect("the inherited member's pattern row");
+                    assert!(entries.next().is_none(), "duplicate pattern row at {position:?}");
+                    let entity = entry.entity.expect("the inherited member");
+                    let enclosing = entry.enclosing.expect("the out-of-line definition");
+                    assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member);
+                    assert_eq!(line_col(sm, ast.decls.get(enclosing).loc()), owner);
+                    assert_eq!(entry.role, role);
+                    assert_eq!(entry.how, RefLookup::Qualified);
+                    assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                    assert_eq!(entry.would_be_dependent(), name == "Q");
+                    assert!(refs.specs_of(id).next().is_none());
+                    assert!(refs.subst_keys().all(|(key, _)| {
+                        refs.subst_rows(key).iter().all(|row| row.entry != id)
+                    }));
+                }
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            });
+        }
+    }
+}
+
+#[test]
+fn definition_time_rebuild_uses_the_base_type_occurrence() {
+    let src = "\
+template<class T> struct C { using Type = int; static Type value; };\n\
+template<class T> alignas(sizeof(typename C<T>::Type)) typename C<T>::Type C<T>::value;\n\
+int read() { return C<int>::value; }\n";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let named = |column| {
+            refs.iter()
+                .find(|(_, r)| line_col(sm, r.range.lo) == (2, column))
+                .expect("the written type occurrence")
+                .1
+                .entity
+        };
+        assert!(named(49).is_none(), "an attribute operand has its own lookup context");
+        let entity = named(71).expect("the rebuilt leading type names C::Type");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()), (1, 36));
+    });
+}
+
+#[test]
+fn repeated_rebuilt_leading_types_keep_a_miss_at_substitution() {
+    let pattern = concat!(
+        "template<class A, class B> struct Pair {};\n",
+        "template<class T> struct C {\n",
+        "  template<class U> struct In { using Z = int; };\n",
+        "  static Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> f();\n",
+        "};\n",
+        "template<class T>\n",
+        "Pair<typename C<T>::template In<T>::Z, typename C<T>::template In<T>::Z> C<T>::f() { return {}; }\n",
+    );
+    let used = format!("{pattern}auto x = C<int>::f();\n");
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(pattern, &opts, 0, |ast, _| {
+            assert!(ast.written_refs.spec_misses().is_empty());
+        });
+        with_ast_options(&used, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("expected one substitution miss: {:?}", refs.spec_misses())
+            };
+            assert_eq!(line_col(sm, miss.at), (7, 71));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (7, 80));
+            let mut hits = refs.specs().filter(|(_, row)| row.spec == miss.spec);
+            assert!(!hits.any(|(_, row)| { sm.span_text(refs.get(row.entry).range) == Some("Z") }));
+        });
+    }
+}
+
+/// Overload resolution in the rebuild resolves the free-function name
+/// on the written pattern as well as its current-instantiation arguments.
+#[test]
+fn definition_time_rebuild_resolves_nonmember_calls() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RouteState};
 
     let src = "\
 int g(int); long g(long);\n\
@@ -6606,66 +6711,30 @@ int run() { return C<int*>{}.h(); }\n";
     for keys in [false, true] {
         let opts =
             ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
-        with_ast_options(src, &opts, 0, |ast, sm| {
-            let misses = ast.written_refs.spec_misses();
-            let positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
-            assert_eq!(positions, [(8, 28), (9, 32), (10, 28)]);
-            for miss in misses {
-                let owner = ast.decls.get(miss.spec);
-                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
-                assert_eq!(line_col(sm, owner.loc()), (3, 26));
+        let check = |ast: &kiln_ast::Ast, sm: &SourceManager, calls: &[[(u32, u32); 2]]| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+            for &[position, target] in calls {
+                let (id, entry) = refs
+                    .iter()
+                    .find(|(_, r)| line_col(sm, r.range.lo) == position)
+                    .expect("the written callee");
+                let entity = entry.entity.expect("the selected overload");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), target);
+                assert_eq!(entry.flags & REF_DEPENDENT, 0);
+                assert!(!entry.would_be_dependent());
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                assert_eq!(
+                    refs.routes(id).iter().filter(|r| refs.route_selected(id, r)).count(),
+                    1,
+                );
+                assert!(refs.specs_of(id).next().is_none());
             }
-        });
-        with_ast_options(partial, &opts, 0, |ast, sm| {
-            let [miss] = ast.written_refs.spec_misses() else { panic!("expected one miss") };
-            assert_eq!(line_col(sm, miss.at), (7, 28));
-            assert!(ast.partial_spec_info(miss.spec).is_some());
-            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (3, 26));
-        });
-    }
-}
-
-#[test]
-fn definition_time_rebuild_records_inherited_lookup_misses() {
-    use kiln_ast::decl::DeclKind;
-
-    let src = "\
-template<int> struct I { int x; };\n\
-struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n\
-template<class T> struct C : NB { typename C::In::type a(); I<C::In::Q> c(); };\n\
-template<class T> typename C<T>::In::type C<T>::a() { return 0; }\n\
-template<class T> I<C<T>::In::Q> C<T>::c() { return {}; }\n\
-int run() { C<int> c; return c.a() + c.c().x; }\n";
-    let own = src
-        .replace(
-            "struct NB { struct In { static constexpr int Q = 4; using type = int; }; };\n",
-            "",
-        )
-        .replace(
-            "struct C : NB {",
-            "struct C { struct In { static constexpr int Q = 4; using type = int; }; ",
-        );
-    for keys in [false, true] {
-        let opts =
-            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        };
         with_ast_options(src, &opts, 0, |ast, sm| {
-            let misses = ast.written_refs.spec_misses();
-            let mut positions: Vec<_> = misses.iter().map(|m| line_col(sm, m.at)).collect();
-            positions.sort_unstable();
-            assert_eq!(positions, [(4, 34), (4, 38), (5, 27), (5, 31)]);
-            for miss in misses {
-                let owner = ast.decls.get(miss.spec);
-                assert_eq!(owner.kind(), DeclKind::ClassTemplate);
-                assert_eq!(line_col(sm, owner.loc()), (3, 26));
-            }
+            check(ast, sm, &[[(8, 28), (1, 5)], [(9, 32), (2, 20)], [(10, 28), (1, 5)]]);
         });
-        with_ast_options(&own, &opts, 0, |ast, _| {
-            assert!(
-                ast.written_refs.spec_misses().is_empty(),
-                "{:?}",
-                ast.written_refs.spec_misses()
-            );
-        });
+        with_ast_options(partial, &opts, 0, |ast, sm| check(ast, sm, &[[(7, 28), (1, 5)]]));
     }
 }
 

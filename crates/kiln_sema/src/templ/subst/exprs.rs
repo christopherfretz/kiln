@@ -206,17 +206,12 @@ impl Substituter<'_, '_, '_> {
         if found.decls.is_empty() {
             return None;
         }
-        let r = if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
+        if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
             let t = found.decls.iter().find_map(|&x| self.sema.template_of(x))?;
-            self.ci_member_template_id(e, (ctx, nns), (t, name), l, (begin, loc), callee)?
-        } else {
-            let q = crate::using::Qualifier { ctx, nns, loc: begin };
-            self.sema.act_on_id_expression_dn(name, loc, Some(q))
-        };
-        if found.ambiguity.is_none() {
-            self.sema.note_rebuilt_current_instantiation_member(e, &found.decls);
+            return self.ci_member_template_id(e, (ctx, nns), (t, name), l, (begin, loc), callee);
         }
-        Some(r)
+        let q = crate::using::Qualifier { ctx, nns, loc: begin };
+        Some(self.sema.act_on_id_expression_dn(name, loc, Some(q)))
     }
 
     /// `pack...[index]` while rebuilding in the current instantiation
