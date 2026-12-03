@@ -1245,15 +1245,15 @@ impl Parser<'_, '_> {
                 }
                 continue;
             }
-            if !ds.has_type_specifier()
-                && self.template_scope_end(self.pos()).is_some()
-                && !self.at_special_declarator(ctx, ds.friend.is_some())
-            {
-                // `X<A>::name` / `td::name` whose scope the lookahead
-                // cannot look into: parse the scope first. Not
-                // `X<T*>::X(`, a constructor of a partial specialization:
-                // the declarator parses its scope, entering it.
-                self.annotate_template_scope();
+            if !ds.has_type_specifier() && !self.at_special_declarator(ctx, ds.friend.is_some()) {
+                let _ = self.promote_annotated_scope_here();
+                if self.template_scope_end(self.pos()).is_some() {
+                    // `X<A>::name` / `td::name` whose scope the lookahead
+                    // cannot look into: parse the scope first. Not
+                    // `X<T*>::X(`, a constructor of a partial specialization:
+                    // the declarator parses its scope, entering it.
+                    self.annotate_template_scope();
+                }
             }
             if self.decltype_scope_end(self.pos()).is_some() || self.at_decltype_scope() {
                 // `decltype(e)::name` (WP-119); after a type specifier it
@@ -4991,6 +4991,7 @@ impl Parser<'_, '_> {
             let first = Some(needs_typename && params.is_empty());
             let saved_recovery = std::mem::replace(&mut self.param_recovery, first);
             let wmark = self.s.written_ref_mark();
+            let promoted_mark = self.promoted_wrefs.len();
             let specs_pos = self.pos();
             let mut ds = self.parse_decl_specifiers(DeclaratorContext::Prototype);
             let specs_end = self.ext_specs_end(specs_pos);
@@ -5001,10 +5002,12 @@ impl Parser<'_, '_> {
             }
             self.param_typename = saved;
             if std::mem::take(&mut self.param_abort) {
+                self.promoted_wrefs.truncate(promoted_mark);
                 d.invalid = true;
                 break;
             }
             if ds.is_empty() {
+                self.promoted_wrefs.truncate(promoted_mark);
                 // clang `err_missing_param`: the clause ends here and the
                 // caller's missing `)` skips the rest; the declarator
                 // stays valid (`template int v<char>(1);` then names a
@@ -5085,6 +5088,7 @@ impl Parser<'_, '_> {
             }
             p.range = (start, self.prev_end());
             self.s.claim_written_refs(wmark, p.decl);
+            self.claim_promoted_wrefs_since(promoted_mark, p.decl);
             // A parameter's range ends before its `,` or `)` (spec/ast.md
             // §19.3); a default argument is part of it.
             if self.ext_on() {

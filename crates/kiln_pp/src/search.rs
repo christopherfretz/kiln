@@ -72,7 +72,7 @@ impl Characteristic {
 /// One requested search directory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDirSpec {
-    /// The path as given (it is used verbatim to build header names).
+    /// The path as given, before the search list is realized.
     pub path: String,
     /// Its group.
     pub group: DirGroup,
@@ -138,13 +138,23 @@ pub struct DroppedDir {
 /// One directory of the realized search list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDir {
-    /// The path as given.
+    /// The spelling used to build header names after realizing the path.
     pub path: String,
+    /// The requested directory when GCC would join a different header path.
+    requested_path: Option<String>,
     /// The classification of headers found here.
     pub characteristic: Characteristic,
     /// The directory's identity (two specs naming the same directory are
     /// duplicates).
     identity: String,
+}
+
+impl SearchDir {
+    /// The requested spelling when it gives a different header path from
+    /// [`Self::path`] under GCC source-location naming.
+    pub fn requested_path(&self) -> Option<&str> {
+        self.requested_path.as_deref()
+    }
 }
 
 /// The realized search list: `"..."` includes search all of it, `<...>`
@@ -171,8 +181,12 @@ impl SearchList {
                 dropped.push((i, DropReason::Nonexistent, None));
                 continue;
             };
+            // Clang's FileManager drops one trailing separator from an
+            // existing directory's spelling and preserves the root path.
+            let path = s.path.strip_suffix('/').filter(|p| !p.is_empty()).unwrap_or(&s.path);
             let dir = SearchDir {
-                path: s.path.clone(),
+                path: path.to_owned(),
+                requested_path: s.path.ends_with("//").then(|| s.path.clone()),
                 characteristic: Characteristic::of_group(s.group),
                 identity,
             };
@@ -943,6 +957,33 @@ mod tests {
         assert_eq!(parent_dir("/a.h"), "/");
         assert_eq!(parent_dir("../x/y/a.h"), "../x/y");
         assert_eq!(parent_dir("a//b.h"), "a");
+    }
+
+    #[test]
+    fn realized_directory_spelling_trims_one_separator() {
+        let mut fs = MemoryFs::new().with_dir("dir").with_dir("/");
+        let specs = [
+            SearchDirSpec::new("dir///", DirGroup::Angled),
+            SearchDirSpec::new("dir//", DirGroup::Angled),
+            SearchDirSpec::new("absent//", DirGroup::Angled),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        assert_eq!(list.dirs()[0].path, "dir//");
+        assert_eq!(
+            list.messages(),
+            [
+                "ignoring nonexistent directory \"absent//\"",
+                "ignoring duplicate directory \"dir/\"",
+            ]
+        );
+        assert_eq!(list.dropped()[0].path, "absent//");
+        assert_eq!(list.dropped()[1].path, "dir//");
+
+        for (path, joined) in [("/", "/x.h"), ("//", "/x.h"), ("///", "//x.h")] {
+            let specs = [SearchDirSpec::new(path, DirGroup::Angled)];
+            let list = SearchList::build(&specs, true, &mut fs);
+            assert_eq!(join_path(&list.dirs()[0].path, "x.h"), joined);
+        }
     }
 
     #[test]

@@ -711,6 +711,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-595 | driver: `-E -MD` after a non-missing-header error should still write the .d (clang); kiln writes none (deviation 13 in spec/driver.md; lib.rs write_results errors==0 check) (WP-578 find; deferred) | WP-578 | deferred |
 | WP-596 | driver: `-MG` (list missing headers as dependencies) not implemented; add in deps.rs inclusion_directive (WP-578 find; deferred) | WP-578 | done (WP-920, #413) |
 | WP-920 | driver: toolchain probe flags (-dumpversion, -print-*), -MJ/-dD/-dI/-MG, kiln identity (Q3), reflection on by default at C++26 (Q7), Meson/autotools OSS rows | WP-596 | done (#413) |
+| WP-4161 | driver: render LLVM selection errors from the CLI diagnostic catalog | WP-4157 | done (#1138) |
 | WP-597 | sema: explicit-specialization ambiguity notes list candidates in the wrong order when a template is defined after being declared (templ/funcs.rs; clang lists first-declared first); explicit specialization of ctor/conversion templates untested (WP-580 find; deferred) | WP-580 | deferred |
 | WP-598 | codegen: stray unused `declare void @llvm.memset.p0.i64` for a variable built by a constexpr constructor template (clang emits none) (WP-580 find; deferred) | WP-580 | deferred |
 | WP-599 | diags: C++20 mode misses -Wc++23-extensions "consteval if is a C++23 extension" and -Winvalid-constexpr "never produces a constant expression" (clang 19 emits both); deferred | WP-588 | open |
@@ -1633,14 +1634,18 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4114 | source: keep one physical file identity for a canonical header path across unstable inode results | WP-4076 | done (#1117) |
 | WP-4124 | source: identify overlay replacements, removals and created-file anchors by canonical paths | WP-4114 | done (#1125) |
 | WP-4125 | driver/pp/source: stabilize directory and shadow identity, verify cache descriptors, resolve held header names and retain dependency spellings | WP-4114 | done (#1125) |
+| WP-4154 | pp: remove one trailing slash when realizing include search directories | WP-4125 | done (#1134) |
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
 | WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done (#1114) |
+| WP-4120 | class-scope explicit specialization of conversion-function and special-member templates (CWG 727) matching clang lookup, diagnostics, and IR linkage | WP-4095 | done (#1137) |
 | WP-4084 | Base semantic diagnostic decisions on diagnostic class and SFINAE response | WP-3994 | done (#1108) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
 | WP-3853 | written-reference accessors: the scope each found-set member was found in; a using-directive declaration's written row; a row's identifier symbol and first identifier (pasted names included); the pattern link of instantiated local declarator groups | WP-1930 | open |
 | WP-3854 | record/replay/compare of written-reference lookups: frozen scope node and watermark per row, a shared namespace-view delta, `relookup(site, view)` answering Same, Differs or Unanswerable, `lookup_as`, overload-stability contracts (design; supersedes WP-3696) | WP-1930 | open |
 | WP-3890 | namespace view (placed, retarget, overlay) with `relookup`/`lookup_as` for names, design then packages; amends WP-3854's packages 3-4 and extends WP-3848; package A1 landed as WP-3918 | WP-3854 | open |
+| WP-4183 | pp record: classify file, argument, replacement-list, and macro-made spellings with `spelled_in` | WP-3890 | done |
+| WP-4187 | rebuild a header unit when its primary source differs from the supplied capsule | WP-4183 | done (#1144) |
 | WP-3891 | unqualified lookup at a written position under the namespace view, using WP-3854's frozen scope and watermark (design) | WP-3890 | open |
 | WP-3986 | suppress repeated template C-linkage errors and diagnose calls after rejected deleted redefinitions | WP-1930 | done: c115ec770 (nested template C-linkage errors), 852541512 (calls after a rejected deleted redefinition) |
 | WP-4025 | Restrict qualified friend declarator lookup to the named scope before ordinary lookup from the friend | WP-4018 | done (#1086) |
@@ -1702,6 +1707,9 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4105 | diagnose misplaced non-empty template heads and extraneous empty heads on qualified variables | WP-4070 | done (#1122) |
 | WP-4071 | codegen: emit linkonce_odr/comdat for implicitly inline constexpr static member variable-template explicit specializations and sibling inline forms | WP-4061 | done (#1110) |
+| WP-4113 | explicit specialization of `static inline` data members (with or without in-class initializer), C++14 `static constexpr` in-class initializer reinit diagnostics, and destructor/special-member explicit specializations after explicit instantiation | WP-4071 | done (#1137) |
+| WP-4159 | out-of-line static data member declarations of implicitly instantiated nested member classes inside class-scope explicit specializations (`O<char>::I<int>::Nn::x`) | WP-4100 | done (#1137) |
+| WP-4174 | C++14 out-of-line definition without initializer of direct `static constexpr` data member of class-scope explicit specialization (`constexpr int O<char>::I<int>::dc;`) | WP-4159 | done (#1137) |
 | WP-4056 | named-module linkage for instantiated class-scope explicit specializations and non-template class-scope member function explicit specializations | WP-3987 | done: unified `Ast::class_scope_specialization_pattern` (for class, function, and variable class-scope explicit specializations, with `member_explicit_var_spec` recording `SpecInfo::from`) distinguishes instantiated CWG 727 patterns from user-written explicit specializations across `kiln_abi::emission`, `kiln_ast::templates::governing_explicit_inst_compat` (`-fclang-compat=22` vs `19`), `kiln_ast::linkage`, `kiln_abi::mangle`, `kiln_sema` (`instantiated_pattern_inline`, `may_have_key_function`, `instantiate_members_of`), and `kiln_codegen` (`emit_module_class_defs`, `module_non_inline_def`, `emit_inline_member_defs`, `instantiated_var_def`, `var_instantiation_linkage`, `inline_specified`); zero PCH/BMI schema change |
 | WP-4100 | Out-of-line variable template definitions on class-scope explicit specializations | WP-4056 | done (#1118) |
 | WP-4101 | Vtable and RTTI emission for explicitly instantiated member classes | WP-4056 | done (#1118) |
@@ -1736,6 +1744,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3961 | written-reference lookup routes: one complete `Ordinary` route per using-directive path (several directives to one namespace, directive chains as `UdirPath::Chain`, `udir=X>Y` dump), carried by PCH and BMI image | WP-3885 | done: one Ordinary route per using-directive path, carried by PCH and image (#1064) |
 | WP-4142 | written references: qualified namespace lookup routes and inline namespace steps | WP-3961 | done |
 | WP-4163 | written references: ordinary namespace and namespace-alias lookup routes | WP-4142 | done |
+| WP-4156 | written references: complete empty route sets for failed qualified friend function lookups | WP-4142 | done (#1136) |
 | WP-3983 | `validate_udir_chains` and `ok_chains` accept a chain that repeats a directive or holds a non-directive (written_refs_carry.rs ~396, bmi_image/refs.rs); a fail-closed route result is not cached (~55 ms per use on a 40-namespace lattice) | WP-3961 | open |
 | WP-4004 | report the first verified using-directive path of every written-reference row | WP-3961 | done: independent path status and PCH/BMI carriage for entries and dependent candidates |
 | WP-3982 | scale unqualified namespace-name lookup and isolate driver test scratch directories | WP-3961 | done: declaration index bypasses using-directive walks for namespace names, and driver scratch guards isolate each test and clean up on success |
