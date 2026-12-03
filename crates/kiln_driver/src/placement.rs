@@ -80,7 +80,7 @@ pub fn placement_admissible(
             }
             saw_source = true;
             let at = base.with_offset(offset.min(len));
-            if is_live(sm, pp, at) && live.replace((base, at)).is_some() {
+            if is_live(sm, pp, base, at) && live.replace((base, at)).is_some() {
                 return Err(R::MultipleInstances);
             }
         }
@@ -98,7 +98,7 @@ pub fn placement_admissible(
     let source = source.expect("a live instance belongs to a source file");
     if source.includes > 1
         && !source.once
-        && !condition_stack(sm, pp, at).any(|c| pp.cond(c).is_guard())
+        && !condition_stack(sm, pp, base, at).any(|c| pp.cond(c).is_guard())
     {
         return Err(R::OutsideIncludeGuard);
     }
@@ -189,16 +189,31 @@ fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
     src
 }
 
+/// The innermost conditional group that a paste at `at` (with a newline on
+/// each side) falls into. A paste at the `#` of a continuing or closing
+/// conditional directive (`#elif*`, `#else`, `#endif`) lands at the end of the
+/// branch that directive closes rather than outside the conditional.
+fn paste_cond_at(sm: &SourceManager, pp: &PpRecord, base: Loc, at: Loc) -> Option<CondIx> {
+    if let Some(prev) = at.to_raw().checked_sub(1).map(Loc::from_raw).filter(|&p| p >= base)
+        && let Some(c) = pp.cond_at(sm, prev)
+        && pp.cond(c).next().is_some_and(|n| pp.cond(n).hash == at)
+    {
+        return Some(c);
+    }
+    pp.cond_at(sm, at)
+}
+
 fn condition_stack<'a>(
     sm: &SourceManager,
     pp: &'a PpRecord,
+    base: Loc,
     at: Loc,
 ) -> impl Iterator<Item = CondIx> + 'a {
-    std::iter::successors(pp.cond_at(sm, at), move |&c| pp.enclosing(c))
+    std::iter::successors(paste_cond_at(sm, pp, base, at), move |&c| pp.enclosing(c))
 }
 
-fn is_live(sm: &SourceManager, pp: &PpRecord, at: Loc) -> bool {
-    condition_stack(sm, pp, at).all(|c| pp.cond(c).outcome() == CondOutcome::Taken)
+fn is_live(sm: &SourceManager, pp: &PpRecord, base: Loc, at: Loc) -> bool {
+    condition_stack(sm, pp, base, at).all(|c| pp.cond(c).outcome() == CondOutcome::Taken)
 }
 
 /// A top-level header has its own file text for the translation-unit
@@ -259,11 +274,14 @@ fn check_gap(
         if lexer.take_comments().into_iter().any(|span| {
             span.lo < at
                 && (at < span.hi
-                    || (logical_newline(sm, span.hi).is_some_and(|end| span.hi <= at && at <= end)
-                        && sm.span_text(span).is_some_and(|text| {
-                            kiln_lex::clean(text, TokKind::Comment, opts.trigraphs)
-                                .starts_with("//")
-                        })))
+                    || (sm.span_text(span).is_some_and(|t| {
+                        kiln_lex::clean(t, TokKind::Comment, opts.trigraphs).starts_with("//")
+                    }) && (logical_newline(sm, span.hi)
+                        .is_some_and(|end| span.hi <= at && at <= end)
+                        || (at == span.hi
+                            && sm.offset_of(at).is_some_and(|(_, o)| {
+                                precedes_line_splice(text, o as usize, opts.trigraphs)
+                            })))))
         }) {
             return Err(R::InsideComment);
         }
@@ -272,8 +290,13 @@ fn check_gap(
         }
         if let Some(start) = directive {
             if token.kind == TokKind::Eod {
-                let end = logical_newline(sm, token.span.lo).unwrap_or(token.span.lo);
-                if start <= at && at <= end {
+                let eod = token.span.lo;
+                let end = logical_newline(sm, eod).unwrap_or(eod);
+                let splice_at_eod = at == eod
+                    && sm.offset_of(eod).is_some_and(|(_, o)| {
+                        precedes_line_splice(text, o as usize, opts.trigraphs)
+                    });
+                if (start < at && at < eod) || (eod < at && at <= end) || splice_at_eod {
                     return Err(R::InsideDirective);
                 }
                 directive = None;
@@ -307,15 +330,22 @@ fn check_gap(
         } else if !unknown
             && !(token.kind == TokKind::Punct(Punct::Semi)
                 && (at <= token.span.lo || at >= token.span.hi))
-            && is_live(sm, pp, token.span.lo)
+            && is_live(sm, pp, base, token.span.lo)
         {
             unknown = true;
         }
     }
     let invalid_tokens = lexer.take_diagnostics().into_iter().any(|diag| {
-        diag.kind.severity() == kiln_lex::LexSeverity::Error && is_live(sm, pp, diag.span.lo)
+        diag.kind.severity() == kiln_lex::LexSeverity::Error && is_live(sm, pp, base, diag.span.lo)
     });
     if unknown || invalid_tokens { Err(R::UnknownText) } else { Ok(()) }
+}
+
+/// Whether inserting a leading `\n` at `offset` would form a Phase-2 line
+/// splice with a trailing `\` (or trigraph `??/`) immediately before `offset`.
+fn precedes_line_splice(text: &str, offset: usize, trigraphs: bool) -> bool {
+    let prefix = &text.as_bytes()[..offset];
+    prefix.ends_with(b"\\") || (trigraphs && prefix.ends_with(b"??/"))
 }
 
 /// The last byte of a logical newline, including a CRLF terminator.

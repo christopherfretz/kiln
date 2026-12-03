@@ -236,11 +236,12 @@ int after; }
             assert_eq!(u.at(after(src, "// a line comment")), Err(R::InsideComment));
             assert!(u.at(after(src, "// a line comment\n")).is_ok());
             for line in ["#include", "#define", "#pragma"] {
-                assert_eq!(u.at(before(src, line)), Err(R::InsideDirective));
+                assert!(u.at(before(src, line)).is_ok(), "{line} start");
                 assert_eq!(u.at(before(src, line) + 3), Err(R::InsideDirective));
             }
             assert_eq!(u.at(after(src, "#define F(x) \\")), Err(R::InsideDirective));
-            assert!(u.at(after(src, "#include \"empty.h\"\n") - 1).is_err());
+            assert!(u.at(after(src, "#include \"empty.h\"")).is_ok());
+            assert_eq!(u.at(after(src, "#include \"empty.h\"") - 1), Err(R::InsideDirective));
             for text in ["/* skipped */", "/* debug disabled */"] {
                 assert_eq!(u.at(before(src, text) + 2), Err(R::SkippedGroup));
             }
@@ -338,8 +339,14 @@ int after; }"#;
             assert_eq!(u.name(p.prev), Some(left), "{text}");
             assert_eq!(u.name(p.next), Some(right), "{text}");
         }
+        let p = u.at(before(src, "#include \"one.h\"")).unwrap();
+        assert_eq!(u.name(p.prev), Some("before"));
+        assert_eq!(u.name(p.next), Some("first"));
+        let p = u.at(before(src, "#include \"two.h\"")).unwrap();
+        assert_eq!(u.name(p.prev), Some("third"));
+        assert_eq!(u.name(p.next), Some("fourth"));
         for (at, _) in src.match_indices("#include") {
-            assert_eq!(u.at(at), Err(R::InsideDirective));
+            assert_eq!(u.at(at + 1), Err(R::InsideDirective));
         }
     });
     let top = "#include \"top.h\"\nint main_member;";
@@ -357,7 +364,10 @@ fn header_members_can_share_an_include_with_a_split_declaration() {
     with_structure(src, &[("start.h", "int first;\nint split =\n")], |u| {
         let p = u.at(after(src, "N {\n")).unwrap();
         assert_eq!(u.name(p.next), Some("first"));
-        assert_eq!(u.at(before(src, "#include")), Err(R::InsideDirective));
+        let p = u.at(before(src, "#include")).unwrap();
+        assert_eq!(p.prev, None);
+        assert_eq!(u.name(p.next), Some("first"));
+        assert_eq!(u.at(before(src, "#include") + 1), Err(R::NotMemberBoundary));
         assert_eq!(u.name(u.at(after(src, "3;")).unwrap().prev), Some("split"));
     });
 
@@ -549,4 +559,301 @@ fn carried_tags_are_not_separate_neighbours() {
         let p = u.at(before(src, "int after")).unwrap();
         assert_eq!(u.name(p.prev), Some("f"));
     });
+}
+
+fn preprocess_with_clang(clang: &str, dir: &std::path::Path, src: &str) -> Option<Vec<String>> {
+    let cpp = dir.join("probe.cpp");
+    std::fs::write(&cpp, src).unwrap();
+    let out = std::process::Command::new(clang)
+        .args(["-E", "-P", "-std=c++20", "-I"])
+        .arg(dir)
+        .arg(&cpp)
+        .output()
+        .ok()?;
+    assert!(
+        out.status.success(),
+        "{clang} -E failed:\n{}\nsource:\n{src}",
+        String::from_utf8_lossy(&out.stderr),
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    Some(text.split_whitespace().map(str::to_owned).collect())
+}
+
+fn preprocess_with_kiln(src: &str, headers: &[(&str, &str)]) -> Vec<String> {
+    let sm = SourceManager::new();
+    let i = Arc::new(Interner::new());
+    let main = sm.add_virtual("probe.cpp", src.to_owned()).unwrap();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let mut po = PpOptions::new(Std::Cxx20);
+    po.parser_pragmas = true;
+    let resolver =
+        headers.iter().fold(MemoryResolver::new(), |r, (name, text)| r.with_header(name, text));
+    let mut pp = Preprocessor::new(&sm, &engine, &i, po);
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(main);
+    let mut out = String::new();
+    kiln_pp::print::print_preprocessed(&mut pp, kiln_pp::print::PrintOptions::default(), &mut out);
+    assert_eq!(engine.error_count(), 0, "{src}: {:?}", sink.take());
+    out.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn wp4223_adjacent_directives_and_conditionals() {
+    // 1. Exact repro: adjacent #includes inside a namespace and #include after a declaration.
+    let src = "namespace legacy {\n#include \"a.h\"\n#include \"b.h\"\n}\n";
+    let headers = [("a.h", "int a1;\nint a2;\n"), ("b.h", "int b1;\nint b2;\n")];
+    with_structure(src, &headers, |u| {
+        let a_start = before(src, "#include \"a.h\"");
+        let a_eod = after(src, "#include \"a.h\"");
+        let b_start = before(src, "#include \"b.h\"");
+        let b_eod = after(src, "#include \"b.h\"");
+
+        let p = u.at(a_start).unwrap();
+        assert_eq!(u.name(Some(p.opening)), Some("legacy"));
+        assert_eq!(p.prev, None);
+        assert_eq!(u.name(p.next), Some("a1"));
+        for at in (a_start + 1)..a_eod {
+            assert_eq!(u.at(at), Err(R::InsideDirective), "a.h interior {at}");
+        }
+        for at in [a_eod, b_start] {
+            let p = u.at(at).unwrap();
+            assert_eq!(u.name(Some(p.opening)), Some("legacy"));
+            assert_eq!(u.name(p.prev), Some("a2"), "between a/b at {at}");
+            assert_eq!(u.name(p.next), Some("b1"), "between a/b at {at}");
+        }
+        for at in (b_start + 1)..b_eod {
+            assert_eq!(u.at(at), Err(R::InsideDirective), "b.h interior {at}");
+        }
+        let p = u.at(b_eod).unwrap();
+        assert_eq!(u.name(p.prev), Some("b2"));
+        assert_eq!(p.next, None);
+    });
+
+    let after_decl = "namespace legacy {\nint head;\n#include \"a.h\"\n}\n";
+    with_structure(after_decl, &headers, |u| {
+        let p = u.at(before(after_decl, "#include \"a.h\"")).unwrap();
+        assert_eq!(u.name(p.prev), Some("head"));
+        assert_eq!(u.name(p.next), Some("a1"));
+    });
+
+    // 2. Adjacent #define and #if/#else/#endif pairs, including skipped-branch guards.
+    let cond_src = "\
+namespace N {
+#define A 1
+#define B 2
+#if 1
+int live1;
+#else
+int dead1;
+#endif
+#if 0
+int dead2;
+#endif
+#if 1
+#if 0
+int dead3;
+#endif
+int live2;
+#endif
+}
+";
+    with_structure(cond_src, &[], |u| {
+        assert!(u.at(before(cond_src, "#define A")).is_ok());
+        assert!(u.at(after(cond_src, "#define A 1")).is_ok());
+        assert!(u.at(before(cond_src, "#define B")).is_ok());
+        assert!(u.at(after(cond_src, "#define B 2")).is_ok());
+        assert_eq!(u.at(before(cond_src, "define B")), Err(R::InsideDirective));
+
+        assert!(u.at(before(cond_src, "#if 1\nint live1")).is_ok());
+        assert!(u.at(after(cond_src, "#if 1")).is_ok());
+        // At #else's `#`: paste lands at the end of `#if 1` (live).
+        let p = u.at(before(cond_src, "#else")).unwrap();
+        assert_eq!(u.name(p.prev), Some("live1"));
+        // At #else's EOD and #endif's `#`: paste lands in skipped `#else`.
+        assert_eq!(u.at(after(cond_src, "#else")), Err(R::SkippedGroup));
+        let endif1 = before(cond_src, "#endif\n#if 0");
+        assert_eq!(u.at(endif1), Err(R::SkippedGroup));
+        assert!(u.at(endif1 + "#endif".len()).is_ok());
+
+        // #if 0 ... #endif:
+        assert!(u.at(before(cond_src, "#if 0\nint dead2")).is_ok());
+        assert_eq!(u.at(after(cond_src, "#if 0")), Err(R::SkippedGroup));
+        let endif2 = before(cond_src, "#endif\n#if 1\n#if 0");
+        assert_eq!(u.at(endif2), Err(R::SkippedGroup));
+        assert!(u.at(endif2 + "#endif".len()).is_ok());
+
+        // Nested #if 1 / #if 0 / #endif / int live2; / #endif:
+        let inner_endif = before(cond_src, "#endif\nint live2");
+        assert_eq!(u.at(inner_endif), Err(R::SkippedGroup));
+        assert!(u.at(inner_endif + "#endif".len()).is_ok());
+        let outer_endif = before(cond_src, "#endif\n}");
+        let p = u.at(outer_endif).unwrap();
+        assert_eq!(u.name(p.prev), Some("live2"));
+        assert_eq!(p.next, None);
+    });
+}
+
+#[test]
+fn wp4223_indented_continuations_comments_sof_eof_and_crlf() {
+    let headers = [("a.h", "int a1;\nint a2;\n"), ("b.h", "int b1;\nint b2;\n")];
+
+    // 1. Indented `#` directives.
+    let indented = "namespace N {\n  #include \"a.h\"\n\t#define K 1\n}\n";
+    with_structure(indented, &headers, |u| {
+        let line_start = before(indented, "  #include");
+        let hash = before(indented, "#include");
+        assert!(u.at(line_start).is_ok());
+        assert!(u.at(line_start + 1).is_ok());
+        let p = u.at(hash).unwrap();
+        assert_eq!(u.name(p.next), Some("a1"));
+        assert_eq!(u.at(hash + 1), Err(R::InsideDirective));
+        assert!(u.at(before(indented, "\t#define")).is_ok());
+        assert!(u.at(before(indented, "#define")).is_ok());
+        assert_eq!(u.at(before(indented, "#define") + 1), Err(R::InsideDirective));
+    });
+
+    // 2. `\`-continued directives and trailing comments (`//` vs `/* */`).
+    let cont = "\
+namespace N {
+#define F(x) \\
+  ((x) + 1)
+#define G 1 /* block */
+#define H 1 /* multi
+line */
+#define L 1 // line
+}
+";
+    with_structure(cont, &[], |u| {
+        let f_start = before(cont, "#define F");
+        let f_eod = after(cont, "((x) + 1)");
+        assert!(u.at(f_start).is_ok());
+        assert!(u.at(f_eod).is_ok());
+        for at in (f_start + 1)..f_eod {
+            assert_eq!(u.at(at), Err(R::InsideDirective), "continuation interior {at}");
+        }
+        assert!(u.at(before(cont, "#define G")).is_ok());
+        assert_eq!(u.at(before(cont, "/* block")), Err(R::InsideDirective));
+        assert_eq!(u.at(before(cont, "block")), Err(R::InsideComment));
+        assert!(u.at(after(cont, "/* block */")).is_ok());
+
+        assert_eq!(u.at(before(cont, "line */")), Err(R::InsideComment));
+        assert!(u.at(after(cont, "line */")).is_ok());
+
+        assert_eq!(u.at(after(cont, "// line")), Err(R::InsideComment));
+        assert!(u.at(after(cont, "// line\n")).is_ok());
+    });
+
+    // 3. Directive at start of file and directive at EOF with no trailing newline.
+    let sof_eof = "#include \"a.h\"\n#define TAIL 1";
+    with_structure(sof_eof, &headers, |u| {
+        let p = u.at(0).unwrap();
+        assert_eq!(p.opening, u.ast.tu);
+        assert_eq!(p.prev, None);
+        assert_eq!(u.name(p.next), Some("a1"));
+        assert_eq!(u.at(1), Err(R::InsideDirective));
+        assert!(u.at(after(sof_eof, "#include \"a.h\"")).is_ok());
+        assert!(u.at(before(sof_eof, "#define TAIL")).is_ok());
+        let p = u.at(sof_eof.len()).unwrap();
+        assert_eq!(u.name(p.prev), Some("a2"));
+        assert_eq!(p.next, None);
+    });
+
+    let inc_eof = "#include \"a.h\"";
+    with_structure(inc_eof, &headers, |u| {
+        assert_eq!(u.name(u.at(0).unwrap().next), Some("a1"));
+        assert_eq!(u.name(u.at(inc_eof.len()).unwrap().prev), Some("a2"));
+        for at in 1..inc_eof.len() {
+            assert_eq!(u.at(at), Err(R::InsideDirective));
+        }
+    });
+
+    // Directive at EOF ending with `\` would splice the paste's leading `\n`.
+    let splice_eof = "#define S 1 \\";
+    with_structure(splice_eof, &[], |u| {
+        assert!(u.at(0).is_ok());
+        assert_eq!(u.at(splice_eof.len()), Err(R::InsideDirective));
+    });
+
+    // CRLF directive: `start` and `eod` (before `\r\n`) are Ok; between `\r` and `\n` is refused.
+    let crlf = "namespace N {\r\n#include \"a.h\"\r\n#include \"b.h\"\r\n}\r\n";
+    with_structure(crlf, &headers, |u| {
+        assert!(u.at(before(crlf, "#include \"a.h\"")).is_ok());
+        let a_eod = after(crlf, "#include \"a.h\"");
+        assert!(u.at(a_eod).is_ok());
+        assert_eq!(u.at(a_eod + 1), Err(R::InsideDirective));
+        assert!(u.at(before(crlf, "#include \"b.h\"")).is_ok());
+    });
+}
+
+#[test]
+fn wp4223_admitted_directive_pastes_match_clang_preprocess() {
+    let dir = scratch::scratch("placement-wp4223-clang-pp");
+    let headers = [("a.h", "int a1;\n"), ("b.h", "int b1;\n")];
+    for (name, text) in headers {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let cases: &[(&str, &str)] = &[
+        ("adjacent_includes", "namespace legacy {\n#include \"a.h\"\n#include \"b.h\"\n}\n"),
+        ("adjacent_defines", "namespace N {\n#define A 1\n#define B 2\n}\n"),
+        ("if_else_endif", "namespace N {\n#if 1\nint x;\n#else\nint y;\n#endif\n}\n"),
+        ("indented_hash", "namespace N {\n  #include \"a.h\"\n\t#define K 1\n}\n"),
+        ("continuation", "namespace N {\n#define F(x) \\\n  x\nint z = F(1);\n}\n"),
+        ("trailing_block_comment", "namespace N {\n#define C 1 /* ok */\nint v = C;\n}\n"),
+        ("start_and_eof_no_nl", "#include \"a.h\"\n#define TAIL 1"),
+        ("include_at_eof_no_nl", "#include \"a.h\""),
+    ];
+
+    for &(label, src) in cases {
+        with_structure(src, &headers, |u| {
+            let mut checked = 0usize;
+            for at in 0..=src.len() {
+                let Ok(pos) = u.at(at) else { continue };
+                checked += 1;
+                let mut edited = src.to_owned();
+                edited.insert_str(at, "\nint paste_marker;\n");
+
+                with_structure(&edited, &headers, |p| {
+                    let found: Vec<_> = p
+                        .ast
+                        .decl_extents
+                        .iter()
+                        .map(|(d, _)| d)
+                        .filter(|&d| p.name(Some(d)) == Some("paste_marker"))
+                        .collect();
+                    assert_eq!(found.len(), 1, "{label} offset {at}: {pos:?}\n{edited}");
+                    let parent = p.ast.decls.lexical_ctx(found[0]);
+                    assert_eq!(
+                        p.name(parent),
+                        u.name(Some(pos.opening)),
+                        "{label} offset {at}: wrong opening\n{edited}",
+                    );
+                });
+
+                let kiln_toks = preprocess_with_kiln(&edited, &headers);
+                assert!(
+                    kiln_toks.windows(2).any(|w| w == ["int", "paste_marker;"]),
+                    "{label} offset {at}: paste_marker lost in kiln -E: {kiln_toks:?}\n{edited}",
+                );
+                for cc in &clangs {
+                    let clang_toks = preprocess_with_clang(cc, dir.as_ref(), &edited).unwrap();
+                    assert_eq!(
+                        kiln_toks, clang_toks,
+                        "{label} offset {at}: kiln -E != {cc} -E\n{edited}",
+                    );
+                }
+            }
+            assert!(checked >= 2, "{label}: expected admitted boundary offsets");
+        });
+    }
 }

@@ -1769,6 +1769,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4046 | placement_admissible query for namespace-view pastes | WP-4032 | done (#1092) |
 | WP-4045 | ns view PR B: PP2 macro state, PP3 position builtins, macro event index, new refusal reasons | WP-4032 | done (#1102) |
 | WP-4076 | ns view: wire or remove the paste floor parameter of the tally harness (after WP-4065 P1-P3) | WP-4045 | open |
+| WP-4223 | `placement_admissible`: admit directive-boundary offsets (`at == start` and logical `at == end` under newline-on-each-side contract, with conditional-closer liveness and `\`/CRLF/comment guards) | WP-4178 | done |
 | WP-4033 | namespace view: reusable view session, so `NsCounterfactual`/`View` indexes are built once per view, not per query (measured on LLVM lib/Support + lib/IR: 282 us/query, 64.6 ms/view average, 638 ms worst) | WP-3848 | open |
 | WP-3872 | designator query: parse a qualified declarator-id (optionally with a parameter clause) at the end of the unit and return the designated declarations by the [dcl.meaning]/1 redeclaration lookup (inline namespaces, templates), hidden friends opt-in; errors as values | WP-3848 | open |
 | WP-3878 | insertion anchor for `NsCounterfactual` `add` (before or after a given declaration or namespace block), so an added declaration or directive gets an exact point of declaration; such queries refuse with `NotRecomputed` today | WP-3848 | open |
