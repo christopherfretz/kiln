@@ -147,6 +147,7 @@ impl Sema<'_, '_> {
             f.sfinae = Some(true);
         }
         self.push_sfinae_state();
+        let written_attempt = self.begin_written_partial_attempt();
         let mut d = DeducedArgs::new(list.depth, n);
         d.params = Some(list.params);
         // [temp.deduct.type]/20 (second sentence), [temp.spec.partial.match]/2:
@@ -218,6 +219,7 @@ impl Sema<'_, '_> {
         if let Some(k) = key {
             let _ = self.key_scope_close(k, r.is_some());
         }
+        self.end_written_partial_attempt(written_attempt, r.is_some());
         r
     }
 
@@ -557,7 +559,11 @@ impl Sema<'_, '_> {
     }
 
     /// [`Self::partial_args_match`] without the suspension.
-    #[allow(clippy::too_many_arguments, reason = "the match's state")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "substitution, roots and matching use the same argument list"
+    )]
     fn partial_args_match_in(
         &mut self,
         p: &kiln_ast::templates::PartialSpecInfo,
@@ -580,8 +586,8 @@ impl Sema<'_, '_> {
         let mut has_expr = packed;
         let mut expanded = false;
         let mut failed = false;
-        {
-            let mut s = Substituter::new(self, &args);
+        let scope = (!ordering).then(|| self.partial_arg_scope(p.partial, loc)).flatten();
+        let mut subst = |s: &mut Substituter<'_, '_, '_>| {
             for &a in &written {
                 let before = out.len();
                 if let Some(i) = s.sema.bare_nttp_index(a, depth) {
@@ -618,6 +624,12 @@ impl Sema<'_, '_> {
                     bounds.push((before, out.len()));
                 }
             }
+        };
+        let mut sub = Substituter::new(self, &args);
+        if let Some(scope) = scope {
+            sub.with_partial_written_scope(scope, subst);
+        } else {
+            subst(&mut sub);
         }
         self.ast.templates.dependent_depth = saved;
         if failed {

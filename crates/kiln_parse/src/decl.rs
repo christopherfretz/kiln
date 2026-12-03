@@ -141,7 +141,7 @@ impl Parser<'_, '_> {
     /// a precompiled prefix stops here (spec/parse.md "Snapshots").
     pub(crate) fn parse_top_level_declarations(&mut self) {
         while !self.at_eof() {
-            self.parse_external_declaration();
+            self.parse_external_declaration_at(true);
             let tu = self.s.ast.tu;
             self.s.ast.decls.end_top_level_decl(tu);
             self.s.end_top_level_closures();
@@ -158,6 +158,8 @@ impl Parser<'_, '_> {
     pub(crate) fn end_translation_unit(&mut self) {
         self.take_fp_pragmas(FpAt::File);
         self.flush_fp_pragmas();
+        self.take_unused_pragmas();
+        self.flush_unused_pragmas();
         self.module_flush();
         // [temp.point]/7: the end of the translation unit is a point of
         // instantiation of every pending definition.
@@ -202,6 +204,10 @@ impl Parser<'_, '_> {
 
     /// A declaration at namespace scope ([dcl.pre] declaration).
     pub fn parse_external_declaration(&mut self) {
+        self.parse_external_declaration_at(false);
+    }
+
+    fn parse_external_declaration_at(&mut self, top_level: bool) {
         if self.mods.is_some() {
             // Modules: directive events first, then the cross-unit
             // deduplication (spec/modules.md §4, §6).
@@ -209,7 +215,7 @@ impl Parser<'_, '_> {
                 return;
             };
             self.ext_lead();
-            self.parse_external_declaration_inner();
+            self.parse_external_declaration_inner(top_level);
             self.ext_drop_lead();
             self.s.act_on_end_abbreviated();
             self.s.end_ref_mark_notes();
@@ -222,7 +228,7 @@ impl Parser<'_, '_> {
         // The declaration's first token (spec/ast.md §19): taken by the
         // construct that declares, dropped if none does.
         self.ext_lead();
-        self.parse_external_declaration_inner();
+        self.parse_external_declaration_inner(top_level);
         self.ext_drop_lead();
         // An abbreviated function template's invented head ends with its
         // declaration ([dcl.fct]/22).
@@ -259,15 +265,20 @@ impl Parser<'_, '_> {
         }
     }
 
-    fn parse_external_declaration_inner(&mut self) {
+    fn parse_external_declaration_inner(&mut self, top_level: bool) {
         if !self.stack_ok() {
+            return;
+        }
+        if top_level {
+            self.take_unused_pragmas();
+        } else if self.reject_unused_pragmas_unqualified_id() {
             return;
         }
         // `__extension__ declaration` (libstdc++ `__extension__ asm(...)`,
         // `__extension__ template<> struct ...`): the declaration that
         // follows, with extension diagnostics silenced.
         if self.enter_extension() {
-            self.parse_external_declaration_inner();
+            self.parse_external_declaration_inner(false);
             self.leave_extension(true);
             return;
         }
@@ -507,6 +518,7 @@ impl Parser<'_, '_> {
             self.parse_external_declaration();
         }
         self.take_fp_pragmas(FpAt::File);
+        self.reject_unused_pragmas_unqualified_id();
         // The namespace's visibility scope ends at its `}`, before a
         // `#pragma GCC visibility` right after it is lexed.
         let end = self.loc();
@@ -651,6 +663,7 @@ impl Parser<'_, '_> {
                 self.parse_external_declaration();
             }
             self.take_fp_pragmas(FpAt::File);
+            self.reject_unused_pragmas_unqualified_id();
             self.expect_closing(Punct::RBrace, Punct::LBrace, open);
             self.ext_body(ls, open);
         } else {
@@ -1163,7 +1176,19 @@ impl Parser<'_, '_> {
         // decl-specifier: (its position, the token index after it, its
         // attributes).
         let mut trailing: Option<(Loc, usize, Vec<AttrId>)> = None;
+        let record_type_refs = ctx == DeclaratorContext::File && self.s.records_written_refs();
+        let mut before_specifier = (None, self.s.ast.written_refs.len());
         loop {
+            if record_type_refs {
+                // The preceding iteration consumed a specifier. Keep the
+                // names of the base type apart from surrounding attributes
+                // that can spell the same interned dependent type.
+                let end = self.s.ast.written_refs.len();
+                if ds.base_loc != before_specifier.0 {
+                    ds.type_specifier_refs = before_specifier.1..end;
+                }
+                before_specifier = (ds.base_loc, end);
+            }
             let loc = self.loc();
             // clang `ParseDeclarationSpecifiers`: libstdc++'s `static const
             // bool __is_signed;` reverts that trait keyword.
@@ -1245,15 +1270,15 @@ impl Parser<'_, '_> {
                 }
                 continue;
             }
-            if !ds.has_type_specifier()
-                && self.template_scope_end(self.pos()).is_some()
-                && !self.at_special_declarator(ctx, ds.friend.is_some())
-            {
-                // `X<A>::name` / `td::name` whose scope the lookahead
-                // cannot look into: parse the scope first. Not
-                // `X<T*>::X(`, a constructor of a partial specialization:
-                // the declarator parses its scope, entering it.
-                self.annotate_template_scope();
+            if !ds.has_type_specifier() && !self.at_special_declarator(ctx, ds.friend.is_some()) {
+                let _ = self.promote_annotated_scope_here();
+                if self.template_scope_end(self.pos()).is_some() {
+                    // `X<A>::name` / `td::name` whose scope the lookahead
+                    // cannot look into: parse the scope first. Not
+                    // `X<T*>::X(`, a constructor of a partial specialization:
+                    // the declarator parses its scope, entering it.
+                    self.annotate_template_scope();
+                }
             }
             if self.decltype_scope_end(self.pos()).is_some() || self.at_decltype_scope() {
                 // `decltype(e)::name` (WP-119); after a type specifier it
@@ -3646,6 +3671,7 @@ impl Parser<'_, '_> {
         let open = self.bump().span.lo;
         self.s.act_on_start_enum_definition(e);
         while !self.at(Punct::RBrace) && !self.at_eof() {
+            self.reject_unused_pragmas_expected("identifier");
             let Some(name) = self.ident() else {
                 // An enumerator cannot start with an attribute
                 // ([dcl.enum]/1: they follow its name); like clang, resume
@@ -3670,6 +3696,7 @@ impl Parser<'_, '_> {
             let en_amark_end = self.s.ast.clause_extents.attr_mark();
             let mut init = None;
             if self.eat(Punct::Equal).is_some() {
+                self.reject_unused_pragmas_expected("expression");
                 init = self.parse_constant_expr();
                 if init.is_none() {
                     self.skip_until(&[Punct::Comma, Punct::RBrace], false, false);
@@ -3689,6 +3716,9 @@ impl Parser<'_, '_> {
                 self.ext_name_span(en, Loc::INVALID, Span::new(loc, name_hi));
                 self.ext_finish_inner(Some(en), loc);
             }
+            self.reject_unused_pragmas_expected(
+                "'= constant-expression' or end of enumerator definition",
+            );
             if self.eat_enumerator_comma().is_none() {
                 if !self.at(Punct::RBrace) {
                     let d = self.s.diag(DiagId::parse_expected, self.loc()).arg("',' or '}'");
@@ -3698,6 +3728,7 @@ impl Parser<'_, '_> {
                 break;
             }
         }
+        self.reject_unused_pragmas_expected("identifier");
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         self.ext_body(Some(e), open);
         // clang `ParseEnumBody`: GNU attributes after the `}` appertain to
@@ -4991,6 +5022,7 @@ impl Parser<'_, '_> {
             let first = Some(needs_typename && params.is_empty());
             let saved_recovery = std::mem::replace(&mut self.param_recovery, first);
             let wmark = self.s.written_ref_mark();
+            let promoted_mark = self.promoted_wrefs.len();
             let specs_pos = self.pos();
             let mut ds = self.parse_decl_specifiers(DeclaratorContext::Prototype);
             let specs_end = self.ext_specs_end(specs_pos);
@@ -5001,10 +5033,12 @@ impl Parser<'_, '_> {
             }
             self.param_typename = saved;
             if std::mem::take(&mut self.param_abort) {
+                self.promoted_wrefs.truncate(promoted_mark);
                 d.invalid = true;
                 break;
             }
             if ds.is_empty() {
+                self.promoted_wrefs.truncate(promoted_mark);
                 // clang `err_missing_param`: the clause ends here and the
                 // caller's missing `)` skips the rest; the declarator
                 // stays valid (`template int v<char>(1);` then names a
@@ -5085,6 +5119,7 @@ impl Parser<'_, '_> {
             }
             p.range = (start, self.prev_end());
             self.s.claim_written_refs(wmark, p.decl);
+            self.claim_promoted_wrefs_since(promoted_mark, p.decl);
             // A parameter's range ends before its `,` or `)` (spec/ast.md
             // §19.3); a default argument is part of it.
             if self.ext_on() {
@@ -6292,7 +6327,7 @@ impl Parser<'_, '_> {
             QualType::ERROR
         } else {
             let t = self.s.type_from_declspec_at(ds, d.name_loc());
-            self.s.rebuild_in_current_instantiation(t, d)
+            self.s.rebuild_in_current_instantiation(t, d, ds.type_specifier_refs.clone())
         }
     }
 

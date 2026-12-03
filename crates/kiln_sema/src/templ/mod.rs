@@ -538,6 +538,10 @@ pub struct TemplState {
     /// Where each dependent type and nested-name-specifier component was
     /// written, sorted (§5.8; [`Sema::written_loc`]).
     pub(crate) written_locs: kiln_source::fx::FxHashMap<written::WrittenKey, Vec<Loc>>,
+    /// Closing `>` of each written class or variable partial
+    /// specialization's template-id (WP-4193). Its declaration location
+    /// supplies the opening bound for written-reference substitution.
+    pub(crate) partial_arg_ends: kiln_source::fx::FxHashMap<DeclId, Loc>,
     /// The dependent parameters of each function type written inside
     /// another declarator (`T (*)(U)`, a template argument's, a type-id's),
     /// by (adjusted type, index), sorted by location: substitution checks

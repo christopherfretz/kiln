@@ -1967,8 +1967,9 @@ impl Preprocessor<'_, '_> {
     /// (`-fkiln-source-path-style=gcc`, spec/reflection.md §3.9), as libcpp
     /// builds it: an absolute header name as written; a header found in a
     /// search directory by the directory as given joined with the name
-    /// (`r.path`, the same join); one found relative to its includer by the
-    /// includer's GCC spelling up to its last `/` followed by the name
+    /// (the requested path, or `r.path` when the joins agree); one found
+    /// relative to its includer by the includer's GCC spelling up to its
+    /// last `/` followed by the name
     /// (`inc//a.h` includes `"../b.h"` as `inc//../b.h`). A header found in
     /// a system directory may be canonicalized
     /// ([`SourceManager::set_gcc_file_name`]); so may one found relative to
@@ -1977,10 +1978,15 @@ impl Preprocessor<'_, '_> {
     /// `#include` looked up relative to that directory (`cur_sys`: found in
     /// a system directory, included from a system header, or after
     /// `#pragma GCC system_header`), and caches the answer by the
-    /// directory's spelling. `r.path` must stay the search directory as
-    /// given joined with the name: GCC keeps a doubled trailing slash
-    /// (`-I inc//` gives `inc//a.h`).
-    fn record_gcc_file_name(&mut self, req: &IncludeRequest, r: &ResolvedInclude, cur_sys: bool) {
+    /// directory's spelling. GCC keeps a doubled trailing slash in the
+    /// requested search directory (`-I inc//` gives `inc//a.h`).
+    fn record_gcc_file_name(
+        &mut self,
+        req: &IncludeRequest,
+        r: &ResolvedInclude,
+        requested_path: Option<&str>,
+        cur_sys: bool,
+    ) {
         let name = req.name.as_str();
         let relative = !name.starts_with('/') && r.lookup_index.is_none();
         let (path, system_dir) = match req.includer {
@@ -1991,8 +1997,8 @@ impl Preprocessor<'_, '_> {
                 (format!("{dir}{name}"), sys)
             }
             _ if name.starts_with('/') => (name.to_owned(), false),
-            _ => match &r.path {
-                Some(p) => (p.clone(), r.system),
+            _ => match requested_path.or(r.path.as_deref()) {
+                Some(p) => (p.to_owned(), r.system),
                 None => return,
             },
         };
@@ -2094,7 +2100,7 @@ impl Preprocessor<'_, '_> {
             directive_span: name.tok.span,
         };
         let res = self.resolve_include(&req);
-        self.callbacks.inclusion_directive(&req, res.as_ref());
+        self.callbacks.inclusion_directive(&req, res.as_ref().map(|(r, _)| r));
         if self.opts.dump_includes {
             self.queue(Marker::Include {
                 span: name.tok.span,
@@ -2103,7 +2109,7 @@ impl Preprocessor<'_, '_> {
                 angled,
             });
         }
-        let Some(r) = res else {
+        let Some((r, requested_path)) = res else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
             // `-MG`: a generated header; the dependency callbacks saw it.
             if !self.opts.suppress_include_not_found {
@@ -2119,7 +2125,7 @@ impl Preprocessor<'_, '_> {
         let extern_c = r.extern_c || cur_c;
         let system = r.system || cur_sys || extern_c;
         if self.sm.source_path_style() == kiln_source::SourcePathStyle::Gcc {
-            self.record_gcc_file_name(&req, &r, cur_sys);
+            self.record_gcc_file_name(&req, &r, requested_path.as_deref(), cur_sys);
         }
         // clang `IncludeLimitReached`: after the depth limit was hit (an
         // include cycle), a file already entered is not entered again.
@@ -2359,7 +2365,7 @@ impl Preprocessor<'_, '_> {
         let found = {
             crate::profile::time!(t_has_include_ns);
             let r = self.resolve_include(&req);
-            if let (Some(rec), Some(r)) = (self.record.as_deref_mut(), &r)
+            if let (Some(rec), Some((r, _))) = (self.record.as_deref_mut(), &r)
                 && let Some(e0) = e0
             {
                 let from_macro = rec.exp_count() > e0;
@@ -2876,6 +2882,9 @@ impl Preprocessor<'_, '_> {
         let at = u32::try_from(at.min(text.len())).unwrap_or(off);
         self.sm.add_line_directive(file, at, line, name);
         let loc = base.with_offset(at);
+        if self.in_args.is_none() && self.predef_file != Some(file) && !self.is_builtin_file(file) {
+            self.record_macro_history_line_reset(self.dir_hash, loc);
+        }
         if kind.is_some() {
             self.sm.set_file_kind(loc, crate::preprocessor::file_kind(system, extern_c));
         }

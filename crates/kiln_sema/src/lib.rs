@@ -170,6 +170,7 @@ mod vla;
 mod weak_import;
 mod written_keys;
 mod written_marks;
+mod written_memos;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -284,6 +285,9 @@ pub struct Sema<'a, 'sm> {
     /// The current section of each `#pragma clang section` kind
     /// ([`section`]).
     pub(crate) clang_sections: section::ClangSections,
+    /// Active `#pragma clang optimize off` location (clang's
+    /// `OptimizeOffBegin`; `None` when optimization is on).
+    pub(crate) optimize_off: Option<Loc>,
     /// The known `no_sanitize("...")` arguments clang does not allow on a
     /// global variable, by attribute: warned about once the subject is
     /// known to be one (WP-675; `class_b_attrs`).
@@ -1031,6 +1035,10 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The written-reference owner while deducing an alias guide.
+    pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// Live-cache provenance for alias substitution and constraints.
+    pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
     /// marks off.
     pub(crate) lmarks: written_marks::LookupMarks,
@@ -1674,6 +1682,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             layout_cache: kiln_abi::LayoutCache::default(),
             sections: kiln_source::fx::FxHashMap::default(),
             clang_sections: section::ClangSections::default(),
+            optimize_off: None,
             no_sanitize_not_global: kiln_source::fx::FxHashMap::default(),
             attr_spellings: kiln_source::fx::FxHashMap::default(),
             traits: templ::builtins::TraitState::default(),
@@ -1851,6 +1860,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            alias_guide_scope: None,
+            written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),

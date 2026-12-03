@@ -293,6 +293,36 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records a lookup resolved while rebuilding an out-of-line member's
+    /// leading type. The written spelling and declaration claim stay on
+    /// the same entry.
+    pub(crate) fn resolve_written_ci_name(
+        &mut self,
+        id: WrittenRefId,
+        node: Option<PatternNode>,
+        entity: DeclId,
+        found: Option<DeclId>,
+        expr: Option<ExprId>,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let r = *refs.get(id);
+        if r.flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let found = found.filter(|&d| d != entity);
+        refs.set_target(id, Some(entity), found, r.flags & !(REF_DEPENDENT | REF_UNRESOLVED));
+        if let Some(node) = node {
+            refs.forget_pattern_node(node, id);
+        }
+        if let Some(e) = expr {
+            self.maybe_mark_would_be_dependent(id, e);
+            self.finish_written_name_lookup(id, e);
+        } else {
+            self.fill_written_provenance(id);
+        }
+        self.mark_written_ref_now(id);
+    }
+
     fn written_expr_would_be_dependent(
         &self,
         e: ExprId,
@@ -2994,6 +3024,24 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.claim(m, d);
             }
             self.claim_closures(m.decls, d);
+        }
+    }
+
+    /// Declaration `d` claims the written-reference entries in `entries` and
+    /// token-less rows in `token_less` recorded during a pre-annotated
+    /// lookahead scope (WP-4149).
+    #[inline]
+    pub fn claim_written_ref_range(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: Option<DeclId>,
+    ) {
+        if let Some(d) = d
+            && self.records_written_refs()
+        {
+            self.ast.written_refs.claim_range(entries, token_less, decls, d);
         }
     }
 

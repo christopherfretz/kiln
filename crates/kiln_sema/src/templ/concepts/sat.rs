@@ -170,8 +170,13 @@ impl Sema<'_, '_> {
             || (local_member_fixed
                 && !self.levels_dependent(levels)
                 && self.inst.concepts.partial_access.is_none());
+        let alias_rows = self.records_written_refs()
+            && self.kind_of(tmpl) == kiln_ast::decl::DeclKind::TypeAliasTemplate;
         if cacheable && let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
+            if alias_rows && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned() {
+                self.replay_alias_written_memo(&facts, tmpl);
+            }
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
             }
@@ -194,7 +199,9 @@ impl Sema<'_, '_> {
         }
         let printed = self.diags.error_count();
         let sfinae_before = self.sfinae_errors();
+        let memo = alias_rows && cacheable && self.begin_alias_written_memo(tmpl);
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
+        let facts = self.finish_alias_written_memo(memo);
         if cacheable {
             self.inst.concepts.checking.pop();
         }
@@ -212,6 +219,9 @@ impl Sema<'_, '_> {
         };
         if cacheable && cache_ok {
             self.inst.concepts.sat_cache.insert(key, id);
+            if let Some(facts) = facts {
+                self.written_memos.satisfaction.insert(key, facts);
+            }
         }
         id
     }
@@ -584,12 +594,17 @@ impl Sema<'_, '_> {
                 levels.levels.iter().map(|l| self.ast.types.canonical_args(l.args)).collect();
             (e, args)
         });
+        let alias_rows = self.records_written_refs()
+            && self.kind_of(entity) == kiln_ast::decl::DeclKind::TypeAliasTemplate;
         if let Some(k) = &key
             && let Some((ok, r)) = self.inst.concepts.atom_cache.get(k)
         {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
+            if alias_rows && let Some(facts) = self.written_memos.atom.get(k).cloned() {
+                self.replay_alias_written_memo(&facts, entity);
+            }
             // Satisfied or not by an earlier unit of an evaluation
             // session's run: this check reaches it (spec/eval-session.md
             // §5.1 `Atom`).
@@ -604,7 +619,9 @@ impl Sema<'_, '_> {
         let errors = self.errors_so_far();
         let mut mine = Vec::new();
         let window = key.as_ref().and_then(|_| self.sess_unit_begin_frameless());
+        let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let ok = self.sat_atom_uncached(entity, e, levels, &mut mine);
+        let facts = self.finish_alias_written_memo(memo);
         if window.is_some()
             && let Some(k) = &key
         {
@@ -615,6 +632,9 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
+            if let Some(facts) = facts {
+                self.written_memos.atom.insert(k.clone(), facts);
+            }
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }
         recs.extend(mine);

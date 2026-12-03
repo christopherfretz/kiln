@@ -205,7 +205,11 @@ impl Sema<'_, '_> {
         // default template arguments and constraints record rows keyed by
         // the template itself: a substitution that succeeds keeps them
         // (spec/ast.md §18.9.2).
-        let keep_own = kind == FrameKind::MetaSubstitution;
+        // A non-template guide's alias check also keeps its written
+        // alias template as the owner because there is no specialization.
+        let keep_own = kind == FrameKind::MetaSubstitution
+            || (kind == FrameKind::DeducedArgSubstitution
+                && self.kind_of(ft) == DeclKind::TypeAliasTemplate);
         self.in_sfinae_frame(kind, ft, args, loc, held, keep_own, f)
     }
 
@@ -1580,26 +1584,43 @@ impl Sema<'_, '_> {
                     f.args = Some(sugared);
                     return Err(f);
                 }
-                // [over.match.class.deduct]/3: a guide formed for an alias
-                // template is constrained on the alias template's
-                // arguments being deducible from its return type.
-                if let Some(&(alias, rhs)) = self.templ.ctad_alias.get(&ft) {
+                // [over.match.class.deduct]/3: check the inherited and
+                // current alias deducibility constraints in that order.
+                if self.templ.ctad_alias.contains_key(&ft) {
                     let ty = self.ast.decls.get(spec).ty().unwrap_or(QualType::ERROR);
                     let ret = self
                         .ast
                         .types
                         .proto(ty)
                         .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret);
-                    if !self.alias_deducible(alias, rhs, ret) {
-                        let at = self.ast.decls.get(ft).loc();
-                        let n = self.decl_name_str(self.ast.decls.get(alias).name());
-                        let why = self
-                            .diag(DiagId::note_alias_not_deducible, at)
-                            .arg(n)
-                            .arg(self.ty_arg(ret));
-                        let mut f = DeductionFailure::new(Tdk::ConstraintsNotSatisfied, d);
+                    for (alias, rhs) in self.alias_guide_constraints(ft) {
+                        let Err(failure) =
+                            self.check_alias_guide_deducibility(alias, rhs, ret, Some(spec), loc)
+                        else {
+                            continue;
+                        };
+                        let at = self.alias_guide_loc(alias);
+                        let (tdk, diag) = if let Some(error) = failure {
+                            if self.clang_compat < 22 {
+                                (Tdk::SubstitutionFailure, *error)
+                            } else {
+                                let message = format!(": {}", error.message_at(self.clang_compat));
+                                let why = self
+                                    .diag(DiagId::note_substituted_constraint_ill_formed, at)
+                                    .arg(message);
+                                (Tdk::ConstraintsNotSatisfied, why)
+                            }
+                        } else {
+                            let n = self.decl_name_str(self.ast.decls.get(alias).name());
+                            let why = self
+                                .diag(DiagId::note_alias_not_deducible, at)
+                                .arg(n)
+                                .arg(self.alias_guide_failed_type(alias, ret));
+                            (Tdk::ConstraintsNotSatisfied, why)
+                        };
+                        let mut f = DeductionFailure::new(tdk, d);
                         f.args = (!self.ast.types.args(sugared).is_empty()).then_some(sugared);
-                        f.diag = Some(why);
+                        f.diag = Some(diag);
                         return Err(f);
                     }
                 }

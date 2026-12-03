@@ -11,7 +11,7 @@ use kiln_ast::types::{
     TemplateName, TypeKind, TypeView,
 };
 use kiln_ast::{DeclHead, DeclId, ExprId, NnsId, QualType};
-use kiln_diag::DiagId;
+use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -72,6 +72,12 @@ pub(crate) struct InheritedGuide {
     /// deducibility constraint names. `None`: the return type is `R`,
     /// mapped to `CC<R>::type` when the guide is selected.
     pub(crate) source_ret: Option<QualType>,
+}
+
+/// Where an alias guide's deduced template-id failed to form.
+enum AliasGuideFailure {
+    Arguments,
+    DefiningType,
 }
 
 /// The signature of an implicit guide being formed.
@@ -1530,28 +1536,126 @@ impl Sema<'_, '_> {
             .then_some((t, rhs))
     }
 
-    /// True if the template arguments of alias template `alias`
-    /// (defining-type-id `rhs`) are deducible from `ty`
-    /// ([over.match.class.deduct]/3, clang `__is_deducible`).
+    /// Deduces the parameters of `alias` (or a class template with
+    /// inherited constructors) by matching its written type against `ty`.
+    fn alias_guide_arguments(
+        &mut self,
+        alias: DeclId,
+        rhs: QualType,
+        ty: QualType,
+    ) -> Option<(Vec<DeclId>, DeducedArgs)> {
+        use crate::templ::deduce::TdfFlags;
+        let head = self.head_template(alias);
+        let params = self.template_params(head);
+        let mut deduced = DeducedArgs::new(self.template_param_depth(head), params.len());
+        deduced.loc = self.ast.decls.get(alias).loc();
+        (self.deduce(rhs, ty, TdfFlags::NONE, &mut deduced) == Tdk::Success)
+            .then_some((params, deduced))
+    }
+
+    /// The shape check for a class template's inherited constructor guides.
+    /// This can run on a dependent base before a candidate exists.
     pub(crate) fn alias_deducible(&mut self, alias: DeclId, rhs: QualType, ty: QualType) -> bool {
-        use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
-        let Some(info) = self.ast.template_info(alias).copied() else { return false };
-        let list = *self.ast.templates.param_list(info.params);
-        let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(list.params).collect();
-        let mut d = DeducedArgs::new(list.depth, params.len());
-        d.loc = self.ast.decls.get(alias).loc();
-        if self.deduce(rhs, ty, TdfFlags::NONE, &mut d) != Tdk::Success {
-            return false;
-        }
-        // A parameter left undeduced is deducible when it is a pack or has
-        // a default argument (the partial-specialization match of /4 goes
-        // through [temp.deduct.general]/5: undeduced parameters take their
-        // defaults; clang's FinishTemplateArgumentDeduction, GCC PR99008).
-        d.args.iter().zip(&params).all(|(a, &p)| {
-            !matches!(a.view(), ArgView::Null)
-                || self.ast.template_parm(p).is_some_and(|i| i.pack)
-                || self.template_default(p).is_some()
+        self.alias_guide_arguments(alias, rhs, ty).is_some_and(|(params, deduced)| {
+            deduced.args.iter().zip(params).all(|(a, p)| {
+                !matches!(a.view(), ArgView::Null)
+                    || self.is_pack_decl(p)
+                    || self.template_default(p).is_some()
+            })
         })
+    }
+
+    /// Checks [over.match.class.deduct]/3's deducibility constraint once the
+    /// candidate returns a concrete type. Matching the alias's defining
+    /// type is only the deduction step. The deduced template-id must also
+    /// accept omitted arguments, satisfy constraints, and instantiate its
+    /// written defining type (including any alias it names).
+    pub(super) fn check_alias_guide_deducibility(
+        &mut self,
+        alias: DeclId,
+        rhs: QualType,
+        ty: QualType,
+        guide: Option<DeclId>,
+        loc: Loc,
+    ) -> Result<(), Option<Box<Diag>>> {
+        if self.kind_of(alias) != DeclKind::TypeAliasTemplate {
+            return self.alias_deducible(alias, rhs, ty).then_some(()).ok_or(None);
+        }
+        let template = guide
+            .and_then(|g| self.ast.spec_info(g).map(|(_, info)| info.template))
+            .unwrap_or(alias);
+        let result = self.in_sfinae(FrameKind::DeducedArgSubstitution, template, None, loc, |s| {
+            s.with_written_alias_guide(alias, guide, |s| {
+                s.instantiate_deduced_alias(alias, rhs, ty, loc)
+            })
+        });
+        match result {
+            Some((Ok(()), Ok(()))) => Ok(()),
+            Some((Err(AliasGuideFailure::DefiningType), Err(Some(diag))))
+                if diag.id() != Some(DiagId::sema_template_constraints_not_satisfied) =>
+            {
+                Err(Some(Box::new(diag)))
+            }
+            _ => Err(None),
+        }
+    }
+
+    /// Fills undeduced arguments in declaration order, then forms the
+    /// explicit alias template-id with the normal argument and RHS checks.
+    fn instantiate_deduced_alias(
+        &mut self,
+        alias: DeclId,
+        rhs: QualType,
+        ty: QualType,
+        loc: Loc,
+    ) -> Result<(), AliasGuideFailure> {
+        let (params, mut deduced) =
+            self.alias_guide_arguments(alias, rhs, ty).ok_or(AliasGuideFailure::Arguments)?;
+        for (i, p) in params.into_iter().enumerate() {
+            if !matches!(deduced.args[i].view(), ArgView::Null) {
+                continue;
+            }
+            deduced.args[i] = if self.is_pack_decl(p) {
+                TemplateArg::pack(ArgListId::EMPTY)
+            } else {
+                let default = self.template_default(p).ok_or(AliasGuideFailure::Arguments)?;
+                self.default_template_arg(alias, deduced.depth, p, default, loc, &deduced.args[..i])
+                    .map_err(|()| AliasGuideFailure::Arguments)?
+            };
+        }
+        // The deduction list has one slot per parameter. The ordinary
+        // template-id helper expects the arguments of a pack separately.
+        let mut written = Vec::new();
+        for arg in deduced.args {
+            match arg.view() {
+                ArgView::Pack(args) => written.extend_from_slice(self.ast.types.args(args)),
+                _ => written.push(arg),
+            }
+        }
+        let name = self.ast.types.template_name_of(alias);
+        self.alias_template_type(name, alias, &written, &[], loc)
+            .map(|_| ())
+            .map_err(|()| AliasGuideFailure::DefiningType)
+    }
+
+    /// Alias deducibility constraints inherited by guide `g`, then its
+    /// own constraint: [over.match.class.deduct]/3 puts them in that order.
+    pub(super) fn alias_guide_constraints(&self, mut g: DeclId) -> Vec<(DeclId, QualType)> {
+        let mut constraints = Vec::new();
+        while let Some(&(alias, rhs)) = self.templ.ctad_alias.get(&g) {
+            constraints.push((alias, rhs));
+            let Some(source) = self.pattern_of(g).and_then(|p| self.ast.instantiated_from(p))
+            else {
+                break;
+            };
+            if self.kind_of(source) != DeclKind::CXXDeductionGuide {
+                break;
+            }
+            let Some(template) = self.ast.described_template(source) else { break };
+            g = template;
+        }
+        constraints.reverse();
+        constraints
     }
 
     /// The guide of alias template `alias` (defining-type-id `rhs`)
@@ -1569,13 +1673,25 @@ impl Sema<'_, '_> {
             return r;
         }
         let r = if self.kind_of(g) == DeclKind::FunctionTemplate {
-            self.build_alias_guide(alias, rhs, g, false, name_loc).map(|r| r.0)
+            // Clang enters one context for the alias's guide set and one
+            // for transforming the source guide, both at the alias's
+            // declaration. Ordinary and inherited guides use the CTAD site.
+            let at = self.alias_guide_loc(alias);
+            if !self.push_inst_frame(FrameKind::BuildingDeductionGuides, alias, alias, at) {
+                return None;
+            }
+            let result = self.build_alias_guide(alias, rhs, g, false, at).map(|r| r.0);
+            self.pop_inst_frame();
+            result
         } else {
             // A non-template guide: its return type is not dependent, so
             // its deducibility constraint is decided here.
             let ty = self.ast.decls.get(g).ty().unwrap_or(QualType::ERROR);
             let ret = self.ast.types.proto(ty).map(FuncProto::ret);
-            ret.is_some_and(|r| self.alias_deducible(alias, rhs, r)).then_some(g)
+            ret.is_some_and(|r| {
+                self.check_alias_guide_deducibility(alias, rhs, r, None, name_loc).is_ok()
+            })
+            .then_some(g)
         };
         let _ = self.templ.ctad_alias_cache.insert((alias, g), r);
         r
@@ -1978,7 +2094,7 @@ impl Sema<'_, '_> {
 
     /// Where the guides of alias template `alias` are declared: clang
     /// puts them at the alias declaration (`using`).
-    fn alias_guide_loc(&self, alias: DeclId) -> Loc {
+    pub(super) fn alias_guide_loc(&self, alias: DeclId) -> Loc {
         let pat = self.ast.template_info(alias).and_then(|i| i.pattern).unwrap_or(alias);
         self.templ.alias_using_loc.get(&pat).copied().unwrap_or(self.ast.decls.get(pat).loc())
     }
@@ -2396,6 +2512,52 @@ impl Sema<'_, '_> {
         Some(Some(self.templ.ctad_origin.get(&g).copied().unwrap_or(GuideOrigin::Ctor)))
     }
 
+    /// The equivalent written return type of an alias guide, for
+    /// diagnostics when canonical deduction erased an argument that still
+    /// needs instantiation (such as `void_t<typename T::X>`).
+    pub(super) fn alias_guide_written_type(&self, guide: DeclId, ty: QualType) -> QualType {
+        let Some(&(_, rhs)) = self.templ.ctad_alias.get(&guide) else { return ty };
+        let types = &self.ast.types;
+        if !types.same_type(ty, rhs) {
+            return ty;
+        }
+        let TypeView::TemplateSpecialization { args, .. } = types.view(rhs.ty()) else {
+            return ty;
+        };
+        let erased = types.args(args).iter().any(|&a| {
+            types.arg_flags(a).is_instantiation_dependent()
+                && !types.arg_flags(types.canonical_arg(a)).is_instantiation_dependent()
+        });
+        if erased { rhs } else { ty }
+    }
+
+    /// The return type named by an alias guide's failed deducibility
+    /// constraint. Clang 19 prints the class template unqualified and
+    /// its canonical arguments with their scopes. Clang 22 scopes both.
+    pub(super) fn alias_guide_failed_type(&self, alias: DeclId, ty: QualType) -> String {
+        if self.kind_of(alias) != DeclKind::TypeAliasTemplate {
+            return self.ty_arg(ty);
+        }
+        if self.clang_compat >= 22 {
+            return format!("'{}'", self.ty_canonical_str(ty));
+        }
+        let types = &self.ast.types;
+        let TypeView::Record(record) = types.canonical_view(ty) else { return self.ty_arg(ty) };
+        let Some((_, info)) = self.ast.spec_info(record) else { return self.ty_arg(ty) };
+        let name = self.decl_name_str(self.ast.decls.get(info.template).name());
+        let mut out = format!("'{name}");
+        let names = crate::names::sema_names(self);
+        kiln_ast::types::write_arg_list_scoped_of(
+            types,
+            &names,
+            info.template,
+            types.canonical_args(info.args),
+            &mut out,
+        );
+        out.push('\'');
+        out
+    }
+
     /// clang's `implicit deduction guide declared as '...'` text for the
     /// implicit guide template `g`.
     #[allow(clippy::too_many_lines, reason = "clang DeclPrinter order")]
@@ -2489,36 +2651,40 @@ impl Sema<'_, '_> {
             }
         }
         out.push_str("> ");
-        let deducible = match self.templ.ctad_alias.get(&g) {
-            // clang names the guide's return type, which is the alias's
-            // defining-type-id only when all of it was deduced.
-            Some(&(alias, _)) => {
-                let ty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
-                Some((
-                    alias,
-                    self.ast.types.proto_of(ty.ty()).map_or(QualType::ERROR, FuncProto::ret),
-                ))
+        let ty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
+        let ret = self.ast.types.proto_of(ty.ty()).map_or(QualType::ERROR, FuncProto::ret);
+        let written_ret = self.alias_guide_written_type(g, ret);
+        let mut deducible: Vec<_> = self
+            .alias_guide_constraints(g)
+            .into_iter()
+            .map(|(alias, _)| (alias, written_ret))
+            .collect();
+        // A guide from an inherited constructor returns `CC<R>::type`
+        // (§6.6.1); its constraint names `R`.
+        if deducible.is_empty()
+            && let Some(i) = self.templ.ctad_inherited.get(&g)
+            && let Some(ret) = i.source_ret
+        {
+            deducible.push((i.class, ret));
+        }
+        if !deducible.is_empty() {
+            out.push_str("requires ");
+            // The source guide's own constraints precede the deducibility
+            // constraints (clang `buildAssociatedConstraints`).
+            if let Some(&c) = self.ast.templates.trailing_requires.get(pattern) {
+                out.push_str(&self.expr_text_as_written(c));
+                out.push_str(" && ");
             }
-            // A guide from an inherited constructor returns `CC<R>::type`
-            // (§6.6.1); its constraint names `R`.
-            None => self.templ.ctad_inherited.get(&g).and_then(|i| Some((i.class, i.source_ret?))),
-        };
-        if let Some((alias, ret)) = deducible {
-            let n = self.decl_name_str(self.ast.decls.get(alias).name());
-            let r = self.ty_str(ret);
-            // The source guide's own constraints come first, conjoined
-            // (clang `buildAssociatedConstraints`).
-            let own = self
-                .ast
-                .templates
-                .trailing_requires
-                .get(pattern)
-                .map(|&c| format!("{} && ", self.expr_text_as_written(c)))
-                .unwrap_or_default();
-            let _ = std::fmt::Write::write_fmt(
-                &mut out,
-                format_args!("requires {own}__is_deducible({n}, {r}) "),
-            );
+            for (index, (alias, ret)) in deducible.into_iter().enumerate() {
+                if index != 0 {
+                    out.push_str(" && ");
+                }
+                let n = self.decl_name_str(self.ast.decls.get(alias).name());
+                let r = self.ty_str(ret);
+                let _ =
+                    std::fmt::Write::write_fmt(&mut out, format_args!("__is_deducible({n}, {r})"));
+            }
+            out.push(' ');
         }
         if self.fn_spec(pattern).is_explicit() {
             if let Some(&e) = self.ast.decls.cold.explicit_expr.get(pattern) {
@@ -2537,10 +2703,10 @@ impl Sema<'_, '_> {
         };
         out.push_str(&self.decl_name_str(class));
         out.push('(');
-        let ty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let fd = self.ast.decls.function(pattern)?;
         let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(fd.params).collect();
         let alias = self.templ.ctad_alias.contains_key(&g);
+        let copy = self.templ.ctad_origin.get(&g) == Some(&GuideOrigin::Copy);
         for (i, p) in params.iter().enumerate() {
             if i > 0 {
                 out.push_str(", ");
@@ -2548,6 +2714,9 @@ impl Sema<'_, '_> {
             // clang's `DeclPrinter`: the name (after `...` for a pack) is
             // the declarator's placeholder, `Ts ...xs`, `const Ts &...`.
             let mut t = self.ast.decls.get(*p).ty().unwrap_or(QualType::ERROR);
+            if copy && t == ret {
+                t = written_ret;
+            }
             let mut ph = String::new();
             if let TypeView::PackExpansion { pattern, .. } = self.ast.types.view(t.ty()) {
                 t = pattern;
@@ -2578,8 +2747,7 @@ impl Sema<'_, '_> {
             out.push_str(if params.is_empty() { "..." } else { ", ..." });
         }
         out.push_str(") -> ");
-        let ret = self.ast.types.proto_of(ty.ty()).map_or(QualType::ERROR, FuncProto::ret);
-        out.push_str(&self.ty_str(ret));
+        out.push_str(&self.ty_str(written_ret));
         Some(out)
     }
 

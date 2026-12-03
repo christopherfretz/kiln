@@ -79,6 +79,10 @@ struct Frame {
     decl_seen: bool,
     /// Open export declarations: (decl, `export` location).
     exports: Vec<(DeclId, Loc)>,
+    /// Enclosing unit's `Sema::optimize_off`, restored on `act_on_unit_end`
+    /// so an open `#pragma clang optimize off` in an imported module does not
+    /// leak into the importer (WP-4111).
+    saved_optimize_off: Option<Loc>,
 }
 
 /// Module state of [`Sema`].
@@ -303,18 +307,24 @@ impl Sema<'_, '_> {
         let kind = if header { UnitKind::Header } else { UnitKind::NonModule };
         self.ast.modules.units.push(UnitInfo { key: key.to_owned(), kind, ..UnitInfo::default() });
         self.modules.keys.insert(key.to_owned(), idx);
-        self.modules.frames.push(Frame { unit: idx, ..Frame::default() });
+        let saved_optimize_off = self.optimize_off.take();
+        self.modules.frames.push(Frame { unit: idx, saved_optimize_off, ..Frame::default() });
         self.module_owner_changed();
         self.module_recompute();
     }
 
     /// The tokens of the imported unit `key` ended.
     pub fn act_on_unit_end(&mut self, _key: &str) {
-        if self.modules.frames.len() > 1 {
-            self.modules.frames.pop();
+        if self.modules.frames.len() > 1
+            && let Some(popped) = self.modules.frames.pop()
+        {
+            self.optimize_off = popped.saved_optimize_off;
         }
         self.module_owner_changed();
         self.module_recompute();
+        let mut memo = self.classify_memo.borrow_mut();
+        memo.spec_lookahead.clear();
+        memo.pattern_members.by_template.clear();
     }
 
     /// The owner of the declarations made from now on.
@@ -480,7 +490,9 @@ impl Sema<'_, '_> {
                 if matches!(f.phase, Phase::Purview | Phase::Private) && f.decl_seen {
                     let m = self.diag(DiagId::sema_module_import_not_first, loc);
                     self.emit(m);
-                } else if export && !(f.phase == Phase::Purview && self.module_unit_is_interface())
+                } else if export
+                    && !(f.phase == Phase::Purview && self.module_unit_is_interface())
+                    && !self.in_header_unit()
                 {
                     let m = self.diag(DiagId::sema_module_export_not_interface, loc);
                     self.emit(m);

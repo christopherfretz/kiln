@@ -769,6 +769,7 @@ impl Sema<'_, '_> {
         // WP-3016, WP-3740).
         let w = self.resolved_written_arg_list(args);
         self.ast.templates.set_args_as_written(p, w, false);
+        self.note_partial_arg_range(p, range);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {

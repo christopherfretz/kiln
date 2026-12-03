@@ -6410,3 +6410,77 @@ fn counterfactual_closure_refuses_reordered_routes() {
     // Without the move, the same closure is answered.
     assert!(ns_closure(&u.ast, b, &NsCounterfactual::NONE).is_ok());
 }
+
+/// Negative twins for the WP-4177 safe-body / safe-default-arg `__LINE__`
+/// exemption (`is_safe_kept_hazard`, spec/ast.md §4.3.1): a non-constexpr
+/// body or default argument can still instantiate templates, inject friends,
+/// or affect `noexcept`, so a line-shifting cut before `g` changes whether
+/// the two `f` declarations redeclare one entity or two in clang 19.
+/// The exemption stays sound ONLY because lookup refuses named values in
+/// signatures with `NsViewError::Unanswerable`; relaxing that refusal must
+/// trip these tests.
+#[test]
+fn wp_4177_safe_kept_line_depends_on_signature_refusal() {
+    let cases = [
+        (
+            "S1_body_friend_injection",
+            "\
+template<int N> struct reader { friend constexpr int flag(reader); };
+template<int N> struct writer { friend constexpr int flag(reader<N>) { return N; } };
+template<int N, int = flag(reader<N>{})> constexpr bool def(int) { return true; }
+template<int N> constexpr bool def(...) { return false; }
+namespace A { struct M {
+}; }
+void g() { (void)writer<__LINE__>{}; }
+void f(char (*)[def<7>(0) + 1]);
+void f(char (*)[2]);
+namespace B { }
+",
+        ),
+        (
+            "S2_default_arg_friend_injection",
+            "\
+template<int N> struct reader { friend constexpr int flag(reader); };
+template<int N> struct writer { friend constexpr int flag(reader<N>) { return N; } };
+template<int N, int = flag(reader<N>{})> constexpr bool def(int) { return true; }
+template<int N> constexpr bool def(...) { return false; }
+namespace A { struct M {
+}; }
+void g(int = sizeof(writer<__LINE__>));
+void f(char (*)[def<7>(0) + 1]);
+void f(char (*)[2]);
+namespace B { }
+",
+        ),
+        (
+            "D2_default_arg_noexcept",
+            "\
+template<int N> struct S { S() noexcept {} };
+template<> struct S<5> { S() {} };
+namespace A { struct M {
+}; }
+void g(int = (S<__LINE__>(), 0)) noexcept;
+void f(char (*)[noexcept(g()) + 1]);
+void f(char (*)[1]);
+namespace B { }
+",
+        ),
+    ];
+
+    for (label, src) in cases {
+        let u = parse(src);
+        let a = u.ns("A");
+        let b = u.ns("B");
+        let m = u.ast.members(a).next().expect("struct M");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), m)],
+            remove: &[(NsRef::Real(a), m)],
+            ..Default::default()
+        };
+        let res = lookup_in_namespace(&u.ast, NsRef::Real(u.ast.tu), u.id("f"), &cf);
+        assert!(
+            matches!(res, Err(NsViewError::Unanswerable(_))),
+            "{label}: expected NsViewError::Unanswerable (soundness dependency of safe-body/default-arg __LINE__ exemption), got {res:?}",
+        );
+    }
+}

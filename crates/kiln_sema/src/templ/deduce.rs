@@ -2245,7 +2245,9 @@ impl Sema<'_, '_> {
                 let (p, a) = (d.info.first?, d.info.second?);
                 // `%diff{$ against $|types}`: two types are template-diffed.
                 let (p, a) = match (p.view(), a.view()) {
-                    (ArgView::Type(pt), ArgView::Type(at)) => self.ty_diff(pt, at),
+                    (ArgView::Type(pt), ArgView::Type(at)) => {
+                        self.ty_diff(self.alias_guide_written_type(tmpl, pt), at)
+                    }
                     // clang streams the two `TemplateName`s as written: an
                     // unqualified name bare, `N::A` with its qualifier; a
                     // template taken from a class (no sugar) fully qualified.
