@@ -1504,20 +1504,27 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        let fresh = self.ast.definition(m).is_none();
         if !self.instantiate_class(m, name_loc, false) {
             return;
         }
-        let kind = if declaration {
-            SpecKind::ExplicitInstantiationDeclaration
-        } else {
-            SpecKind::ExplicitInstantiationDefinition
-        };
-        self.ast.templates.update_member_spec(i, |x| {
-            x.kind = kind;
-            x.point_of_instantiation = name_loc;
-        });
+        // Clang's direct member-class path sets the class's instantiation
+        // kind only when it supplies the class definition. A later
+        // explicit instantiation still applies to the members.
+        if fresh {
+            self.ast.templates.update_member_spec(i, |x| {
+                x.kind = if declaration {
+                    SpecKind::ExplicitInstantiationDeclaration
+                } else {
+                    SpecKind::ExplicitInstantiationDefinition
+                };
+                x.point_of_instantiation = name_loc;
+            });
+        }
         if !declaration {
-            self.module_note_explicit_inst_def(m);
+            if fresh {
+                self.module_note_explicit_inst_def(m);
+            }
             if let Some(after) = self.explicit_inst_anchor() {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }

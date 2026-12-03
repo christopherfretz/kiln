@@ -197,6 +197,7 @@ impl Preprocessor<'_, '_> {
     /// re-included N times with `#define X [[...]]` ... `#undef X` made
     /// every directive O(N) before WP-487).
     pub(crate) fn note_macro_change(&mut self, name: Symbol, def: Option<&MacroDef>, at: Loc) {
+        self.record_macro_transition(name, def, at);
         let attr = def.filter(|d| {
             !d.function_like
                 && d.body.len() >= 2

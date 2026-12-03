@@ -96,7 +96,7 @@ impl Sema<'_, '_> {
                 s.meta_iter_body(ft, &params, &iter, loc)
             })
         });
-        if self.stash_has_error(&stash) || body.is_none() {
+        if stash.has_error() || body.is_none() {
             self.rollback_token_less(tl);
             return Some(Err(()));
         }

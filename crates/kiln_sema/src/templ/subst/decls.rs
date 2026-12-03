@@ -51,7 +51,7 @@ impl Substituter<'_, '_, '_> {
             if s.is_constinit() {
                 ds.constinit = Some(loc);
             }
-            if s.is_inline() {
+            if s.is_inline() && !s.is_inline_implied() {
                 ds.inline = Some(loc);
             }
         } else if let Some(f) = ast.decls.function(d) {
