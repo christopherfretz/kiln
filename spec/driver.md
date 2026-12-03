@@ -2095,19 +2095,37 @@ lookup on the edited program `P'`:
   (`FloorViolation::FloorUnlocated`, failing closed with no raw-offset fallback)
   or any non-comment pasted token, moved declaration target, or genuinely new
   namespace opening at or before `floor`'s first token in TU translation order
-  with `ExactPathError::FloorViolation(FloorViolation)`. Inside `DeclMap::build`,
-  purely structural proposers feed a single monotone fixed-point certifier
-  enforcing full Invariant I (`I-anchor`, `I-owner`, `I-sig`, stratified
-  `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved, interior, and implicit
-  declaration—so rebound, swapped, or split/merged declarations yield
-  `UnmappedReason::SignatureChanged` / `UnmappedReason::Ambiguous`,
-  declarations whose signatures or exact recorded semantic reads
-  (`ReferentReadKind::{Signature, ConstantValue, Layout, AccessOrSatisfaction,
-  OverloadOutcome}`) directly or transitively depend on an unmapped referent
-  yield `UnmappedReason::ReferentUnmapped { referent, read }` (while
-  pointer/reference mentions `S*`/`S&` and non-reading `decltype` stay
-  `MAPPED`), and declarations whose owner failed to map yield
-  `UnmappedReason::OwnerUnmapped`.
+  with `ExactPathError::FloorViolation(FloorViolation)`. Inside
+  `DeclMap::build_with_answers`, purely structural proposers feed a single
+  monotone fixed-point certifier enforcing **both** halves of `MAPPED(d)`
+  (A1: identity AND value; spec/ast.md §4.3.3)—full Invariant I (`I-anchor`,
+  `I-owner`, `I-sig`, stratified `I-entity`), result equality `R-equal` across
+  recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`), `R-layout` (sealed
+  `SealedLayoutCache` + type traits + `offsetof`), and `R-sat` (sealed
+  `SealedSatCache`), stored-value equality (`Var` constant init, `EnumConstant`
+  value, complete `Enum` `int_type`), and structural class layout stability
+  `R-record`—on EVERY kept, moved, interior, and implicit declaration. Rebound,
+  swapped, or split/merged declarations yield `UnmappedReason::SignatureChanged`
+  / `UnmappedReason::Ambiguous`; declarations whose signatures, semantic
+  answers, stored values, or complete-class layouts differ or depend on an
+  unmapped referent yield `UnmappedReason::ReferentUnmapped { referent:
+  UnmappedReferent, read: ReferentReadKind }` (where `ReferentReadKind` is
+  `{Signature, ConstantValue, Layout, AccessOrSatisfaction}`—`OverloadOutcome`
+  is removed (Item 5) because changed runtime overload selection is reported by
+  written-reference projection comparing `P`'s `Ast::written_refs`
+  (`WrittenRef::entity`) against `DeclMap::pre_image(pp_wr.entity)` on `P'`'s
+  `Ast::written_refs`, yielding the tooling client's Stage-H `Changed`
+  projection verdict—and `UnmappedReferent::{Decl(DeclId), Unattributed}` is a
+  closed enum in which **`Unattributed` always means NOT mapped** (A2),
+  counted by `unattributed_referent_count`). A pointer or reference to an
+  unmapped class is `ReferentUnmapped(Signature)` unless a mapped redeclaration
+  of the class exists (§7). Declarations whose owner failed to map yield
+  `UnmappedReason::OwnerUnmapped`. **Named non-promise (A3 / §6 item 7):**
+  results never computed by `Sema` under `-fsyntax-only`—such as codegen-only
+  object/stack layouts in non-`constexpr` function bodies (`int f() { S s;
+  return 0; }`) and non-`constexpr` namespace-scope variable initializers
+  (`int g = fn();`)—are explicitly outside `DeclMap`'s value-equality promise
+  (pinned by `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
 - **Mandatory configuration equivalence, D1–D6 input-drift detection, and PCH refusal:**
   `P'` runs through `run_front_end` with the exact `argv0`, expanded
   `command_line`, `options.environment`, `options.working_directory`, and
@@ -2181,7 +2199,7 @@ lookup on the edited program `P'`:
   visibility so non-exported imported module declarations are hidden) and
   returning `MappedNsLookupResult` (`P'` `DeclId`s annotated with `P`
   pre-images). `run_exact_path` returns
-  `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap>, line_file_notes: Vec<MovedLineFileNote>, kept_line_shifts: Vec<KeptLineShift>, coordinate_read_count: u64 }`.
+  `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap>, line_file_notes: Vec<MovedLineFileNote>, kept_line_shifts: Vec<KeptLineShift>, coordinate_read_count: u64, unattributed_referent_count: u32 }`.
 - **Parallel safety, bounded memory, and determinism:** zero global mutable
   state; many worker threads may call `run_exact_path` concurrently sharing
   `&p_ast`, `&p_sm`, and `&ExactPathConfig` read-only. Every `P'` AST, source
@@ -2189,7 +2207,10 @@ lookup on the edited program `P'`:
   and `DeclMap` is reclaimed when `ExactPathReport` drops. Identical inputs
   produce byte-identical `DeclMap` and lookup answers sequentially and across
   threads. Tests: `crates/kiln_driver/tests/exact_path_lookup.rs`,
-  `crates/kiln_driver/tests/exact_path_attack.rs`.
+  `crates/kiln_driver/tests/exact_path_attack.rs`,
+  `crates/kiln_driver/tests/exact_path_oracle.rs`,
+  `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
+  `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
 ### Working directory (WP-2121)
 

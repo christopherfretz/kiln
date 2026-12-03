@@ -22,9 +22,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`kiln_driver::exact_path::run_exact_path` with mandatory
   `ExactPathConfig`), total 1-to-1 old-to-new declaration map
   (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason` including
-  structured `ReferentUnmapped { referent, read: ReferentReadKind }`
-  propagating exact `ConstantValue`, `Layout`, `AccessOrSatisfaction`, and
-  `OverloadOutcome` reads transitively, strict cross-pass injectivity, moved-declaration
+  structured `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+  enforcing both identity and value via result-equality `R-equal` across
+  `Sema::with_oven<R: EvalAnswer>` (`R-value`), sealed `SealedLayoutCache` +
+  traits (`R-layout`), sealed `SealedSatCache` (`R-sat`), stored-value
+  comparison, and structural class-layout `R-record`, per-unit
+  `unattributed_referent_count`, strict cross-pass injectivity, moved-declaration
   verbatim/signature compatibility checks, inclusion-order disambiguation for
   twice-included unedited headers, and owner-mapped implicit special members,
   deduction guides, lambda closures with Itanium numbering checks, and unique

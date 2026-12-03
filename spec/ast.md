@@ -1913,13 +1913,29 @@ architecture enforcing **Invariant I**:
   (kind/name/role), I-owner, I-sig, and I-entity on every mapped pair;
   `DeclMap::verify_invariants_with_sources` additionally verifies source-level
   kept-extent byte equality and edit/move anchor consistency.
-- **Tier-1 vs Tier-3 identity boundary:** `"mapped"` certifies place, entity,
-  and declared interface (Tier 1) — **not** definition content (Tier 3:
-  function bodies, variable initializers, default argument expressions, class
-  member layouts). Body-only, initializer-only, and default-argument-only
-  changes on a declaration whose declared interface is unchanged remain
-  mapped; definition content is covered only through the written-reference
-  projection verdicts.
+- **Contract of `MAPPED(d)` (identity AND value, A1) vs Tier-3 content:**
+  For every declaration `d` in `P` that `DeclMap` maps to `d'` in `P'`
+  (`DeclMap::get(d) == Some(d')`), `MAPPED(d)` certifies **both** halves
+  explicitly:
+  1. **Identity:** place, semantic owner, declared interface, redeclaration-group
+     coherence, and Itanium lambda closure numbering match (`I-anchor`,
+     `I-owner`, `I-sig`, stratified `I-entity`), so every declaration/lookup
+     row of `d` in `P` finds the corresponding declaration in `P'`.
+  2. **Value:** every semantic answer computed for `d` during parsing and
+     semantic analysis—constant-expression evaluations (`R-value`), layout and
+     type-trait queries (`R-layout`), and concept/constraint satisfaction checks
+     (`R-sat`)—is equal between `P` and `P'`; every stored constant initializer
+     of a `Var` and stored value of an `EnumConstant` (plus complete `Enum`
+     underlying integer type) is equal; and every complete class definition's
+     storage layout is structurally stable (`R-record`).
+
+  Definition content that does not compute a semantic answer under
+  `-fsyntax-only` (e.g., runtime-only expressions inside non-`constexpr`
+  function bodies, unevaluated default arguments, and non-`constexpr`
+  namespace-scope variable initializers) is covered by written-reference
+  projection (`Ast::written_refs` projected through `DeclMap::pre_image`) and
+  is explicitly outside the value-equality promise (see named non-promise A3
+  below).
 - **Closed `UnmappedReason` enum (no `Other` catch-all):**
   - `NoExtent`: no §19 extent row recorded in `P` (non-implicit).
   - `MacroExpansion`: §19 full bounds, declared name, or namespace header
@@ -1955,10 +1971,13 @@ architecture enforcing **Invariant I**:
     moved declaration rebound a referenced type/value/concept/overload, an
     overload collapsed, a `using` target set changed, or a redeclaration
     group split/merged). For tooling clients, `SignatureChanged` is a finding.
-  - `ReferentUnmapped`: place was certified, but `I-sig` could not be proved
-    because the declared interface depends on an entity that has no
-    correspondence in `forward` (e.g., a macro-generated, edited, deleted, or
-    collision-evicted type, or a type nested past the comparator depth cap).
+  - `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`:
+    place was certified, but either `I-sig` depended on an unmapped referent
+    (`Signature`), or `R-equal` / stored-value comparison / `R-record` detected
+    a semantic-answer or class-layout mismatch (`ConstantValue`, `Layout`,
+    `AccessOrSatisfaction`). `UnmappedReferent` is a closed 2-variant enum
+    (`Decl(DeclId)` | `Unattributed`); **`Unattributed` always means NOT
+    mapped** (A2) and increments `DeclMap::unattributed_referent_count()`.
     Kept strictly separate from `SignatureChanged` because for tooling clients
     `ReferentUnmapped` is a refusal rather than a finding.
 - **Two-phase propose-then-certify algorithm:**
@@ -2175,38 +2194,132 @@ architecture enforcing **Invariant I**:
     `InvalidMoveReason::DiagnosticErrorMismatch` whenever `P'`'s error
     diagnostic count or `(Option<DiagId>, String)` multiset differs from `P`'s
     in either direction.
-  - **Unmapped reasons (`UnmappedReason`) and exact semantic read propagation (`I-reads`, WP-3994 r6):**
-    For a kept declaration, `MAPPED` guarantees that both identity and semantic
-    value are unchanged between `P` and `P'`. `UnmappedReason::ReferentUnmapped
-    { referent: DeclId, read: ReferentReadKind }` is structured with a closed
-    `ReferentReadKind` enum distinguishing:
-    - `Signature`: declared interface (Tier-1 signature, type, or template
-      argument) referenced an unmapped entity (or reached `MAX_DEPTH`).
-    - `ConstantValue`: constant-expression evaluation (`Oven`) read an
-      enumerator, non-local variable, or `constexpr` function/constructor/destructor.
-    - `Layout`: record or declaration layout query (`sizeof`, `alignof`,
-      `__datasizeof`, `offsetof`, layout-sensitive complete-type traits, or
-      base-class layout).
-    - `AccessOrSatisfaction`: member access check (`check_member_access_at`,
-      `is_accessible`, reflection `is_accessible`), concept/constraint
-      satisfaction check (`check_concept` / `check_constraints`, replayed across
-      `sat_cache` hits).
-    - `OverloadOutcome`: overload resolution candidate collection, deduction,
-      viability, or best-viable selection (including access/SFINAE failures
-      deciding candidate viability during overload resolution).
-    Recording is exact (non-snapshotted scratch gated on `decl_extents`): pointer
-    and reference mentions (`S*`, `S&`), `sizeof(S*)`, and unevaluated
-    `decltype` of non-reading pointer members emit no read of `S`'s definition
-    and remain `MAPPED`. Inside `DeclMap::build_with_reads`, a monotone
-    fixed-point pass (`I-reads`) propagates unmapped referents transitively
-    through kept declarations and synthesized template specializations, joint
-    with `I-owner`, `I-sig` (which also verifies Itanium ABI lambda closure
-    `mangling.number` and `mangling.context` on closure `CXXRecord`s), and
-    `I-entity`.
+  - **Unmapped reasons (`UnmappedReason`) and result-equality certification
+    (`R-value`, `R-layout`, `R-sat`, `R-record`, `R-equal`, WP-3994 r7):**
+    For every kept declaration `d`, `MAPPED(d)` certifies **both** identity and
+    value (A1 above): every declaration row of `d` that found an entity in `P`
+    finds the corresponding entity in `P'`, AND every semantic answer computed
+    for `d` is equal between `P` and `P'`. Rather than tracking reads across
+    internal evaluator paths, Kiln records and compares the **answers** at the
+    three semantic engine boundaries (all non-snapshotted scratch gated on
+    `decl_extents` inside `Ambient`'s `AnswerTracker`):
+    1. **`R-value` (`Sema::with_oven<R: EvalAnswer>`):** `Sema::with_oven` is
+       the single private door to `Oven` (`crates/kiln_sema/src/oven_bridge.rs`).
+       Its closure return type carries the trait bound `R: EvalAnswer`
+       (enforced by compile-fail test
+       `crates/kiln_sema/tests/eval_answer_compile_fail.rs`), so any new caller
+       returning an unsealed result type fails to compile. On exit (and on
+       `carried_lookup` / `early_immediate_value` fast paths), numeric/bool/tag
+       answers fold into the active reader frame's 128-bit `val_digest` and
+       `ConstValueId` answers append to `val_ids` (compared in `R-equal` via
+       `same_const_value`).
+    2. **`R-layout` (`SealedLayoutCache` + trait evaluator):** `Sema`'s
+       `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs` behind one
+       private wrapper (`SealedLayoutCache`, transparent `Snap` impl preserving
+       PCH `FORMAT_VERSION == 237` / `SCHEMA_HASH == f17f585af78948ce`). Every
+       layout query—**hit or miss**—folds `(size, align, field/base offsets)`
+       into the current reader's 128-bit `layout_digest`. The type-trait
+       evaluator (`eval_type_trait`, `StructuredBindingSize`,
+       `build_array_type_trait`, `build_expression_trait`) and
+       `__builtin_offsetof` funnel their boolean/numeric answers into the same
+       `layout_digest`.
+    3. **`R-sat` (`SealedSatCache`):** `ConceptState::sat_cache` is sealed in
+       `crates/kiln_sema/src/templ/concepts/sat_cache.rs` behind one private
+       accessor (`query_sat_cached`, transparent `Snap` impl). Every
+       satisfaction query—**hit or miss**—and every non-dependent `RequiresExpr`
+       folds its `(ok, hard_err)` result into the current reader's 128-bit
+       `sat_digest`.
+    4. **Strict reader frames & `SubEngine` isolation:** declaration scopes,
+       late-parsed class member parts, and template-instantiation frames
+       attribute answers to the owning declaration or specialization. Nested
+       engine executions (`with_oven`, `query_sat_cached` miss, trait
+       evaluation) run inside `ReaderFrame::SubEngine` so cache hits and cache
+       misses produce identical digests on the outer reader. Recording an answer
+       with no active reader frame triggers a `debug_assert!` failure (never a
+       silent drop).
+    5. **`R-equal`, stored-value comparison, and `R-record`:** inside
+       `DeclMap::build_with_answers`'s monotone certifier inner loop (joint with
+       `I-owner`, `I-sig` including Itanium closure `mangling.number` +
+       `mangling.context`, and stratified `I-entity`):
+       - `R-equal` compares `sat_digest` (`AccessOrSatisfaction`),
+         `layout_digest` (`Layout`), and `val_digest` + element-wise `val_ids`
+         via `same_const_value` (`ConstantValue`).
+       - Stored-value comparison directly compares every kept `Var`'s evaluated
+         constant initializer (`VarEvalState::Value`), every `EnumConstant`'s
+         value, and every complete `Enum`'s `int_type` (`ConstantValue`).
+       - `R-record` computes the greatest fixed point over complete class
+         definitions: a complete record `r` is layout-stable iff it is
+         forward-mapped, its base and field lists correspond 1-to-1 in order
+         with matching virtuality, bit-field widths, layout attributes,
+         `record_pack`, `is_ms_struct`, and layout-affecting `DefinitionBits`,
+         and every type occupying storage in it (by-value fields through
+         `ConstantArray`/`QualifiedArray`, bases, enum underlying types—never
+         peeling pointers or references) is stable. Unstable records are evicted
+         with `ReferentReadKind::Layout`.
+    - **Closed `UnmappedReason::ReferentUnmapped` & `UnmappedReferent` (A2, Item 5):**
+      `UnmappedReason::ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+      uses two closed enums:
+      - `ReferentReadKind`: `Signature`, `ConstantValue`, `Layout`,
+        `AccessOrSatisfaction`. **`ReferentReadKind::OverloadOutcome` is
+        removed** (Item 5): a changed runtime overload selection inside a kept
+        declaration body is reported directly by written-reference projection
+        comparing `P`'s `Ast::written_refs` (`WrittenRef::entity`) against
+        `DeclMap::pre_image(pp_wr.entity)` on `P'`'s `Ast::written_refs`
+        (normalized via `Ast::first`), yielding the tooling client's Stage-H
+        `Changed` projection verdict (or unmapped-target refusal when
+        `pre_image` is `None`); overload flips that affect a constant value,
+        type, or signature are additionally caught by `R-equal` or `I-sig`.
+      - `UnmappedReferent`: `Decl(DeclId)` | `Unattributed`. **`Unattributed`
+        always means NOT mapped** (A2), and `DeclMap::unattributed_referent_count()`
+        (surfaced on `ExactPathUnit` and `ExactPathReport`) tracks the per-unit
+        census of `Unattributed` evictions.
+      - **Deterministic §4 attribution order (never decides `MAPPED`):** in
+        Stage D against the final certified `R`, `ReferentUnmapped` selects
+        `referent` in order: (1) a stored-value-changed variable or enumerator
+        named by `d`'s AST definition; (2) an `R-record` blame, entry-level
+        attribution hint, or direct AST mention pointing to an unmapped
+        declaration; (3) `UnmappedReferent::Unattributed`.
+    - **Pointer-mention rule (§7):** a pointer or reference to an unmapped class
+      is `ReferentUnmapped(Signature)` unless a mapped redeclaration of the
+      class exists (e.g., an untouched leading `struct S;` forward declaration
+      in `S`'s redeclaration group keeps `S*`/`S&` `MAPPED`; without one,
+      `constexpr S* kp = nullptr;`, `S* p = nullptr;`, and `void f(S&);` yield
+      `ReferentUnmapped { read: Signature, .. }`).
+    - **Explicit §6 scope & named non-promise (A3):**
+      1. *Declaration-level granularity:* answers are aggregated per declaration
+         (plus late-parsed parts and template specializations).
+      2. *Digest + exact value comparison:* scalar/layout/satisfaction answers
+         use 128-bit running digests; `ConstValueId` answers are compared
+         structurally via `same_const_value`.
+      3. *Speculative folds:* trial/warning folds run inside `SubEngine`
+         isolation; deterministic order-independent re-evaluation keeps digests
+         identical when results are unchanged.
+      4. *Coarse `R-record` class refusal:* a complete class holding an unstable
+         by-value member or base class is conservatively evicted as
+         `ReferentUnmapped(Layout)` even if its outer `(size, align)` happens to
+         coincide.
+      5. *Identity relation for edited declarations:* an edited class definition
+         has no mapped redeclaration unless a separate untouched redeclaration
+         exists (tracked as follow-up gap row `WP-4076` in `docs/BACKLOG.md`).
+      6. *Pointer/reference mentions:* require a mapped redeclaration of the
+         pointed-to class per the pointer-mention rule above.
+      7. **Named non-promise — results never computed under `-fsyntax-only` (A3):**
+         `DeclMap`'s value-equality guarantee covers only semantic results
+         actually computed by the front end under `-fsyntax-only`. Results never
+         computed under `-fsyntax-only`—specifically (a) object/stack layouts
+         computed only by codegen inside non-`constexpr` function bodies (e.g.,
+         `int f() { S s; return 0; }` when `sizeof(S)` is not queried) and (b)
+         non-`constexpr` namespace-scope variable initializers (`int g = fn();`)
+         whose constant evaluation is not attempted under `-fsyntax-only`—are
+         **explicitly outside the `MAPPED(d)` value promise** (pinned by the
+         `ExpectedOutsidePromise` A3 boundary cell in
+         `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
   - **PCH/BMI schema:** wrapping `Sema`'s ambient fields in `Ambient` bumped
-    the PCH snapshot `FORMAT_VERSION` (`236 -> 237`); BMI capsule and BMI image
-    formats are unchanged. `Ambient`'s exact-path coordinate and semantic-read
-    logs are non-snapshotted scratch.
+    the PCH snapshot `FORMAT_VERSION` (`236 -> 237`, `SCHEMA_HASH ==
+    f17f585af78948ce`); BMI capsule and BMI image formats are unchanged.
+    `SealedLayoutCache` and `SealedSatCache` use transparent `Snap` impls, and
+    `Ambient`'s exact-path coordinate and `AnswerTracker` logs are
+    non-snapshotted scratch.
 
 ##### Namespace paste positions (WP-4046)
 

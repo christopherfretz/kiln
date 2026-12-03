@@ -985,3 +985,125 @@ fn wrap_differential_kept_class_dependents_zero_silent_escapes() {
         silent_escapes.join("\n")
     );
 }
+
+/// Pointer-mention MED (§7): a pointer or reference to an unmapped class is
+/// `ReferentUnmapped(Signature)` unless a mapped redeclaration of the class
+/// exists. Without a leading `struct S;` forward declaration, editing `S`'s
+/// definition leaves no mapped redeclaration in `S`'s redeclaration group, so
+/// `constexpr S* kp = nullptr;`, `S* p = nullptr;`, and `void f(S&);` must be
+/// `ReferentUnmapped { read: Signature, .. }`. With a leading `struct S;`,
+/// they stay `MAPPED`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wrap_differential_pointer_mention_without_forward_decl() {
+    use kiln_driver::exact_path::{ReferentReadKind, UnmappedReason};
+
+    // Variant A: NO leading `struct S;` forward declaration -> ReferentUnmapped(Signature).
+    {
+        let dir = Scratch::new("med-ptr-no-fwd");
+        let code = concat!(
+            "struct S { char a; int b; char c; };\n",
+            "constexpr S* kp = nullptr;\n",
+            "S* plain_p = nullptr;\n",
+            "void take_ref(S&);\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = [
+            "-fsyntax-only",
+            "-std=c++20",
+            "--target=x86_64-unknown-linux-gnu",
+            main.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let kp = named(fe.ast, DeclKind::Var, "kp")[0];
+            let plain_p = named(fe.ast, DeclKind::Var, "plain_p")[0];
+            let take_ref = named(fe.ast, DeclKind::Function, "take_ref")[0];
+            let find = "char a; int b; char c;";
+            let start = code.find(find).unwrap() as u32;
+            let end = start + find.len() as u32;
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement::new(start, end, "char a; char c; int b;")],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                for (name, d) in [("kp", kp), ("plain_p", plain_p), ("take_ref", take_ref)] {
+                    assert!(
+                        matches!(
+                            u.decl_map.unmapped_reason(d),
+                            Some(UnmappedReason::ReferentUnmapped {
+                                read: ReferentReadKind::Signature,
+                                ..
+                            })
+                        ),
+                        "without forward decl, `{name}` must be ReferentUnmapped(Signature), got {:?}",
+                        u.decl_map.unmapped_reason(d)
+                    );
+                }
+            })
+            .expect("pointer-mention without forward decl exact_path must succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // Variant B: WITH leading `struct S;` forward declaration -> stays MAPPED.
+    {
+        let dir = Scratch::new("med-ptr-with-fwd");
+        let code = concat!(
+            "struct S;\n",
+            "struct S { char a; int b; char c; };\n",
+            "constexpr S* kp = nullptr;\n",
+            "S* plain_p = nullptr;\n",
+            "void take_ref(S&);\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = [
+            "-fsyntax-only",
+            "-std=c++20",
+            "--target=x86_64-unknown-linux-gnu",
+            main.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let kp = named(fe.ast, DeclKind::Var, "kp")[0];
+            let plain_p = named(fe.ast, DeclKind::Var, "plain_p")[0];
+            let take_ref = named(fe.ast, DeclKind::Function, "take_ref")[0];
+            let find = "char a; int b; char c;";
+            let start = code.find(find).unwrap() as u32;
+            let end = start + find.len() as u32;
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement::new(start, end, "char a; char c; int b;")],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            };
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe.ast, u.front_end.ast).unwrap();
+                for (name, d) in [("kp", kp), ("plain_p", plain_p), ("take_ref", take_ref)] {
+                    assert!(
+                        u.decl_map.get(d).is_some(),
+                        "with mapped forward decl `struct S;`, `{name}` must stay MAPPED, got {:?}",
+                        u.decl_map.unmapped_reason(d)
+                    );
+                }
+            })
+            .expect("pointer-mention with forward decl exact_path must succeed");
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
