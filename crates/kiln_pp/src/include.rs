@@ -131,6 +131,14 @@ pub trait IncludeResolver {
     /// `#include`; `__has_include` evaluates to 0).
     fn resolve(&mut self, sm: &SourceManager, req: &IncludeRequest) -> Option<ResolvedInclude>;
 
+    /// The path built from the requested search directory when it differs
+    /// from the realized path in `result`. GCC source-location builtins and
+    /// BMI replay need the requested spelling.
+    fn requested_path(&self, req: &IncludeRequest, result: &ResolvedInclude) -> Option<String> {
+        let _ = (req, result);
+        None
+    }
+
     /// Finds and reads the resource named by `req`, or `None` if it does
     /// not exist. The default supports no resources.
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
