@@ -984,6 +984,106 @@ fn directory_aliases_deduplicate_search_and_keep_dependency_spellings() {
     }
 }
 
+#[test]
+fn include_directory_trailing_separators_match_clang_dependencies() {
+    let d = scratch("include-dir-trailing-separators");
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+    std::fs::create_dir(d.join("next")).unwrap();
+    std::fs::write(
+        d.join("inc/x.h"),
+        "#pragma once\n#include \"sibling.h\"\n#include_next <x.h>\n",
+    )
+    .unwrap();
+    for path in ["inc/sibling.h", "next/x.h", "inc/sub/y.h", "inc/sub/z.h", "inc/t.h"] {
+        std::fs::write(d.join(path), "").unwrap();
+    }
+    std::fs::write(
+        d.join("probe.cpp"),
+        "#include <x.h>\n#include <sub//y.h>\n#include \"inc//sub/z.h\"\n#include \"inc/./t.h\"\n",
+    )
+    .unwrap();
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run = |program: &Path, include: &str, flags: &[&str]| {
+        std::process::Command::new(program)
+            .args(["-std=c++26", "-nostdinc", include, "-Iinc/", "-isystem", "next//"])
+            .args(flags)
+            .args(["-MT", "target", "probe.cpp"])
+            .current_dir(&d)
+            .output()
+    };
+    let paths = |out: std::process::Output| {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split_whitespace()
+            .filter(|word| *word != "\\")
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for (include, prefix) in [("-Iinc/", "inc/"), ("-Iinc//", "inc/"), ("-Iinc///", "inc//")] {
+        for (flags, system) in
+            [(&["-M"][..], true), (&["-fsyntax-only", "-MMD", "-MF", "-"][..], false)]
+        {
+            let mut want = vec![
+                "target:".to_owned(),
+                "probe.cpp".to_owned(),
+                format!("{prefix}x.h"),
+                "inc/sibling.h".to_owned(),
+            ];
+            if system {
+                want.push("next/x.h".to_owned());
+            }
+            want.extend([
+                format!("{prefix}sub//y.h"),
+                "inc//sub/z.h".to_owned(),
+                "inc/./t.h".to_owned(),
+            ]);
+            assert_eq!(paths(run(&kiln, include, flags).unwrap()), want, "{include} {flags:?}");
+            for oracle in ["clang++-19", "clang++-22"] {
+                match run(Path::new(oracle), include, flags) {
+                    Ok(out) => assert_eq!(paths(out), want, "{oracle} {include} {flags:?}"),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => panic!("{oracle}: {e}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn gcc_source_paths_keep_the_requested_include_directory_spelling() {
+    let d = scratch("gcc-source-trailing-separators");
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+    std::fs::write(
+        d.join("inc/x.h"),
+        "static_assert(__builtin_strcmp(__builtin_FILE(), \"inc//x.h\") == 0);\n\
+         static_assert(__builtin_strcmp(__FILE__, \"inc/x.h\") == 0);\n\
+         #include \"sub/../sibling.h\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("inc/sibling.h"),
+        "static_assert(__builtin_strcmp(__builtin_FILE(), \"inc//sub/../sibling.h\") == 0);\n\
+         static_assert(__builtin_strcmp(__FILE__, \"inc/sub/../sibling.h\") == 0);\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("probe.cpp"), "#include <x.h>\n").unwrap();
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run = |flags: &[&str]| {
+        let o = std::process::Command::new(&kiln)
+            .args(["-std=c++26", "-nostdinc", "-Iinc//", "-fkiln-source-path-style=gcc"])
+            .args(flags)
+            .arg("probe.cpp")
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run(&["-fsyntax-only"]);
+    assert_eq!(run(&["-M", "-MT", "target"]), "target: probe.cpp inc/x.h inc/sub/../sibling.h\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn search_and_once_verify_case_variant_headers() {

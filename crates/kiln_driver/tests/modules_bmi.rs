@@ -80,6 +80,36 @@ fn precompile_is_deterministic_and_importable() {
 }
 
 #[test]
+fn capsule_replay_preserves_both_include_path_spellings() {
+    let d = scratch("capsule-include-path-spellings");
+    std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+    std::fs::write(
+        d.join("inc/sub/names.h"),
+        "inline constexpr const char *gcc_path = __builtin_FILE();\n\
+         inline constexpr const char *clang_path = __FILE__;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "module;\n#include <sub//names.h>\nexport module m;\n\
+         export constexpr const char *gcc_name() { return gcc_path; }\n\
+         export constexpr const char *clang_name() { return clang_path; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\n\
+         static_assert(__builtin_strcmp(gcc_name(), \"inc//sub//names.h\") == 0);\n\
+         static_assert(__builtin_strcmp(clang_name(), \"inc/sub//names.h\") == 0);\n",
+    )
+    .unwrap();
+    let gcc = "-fkiln-source-path-style=gcc";
+    let replay = "-fno-kiln-bmi-image";
+    ok(&d, &[gcc, replay, "-Iinc//", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    ok(&d, &[gcc, replay, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+}
+
+#[test]
 fn module_output_object_and_link() {
     let d = setup("output");
     std::fs::create_dir_all(d.join("x")).unwrap();
@@ -2912,6 +2942,32 @@ fn live_header_unit_recomputes_constants_after_a_nested_edit() {
     ok(&d, &use_pcm);
     let changed = report(&d.join("header.json"));
     assert!(changed.iter().any(|(loc, _)| loc.contains("dep.h:")), "{changed:?}");
+}
+
+#[test]
+fn live_header_unit_reuses_constants_with_requested_include_spelling() {
+    let d = scratch("header-unit-requested-include-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(d.join("inc/dep.h"), "inline constexpr int value = 5;\n").unwrap();
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nstatic_assert(value == 5);\n").unwrap();
+    let search = ["-Iinc//", "-fkiln-source-path-style=gcc"];
+    precompile_carried_header_unit(&d, &search);
+    let capsule = kiln_pp::bmi::read_file(&d.join("hu.pcm")).unwrap();
+    assert!(capsule.includes.iter().any(|entry| {
+        entry.hit.as_ref().and_then(|hit| hit.path.as_deref()) == Some("inc//dep.h")
+    }));
+
+    let mut args = search.to_vec();
+    args.extend([
+        "-fsyntax-only",
+        "-fmodule-file=hu.pcm",
+        "-fconstexpr-report=header.json",
+        "u.cpp",
+    ]);
+    ok(&d, &args);
+    let unchanged = report(&d.join("header.json"));
+    assert!(!unchanged.iter().any(|(loc, _)| loc.contains("dep.h:")), "{unchanged:?}");
 }
 
 #[test]

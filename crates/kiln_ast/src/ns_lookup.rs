@@ -2566,7 +2566,9 @@ impl<'a, 'c> View<'a, 'c> {
             let end = source.offset_of(extent.hi);
             let hazards = history.hazards_after(source.file, offset);
             let hazard_changes = if adding {
-                hazards.iter().any(|site| extent.lo < site.span.hi && site.span.lo < extent.hi)
+                hazards.iter().any(|site| {
+                    site.preprocessing && extent.lo < site.span.hi && site.span.lo < extent.hi
+                })
             } else {
                 // A physical cut can also delete an expansion that a
                 // different inclusion still keeps under the view.
@@ -2725,7 +2727,7 @@ impl<'a, 'c> View<'a, 'c> {
                 // Compare positions in this inclusion to find the latest
                 // paste. The hazardous occurrence may be in another one.
                 let here = base.with_offset(site.end);
-                let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
+                let end = gaps.partition_point(|(_, _, span)| span.lo < here);
                 let latest = gaps[end - 1].2.hi.min(here);
                 out.hazards.push((site.span, history.epoch_at(latest)?));
             }

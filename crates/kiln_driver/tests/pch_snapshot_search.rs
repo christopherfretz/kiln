@@ -165,6 +165,40 @@ fn refuses(d: &Path, flags: &[&str], main: &str, why: &str) -> Out {
     s
 }
 
+#[cfg(unix)]
+#[test]
+fn gcc_source_paths_distinguish_root_spellings_for_snapshot_restore() {
+    let d = tree(
+        "gcc-root-spelling",
+        &[
+            ("inc/path.h", "inline constexpr const char *path = __builtin_FILE();\n"),
+            ("extra/", ""),
+        ],
+    );
+    let path = d.join("inc/path.h");
+    let path = path.to_str().unwrap().strip_prefix('/').unwrap();
+    std::fs::write(d.join("p.h"), format!("#include <{path}>\n")).unwrap();
+    for (file, slash) in [("t.cpp", "//"), ("single.cpp", "/")] {
+        std::fs::write(
+            d.join(file),
+            format!("static_assert(__builtin_strcmp(path, \"{slash}{path}\") == 0);\n"),
+        )
+        .unwrap();
+    }
+    let gcc = "-fkiln-source-path-style=gcc";
+    let double = [STD, "-nostdinc", gcc, "-I//"];
+    produce(&d, &double, "p.h");
+    restores(&d, &double, false);
+    restores(&d, &[STD, "-nostdinc", gcc, "-Iextra", "-I//"], true);
+
+    // Both requests realize the same search path for Clang-style spelling.
+    let single = [STD, "-nostdinc", gcc, "-I/"];
+    let o = run(&d, &consumer(&single, true, "single.cpp"));
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!restored(&o), "{}", o.stderr);
+    assert_eq!(warnings(&o).len(), 1, "{}", o.stderr);
+}
+
 /// Directories the prefix does not find anything in restore, wherever
 /// they go and whatever group they are in; `-iquote`, `-idirafter`,
 /// `--sysroot`, `-nostdinc*` change the list the same way.

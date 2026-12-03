@@ -55,12 +55,7 @@ impl Builtin {
     pub(crate) fn is_position_sensitive(self) -> bool {
         matches!(
             self,
-            Self::Line
-                | Self::File
-                | Self::BaseFile
-                | Self::FileName
-                | Self::IncludeLevel
-                | Self::Timestamp
+            Self::Line | Self::File | Self::FileName | Self::IncludeLevel | Self::Timestamp
         )
     }
 }

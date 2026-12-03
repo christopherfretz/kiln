@@ -1,0 +1,56 @@
+5:20-5:24  type  'Size' -> Size@4:7 in=(anonymous)@5:24
+8:3-8:4  type  'T' -> T@7:16 in=H2::t@8:5
+9:16-9:17  type  'T' -> T@7:16 in=x@9:18
+9:23-9:24  mem-init  't' -> H2::t@8:5 in=H2::H2<T>@9:13 would-be-dep
+9:25-9:26  expr  'x' -> x@9:18 in=H2::H2<T>@9:13
+13:39-13:43  expr  'pick' -> pick@11:6 in=fixed@13:22 how=both adl-ns=:: adl-cls=H2@7:26 adl-bring=::<-H2@7:26 routes=ord(::->pick@11:6),adl-ns(::->pick@11:6)
+13:48-13:50  template  'H2' -> H2@7:26 in=fixed@13:22
+13:51-13:52  expr  'N' -> N@13:14 in=fixed@13:22
+13:44-13:47  operator  'new' -> operator new@? in=fixed@13:22 how=qualified
+14:18-14:23  expr  'fixed' -> fixed<1>@13:22 found=fixed@13:22 in=fixed_use@14:6 adl-ns= routes=ord(::->fixed@13:22)
+16:30-16:31  type  'T' -> T@16:16 in=x@16:32
+16:44-16:48  expr  'pick' -> (dependent) in=typed@16:24 def=1+adl
+16:44-16:48  expr  'pick' def=pick@11:6
+16:44-16:48  expr  'pick' -> pick@11:6 spec=typed<long>@16:24 how=both adl-ns=:: adl-cls=H2@7:26 adl-bring=::<-H2@7:26 routes=ord(::->pick@11:6),adl-ns(::->pick@11:6)
+16:56-16:57  type  'T' -> T@16:16 in=typed@16:24
+16:53-16:55  template  'H2' -> H2@7:26 in=typed@16:24
+16:59-16:60  expr  'x' -> x@16:32 in=typed@16:24
+16:49-16:52  operator  'new' -> (dependent) in=typed@16:24
+16:49-16:52  operator  'new' -> operator new@? spec=typed<long>@16:24 how=qualified
+17:18-17:23  expr  'typed' -> typed<long>@16:24 found=typed@16:24 in=typed_use@17:6 adl-ns= routes=ord(::->typed@16:24)
+19:42-19:46  expr  'pick' -> (dependent) in=deduced@19:23 def=1+adl
+19:42-19:46  expr  'pick' def=pick@11:6
+19:42-19:46  expr  'pick' -> pick@11:6 spec=deduced<3L>@19:23 how=both adl-ns=:: adl-cls=H2@7:26 adl-bring=::<-H2@7:26 routes=ord(::->pick@11:6),adl-ns(::->pick@11:6)
+19:51-19:53  template  'H2' -> H2@7:26 in=deduced@19:23
+19:54-19:55  expr  'N' -> N@19:15 in=deduced@19:23
+19:47-19:50  operator  'new' -> (dependent) in=deduced@19:23
+19:47-19:50  operator  'new' -> operator new@? spec=deduced<3L>@19:23 how=qualified
+20:20-20:27  expr  'deduced' -> deduced<3L>@19:23 found=deduced@19:23 in=deduced_use@20:6 adl-ns= routes=ord(::->deduced@19:23)
+22:31-22:32  type  'P' -> P@22:16 in=p@22:33
+22:45-22:49  expr  'pick' -> pick@11:6 in=placed@22:24 how=both adl-ns=:: adl-cls=H2@7:26 adl-bring=::<-H2@7:26 routes=ord(::->pick@11:6),adl-ns(::->pick@11:6)
+22:55-22:56  expr  'p' -> p@22:33 in=placed@22:24
+22:58-22:60  template  'H2' -> H2@7:26 in=placed@22:24
+22:50-22:53  operator  'new' -> (dependent) in=placed@22:24
+22:50-22:53  operator  'new' -> operator new@5:7 spec=placed<void *>@22:24 how=qualified
+23:19-23:25  expr  'placed' -> placed<void *>@22:24 found=placed@22:24 in=placed_use@23:6 adl-ns= routes=ord(::->placed@22:24)
+25:41-25:45  expr  'pick' -> pick@11:6 in=bounded@25:22 adl-ns= routes=ord(::->pick@11:6)
+25:54-25:55  expr  'N' -> N@25:14 in=bounded@25:22
+25:46-25:49  operator  'new' -> (dependent) in=bounded@25:22
+25:46-25:49  operator  'new' -> operator new[]@? spec=bounded<2>@25:22 how=qualified
+26:20-26:27  expr  'bounded' -> bounded<2>@25:22 found=bounded@25:22 in=bounded_use@26:6 adl-ns= routes=ord(::->bounded@25:22)
+token-less  13:44  builtin-conversion -> (builtin) in=fixed@13:22 how=builtin
+token-less  13:44  operator-new -> operator new@? in=fixed@13:22 how=qualified
+token-less  13:44  operator-delete -> operator delete@? in=fixed@13:22 how=qualified
+token-less  16:49  builtin-conversion -> (builtin) in=typed@16:24 spec=typed<long>@16:24 how=builtin
+token-less  16:49  operator-new -> operator new@? in=typed@16:24 spec=typed<long>@16:24 how=qualified
+token-less  16:49  operator-delete -> operator delete@? in=typed@16:24 spec=typed<long>@16:24 how=qualified
+token-less  19:47  builtin-conversion -> (builtin) in=deduced@19:23 spec=deduced<3L>@19:23 how=builtin
+token-less  19:47  operator-new -> operator new@? in=deduced@19:23 spec=deduced<3L>@19:23 how=qualified
+token-less  19:47  operator-delete -> operator delete@? in=deduced@19:23 spec=deduced<3L>@19:23 how=qualified
+token-less  22:50  builtin-conversion -> (builtin) in=placed@22:24 how=builtin
+token-less  22:50  operator-new -> operator new@5:7 in=placed@22:24 spec=placed<void *>@22:24 how=qualified
+token-less  23:46  builtin-conversion -> (builtin) in=placed_use@23:6 how=builtin
+token-less  25:46  builtin-conversion -> (builtin) in=bounded@25:22 how=builtin
+token-less  25:46  operator-new -> operator new[]@? in=bounded@25:22 spec=bounded<2>@25:22 how=qualified
+token-less  25:46  operator-delete -> operator delete[]@? in=bounded@25:22 spec=bounded<2>@25:22 how=qualified
+token-less  25:54  builtin-conversion -> (builtin) in=bounded@25:22 spec=bounded<2>@25:22 how=builtin

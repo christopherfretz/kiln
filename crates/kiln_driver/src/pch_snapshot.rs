@@ -504,7 +504,24 @@ fn identity_and_list(
         let _ = writeln!(maps, "{old}={new}");
     }
     add("prefix maps", maps);
-    add("source path style", format!("{:?}", args.source_path_style));
+    let mut source_path_style = format!("{:?}", args.source_path_style);
+    if args.source_path_style == kiln_source::SourcePathStyle::Gcc {
+        // GCC source-location constants can differ even when the realized
+        // search paths coincide. Keep this check independent of list order
+        // so another unused directory can still pass lookup validation.
+        let mut paths: Vec<_> = list
+            .dirs()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, dir)| Some((i < list.angled_start(), dir.requested_path()?)))
+            .collect();
+        paths.sort_unstable();
+        for (quoted, path) in paths {
+            let group = if quoted { "quoted" } else { "angled" };
+            let _ = write!(source_path_style, "\n{group}: {path:?}");
+        }
+    }
+    add("source path style", source_path_style);
     add(
         "reproducible time",
         format!("{:?}", crate::time::reproducible_epoch(args.reproducible_time, &args.env)),

@@ -1352,8 +1352,10 @@ Library callers can use `Toolchain::try_llvm_dir()` to obtain the
 selected prefix or borrow the `llvm::LlvmError` from the selection.
 `LlvmError` implements `Display` and `std::error::Error`. Its text
 describes the explicit choice and reason, or the searched directories and
-missing `PATH` tools. `Toolchain::llvm_dir()` returns the same prefix as
-an `Option`.
+missing `PATH` tools. `Display` writes the CLI diagnostic message and
+its note messages as plain text, one per line. This includes the full
+installation hint (WP-4161). `Toolchain::llvm_dir()` returns the same
+prefix as an `Option`.
 
 Tests: `crates/kiln_driver/src/llvm.rs` (the search on fake trees: the
 precedence, each step, per-major preference, skipped and explicit

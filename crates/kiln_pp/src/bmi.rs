@@ -135,7 +135,8 @@ pub struct IncludeHit {
     pub system: bool,
     /// [`crate::ResolvedInclude::extern_c`].
     pub extern_c: bool,
-    /// [`crate::ResolvedInclude::path`].
+    /// The path joined with the requested directory spelling, or
+    /// [`crate::ResolvedInclude::path`] when there is no alternate spelling.
     pub path: Option<String>,
 }
 

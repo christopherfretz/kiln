@@ -188,7 +188,11 @@ impl LlvmError {
     /// origin, [`LlvmError::NotFound`] as an error with a note per skipped
     /// directory, one for the `PATH` names not found, and how to fix it.
     pub fn emit(&self, drv: &DiagEngine<'_>) {
-        let d = match self {
+        self.diagnostic().emit(drv);
+    }
+
+    fn diagnostic(&self) -> Diag {
+        match self {
             LlvmError::Invalid { dir, origin, reason } => {
                 Diag::new(DiagId::drv_llvm_dir_invalid, Span::INVALID)
                     .arg(dir.display())
@@ -218,43 +222,18 @@ impl LlvmError {
                     SUPPORTED_LLVM_MAJORS.iter().map(u32::to_string).collect();
                 d.with_note(note(DiagId::drv_llvm_install_hint).arg(prefer.join(" or ")))
             }
-        };
-        d.emit(drv);
+        }
     }
 }
 
 impl fmt::Display for LlvmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid { dir, origin, reason } => write!(
-                f,
-                "'{}' (from {}) is not a usable LLVM installation: {}",
-                dir.display(),
-                origin.describe(),
-                reason.describe()
-            ),
-            Self::Unsupported { dir, origin, major } => write!(
-                f,
-                "unsupported LLVM major {major} at '{}' (from {}). Kiln supports LLVM {}",
-                dir.display(),
-                origin.describe(),
-                supported_text()
-            ),
-            Self::NotFound { tried, not_on_path } => {
-                let supported = supported_text();
-                write!(f, "no supported LLVM installation found (kiln supports LLVM {supported})")?;
-                for (dir, why) in tried {
-                    write!(f, "\nskipped '{}': {}", dir.display(), why.describe())?;
-                }
-                if !not_on_path.is_empty() {
-                    write!(f, "\nnot found on PATH: {}", not_on_path.join(", "))?;
-                }
-                write!(
-                    f,
-                    "\ninstall a supported LLVM release with clang, or name an installation with --llvm-dir=<dir> or KILN_LLVM_DIR"
-                )
-            }
+        let diagnostic = self.diagnostic();
+        f.write_str(&diagnostic.message())?;
+        for note in diagnostic.into_notes() {
+            write!(f, "\n{}", note.message())?;
         }
+        Ok(())
     }
 }
 
@@ -606,53 +585,58 @@ mod tests {
 
     #[test]
     fn toolchain_stdlib_dirs_match_include_specs() {
-        let s = Scratch::new("cxx-stdlib-dirs");
-        let sysroot = s.path("sysroot");
-        let llvm = s.path("llvm-22");
-        fake(&llvm, Says::ResourceDir(22));
-        let libcxx = llvm.join("bin/../include");
-        let libcxx_target = libcxx.join("aarch64-unknown-linux-gnu/c++/v1");
-        let libcxx_generic = libcxx.join("c++/v1");
-        std::fs::create_dir_all(&libcxx_target).unwrap();
-        std::fs::create_dir_all(&libcxx_generic).unwrap();
-        let config_site = libcxx_target.join("__config_site");
-        std::fs::write(&config_site, "").unwrap();
-
-        let gcc = sysroot.join("usr/lib/gcc/aarch64-linux-gnu/14");
-        std::fs::create_dir_all(&gcc).unwrap();
-        std::fs::write(gcc.join("crtbegin.o"), "").unwrap();
-        let gcc_include = gcc.join("../../../../include");
-        let gcc_generic = gcc_include.join("c++/14");
-        let gcc_target = gcc_include.join("aarch64-linux-gnu/c++/14");
-        std::fs::create_dir_all(&gcc_generic).unwrap();
-        std::fs::create_dir_all(&gcc_target).unwrap();
-        let gcc_backward = gcc_generic.join("backward");
-
-        let target = Target::parse("aarch64").unwrap();
-        let env = Environment::fixed([("PATH", "")]);
-        let tc = Toolchain::new_in(target, sysroot.to_str(), None, llvm.to_str(), &env);
-        assert_eq!(tc.llvm_dir(), Some(llvm.as_path()));
-        assert_eq!(tc.try_llvm_dir(), Ok(llvm.as_path()));
-        assert_eq!(tc.libcxx_include_base().as_deref(), libcxx.to_str());
-        for (stdlib, expected) in [
-            (StdLib::LibCxx, vec![libcxx_target.clone(), libcxx_generic.clone()]),
-            (StdLib::LibStdCxx, vec![gcc_generic, gcc_target, gcc_backward]),
+        for (arch, clang_triple, gcc_triple) in [
+            ("aarch64", "aarch64-unknown-linux-gnu", "aarch64-linux-gnu"),
+            ("x86_64", "x86_64-unknown-linux-gnu", "x86_64-linux-gnu"),
         ] {
-            let dirs = tc.cxx_stdlib_dirs(stdlib);
-            assert_eq!(dirs, expected);
-            assert!(!dirs.is_empty());
-            let o = SystemIncludes { stdlib, ..SystemIncludes::default() };
-            let specs = tc.system_include_specs(&o, true);
-            for (path, spec) in dirs.iter().zip(&specs[..dirs.len()]) {
-                assert_eq!(path.as_os_str(), Path::new(&spec.path).as_os_str());
-                assert_eq!(spec.group, DirGroup::System);
-                assert!(spec.toolchain);
+            let s = Scratch::new(&format!("cxx-stdlib-dirs-{arch}"));
+            let sysroot = s.path("sysroot");
+            let llvm = s.path("llvm-22");
+            fake(&llvm, Says::ResourceDir(22));
+            let libcxx = llvm.join("bin/../include");
+            let libcxx_target = libcxx.join(clang_triple).join("c++/v1");
+            let libcxx_generic = libcxx.join("c++/v1");
+            std::fs::create_dir_all(&libcxx_target).unwrap();
+            std::fs::create_dir_all(&libcxx_generic).unwrap();
+            let config_site = libcxx_target.join("__config_site");
+            std::fs::write(&config_site, "").unwrap();
+
+            let gcc = sysroot.join("usr/lib/gcc").join(gcc_triple).join("14");
+            std::fs::create_dir_all(&gcc).unwrap();
+            std::fs::write(gcc.join("crtbegin.o"), "").unwrap();
+            let gcc_include = gcc.join("../../../../include");
+            let gcc_generic = gcc_include.join("c++/14");
+            let gcc_target = gcc_include.join(gcc_triple).join("c++/14");
+            std::fs::create_dir_all(&gcc_generic).unwrap();
+            std::fs::create_dir_all(&gcc_target).unwrap();
+            let gcc_backward = gcc_generic.join("backward");
+
+            let target = Target::parse(arch).unwrap();
+            let env = Environment::fixed([("PATH", "")]);
+            let tc = Toolchain::new_in(target, sysroot.to_str(), None, llvm.to_str(), &env);
+            assert_eq!(tc.llvm_dir(), Some(llvm.as_path()));
+            assert_eq!(tc.try_llvm_dir(), Ok(llvm.as_path()));
+            assert_eq!(tc.libcxx_include_base().as_deref(), libcxx.to_str());
+            for (stdlib, expected) in [
+                (StdLib::LibCxx, vec![libcxx_target.clone(), libcxx_generic.clone()]),
+                (StdLib::LibStdCxx, vec![gcc_generic, gcc_target, gcc_backward]),
+            ] {
+                let dirs = tc.cxx_stdlib_dirs(stdlib);
+                assert_eq!(dirs, expected);
+                assert!(!dirs.is_empty());
+                let o = SystemIncludes { stdlib, ..SystemIncludes::default() };
+                let specs = tc.system_include_specs(&o, true);
+                for (path, spec) in dirs.iter().zip(&specs[..dirs.len()]) {
+                    assert_eq!(path.as_os_str(), Path::new(&spec.path).as_os_str());
+                    assert_eq!(spec.group, DirGroup::System);
+                    assert!(spec.toolchain);
+                }
             }
+            assert!(tc.cxx_stdlib_dirs(StdLib::LibCxx)[0].join("__config_site").is_file());
+            std::fs::remove_file(config_site).unwrap();
+            std::fs::remove_dir(libcxx_target).unwrap();
+            assert_eq!(tc.cxx_stdlib_dirs(StdLib::LibCxx), [libcxx_generic]);
         }
-        assert!(tc.cxx_stdlib_dirs(StdLib::LibCxx)[0].join("__config_site").is_file());
-        std::fs::remove_file(config_site).unwrap();
-        std::fs::remove_dir(libcxx_target).unwrap();
-        assert_eq!(tc.cxx_stdlib_dirs(StdLib::LibCxx), [libcxx_generic]);
     }
 
     #[test]
@@ -827,57 +811,60 @@ mod tests {
         buf.contents()
     }
 
+    fn assert_error_text(error: &LlvmError, expected_cli: &str) {
+        let cli = rendered(error);
+        assert_eq!(cli, expected_cli);
+        let mut lines = cli.lines();
+        let primary = lines.next().unwrap().strip_prefix("kiln++: error: ").unwrap();
+        let notes = lines.map(|line| line.strip_prefix("kiln++: note: ").unwrap());
+        let expected_display = std::iter::once(primary).chain(notes).collect::<Vec<_>>().join("\n");
+        let error: &dyn std::error::Error = error;
+        assert_eq!(error.to_string(), expected_display);
+    }
+
     #[test]
     fn error_text() {
         let e =
             LlvmError::Unsupported { dir: "/opt/llvm-21".into(), origin: Origin::Env, major: 21 };
-        let error: &dyn std::error::Error = &e;
-        assert_eq!(
-            error.to_string(),
-            concat!(
-                "unsupported LLVM major 21 at '/opt/llvm-21' (from KILN_LLVM_DIR). ",
-                "Kiln supports LLVM 19 and 22"
-            )
-        );
-        assert_eq!(
-            rendered(&e),
+        assert_error_text(
+            &e,
             "kiln++: error: unsupported LLVM major 21 at '/opt/llvm-21' (from KILN_LLVM_DIR); \
-             kiln supports LLVM 19 and 22\n"
+             kiln supports LLVM 19 and 22\n",
         );
         let e = LlvmError::Invalid {
             dir: "/x".into(),
             origin: Origin::Flag,
             reason: Reject::NoTool("clang++"),
         };
-        assert_eq!(
-            e.to_string(),
-            "'/x' (from --llvm-dir) is not a usable LLVM installation: no 'bin/clang++'"
-        );
-        assert_eq!(
-            rendered(&e),
+        assert_error_text(
+            &e,
             "kiln++: error: '/x' (from --llvm-dir) is not a usable LLVM installation: \
-             no 'bin/clang++'\n"
+             no 'bin/clang++'\n",
         );
         let e = LlvmError::NotFound {
             tried: vec![("/usr/lib/llvm-22".into(), Reject::Missing)],
             not_on_path: vec!["llvm-config".into(), "opt-22".into()],
         };
-        assert_eq!(
-            e.to_string(),
-            "no supported LLVM installation found (kiln supports LLVM 19 and 22)\n\
-             skipped '/usr/lib/llvm-22': no such directory\n\
-             not found on PATH: llvm-config, opt-22\n\
-             install a supported LLVM release with clang, or name an installation with \
-             --llvm-dir=<dir> or KILN_LLVM_DIR"
-        );
-        assert_eq!(
-            rendered(&e),
+        assert_error_text(
+            &e,
             "kiln++: error: no supported LLVM installation found (kiln supports LLVM 19 and 22)\n\
              kiln++: note: skipped '/usr/lib/llvm-22': no such directory\n\
              kiln++: note: not found on PATH: llvm-config, opt-22\n\
              kiln++: note: install LLVM 22 or 19 with clang (docs/COMPATIBILITY.md \
              \"Runtime dependencies\"), or name an installation with --llvm-dir=<dir> or \
-             KILN_LLVM_DIR\n"
+             KILN_LLVM_DIR\n",
+        );
+    }
+
+    #[test]
+    fn no_candidates_still_include_the_install_hint() {
+        let e = LlvmError::NotFound { tried: Vec::new(), not_on_path: Vec::new() };
+        assert_error_text(
+            &e,
+            "kiln++: error: no supported LLVM installation found (kiln supports LLVM 19 and 22)\n\
+             kiln++: note: install LLVM 22 or 19 with clang (docs/COMPATIBILITY.md \
+             \"Runtime dependencies\"), or name an installation with --llvm-dir=<dir> or \
+             KILN_LLVM_DIR\n",
         );
     }
 }

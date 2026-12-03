@@ -226,3 +226,131 @@ fn marker_is_set_by_checking_or_by_implicit_construction() {
     let implicit = arena.push(AttrNode { flags: AttrNode::IMPLICIT, ..node });
     assert!(arena.get(implicit).is_checked());
 }
+
+/// WP-4169: attributes clang drops on a `NamespaceDecl` attach no
+/// `AttrNode` in kiln's AST, while attributes clang keeps remain
+/// attached and marked checked.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single TU exercising dropped and kept namespace attributes together"
+)]
+fn namespace_dropped_and_kept_attributes() {
+    let (ast, errors) = parse(
+        r#"
+        namespace [[maybe_unused]] d_maybe_unused { int a; }
+        namespace __attribute__((unused)) d_unused { int a; }
+        namespace [[gnu::unused]] d_gnu_unused { int a; }
+        namespace [[nodiscard]] d_nodiscard { int a; }
+        namespace __attribute__((warn_unused_result)) d_wur { int a; }
+        namespace __attribute__((weak)) d_weak { int a; }
+        namespace [[gnu::weak]] d_gnu_weak { int a; }
+        namespace __attribute__((used)) d_used { int a; }
+        namespace __attribute__((noinline)) d_noinline { int a; }
+        namespace __attribute__((always_inline)) d_always_inline { int a; }
+        namespace __attribute__((cold)) d_cold { int a; }
+        namespace __attribute__((hot)) d_hot { int a; }
+        namespace __attribute__((packed)) d_packed { int a; }
+        namespace __attribute__((retain)) d_retain { int a; }
+        namespace __attribute__((nodebug)) d_nodebug { int a; }
+        namespace __attribute__((no_destroy)) d_no_destroy { int a; }
+        namespace __attribute__((always_destroy)) d_always_destroy { int a; }
+        namespace __attribute__((weak_import)) d_weak_import { int a; }
+        namespace __attribute__((constructor)) d_ctor { int a; }
+        namespace __attribute__((destructor)) d_dtor { int a; }
+        namespace __attribute__((common)) d_common { int a; }
+        namespace __attribute__((nocommon)) d_nocommon { int a; }
+        namespace __attribute__((leaf)) d_leaf { int a; }
+        namespace __attribute__((optnone)) d_optnone { int a; }
+        namespace __attribute__((vector_size(16))) d_vec { int a; }
+
+        namespace [[deprecated]] k_deprecated { int a; }
+        namespace __attribute__((unavailable)) k_unavailable { int a; }
+        namespace __attribute__((visibility("hidden"))) k_vis { int a; }
+        namespace __attribute__((type_visibility("default"))) k_tvis { int a; }
+        inline namespace __attribute__((abi_tag("v1"))) k_abitag { int a; }
+        namespace __attribute__((annotate("hi"))) k_annotate { int a; }
+        namespace __attribute__((aligned(16))) k_aligned { int a; }
+        namespace __attribute__((const)) k_const { int a; }
+        namespace __attribute__((pure)) k_pure { int a; }
+        namespace __attribute__((may_alias)) k_may_alias { int a; }
+        namespace __attribute__((selectany)) k_selectany { int a; }
+
+        namespace [[maybe_unused, deprecated]] __attribute__((visibility("hidden"), weak)) k_mixed {
+          int a;
+        }
+        "#,
+    );
+    assert_eq!(errors, 0, "all tested attributes here are warnings or valid");
+    let ns_attrs = |name: &str| -> Vec<AttrKind> {
+        let d = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == K::Namespace
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == name)
+            })
+            .unwrap_or_else(|| panic!("missing namespace {name}"));
+        ast.lists
+            .iter::<AttrId>(ast.attrs.of_decl(d))
+            .map(|a| {
+                assert!(ast.attrs.is_checked(a), "attr on {name} must be checked");
+                ast.attrs.get(a).kind
+            })
+            .collect()
+    };
+    for dropped in [
+        "d_maybe_unused",
+        "d_unused",
+        "d_gnu_unused",
+        "d_nodiscard",
+        "d_wur",
+        "d_weak",
+        "d_gnu_weak",
+        "d_used",
+        "d_noinline",
+        "d_always_inline",
+        "d_cold",
+        "d_hot",
+        "d_packed",
+        "d_retain",
+        "d_nodebug",
+        "d_no_destroy",
+        "d_always_destroy",
+        "d_weak_import",
+        "d_ctor",
+        "d_dtor",
+        "d_common",
+        "d_nocommon",
+        "d_leaf",
+        "d_optnone",
+        "d_vec",
+    ] {
+        assert_eq!(ns_attrs(dropped), vec![], "{dropped} must drop its attribute");
+    }
+    for (kept, kind) in [
+        ("k_deprecated", AttrKind::DEPRECATED),
+        ("k_unavailable", AttrKind::UNAVAILABLE),
+        ("k_vis", AttrKind::VISIBILITY),
+        ("k_tvis", AttrKind::TYPE_VISIBILITY),
+        ("k_abitag", AttrKind::ABI_TAG),
+        ("k_annotate", AttrKind::ANNOTATE),
+        ("k_aligned", AttrKind::ALIGNED),
+        ("k_const", AttrKind::CONST),
+        ("k_pure", AttrKind::PURE),
+        ("k_may_alias", AttrKind::MAY_ALIAS),
+        ("k_selectany", AttrKind::SELECTANY),
+    ] {
+        assert_eq!(ns_attrs(kept), vec![kind], "{kept} must keep {kind:?}");
+    }
+    assert_eq!(
+        ns_attrs("k_mixed"),
+        vec![AttrKind::DEPRECATED, AttrKind::VISIBILITY],
+        "mixed namespace keeps only valid attributes"
+    );
+}

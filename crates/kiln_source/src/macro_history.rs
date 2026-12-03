@@ -59,6 +59,9 @@ pub struct MacroHazard {
     pub end: u32,
     /// Its actual inclusion range, for testing whether the view removes it.
     pub span: Span,
+    /// Reaches a directive, token paste, or executed `_Pragma`, so it cannot
+    /// vary even inside a moved function body.
+    pub preprocessing: bool,
 }
 
 /// The translation's macro states and the source locations they apply to.
@@ -80,8 +83,8 @@ pub struct MacroHistory {
     pub definition_names: Vec<Vec<Symbol>>,
     /// Position-sensitive expansions, sorted by file location.
     pub positions: Vec<PositionUse>,
-    /// Shift-sensitive pastes and directives by physical file, sorted by
-    /// the byte offsets of their ends.
+    /// Shift-sensitive kept expansions (directives, pastes, `_Pragma`, and
+    /// `__LINE__`) by physical file, sorted by the byte offsets of their ends.
     pub kept_hazards: FxHashMap<FileId, Vec<MacroHazard>>,
     /// Counter expansions by physical file, sorted by the byte offsets
     /// of their ends.
@@ -105,11 +108,12 @@ impl MacroHistory {
         (at <= run.span.hi).then_some(run)
     }
 
-    /// Position-dependent preprocessing expansions that end at or after
-    /// a byte offset, across all inclusions of the physical file.
+    /// Position-dependent expansions whose end lies strictly after a byte
+    /// offset (so an edit at or before that byte can shift them), across all
+    /// inclusions of the physical file.
     pub fn hazards_after(&self, file: FileId, offset: u32) -> &[MacroHazard] {
         let Some(sites) = self.kept_hazards.get(&file) else { return &[] };
-        &sites[sites.partition_point(|site| site.end < offset)..]
+        &sites[sites.partition_point(|site| site.end <= offset)..]
     }
 
     /// Whether a counter expansion in any inclusion overlaps the given

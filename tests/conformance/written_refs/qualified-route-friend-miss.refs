@@ -1,0 +1,17 @@
+11:19-11:25  using-directive  'source' -> source@8:11 in=using-directive@11:3 routes=ord(::->source@8:11)
+12:19-12:25  using-directive  'second' -> second@9:11 in=using-directive@12:3 routes=ord(::->second@9:11)
+18:15-18:21  nns  'legacy' -> legacy@10:11 in=Host::@18:23 routes=ord(::->legacy@10:11)
+18:23-18:29  elaborated  'target' -> legacy::target@13:8 q=18:15 in=Host::@18:23 routes=qual(legacy@10:11->legacy::target@13:8),qual(legacy@10:11->legacy::target@14:8)
+19:15-19:21  nns  'legacy' -> legacy@10:11 in=Host::@19:23 routes=ord(::->legacy@10:11)
+19:23-19:30  elaborated  'inlined' -> legacy::inlined@15:35 q=19:15 in=Host::@19:23 routes=qual(legacy@10:11,steps=inline:legacy::version@15:20->legacy::inlined@15:35)
+21:15-21:21  nns  'legacy' -> legacy@10:11 in=Host::@21:23 routes=ord(::->legacy@10:11)
+21:23-21:27  elaborated  'nope' -> (unresolved) q=21:15 in=Host::@21:23 routes=none
+22:33-22:39  nns  'legacy' -> legacy@10:11 in=Host::@22:41 routes=ord(::->legacy@10:11)
+22:49-22:50  type  'T' -> T@22:18 in=(anonymous)@22:50
+22:41-22:48  elaborated  'unknown' -> (unresolved) q=22:33 in=Host::@22:41 routes=none
+23:15-23:21  nns  'legacy' -> legacy@10:11 in=Host::@23:23 routes=ord(::->legacy@10:11)
+23:23-23:32  elaborated  'nominated' -> (unresolved) q=23:15 in=Host::@23:23 routes=none
+26:15-26:21  nns  'legacy' -> legacy@10:11 in=Deferred::@26:23 routes=ord(::->legacy@10:11)
+26:30-26:31  type  'T' -> T@25:16 in=(anonymous)@26:31
+26:23-26:29  elaborated  'target' -> (dependent) q=26:15 in=Deferred::@26:23 routes=incomplete
+28:1-28:9  template  'Deferred' -> Deferred@25:26 in=instance@28:15
