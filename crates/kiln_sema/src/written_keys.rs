@@ -396,7 +396,8 @@ impl Sema<'_, '_> {
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
-    /// and [`Self::written_key_scope`], `None` when neither records.
+    /// and [`Self::written_key_scope`]. Both are empty when an unkeyed
+    /// guide lookup can report only a miss.
     pub(crate) fn written_row_keys(
         &self,
         w: WrittenRefId,
@@ -404,7 +405,8 @@ impl Sema<'_, '_> {
     ) -> Option<RowKeys> {
         let spec = self.written_spec_key();
         let key = self.written_key_scope().map(|id| self.key_scope_ref(id, w, node));
-        (spec.is_some() || key.is_some()).then_some(RowKeys { spec, key })
+        (spec.is_some() || key.is_some() || self.unkeyed_guide_miss_owner().is_some())
+            .then_some(RowKeys { spec, key })
     }
 
     /// `keys` for a row of entry `w` made from pattern node `node` (the

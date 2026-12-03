@@ -224,7 +224,10 @@ Imports are allowed at the start of the private module fragment
 ([module.import]/1, "and of the private-module-fragment"), as clang does.
 
 `export` declarations build `DeclKind::Export` contexts (transparent, like
-linkage specifications). `export import M;` re-exports `M`.
+linkage specifications). `export import M;` re-exports `M`. Inside a header
+unit, `export import` (re-exporting another header unit or module) is accepted
+as in clang 19 and 22 (WP-4165), while other `export` declarations remain
+diagnosed with `export declaration can only be used within a module interface`.
 
 `__cpp_modules` is defined as `1` from C++20 on: clang 22's value
 (verified with `clang++-22 -std=c++20 -dM -E`; it does not claim `201907L`
@@ -766,14 +769,30 @@ non-trivial destructor, `used`): their owning unit's object file runs
 their ordered/TLS initializer once (via `_ZGIW...` or `__tls_init`), and
 importers defer them to first use unless the main unit also parsed the
 same declaration through a shared header (`ModuleTable::is_merged_into_main`;
-WP-4143). Non-internal discardable variables (inline variables, inline
-static data members, implicit instantiations) keep their eager
-comdat-keyed guarded initializer so partially-ordered initialization
-precedes the importer's own (WP-1653). Direct imports of a header unit
-still emit and initialize the header unit's internal-linkage variables
-once per importing translation unit, as clang 22 does. Compiling the
-module unit itself emits everything, its global module fragment
-included.
+WP-4143). Header-unit reachability from unit 0 is precomputed once per
+translation unit via `ModuleTable::main_header_units` (WP-4165). Note that
+clang 19 and 22 re-run the dynamic initializer of a file-scope `static`
+variable such as `static int s = bump(); export int get() { return s; }`
+in every importer and module implementation unit (executing `bump()` once
+per translation unit rather than once in the module interface unit); kiln
+follows the C++ standard ([basic.start.dynamic], [basic.link]) and
+initializes `s` once in the owning interface unit (`module.interface/
+internal-var-init-static-getter-run.cpp`, oracle-exempt because clang 19
+and 22 are not valid once-only oracles for that shape; WP-4165). Non-internal
+discardable variables (inline variables, inline static data members,
+implicit instantiations) keep their eager comdat-keyed guarded initializer
+so partially-ordered initialization precedes the importer's own (WP-1653).
+Direct imports of a header unit still emit and initialize the header unit's
+internal-linkage variables once per importing translation unit, as clang 22
+does. GNU `alias` / `ifunc` target lookup (`deferred_visible_to_alias`)
+ignores deferred definitions owned solely by an imported named-module unit
+(not merged into unit 0) when attached to the named module
+(`Ast::module_attachment(d).is_some()`) or having internal linkage;
+global-module non-internal inline entities (from a module's global module
+fragment or `extern "C"` / `extern "C++"` linkage specifications) and
+header-unit statics remain visible to `alias` / `ifunc`, matching clang 19
+and 22 (WP-4165). Compiling the module unit itself emits everything, its
+global module fragment included.
 
 **Classes attached to a named module** ([class.mfct]/1,
 [class.friend]/7): a member or friend function defined in the class
