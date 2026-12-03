@@ -88,7 +88,9 @@ impl Substituter<'_, '_, '_> {
                 // retained level (§7.2, `requires(T... t, U... u)` in a
                 // member template with only `T` known).
                 let r = self.sfinae(body, n.loc(), |s| {
-                    s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
+                    s.with_leading_anchor(n.loc(), |s| {
+                        s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
+                    })
                 });
                 match r {
                     Some((Some(Expansion::Elements(v)), Ok(()))) => {
@@ -136,7 +138,9 @@ impl Substituter<'_, '_, '_> {
                     }
                 }
             }
-            let r = self.sfinae(body, n.loc(), |s| s.ty(ty, n.loc()).ok());
+            let r = self.sfinae(body, n.loc(), |s| {
+                s.with_leading_anchor(n.loc(), |s| s.ty(ty, n.loc()).ok())
+            });
             match r {
                 Some((Some(t), Ok(()))) => {
                     let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
@@ -207,6 +211,7 @@ impl Substituter<'_, '_, '_> {
                 if !was && dependent && i + 1 < n && self.can_defer_requires(e) {
                     self.sema.exit_unevaluated();
                     self.sema.srcloc.satisfying = srcloc;
+                    self.finish_leading_expr(at, rbrace);
                     return Ok(self.defer_requires(e, &rq, at, rbrace));
                 }
             }
@@ -227,6 +232,7 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.exit_unevaluated();
         self.sema.srcloc.satisfying = srcloc;
+        self.finish_leading_expr(at, rbrace);
         if ok && (dependent || pending) {
             let x = self.sema.builder().requires_expr(
                 rq.body,
@@ -415,7 +421,7 @@ impl Substituter<'_, '_, '_> {
         // same type in two requirements takes its own occurrence
         // (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
         let scope = crate::templ::written::WrittenScope::after(loc);
-        let sub = |s: &mut Self| s.with_written_scope(scope, |s| s.ty(t, loc).ok());
+        let sub = |s: &mut Self| s.with_written_expr_scope(scope, |s| s.ty(t, loc).ok());
         match self.sfinae_as(kind, body, loc, sub) {
             Some((Some(x), Ok(()))) => {
                 *dependent |= self.sema.ast.types.qflags(x).intersects(

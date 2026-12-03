@@ -587,9 +587,9 @@ impl Substituter<'_, '_, '_> {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
                 let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
-                let tys = match self
-                    .with_written_scope(scope, |s| s.expand_pattern(|s| s.element_ty(pat, loc)))?
-                {
+                let tys = match self.with_written_expr_scope(scope, |s| {
+                    s.expand_pattern(|s| s.element_ty(pat, loc))
+                })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
                         // Still a pack: a parameter pack of a template
@@ -651,7 +651,7 @@ impl Substituter<'_, '_, '_> {
             let outer_ref = self.swap_ref_loc(p);
             let named = n.name().as_ident().map(|x| (x, n.loc()));
             let outer_name = std::mem::replace(&mut self.declarator_name, named);
-            let ty = self.with_written_scope(scope, |s| s.ty(t, n.loc()));
+            let ty = self.with_written_expr_scope(scope, |s| s.ty(t, n.loc()));
             self.type_begin = outer;
             (self.ref_loc, self.chunk_loc) = outer_ref;
             self.declarator_name = outer_name;

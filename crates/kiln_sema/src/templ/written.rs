@@ -9,10 +9,32 @@
 //! `TypeLoc` per occurrence and reports at the name).
 
 use kiln_ast::ids::{DeclId, NnsId, QualType, TemplateNameId};
-use kiln_ast::written_refs::RefRole;
-use kiln_source::{Loc, Span, fx::FxHashSet};
+use kiln_ast::written_refs::{REF_DEPENDENT, RefRole};
+use kiln_source::{Loc, SourceManager, Span, fx::FxHashSet};
+use std::cmp::Ordering;
 
 use crate::Sema;
+use crate::declspec::Chunk;
+
+/// Order within one written construct, including nested macro arguments.
+pub(crate) fn token_cmp(sm: &SourceManager, left: Loc, right: Loc) -> Ordering {
+    if left == right || sm.entry_bounds(left).is_some_and(|(lo, hi)| lo <= right && right <= hi) {
+        return left.cmp(&right);
+    }
+    let file_order = kiln_ast::decl_order::tu_cmp(sm, left, right);
+    if !file_order.is_eq() {
+        return file_order;
+    }
+    let expansion_path = |mut at| {
+        let mut path = vec![at];
+        while let Some(info) = sm.expansion_info(at) {
+            at = info.expansion.lo;
+            path.push(at);
+        }
+        path
+    };
+    expansion_path(left).iter().rev().cmp(expansion_path(right).iter().rev())
+}
 
 /// Which occurrence of a dependent name a declaration-level substitution
 /// means, relative to a bound in the declaration (§5.8): the declared
@@ -24,7 +46,7 @@ use crate::Sema;
 pub(crate) enum WrittenSide {
     /// The nearest occurrence at or before the bound.
     Before,
-    /// The next occurrence in the function's base type specifier.
+    /// The next occurrence in the function's leading return type.
     Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
@@ -92,14 +114,43 @@ impl Sema<'_, '_> {
         &mut self,
         function: DeclId,
         range: std::ops::Range<usize>,
+        returned: &[Chunk],
     ) {
-        if range.is_empty() {
+        let refs = &self.ast.written_refs;
+        if refs.is_empty() {
             return;
         }
-        let refs = &self.ast.written_refs;
+        // For `T (*f())(T)`, the second parameter list belongs to the
+        // returned type. The primary list belongs to f's parameters.
+        let suffixes: Vec<_> = returned
+            .iter()
+            .filter_map(|chunk| match chunk {
+                Chunk::Function { loc, rparen, .. } if loc.is_valid() && rparen.is_valid() => {
+                    Some((*loc, *rparen))
+                }
+                _ => None,
+            })
+            .collect();
+        let end = if suffixes.is_empty() { range.end } else { refs.len() };
+        let sm = self.diags.sm();
+        let names = || {
+            refs.iter_range(range.clone()).chain(refs.iter_range(range.end..end).filter(
+                |(id, _)| {
+                    let at = refs.name_lo(*id);
+                    at.is_valid()
+                        && suffixes.iter().any(|&(lo, hi)| {
+                            token_cmp(sm, at, lo).is_gt() && token_cmp(sm, at, hi).is_lt()
+                        })
+                },
+            ))
+        };
+        // An alias can have dependent arguments even when the function's
+        // canonical return type is already concrete.
+        if !names().any(|(_, row)| row.role == RefRole::Type && row.flags & REF_DEPENDENT != 0) {
+            return;
+        }
         let mut seen = FxHashSet::default();
-        let locs = refs
-            .iter_range(range)
+        let locs = names()
             .filter(|(_, r)| matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Nns))
             .map(|(id, _)| refs.name_lo(id))
             .filter(|&loc| loc.is_valid() && seen.insert(loc))

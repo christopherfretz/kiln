@@ -52,10 +52,17 @@ pub enum DeclOrPack {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct WrittenCursor {
+struct WrittenCursor {
     at: Loc,
     /// The next index in the leading type's recorded occurrences.
     next: usize,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct WrittenState {
+    used: FxHashMap<WrittenKey, WrittenCursor>,
+    /// Occurrences inside a completed nested expression are behind this index.
+    leading_floor: usize,
 }
 
 struct LeadingOccurrences {
@@ -202,7 +209,7 @@ pub struct Substituter<'s, 'a, 'sm> {
     in_partial_head: bool,
     /// The next occurrence of a repeated type follows the one last used
     /// in the current written scope (§5.8).
-    written_used: std::cell::RefCell<FxHashMap<WrittenKey, WrittenCursor>>,
+    written_used: std::cell::RefCell<WrittenState>,
     /// The active leading type's locations indexed by parser order.
     leading_occurrences: Option<LeadingOccurrences>,
     /// The occurrences whose latest choice was by distance alone among
@@ -386,7 +393,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && scope.limit <= outer.limit
             })
         {
-            for (&key, &cursor) in self.written_used.borrow().iter() {
+            for (&key, &cursor) in &self.written_used.borrow().used {
                 let at = cursor.at;
                 if let WrittenKey::Type(q) = key
                     && scope.bound <= at
@@ -398,7 +405,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         .pattern_entry(PatternNode::Type(q.without_quals(), at))
                         .is_some()
                 {
-                    let prev = used.entry(key).or_insert(cursor);
+                    let prev = used.used.entry(key).or_insert(cursor);
                     if at > prev.at {
                         *prev = cursor;
                     }
@@ -411,9 +418,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         r
     }
 
-    /// An expression in the leading type uses its own anchor for
-    /// diagnostics and shares the leading type's occurrence cursor.
-    fn with_written_expr_scope<T>(
+    /// A construct nested in an expression of the leading type uses its
+    /// own anchor for diagnostics and shares the occurrence cursor.
+    pub(crate) fn with_written_expr_scope<T>(
         &mut self,
         scope: crate::templ::written::WrittenScope,
         f: impl FnOnce(&mut Self) -> T,
@@ -425,6 +432,41 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let result = f(self);
         self.written_scope = saved;
         result
+    }
+
+    /// Reanchors substitutions that have no independent occurrence scope.
+    pub(crate) fn with_leading_anchor<T>(
+        &mut self,
+        anchor: Loc,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.leading_occurrences.is_some()
+            && let Some(scope) = self.written_scope
+        {
+            return self.with_written_expr_scope(
+                crate::templ::written::WrittenScope { anchor, ..scope },
+                f,
+            );
+        }
+        f(self)
+    }
+
+    /// Move past an expression that can leave some of its occurrences
+    /// untouched, such as a failed requirement or a deferred lambda.
+    pub(crate) fn finish_leading_expr(&mut self, begin: Loc, end: Loc) {
+        use crate::templ::written::token_cmp;
+        let Some(leading) = &self.leading_occurrences else { return };
+        let sm = self.sema.diags.sm();
+        let locs = &self.sema.templ.leading_type_locs[&leading.function];
+        let mut state = self.written_used.borrow_mut();
+        for (i, &at) in locs.iter().enumerate().skip(state.leading_floor) {
+            if token_cmp(sm, at, end).is_gt() {
+                break;
+            }
+            if !token_cmp(sm, at, begin).is_lt() {
+                state.leading_floor = i + 1;
+            }
+        }
     }
 
     /// The written occurrence of the dependent type `q` that `loc` (its
@@ -653,17 +695,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// used any: a pack expansion substitutes its pattern once per
     /// element, and each element starts from the same occurrences
     /// ([`Self::written_restore`]).
-    pub(crate) fn written_snapshot(&self) -> Option<FxHashMap<WrittenKey, WrittenCursor>> {
+    pub(crate) fn written_snapshot(&self) -> Option<WrittenState> {
         let used = self.written_used.borrow();
-        (!used.is_empty()).then(|| used.clone())
+        (!used.used.is_empty() || used.leading_floor != 0).then(|| used.clone())
     }
 
     /// Restores the occurrences [`Self::written_snapshot`] saved.
-    pub(crate) fn written_restore(&self, saved: Option<&FxHashMap<WrittenKey, WrittenCursor>>) {
+    pub(crate) fn written_restore(&self, saved: Option<&WrittenState>) {
         let mut used = self.written_used.borrow_mut();
-        match saved {
-            Some(s) => s.clone_into(&mut used),
-            None => used.clear(),
+        if let Some(s) = saved {
+            s.clone_into(&mut used);
+        } else {
+            used.used.clear();
+            used.leading_floor = 0;
         }
     }
 
@@ -671,7 +715,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// ([`Self::written_used`]): where the next written construct's
     /// occurrences begin.
     pub(crate) fn written_mark(&self) -> Option<Loc> {
-        self.written_used.borrow().values().map(|cursor| cursor.at).max()
+        self.written_used.borrow().used.values().map(|cursor| cursor.at).max()
     }
 
     /// [`Self::written`] without remembering the occurrence it returns.
@@ -726,7 +770,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             return r;
         };
-        let prev = self.written_used.borrow().get(&key).map(|cursor| cursor.at);
+        let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
         let found = if let Some(p) = prev {
             let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
             let l = self.sema.written_loc_in(key, loc, Some(next));
@@ -750,7 +794,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             r
         };
         if remember {
-            self.written_used.borrow_mut().insert(key, WrittenCursor { at: found, next: 0 });
+            self.written_used.borrow_mut().used.insert(key, WrittenCursor { at: found, next: 0 });
         }
         found
     }
@@ -763,7 +807,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         remember: bool,
     ) -> Loc {
         let scoped = &self.sema.templ.leading_type_locs[&leading.function];
-        let start = self.written_used.borrow().get(&key).map_or(0, |cursor| cursor.next);
+        let start = {
+            let state = self.written_used.borrow();
+            state.used.get(&key).map_or(state.leading_floor, |c| c.next.max(state.leading_floor))
+        };
         let next = self.sema.templ.written_locs.get(&key).and_then(|locs| {
             let split = start + locs.len().min(scoped.len() - start);
             if let Some(offset) =
@@ -785,7 +832,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if let Some(index) = next {
             let at = scoped[index];
             if remember {
-                self.written_used.borrow_mut().insert(key, WrittenCursor { at, next: index + 1 });
+                self.written_used
+                    .borrow_mut()
+                    .used
+                    .insert(key, WrittenCursor { at, next: index + 1 });
             }
             self.unguess(at);
             return at;

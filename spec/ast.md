@@ -6086,11 +6086,15 @@ a separate table: the main table keeps one entry per written name.
   while the member is being defined. When a name remains dependent after
   its qualifier is rebuilt, the rebuilt type links to the original
   out-of-line occurrence. A later substitution records its outcome at
-  that occurrence. A leading return type keeps the raw locations of the
-  names in its base type specifier in written order (WP-4231).
-  Substitution advances through the matching occurrences for each type,
-  including when a macro supplies their spelling. A concrete resolution
-  whose occurrence has no pattern link records a miss at that occurrence.
+  that occurrence. When a leading return type has dependent type names,
+  its base type specifier and any returned function's parameter list
+  keep their written names' raw locations in order (WP-4231).
+  Substitution advances through the matching occurrences
+  for each type, including when a macro supplies their spelling or the
+  enclosing alias has a concrete canonical type. Exiting a
+  requires-expression skips any of its requirements that substitution
+  did not reach. A concrete resolution whose occurrence has no pattern
+  link records a miss at that occurrence.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and

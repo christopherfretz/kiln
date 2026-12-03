@@ -199,6 +199,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_lambda_error(lambda);
             return Err(SubstFail);
         }
+        self.finish_leading_expr(data.lbracket, rbrace);
         Ok(self.sema.act_on_lambda_end(lambda, b, rbrace))
     }
 
@@ -398,7 +399,7 @@ impl Substituter<'_, '_, '_> {
         let params = self.param_infos(call_op).ok()?;
         let trailing = if data.explicit_result {
             let (ret_scope, _) = self.ret_written_scope(call_op, true, loc);
-            let r = self.with_written_scope(ret_scope, |s| s.ty(p.ret(), loc)).ok()?;
+            let r = self.with_written_expr_scope(ret_scope, |s| s.ty(p.ret(), loc)).ok()?;
             let arrow = self.sema.templ.trailing_arrow.get(&call_op).copied().unwrap_or(loc);
             Some((r, arrow))
         } else {

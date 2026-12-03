@@ -6681,6 +6681,18 @@ WithSize<typename T::Type, sizeof(TYPE(T)), typename T::Type> macro_size() { ret
 template<class T> T get();
 template<class T>
 P<typename T::Type, decltype(get<TYPE(T)>()), typename T::Type> macro_arg() { return {}; }
+template<class...> using Ignored = int;
+template<class T>
+Ignored<typename T::Z, typename T::Z, typename T::Z> ignored() { return 0; }
+template<class A, bool, class B> struct Checked {};
+template<class T>
+Checked<typename T::Z, requires { typename T::Nope; typename T::Z; }, typename T::Z> checked() { return {}; }
+template<class T>
+Checked<typename T::Type, requires (TYPE(T) p) { TYPE(T); }, typename T::Type> checked_params() { return {}; }
+template<class T>
+P<typename T::Type, decltype([] (TYPE(T) x) { return x; }(0)), typename T::Type> lambda_param() { return {}; }
+template<class T>
+typename T::Z (*returned(typename T::Z))(typename T::Z, typename T::Z) { return nullptr; }
 ";
     let used = format!(
         "{pattern}auto a = free_fn<Input>();\n\
@@ -6690,7 +6702,12 @@ P<typename T::Type, decltype(get<TYPE(T)>()), typename T::Type> macro_arg() { re
          auto e = nested<Input>();\n\
          auto f = macro_fn<Input>();\n\
          auto g = macro_size<MacroInput>();\n\
-         auto h = macro_arg<MacroInput>();\n"
+         auto h = macro_arg<MacroInput>();\n\
+         auto i = ignored<Input>();\n\
+         auto j = checked<Input>();\n\
+         auto k = checked_params<MacroInput>();\n\
+         auto l = lambda_param<MacroInput>();\n\
+         auto m = returned<Input>(0);\n"
     );
     let cases = [
         (5, &[15, 30, 45][..], "Z", (2, 22), (5, 48)),
@@ -6703,6 +6720,11 @@ P<typename T::Type, decltype(get<TYPE(T)>()), typename T::Type> macro_arg() { re
         (21, &[3, 8, 13], "Z", (2, 22), (21, 18)),
         (26, &[22, 35, 57], "Type", (23, 27), (26, 63)),
         (29, &[15, 34, 59], "Type", (23, 27), (29, 65)),
+        (32, &[21, 36, 51], "Z", (2, 22), (32, 54)),
+        (35, &[21, 83], "Z", (2, 22), (35, 86)),
+        (37, &[21, 37, 50, 74], "Type", (23, 27), (37, 80)),
+        (39, &[15, 34, 76], "Type", (23, 27), (39, 82)),
+        (41, &[13, 38, 54, 69], "Z", (2, 22), (41, 17)),
     ];
     for keys in [false, true] {
         let opts =
@@ -6732,6 +6754,8 @@ P<typename T::Type, decltype(get<TYPE(T)>()), typename T::Type> macro_arg() { re
                     assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), owner, "{at:?}");
                 }
             }
+            let skipped = entry_at(refs, sm, (35, 65));
+            assert!(refs.specs_of(skipped).next().is_none());
             assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
         });
     }
