@@ -5380,6 +5380,134 @@ fn edits_in_repeated_headers_check_hazards_in_other_inclusions() {
 }
 
 #[test]
+fn repeated_header_edits_can_shift_the_end_of_a_kept_expansion() {
+    let wrapper = "#define G0(a,b) a##b
+#define G(a,b) G0(a,b)
+#define WRAP(...) namespace R { void G(kept, __LINE__)(); }
+";
+    let includes = "#include \"h.h\"\n#define TWO\n#include \"h.h\"\n";
+    let prefix = "#undef BEGIN
+#undef TAIL
+#ifdef TWO
+#define BEGIN WRAP(
+#define TAIL
+#else
+#define BEGIN
+#define TAIL void tail(
+#endif
+BEGIN
+";
+    let cut = "void\nmoved();";
+    let plain_count = |u: &Unit, name| {
+        lookup_in_namespace(&u.ast, NsRef::Real(u.ns("R")), u.id(name), &NsCounterfactual::NONE)
+            .unwrap()
+            .found
+            .len()
+    };
+    let mut refusals = Vec::new();
+    for pasting in [false, true] {
+        let (src, header, changed, original, shifted) = if pasting {
+            (
+                format!("{wrapper}namespace S {{ {cut} }}\n{includes}"),
+                format!("{prefix}namespace T {{ }}\nTAIL );\n"),
+                format!("{prefix}namespace T {{\n{cut}\n}}\nTAIL );\n"),
+                "kept12",
+                "kept15",
+            )
+        } else {
+            (
+                format!("{wrapper}{includes}namespace T {{ }}\n"),
+                format!("{prefix}namespace S {{ {cut} }}\nTAIL );\n"),
+                format!("{prefix}namespace S {{ }}\nTAIL );\n"),
+                "kept13",
+                "kept12",
+            )
+        };
+        let unit = parse_checked_with_headers(&src, true, &[("h.h", &header)]).unwrap();
+        let edited =
+            parse_checked_with_headers(&src.replace(cut, ""), true, &[("h.h", &changed)]).unwrap();
+        assert_eq!(plain_count(&unit, original), 1, "pasting={pasting}");
+        assert_eq!(plain_count(&edited, original), 0, "pasting={pasting}");
+        assert_eq!(plain_count(&edited, shifted), 1, "pasting={pasting}");
+        let from = NsRef::Real(unit.ns("S"));
+        let to = NsRef::Real(unit.ns("T"));
+        let d = unit.decl("S", "moved");
+        let add = [(to, d)];
+        let cf = NsCounterfactual {
+            add: if pasting { &add } else { &[] },
+            remove: &[(from, d)],
+            ..Default::default()
+        };
+        refusals.push(lookup_in_namespace(
+            &unit.ast,
+            NsRef::Real(unit.ns("R")),
+            unit.id(original),
+            &cf,
+        ));
+    }
+    assert_eq!(refusals, [Err(NsViewError::PositionBuiltin), Err(NsViewError::PositionBuiltin)]);
+}
+
+#[test]
+fn a_cut_can_remove_a_counter_in_a_straddling_expansion() {
+    let src = "#define WRAP(...) __VA_OPT__(constexpr int used = __COUNTER__;)
+#include \"h.h\"
+#define TWO
+#include \"h.h\"
+constexpr int observed = __COUNTER__;
+static_assert(observed == 1);
+";
+    let header = "#undef BEGIN
+#undef TAIL
+#ifdef TWO
+#define BEGIN WRAP(
+#define TAIL
+#else
+#define BEGIN namespace S {
+#define TAIL } void tail(
+#endif
+BEGIN
+void
+moved();
+TAIL );
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let edited = header.replace("void\nmoved();", "");
+    parse_checked_with_headers(&src.replace("== 1", "== 0"), true, &[("h.h", &edited)]).unwrap();
+    let cf = NsCounterfactual {
+        remove: &[(NsRef::Real(unit.ns("S")), unit.decl("S", "moved"))],
+        ..Default::default()
+    };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+}
+
+#[test]
+fn a_position_sensitive_invocation_spanning_files_has_no_macro_history() {
+    for (body, has_history) in [
+        ("namespace R { void kept(); }", true),
+        ("namespace R { void G(kept, __LINE__)(); }", false),
+    ] {
+        let src = format!(
+            "#define G0(a,b) a##b
+#define G(a,b) G0(a,b)
+#define WRAP(...) {body}
+namespace S {{ void moved(); }}
+namespace T {{}}
+#include \"open.h\"
+)
+"
+        );
+        let unit = parse_checked_with_headers(&src, true, &[("open.h", "WRAP(\n")]).unwrap();
+        let d = unit.decl("S", "moved");
+        let at = unit.ast.decl_extent(d).unwrap().full.lo;
+        assert_eq!(unit.ast.macro_state_at(unit.sym("WRAP"), at).is_some(), has_history);
+    }
+}
+
+#[test]
 fn a_cut_cannot_delete_a_hazard_kept_in_another_inclusion() {
     let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
     let header = "#ifndef SECOND

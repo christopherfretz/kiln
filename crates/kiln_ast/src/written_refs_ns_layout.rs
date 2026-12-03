@@ -50,9 +50,9 @@ pub(crate) struct MacroDestination {
     /// Eligible placement epochs, in translation order.
     pub epochs: Vec<(u32, u32)>,
     /// Kept preprocessing sites that a paste could shift. The epoch is
-    /// the latest eligible placement at or before the site's byte offset
+    /// the latest eligible placement at or before the invocation's end
     /// in the physical file, across the destination's inclusions.
-    pub hazards: Vec<(Loc, u32)>,
+    pub hazards: Vec<(Span, u32)>,
 }
 type MacroNames = Arc<[Symbol]>;
 type DestinationCache = Arc<Mutex<FxHashMap<DeclId, Option<Arc<MacroDestination>>>>>;
@@ -133,17 +133,17 @@ impl NsLayout {
         editing: bool,
         history: &MacroHistory,
     ) -> bool {
-        let lo = history.positions.partition_point(|u| u.at < extent.lo);
-        let hi = history.positions.partition_point(|u| u.at < extent.hi);
-        history.positions[lo..hi].iter().all(|&PositionUse { at, counter }| {
+        let lo = history.positions.partition_point(|u| u.span.lo < extent.lo);
+        let hi = history.positions.partition_point(|u| u.span.lo < extent.hi);
+        history.positions[lo..hi].iter().all(|&PositionUse { span, counter }| {
             if !editing {
                 return !counter;
             }
             if counter {
                 return false;
             }
-            let i = self.bodies.partition_point(|body| body.lo < at);
-            i != 0 && at < self.bodies[i - 1].hi
+            let i = self.bodies.partition_point(|body| body.lo < span.lo);
+            i != 0 && span.lo < self.bodies[i - 1].hi && span.hi <= self.bodies[i - 1].hi
         })
     }
 }

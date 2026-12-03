@@ -44,10 +44,21 @@ impl MacroRun {
 /// A position-sensitive macro use and whether its literal can safely vary.
 #[derive(Clone, Copy, Debug)]
 pub struct PositionUse {
-    /// File location of the outermost invocation.
-    pub at: Loc,
+    /// The position-sensitive token or the range of its outermost invocation.
+    pub span: Span,
     /// Deleting this expansion changes the expansion order of kept text.
     pub counter: bool,
+}
+
+/// A position-sensitive expansion in a physical buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MacroHazard {
+    /// The byte offset of the expansion's start.
+    pub start: u32,
+    /// The byte offset of the expansion's end.
+    pub end: u32,
+    /// Its actual inclusion range, for testing whether the view removes it.
+    pub span: Span,
 }
 
 /// The translation's macro states and the source locations they apply to.
@@ -69,11 +80,12 @@ pub struct MacroHistory {
     pub definition_names: Vec<Vec<Symbol>>,
     /// Position-sensitive expansions, sorted by file location.
     pub positions: Vec<PositionUse>,
-    /// Shift-sensitive pastes and directives by physical file and byte
-    /// offset. Each row keeps the location of its actual inclusion.
-    pub kept_hazards: FxHashMap<FileId, Vec<(u32, Loc)>>,
-    /// Counter expansions by physical file and byte offset, sorted and deduplicated.
-    pub counter_sites: Vec<(FileId, u32)>,
+    /// Shift-sensitive pastes and directives by physical file, sorted by
+    /// the byte offsets of their ends.
+    pub kept_hazards: FxHashMap<FileId, Vec<MacroHazard>>,
+    /// Counter expansions by physical file, sorted by the byte offsets
+    /// of their ends.
+    pub counter_sites: FxHashMap<FileId, Vec<MacroHazard>>,
     /// Identifier for the generated `namespace` token, if ever a macro.
     pub namespace_macro: Option<Symbol>,
     /// Identifier for the generated `inline` token, if ever a macro.
@@ -93,17 +105,19 @@ impl MacroHistory {
         (at <= run.span.hi).then_some(run)
     }
 
-    /// Position-dependent preprocessing sites at or after a byte offset,
-    /// across all inclusions of the physical file.
-    pub fn hazards_after(&self, file: FileId, offset: u32) -> &[(u32, Loc)] {
+    /// Position-dependent preprocessing expansions that end at or after
+    /// a byte offset, across all inclusions of the physical file.
+    pub fn hazards_after(&self, file: FileId, offset: u32) -> &[MacroHazard] {
         let Some(sites) = self.kept_hazards.get(&file) else { return &[] };
-        &sites[sites.partition_point(|&(byte, _)| byte < offset)..]
+        &sites[sites.partition_point(|site| site.end < offset)..]
     }
 
-    /// Whether any inclusion expands a counter in this half-open byte range.
+    /// Whether a counter expansion in any inclusion overlaps the given
+    /// half-open byte range.
     pub fn counter_in(&self, file: FileId, start: u32, end: u32) -> bool {
-        let index = self.counter_sites.partition_point(|&site| site < (file, start));
-        self.counter_sites.get(index).is_some_and(|&site| site < (file, end))
+        let Some(sites) = self.counter_sites.get(&file) else { return false };
+        let first = sites.partition_point(|site| site.end <= start);
+        sites[first..].iter().any(|site| site.start < end)
     }
 
     /// Finds the epoch at a point in a known file piece.

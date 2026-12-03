@@ -129,7 +129,7 @@ impl Preprocessor<'_, '_> {
             return Some(t);
         }
         if self.is_position_literal(s.tok.span.lo) {
-            self.macro_history_position_use(at.lo);
+            self.macro_history_position_use(Span::new(at.lo, rp.tok.span.hi));
         }
         let text = destringize(&self.spelling(&s.tok));
         let old = self.rec_cur;

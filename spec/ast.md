@@ -1109,10 +1109,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     directives, token pastes or an executed `_Pragma` can change
     preprocessing. The view refuses an edit that moves one of these
     uses or can shift or delete a kept use in its file, including
-    uses reached through another inclusion of that file. A cut checks
-    for counter expansions in the same bytes of every inclusion. Deleting
-    such an expansion affects the entire translation order, including
-    later headers. The refusal is `PositionBuiltin`
+    uses reached through another inclusion of that file. It uses the
+    whole outermost invocation range: `__LINE__` takes its end line,
+    so an edit inside the invocation can shift the expansion even when
+    its start precedes the edit. A cut refuses if it overlaps a counter
+    invocation in any inclusion. Deleting such an expansion affects the
+    entire translation order, including later headers. A position-sensitive
+    invocation spanning file instances leaves the physical-range proof
+    unavailable. The refusal for an affected expansion is `PositionBuiltin`
     (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes

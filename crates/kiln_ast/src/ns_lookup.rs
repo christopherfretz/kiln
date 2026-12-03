@@ -2469,15 +2469,14 @@ impl<'a, 'c> View<'a, 'c> {
             let end = source.offset_of(extent.hi);
             let hazards = history.hazards_after(source.file, offset);
             let hazard_changes = if adding {
-                hazards
-                    .iter()
-                    .take_while(|&&(byte, _)| byte < end)
-                    .any(|&(_, site)| extent.lo <= site && site < extent.hi)
+                hazards.iter().any(|site| extent.lo < site.span.hi && site.span.lo < extent.hi)
             } else {
                 // A physical cut can also delete an expansion that a
                 // different inclusion still keeps under the view.
                 history.counter_in(source.file, offset, end)
-                    || hazards.iter().any(|&(_, site)| self.keeps_position_site(site, table))
+                    || hazards
+                        .iter()
+                        .any(|site| site.end > offset && self.keeps_position_site(site.span, table))
             };
             if hazard_changes {
                 return Err(position_error());
@@ -2554,13 +2553,13 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
-    fn keeps_position_site(&self, at: Loc, table: &crate::written_refs::NsLayout) -> bool {
+    fn keeps_position_site(&self, span: Span, table: &crate::written_refs::NsLayout) -> bool {
         self.cf.remove.iter().all(|&(_, d)| {
             let d = self.using_of(d).unwrap_or(d);
             self.ast
                 .decl_extent(d)
                 .and_then(|e| table.plain_run(e.full))
-                .is_none_or(|extent| at < extent.lo || at >= extent.hi)
+                .is_none_or(|extent| span.lo < extent.lo || extent.hi < span.hi)
         })
     }
 
@@ -2625,16 +2624,17 @@ impl<'a, 'c> View<'a, 'c> {
         for gaps in sensitive_gaps.chunk_by(|a, b| a.1 == b.1) {
             let (file, base, first) = gaps[0];
             let start = first.lo.to_raw() - base.to_raw();
-            for &(byte, site) in history.hazards_after(file, start) {
+            for site in history.hazards_after(file, start) {
                 // Compare positions in this inclusion to find the latest
                 // paste. The hazardous occurrence may be in another one.
-                let here = base.with_offset(byte);
+                let here = base.with_offset(site.end);
                 let end = gaps.partition_point(|(_, _, span)| span.lo <= here);
                 let latest = gaps[end - 1].2.hi.min(here);
-                out.hazards.push((site, history.epoch_at(latest)?));
+                out.hazards.push((site.span, history.epoch_at(latest)?));
             }
         }
-        out.hazards.sort_unstable_by_key(|&(site, epoch)| (site, std::cmp::Reverse(epoch)));
+        out.hazards
+            .sort_unstable_by_key(|&(site, epoch)| (site.lo, site.hi, std::cmp::Reverse(epoch)));
         out.hazards.dedup_by_key(|entry| entry.0);
         (!out.epochs.is_empty()).then_some(out)
     }

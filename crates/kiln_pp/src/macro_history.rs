@@ -2,9 +2,9 @@
 
 use kiln_lex::{TokFlags, TokKind};
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::macro_history::{MacroHistory, MacroRun, MacroState, PositionUse};
+use kiln_source::macro_history::{MacroHazard, MacroHistory, MacroRun, MacroState, PositionUse};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::builtin::Builtin;
 use crate::macros::{MacroDef, SymMap};
@@ -30,7 +30,7 @@ pub(crate) struct Recorder {
     active: SymMap<MacroState>,
     file: Option<MacroRun>,
     epoch: u32,
-    kept_hazards: Vec<Loc>,
+    kept_hazards: Vec<Span>,
     position_literals: FxHashSet<Loc>,
 }
 
@@ -83,6 +83,32 @@ impl Recorder {
     }
 }
 
+/// Index the actual inclusion ranges in physical byte order. For an
+/// expansion straddling an inclusion boundary a single range does not
+/// describe the edited text, so its history cannot certify the view.
+fn physical_hazards(
+    sm: &SourceManager,
+    spans: impl IntoIterator<Item = Span>,
+) -> Option<FxHashMap<FileId, Vec<MacroHazard>>> {
+    let mut by_file: FxHashMap<FileId, Vec<MacroHazard>> = FxHashMap::default();
+    for span in spans {
+        let (file, start) = sm.offset_of(span.lo)?;
+        let width = sm.same_entry_distance(span.lo, span.hi).filter(|&n| n != 0)?;
+        by_file.entry(file).or_default().push(MacroHazard { start, end: start + width, span });
+    }
+    for sites in by_file.values_mut() {
+        sites.sort_unstable_by_key(|site| (site.end, site.start, site.span.lo, site.span.hi));
+        sites.dedup();
+    }
+    Some(by_file)
+}
+
+/// File range of a token or its outermost invocation. Map the end of
+/// the range as well as its start: `__LINE__` reads the end line.
+fn position_range(sm: &SourceManager, span: Span) -> Span {
+    Span::new(sm.expansion_loc(span.lo), sm.expansion_span(span.hi).hi)
+}
+
 impl Preprocessor<'_, '_> {
     /// Starts recording the macro states of this fresh parse.
     pub(crate) fn record_macro_history(&mut self) {
@@ -94,7 +120,7 @@ impl Preprocessor<'_, '_> {
     /// Takes the transient namespace-view macro evidence at end of input.
     pub fn take_macro_history(&mut self) -> Option<MacroHistory> {
         self.suspend_macro_history();
-        let Recorder { history: mut r, mut kept_hazards, .. } = *self.macro_history.take()?;
+        let Recorder { history: mut r, kept_hazards, .. } = *self.macro_history.take()?;
         r.runs.sort_unstable_by_key(|run| run.span.lo);
         if r.runs.iter().any(|run| run.span.lo > run.span.hi)
             || r.runs.windows(2).any(|w| w[0].span.hi > w[1].span.lo)
@@ -113,28 +139,12 @@ impl Preprocessor<'_, '_> {
         r.expansions.sort_unstable();
         r.expansions.dedup();
         r.expansions.shrink_to_fit();
-        r.positions.sort_unstable_by_key(|u| u.at);
-        for pos in r.positions.iter().filter(|u| u.counter) {
-            if let Some((file, offset)) =
-                r.run_at(pos.at).map(|run| (run.file, run.offset_of(pos.at)))
-            {
-                r.counter_sites.push((file, offset));
-            }
-        }
-        r.counter_sites.sort_unstable();
-        r.counter_sites.dedup();
+        r.positions.sort_unstable_by_key(|u| u.span.lo);
+        r.counter_sites =
+            physical_hazards(self.sm, r.positions.iter().filter(|u| u.counter).map(|u| u.span))?;
+        r.kept_hazards = physical_hazards(self.sm, kept_hazards)?;
         r.namespace_macro = self.interner.get("namespace").filter(|s| r.events.contains_key(s));
         r.inline_macro = self.interner.get("inline").filter(|s| r.events.contains_key(s));
-        kept_hazards.sort_unstable();
-        kept_hazards.dedup();
-        for at in kept_hazards {
-            if let Some((file, offset)) = r.run_at(at).map(|run| (run.file, run.offset_of(at))) {
-                r.kept_hazards.entry(file).or_default().push((offset, at));
-            }
-        }
-        for sites in r.kept_hazards.values_mut() {
-            sites.sort_unstable();
-        }
         Some(r)
     }
 
@@ -218,15 +228,15 @@ impl Preprocessor<'_, '_> {
         }
     }
 
-    pub(crate) fn macro_history_position_use(&mut self, at: Loc) {
+    pub(crate) fn macro_history_position_use(&mut self, span: Span) {
         if let Some(r) = &mut self.macro_history {
-            r.kept_hazards.push(self.sm.expansion_loc(at));
+            r.kept_hazards.push(position_range(self.sm, span));
         }
     }
 
-    pub(crate) fn note_position_paste(&mut self, at: Loc) {
-        self.note_position_literal(at);
-        self.macro_history_position_use(at);
+    pub(crate) fn note_position_paste(&mut self, span: Span) {
+        self.note_position_literal(span.lo);
+        self.macro_history_position_use(span);
     }
 
     pub(crate) fn note_position_literal(&mut self, at: Loc) {
@@ -255,9 +265,9 @@ impl Preprocessor<'_, '_> {
         false
     }
 
-    pub(crate) fn macro_history_expansion(&mut self, at: Loc, def: &MacroDef) {
+    pub(crate) fn macro_history_expansion(&mut self, span: Span, def: &MacroDef) {
         let Some(r) = &mut self.macro_history else { return };
-        let at = self.sm.expansion_loc(at);
+        let at = self.sm.expansion_loc(span.lo);
         r.history.names.push((at, def.name));
         if let Some(MacroState::Defined(id)) = r.active.get(&def.name) {
             r.history.expansions.push((at, *id));
@@ -273,9 +283,10 @@ impl Preprocessor<'_, '_> {
         ) = def.builtin
         {
             let counter = b == Builtin::Counter;
-            r.history.positions.push(PositionUse { at, counter });
+            let span = position_range(self.sm, span);
+            r.history.positions.push(PositionUse { span, counter });
             if self.in_directive && !counter {
-                r.kept_hazards.push(at);
+                r.kept_hazards.push(span);
             }
         }
     }
