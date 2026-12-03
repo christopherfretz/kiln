@@ -1202,7 +1202,7 @@ in `<string>` (WP-141), so `-ferror-limit=0` is part of the point (WP-145).
 `-fmax-errors=0` and the mapped args), taking `std:` and `args:` from the
 file's directive header when it parses as one and `c++26` (`c17`) with no
 args otherwise, with the file's directory as the working directory, on
-`--jobs` threads, under `--mem-limit` (plus kiln's stack reservation), 120 s
+`--jobs` threads, under `--mem-limit` (plus Kiln's stack allowance), 120 s
 each. The semantics are **never-crash**: a case passes when it compiles
 (exit 0) or is rejected cleanly (exit 1); a signal, a panic, an `internal
 compiler error`, a stack overflow, any other exit status, a timeout or a
@@ -1313,7 +1313,7 @@ on a wrong answer); `timeout` (compile, link or run outran
 (a negative test compiled clean); `not-run` (the compiler could not be
 started); the g++.dg runner adds `wrong-line` and `expect-unknown` ("The
 g++.dg runner"). Each step runs under `--mem-limit` (default 2048 MiB address
-space, plus kiln's stack reservation for kiln) and holds a jobserver token;
+space, plus Kiln's stack allowance for kiln) and holds a jobserver token;
 a step that cannot be spawned is retried twice, 2 s apart, before it is
 `not-run`.
 
@@ -1582,7 +1582,7 @@ between `<!-- gxx-dg:begin ... -->` and `<!-- gxx-dg:end -->`
 (`docs/status/gxx-dg.md`). `--sample <n>` runs n tests evenly spaced over
 the sorted selection, `--filter` selects by id globs (comma-separated), `--list` plans only.
 Each step holds a jobserver token and runs under `--mem-limit` (default
-2048 MiB plus kiln's stack reservation) and `--timeout` (default 60 s per
+2048 MiB plus Kiln's stack allowance) and `--timeout` (default 60 s per
 compile or link step; `--run-timeout` 10 s per run).
 
 **Shards** (WP-1473). `--shard K/N` (1-based, as `cargo xtask libcxx`'s)
@@ -1631,21 +1631,25 @@ has an **address-space cap** (`RLIMIT_AS`), on by default:
 - It applies to every compiler and oracle invocation and to the `run`
   test's binaries (the compiler's and the oracle's). The timeouts are
   unchanged and independent.
-- **kiln's stack reservation.** kiln reserves its compiling thread's stack
-  as address space up front (1 GiB by default, `-fkiln-stack-size=N[K|M|G]`,
-  at least 4 MiB; `spec/sema-templates.md` §10.3). For a program of kind
-  kiln (the compiler under test, or the oracle) the cap of its invocations
-  is the budget **plus** that reservation, taken from the command's last
-  valid `-fkiln-stack-size=`, else 1024 MiB. A budget therefore measures
-  what the compile allocates, and `mem<=512` is usable. Test binaries get
-  the bare cap.
-- **glibc arenas** (WP-4074). On Linux with glibc, the harness defaults
-  `MALLOC_ARENA_MAX` to 1 for capped invocations of Kiln as the compiler
-  under test. glibc's extra arenas can reserve 64 MiB of virtual address
-  space apiece and exhaust `RLIMIT_AS` while using little resident memory.
-  A command or inherited `MALLOC_ARENA_MAX` setting takes precedence
-  over the harness default. glibc's own `arena_max` tunable keeps its
-  precedence. The cap and stack allowance retain the limits above.
+- **Kiln's stack allowance.** The cap for Kiln as the compiler under
+  test or the oracle is the budget plus the stack allowance. The allowance
+  is the command's last valid `-fkiln-stack-size=`, rounded up to MiB
+  with a minimum of 4 MiB. Otherwise on Linux the allowance is one
+  third of the capped compile's budget, rounded up to MiB and clamped
+  to 4–1024 MiB. This matches the driver's default reservation of one
+  quarter of the combined cap, within MiB rounding
+  (`spec/sema-templates.md` §10.3). Other platforms retain the 1024 MiB
+  default allowance. A budget therefore measures what the compile
+  allocates. Test binaries get the bare cap.
+- **glibc arenas** (WP-4074, WP-4077). On Linux with glibc, the harness
+  defaults `MALLOC_ARENA_MAX` to 1 for capped Kiln compiler and oracle
+  invocations in conformance, external, GCC, libc++, libstdc++, Kiln Hod,
+  Clang negative tests, and benchmarks. Extra arenas can reserve 64 MiB
+  of virtual address space apiece and exhaust `RLIMIT_AS` while using
+  little resident memory. An explicit command setting or inherited value
+  takes precedence. glibc's own `arena_max` tunable keeps its precedence.
+  The default applies to the Kiln compiler in a libc++ script. Other
+  compiler programs and test binaries retain their environment.
 - **Mechanism.** `std::process::Command` has no rlimit API and the harness
   is `#![forbid(unsafe_code)]` (no `pre_exec`), so the command is run as
   `sh -c 'ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec

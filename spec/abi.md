@@ -744,8 +744,8 @@ points, thunks and method indices are clang's.
   - `Thunk.this_class` is the class of `Thunk.method`.
 - **Bounds.** Every walk is bounded. The following answer `TooComplex`
   and never panic:
-  - a dynamic chain deeper than 4096 (`MAX_DYNAMIC_DEPTH`: the builders
-    recurse once per level, as clang's do, on kiln's 1 GiB stack);
+  - a dynamic chain deeper than 4096 (`MAX_DYNAMIC_DEPTH`). The builders
+    recurse once per level on the compiler worker's stack, as clang's do.
   - more than `MAX_SUBOBJECTS` base paths;
   - more than 2^26 builder steps in one query (a vtable group, a
     construction group or a VTT; `Classes::refuel`). Every recursive

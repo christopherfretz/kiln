@@ -128,6 +128,9 @@ impl Preprocessor<'_, '_> {
             self.push_stream(v, true);
             return Some(t);
         }
+        if self.is_position_literal(s.tok.span.lo) {
+            self.macro_history_position_use(Span::new(at.lo, rp.tok.span.hi));
+        }
         let text = destringize(&self.spelling(&s.tok));
         let old = self.rec_cur;
         let mut exp = u32::MAX;
@@ -387,14 +390,13 @@ impl Preprocessor<'_, '_> {
         self.once_files.insert(file);
         self.shadow_once(file);
         if self.record.is_some() {
-            let at = self.sm.expansion_loc(start);
             let (base_prov, enclosing_cond, rec_inc) = self
                 .cur_file_ref()
                 .map_or((crate::record::Provenance::EMPTY, u32::MAX, u32::MAX), |f| {
                     (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec), f.rec_inc)
                 });
             if let Some(r) = self.record.as_deref_mut() {
-                r.once(at, file, base_prov, enclosing_cond, rec_inc);
+                r.once(start, file, base_prov, enclosing_cond, rec_inc);
             }
         }
     }

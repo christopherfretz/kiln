@@ -2733,15 +2733,15 @@ argument deduction not allowed in function prototype"); the ids
     the class is declared in the smallest namespace or block scope that
     contains the declaration"; [dcl.type.elab]/4, [basic.lookup.elab]/2)
     declares it in the smallest enclosing namespace or block scope,
-    skipping class, prototype, and active declarator qualifier scopes
-    (`tag_decl_context` unwinds active `declarator_records` entries back to
-    their pre-declarator `ctx`). From a local class's member declaration
-    (`void g(struct Q *);`, `struct Q *p;`) that is the block scope
-    enclosing the class: the class's semantic and lexical context is the
-    function, its name is entered in that block (`push_local_block`, past
-    the class scope), and a later `struct Q { ... };` in the block
-    redeclares it (one redeclaration chain, so `a.g(&q)` with `Q q;`
-    type-checks; WP-2506,
+    skipping class, prototype, and active qualified friend declarator
+    qualifier scopes (`tag_decl_context` unwinds `declarator_records`
+    entries with `friend = true` back to their pre-declarator `saved_ctx`).
+    From a local class's member declaration (`void g(struct Q *);`,
+    `struct Q *p;`) that is the block scope enclosing the class: the
+    class's semantic and lexical context is the function, its name is
+    entered in that block (`push_local_block`, past the class scope), and a
+    later `struct Q { ... };` in the block redeclares it (one redeclaration
+    chain, so `a.g(&q)` with `Q q;` type-checks; WP-2506,
     `basic.scope.pdecl/elaborated-type-local-class-member-{run,refs}.cpp`).
     In a qualified declarator — including both namespace- and
     class-qualified friends (`friend int ::acme::fs<>(struct MB *);`,
@@ -2759,15 +2759,21 @@ argument deduction not allowed in function prototype"); the ids
     context for parameters when the function is dropped (WP-4026).
     An elaborated-type-specifier `struct MB` first searches
     the qualifier scope (binding to `acme::MB` if visible there) and then
-    enclosing lexical scopes; when lookup finds no visible tag,
-    `tag_decl_context` resolves the injection context via the pre-declarator
-    `ctx` in `declarator_records` to the enclosing lexical namespace (or
-    block scope for a local class), redeclaring an earlier hidden
-    `friend struct MB;` there via `hidden_friend_tag` /
-    `hidden_local_friend_tag` rather than declaring it in the qualifier's
-    scope (WP-3868,
-    `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
-    `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`).
+    enclosing lexical scopes; when lookup finds no visible tag:
+    - for a qualified friend (`DeclaratorScope.friend == true`),
+      `tag_decl_context` unwinds back to `saved_ctx` (the befriending
+      class, which then walks to its enclosing namespace or block scope),
+      redeclaring an earlier hidden `friend struct MB;` there via
+      `hidden_friend_tag` / `hidden_local_friend_tag` rather than declaring
+      it in the friend qualifier's scope (WP-3868,
+      `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
+      `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`);
+    - for a non-friend qualified out-of-line definition or declarator
+      (`DeclaratorScope.friend == false`, e.g. `struct N::C { struct Fresh* p; };`,
+      `void N::f(int = sizeof(struct Fresh*)) {}`, `int N::C::x = sizeof(struct Fresh*);`),
+      the declaration inhabits the qualifier's scope, so `tag_decl_context`
+      keeps the qualifier's enclosing namespace `N` (matching Clang 19 & 22;
+      WP-4055, `dcl.type.elab/out-of-line-tag-scope{,-errors}.cpp`).
   - A definition checks for redefinition and kind mismatch. A
     redefinition ([basic.def.odr]/1) is diagnosed once and recovered
     from as clang's `ActOnTag` does (it makes the new tag anonymous and
@@ -9782,7 +9788,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   reference-binding / conversion error). The type must be complete
   (`sema_va_arg_incomplete`, with the forward-declaration note),
   non-abstract (`sema_va_arg_abstract`, with the pure-virtual notes) and
-  POD (`sema_va_arg_non_pod`, `-Wnon-pod-varargs`, an error by default;
+  POD (`sema_va_arg_not_pod`, `-Wnon-pod-varargs`, an error by default;
   a reference type is non-POD). A type that undergoes default argument
   promotion (`va_arg_promotion`: `float`, or a type whose integral
   promotion differs from it, an enum compared through its underlying
@@ -9791,11 +9797,10 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   Dependent operands build a dependent `VAArgExpr`; substitution rebuilds
   through `act_on_va_arg`. A non-POD type keeps the `VAArgExpr` (clang's
   node: the program is valid with the warning disabled, and is compiled)
-  and gives it `ExprDeps::ERROR` when `sema_va_arg_non_pod` is an error
-  at that location (`Severity::Error`, so `-Wno-non-pod-varargs` and
-  `-Wno-error=non-pod-varargs` leave it ordinary), so a consumer walking
-  the body sees the expression is erroneous; the diagnostics are
-  unchanged (WP-2362).
+  and gives it `ExprDeps::ERROR` when the command-line mapping makes
+  `sema_va_arg_not_pod` an error. `-Wno-non-pod-varargs` and
+  `-Wno-error=non-pod-varargs` leave the node ordinary. Pragmas affect
+  reporting at the diagnostic's location (WP-2362, WP-4084).
 - **Runtime-behavior diagnostics** (`stmt.rs`, clang
   `DiagRuntimeBehavior`): inside a function body they are queued on
   `FnState::runtime_diags` and flushed in `end_function_body`; outside a

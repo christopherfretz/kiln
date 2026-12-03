@@ -108,6 +108,16 @@ impl Substitutions {
         }
     }
 
+    /// Applies the arena default to each compiler invocation separately.
+    /// A scripted pipeline may also run other tools and test binaries.
+    pub fn with_kiln_arena_default(mut self) -> Self {
+        let (_, compiler) = self.named.iter_mut().rev().find(|(n, _)| n == "%{cxx}").unwrap();
+        let prelude =
+            r#"if [ "${MALLOC_ARENA_MAX+x}" != x ]; then export MALLOC_ARENA_MAX=1; fi; exec "$@""#;
+        *compiler = format!("sh -c {} kiln-compiler {compiler}", quote(prelude));
+        self
+    }
+
     /// `line` with every substitution applied: `%{name}` until nothing
     /// changes (at most [`EXPANSION_LIMIT`] rounds), then `%s`, `%S`, `%p`,
     /// `%t`, `%T` and `%%` in one pass, so a `%%` never forms a new
@@ -232,6 +242,23 @@ mod tests {
             Path::new("/src/a.sh.cpp"),
             Path::new("/s/t3"),
         )
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn kiln_arena_default_is_scoped_to_the_script_compiler() {
+        let cwd = Path::new(".");
+        let subs = Substitutions::new(Path::new("sh"), &[], &[], &[], &[], cwd, cwd)
+            .with_kiln_arena_default();
+        let line = r#"%{cxx} -c '[ "$MALLOC_ARENA_MAX" = 1 ]' &&
+            sh -c '[ -z "${MALLOC_ARENA_MAX+x}" ]' &&
+            MALLOC_ARENA_MAX=4 %{cxx} -c '[ "$MALLOC_ARENA_MAX" = 4 ]'"#;
+        let child = std::process::Command::new("sh")
+            .args(["-c", &subs.expand(line).unwrap()])
+            .env_remove("MALLOC_ARENA_MAX")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
     }
 
     /// libc++ `format.py`'s `%{build}`, `%{run}` and `%{verify}`; lit's
