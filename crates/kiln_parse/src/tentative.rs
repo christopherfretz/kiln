@@ -366,7 +366,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if matches!(class, NameClass::Value(_)) {
             self.p.note_classified(self.i, end);
         }
-        if matches!(class, NameClass::Undeclared) && self.undeclared_type_start(end) {
+        if (matches!(class, NameClass::Undeclared) || self.p.template_scope_end(self.i).is_some())
+            && self.undeclared_type_start(end)
+        {
             return Tpr::True;
         }
         match class {
@@ -410,7 +412,7 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// `TNK_Undeclared_template`, `Ambiguous` in
     /// `isCXXDeclarationSpecifier` until the declarator decides).
     fn undeclared_template_id_before_ident(&self, end: usize) -> bool {
-        end == self.i + 1
+        (end == self.i + 1 || self.p.template_scope_end(self.i).is_some())
             && self.punct_at(end) == Some(Punct::Less)
             && matches!(self.p.skip_template_args(end),
                 Some((close, false)) if self.ident_at(close + 1).is_some())
@@ -457,6 +459,11 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             }
             Some((end, NameClass::Undeclared, _))
                 if end > self.i + 1 && self.p.unresolved_scope_name(self.i) =>
+            {
+                Tpr::Ambiguous
+            }
+            Some((end, _, _))
+                if end > self.i + 1 && self.p.template_scope_end(self.i).is_some() =>
             {
                 Tpr::Ambiguous
             }
@@ -605,9 +612,13 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             Some(_) => self.i += 1,
             None => match self.p.scan_name(self.i) {
                 // An undeclared template-id taken as a type
-                // ([`Scan::undeclared_template_id_before_ptr_operator`]).
-                Some((end, NameClass::Undeclared, _))
-                    if end == self.i + 1 && self.punct_at(end) == Some(Punct::Less) =>
+                // ([`Scan::undeclared_template_id_before_ptr_operator`]), or
+                // a template-id after an unresolved specialization scope
+                // (`O<1+2>::Regular::New<short>`, WP-4103).
+                Some((end, class, _))
+                    if self.punct_at(end) == Some(Punct::Less)
+                        && ((class == NameClass::Undeclared && end == self.i + 1)
+                            || self.p.template_scope_end(self.i).is_some()) =>
                 {
                     match self.p.skip_template_args(end) {
                         Some((close, false)) => self.i = close + 1,
