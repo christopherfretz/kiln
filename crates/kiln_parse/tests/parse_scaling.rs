@@ -526,3 +526,74 @@ fn template_spec_shared_base_scaling() {
         s
     });
 }
+
+/// WP-4133 / WP-4197 r4: N templates over an N-deep base chain where each
+/// template queries its OWN level's distinct member name must stop at the
+/// declaring class (no O(N^2) walk or per-level memo blowup).
+#[test]
+fn template_spec_shared_base_distinct_names_scaling() {
+    assert_linear("9-member base chain with distinct own-level names", 100, false, |n| {
+        let mut s = String::from(
+            "struct B0 { static const int m0 = 0; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; };\n",
+        );
+        for i in 1..n {
+            let _ = writeln!(
+                s,
+                "struct B{i} : B{} {{ static const int m{i} = {i}; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; }};",
+                i - 1
+            );
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using m{i} = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::m{i} v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear("1-member base chain with distinct own-level names", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int m0 = 0; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using m{i} = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::m{i} v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear(
+        "member templates over base chain with distinct own-level names",
+        100,
+        false,
+        |n| {
+            let mut s = String::from(
+                "struct B0 { static const int m0 = 0; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; };\n",
+            );
+            for i in 1..n {
+                let _ = writeln!(
+                    s,
+                    "struct B{i} : B{} {{ static const int m{i} = {i}; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; }};",
+                    i - 1
+                );
+            }
+            for i in 0..n {
+                let _ = writeln!(
+                    s,
+                    "template<int N> struct W{i} {{ template<int M> struct X {{ using m{i} = int; }}; }};\n\
+                 template<> template<> struct W{i}<1>::X<1> : B{i} {{}};\n\
+                 W{i}<0 + 0>::template X<0 + 0>::m{i} v{i} = {i};"
+                );
+            }
+            s
+        },
+    );
+}

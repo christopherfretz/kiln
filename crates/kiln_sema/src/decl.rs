@@ -159,6 +159,10 @@ const SMALL_BASE_MEMBER_LIMIT: usize = 8;
 /// Maximum large-base checkpoints referenced by a [`SmallBaseSummary`].
 const SMALL_BASE_CHECKPOINT_LIMIT: usize = 2;
 
+/// Hard entry cap on [`SharedSpecBaseIndex::memo`] so pathological distinct-name
+/// queries across deep base chains remain strictly bounded in memory.
+const MAX_SHARED_BASE_MEMO: usize = 32_768;
+
 /// Compact folded summary for a base class with few reachable members
 /// (WP-4133, WP-4197).
 #[derive(Debug, Clone)]
@@ -192,7 +196,13 @@ pub(crate) struct SharedSpecBaseIndex {
     /// Union of every member name declared in any indexed base record; lets
     /// queries for absent names return `None` in O(1) without walking chains.
     all_names: kiln_source::fx::FxHashSet<Symbol>,
-    /// Lazy memo of transitive `(bdef, name)` lookups across large checkpoints.
+    /// Names that have walked at least one base hop in a large-base lookup.
+    /// Intermediate `(bdef, name)` entries are only persisted into `memo` once
+    /// the same name has walked a second time (2-hit filter), preventing O(N^2)
+    /// cache blowup when N templates query N distinct names on an N-deep chain.
+    walked_names: kiln_source::fx::FxHashSet<Symbol>,
+    /// Bounded lazy memo of transitive `(bdef, name)` lookups across large
+    /// checkpoints (capped at [`MAX_SHARED_BASE_MEMO`]).
     memo: kiln_source::fx::FxHashMap<(DeclId, Symbol), Option<PatternMemberSpecClass>>,
 }
 
@@ -13776,6 +13786,19 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        // An out-of-class definition of an opaque unscoped member enum injects
+        // enumerators into an already-completed enclosing record; drop transient
+        // spec-member caches so subsequent lookahead sees the new enumerators
+        // (WP-4133, WP-4197).
+        if !self.is_scoped_enum(e)
+            && self.ast.prev(e).is_some()
+            && self.ast.decls.get(e).ctx().is_some_and(|p| self.kind_of(p) == DeclKind::CXXRecord)
+        {
+            let mut memo = self.classify_memo.borrow_mut();
+            memo.pattern_members = PatternMemberIndex::default();
+            memo.template_spec_members = TemplateSpecMemberIndex::default();
+            memo.shared_spec_bases = SharedSpecBaseIndex::default();
+        }
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -15437,7 +15460,8 @@ impl Sema<'_, '_> {
                 continue;
             }
             if self.kind_of(m) == DeclKind::Enum && !self.is_scoped_enum(m) {
-                for e in self.ast.members(m) {
+                let edef = self.ast.definition(m).unwrap_or(m);
+                for e in self.ast.members(edef) {
                     if let Some(ename) = self.ast.decls.get(e).name().as_ident() {
                         record_name(ename);
                     }
@@ -15607,6 +15631,9 @@ impl Sema<'_, '_> {
                 }
                 Some(cs) => {
                     for &(name, psc) in &cs.members {
+                        if own_members.contains_key(&name) {
+                            continue;
+                        }
                         let mut cur = folded.get(&name).copied();
                         Self::merge_spec_class(&mut cur, psc);
                         if let Some(v) = cur {
@@ -15627,12 +15654,19 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        // Keep `bdef` as a checkpoint if it declares own members above a large
+        // base so its own declarations hide any identically-named members in
+        // those large bases.
+        if !own_members.is_empty() && !large_bases.is_empty() {
+            return None;
+        }
         Some(SmallBaseSummary { members: folded.into_iter().collect(), large_bases })
     }
 
     /// Lazily looks up `name` across shared base record `root` and its
-    /// transitive non-dependent bases, memoizing each visited `(bdef, name)`
-    /// pair in `shared.memo` (iterative post-order; O(1) amortized).
+    /// transitive non-dependent bases, stopping at declaring classes (C++
+    /// hiding rules) with a 2-hit filter and bounded persistent memo
+    /// (iterative post-order; WP-4133, WP-4197).
     fn lookup_shared_spec_base(
         shared: &mut SharedSpecBaseIndex,
         root: DeclId,
@@ -15641,22 +15675,25 @@ impl Sema<'_, '_> {
         if !shared.all_names.contains(&name) {
             return None;
         }
+        // Direct own declaration hides all bases: O(1), zero walk, zero memo.
+        let rec = shared.records.get(&root)?;
+        if let Some(&class) = rec.own_members.get(&name) {
+            return Some(PatternMemberSpecClass::Unique { class, owner_ctx: root });
+        }
+        if rec.direct_bases.is_empty() {
+            return None;
+        }
         if let Some(&cached) = shared.memo.get(&(root, name)) {
             return cached;
         }
-        if let Some(rec) = shared.records.get(&root)
-            && rec.direct_bases.is_empty()
-        {
-            return rec
-                .own_members
-                .get(&name)
-                .copied()
-                .map(|class| PatternMemberSpecClass::Unique { class, owner_ctx: root });
-        }
+        let persist_intermediate =
+            !shared.walked_names.insert(name) && shared.memo.len() < MAX_SHARED_BASE_MEMO;
+        let mut local: kiln_source::fx::FxHashMap<DeclId, Option<PatternMemberSpecClass>> =
+            kiln_source::fx::FxHashMap::default();
         let mut stack: Vec<(DeclId, bool)> = vec![(root, false)];
         let mut active = kiln_source::fx::FxHashSet::default();
         while let Some((cur, expanded)) = stack.pop() {
-            if shared.memo.contains_key(&(cur, name)) {
+            if local.contains_key(&cur) || shared.memo.contains_key(&(cur, name)) {
                 let _ = active.remove(&cur);
                 continue;
             }
@@ -15664,34 +15701,19 @@ impl Sema<'_, '_> {
                 let _ = active.remove(&cur);
                 continue;
             };
+            if let Some(&class) = rec.own_members.get(&name) {
+                let _ = active.remove(&cur);
+                let _ = local
+                    .insert(cur, Some(PatternMemberSpecClass::Unique { class, owner_ctx: cur }));
+                continue;
+            }
             if expanded {
                 let _ = active.remove(&cur);
-                let mut agg: Option<PatternMemberSpecClass> = None;
-                if let Some(&class) = rec.own_members.get(&name) {
-                    Self::merge_spec_class(
-                        &mut agg,
-                        PatternMemberSpecClass::Unique { class, owner_ctx: cur },
-                    );
+                let agg = Self::aggregate_shared_base_node(shared, &local, rec, name);
+                if persist_intermediate && shared.memo.len() < MAX_SHARED_BASE_MEMO {
+                    let _ = shared.memo.insert((cur, name), agg);
                 }
-                if let Some(sum) = &rec.small_summary {
-                    for &(mname, psc) in &sum.members {
-                        if mname == name {
-                            Self::merge_spec_class(&mut agg, psc);
-                        }
-                    }
-                    for &lb in &sum.large_bases {
-                        if let Some(r) = Self::cached_or_leaf_base_lookup(shared, lb, name) {
-                            Self::merge_spec_class(&mut agg, r);
-                        }
-                    }
-                } else {
-                    for &cb in &rec.direct_bases {
-                        if let Some(r) = Self::cached_or_leaf_base_lookup(shared, cb, name) {
-                            Self::merge_spec_class(&mut agg, r);
-                        }
-                    }
-                }
-                let _ = shared.memo.insert((cur, name), agg);
+                let _ = local.insert(cur, agg);
                 continue;
             }
             if !active.insert(cur) {
@@ -15704,24 +15726,69 @@ impl Sema<'_, '_> {
                 None => &rec.direct_bases,
             };
             for &ch in children {
-                if !shared.memo.contains_key(&(ch, name))
-                    && shared.records.get(&ch).is_some_and(|r| !r.direct_bases.is_empty())
+                if !local.contains_key(&ch)
+                    && !shared.memo.contains_key(&(ch, name))
+                    && let Some(crec) = shared.records.get(&ch)
+                    && !crec.own_members.contains_key(&name)
+                    && !crec.direct_bases.is_empty()
                     && !active.contains(&ch)
                 {
                     stack.push((ch, false));
                 }
             }
         }
-        shared.memo.get(&(root, name)).copied().flatten()
+        let result = local
+            .get(&root)
+            .copied()
+            .flatten()
+            .or_else(|| shared.memo.get(&(root, name)).copied().flatten());
+        if shared.memo.len() < MAX_SHARED_BASE_MEMO {
+            let _ = shared.memo.insert((root, name), result);
+        }
+        result
     }
 
-    /// Reads an already-computed base lookup from `shared.memo` or directly
-    /// from a leaf base's `own_members`.
-    fn cached_or_leaf_base_lookup(
+    /// Combines a non-declaring base record's folded small summary or direct
+    /// bases during [`Sema::lookup_shared_spec_base`].
+    fn aggregate_shared_base_node(
         shared: &SharedSpecBaseIndex,
+        local: &kiln_source::fx::FxHashMap<DeclId, Option<PatternMemberSpecClass>>,
+        rec: &SharedSpecBaseRecord,
+        name: Symbol,
+    ) -> Option<PatternMemberSpecClass> {
+        let mut agg: Option<PatternMemberSpecClass> = None;
+        if let Some(sum) = &rec.small_summary {
+            for &(mname, psc) in &sum.members {
+                if mname == name {
+                    Self::merge_spec_class(&mut agg, psc);
+                }
+            }
+            for &lb in &sum.large_bases {
+                if let Some(r) = Self::lookup_resolved_base(shared, local, lb, name) {
+                    Self::merge_spec_class(&mut agg, r);
+                }
+            }
+        } else {
+            for &cb in &rec.direct_bases {
+                if let Some(r) = Self::lookup_resolved_base(shared, local, cb, name) {
+                    Self::merge_spec_class(&mut agg, r);
+                }
+            }
+        }
+        agg
+    }
+
+    /// Reads an already-computed base lookup from `local`, `shared.memo`, or
+    /// directly from a declaring/leaf base's `own_members`.
+    fn lookup_resolved_base(
+        shared: &SharedSpecBaseIndex,
+        local: &kiln_source::fx::FxHashMap<DeclId, Option<PatternMemberSpecClass>>,
         bdef: DeclId,
         name: Symbol,
     ) -> Option<PatternMemberSpecClass> {
+        if let Some(&v) = local.get(&bdef) {
+            return v;
+        }
         if let Some(&cached) = shared.memo.get(&(bdef, name)) {
             return cached;
         }

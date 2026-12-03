@@ -150,6 +150,39 @@ template<int N> struct WBase { using name = int; };
 template<> struct WBase<2> : BaseVal {};
 int v13(WBase<1 + 1>::name);
 
+// 14. Base's opaque unscoped enum defined out of class before first query.
+struct BaseOpaqueEnum { enum E : int; };
+enum BaseOpaqueEnum::E : int { q = 31 };
+template<int N> struct WOpaqueEnum { using q = int; };
+template<> struct WOpaqueEnum<1> : BaseOpaqueEnum {};
+int v14(WOpaqueEnum<0 + 1>::q);
+
+// 15. Base's opaque unscoped enum defined out of class AFTER base is first queried.
+struct BaseOpaqueEnumLate {
+  enum E : int;
+  static constexpr int early = 33;
+};
+template<int N> struct WOpaqueEnumLate {
+  using early = int;
+  using qlate = int;
+};
+template<> struct WOpaqueEnumLate<1> : BaseOpaqueEnumLate {};
+int v15a(WOpaqueEnumLate<0 + 1>::early);
+enum BaseOpaqueEnumLate::E : int { qlate = 37 };
+int v15b(WOpaqueEnumLate<0 + 1>::qlate);
+
+// 16. Derived base hiding a member of a large (>8 member) base class.
+struct LargeValBase {
+  static constexpr int p0 = 0, p1 = 1, p2 = 2, p3 = 3, p4 = 4, p5 = 5, p6 = 6, p7 = 7, p8 = 8;
+  static constexpr int hid = 41;
+};
+struct HiderBase : LargeValBase {
+  using hid = int;
+};
+template<int N> struct WHide { using hid = int; };
+template<> struct WHide<1> : HiderBase {};
+int f16(WHide<0 + 1>::hid x) { return x + 2; }
+
 int main() {
   if (v1_kw != 7) return 1;
   if (v1_nokw != 7) return 2;
@@ -179,6 +212,10 @@ int main() {
   if (g_inst_lazy_val(7) != 28) return 21;
   if (g_inst_lazy_type(44) != 44) return 22;
   if (v13 != 29) return 23;
+  if (v14 != 31) return 24;
+  if (v15a != 33) return 25;
+  if (v15b != 37) return 26;
+  if (f16(40) != 42) return 27;
 
   return 0;
 }
