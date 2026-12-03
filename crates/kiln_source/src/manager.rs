@@ -1090,7 +1090,8 @@ impl FileIndex {
         let inode = spelling_inode(meta);
         let alias = inode.filter(|_| has_hard_links(meta));
         let opened = opened.filter(|_| meta.is_file());
-        let identity = FileIdentity::with_canonical(self.canonical.key(path, inode, opened), alias)?;
+        let identity =
+            FileIdentity::with_canonical(self.canonical.key(path, inode, opened), alias)?;
         if let Some(FileKey::Unique(dev, ino)) = identity.alias {
             self.register_new_hard_link(&identity, (dev, ino));
         } else if meta.is_file()
@@ -1740,7 +1741,9 @@ impl SourceManager {
             return LazyFile::Missing;
         }
         let mut by_path = lock(&self.by_path);
-        let Ok(identity) = by_path.disk_identity(path, &meta, None) else { return LazyFile::Missing };
+        let Ok(identity) = by_path.disk_identity(path, &meta, None) else {
+            return LazyFile::Missing;
+        };
         match self.overlaid(&identity) {
             Some(Held::Removed) => return LazyFile::Missing,
             // The recorded text is the disk's, which the overlay replaces.
