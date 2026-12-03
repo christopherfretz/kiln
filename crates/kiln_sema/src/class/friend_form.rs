@@ -184,13 +184,13 @@ impl Sema<'_, '_> {
         name: DeclName,
         ty: QualType,
         head: Option<TemplateParamListId>,
-    ) -> (Option<DeclId>, ListId) {
+    ) -> (Option<DeclId>, Option<ListId>) {
         let template = head.is_some();
         let dependent = d
             .qualifier_nns
             .is_some_and(|n| self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT));
         let Some(raw) = self.friend_fn_lookup(d, name, dependent) else {
-            return (None, ListId::EMPTY);
+            return (None, None);
         };
         let found = self.friend_function_found(&raw);
         let cands: Vec<DeclId> = raw
@@ -203,7 +203,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let candidate = self.pick_friend_fn_candidate(f, d, ty, head, dependent, &cands);
-        (candidate, found)
+        (candidate, Some(found))
     }
 
     fn friend_fn_lookup(
@@ -315,8 +315,9 @@ impl Sema<'_, '_> {
         Some(self.ast.first(pick))
     }
 
-    /// The function entities found before signature matching, in stable
-    /// first-declaration order, including templates and shadow targets.
+    /// The first declarations of function entities found before signature
+    /// matching, in ascending `DeclId` order, including templates and
+    /// using-declaration targets.
     pub(crate) fn friend_function_found(&mut self, raw: &[DeclId]) -> ListId {
         let mut found = raw
             .iter()
@@ -340,15 +341,15 @@ impl Sema<'_, '_> {
         f: DeclId,
         name: DeclName,
         local: bool,
-    ) -> ListId {
+    ) -> Option<ListId> {
         let raw = if local {
             let (raw, innermost) = self.local_friend_lookup(name);
             if !innermost {
-                return ListId::EMPTY;
+                return Some(ListId::EMPTY);
             }
             raw
         } else {
-            let Some(scope) = self.ast.decls.get(f).ctx() else { return ListId::EMPTY };
+            let scope = self.ast.decls.get(f).ctx()?;
             self.ast
                 .lookup_local(scope, name)
                 .iter_with_inline()
@@ -356,7 +357,7 @@ impl Sema<'_, '_> {
                 .filter_map(|(d, _)| self.module_visible_redecl(d))
                 .collect()
         };
-        self.friend_function_found(&raw)
+        Some(self.friend_function_found(&raw))
     }
 
     /// True if `list` carries any head requires-clause, parameter constraint,

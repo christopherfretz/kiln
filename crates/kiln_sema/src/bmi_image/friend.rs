@@ -22,7 +22,8 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::friend_form::{
-    FriendBindingRule, FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
+    FriendBindingRule, FriendDeclSpecBits, FriendDeclSpecLocs, FriendForm, FriendFormFlags,
+    FriendFormKind,
 };
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -31,8 +32,8 @@ use crate::Sema;
 use kiln_ast::{DeclHead, DeclId, TemplateParamListId};
 
 use super::{
-    DEP, DeclRec, FriendBindingRec, FriendClassRec, FriendHeadRec, Image, NONE, Payload, Res, W,
-    Writer, bad,
+    DEP, DeclRec, FriendBindingRec, FriendClassRec, FriendFunctionLookupRec, FriendHeadRec, Image,
+    NONE, Payload, Res, W, Writer, bad,
 };
 
 impl FriendBindingRec {
@@ -242,7 +243,7 @@ impl Writer<'_, '_, '_> {
                     return Err("a friend targeting a declaration outside the class");
                 }
                 let target = self.recs.get(&t).copied().ok_or("a friend outside the image")?;
-                let fn_found = dep_fn.map(|r| self.friend_found(r.found)).transpose()?;
+                let fn_found = dep_fn.map(|r| self.friend_found(r));
                 Payload::Friend {
                     target,
                     ty: None,
@@ -288,14 +289,20 @@ impl Writer<'_, '_, '_> {
         ])
     }
 
-    /// Earlier image records for the entities found at the definition.
-    fn friend_found(&self, found: kiln_ast::ids::ListId) -> W<Vec<u32>> {
-        self.s
-            .ast
-            .lists
-            .iter::<DeclId>(found)
-            .map(|d| self.recs.get(&d).copied().ok_or("a friend lookup outside the image"))
-            .collect()
+    /// Retains the earlier image records in the definition lookup.
+    /// A lookup entry is metadata; an unavailable record does not make
+    /// the friend declaration or the image itself unavailable.
+    fn friend_found(&self, row: FriendForm) -> FriendFunctionLookupRec {
+        let mut complete = row.flags.contains(FriendFormFlags::FOUND_COMPLETE);
+        let mut found = Vec::new();
+        for d in self.s.ast.lists.iter::<DeclId>(row.found) {
+            if let Some(&record) = self.recs.get(&d) {
+                found.push(record);
+            } else {
+                complete = false;
+            }
+        }
+        FriendFunctionLookupRec { found, complete }
     }
 
     /// Encodes a `FriendFormKind::Class` friend targeting class template `t`
@@ -303,7 +310,7 @@ impl Writer<'_, '_, '_> {
     fn friend_class_row(
         &mut self,
         t: DeclId,
-        r: kiln_ast::friend_form::FriendForm,
+        r: FriendForm,
         binding: FriendBindingRec,
     ) -> W<Payload> {
         let ast = &self.s.ast;
@@ -462,8 +469,8 @@ pub(super) fn validate_friend(
         }
         return Ok(());
     }
-    if let Some(found) = fn_found
-        && (!dep_class || ty.is_some() || !friend_found_ok(img, i, target, *binding, found))
+    if let Some(lookup) = fn_found
+        && (!dep_class || ty.is_some() || !friend_found_ok(img, i, target, *binding, &lookup.found))
     {
         return bad("bad friend lookup set");
     }

@@ -686,7 +686,7 @@ enum Payload {
         specs: u8,
         spec_locs: [u32; 3],
         class_row: Option<Box<FriendClassRec>>,
-        fn_found: Option<Vec<u32>>,
+        fn_found: Option<FriendFunctionLookupRec>,
         binding: FriendBindingRec,
     },
     /// A dependent using-declarator in a class template (WP-1345,
@@ -719,6 +719,13 @@ struct FriendBindingRec {
     flags: u8,
     bound: u32,
     via: u32,
+}
+
+/// A dependent function friend's definition lookup in a declaration image.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct FriendFunctionLookupRec {
+    found: Vec<u32>,
+    complete: bool,
 }
 
 /// The written `FriendFormKind::Class` metadata carried on a `Payload::Friend`
@@ -1477,10 +1484,10 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
             }
             match (class_row, fn_found) {
                 (None, None) => w.u8(0),
-                (None, Some(found)) => {
-                    w.u8(2);
-                    w.len(found.len());
-                    for &f in found {
+                (None, Some(lookup)) => {
+                    w.u8(if lookup.complete { 2 } else { 3 });
+                    w.len(lookup.found.len());
+                    for &f in &lookup.found {
                         w.u32(f);
                     }
                 }
@@ -2159,13 +2166,13 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
                     };
                     Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head }))
                 }
-                2 => {
+                tag @ (2 | 3) => {
                     let n = r.count(4)?;
                     let mut found = Vec::with_capacity(n);
                     for _ in 0..n {
                         found.push(r.u32()?);
                     }
-                    fn_found = Some(found);
+                    fn_found = Some(FriendFunctionLookupRec { found, complete: tag == 2 });
                     None
                 }
                 _ => return bad("bad flag byte"),
@@ -6747,12 +6754,19 @@ impl Sema<'_, '_> {
                             let head = info.params;
                             row.heads = self.ast.lists.push(&[head]);
                         }
-                        if let Some(found) = fn_found {
-                            let mut found: Vec<_> =
-                                found.iter().map(|&f| self.ast.first(ids[f as usize])).collect();
+                        if let Some(lookup) = fn_found {
+                            use kiln_ast::friend_form::FriendFormFlags;
+                            let mut found: Vec<_> = lookup
+                                .found
+                                .iter()
+                                .map(|&f| self.ast.first(ids[f as usize]))
+                                .collect();
                             found.sort_unstable();
                             found.dedup();
-                            row.flags |= kiln_ast::friend_form::FriendFormFlags::DEPENDENT;
+                            row.flags |= FriendFormFlags::DEPENDENT;
+                            if lookup.complete {
+                                row.flags |= FriendFormFlags::FOUND_COMPLETE;
+                            }
                             row.entity = at(binding.bound).map(|d| self.ast.first(d));
                             row.found = self.ast.lists.push(&found);
                             dependent_function_friends.push((fd, decl_target));

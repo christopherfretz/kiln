@@ -12,8 +12,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Dependent function and function-template friend rows expose the
   definition-time name lookup set through `FriendFormView::found`.
-  The set records first declarations before signature matching and
-  survives PCH and module imports (spec/ast.md §23).
+  The set records first declarations before signature matching.
+  `FriendFormView::found_complete` distinguishes an exhaustive lookup
+  from unavailable evidence. PCH snapshots preserve both, and module
+  declaration images retain available candidates even when the set is
+  incomplete (spec/ast.md §23).
 
 ### Added (WP-4054)
 

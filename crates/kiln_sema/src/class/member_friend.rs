@@ -611,6 +611,7 @@ impl Sema<'_, '_> {
             self.warn_unsupported_friend(nns, record, at);
             if let Some(found) = self.friend_primary_pattern_lookup(template, &path, name) {
                 row.found = self.friend_function_found(&found);
+                row.flags |= FriendFormFlags::FOUND_COMPLETE;
             }
         }
         let mf = MemberFriend { depth, params, fn_params, enclosing: None, template, args, path };

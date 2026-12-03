@@ -799,14 +799,22 @@ impl Sema<'_, '_> {
             let dname = d.fn_decl_name(name);
             let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, dname);
             row.heads = self.friend_heads_list(head.as_slice());
-            if qualified_dependent {
+            let found = if qualified_dependent {
                 row.flags |= FriendFormFlags::DEPENDENT;
-                (row.entity, row.found) = self.friend_fn_candidate(f, d, dname, ty, head);
-                bound = row.entity;
+                let (candidate, found) = self.friend_fn_candidate(f, d, dname, ty, head);
+                row.entity = candidate;
+                bound = candidate;
+                found
             } else if unqualified_dependent {
                 row.flags |= FriendFormFlags::DEPENDENT;
                 row.entity = bound.map(|d| self.ast.first(d));
-                row.found = self.unqualified_friend_function_found(f, dname, local);
+                self.unqualified_friend_function_found(f, dname, local)
+            } else {
+                None
+            };
+            if let Some(found) = found {
+                row.found = found;
+                row.flags |= FriendFormFlags::FOUND_COMPLETE;
             }
             self.record_friend_form(fd, row, spec_locs);
         }

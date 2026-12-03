@@ -187,6 +187,9 @@ impl FriendFormFlags {
     /// The friend was accepted with clang's `-Wunsupported-friend`
     /// warning (a dependent nested name specifier for a friend).
     pub const UNSUPPORTED: Self = Self(16);
+    /// The definition lookup set of this dependent function friend is
+    /// complete, including when it is empty.
+    pub const FOUND_COMPLETE: Self = Self(32);
 
     /// The raw bits.
     pub const fn bits(self) -> u8 {
@@ -339,7 +342,8 @@ pub struct FriendForm {
     pub entity: Option<DeclId>,
     /// The first declarations from lookup of the written name: function
     /// templates for a specialization, functions and function templates
-    /// for a dependent function friend (§23.3). Empty otherwise.
+    /// for a dependent function friend (§23.3). For dependent function
+    /// friends, test `FOUND_COMPLETE` before treating this as exhaustive.
     pub found: ListId,
     /// The friend's own template-heads, outermost first
     /// (`TemplateParamListId`s; the inner one of `template <class T>
@@ -521,6 +525,12 @@ impl<'a> FriendFormView<'a> {
     /// [`FriendForm::found`].
     pub fn found(self) -> impl ExactSizeIterator<Item = DeclId> + 'a {
         self.ast.lists.iter::<DeclId>(self.row.found)
+    }
+
+    /// Whether a dependent function friend's `found` is complete.
+    /// This is false when the lookup or some of its entries are unavailable.
+    pub fn found_complete(self) -> bool {
+        self.has(FriendFormFlags::FOUND_COMPLETE)
     }
 
     /// [`FriendForm::heads`], outermost first.
@@ -875,6 +885,7 @@ impl Ast {
                 (FriendFormFlags::EVERY_SPEC, "every-spec"),
                 (FriendFormFlags::DEPENDENT, "dependent"),
                 (FriendFormFlags::UNSUPPORTED, "unsupported"),
+                (FriendFormFlags::FOUND_COMPLETE, "found-complete"),
             ] {
                 if r.flags.contains(f) {
                     out.push(' ');

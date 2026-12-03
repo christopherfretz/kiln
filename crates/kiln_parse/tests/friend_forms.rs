@@ -93,7 +93,7 @@ fn design_reproducers_golden() {
     let want = "5:41 FriendForm function qualifier 'Bq<sizeof (sizeof (f(T())))>::' name 'g'@5:41\n\
                 7:13 FriendForm specialization name 'h'@7:13 args <sizeof (sizeof (f(T())))> entity h@3:23 found [h@3:23]\n\
                 8:20 FriendForm specialization qualifier 'Bq<8>::' name 't'@8:20 args <sizeof (sizeof (f(T())))> entity Bq<8>::t@1:75 found [Bq<8>::t@1:75]\n\
-                9:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@9:28 entity Bq::g@1:35 found [Bq::g@1:35] dependent\n";
+                9:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@9:28 entity Bq::g@1:35 found [Bq::g@1:35] dependent found-complete\n";
     assert_eq!(got, want);
 }
 
@@ -166,7 +166,7 @@ fn special_members_and_every_spec_friends() {
                 10:14 FriendForm destructor qualifier 'Z<T>::' name '~Z<T>'@10:14 entity Z::~Z<T>@2:36 dependent\n\
                 11:14 FriendForm conversion qualifier 'Z<T>::' name 'operator int'@11:14 entity Z::operator int@2:42 dependent\n\
                 12:18 FriendForm function qualifier '::N::' name 'k'@12:18 global\n\
-                13:38 FriendForm function qualifier 'A<U>::' name 'f'@13:38 heads 1 entity A::f@5:36 found [A::f@5:36] every-spec dependent unsupported\n\
+                13:38 FriendForm function qualifier 'A<U>::' name 'f'@13:38 heads 1 entity A::f@5:36 found [A::f@5:36] every-spec dependent unsupported found-complete\n\
                 14:27 FriendForm class qualifier 'A<U>::' name 'In'@14:39 heads 1 every-spec dependent unsupported\n\
                 18:27 FriendForm function qualifier 'N::' name 'k'@18:27\n\
                 18:47 FriendForm function qualifier 'P::' name 'g'@18:47\n\
@@ -1440,6 +1440,7 @@ namespace local {\n\
             };
             assert_eq!(row.kind(), FriendFormKind::Function);
             assert!(row.has(FriendFormFlags::DEPENDENT));
+            assert!(row.found_complete());
             assert_eq!(row.entity(), None);
             assert_eq!(ast.friend_binding(fd).bound, None);
             let found = row
@@ -1472,6 +1473,7 @@ template<class T> void outer() {
             panic!("expected a dependent function row");
         };
         assert!(row.has(FriendFormFlags::DEPENDENT));
+        assert!(row.found_complete());
         let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
         assert_eq!(row.found().map(line_of).collect::<Vec<_>>(), [3, 4]);
         assert_eq!(ast.friend_binding(fd).bound.map(line_of), Some(3));
@@ -1498,6 +1500,7 @@ template struct S<long>;\n";
         };
         assert_eq!(row.kind(), FriendFormKind::Function);
         assert!(row.has(FriendFormFlags::DEPENDENT));
+        assert!(row.found_complete());
         let candidate = row.entity().expect("the definition-time candidate");
         assert_eq!(line_of(candidate), 1);
         assert_eq!(row.found().collect::<Vec<_>>(), [candidate]);
@@ -1507,6 +1510,50 @@ template struct S<long>;\n";
         assert_ne!(bound, candidate);
     });
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+}
+
+#[test]
+fn dependent_friend_lookup_distinguishes_complete_empty_and_unavailable() {
+    let src = "template<class> struct Fwd;
+template<class> struct Ready {};
+template<class T> struct S {
+  friend void T::unknown();
+  friend void Fwd<T>::forward();
+  friend void Ready<T>::missing();
+  friend void introduced(T);
+};
+namespace Other { int h(long); int h(double); }
+namespace Via { using Other::h; template<class T> struct G { friend int h(T); }; }
+";
+    let (parsed, rows) = parse_with(src, false, |ast, sm| {
+        let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        ast.decls
+            .friend_forms()
+            .map(|(fd, _)| {
+                let FriendFormAnswer::Row(row) = ast.friend_form(fd) else {
+                    panic!("expected a dependent function row");
+                };
+                assert_eq!(row.kind(), FriendFormKind::Function);
+                assert!(row.has(FriendFormFlags::DEPENDENT));
+                if line_of(fd) == 10 {
+                    assert_eq!(row.entity(), None, "using-declaration targets are lookup evidence");
+                    assert_eq!(ast.friend_binding(fd).bound, None);
+                }
+                (line_of(fd), row.found_complete(), row.found().map(line_of).collect::<Vec<_>>())
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(
+        rows,
+        [
+            (4, false, vec![]),
+            (5, false, vec![]),
+            (6, true, vec![]),
+            (7, true, vec![]),
+            (10, true, vec![9, 9])
+        ]
+    );
 }
 
 #[test]
