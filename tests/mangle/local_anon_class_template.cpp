@@ -241,6 +241,122 @@ template <class T> static int ta_static_fn() {
   return L{}.g();
 }
 
+// 14. Escaping local types (class or enum returned via `auto` or `decltype`)
+//     keep `1L` for specializations first instantiated outside L, while
+//     specializations instantiated inside L (e.g. from L::k() or L::g()) get
+//     Ut_.
+template <class U> int take2(U u) { return u.h(); }
+template <class U> int vtv = U{}.h();
+template <class U> struct SBox {
+  static inline int iv = 3;
+  static int get() { return iv; }
+};
+
+template <class T> int esc_struct() {
+  typedef struct {
+    auto g() {
+      struct N {
+        int h() { return 1; }
+      };
+      return N{};
+    }
+  } L;
+  return take2(L{}.g());
+}
+
+template <class T> int esc_decltype() {
+  typedef struct {
+    auto g() {
+      struct N {
+        int h() { return 2; }
+      };
+      return N{};
+    }
+  } L;
+  using N = decltype(L{}.g());
+  return take_h(N{});
+}
+
+template <class T> int esc_enum() {
+  typedef struct {
+    auto g() {
+      enum E { e = 7 };
+      return e;
+    }
+  } L;
+  return take_val(L{}.g());
+}
+
+template <class T> int esc_inside_k() {
+  typedef struct {
+    auto g() {
+      struct N {
+        int h() { return 3; }
+      };
+      return N{};
+    }
+    int k() { return take_h(g()); }
+  } L;
+  return L{}.k();
+}
+
+template <class T> int esc_vars_outside() {
+  typedef struct {
+    auto g() {
+      struct N {
+        int h() { return 4; }
+      };
+      return N{};
+    }
+  } L;
+  using N = decltype(L{}.g());
+  return vtv<N> + SBox<N>::iv + SBox<N>::get();
+}
+
+// 15. Variable template (and its _ZGV guard), static data member of a class
+//     template specialization, generic lambda specialization, and local classes
+//     of generic/non-generic lambdas instantiated inside L::g() all get Ut_
+//     (while non-generic lambda operator() itself keeps 1L).
+template <class T> int b1_vars_inside() {
+  typedef struct {
+    int g() {
+      struct N {
+        int h() { return 1; }
+      };
+      return vtv<N> + SBox<N>::iv + SBox<N>::get();
+    }
+  } L;
+  return L{}.g();
+}
+
+template <class T> int b4_lambdas_inside() {
+  typedef struct {
+    int g() {
+      auto gl = [](auto x) {
+        struct D {
+          int h() { return 4; }
+        };
+        return take_h(D{}) + (int)x;
+      };
+      auto ng = [] {
+        struct C {
+          int h() { return 3; }
+        };
+        return take_h(C{});
+      };
+      return gl(1) + ng();
+    }
+  } L;
+  return L{}.g();
+}
+
+template <class T> int self_consume_inside() {
+  typedef struct {
+    int g() { return consume(*this); }
+  } L;
+  return L{}.g();
+}
+
 int use() {
   typename Outer<int>::L ol;
   return ta_typedef<int>() + ta_nondep_typedef<int>() + in_gl_typedef() +
@@ -249,5 +365,8 @@ int use() {
          rec_named<int>() + rec_unnamed<int>() + rec_typedef_in_g<int>() +
          rec_named_in_lam<int>() + rec_virtual_local<int>() + rec_enum<int>() +
          CT<int>::m() + nt_typedef() + ol.g() + ta_nested_in_named<int>() +
-         ta_static_fn<int>();
+         ta_static_fn<int>() + esc_struct<int>() + esc_decltype<int>() +
+         esc_enum<int>() + esc_inside_k<int>() + esc_vars_outside<int>() +
+         b1_vars_inside<int>() + b4_lambdas_inside<int>() +
+         self_consume_inside<int>();
 }

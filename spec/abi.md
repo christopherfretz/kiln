@@ -1085,20 +1085,25 @@ points, thunks and method indices are clang's.
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
 - **Typedef-named unnamed local classes in templates**
-  (`extend_suppressed_local_anon_tags`, WP-4122): when clang instantiates a
+  (`is_suppressed_local_anon_tag`, WP-4122): when clang instantiates a
   function template, generic lambda, or member function of a class
   template containing `typedef struct { ... } L;`, it instantiates the
-  local class, its inline member function bodies, and any local classes,
-  enums, and template instantiations inside those bodies before
+  local class, its inline member function bodies, and any template
+  specializations instantiated from inside `L`'s definition before
   instantiating the sibling `typedef` that sets `TypedefNameForAnonDecl`.
-  Those user-written instantiated member functions, members of classes
-  nested in `L`, and local classes/enums inside `L`'s member functions
-  (including `take<Named>`) therefore mangle `L` as `Ut_` / `Ut<n>_` (or
-  `$_N` when internal), whereas passing `L{}` itself to a template,
-  implicit special members (`C2`/`aS`/`D2`), static locals, lambdas,
-  vtables/RTTI, non-template functions, and class-template members see
-  `1L` (plus the shared unnamed-tag discriminator `_<n>` when another
-  unnamed local tag precedes `L`). Checked by
+  Entities lexically inside `L` (non-implicit user-written member
+  functions, nested local classes/enums' methods, and generic lambda
+  specializations) and template specializations (functions, generic
+  lambdas, variable templates and their `_ZGV` guards, and class-template
+  static data members / methods) whose point of instantiation lies inside
+  `L`'s definition `[r_loc .. td_loc)` therefore mangle `L` as `Ut_` /
+  `Ut<n>_` (or `$_N` when internal), whereas specializations first
+  instantiated outside `L` (such as passing `L{}` or an escaping
+  `auto`-returned local type from the enclosing template), implicit
+  special members (`C2`/`aS`/`D2`), static locals, non-generic lambda
+  `operator()`, vtables/RTTI, non-template functions, and class-template
+  members see `1L` (plus the shared unnamed-tag discriminator `_<n>` when
+  another unnamed local tag precedes `L`). Checked by
   `tests/mangle/local_anon_class_template.cpp`. (Alias-named unnamed
   classes `using L = struct { ... };` are tracked separately in WP-4237.)
 
