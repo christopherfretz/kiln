@@ -1266,8 +1266,10 @@ A file needs at most one verification read. Reading the buffer before
 the query or querying a different location first gives the same result.
 
 Header-unit import reads the file during include resolution, so the
-replay can reuse it when its contents match the capsule. An overlay
-alone cannot verify a capsule's disk spelling. A size-only capsule
+replay can reuse it when its contents match the capsule. A changed
+primary header is processed from source during a live import
+(spec/modules.md §11.6). An overlay alone cannot verify a capsule's
+disk spelling. A size-only capsule
 load or PCH metadata validation alone supplies no content proof.
 Answers based on a provisional buffer give `Outside` if verification
 fails or is unavailable. The query stores no additional per-token data.

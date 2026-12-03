@@ -261,6 +261,66 @@ fn a_recorded_snapshot_serves_a_compile_that_does_not_record() {
     assert!(dump.stdout.contains("\n1:21-1:22  expr  'f' -> n::f@p.h:1:47"), "{}", dump.stdout);
 }
 
+/// WP-4189: a CTAD use after a restored explicit alias check keeps the
+/// guide's lookup rows, including the operator lookup's search record.
+#[test]
+fn alias_guide_cache_hits_replay_written_refs_after_pch_restore() {
+    let dir = scratch("alias-guide-carry");
+    std::fs::write(
+        dir.join("p.h"),
+        "\
+namespace n {
+struct S { using X = int; };
+constexpr int operator+(S, S) { return 1; }
+}
+template<class...> using Void = void;
+template<class U, class T> struct G { G(T) {} };
+template<class T> using Rhs = G<Void<typename T::X>, T>;
+template<class T> requires requires { typename T::X; } && (T{} + T{} == 1)
+using Req = G<void, T>;
+using WarmRhs = Rhs<n::S>;
+using WarmReq = Req<n::S>;
+",
+    )
+    .unwrap();
+    std::fs::write(dir.join("m.cpp"), "Rhs rhs{n::S{}};\nReq req{n::S{}};\n").unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let producer =
+            ["-std=c++20", compat, "-fkiln-written-refs", "-x", "c++-header", "p.h", "-o", "p.pch"];
+        let made = kiln(&dir, &producer);
+        assert_eq!(made.code, 0, "{}", made.stderr);
+
+        let dump = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let restored = kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+        assert_eq!(restored.code, 0, "{}", restored.stderr);
+        assert!(restored.stderr.contains("snapshot-timing: restore"), "{}", restored.stderr);
+        let included = kiln(&dir, &[&dump[..], &["-include", "p.h", "m.cpp"]].concat());
+        assert_eq!(included.code, 0, "{}", included.stderr);
+        assert_eq!(restored.stdout, included.stdout, "{compat}: PCH and textual dumps differ");
+        assert!(!restored.stdout.contains("spec-miss"), "{}", restored.stdout);
+
+        let rows = restored.stdout.lines();
+        for guide in ["<deduction guide for Rhs><n::S>", "<deduction guide for Req><n::S>"] {
+            assert!(
+                rows.clone()
+                    .any(|line| { line.contains("type  'X' -> n::S::X") && line.contains(guide) }),
+                "missing {guide} lookup after restore:\n{}",
+                restored.stdout
+            );
+        }
+        assert!(
+            rows.clone().any(|line| {
+                line.contains("operator  '+' -> n::operator+")
+                    && line.contains("spec=<deduction guide for Req><n::S>")
+                    && line.contains("search=operator+:member+unqualified+adl(")
+            }),
+            "missing cached operator lookup after restore:\n{}",
+            restored.stdout
+        );
+    }
+}
+
 const MODULE: &str = "export module rm;\nexport namespace rm { inline int one() { return 1; } }\n\
                       export inline int two() { return rm::one() + 1; }\n";
 const IMPORTER: &str = "import rm;\nint g() { return rm::one(); }\n";

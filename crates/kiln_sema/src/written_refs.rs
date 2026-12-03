@@ -3009,6 +3009,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Declaration `d` claims the written-reference entries in `entries` and
+    /// token-less rows in `token_less` recorded during a pre-annotated
+    /// lookahead scope (WP-4149).
+    #[inline]
+    pub fn claim_written_ref_range(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: Option<DeclId>,
+    ) {
+        if let Some(d) = d
+            && self.records_written_refs()
+        {
+            self.ast.written_refs.claim_range(entries, token_less, decls, d);
+        }
+    }
+
     /// Declaration `d` claims the names recorded since `m`, not the
     /// closures: an enumerator and a `static_assert`, whose closures keep
     /// the lexical context (spec/ast.md §5.9, §18.3).

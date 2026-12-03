@@ -309,20 +309,16 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Whether pattern static data member `d` is declared without its
-    /// initializer ([temp.inst]/4): an inline one (including C++17+
-    /// implicitly-inline `constexpr`) whose type does not come from the
-    /// initializer (`auto`, an array of unknown bound). Before C++17, a
-    /// `constexpr` static data member is not inline, so its in-class
+    /// initializer or inline definition ([temp.inst]/4): an inline one
+    /// (including C++17+ implicitly-inline `constexpr`) whose type does not
+    /// come from the initializer (`auto`, an array of unknown bound). Before
+    /// C++17, a `constexpr` static data member is not inline, so its in-class
     /// initializer is instantiated with the class definition (matching clang).
     pub(crate) fn defers_init(&self, d: DeclId) -> bool {
         let ast = &self.sema.ast;
         let Some(v) = ast.decls.var(d) else { return false };
         let t = self.decl_ty(d);
-        // A C++17+ inline constexpr one without an initializer is diagnosed
-        // only when its definition is instantiated (as clang).
-        let missing = v.init.is_none() && v.spec.is_constexpr();
-        (v.init.is_some() || missing)
-            && v.spec.is_inline()
+        v.spec.is_inline()
             && v.spec.storage() == VarStorage::Static
             && !Self::has_placeholder(ast, t)
             && !matches!(ast.types.view(ast.types.canonical(t).ty()), TypeView::IncompleteArray(_))

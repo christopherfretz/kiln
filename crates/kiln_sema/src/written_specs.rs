@@ -18,7 +18,7 @@ use kiln_ast::{DeclId, ExprId, NnsId};
 use kiln_source::Loc;
 
 use crate::Sema;
-use crate::templ::stack::FrameKind;
+use crate::templ::stack::{FrameKind, InstFrame};
 use crate::written_keys::RowKeys;
 use crate::written_refs::Target;
 
@@ -30,6 +30,18 @@ pub(crate) struct WrittenPush {
     pub(crate) key: Option<(ScopeRef, u32)>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum WrittenSpecContext {
+    Rows(DeclId),
+    GuideMiss(DeclId),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AliasGuideScope {
+    depth: usize,
+    owner: DeclId,
+}
+
 impl Sema<'_, '_> {
     /// The specialization the lookups running now resolve names for
     /// (spec/ast.md §18.9.2): the innermost instantiation frame's entity
@@ -39,12 +51,55 @@ impl Sema<'_, '_> {
     /// satisfied, or `None` outside an instantiation and inside a check
     /// that is not one (default-argument checking).
     pub(crate) fn written_spec_key(&self) -> Option<DeclId> {
+        match self.written_spec_context()? {
+            WrittenSpecContext::Rows(spec) => Some(spec),
+            WrittenSpecContext::GuideMiss(_) => None,
+        }
+    }
+
+    pub(crate) fn with_written_alias_guide<T>(
+        &mut self,
+        alias: DeclId,
+        spec: Option<DeclId>,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if !self.records_written_refs() {
+            return check(self);
+        }
+        let scope = AliasGuideScope {
+            depth: self.inst.stack.frames.len(),
+            owner: spec.unwrap_or_else(|| self.written_template_owner(alias).unwrap_or(alias)),
+        };
+        let previous = self.alias_guide_scope.replace(scope);
+        let result = check(self);
+        self.alias_guide_scope = previous;
+        result
+    }
+
+    fn written_spec_context(&self) -> Option<WrittenSpecContext> {
+        self.written_spec_context_with(self.alias_guide_scope)
+    }
+
+    fn written_spec_context_with(
+        &self,
+        guide: Option<AliasGuideScope>,
+    ) -> Option<WrittenSpecContext> {
+        use WrittenSpecContext::{GuideMiss, Rows};
+
         let over = self.ast.written_refs.spec_key();
-        for (i, f) in self.inst.stack.frames.iter().enumerate().rev() {
+        let frames = &self.inst.stack.frames;
+        for (i, f) in frames.iter().enumerate().rev() {
+            if let Some(scope) = guide
+                && (i < scope.depth
+                    || (self.alias_guide_frame(f)
+                        && frames[scope.depth..i].iter().all(|f| self.direct_alias_frame(f))))
+            {
+                return Some(Rows(scope.owner));
+            }
             if let Some((depth, s)) = over
                 && i < depth as usize
             {
-                return Some(s);
+                return Some(Rows(s));
             }
             match f.kind {
                 // Parts of the instantiation around them; a
@@ -54,24 +109,109 @@ impl Sema<'_, '_> {
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation => {}
                 FrameKind::AliasTemplate | FrameKind::DefaultTemplateArg => {
-                    return Some(f.template);
+                    return Some(Rows(f.template));
                 }
                 FrameKind::PriorArgSubstitution => {
-                    return Some(self.prior_arg_spec_key(f.entity, f.template));
+                    return Some(Rows(self.prior_arg_spec_key(f.entity, f.template)));
                 }
                 k if k.is_constraint_substitution() || k.is_satisfaction_check() => {
                     match self.kind_of(f.entity) {
                         DeclKind::RequiresExprBody => {}
                         // A builtin trait's own check (`__is_invocable`).
                         DeclKind::TranslationUnit => return None,
-                        _ => return Some(self.constraint_spec_key(f.entity)),
+                        _ => return Some(Rows(self.constraint_spec_key(f.entity))),
                     }
                 }
-                k if k.is_instantiation() => return Some(f.entity),
+                FrameKind::BuildingDeductionGuides => {
+                    if self.kind_of(f.template) == DeclKind::TypeAliasTemplate {
+                        let alias = self.written_template_owner(f.template).unwrap_or(f.template);
+                        return Some(Rows(alias));
+                    }
+                    return frames[..=i]
+                        .iter()
+                        .rev()
+                        .find_map(|f| self.written_template_owner(f.template))
+                        .map(GuideMiss);
+                }
+                k if k.is_instantiation() => return Some(Rows(f.entity)),
                 _ => return None,
             }
         }
-        over.map(|(_, s)| s)
+        guide.map(|scope| Rows(scope.owner)).or_else(|| over.map(|(_, s)| Rows(s)))
+    }
+
+    /// A cached alias lookup has the same write-time owner it would have
+    /// outside the deduction check.
+    pub(crate) fn natural_written_spec_owner(&self) -> Option<DeclId> {
+        match self.written_spec_context_with(None)? {
+            WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec) => Some(spec),
+        }
+    }
+
+    pub(crate) fn direct_written_alias_guide(&self) -> Option<DeclId> {
+        let scope = self.alias_guide_scope?;
+        self.direct_alias_frames_since(scope.depth).then_some(scope.owner)
+    }
+
+    pub(crate) fn direct_alias_frames_since(&self, depth: usize) -> bool {
+        self.inst
+            .stack
+            .frames
+            .get(depth..)
+            .is_some_and(|frames| frames.iter().all(|f| self.direct_alias_frame(f)))
+    }
+
+    fn direct_alias_frame(&self, f: &InstFrame) -> bool {
+        self.alias_guide_frame(f)
+            || matches!(
+                f.kind,
+                FrameKind::LambdaSubstitution
+                    | FrameKind::BindingInit
+                    | FrameKind::RequirementInstantiation
+            )
+            || (f.kind.is_constraint_substitution()
+                && self.kind_of(f.entity) == DeclKind::RequiresExprBody)
+    }
+
+    fn written_template_owner(&self, mut template: DeclId) -> Option<DeclId> {
+        loop {
+            let pattern = self.pattern_of(template)?;
+            if self.ast.decls.get(template).has(DeclFlags::IMPLICIT)
+                || self.ast.decls.get(pattern).has(DeclFlags::IMPLICIT)
+                || (self.kind_of(pattern) == DeclKind::CXXDeductionGuide
+                    && self.ast.instantiated_from(pattern).is_some())
+            {
+                return None;
+            }
+            let source = self
+                .ast
+                .instantiated_from(template)
+                .or_else(|| self.ast.instantiated_from(pattern))
+                .and_then(|d| self.template_of(d));
+            // An instantiated member template can stand in for the
+            // declaration whose template-head was actually written.
+            match source {
+                Some(source) if source != template => template = source,
+                _ => return Some(template),
+            }
+        }
+    }
+
+    /// A nested alias check belongs to the guide until a separate
+    /// instantiation or constraint owner intervenes.
+    fn alias_guide_frame(&self, f: &InstFrame) -> bool {
+        match f.kind {
+            FrameKind::AliasTemplate
+            | FrameKind::DefaultTemplateArg
+            | FrameKind::DefaultArgChecking
+            | FrameKind::PriorArgSubstitution => {
+                self.kind_of(f.template) == DeclKind::TypeAliasTemplate
+            }
+            k if k.is_constraint_substitution() || k.is_satisfaction_check() => {
+                matches!(self.kind_of(f.entity), DeclKind::TypeAliasTemplate | DeclKind::TypeAlias)
+            }
+            _ => false,
+        }
     }
 
     /// The key of a name in the constraints of `entity` being satisfied
@@ -160,7 +300,10 @@ impl Sema<'_, '_> {
             // when its call stays dependent
             // ([`Sema::written_spec_call_dependent`]).
             Target::Overloaded(x) => {
-                if self.written_ctx_dependent(keys) {
+                if keys.spec.is_none() {
+                    self.note_unkeyed_guide_lookup(r.range.lo);
+                }
+                if (keys.spec.is_none() && keys.key.is_none()) || self.written_ctx_dependent(keys) {
                     self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
                 } else if let Some(k) = keys.key {
                     self.ast.written_refs.defer_subst(x, w, k);
@@ -287,12 +430,29 @@ impl Sema<'_, '_> {
     /// name it substituted at `at` (§18.9.4 "Misses"): the row it would
     /// have recorded for the current specialization is counted instead of
     /// dropped, so a client can tell an incomplete table from a name never
-    /// substituted. Nothing outside an instantiation (no key, nothing
-    /// would have been recorded).
+    /// substituted. A guide transform can also record a miss before a
+    /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc) {
-        if let Some(spec) = self.written_spec_key() {
+        if let Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) =
+            self.written_spec_context()
+        {
             let m = kiln_ast::written_refs::SpecMiss { spec, at };
             self.ast.written_refs.note_spec_miss(m);
+            self.capture_written_memo_miss(at);
+        }
+    }
+
+    pub(crate) fn unkeyed_guide_miss_owner(&self) -> Option<DeclId> {
+        match self.written_spec_context()? {
+            WrittenSpecContext::GuideMiss(owner) => Some(owner),
+            WrittenSpecContext::Rows(_) => None,
+        }
+    }
+
+    fn note_unkeyed_guide_lookup(&mut self, at: Loc) {
+        if let Some(spec) = self.unkeyed_guide_miss_owner() {
+            self.ast.written_refs.note_spec_miss(kiln_ast::written_refs::SpecMiss { spec, at });
+            self.capture_written_memo_miss(at);
         }
     }
 
@@ -578,6 +738,7 @@ impl Sema<'_, '_> {
             // The argument-dependent lookup ran at the instantiation
             // (spec/ast.md §18.17.1 case (b)).
             self.set_written_adl_mark(id, facts.map(|f| f.decls));
+            self.capture_written_memo_row(id);
         }
         if let Some((k, i)) = p.key {
             let _ = self.key_scope_update(k, i, |r| {
@@ -691,6 +852,14 @@ impl Sema<'_, '_> {
     ) -> WrittenPush {
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
+        if keys.spec.is_none() {
+            if entity.is_some() || builtin {
+                self.note_unkeyed_guide_lookup(r.range.lo);
+            }
+            if keys.key.is_none() {
+                return WrittenPush::default();
+            }
+        }
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let flags = (r.flags & REF_MEMBER)
             | flags
@@ -750,7 +919,11 @@ impl Sema<'_, '_> {
             Some(k) => self.key_scope_push(k, SubstRef::of_spec(&row)).map(|i| (k, i)),
             None => None,
         };
-        let spec = keys.spec.map(|_| self.ast.written_refs.push_spec(row));
+        let spec = keys.spec.map(|_| {
+            let id = self.ast.written_refs.push_spec(row);
+            self.capture_written_memo_row(id);
+            id
+        });
         WrittenPush { spec, key }
     }
 
