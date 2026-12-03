@@ -12,7 +12,7 @@ use kiln_ast::reflect::Reflectee;
 use kiln_ast::{DeclId, QualType, ReflectionId};
 use kiln_oven::{
     CachedList, MemberCache, MemberEntry, MemberList, MemberOp, MetaCtx, MetaError, MetaOut, Oven,
-    filter_members, info_arg, member_kind as mk,
+    filter_members, info_value_arg, member_kind as mk,
 };
 use kiln_source::Loc;
 
@@ -101,7 +101,7 @@ impl Sema<'_, '_> {
         oven: &mut Oven,
     ) -> Result<(), MetaError> {
         let loc = ctx.loc;
-        let r = info_arg(args, 0)?;
+        let (r, alignment) = info_value_arg(args, 0)?;
         *out = match m {
             MemberOp::MembersOf => {
                 let actx = access_ctx_arg(args, 1)?;
@@ -127,7 +127,11 @@ impl Sema<'_, '_> {
                 MetaOut::Pair(u128::from(bytes), u128::from(rem))
             }
             MemberOp::SizeOf => MetaOut::Scalar(u128::from(self.layout_size(r, ctx, oven)?)),
-            MemberOp::AlignmentOf => MetaOut::Scalar(u128::from(self.layout_align(r, ctx, oven)?)),
+            MemberOp::AlignmentOf => {
+                let natural = self.layout_align(r, ctx, oven)?;
+                let align = if alignment == 0 { natural } else { u64::from(alignment) };
+                MetaOut::Scalar(u128::from(align))
+            }
             MemberOp::BitSizeOf => MetaOut::Scalar(u128::from(self.layout_bit_size(r, ctx, oven)?)),
         };
         Ok(())

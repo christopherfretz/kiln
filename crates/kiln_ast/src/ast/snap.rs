@@ -70,6 +70,7 @@ impl Ast {
         self.exprs.check_restored()?;
         self.stmts.check_restored()?;
         self.lists.check_restored()?;
+        self.consts.check_reflections(&self.reflections)?;
         self.decls.check_restored_bases(&self.lists)?;
         self.exprs.check_restored_paths(&self.lists, self.decls.base_spec_count())?;
         if self.tu.index() as usize > self.decls.len() {

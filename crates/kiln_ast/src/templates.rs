@@ -1836,7 +1836,8 @@ impl AstBuilder<'_> {
     /// translation unit but in no member list or lookup table (clang's
     /// `TemplateParamObjectDecl`).
     pub fn template_param_object(&mut self, ty: QualType, v: ConstValueId) -> DeclId {
-        if let Some(d) = self.ast.templates.param_object(v) {
+        let key = self.ast.types.reflection_arg_key(v);
+        if let Some(d) = self.ast.templates.param_object(key) {
             return d;
         }
         let d = self.ast.decls.push(
@@ -1851,7 +1852,7 @@ impl AstBuilder<'_> {
             },
             Payload::None(0),
         );
-        self.ast.templates.param_objects.insert(v, d);
+        self.ast.templates.param_objects.insert(key, d);
         self.ast.templates.param_object_values.insert(d, v);
         d
     }

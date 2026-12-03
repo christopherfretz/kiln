@@ -260,11 +260,47 @@ impl TypeContext {
         self.args.lists[l.index() as usize].flags
     }
 
+    /// Records the witness-free key of a converted constant argument, before
+    /// interning its list. The converted value remains available to substitution.
+    pub fn note_reflection_arg_key(&mut self, value: ConstValueId, key: ConstValueId) {
+        if value != key {
+            self.reflection_arg_keys.insert(value, key);
+        }
+    }
+
+    /// The specialization key of a converted constant argument.
+    pub fn reflection_arg_key(&self, value: ConstValueId) -> ConstValueId {
+        self.reflection_arg_keys.get(&value).copied().unwrap_or(value)
+    }
+
+    /// Whether a converted argument list carries any reflected typedef
+    /// alignment discarded by its specialization key.
+    pub fn args_have_reflection_alignment(&self, list: ArgListId) -> bool {
+        !self.reflection_arg_keys.is_empty()
+            && self.args(list).iter().any(|&a| self.arg_has_reflection_alignment(a))
+    }
+
+    /// Whether a converted argument or pack carries a reflected typedef
+    /// alignment discarded by its specialization key.
+    pub fn arg_has_reflection_alignment(&self, arg: TemplateArg) -> bool {
+        if self.reflection_arg_keys.is_empty() {
+            return false;
+        }
+        match arg.view() {
+            ArgView::Value { value, .. } => self.reflection_arg_keys.contains_key(&value),
+            ArgView::Pack(l) => self.args(l).iter().any(|&a| self.arg_has_reflection_alignment(a)),
+            _ => false,
+        }
+    }
+
     /// The canonical form of one argument.
     pub fn canonical_arg(&self, a: TemplateArg) -> TemplateArg {
         match a.view() {
             ArgView::Type(q) => TemplateArg::ty(self.canonical(q)),
-            ArgView::Value { ty, value } => TemplateArg::value(self.canonical(ty), value),
+            ArgView::Value { ty, value } => {
+                let key = self.reflection_arg_key(value);
+                TemplateArg::value(self.canonical(ty), key)
+            }
             ArgView::Template(n) => TemplateArg::template(self.canonical_template_name(n)),
             ArgView::TemplateExpansion { name, num_expansions } => {
                 TemplateArg::template_expansion(self.canonical_template_name(name), num_expansions)

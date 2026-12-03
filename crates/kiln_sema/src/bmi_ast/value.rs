@@ -51,8 +51,8 @@ use super::inst::{
     TY_MEMBER_POINTER, TY_POINTER, TY_RECORD, TY_RREF, TY_VECTOR,
 };
 use super::{
-    LocKey, Rd, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_MEMBER_NULL, TAG_MEMBER_POINTER, TAG_POINTER,
-    TAG_REFLECTION, TAG_TYPED, file_index, loc_key, read_plain,
+    LocKey, Rd, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_ALIGNED_REFLECTION, TAG_MEMBER_NULL,
+    TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION, TAG_TYPED, file_index, loc_key, read_plain,
 };
 use crate::Sema;
 use kiln_ast::consts::UnionPath;
@@ -143,7 +143,8 @@ impl Sema<'_, '_> {
         }
         let view = self.ast.types.canonical_view(ty);
         let member_pointer = matches!(view, TypeView::MemberPointer { .. });
-        let s = match r.u8().ok()? {
+        let tag = r.u8().ok()?;
+        let s = match tag {
             TAG_MEMBER_NULL => {
                 let kind = match r.u8().ok()? {
                     1 => NullKind::MemberData,
@@ -170,7 +171,8 @@ impl Sema<'_, '_> {
                     BASE_PARAM_OBJECT => {
                         let pt = self.wire_ty(t, r, d)?;
                         let pv = self.wire_value(t, pt, r, d)?;
-                        PtrBase::Decl(self.ast.templates.param_object(pv)?)
+                        let key = self.ast.consts.reflection_arg_key(pv).ok()?;
+                        PtrBase::Decl(self.ast.templates.param_object(key)?)
                     }
                     BASE_CONST => {
                         let ct = self.wire_ty(t, r, d)?;
@@ -221,18 +223,42 @@ impl Sema<'_, '_> {
                     Scalar::MemberPtr { ty, member, kind, derived: flags & 2 != 0, path: &path };
                 return self.ast.consts.push_scalar(s).ok();
             }
-            TAG_REFLECTION => {
+            TAG_REFLECTION | TAG_ALIGNED_REFLECTION => {
                 if !matches!(view, TypeView::Builtin(BuiltinType::MetaInfo)) {
                     return None;
                 }
-                let refl = self.wire_reflectee(t, r, d)?;
-                let id = self.ast.reflections.intern(refl).ok()?;
-                Scalar::Reflection { ty, id }
+                return self.wire_reflection(t, ty, r, d, tag == TAG_ALIGNED_REFLECTION);
             }
             TAG_AGGREGATE_EX => return self.wire_aggregate(t, ty, r, d),
             _ => return None,
         };
         self.ast.consts.push_scalar(s).ok()
+    }
+
+    fn wire_reflection(
+        &mut self,
+        t: usize,
+        ty: QualType,
+        r: &mut Rd<'_>,
+        depth: u32,
+        aligned: bool,
+    ) -> Option<ConstValueId> {
+        let alignment = if aligned { r.u32().ok()? } else { 0 };
+        let refl = self.wire_reflectee(t, r, depth)?;
+        if aligned {
+            let valid_target = match refl {
+                Reflectee::Type(_) => true,
+                Reflectee::Value(c) => {
+                    matches!(self.ast.consts.scalar(c), Some(Scalar::Reflection { .. }))
+                }
+                _ => false,
+            };
+            if !valid_target || !alignment.is_power_of_two() {
+                return None;
+            }
+        }
+        let id = self.ast.reflections.intern(refl).ok()?;
+        self.ast.consts.push_scalar(Scalar::Reflection { ty, id, alignment }).ok()
     }
 
     fn wire_aggregate(

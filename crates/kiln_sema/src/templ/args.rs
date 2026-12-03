@@ -1160,7 +1160,10 @@ impl Sema<'_, '_> {
             (DeclKind::NonTypeTemplateParm, ArgView::Expr { expr, .. }) => {
                 self.convert_nttp_arg(tmpl, depth, p, expr, at, prior)
             }
-            (DeclKind::NonTypeTemplateParm, ArgView::Value { .. }) => Ok(a),
+            (DeclKind::NonTypeTemplateParm, ArgView::Value { value, .. }) => {
+                self.note_reflection_arg_key(value, at)?;
+                Ok(a)
+            }
             (DeclKind::NonTypeTemplateParm, _) => {
                 let d = self.diag(DiagId::sema_template_arg_must_be_expr, at);
                 let d = self.note_param_here(d, p);
@@ -1850,6 +1853,7 @@ impl Sema<'_, '_> {
                     }
                     _ => self.undecayed_void_ptr_arg(v),
                 };
+                self.note_reflection_arg_key(v, at)?;
                 Ok(TemplateArg::value(canon, v))
             }
             // clang does not evaluate an argument that contains errors: a
@@ -1864,6 +1868,21 @@ impl Sema<'_, '_> {
                 Err(())
             }
         }
+    }
+
+    pub(super) fn note_reflection_arg_key(
+        &mut self,
+        value: kiln_ast::ConstValueId,
+        at: Loc,
+    ) -> Result<(), ()> {
+        if self.ast.reflections.len() == 1 {
+            return Ok(());
+        }
+        let key = self.ast.consts.reflection_arg_key(value).map_err(|_| {
+            self.emit(self.diag(DiagId::sema_expr_not_cce, at).arg("non-type template argument"));
+        })?;
+        self.ast.types.note_reflection_arg_key(value, key);
+        Ok(())
     }
 
     /// [temp.arg.nontype]/6: a pointer argument `v` (or the address a

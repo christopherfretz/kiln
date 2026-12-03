@@ -28,15 +28,15 @@ use kiln_ast::decl::DeclFlags;
 use kiln_ast::ids::{AnnId, ArgListId, ExprId};
 use kiln_ast::names::DeclNameKind;
 use kiln_ast::reflect::Reflectee;
-use kiln_ast::types::{ArgView, ExcSpec, TemplateName, TypeView};
+use kiln_ast::types::{ArgView, BuiltinType, ExcSpec, TemplateName, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, QualType};
 use kiln_oven::Oven;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    Rd, Res, Skip, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_MEMBER_NULL, TAG_MEMBER_POINTER,
-    TAG_POINTER, TAG_REFLECTION, TAG_TYPED, bad, carried_value, loc_key, put_bytes, put_u32,
-    put_value, put_var, read_plain,
+    Rd, Res, Skip, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_ALIGNED_REFLECTION, TAG_MEMBER_NULL,
+    TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION, TAG_TYPED, bad, carried_value, loc_key,
+    put_bytes, put_u32, put_value, put_var, read_plain,
 };
 
 /// The deepest nesting a key may have (entities, argument lists and
@@ -492,8 +492,13 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.ent(p, d)?;
                 }
             }
-            ConstValue::Scalar(Scalar::Reflection { id, .. }) => {
-                self.out.push(TAG_REFLECTION);
+            ConstValue::Scalar(Scalar::Reflection { id, alignment, .. }) => {
+                if self.exact && alignment != 0 {
+                    self.out.push(TAG_ALIGNED_REFLECTION);
+                    put_u32(&mut self.out, alignment);
+                } else {
+                    self.out.push(TAG_REFLECTION);
+                }
                 self.reflectee(ast.reflections.get(id), d)?;
             }
             ConstValue::Scalar(_) => return None,
@@ -951,6 +956,20 @@ impl Ck<'_> {
                 }
             }
             TAG_REFLECTION => self.reflectee(d)?,
+            TAG_ALIGNED_REFLECTION => {
+                if !self.r.u32()?.is_power_of_two() {
+                    return bad("bad reflection alignment");
+                }
+                // The only aligned reflectees are a type and a scalar value
+                // of type info. A scalar value has no cv in its wire type.
+                match self.r.0 {
+                    [0, ..] => {}
+                    [6, 0, TY_BUILTIN, ty, TAG_REFLECTION | TAG_ALIGNED_REFLECTION, ..]
+                        if *ty == BuiltinType::MetaInfo as u8 => {}
+                    _ => return bad("bad reflection alignment"),
+                }
+                self.reflectee(d)?;
+            }
             TAG_AGGREGATE_EX => {
                 self.r.bytes()?;
                 for _ in 0..self.r.var_count(2)? {

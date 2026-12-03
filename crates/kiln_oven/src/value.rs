@@ -788,8 +788,8 @@ impl Oven {
                 Scalar::Float { ty: info.q, kind, bits: m }
             }
             TyKind::NullPtr => Scalar::Null { ty: info.q, kind: NullKind::Pointer },
-            TyKind::Reflection => match kiln_ast::ids::ReflectionId::from_bits(v) {
-                Some(id) => Scalar::Reflection { ty: info.q, id },
+            TyKind::Reflection => match kiln_ast::ids::ReflectionId::decode_value(v) {
+                Some((id, alignment)) => Scalar::Reflection { ty: info.q, id, alignment },
                 None => {
                     return Err(Freeze::Notes(vec![Note::new(
                         loc,
@@ -2768,7 +2768,9 @@ impl Oven {
             }
             if let TyKind::Reflection = self.types.kind(ty) {
                 let v = match b.consts().scalar(r.value) {
-                    Some(Scalar::Reflection { id, .. }) => u128::from(id.bits()),
+                    Some(Scalar::Reflection { id, alignment, .. }) => {
+                        u128::from(id.bits_with_alignment(alignment))
+                    }
                     _ => 0,
                 };
                 self.mem.stat.write(base + at, 8, v);
@@ -2835,7 +2837,9 @@ impl Oven {
             }
             Some(Scalar::Pointer { .. }) => (0, true),
             Some(Scalar::MemberPtr { .. }) => (self.mp_thaw(b, cv), false),
-            Some(Scalar::Reflection { id, .. }) => (u128::from(id.bits()), false),
+            Some(Scalar::Reflection { id, alignment, .. }) => {
+                (u128::from(id.bits_with_alignment(alignment)), false)
+            }
             _ => (0, false),
         };
         if is_ptr {

@@ -272,7 +272,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// definition-resolved template-pattern expression and mem-initializer entries.
 /// version 237 (WP-4142) qualified routes and interned namespace steps in
 /// `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 237;
+/// version 238 (WP-4171) typedef alignment for reflection values and the
+/// `TypeContext::reflection_arg_keys` map of witness-free template arguments.
+pub(crate) const FORMAT_VERSION: u32 = 238;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

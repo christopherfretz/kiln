@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4170, WP-4171)
+
+- Fixed enumerations use the natural alignment of the underlying integer.
+  Alignment requested on the enum itself still controls its layout.
+- `alignment_of` retains alignment requested by a GNU aligned typedef
+  through cv qualifiers, `decltype`, and copies of the reflection value.
+
 ### Added (WP-4163)
 
 - Written-reference routes cover unqualified namespace names and namespace

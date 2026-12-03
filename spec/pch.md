@@ -161,6 +161,9 @@ hash covers the head's lookup log as well as the roots.
 Version 237 (WP-4142) extends the written-reference section with
 namespace lookup paths and the recorded namespace of a splice
 qualifier (spec/ast.md §18.16.4).
+Version 238 (WP-4171) also carries the reflected typedef alignment in the
+constant value's second payload word and the map of canonical template
+argument values in `TypeContext`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

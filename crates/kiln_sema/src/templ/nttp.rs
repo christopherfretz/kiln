@@ -300,6 +300,7 @@ impl Sema<'_, '_> {
                 }
                 let rej = self.last_eval_rejected();
                 self.note_expr_eval_rejected(e, rej);
+                self.note_reflection_arg_key(v, at)?;
                 self.builder().template_param_object(cty, v);
                 Ok(TemplateArg::value(canon, v))
             }
@@ -665,7 +666,8 @@ impl Sema<'_, '_> {
             // The template parameter object holding `v` ([temp.param]/8),
             // made here for a value that did not come from a template
             // argument (a spliced value reflection, WP-550).
-            let d = if let Some(d) = self.ast.templates.param_object(v) {
+            let key = self.ast.types.reflection_arg_key(v);
+            let d = if let Some(d) = self.ast.templates.param_object(key) {
                 d
             } else {
                 let canon = self.ast.types.canonical(ty);
@@ -698,9 +700,14 @@ impl Sema<'_, '_> {
         match self.ast.consts.scalar(v)? {
             // A `std::meta::info` argument (-freflection spike): the
             // reflect-expression designating the same entity.
-            Scalar::Reflection { id, .. } => {
+            Scalar::Reflection { id, alignment, .. } => {
                 let r = self.ast.reflections.get(id);
-                Some(self.builder().reflect_expr(r, ty, loc, loc))
+                let expr = self.builder().reflect_expr(r, ty, loc, loc);
+                Some(if alignment == 0 {
+                    expr
+                } else {
+                    self.builder().constant_expr(expr, Some(v))
+                })
             }
             // A floating-point argument ([temp.arg.nontype]/1): the
             // literal of its value (clang `FloatingLiteral::Create`).

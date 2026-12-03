@@ -4566,7 +4566,9 @@ pub(crate) fn scalar_bits(s: &Scalar<'_>) -> Option<u128> {
         Scalar::Bool { value, .. } => Some(u128::from(*value)),
         Scalar::Float { bits, .. } => Some(*bits),
         Scalar::Null { .. } => Some(0),
-        Scalar::Reflection { id, .. } => Some(u128::from(id.bits())),
+        Scalar::Reflection { id, alignment, .. } => {
+            Some(u128::from(id.bits_with_alignment(*alignment)))
+        }
         _ => None,
     }
 }
@@ -4727,9 +4729,20 @@ impl Compiler<'_> {
             // unchanged (WP-1524 item 7).
             ExprKind::CXXReflectExpr => match self.ast().exprs.reflect_value(e) {
                 Some(id) => {
-                    self.konst(dst, u128::from(id.bits()));
+                    let operand = self.ast().exprs.reflect_operand(e);
+                    let alignment = match operand {
+                        kiln_ast::reflect::Reflectee::Type(q) => self
+                            .typedef_align(q)
+                            .filter(|&a| {
+                                let canonical = self.ast().types.canonical(q);
+                                self.b.opaque_size_align(canonical).1 != a
+                            })
+                            .unwrap_or(0),
+                        _ => 0,
+                    };
+                    self.konst(dst, u128::from(id.bits_with_alignment(alignment)));
                     let ast = self.ast();
-                    if let kiln_ast::reflect::Reflectee::Decl(d) = ast.exprs.reflect_operand(e)
+                    if let kiln_ast::reflect::Reflectee::Decl(d) = operand
                         && (is_local_var(ast, d) || is_local_binding(ast, d))
                     {
                         self.emit(Op::IsConstEval, 32, &[dst]);
@@ -5499,7 +5512,6 @@ impl Compiler<'_> {
                 self.konst(dst, u128::from(matches!(c, cmp::EQ | cmp::LE | cmp::GE)));
             }
             // Interned member pointers: equal values share an index.
-            // Interned reflections likewise ([expr.eq]/6, P2996).
             (TyKind::MemPtr { func, .. }, _) | (_, TyKind::MemPtr { func, .. }) => {
                 if func {
                     self.emit_at(Op::MpCmp, 0, &[ra, rb], e);
@@ -5507,7 +5519,12 @@ impl Compiler<'_> {
                 self.emit(Op::ICmp, int_aux(64, false) | c << 9, &[dst, ra, rb]);
             }
             (TyKind::Reflection, _) | (_, TyKind::Reflection) => {
-                self.emit(Op::ICmp, int_aux(64, false) | c << 9, &[dst, ra, rb]);
+                // Only the lower word identifies the reflected entity ([expr.eq]/6).
+                let a = self.reg();
+                let b = self.reg();
+                self.emit(Op::ICast, 32 << 9, &[a, ra]);
+                self.emit(Op::ICast, 32 << 9, &[b, rb]);
+                self.emit(Op::ICmp, int_aux(32, false) | c << 9, &[dst, a, b]);
             }
             (k, _) => {
                 let (w, s) = int_of(k).unwrap_or((32, true));

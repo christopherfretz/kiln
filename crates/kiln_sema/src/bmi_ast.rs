@@ -722,6 +722,7 @@ const TAG_REFLECTION: u8 = 8;
 const TAG_AGGREGATE_EX: u8 = 9;
 /// A whole entry's value whose type is a reference to its expression's.
 const TAG_TYPED: u8 = 10;
+const TAG_ALIGNED_REFLECTION: u8 = 11;
 
 /// The first word of a versioned section. A version-1 section (WP-985)
 /// starts with its path count, which is never this.
@@ -732,8 +733,8 @@ const VERSIONED: u32 = u32::MAX;
 /// (WP-1047), 4 string literal, temporary and label pointer bases and
 /// alias template specialization, data member specification and
 /// annotation reflections (WP-1160), 5 a pointer's union path (pointer
-/// flag 4, WP-2200).
-const VERSION: u32 = 5;
+/// flag 4, WP-2200), and 6 a reflection with a typedef alignment (WP-4171).
+const VERSION: u32 = 6;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -1445,6 +1446,31 @@ mod tests {
         assert_eq!(inst::check_key(&wire_key(), 1), Ok(()));
     }
 
+    #[test]
+    fn wire_alignment_reflectees() {
+        let mut aligned = vec![TAG_ALIGNED_REFLECTION];
+        put_u32(&mut aligned, 16);
+        let prefix = aligned.len();
+        let ty = [0, inst::REFL_TYPE, 0, inst::TY_BUILTIN, BuiltinType::Int as u8];
+        aligned.extend_from_slice(&ty);
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), Ok(()));
+
+        aligned.truncate(prefix);
+        aligned.extend_from_slice(&[6, 0, inst::TY_BUILTIN, BuiltinType::MetaInfo as u8]);
+        aligned.push(TAG_REFLECTION);
+        aligned.extend_from_slice(&ty);
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), Ok(()));
+
+        let problem = bad("bad reflection alignment");
+        aligned[prefix + 3] = BuiltinType::Int as u8;
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), problem);
+        aligned[prefix] = 2; // null reflectee
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), problem);
+        aligned[prefix] = 0;
+        aligned[1] = 3; // not a power of two
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), problem);
+    }
+
     /// The same damage as [`fuzz_truncate_flip_lengths`], over WP-1047
     /// values and keys.
     #[test]
@@ -1482,9 +1508,12 @@ mod tests {
             decode(&trailing),
             Err(SectionError("carried constants: trailing bytes".into()))
         );
-        let mut v6 = b.clone();
-        v6[4..8].copy_from_slice(&6u32.to_le_bytes());
-        assert_eq!(decode(&v6).unwrap_err(), bad::<()>("unsupported section version").unwrap_err());
+        let mut future = b.clone();
+        future[4..8].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert_eq!(
+            decode(&future).unwrap_err(),
+            bad::<()>("unsupported section version").unwrap_err()
+        );
         let paths_len = 4 + (4 + 6) + (4 + 3);
         let insts_at = 8 + paths_len;
         // The first key's entity tag.

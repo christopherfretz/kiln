@@ -352,8 +352,8 @@ impl Sema<'_, '_> {
             let c = match x {
                 Reflectee::Value(_) => r,
                 Reflectee::Object(_) if self.class_constant(r).is_some() => r,
-                Reflectee::Annotation(a) => self.annotation_constant(a, loc)?,
-                _ => self.reflect_constant_of(r, ctx, oven)?,
+                Reflectee::Annotation(a) => self.annotation_constant(a, loc)?.id,
+                _ => self.reflect_constant_of(r, ctx, oven)?.id,
             };
             out.push(c);
         }

@@ -2000,24 +2000,27 @@ entries  u32 count (at least 1), then each entry:
                            (var at, ty, value); var union count, then
                            (var at, ent active member)
         10 typed:          ty (a reference type), then the value
+        11 aligned reflection (version 6, WP-4171): u32 alignment in bytes,
+                           then a type or scalar value of type info, as in tag 8
 ```
 
 A value part 1 could carry keeps part 1's bytes (tags 0-4), also inside
-an aggregate+ or a key; tags 5-10 appear only in version 3 to 5
-sections, the pointer bases 5-7 and reflection forms above marked
-version 4 only in version 4 and 5 sections, and pointer flag bit 2 only
-in version 5 sections.
+an aggregate+ or a key. Tags 5–10 appear from version 3, the
+pointer bases 5–7 and reflection forms marked version 4 from version 4,
+and pointer flag bit 2 from version 5. Tag 11 carries the layout of an
+evaluated reflection from version 6. Entity keys retain tag 8 because
+typedef alignment does not change the reflection's identity.
 Values nest at most 48 levels, like keys (an entry's value has no length cap).
 
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and rejects any version but 1 to 5 (`unsupported
-  section version`). Version 2 (WP-1046) is version 3 without tags 5-10
-  and the `U` entity; version 3 (WP-1047) is version 4 without the forms
-  marked version 4 above; version 4 is version 5 without pointer flag
-  bit 2. Only carried keys are written: an instantiation key
-  no kept entry uses is dropped and the rest renumbered.
+  entry at index 0) and accepts versions 1 through 6. Version 2 (WP-1046)
+  is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
+  omits the forms marked version 4 above. Version 4 omits pointer flag
+  bit 2, and version 5 omits tag 11. Only carried keys are written.
+  Instantiation keys that no kept entry uses are dropped and the rest
+  renumbered.
 - **Deterministic.** Paths are in first-use order and entries in
   first-evaluation order (no hash-map iteration), so the same inputs give
   the same bytes, and the driver test checks this.

@@ -272,13 +272,14 @@ impl Sema<'_, '_> {
         Ok(spec)
     }
 
-    /// The arguments a new class template specialization keeps: the
-    /// canonical ones, except that clang 22 keeps a template template
-    /// argument as first written (`X<int>::apply`, a qualified template
-    /// name), which its members' types then print with
-    /// (`'X<int>::apply<int>':'int *'`; [temp.arg.template]/1).
+    /// The canonical class template arguments, with the first converted
+    /// reflection layout value and, in clang 22 mode, qualified template
+    /// template spelling retained for substitution.
     fn first_written_template_args(&mut self, conv: ConvertedArgs) -> ArgListId {
-        if self.clang_compat < 22 {
+        if conv.sugared == conv.canonical
+            || (self.clang_compat < 22
+                && !self.ast.types.args_have_reflection_alignment(conv.sugared))
+        {
             return conv.canonical;
         }
         let sugared = self.ast.types.args(conv.sugared).to_vec();
@@ -286,28 +287,33 @@ impl Sema<'_, '_> {
         if sugared.len() != canonical.len() {
             return conv.canonical;
         }
-        let mut changed = false;
         let out: Vec<TemplateArg> = sugared
             .iter()
             .zip(&canonical)
-            .map(|(&s, &c)| match s.view() {
-                ArgView::Template(n)
-                    if matches!(
-                        self.ast.types.template_name_view(n),
-                        TemplateName::Qualified { .. }
-                    ) && !self
-                        .ast
-                        .types
-                        .template_name_flags(n)
-                        .intersects(TypeFlags::DEPENDENT_INSTANTIATION) =>
-                {
-                    changed = true;
-                    s
+            .map(|(&s, &c)| {
+                if self.ast.types.arg_has_reflection_alignment(s) {
+                    return s;
                 }
-                _ => c,
+                match s.view() {
+                    ArgView::Template(n)
+                        if self.clang_compat >= 22
+                            && matches!(
+                                self.ast.types.template_name_view(n),
+                                TemplateName::Qualified { .. }
+                            )
+                            && !self
+                                .ast
+                                .types
+                                .template_name_flags(n)
+                                .intersects(TypeFlags::DEPENDENT_INSTANTIATION) =>
+                    {
+                        s
+                    }
+                    _ => c,
+                }
             })
             .collect();
-        if changed { self.ast.types.arg_list(&out) } else { conv.canonical }
+        if out == canonical { conv.canonical } else { self.ast.types.arg_list(&out) }
     }
 
     /// `args` without the trailing arguments equal to their parameter's
