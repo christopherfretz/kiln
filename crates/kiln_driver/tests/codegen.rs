@@ -298,7 +298,10 @@ fn member_class_vtable_after_use_links_across_compilers() {
     }
     let d = scratch("member-class-vtable-after-use");
     for (file, src) in [
-        ("shared.h", "template<class T> struct O { struct A { virtual int v() { return 1; } }; };\n"),
+        (
+            "shared.h",
+            "template<class T> struct O { struct A { virtual int v() { return 1; } }; };\n",
+        ),
         (
             "definitions.cpp",
             "#include \"shared.h\"\n\

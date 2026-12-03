@@ -794,7 +794,7 @@ impl<'a> Cg<'a> {
                 let at = self.prev_position(ctx, &members[..i]);
                 let saved = self.explicit_anchor.replace(at);
                 self.parse_time_handed.insert(d);
-                self.emit_class_members(d)?;
+                self.emit_class_members(d, false)?;
                 self.explicit_anchor = saved;
             } else if self.listed_explicit_fn(d) {
                 // `template int f<long>(long);`.
@@ -968,7 +968,7 @@ impl<'a> Cg<'a> {
                     self.emit_global_structor(def)?;
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(def)?;
+                    self.emit_class_members(def, true)?;
                 }
                 _ => self.emit_global_fn(def)?,
             }
@@ -1099,7 +1099,7 @@ impl<'a> Cg<'a> {
                     if !ast.templates.is_moved_class_inst(ast.first(d))
                         && !self.parse_time_handed.contains(&d)
                     {
-                        self.emit_class_members(d)?;
+                        self.emit_class_members(d, false)?;
                     }
                     if ast.modules.active {
                         self.emit_module_class_defs(d, 0)?;
@@ -1337,7 +1337,7 @@ impl<'a> Cg<'a> {
     }
 
     /// The static data members and nested classes of class `d`.
-    fn emit_class_members(&mut self, d: DeclId) -> R<()> {
+    fn emit_class_members(&mut self, d: DeclId, at_explicit_member_inst: bool) -> R<()> {
         let ast = self.ast;
         if ast.decls.get(d).has(DeclFlags::INVALID) {
             return Ok(());
@@ -1379,7 +1379,12 @@ impl<'a> Cg<'a> {
             // skips `TSK_ExplicitSpecialization`).
             // Friends appear in the lexical member list, but class
             // instantiation does not emit the functions they declare.
-            if explicit
+            // An explicit instantiation of an already complete member
+            // class keeps its vtable kind, but its members can still
+            // have acquired explicit instantiation definitions.
+            let explicit_member = explicit
+                || at_explicit_member_inst && self.is_explicit_inst_definition(ast.first(m));
+            if explicit_member
                 && (self.is_member_explicit_spec(m)
                     || n.misc().friend() != FriendKind::None
                     || self.keyed_explicit_members.contains(&ast.first(m)))
@@ -1387,12 +1392,14 @@ impl<'a> Cg<'a> {
                 continue;
             }
             match n.kind() {
-                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion if explicit => {
+                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion
+                    if explicit_member =>
+                {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_fn(def)?;
                     }
                 }
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit => {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit_member => {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_structor(def)?;
                     }
@@ -1410,7 +1417,7 @@ impl<'a> Cg<'a> {
                 }
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
-                DeclKind::Var if explicit && !self.var_is_inline(m) => {
+                DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
                     if let Some(def) = ast.redecls_of(m).find(|&r| r != ast.first(m)) {
                         self.emit_global_var(def)?;
                     }
@@ -1419,7 +1426,7 @@ impl<'a> Cg<'a> {
                 // definition only when inline ([class.static.data]/3,4).
                 DeclKind::Var if self.var_is_inline(m) => self.emit_global_var(m)?,
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(m)?;
+                    self.emit_class_members(m, at_explicit_member_inst)?;
                 }
                 _ => {}
             }
