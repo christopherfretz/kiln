@@ -4451,6 +4451,61 @@ fn wp4144_module_anon_param_and_internal_lambda_ordinals() {
     assert_eq!(k_syms, c_syms, "kiln vs clang++-22 defined symbols in m.cppm");
 }
 
+/// WP-4144 (compat=19): under `-fclang-compat=19`, dynamic global variable
+/// initializers in named module units are NOT deferred past top-level
+/// declarations, so internal `$_N` lambda ordinals stay in declaration order
+/// (`$_0 -> 10`, `$_1 -> 20`, `$_2 -> 25`), matching clang 19.
+#[test]
+fn wp4144_compat19_preserves_declaration_order_lambda_ordinals() {
+    let d = scratch("wp4144-compat19");
+    let src = "\
+export module m;
+export int side();
+static int s1 = [] { return side() + 10; }();
+static auto v1 = [] { return side() + 20; };
+static auto v2 = [] { return side() + 25; };
+export int run() { return s1 + v1() + v2(); }
+";
+    std::fs::write(d.join("m.cppm"), src).unwrap();
+    ok(&d, &["-std=c++23", "-fclang-compat=19", "-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let kiln_tags = wp4144_lambda_tags(&ir);
+    assert_eq!(
+        kiln_tags,
+        vec![
+            ("_ZNK3$_0clEv".to_owned(), "10".to_owned()),
+            ("_ZNK3$_1clEv".to_owned(), "20".to_owned()),
+            ("_ZNK3$_2clEv".to_owned(), "25".to_owned()),
+        ],
+        "kiln -fclang-compat=19 $_N ordinals in module interface unit"
+    );
+
+    let clang19_ok = Command::new("clang++-19")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !clang19_ok {
+        eprintln!("skipping clang++-19 cross-check in wp4144_compat19: clang++-19 not found");
+        return;
+    }
+    let out = Command::new("clang++-19")
+        .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "m.cppm"])
+        .current_dir(&d)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "clang++-19 failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let clang_ir = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        kiln_tags,
+        wp4144_lambda_tags(&clang_ir),
+        "kiln -fclang-compat=19 vs clang++-19 $_N ordinals in m.cppm"
+    );
+}
+
 const WP4143_IFACE: &str = r"export module m;
 int count = 0;
 int bump() { return ++count; }

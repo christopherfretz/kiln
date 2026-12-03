@@ -520,7 +520,8 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
-            module_deferred_var_inits: (ast.modules.active
+            module_deferred_var_inits: (opts.clang_compat >= 22
+                && ast.modules.active
                 && ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
             .then(Vec::new),
             cov: crate::coverage::records::CovModule::default(),

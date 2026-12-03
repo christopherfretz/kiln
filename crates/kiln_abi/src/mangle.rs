@@ -1178,56 +1178,72 @@ pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) ->
         return decl_name(ast, d);
     }
     let mut m = Mangler::new(ast, anon, "_Z");
-    m.unnamed_local_tag = suppressed_local_anon_tag(ast, d);
+    let first = ast.first(d);
+    let n = ast.decls.get(first);
+    let in_lambda = effective_ctx(ast, first).is_some_and(|c| ast.closure_lambda(c).is_some());
+    if is_function_kind(n.kind()) && !n.has(DeclFlags::IMPLICIT) && !in_lambda {
+        m.suppress_local_class_enclosing_tags = true;
+        extend_suppressed_local_anon_tags(ast, first, &mut m.unnamed_local_tags);
+    }
     m.encoding(d, v);
     m.out
 }
 
-/// An instantiated local unnamed class whose `typedef`/`using` linkage name
-/// is suppressed while mangling its user-written member function `d`
-/// (WP-4122).
+/// Collects instantiated typedef-named unnamed local classes whose linkage
+/// name is suppressed while mangling non-implicit user-written member
+/// function `d` (or a local class/enum inside it) (WP-4122).
 ///
 /// When clang instantiates a function template (or generic lambda or member
-/// function of a class template) containing `using L = struct { ... };` or
-/// `typedef struct { ... } L;`, it instantiates the local `CXXRecordDecl`
-/// and passes its inline member functions to `HandleInlineFunctionDefinition`
-/// (which caches their mangled names) before instantiating the sibling
-/// `TypeAliasDecl`/`TypedefDecl` that sets `TypedefNameForAnonDecl`. Those
-/// user-written member functions therefore mangle the local class as `Ut_`
-/// (or `$_N` when internal), whereas implicit special members, lambdas
-/// inside them, and uses of `L` as a type (e.g. `consume(L{})`) see `1L`.
-fn suppressed_local_anon_tag(ast: &Ast, d: DeclId) -> Option<DeclId> {
+/// function of a class template) containing `typedef struct { ... } L;`, it
+/// instantiates the local `CXXRecordDecl`, its inline member function bodies,
+/// and any local classes/enums and template calls instantiated inside those
+/// bodies before instantiating the sibling `TypedefDecl` that sets
+/// `TypedefNameForAnonDecl`. Those user-written member functions (and local
+/// classes/enums nested inside them, including `take<Named>` and
+/// `Named::h()`) therefore mangle `L` as `Ut_` (or `$_N` when internal),
+/// whereas passing `L{}` itself to a template, implicit special members,
+/// static locals, lambdas, vtables/RTTI, and non-template functions see `1L`.
+fn extend_suppressed_local_anon_tags(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
     let first = ast.first(d);
     let n = ast.decls.get(first);
     if !is_function_kind(n.kind())
         || n.has(DeclFlags::IMPLICIT)
         || ast.instantiated_from(first).is_none()
     {
-        return None;
+        return;
     }
-    let mut cur = effective_ctx(ast, first)?;
+    let Some(mut cur) = effective_ctx(ast, first) else { return };
+    if !is_record_kind(ast.decls.get(cur).kind()) || ast.closure_lambda(cur).is_some() {
+        return;
+    }
     let mut outer_rec = None;
     for _ in 0..256 {
         let k = ast.decls.get(cur).kind();
         if is_record_kind(k) {
             if ast.closure_lambda(cur).is_some() {
-                return None;
+                outer_rec = None;
+            } else {
+                outer_rec = Some(cur);
             }
-            outer_rec = Some(cur);
-            cur = effective_ctx(ast, cur)?;
         } else if is_function_kind(k) {
-            let r = ast.first(outer_rec?);
-            let rn = ast.decls.get(r);
-            return (rn.kind() == DeclKind::CXXRecord
-                && rn.name().is_empty()
-                && ast.decls.typedef_for_anon(r).is_some()
-                && ast.instantiated_from(r).is_some())
-            .then_some(r);
+            if let Some(rec) = outer_rec.take() {
+                let r = ast.first(rec);
+                let rn = ast.decls.get(r);
+                if rn.kind() == DeclKind::CXXRecord
+                    && rn.name().is_empty()
+                    && ast.decls.typedef_for_anon(r).is_some()
+                    && ast.instantiated_from(r).is_some()
+                    && !out.contains(&r)
+                {
+                    out.push(r);
+                }
+            }
         } else {
-            return None;
+            return;
         }
+        let Some(next) = effective_ctx(ast, cur) else { return };
+        cur = next;
     }
-    None
 }
 
 /// The `<template-args>` of argument list `list` on its own (`I ... E`,
@@ -1552,10 +1568,16 @@ struct Mangler<'a, 'b> {
     /// <abi-tags> are not written (clang mangles the `TemplateDecl`,
     /// which carries no `abi_tag`; the attribute is on its pattern).
     untagged: Option<DeclId>,
-    /// An instantiated function-local unnamed class whose typedef/alias
-    /// linkage name is suppressed while mangling one of its user-written
-    /// member functions ([`suppressed_local_anon_tag`], WP-4122).
-    unnamed_local_tag: Option<DeclId>,
+    /// Instantiated function-local unnamed classes whose typedef linkage name
+    /// is suppressed while mangling their user-written member functions or
+    /// local classes/enums nested inside them (`extend_suppressed_local_anon_tags`,
+    /// WP-4122).
+    unnamed_local_tags: Vec<DeclId>,
+    /// Whether encoding a local class or enum's enclosing function should
+    /// also suppress typedef-named local unnamed classes enclosing that
+    /// function (true for non-implicit, non-lambda functions; false for
+    /// static locals, lambdas, implicit special members, and RTTI/vtables).
+    suppress_local_class_enclosing_tags: bool,
     /// A name GCC 16.1 does not mark unit-local, or one whose marking
     /// cannot be established, was written: a `$_N` class without linkage
     /// whose context is not a function, or an entity with internal
@@ -1693,7 +1715,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             ttp_scope: Vec::new(),
             class_scope: Vec::new(),
             untagged: None,
-            unnamed_local_tag: None,
+            unnamed_local_tags: Vec::new(),
+            suppress_local_class_enclosing_tags: false,
             no_marker: false,
             marker_check: false,
             encoding_stack: Vec::new(),
@@ -2350,7 +2373,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // <local-name> := Z <function encoding> E <entity name>
             self.out.push('Z');
             let (used, emitted) = (self.used_tags.len(), self.emitted_tags.len());
+            let prev_tags = self.unnamed_local_tags.len();
+            let df = ast.first(d);
+            let dk = ast.decls.get(df).kind();
+            if self.suppress_local_class_enclosing_tags
+                && (is_record_kind(dk) || dk == DeclKind::Enum)
+                && ast.closure_lambda(df).is_none()
+            {
+                extend_suppressed_local_anon_tags(ast, f, &mut self.unnamed_local_tags);
+            }
             self.encoding(f, Structor::Complete);
+            self.unnamed_local_tags.truncate(prev_tags);
             // Tags used implicitly (from namespaces) by the encoding are
             // not available to the entity; the written ones are (clang
             // `mangleLocalName`'s `LocalAbiTags`).
@@ -2373,7 +2406,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if local_tag_key(ast, r).is_some() {
                 let i = self.anon.local_tag(ast, r);
                 push_discriminator(&mut self.out, i);
-            } else if self.unnamed_local_tag != Some(r)
+            } else if !self.unnamed_local_tags.contains(&r)
                 && ast.decls.typedef_for_anon(r).is_some()
                 && unnamed_tag_ctx(ast, r).is_some()
             {
@@ -2831,7 +2864,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.source_name("_GLOBAL__N_1");
                     return;
                 }
-                let nm = if self.unnamed_local_tag == Some(ast.first(d)) {
+                let nm = if self.unnamed_local_tags.contains(&ast.first(d)) {
                     String::new()
                 } else {
                     decl_name(ast, d)

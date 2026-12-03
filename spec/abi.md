@@ -1084,20 +1084,23 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Alias- and typedef-named unnamed local classes in templates**
-  (`suppressed_local_anon_tag`, WP-4122): when clang instantiates a
+- **Typedef-named unnamed local classes in templates**
+  (`extend_suppressed_local_anon_tags`, WP-4122): when clang instantiates a
   function template, generic lambda, or member function of a class
-  template containing `using L = struct { ... };` or
-  `typedef struct { ... } L;`, it hands the local class's user-written
-  inline member functions to `HandleInlineFunctionDefinition` before
-  instantiating the sibling alias/typedef that sets
-  `TypedefNameForAnonDecl`. Those user-written instantiated member
-  functions (and members of classes nested in `L`) therefore mangle `L`
-  as `Ut_` / `Ut<n>_` (or `$_N` when internal), whereas passing `L{}` to
-  a template, implicit special members (`C2`/`aS`/`D2`), nested lambdas,
-  non-template functions, and class-template members see `1L` (plus the
-  shared unnamed-tag discriminator `_<n>` when another unnamed local tag
-  precedes `L`). Checked by `tests/mangle/local_anon_class_template.cpp`.
+  template containing `typedef struct { ... } L;`, it instantiates the
+  local class, its inline member function bodies, and any local classes,
+  enums, and template instantiations inside those bodies before
+  instantiating the sibling `typedef` that sets `TypedefNameForAnonDecl`.
+  Those user-written instantiated member functions, members of classes
+  nested in `L`, and local classes/enums inside `L`'s member functions
+  (including `take<Named>`) therefore mangle `L` as `Ut_` / `Ut<n>_` (or
+  `$_N` when internal), whereas passing `L{}` itself to a template,
+  implicit special members (`C2`/`aS`/`D2`), static locals, lambdas,
+  vtables/RTTI, non-template functions, and class-template members see
+  `1L` (plus the shared unnamed-tag discriminator `_<n>` when another
+  unnamed local tag precedes `L`). Checked by
+  `tests/mangle/local_anon_class_template.cpp`. (Alias-named unnamed
+  classes `using L = struct { ... };` are tracked separately in WP-4237.)
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`
@@ -1916,10 +1919,13 @@ entities whose own type mentions an anonymous-namespace or no-linkage
 type (including functions and function/variable template patterns in
 private module fragments, WP-4144) also omit the module prefix, whereas
 a module-linkage template instantiated with such a type argument keeps
-it; and in named module units, dynamic global variable initializer
-functions (`__cxx_global_var_init`) are deferred until after top-level
-declarations and before `emit_deferred` so internal `$_N` lambda
-ordinals match clang 22 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`).
+it; and under `-fclang-compat=22` (the default) in named module units,
+dynamic global variable initializer functions (`__cxx_global_var_init`)
+are deferred until after top-level declarations and before
+`emit_deferred` so internal `$_N` lambda ordinals match clang 22, while
+`-fclang-compat=19` preserves declaration-order emission matching clang
+19 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
+`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`).
 
 ### 8.20 Landed (WP-373): standard abbreviations, tagged inline namespaces
 - **Standard abbreviations** (Itanium `<substitution>`, clang
