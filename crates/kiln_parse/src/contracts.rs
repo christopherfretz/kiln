@@ -12,7 +12,7 @@
 use kiln_ast::stmt::ContractKind;
 use kiln_ast::{DeclId, StmtId};
 use kiln_diag::DiagId;
-use kiln_lex::{Punct, Std, TokKind, Token};
+use kiln_lex::{Punct, Std, TokKind};
 use kiln_sema::ContractDeclKind;
 use kiln_sema::declspec::Declarator;
 use kiln_source::{Loc, Span};
@@ -40,25 +40,26 @@ impl Parser<'_, '_> {
         if !self.at_contract_spec() {
             return None;
         }
-        let mut toks: Vec<Token> = Vec::new();
-        while self.at_contract_spec() {
-            self.take_into(&mut toks);
-            while self.at(Punct::LSquare) && self.peek_is(1, Punct::LSquare) {
-                self.take_into(&mut toks);
-                if !self.capture_until(&[Punct::RSquare], &mut toks, true, true) {
+        let (buf, ()) = self.capture_tokens(|p, out| {
+            while p.at_contract_spec() {
+                p.take_into(out);
+                while p.at(Punct::LSquare) && p.peek_is(1, Punct::LSquare) {
+                    p.take_into(out);
+                    if !p.capture_until(&[Punct::RSquare], out, true, true) {
+                        break;
+                    }
+                }
+                if !p.at(Punct::LParen) {
+                    break;
+                }
+                p.take_into(out);
+                if !p.capture_until(&[Punct::RParen], out, true, true) {
                     break;
                 }
             }
-            if !self.at(Punct::LParen) {
-                break;
-            }
-            self.take_into(&mut toks);
-            if !self.capture_until(&[Punct::RParen], &mut toks, true, true) {
-                break;
-            }
-        }
-        let end = toks.last().map_or(self.loc(), |t| t.span.hi);
-        Some(LateToks { toks, end })
+        });
+        let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
+        Some(buf.finish(end))
     }
 
     /// Attributes after `pre`, `post` or `contract_assert`: parsed and
@@ -159,7 +160,7 @@ impl Parser<'_, '_> {
             return;
         };
         let at = toks.toks.first().map_or(d.loc, |t| t.span.lo);
-        self.begin_replay(toks.toks, toks.end);
+        self.begin_replay_late(toks);
         let scope = self.s.act_on_start_trailing_requires(d);
         let list = self.parse_contract_specs(f, how == ContractDeclKind::Definition);
         self.s.act_on_end_trailing_requires(scope);
@@ -180,7 +181,7 @@ impl Parser<'_, '_> {
         how: ContractDeclKind,
     ) {
         let at = toks.toks.first().map_or(Loc::INVALID, |t| t.span.lo);
-        self.begin_replay(toks.toks, toks.end);
+        self.begin_replay_late(toks);
         let this = self.s.act_on_start_delayed_exception_spec(f);
         let list = self.parse_contract_specs(Some(f), how == ContractDeclKind::Definition);
         self.s.act_on_end_this_scope(this);
@@ -195,7 +196,7 @@ impl Parser<'_, '_> {
     /// whose body is open.
     pub(crate) fn replay_lambda_contract_specs(&mut self, op: DeclId, toks: LateToks) {
         let at = toks.toks.first().map_or(Loc::INVALID, |t| t.span.lo);
-        self.begin_replay(toks.toks, toks.end);
+        self.begin_replay_late(toks);
         let list = self.parse_contract_specs(Some(op), true);
         if !self.at_eof() {
             self.expected_here("'pre' or 'post'");

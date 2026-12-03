@@ -1174,3 +1174,96 @@ int b = 1;
     // MED-2: `#ifdef _GNU_SOURCE` after `pop_macro` in consumer gets `prov cmdline` from PCH `push_macro`.
     assert!(snap.stdout.contains("ifdef not-taken prov cmdline"), "{}", snap.stdout);
 }
+
+/// WP-4075: `-fkiln-dump-pp-record` and PCH snapshots preserve the spelling and
+/// macro locations of macro-produced `_Pragma("once")` (`vh` macro body and
+/// `vj` macro argument under `#if`) alongside literal `#pragma once` and
+/// literal `_Pragma("once")` controls, in both `Full` and `Structure` scopes.
+#[test]
+fn wp4075_pch_and_dump_preserve_macro_once_locations() {
+    let d = tree(
+        "wp4075_once",
+        &[
+            ("owned.h", "#define ONCE_HERE _Pragma(\"once\")\n#define PASS(x) x\n"),
+            ("vh.h", "ONCE_HERE\nint vh_f();\n"),
+            ("vj.h", "#if 1\nPASS(_Pragma(\"once\"))\n#endif\nint vj_f();\n"),
+            ("lit_hash.h", "#pragma once\nint lit_hash_f();\n"),
+            ("lit_op.h", "_Pragma(\"once\")\nint lit_op_f();\n"),
+            (
+                "pre.h",
+                "#include \"owned.h\"\n#include \"vh.h\"\n#include \"vj.h\"\n\
+                 #include \"lit_hash.h\"\n#include \"lit_op.h\"\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"vh.h\"\n#include \"vj.h\"\n#include \"lit_hash.h\"\n\
+                 #include \"lit_op.h\"\nint ok = 1;\n",
+            ),
+        ],
+    );
+    let full_expected = [
+        "once vh.h:0 spelling owned.h:18 at vh.h:0:b0 in i3",
+        "once vj.h:6 spelling vj.h:11 at vj.h:6:a0@b0[0]<vj.h:11 in i4",
+        "once lit_hash.h:0 in i5",
+        "once lit_op.h:0 in i6",
+    ];
+    let struct_expected = [
+        "once vh.h:0 spelling owned.h:18 in i3",
+        "once vj.h:6 spelling vj.h:11 in i4",
+        "once lit_hash.h:0 in i5",
+        "once lit_op.h:0 in i6",
+    ];
+
+    for (scope_flag, want) in
+        [("-fkiln-pp-record=full", full_expected), ("-fkiln-pp-record=structure", struct_expected)]
+    {
+        let p = ok(
+            &d,
+            &[
+                scope_flag,
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre.h",
+                "-o",
+                "pre.pch",
+            ],
+        );
+        assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+        let snap = ok(
+            &d,
+            &[
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                scope_flag,
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+        let plain = ok(
+            &d,
+            &[
+                "-include",
+                "pre.h",
+                scope_flag,
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(snap.stdout, plain.stdout, "{scope_flag}");
+        assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+        let once_lines: Vec<_> = snap.stdout.lines().filter(|l| l.starts_with("once ")).collect();
+        assert_eq!(once_lines, want);
+    }
+
+    // Also check `-E -fkiln-dump-pp-record` directly without PCH.
+    let direct = ok(&d, &["-include", "pre.h", "-E", "-fkiln-dump-pp-record", "main.cpp"]);
+    let direct_onces: Vec<_> = direct.stdout.lines().filter(|l| l.starts_with("once ")).collect();
+    assert_eq!(direct_onces, full_expected);
+}
