@@ -146,7 +146,15 @@ kiln_snap stream: the roots
 - The roots' stream holds, in this order, the source manager, the
   interner, the diagnostics engine, the preprocessor and `Sema` with its
   AST and Oven (spec/snap.md "Whole-compiler restore order"); a restore
-  keeps every id unchanged.
+  keeps every id unchanged. `Sema::ambient` (live pragma/ambient state) is
+  snapshotted as part of `Sema` and continues into the main file, whereas
+  `Parser::ambient_log` (the per-declaration ambient audit log used by
+  exact-path edited re-run) is non-snapshotted parser scratch; prefix
+  declarations therefore carry no `AmbientLog` entries after restore, which
+  is safe because `run_exact_path` refuses any `-include-pch` / probed `.pch`
+  input with `ExactPathError::PchRefused`
+  (`crates/kiln_parse/tests/snap.rs`
+  `ambient_state_and_log_across_pch_snapshot_round_trip`).
 - The section has no checksum of its own: the block checksum covers it.
   A consumer that streams the block decodes the roots from the file
   (spec/snap.md "Streaming decode").

@@ -8675,3 +8675,286 @@ fn stage2_r5_t_oracle_across_moves_and_macros() {
         assert_eq!(r.errors, 0);
     }
 }
+
+/// Stage-2 r6 HIGH-1: semantic function-name printers (`__PRETTY_FUNCTION__`
+/// and `std::source_location::current().function_name()`) embed presumed
+/// `(file, line, col)` when formatting unnamed tags or lambdas as
+/// `(unnamed struct at F:L:C)` / `(lambda at F:L:C)` (`AstNames::pos_observer`
+/// -> `Sema::note_pos_read`). Covers probes `N1`, `N1b`, `N1c`
+/// (`-fclang-compat=22`), `N1d`, `N1e` (control), and `N2`.
+#[test]
+fn stage2_r6_high1_function_name_hidden_positions() {
+    const H: &str = "constexpr unsigned hs(const char* s){unsigned r=0; for(;*s;++s) r = r*131u + (unsigned char)*s; return r;}\n";
+    const MINIMAL_SRCLOC: &str = concat!(
+        "namespace std {\n",
+        "struct source_location {\n",
+        "  struct __impl {\n",
+        "    const char *_M_file_name;\n",
+        "    const char *_M_function_name;\n",
+        "    unsigned _M_line;\n",
+        "    unsigned _M_column;\n",
+        "  };\n",
+        "  const __impl *_M_impl = nullptr;\n",
+        "  static consteval source_location current(\n",
+        "      const void *p = __builtin_source_location()) noexcept {\n",
+        "    return source_location{static_cast<const __impl *>(p)};\n",
+        "  }\n",
+        "  constexpr unsigned line() const noexcept { return _M_impl ? _M_impl->_M_line : 0; }\n",
+        "  constexpr unsigned column() const noexcept { return _M_impl ? _M_impl->_M_column : 0; }\n",
+        "  constexpr const char *file_name() const noexcept { return _M_impl ? _M_impl->_M_file_name : \"\"; }\n",
+        "  constexpr const char *function_name() const noexcept { return _M_impl ? _M_impl->_M_function_name : \"\"; }\n",
+        "};\n",
+        "}\n",
+    );
+
+    // N1: moved unnamed struct formatted by __PRETTY_FUNCTION__ -> MovedLineFileNote on `s`.
+    {
+        let dir = Scratch::new("s2-r6-n1");
+        let code = format!(
+            "{H}template<class T> constexpr const char* pf() {{ return __PRETTY_FUNCTION__; }}\n\
+             namespace N {{ }}\n\n\n\
+             namespace N {{ inline constexpr struct {{ int a; }} s{{}}; }}\n\
+             constexpr unsigned k = hs(pf<decltype(N::s)>());\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let s = named(fe.ast, DeclKind::Var, "s")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, s, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.coordinate_read_count >= 1,
+                        "N1 must record the unnamed struct coordinate read"
+                    );
+                    assert!(
+                        u.line_file_notes.iter().any(|n| {
+                            n.decl == s && n.kind == LineFileMacroKind::Line && n.count >= 1
+                        }),
+                        "N1 must report Line note on moved `s`, got notes={:?} shifts={:?}",
+                        u.line_file_notes,
+                        u.kept_line_shifts
+                    );
+                },
+            )
+            .expect("N1 should succeed with coordinate note");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // N1b (default clang-19 compat) and N1c (`-fclang-compat=22`): moved lambda
+    // formatted by __PRETTY_FUNCTION__ -> MovedLineFileNote on `lam`.
+    for (tag, extra_flag) in [("s2-r6-n1b", None), ("s2-r6-n1c", Some("-fclang-compat=22"))] {
+        let dir = Scratch::new(tag);
+        let code = format!(
+            "{H}template<class T> constexpr const char* pf() {{ return __PRETTY_FUNCTION__; }}\n\
+             namespace N {{ }}\n\n\n\
+             namespace N {{ inline constexpr auto lam = [] {{ return 1; }}; }}\n\
+             constexpr unsigned k = hs(pf<decltype(N::lam)>());\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let mut cl = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
+        if let Some(flag) = extra_flag {
+            cl.push(flag.to_owned());
+        }
+        cl.push(main.to_str().unwrap().to_owned());
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let lam = named(fe.ast, DeclKind::Var, "lam")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, lam, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.coordinate_read_count >= 1,
+                        "{tag} must record the lambda coordinate read"
+                    );
+                    assert!(
+                        u.line_file_notes.iter().any(|n| {
+                            n.decl == lam && n.kind == LineFileMacroKind::Line && n.count >= 1
+                        }),
+                        "{tag} must report Line note on moved `lam`, got notes={:?} shifts={:?}",
+                        u.line_file_notes,
+                        u.kept_line_shifts
+                    );
+                },
+            )
+            .unwrap_or_else(|e| panic!("{tag} should succeed with coordinate note, got {e:?}"));
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // N1d: kept unnamed struct shifts down a line when unrelated `m` moves above it ->
+    // KeptLineShift fires (nothing formatted moved!).
+    {
+        let dir = Scratch::new("s2-r6-n1d");
+        let code = format!(
+            "{H}template<class T> constexpr const char* pf() {{ return __PRETTY_FUNCTION__; }}\n\
+             namespace D {{ }}\n\
+             inline constexpr struct {{ int a; }} s{{}};\n\
+             constexpr unsigned k = hs(pf<decltype(s)>());\n\
+             namespace N {{ constexpr int m =\n 1; }}\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let m = named(fe.ast, DeclKind::Var, "m")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, m, "D", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.coordinate_read_count >= 1,
+                        "N1d must record kept unnamed struct coordinate read"
+                    );
+                    assert!(
+                        u.line_file_notes.is_empty(),
+                        "N1d moved `m` has no coordinate reads, got {:?}",
+                        u.line_file_notes
+                    );
+                    assert_eq!(
+                        u.kept_line_shifts.len(),
+                        1,
+                        "N1d must report KeptLineShift for shifted unnamed struct `s`, got {:?}",
+                        u.kept_line_shifts
+                    );
+                    assert!(u.kept_line_shifts[0].uses >= 1);
+                    assert!(u.kept_line_shifts[0].declarations >= 1);
+                },
+            )
+            .expect("N1d should succeed with KeptLineShift");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // N1e (control): moved unnamed enum enumerator as NTTP (`template<auto V> pf<N::e>()`) ->
+    // prints enumerator name without `(unnamed enum at F:L:C)`, so 0 coordinate reads & 0 notes.
+    {
+        let dir = Scratch::new("s2-r6-n1e");
+        let code = format!(
+            "{H}template<auto V> constexpr const char* pf() {{ return __PRETTY_FUNCTION__; }}\n\
+             namespace N {{ }}\n\n\n\
+             namespace N {{ enum {{ e = 7 }}; }}\n\
+             constexpr unsigned k = hs(pf<N::e>());\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let enm = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| fe.ast.decls.get(d).kind() == DeclKind::Enum)
+                .expect("unnamed enum");
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, enm, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert_eq!(
+                        u.coordinate_read_count, 0,
+                        "N1e control should have 0 coordinate reads"
+                    );
+                    assert!(u.line_file_notes.is_empty(), "N1e control should emit no notes");
+                    assert!(u.kept_line_shifts.is_empty(), "N1e control should emit no shifts");
+                },
+            )
+            .expect("N1e control should succeed cleanly");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // N2: moved unnamed struct formatted by `std::source_location::current().function_name()` ->
+    // MovedLineFileNote on `s`.
+    {
+        let dir = Scratch::new("s2-r6-n2");
+        let code = format!(
+            "{MINIMAL_SRCLOC}{H}\
+             template<class T> constexpr const char* fnm() {{ return std::source_location::current().function_name(); }}\n\
+             namespace N {{ }}\n\n\n\
+             namespace N {{ inline constexpr struct {{ int a; }} s{{}}; }}\n\
+             constexpr unsigned k = hs(fnm<decltype(N::s)>());\n"
+        );
+        let main = dir.write("t.cpp", &code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let s = named(fe.ast, DeclKind::Var, "s")[0];
+            let edit = move_into_ns_edit(fe.ast, fe.sm, &main, s, "N", 0);
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    assert!(
+                        u.coordinate_read_count >= 1,
+                        "N2 must record source_location::function_name unnamed-struct read"
+                    );
+                    assert!(
+                        u.line_file_notes.iter().any(|n| {
+                            n.decl == s && n.kind == LineFileMacroKind::Line && n.count >= 1
+                        }),
+                        "N2 must report Line note on moved `s`, got notes={:?} shifts={:?}",
+                        u.line_file_notes,
+                        u.kept_line_shifts
+                    );
+                },
+            )
+            .expect("N2 should succeed with coordinate note");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}

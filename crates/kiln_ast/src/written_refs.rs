@@ -3967,6 +3967,7 @@ impl WrittenRefs {
 
     /// The dump's first lines: the sources whose names were not recorded
     /// (§18.10.3).
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     fn dump_unrecorded(&self, sm: &SourceManager, out: &mut String) {
         for u in &self.unrecorded {
             match u {
@@ -4083,6 +4084,7 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
@@ -4262,6 +4264,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -4364,6 +4367,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         // (another file's name, line, column): the main file first.
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let key = |d: DeclId| match sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {

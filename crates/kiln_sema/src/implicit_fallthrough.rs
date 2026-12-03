@@ -507,7 +507,7 @@ impl Sema<'_, '_> {
 /// precedes everything.
 #[expect(
     clippy::disallowed_methods,
-    reason = "position: diagnostic ordering in -Wimplicit-fallthrough"
+    reason = "position: diagnostic ordering in -Wimplicit-fallthrough and candidate notes"
 )]
 pub(crate) fn before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let chain = |l: Loc| {

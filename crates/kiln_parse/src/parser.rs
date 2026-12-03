@@ -543,7 +543,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             fp_pragmas: Vec::new(),
             fp_intrin: false,
             ambient_log: kiln_sema::AmbientLog::default(),
-            ambient_last_epoch: 0,
+            // Sentinel so the first `sample_ambient()` always captures Sema's
+            // live ambient state (including non-default state restored from a
+            // PCH snapshot where `Sema::ambient_epoch()` starts at 0).
+            ambient_last_epoch: u64::MAX,
             ambient_last_snap: 0,
             ambient_lead_stack: Vec::new(),
             ordered_pragmas: Vec::new(),

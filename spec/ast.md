@@ -2118,14 +2118,19 @@ architecture enforcing **Invariant I**:
     - *Rule C-sema:* every semantic coordinate read (`__builtin_LINE()`,
       `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
       `std::source_location::current()`, contract violation sites,
-      `std::meta::source_location_of`, and `[[clang::annotate]]`) flows through
-      `Sema::pos_read_presumed` / `Sema::note_pos_read`, recording an 8-byte
-      `PosRead { loc, channel }` when extents are enabled.
-    - *Rule C-lint:* `crates/kiln_sema/clippy.toml`,
-      `crates/kiln_oven/clippy.toml`, and `crates/kiln_codegen/clippy.toml`
-      disallow direct calls to `SourceManager::{presumed_line_col, line_col,
-      presumed_file_name, file_name, include_loc}`; diagnostic/metadata-only
-      sites carry `#[expect(clippy::disallowed_methods, reason = "position: ...")]`
+      `std::meta::source_location_of`, `[[clang::annotate]]`, and semantic
+      function-name printers—`__PRETTY_FUNCTION__` and
+      `source_location::function_name()`—when formatting an unnamed tag or
+      lambda as `(unnamed ... at F:L:C)` / `(lambda at F:L:C)` via
+      `AstNames::pos_observer`) flows through `Sema::pos_read_presumed` /
+      `Sema::note_pos_read`, recording an 8-byte `PosRead { loc, channel }`
+      when extents are enabled.
+    - *Rule C-lint:* `crates/kiln_ast/clippy.toml`,
+      `crates/kiln_sema/clippy.toml`, `crates/kiln_oven/clippy.toml`, and
+      `crates/kiln_codegen/clippy.toml` disallow direct calls to
+      `SourceManager::{presumed_line_col, line_col, presumed_file_name,
+      file_name, include_loc}`; diagnostic/dump/metadata-only sites carry
+      `#[expect(clippy::disallowed_methods, reason = "position: ...")]`
       pinned in `xtask/position-disallowed-expects.txt` and verified by
       `xtask::position_lint`.
     - *Channel outcomes (only values that actually change between `P` and `P'`
@@ -2135,9 +2140,9 @@ architecture enforcing **Invariant I**:
 
       | channel | source forms | outcome when the value differs |
       |---|---|---|
-      | line | `__LINE__`, `__builtin_LINE()`, `source_location::line`, contract site, `std::meta::source_location_of`, `[[clang::annotate]]` | moved decl: `MovedLineFileNote { kind: Line }`; kept decl: per-file `KeptLineShift` |
-      | column | `__builtin_COLUMN()`, `source_location::column`, contract site, `std::meta::source_location_of` | moved decl: `MovedLineFileNote { kind: Column }`; kept decl: per-file `KeptLineShift` |
-      | file | `__FILE__`, `__FILE_NAME__`, `__builtin_FILE()`, `__builtin_FILE_NAME()`, `source_location::file_name`, contract site, `std::meta::source_location_of`, `[[clang::annotate]]` | moved decl: `MovedLineFileNote { kind: File }`; kept decl: per-file `KeptLineShift` |
+      | line | `__LINE__`, `__builtin_LINE()`, `source_location::line`, contract site, `std::meta::source_location_of`, `[[clang::annotate]]`, `__PRETTY_FUNCTION__` / `source_location::function_name()` naming an unnamed tag/lambda | moved decl: `MovedLineFileNote { kind: Line }`; kept decl: per-file `KeptLineShift` |
+      | column | `__builtin_COLUMN()`, `source_location::column`, contract site, `std::meta::source_location_of`, `__PRETTY_FUNCTION__` / `source_location::function_name()` naming an unnamed tag/lambda | moved decl: `MovedLineFileNote { kind: Column }`; kept decl: per-file `KeptLineShift` |
+      | file | `__FILE__`, `__FILE_NAME__`, `__builtin_FILE()`, `__builtin_FILE_NAME()`, `source_location::file_name`, contract site, `std::meta::source_location_of`, `[[clang::annotate]]`, `__PRETTY_FUNCTION__` / `source_location::function_name()` naming an unnamed tag/lambda | moved decl: `MovedLineFileNote { kind: File }`; kept decl: per-file `KeptLineShift` |
       | base file | `__BASE_FILE__` | moved decl: `MovedLineFileNote { kind: BaseFile }` if ever different (same main file stays unchanged) |
       | include depth | `__INCLUDE_LEVEL__` | **refusal** `InvalidMoveReason::BuiltinValueChanged { builtin: PositionBuiltin::IncludeLevel }` (same-depth stays `Ok`) |
       | counter | `__COUNTER__` | **refusal** `InvalidMoveReason::CounterConflict` (`InMovedSpan` for moved text; `CrossedKeptUse` when crossed by a move or when count/order changes in an in-place edit) |
@@ -2145,9 +2150,15 @@ architecture enforcing **Invariant I**:
       | date, time | `__DATE__`, `__TIME__` | pinned by `ExactPathConfig` clock injection (D5) |
       | any of the above in declared interface | array bound, template argument, `noexcept` operand | `UnmappedReason::SignatureChanged` from `DeclMap` certifier, plus the channel note/shift above |
 
-      Function-name values (`__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__`,
-      `__builtin_FUNCTION()`, `source_location::function_name`) are not source
-      coordinates and emit no coordinate note.
+      Plain function-name values (`__func__`, `__FUNCTION__`,
+      `__builtin_FUNCTION()`) do not read source coordinates and emit no
+      coordinate note; `__PRETTY_FUNCTION__` and
+      `source_location::function_name()` emit no coordinate note unless they
+      format an unnamed tag or lambda as `(unnamed ... at F:L:C)` /
+      `(lambda at F:L:C)`, in which case `AstNames::pos_observer` records the
+      tag's presumed `(file, line, col)` read through Rule C-sema so moved
+      tags produce `MovedLineFileNote` and shifted kept tags produce
+      `KeptLineShift`.
       For kept declarations whose coordinates actually changed, `ExactPathUnit`
       and `ExactPathReport` report one per-file aggregate
       `KeptLineShift { file, uses, declarations, sample_locations }` (with up

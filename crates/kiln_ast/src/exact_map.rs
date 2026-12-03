@@ -246,6 +246,7 @@ pub fn file_identity_of_path(path: &Path) -> FileIdentity {
 /// for synthetic buffers (`<built-in>`, `<command line>`, `<scratch space>`).
 /// Prefers `sm`'s load-time [`kiln_source::LoadedFileKey`] so symlink targets
 /// and overlay-created files are never collapsed lexically.
+#[expect(clippy::disallowed_methods, reason = "position: exact-path file identity")]
 pub fn file_identity_in_sm(sm: &SourceManager, file: FileId) -> Option<FileIdentity> {
     if let Some(key) = sm.loaded_file_key(file) {
         return Some(file_identity_from_loaded_key(key));
@@ -1677,6 +1678,7 @@ pub fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     ca.len() < cb.len()
 }
 
+#[expect(clippy::disallowed_methods, reason = "position: exact-path TU order check")]
 fn tu_root_rank(sm: &SourceManager, root: Loc) -> u8 {
     if let Some((fid, _)) = sm.offset_of(root)
         && sm.is_virtual(fid)
@@ -1687,6 +1689,7 @@ fn tu_root_rank(sm: &SourceManager, root: Loc) -> u8 {
     1
 }
 
+#[expect(clippy::disallowed_methods, reason = "position: exact-path TU include chain")]
 fn include_chain(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {
     let mut chain = Vec::with_capacity(4);
     for _ in 0..128 {
@@ -1948,11 +1951,9 @@ pub fn validate_paste_floor_in_p_prime(
             || (r.start < old_fr.end && r.end > old_fr.start)
             || (r.start == r.end && r.start > old_fr.start && r.start < old_fr.end);
         if touches {
-            return Err(FloorViolation::FloorModified {
-                floor,
-                file: PathBuf::from(old_sm.file_name(old_fr.file)),
-                offset: r.start,
-            });
+            #[expect(clippy::disallowed_methods, reason = "position: exact-path floor diagnostic")]
+            let file = PathBuf::from(old_sm.file_name(old_fr.file));
+            return Err(FloorViolation::FloorModified { floor, file, offset: r.start });
         }
     }
     let shifted_start = shift_point_before(old_fr.start, floor_reps);

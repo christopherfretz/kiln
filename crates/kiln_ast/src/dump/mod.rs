@@ -436,6 +436,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 plain_ast: false,
                 exact_floats: false,
                 basename_locations: false,
+                pos_observer: None,
             },
             opts,
             out,
@@ -470,6 +471,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             && let (Some(sm), Some(main)) = (self.opts.sources, self.opts.main_file)
             && n.loc().is_valid()
         {
+            #[expect(clippy::disallowed_methods, reason = "position: ast dump output")]
             return sm.line_col(n.loc()).is_none_or(|lc| lc.file == main);
         }
         true
@@ -1423,6 +1425,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
 
     /// `L:C` in the main file, `file:L:C` elsewhere, `<invalid>` if the
     /// location cannot be resolved.
+    #[expect(clippy::disallowed_methods, reason = "position: ast dump output")]
     fn plain_loc(&mut self, sm: &SourceManager, loc: Loc) {
         let Some(p) = sm.presumed_line_col(loc) else {
             self.line.push_str("<invalid>");

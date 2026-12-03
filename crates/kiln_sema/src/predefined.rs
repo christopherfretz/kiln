@@ -32,7 +32,7 @@ impl Sema<'_, '_> {
             return self.builder().predefined_expr(kind, QualType::DEPENDENT, None, Some(f), loc);
         }
         let name = match func {
-            Some(f) => self.compute_predefined_name(kind, f),
+            Some(f) => self.compute_predefined_name(kind, f, true),
             None if kind == PredefinedKind::PrettyFunction => "top level".to_owned(),
             None => String::new(),
         };
@@ -90,14 +90,35 @@ impl Sema<'_, '_> {
     }
 
     /// clang `PredefinedExpr::ComputeName(kind, f)` for function `f`.
-    pub(crate) fn compute_predefined_name(&self, kind: PredefinedKind, f: DeclId) -> String {
-        let names = self.predefined_names();
-        if kind != PredefinedKind::PrettyFunction {
-            let mut s = String::new();
-            names.write_name(f, &mut s);
-            return s;
+    /// When `record_pos` is true and declaration extents are enabled, any
+    /// unnamed tag or lambda whose presumed `(file, line, col)` is embedded
+    /// into the formatted string (`(unnamed struct at F:L:C)`, `(lambda at F:L:C)`)
+    /// is logged through [`Self::note_pos_read`] (spec/ast.md §4.3.3, Rule C-sema).
+    pub(crate) fn compute_predefined_name(
+        &mut self,
+        kind: PredefinedKind,
+        f: DeclId,
+        record_pos: bool,
+    ) -> String {
+        let obs = (record_pos && self.ast.decl_extents.is_on())
+            .then(|| std::cell::RefCell::new(Vec::new()));
+        let text = {
+            let mut names = self.predefined_names();
+            names.pos_observer = obs.as_ref();
+            if kind == PredefinedKind::PrettyFunction {
+                kiln_ast::dump::pretty_function(&names, f, true)
+            } else {
+                let mut s = String::new();
+                names.write_name(f, &mut s);
+                s
+            }
+        };
+        if let Some(obs) = obs {
+            for tag_loc in obs.into_inner() {
+                self.note_pos_read(tag_loc, crate::ambient::PosChannel::SourceLoc);
+            }
         }
-        kiln_ast::dump::pretty_function(&names, f, true)
+        text
     }
 
     /// The function-name funnel (spec/ast.md §24.3): records the

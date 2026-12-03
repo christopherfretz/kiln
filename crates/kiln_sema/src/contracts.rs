@@ -219,7 +219,7 @@ impl Sema<'_, '_> {
             self.pos_read_presumed(loc, &[crate::ambient::PosChannel::SourceLoc]);
         let sm = self.diags.sm();
         let comment = text.and_then(|t| predicate_text(sm, t)).unwrap_or_default().to_owned();
-        let (_, pretty) = self.predefined_function_names(ctx);
+        let (_, pretty) = self.predefined_function_names(ctx, true);
         // The function's name has its record under `(lit, ctx)`
         // (spec/ast.md §24.5): the string object is shared by content.
         if self.ast.fn_names.is_on() {

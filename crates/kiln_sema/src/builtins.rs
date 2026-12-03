@@ -3679,7 +3679,8 @@ impl Sema<'_, '_> {
         // applies (clang `SourceLocExpr::EvaluateInContext`).
         let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
-        let (plain, pretty) = self.predefined_function_names(ctx);
+        let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
+        let (plain, pretty) = self.predefined_function_names(ctx, record_fn_pos);
         let Some(file_p) = self.srcloc_string(&file, SrcLocRole::File, ctx) else { return };
         let Some(file_name_p) = self.srcloc_string(&file_name, SrcLocRole::FileName, ctx) else {
             return;
@@ -3731,7 +3732,7 @@ impl Sema<'_, '_> {
     ) -> Option<kiln_ast::ConstValueId> {
         let m = self.ast.exprs.source_loc_values(own).copied()?;
         let u = self.ast.exprs.source_loc_values(at).copied()?;
-        let (_, pretty) = self.predefined_function_names(u.ctx);
+        let (_, pretty) = self.predefined_function_names(u.ctx, true);
         let pretty_p = self.srcloc_string(&pretty, SrcLocRole::PrettyFunction, u.ctx)?;
         self.source_location_object(m.file, pretty_p, m.line, m.column)
     }
@@ -3749,7 +3750,7 @@ impl Sema<'_, '_> {
         let (mine, rest): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.srcloc.deferred).into_iter().partition(|&(_, c)| c == f);
         self.srcloc.deferred = rest;
-        let (_, pretty) = self.predefined_function_names(f);
+        let (_, pretty) = self.predefined_function_names(f, true);
         let Some(pretty_p) = self.srcloc_string(&pretty, SrcLocRole::PrettyFunction, f) else {
             return;
         };
@@ -3964,13 +3965,21 @@ impl Sema<'_, '_> {
     /// `__builtin_FUNCTION` (`Function`: the unqualified name) and
     /// `_M_function_name` (`PrettyFunction`); both empty outside a
     /// function.
-    pub(crate) fn predefined_function_names(&self, ctx: DeclId) -> (String, String) {
+    pub(crate) fn predefined_function_names(
+        &mut self,
+        ctx: DeclId,
+        record_pos: bool,
+    ) -> (String, String) {
         if !self.ast.decls.get(ctx).kind().is_function() {
             return (String::new(), String::new());
         }
         (
-            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::Func, ctx),
-            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::PrettyFunction, ctx),
+            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::Func, ctx, record_pos),
+            self.compute_predefined_name(
+                kiln_ast::expr::PredefinedKind::PrettyFunction,
+                ctx,
+                record_pos,
+            ),
         )
     }
 

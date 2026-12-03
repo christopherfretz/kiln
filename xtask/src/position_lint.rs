@@ -12,7 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
-const CRATES: &[&str] = &["crates/kiln_sema", "crates/kiln_oven", "crates/kiln_codegen"];
+const CRATES: &[&str] =
+    &["crates/kiln_ast", "crates/kiln_sema", "crates/kiln_oven", "crates/kiln_codegen"];
 const DISALLOWED_METHODS: &[&str] = &[
     "kiln_source::SourceManager::presumed_line_col",
     "kiln_source::SourceManager::line_col",

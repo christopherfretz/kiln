@@ -2073,9 +2073,11 @@ lookup on the edited program `P'`:
     (up to 5 sample locations) on kept declarations (`kept_line_shifts`).
     `ExactPathUnit::coordinate_read_count` and
     `ExactPathReport::coordinate_read_count` expose the plain audit count of
-    all coordinate reads observed in `P`. Function-name values (`__func__`,
-    `__FUNCTION__`, `__builtin_FUNCTION()`, `source_location::function_name`)
-    emit no coordinate note.
+    all coordinate reads observed in `P`. Plain function-name values
+    (`__func__`, `__FUNCTION__`, `__builtin_FUNCTION()`) emit no coordinate
+    note; `__PRETTY_FUNCTION__` and `source_location::function_name()` record
+    and report coordinate reads whenever they embed an unnamed tag or lambda
+    location (`(unnamed ... at F:L:C)` / `(lambda at F:L:C)`).
   - **In-place-edit property:** an in-place rename of a namespace opening
     containing `__COUNTER__`, `__LINE__`, `__INCLUDE_LEVEL__`, or
     `#pragma clang diagnostic` is `Ok` with zero refusals; a respelled
