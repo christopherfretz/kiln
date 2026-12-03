@@ -1075,6 +1075,18 @@ pub enum MacroState { Undefined, Defined(u32) }
     a namespace of the same name in its lookup table. That ancestor's
     namespace opening could extend the new namespace. The refusal names
     the colliding declaration.
+  - Re-homing a namespace (`rehome_ns (d, p)`) moves source text (WP-4178):
+    every non-implicit opening of `d` is cut from its original parent and
+    pasted into `p` (last entry for a namespace wins; a no-op re-home whose
+    effective parent equals `d`'s original parent moves no text). Therefore
+    PP1 (plain run of every opening), PP2 (macro state of every identifier
+    in every opening at every placement gap of `p`), and PP3 (preprocessor
+    and compiler position builtins — including moved `__PRETTY_FUNCTION__`,
+    moved `__LINE__`/`__COUNTER__`/`__builtin_*`, and kept position sites
+    shifted by cutting or pasting the openings) apply to every effective
+    `rehome_ns` entry just as they apply to `remove` + `add` across all
+    counterfactual views (`FriendView::binding` separately refuses layout
+    edits with `-F:layout`).
   - A cut or paste needs a plain run of file text (L-pp, PP1).
     Both ends must be in one file instance. A complete outermost macro
     invocation can be part of the run. A directive (including an
@@ -1108,26 +1120,83 @@ pub enum MacroState { Undefined, Defined(u32) }
   - Position-dependent macro expansions (PP3) refuse a cut or paste with
     `__COUNTER__`. A paste also refuses expansions of `__LINE__`, `__FILE__`,
     `__FILE_NAME__`, `__INCLUDE_LEVEL__` and `__TIMESTAMP__` outside verified
-    function bodies (`__BASE_FILE__` names the translation unit's main file
-    and is position-invariant across edits within the unit). Inside a moved
-    function body the resulting literal may vary, including when forwarded
-    through a macro. Position-dependent tokens that reach directives, token
-    pastes or an executed `_Pragma` can change preprocessing, and any kept
-    (stationary) `__LINE__` expansion whose end lies strictly after a cut,
-    paste or generated opening in its physical file can change line number
-    (altering signatures, `constexpr` values, or diagnostics). The view
-    refuses an edit that moves one of the preprocessing-sensitive uses or can
-    shift or delete a kept use in its file, including uses reached through
-    another inclusion of that file or across multiple destination openings; a
-    stationary `__LINE__` strictly before all edits in its file (or in an
-    unedited file) is unaffected. It uses the whole outermost invocation
-    range: `__LINE__` takes its end line, so an edit inside the invocation
-    can shift the expansion even when its start precedes the edit. A cut
-    refuses if it overlaps a counter invocation in any inclusion. Deleting
-    such an expansion affects the entire translation order, including later
-    headers. A position-sensitive invocation spanning file instances leaves
-    the physical-range proof unavailable. The refusal for an affected
-    expansion is `PositionBuiltin` (`-layout:position-builtin`).
+    safe function bodies (`__BASE_FILE__` names the translation unit's main
+    file and is position-invariant across edits within the unit). A verified
+    safe function body is a braced `{ … }` body of a non-local, non-lambda,
+    non-`constexpr`, non-`consteval` (and non-escalated) function without a
+    deduced (`auto` / `decltype(auto)`) return type and without any nested
+    escaping or compile-time-asserting declaration (`friend`, `static_assert`,
+    `consteval` block, block-scope function declaration, or block-scope
+    `extern` variable). Inside a moved safe function body the resulting
+    literal may vary, including when forwarded through a macro.
+    Position-dependent tokens that reach directives, token pastes or an
+    executed `_Pragma` can change preprocessing, and a kept (stationary)
+    `__LINE__` expansion whose end lies strictly after a cut, paste or
+    generated opening in its physical file can change line number (altering
+    signatures, `constexpr` values, or diagnostics). The view refuses an edit
+    that moves one of the preprocessing-sensitive uses or can shift or delete
+    a kept use in its file, including uses reached through another inclusion
+    of that file or across multiple destination openings. A stationary
+    `__LINE__` strictly before all edits in its file (or in an unedited file)
+    is unaffected. In addition, two verified-safe exemptions apply (WP-4177):
+    1. A kept hazard is shielded from a cut, paste, or generated opening when
+       an executed `#line` or GNU linemarker directive in the hazard's own
+       file instance lies strictly after the edit (the cut's end or the
+       destination's latest eligible paste gap before the hazard) and takes
+       effect at or before the hazard's start, resetting the presumed line
+       number before the hazard is reached (`#line __LINE__` itself is not
+       shielded because its `__LINE__` precedes the reset's effective offset).
+    2. A kept non-preprocessing `__LINE__` strictly after an edit (not
+       overlapped by it) is exempted from the layout `PositionBuiltin` refusal
+       when it lies inside a verified safe function body or inside a verified
+       safe default function argument expression (a `ParmVar` default-argument
+       expression of a non-local, non-lambda, non-`constexpr`, non-`consteval`,
+       non-deduction-guide function without escaping or compile-time-asserting
+       declarations; parameter types, default template arguments, NSDMIs,
+       `constexpr` / `consteval` functions, deduced-return bodies, local-class
+       friends, block-scope `extern` declarations, and preprocessing hazards
+       remain refused). A non-constexpr body or default argument can still
+       perform compile-time work (template instantiation, stateful friend
+       injection, overload resolution, and `noexcept`) through which a shifted
+       `__LINE__` changes a later declaration; this exemption is sound only
+       because namespace-qualified lookup refuses named values in signatures
+       (`Unanswerable`) and the friend view refuses templated candidates and
+       named values (`-F:templated` / `-F:candidate`). Any future change that
+       relaxes those refusals must revisit this exemption (pinned by negative
+       twins in `ns_qual_lookup.rs` and `friend_view.rs`).
+    It uses the whole outermost invocation range: `__LINE__` takes its end
+    line, so an edit inside the invocation can shift the expansion even when
+    its start precedes the edit. A cut refuses if it overlaps a counter
+    invocation in any inclusion. Deleting such an expansion affects the
+    entire translation order, including later headers. A position-sensitive
+    invocation spanning file instances leaves the physical-range proof
+    unavailable. Compiler position-sensitive builtins (`__builtin_LINE()`,
+    `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+    `__builtin_source_location()`, `std::source_location::current()`,
+    default-argument and default-member-initializer call sites evaluating
+    them, `std::meta::source_location_of`, `std::meta::exception`'s source
+    location, and unnamed tags or lambdas whose presumed `file:line:col` is
+    formatted into `__PRETTY_FUNCTION__` or
+    `std::source_location::function_name()`) are likewise refused when
+    moved or when a kept site follows any cut, paste, or generated
+    namespace opening in the same physical file (including same-line edits
+    that shift columns and repeated inclusions of the same file);
+    `__PRETTY_FUNCTION__` itself is refused when moved into another
+    namespace (kept ordinary uses without unnamed tags are unaffected).
+    A compiler position-sensitive site that cannot be mapped to one file
+    range (for example, a macro invocation spanning file instances) makes
+    every non-empty view return `MacroStateUnknown`
+    (`-layout:macro-state-unknown`), not `PositionBuiltin`.
+    Sites strictly before every edit in their file, in unrelated files, or
+    strictly behind an executed `#line` / GNU linemarker directive (which
+    resets presumed line numbers and terminates with a newline before the
+    site) are unaffected. For a global-namespace (`::`) destination, kept
+    `__LINE__` uses inside verified safe bodies, verified safe default
+    arguments, headers included inside a namespace, or blocks shielded by
+    `#line` with no top-level gap between `#line` and the site are accepted,
+    while top-level sites after an admissible `::` paste gap remain refused.
+    The refusal for an affected expansion or compiler
+    position builtin is `PositionBuiltin` (`-layout:position-builtin`).
   - A cut or paste without complete macro history returns
     `MacroStateUnknown` (`-layout:macro-state-unknown`). This includes
     views from continued or restored PCH prefixes and units with an

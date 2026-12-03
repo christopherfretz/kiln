@@ -436,6 +436,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 plain_ast: false,
                 exact_floats: false,
                 basename_locations: false,
+                unnamed_locs: None,
             },
             opts,
             out,

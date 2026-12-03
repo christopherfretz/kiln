@@ -64,6 +64,16 @@ pub struct MacroHazard {
     pub preprocessing: bool,
 }
 
+/// An executed `#line` or GNU linemarker directive in a file instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineReset {
+    /// Location of the directive's `#` token in its file instance.
+    pub directive: Loc,
+    /// First location where the reset presumed line number applies
+    /// (immediately after the directive's newline), in the same file instance.
+    pub effective: Loc,
+}
+
 /// The translation's macro states and the source locations they apply to.
 /// The record is transient and is built only for namespace-view source data.
 #[derive(Clone, Debug, Default)]
@@ -89,6 +99,8 @@ pub struct MacroHistory {
     /// Counter expansions by physical file, sorted by the byte offsets
     /// of their ends.
     pub counter_sites: FxHashMap<FileId, Vec<MacroHazard>>,
+    /// Executed `#line` / GNU linemarker directives, sorted by directive location.
+    pub line_resets: Vec<LineReset>,
     /// Identifier for the generated `namespace` token, if ever a macro.
     pub namespace_macro: Option<Symbol>,
     /// Identifier for the generated `inline` token, if ever a macro.
@@ -114,6 +126,30 @@ impl MacroHistory {
     pub fn hazards_after(&self, file: FileId, offset: u32) -> &[MacroHazard] {
         let Some(sites) = self.kept_hazards.get(&file) else { return &[] };
         &sites[sites.partition_point(|site| site.end <= offset)..]
+    }
+
+    /// Whether an executed `#line` or GNU linemarker directive in `site`'s own
+    /// file instance lies strictly after physical byte offset `edit_end` and
+    /// takes effect at or before `site.span.lo`, shielding `site` from line
+    /// shifts caused by edits at or before `edit_end`.
+    pub fn has_line_reset_between(&self, site: MacroHazard, edit_end: u32) -> bool {
+        self.has_line_reset_between_range(site.start, site.span.lo, edit_end)
+    }
+
+    /// Whether an executed `#line` or GNU linemarker directive in the file
+    /// instance of `site_lo` (at physical byte offset `start`) lies strictly
+    /// after physical byte offset `edit_end` and takes effect (after its
+    /// terminating newline) at or before `site_lo`.
+    pub fn has_line_reset_between_range(&self, start: u32, site_lo: Loc, edit_end: u32) -> bool {
+        if self.line_resets.is_empty() || edit_end >= start {
+            return false;
+        }
+        let Some(base_raw) = site_lo.to_raw().checked_sub(start) else {
+            return false;
+        };
+        let edit_loc = Loc::from_raw(base_raw + edit_end);
+        let i = self.line_resets.partition_point(|r| r.directive <= edit_loc);
+        self.line_resets.get(i).is_some_and(|r| r.effective <= site_lo)
     }
 
     /// Whether a counter expansion in any inclusion overlaps the given
