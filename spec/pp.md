@@ -1249,15 +1249,19 @@ source in this run.
 For a prebuilt module file or restored snapshot, source spelling also
 requires a buffer whose contents the source manager has verified
 against its disk file. File and argument results check the spelling
-buffer. Body and made results check the definition's buffer. Header
-unit import reads the file during include resolution, so the replay
-can reuse it when its contents match the capsule. Changed files and
-overlays matching a capsule have no verified disk spelling. A
-size-only capsule load could supply evidence by checking contents
-during load. A PCH metadata check alone provides no such evidence.
-A snapshot's lazy buffer can supply evidence once its load verifies
-the recorded content hash. The query performs no disk reads and
-stores no additional per-token data.
+buffer. Body and made results check the definition's buffer.
+`spelled_in` forces verification of a provisional buffer through
+`SourceManager::file_matches_disk`. The source manager caches the
+path-identity and content checks per file, including failed checks.
+A file needs at most one verification read. Reading the buffer before
+the query or querying a different location first gives the same result.
+
+Header-unit import reads the file during include resolution, so the
+replay can reuse it when its contents match the capsule. An overlay
+alone cannot verify a capsule's disk spelling. A size-only capsule
+load or PCH metadata validation alone supplies no content proof.
+Answers based on a provisional buffer give `Outside` if verification
+fails or is unavailable. The query stores no additional per-token data.
 
 **Conditionals** (`conds()`, `cond(c)`, dense `CondIx`; stage 2). One
 row per conditional directive, in the order the directives are met:

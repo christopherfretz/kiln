@@ -1519,8 +1519,11 @@ fn spelled_in_requires_verified_snapshot_spelling() {
     assert_eq!(engine.error_count(), 0);
     let snap = snapshot_with_record(&interner, &sm, &engine, &pp);
 
-    for disk in [original.to_owned(), original.replace('7', "8")] {
-        std::fs::write(&path, &disk).unwrap();
+    let edited = original.replace('7', "8");
+    for (disk, read_first) in
+        [(original, false), (original, true), (&edited, false), (&edited, true)]
+    {
+        std::fs::write(&path, disk).unwrap();
         let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
         let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
         let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
@@ -1546,16 +1549,19 @@ fn spelled_in_requires_verified_snapshot_spelling() {
             (body, SpelledIn::Body(def, sm.spelling_loc(body))),
             (made, SpelledIn::Made(rec.exp(exp).def, kind)),
         ];
-        for (loc, _) in checks {
-            assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Outside);
-        }
-        // The source manager verifies a lazy buffer when the compile reads it.
         let (file, _) = sm.offset_of(raw).unwrap();
-        let _ = sm.text(file);
-        for (loc, known) in checks {
+        let check = |(loc, known)| {
             let want = if disk == original { known } else { SpelledIn::Outside };
             assert_eq!(rec.spelled_in(&sm, loc), want);
+        };
+        if read_first {
+            let _ = sm.text(file);
+            checks.into_iter().rev().for_each(check);
+        } else {
+            checks.into_iter().for_each(check);
         }
+        let _ = sm.text(file);
+        checks.into_iter().for_each(check);
         assert_eq!(engine.error_count(), 0);
     }
     std::fs::remove_file(path).unwrap();

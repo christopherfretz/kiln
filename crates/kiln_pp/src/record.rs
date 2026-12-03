@@ -2285,8 +2285,8 @@ impl PpRecord {
     /// Follows each argument substitution to its input, preserving the exact
     /// byte offset for spellings in source files and macro replacement lists.
     /// `Body` and `Made` require a definition seen in a source file.
-    /// A recorded file buffer requires existing evidence that its bytes
-    /// match the disk file. This query performs no file reads.
+    /// A recorded file buffer must match the disk file in path and
+    /// content. The source manager verifies a provisional buffer once.
     /// Locations outside the record's source or unknown to `sm` are `Outside`.
     pub fn spelled_in(&self, sm: &SourceManager, loc: Loc) -> SpelledIn {
         let mut at = loc;
@@ -2295,11 +2295,10 @@ impl PpRecord {
                 // Spelling entries always refer to earlier locations.
                 Origin::Arg { from, .. } => at = from,
                 Origin::File(file)
-                    if self.spelling_has_current_source(sm, file)
-                        && matches!(
-                            self.inclusion_of(sm, file),
-                            IncContext::Main | IncContext::Inclusion(_)
-                        ) =>
+                    if matches!(
+                        self.inclusion_of(sm, file),
+                        IncContext::Main | IncContext::Inclusion(_)
+                    ) && self.spelling_has_current_source(sm, file) =>
                 {
                     return if at == loc { SpelledIn::File(file) } else { SpelledIn::Arg(file) };
                 }
@@ -3155,6 +3154,58 @@ mod tests {
             for raw in [0x7fff_ffff, u32::MAX] {
                 assert_eq!(r.spelled_in(&sm, Loc::from_raw(raw)), SpelledIn::Outside);
             }
+        }
+    }
+
+    #[test]
+    fn spelled_in_accepts_source_overlay_but_rejects_imported_overlay() {
+        use super::{
+            DefSource, IncContext, IncIx, IncKind, IncOutcome, NONE, PpRecord, PpRecordScope,
+            SpelledIn,
+        };
+        use kiln_source::{FileOrigin, Overlay, SourceManager, Span};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let path = std::env::temp_dir().join(format!("kiln-pp-wp4183-{}.h", std::process::id()));
+        let mut overlay = Overlay::new();
+        overlay.create(&path, Arc::from(b"int edited;\n".as_slice())).unwrap();
+        sm.set_overlay(Arc::new(overlay));
+        let header = sm.load_regular_file(&path).unwrap();
+        assert_eq!(sm.file_origin(header), FileOrigin::Overlay);
+
+        let main = sm.add_virtual("t.cpp", "#include \"h.h\"\nimport \"h.h\";\n".into()).unwrap();
+        let interner = kiln_lex::Interner::new();
+        let mut rec = PpRecord::new(interner.intern("__VA_OPT__"), PpRecordScope::Full);
+        rec.main_file = Some(main);
+        for (kind, start, name_offset) in
+            [(IncKind::Include, 0, 9), (IncKind::HeaderImport, 15, 22)]
+        {
+            let at = sm.loc(main, start);
+            let name = Span::new(sm.loc(main, name_offset), sm.loc(main, name_offset + 5));
+            let base = sm.add_inclusion(header, at).unwrap();
+            let index = rec.inclusion(
+                kind,
+                DefSource::File,
+                at,
+                name,
+                "\"h.h\"",
+                NONE,
+                NONE,
+                Provenance::EMPTY,
+                NONE,
+            );
+            let (outcome, expected) = if kind == IncKind::HeaderImport {
+                // Model a capsule replay instance without invoking the loader.
+                rec.set_inc_base(index, base);
+                (IncOutcome::Imported, SpelledIn::Outside)
+            } else {
+                (IncOutcome::Entered { base }, SpelledIn::File(base))
+            };
+            rec.set_inc_outcome(index, outcome, Some(header), None, &interner);
+            assert_eq!(rec.inclusion_of(&sm, base), IncContext::Inclusion(IncIx(index)));
+            assert!(sm.file_loc_has_current_text(base));
+            assert_eq!(rec.spelled_in(&sm, base), expected);
         }
     }
 
