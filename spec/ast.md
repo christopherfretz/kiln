@@ -8978,7 +8978,12 @@ Under a key, an entry has a row when its name bound during the key's
 substitution; an entry the substitution did not reach, or whose name
 did not bind, has none. A name that resolves to nothing fails the
 substitution (§18.14.3), so a committed key of the kinds other than
-`Satisfaction` has no unresolved row.
+`Satisfaction` has an unresolved row (`entity: None`, printed
+`(unresolved)`) only for a failing name written in a requirement (or
+requires-parameter) of a `requires`-expression: a failing requirement
+evaluates the `requires`-expression to `false` without failing the
+enclosing substitution, and requirements after the first failing
+requirement are never reached and stay rowless (WP-4254).
 
 #### 18.14.3 Key scopes
 
@@ -8997,7 +9002,9 @@ substitution in progress, each with a private row buffer
   to two row targets: the specialization `written_spec_key()` gives
   (§18.9.2, unchanged) and the key scope found by one walk from the
   innermost frame: a lambda substitution, a structured binding's
-  initializer and a requirement's instantiation are transparent; a frame
+  initializer, a requirement's instantiation, and a constraint
+  substitution whose entity is a `RequiresExprBody` (nested requirements
+  and requires-parameters) are transparent; a frame
   that owns a scope gives it; a constraint substitution continues
   outward only to the satisfaction check of the same entity; any other
   frame, every real instantiation included, ends the walk with none. A

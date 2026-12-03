@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4254)
+
+- A partial-specialization match completing through a `false`
+  `requires`-expression in its template arguments now commits its
+  `PartialMatch` substitution key and records `(unresolved)` keyed rows
+  for failing names inside requirements (and requires-parameters / nested
+  requirements) instead of poisoning the key scope, leaving unreached
+  subsequent requirements rowless and keeping `specs()` identical with
+  `-fkiln-written-ref-keys` on and off (`spec/ast.md` §18.14.2–§18.14.3;
+  `PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,

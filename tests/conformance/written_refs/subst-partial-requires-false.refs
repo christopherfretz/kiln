@@ -1,0 +1,62 @@
+30:11-30:12  type  'T' -> T@29:17 in=PP@30:8
+31:12-31:13  nns  'T' -> T@29:17 in=PP@30:8
+31:15-31:19  type  'Nope' -> (dependent) q=31:12 in=PP@30:8
+31:15-31:19  type  'Nope' -> (unresolved) key=partial:PP@30:8<S, false>
+31:15-31:19  type  'Nope' -> (unresolved) key=partial:PP@30:8<int, false>
+31:15-31:19  type  'Nope' -> HasAll::Nope@19:10 key=partial:PP@30:8<HasAll, true>
+32:12-32:13  nns  'T' -> T@29:17 in=PP@30:8
+32:15-32:16  type  'X' -> (dependent) q=32:12 in=PP@30:8
+32:15-32:16  type  'X' -> HasAll::X@20:10 key=partial:PP@30:8<HasAll, true>
+33:3-33:4  nns  'T' -> T@29:17 in=PP@30:8
+33:6-33:7  expr  'k' -> (dependent) q=33:3 in=PP@30:8
+33:6-33:7  expr  'k' -> HasAll::k@21:24 key=partial:PP@30:8<HasAll, true>
+30:8-30:10  spec-target  'PP' -> PP@26:35 in=PP@30:8
+44:11-44:12  type  'T' -> T@43:17 in=PE@44:8
+45:12-45:13  nns  'T' -> T@43:17 in=PE@44:8
+45:15-45:16  type  'X' -> (dependent) q=45:12 in=PE@44:8
+45:15-45:16  type  'X' -> S::X@12:10 key=partial:PE@44:8<S, false>
+46:3-46:4  nns  'T' -> T@43:17 in=PE@44:8
+46:6-46:13  expr  'missing' -> (dependent) q=46:3 in=PE@44:8
+46:6-46:13  expr  'missing' -> (unresolved) key=partial:PE@44:8<S, false>
+47:3-47:4  nns  'T' -> T@43:17 in=PE@44:8
+47:6-47:7  expr  'k' -> (dependent) q=47:3 in=PE@44:8
+44:8-44:10  spec-target  'PE' -> PE@40:35 in=PE@44:8
+57:11-57:12  type  'T' -> T@56:17 in=PN@57:8
+58:12-58:13  nns  'T' -> T@56:17 in=PN@57:8
+58:15-58:16  type  'X' -> (dependent) q=58:12 in=PN@57:8
+58:15-58:16  type  'X' -> S::X@12:10 key=partial:PN@57:8<S, false>
+59:12-59:13  nns  'T' -> T@56:17 in=PN@57:8
+59:15-59:16  expr  'k' -> (dependent) q=59:12 in=PN@57:8
+59:15-59:16  expr  'k' -> S::k@15:24 key=partial:PN@57:8<S, false>
+59:17-59:19  operator  '==' -> (dependent) in=PN@57:8 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+59:17-59:19  operator  '==' -> (builtin) key=partial:PN@57:8<S, false> how=builtin routes=none
+57:8-57:10  spec-target  'PN' -> PN@53:35 in=PN@57:8
+64:18-64:19  type  'S' -> S@11:8 in=static_assert@64:1
+64:15-64:17  nns  'PP' -> PP@26:35 in=static_assert@64:1
+64:29-64:30  expr  'v' -> PP<S, false>::v@35:24 q=64:15 in=static_assert@64:1
+65:15-65:17  nns  'PP' -> PP@26:35 in=static_assert@65:1
+65:31-65:32  expr  'v' -> PP<int, false>::v@35:24 q=65:15 in=static_assert@65:1
+66:18-66:24  type  'HasAll' -> HasAll@18:8 in=static_assert@66:1
+66:15-66:17  nns  'PP' -> PP@26:35 in=static_assert@66:1
+66:33-66:34  expr  'v' -> PP<HasAll, true>::v@35:24 q=66:15 in=static_assert@66:1
+67:18-67:19  type  'S' -> S@11:8 in=static_assert@67:1
+67:15-67:17  nns  'PE' -> PE@40:35 in=static_assert@67:1
+67:29-67:30  expr  'v' -> PE<S, false>::v@49:24 q=67:15 in=static_assert@67:1
+68:18-68:19  type  'S' -> S@11:8 in=static_assert@68:1
+68:15-68:17  nns  'PN' -> PN@53:35 in=static_assert@68:1
+68:29-68:30  expr  'v' -> PN<S, false>::v@61:24 q=68:15 in=static_assert@68:1
+keys  key=partial:PE@44:8<S, false> rows=2
+keys  key=partial:PE@44:8<S, false> root[0]=S
+keys  key=partial:PE@44:8<S, false> root[1]=requires { }
+keys  key=partial:PN@57:8<S, false> rows=3
+keys  key=partial:PN@57:8<S, false> root[0]=S
+keys  key=partial:PN@57:8<S, false> root[1]=requires { }
+keys  key=partial:PP@30:8<HasAll, true> rows=3
+keys  key=partial:PP@30:8<HasAll, true> root[0]=HasAll
+keys  key=partial:PP@30:8<HasAll, true> root[1]=requires { }
+keys  key=partial:PP@30:8<S, false> rows=1
+keys  key=partial:PP@30:8<S, false> root[0]=S
+keys  key=partial:PP@30:8<S, false> root[1]=requires { }
+keys  key=partial:PP@30:8<int, false> rows=1
+keys  key=partial:PP@30:8<int, false> root[0]=int
+keys  key=partial:PP@30:8<int, false> root[1]=requires { }

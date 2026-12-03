@@ -3190,3 +3190,104 @@ fn namespace_lookup_paths_round_trip_through_module_image() {
     assert_eq!(result.errors, 0, "{:?}", result.first_error);
     assert!(result.value.is_some());
 }
+
+/// WP-4254: a partial-specialization match completing through a `false`
+/// requires-expression in its arguments commits its key with `(unresolved)`
+/// keyed rows for failing requirements, keeps `specs()` identical with keys on
+/// vs off, and produces identical dumps across PCH snapshot vs replay.
+#[test]
+fn wp4254_false_requires_partial_match_round_trips_through_pch() {
+    let dir = scratch("wp4254-false-requires-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let main_cpp = dir.join("main.cpp");
+    let header_src = "\
+#pragma once
+struct S { struct X { int m; }; static constexpr int k = 1; };
+struct S2 { struct X { int m; }; static constexpr int k = 2; };
+template <class T, bool B> struct PP { static constexpr int v = 0; };
+template <class T> struct PP<T, requires { typename T::Nope; typename T::X; T::k; }> {
+  static constexpr int v = 1;
+};
+static_assert(PP<S, false>::v == 1);
+";
+    let main_src = "\
+static_assert(PP<S2, false>::v == 1);
+static_assert(PP<int, false>::v == 1);
+";
+    std::fs::write(&hdr, header_src).unwrap();
+    std::fs::write(&main_cpp, main_src).unwrap();
+    let hdr_s = hdr.to_str().unwrap();
+    let pch_s = pch.to_str().unwrap();
+    let main_s = main_cpp.to_str().unwrap();
+
+    // Direct (replay via -include) with keys on and off.
+    let direct_on = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            hdr_s,
+            main_s,
+        ],
+    );
+    assert_eq!(direct_on.code, 0, "direct keys on:\n{}", direct_on.stderr);
+    let direct_off = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            hdr_s,
+            main_s,
+        ],
+    );
+    assert_eq!(direct_off.code, 0, "direct keys off:\n{}", direct_off.stderr);
+    assert_eq!(
+        compare_keys_dump(&direct_off.stdout, &direct_on.stdout),
+        Ok(()),
+        "keys on vs off must keep non-key dump identical"
+    );
+    assert!(
+        direct_on.stdout.contains("key=partial:PP@") && direct_on.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch key with (unresolved) row:\n{}",
+        direct_on.stdout
+    );
+
+    // Build PCH snapshot with keys on and consume from main.cpp.
+    let build = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-o",
+            pch_s,
+            hdr_s,
+        ],
+    );
+    assert_eq!(build.code, 0, "pch build:\n{}", build.stderr);
+    let snap = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            pch_s,
+            main_s,
+        ],
+    );
+    assert_eq!(snap.code, 0, "pch snapshot:\n{}", snap.stderr);
+    assert_eq!(direct_on.stdout, snap.stdout, "PCH snapshot dump must match direct replay dump");
+}

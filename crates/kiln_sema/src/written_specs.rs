@@ -471,11 +471,20 @@ impl Sema<'_, '_> {
                     last_naming.or(nns_class),
                 );
             }
-            // A substitution failure records nothing (§18.9.3); the
-            // substitution a key scope records fails.
+            // A substitution failure records nothing in `specs()` (§18.9.3);
+            // inside a requirement of a `requires`-expression it records an
+            // `(unresolved)` keyed row instead of poisoning the key scope
+            // (WP-4254, §18.14.2).
             Target::Unresolved if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_poison(k);
+                    self.key_scope_unresolved_or_poison(w, k);
+                    if self.in_requirement_for_scope(k) {
+                        self.note_written_spec_qualifiers(
+                            w,
+                            RowKeys { spec: None, key: Some(k), miss: None },
+                            nns,
+                        );
+                    }
                 }
                 return;
             }
@@ -529,7 +538,18 @@ impl Sema<'_, '_> {
             }
             return;
         };
-        if self.inst.stack.is_sfinae() || self.diags.error_count() <= errors {
+        if self.inst.stack.is_sfinae() {
+            if self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0 {
+                let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
+                if let Some(k) = keys.key
+                    && self.in_requirement_for_scope(k)
+                {
+                    self.key_scope_unresolved_or_poison(w, k);
+                }
+            }
+            return;
+        }
+        if self.diags.error_count() <= errors {
             return;
         }
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
@@ -693,14 +713,7 @@ impl Sema<'_, '_> {
             return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
         }
         let rebuild = self.written_current_instantiation_rebuild();
-        if !self.ast.written_refs.subst_keys_on()
-            && self
-                .inst
-                .stack
-                .frames
-                .last()
-                .is_some_and(|f| f.kind == FrameKind::PartialSpecDeduction)
-        {
+        if !self.ast.written_refs.subst_keys_on() && self.in_partial_spec_deduction() {
             return MissingSpecRow::Exempt(SpecExemption::PartialSpecDeductionWithoutKeys);
         }
         let owner = self
@@ -770,10 +783,20 @@ impl Sema<'_, '_> {
             return;
         };
         let keys = self.written_row_keys(w, Some(node));
-        // A substitution failure records nothing (§18.9.3).
+        // A substitution failure records nothing in `specs()` (§18.9.3);
+        // inside a requirement of a `requires`-expression it records an
+        // `(unresolved)` keyed row instead of poisoning the key scope
+        // (WP-4254, §18.14.2).
         if entity.is_none() && self.inst.stack.is_sfinae() {
             if let Some(k) = keys.key {
-                self.key_scope_poison(k);
+                self.key_scope_unresolved_or_poison(w, k);
+                if self.in_requirement_for_scope(k) {
+                    self.note_written_spec_qualifiers(
+                        w,
+                        RowKeys { spec: None, key: Some(k), miss: None },
+                        nns,
+                    );
+                }
             }
             return;
         }
@@ -940,8 +963,8 @@ impl Sema<'_, '_> {
     /// substitution a key scope records.
     fn drop_written_spec_pending(&mut self, x: ExprId) {
         let _ = self.ast.written_refs.take_spec_outcome(x);
-        if let Some((_, k)) = self.ast.written_refs.take_subst_pending(x) {
-            self.key_scope_poison(k);
+        if let Some((w, k)) = self.ast.written_refs.take_subst_pending(x) {
+            self.key_scope_unresolved_or_poison(w, k);
         }
     }
 
@@ -1245,7 +1268,7 @@ impl Sema<'_, '_> {
             row.udir = self.ast.written_refs.pattern_udir(w, key);
         }
         let key = match keys.key {
-            Some(k) if entity.is_none() && !builtin => {
+            Some(k) if entity.is_none() && !builtin && !self.in_requirement_for_scope(k) => {
                 self.key_scope_poison(k);
                 None
             }

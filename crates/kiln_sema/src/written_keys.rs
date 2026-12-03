@@ -333,6 +333,73 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the innermost non-transparent instantiation frame is a
+    /// `PartialSpecDeduction` (matching [`Self::written_key_owner`]'s
+    /// transparent frames: lambdas, binding initializers, requirements, and
+    /// `RequiresExprBody` constraint substitutions; WP-4254).
+    pub(crate) fn in_partial_spec_deduction(&self) -> bool {
+        for f in self.inst.stack.frames.iter().rev() {
+            if f.kind == FrameKind::PartialSpecDeduction {
+                return true;
+            }
+            match f.kind {
+                FrameKind::LambdaSubstitution
+                | FrameKind::BindingInit
+                | FrameKind::RequirementInstantiation => {}
+                k if k.is_constraint_substitution()
+                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether the current substitution is inside a requirement (or parameter
+    /// list) of a `requires`-expression owned by `scope` (WP-4254, spec/ast.md
+    /// §18.14.2): a substitution failure there settles the requirement to
+    /// `false` without failing the enclosing substitution, so `scope` records
+    /// an `(unresolved)` keyed row instead of poisoning.
+    pub(crate) fn in_requirement_for_scope(&self, scope: ScopeRef) -> bool {
+        for f in self.inst.stack.frames.iter().rev() {
+            if f.key_scope == scope.index + 1 {
+                return false;
+            }
+            if f.kind == FrameKind::RequirementInstantiation
+                || (f.kind.is_constraint_substitution()
+                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody)
+            {
+                return true;
+            }
+            match f.kind {
+                FrameKind::LambdaSubstitution | FrameKind::BindingInit => {}
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Records an `(unresolved)` keyed row for `w` in `scope` when `scope` is
+    /// evaluating a requirement of a `requires`-expression (WP-4254); otherwise
+    /// poisons `scope`. Never touches `specs()`.
+    pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
+        if self.in_requirement_for_scope(scope) {
+            let row = SubstRef {
+                entry: w,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: kiln_ast::written_refs::RefLookup::None,
+            };
+            let _ = self.key_scope_push(scope, row);
+        } else {
+            self.key_scope_poison(scope);
+        }
+    }
+
     /// Stops the scopes open now from recording until
     /// [`Self::key_scope_resume`] (§18.14.3: a suspension is a depth). A
     /// scope opened meanwhile records as usual.
@@ -415,6 +482,8 @@ impl Sema<'_, '_> {
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation => {}
+                k if k.is_constraint_substitution()
+                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
                 _ => return None,
             }
@@ -755,6 +824,41 @@ mod tests {
             s.ast.written_refs.set_keys_on(false);
             assert!(s.key_scope_open(SubstKind::Alias, t, args, 0, None).is_none());
             let _ = ArgListId::new(1);
+        });
+    }
+
+    /// WP-4254 (§18.14.2): a lookup failure inside `RequirementInstantiation`
+    /// records an `(unresolved)` keyed row instead of poisoning the enclosing
+    /// scope; outside a requirement it still poisons.
+    #[test]
+    fn requirement_failure_records_unresolved_instead_of_poisoning() {
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let w1 = entry(s);
+            let w2 = entry(s);
+            let args = s.ast.types.arg_list(&[]);
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, args, 0, Some(args)).unwrap();
+            let k = sref(s, id.0);
+            assert!(!s.in_requirement_for_scope(k));
+            assert!(s.push_inst_frame(FrameKind::RequirementInstantiation, t, t, Loc::INVALID));
+            assert!(s.in_requirement_for_scope(k));
+            s.key_scope_unresolved_or_poison(w1, k);
+            s.pop_inst_frame();
+            let committed = s.key_scope_close(id, true).expect("requirement failure commits");
+            let rows = s.ast.written_refs.subst_rows(committed);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].entry, w1);
+            assert_eq!(rows[0].entity, None);
+            assert_eq!(rows[0].flags, 0);
+            // Outside a requirement, the same helper still poisons.
+            let args2 =
+                s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(kiln_ast::QualType::INT)]);
+            let id2 = s.key_scope_open(SubstKind::PartialMatch, t, args2, 0, Some(args2)).unwrap();
+            let k2 = sref(s, id2.0);
+            s.key_scope_unresolved_or_poison(w2, k2);
+            assert_eq!(s.key_scope_close(id2, true), None, "outside requirement poisons");
+            s.pop_inst_frame();
         });
     }
 }

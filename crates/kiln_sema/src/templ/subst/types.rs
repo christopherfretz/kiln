@@ -844,7 +844,13 @@ impl Substituter<'_, '_, '_> {
                     self.rebuilt_still_dependent(q, loc, r);
                     return Ok(r);
                 }
-                let ctx = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc))?;
+                let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
+                    if self.sema.inst.stack.is_sfinae() {
+                        let loc = self.written(WrittenKey::Type(q), loc);
+                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                    }
+                    return Err(SubstFail);
+                };
                 // Diagnosed at the name as written (§5.8).
                 let loc = self.written(WrittenKey::Type(q), loc);
                 if matches!(
@@ -865,6 +871,9 @@ impl Substituter<'_, '_, '_> {
                     kiln_ast::names::DeclName::ident(name),
                     loc,
                 ) {
+                    if self.sema.inst.stack.is_sfinae() {
+                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                    }
                     return Err(SubstFail);
                 }
                 let Some(&d) = found.decls.first() else {
@@ -1154,10 +1163,25 @@ impl Substituter<'_, '_, '_> {
                 // `T::template X<args>` ([temp.names]/5): the member
                 // template of the substituted class, diagnosed at `X`.
                 // A non-class qualifier is diagnosed at the `T` (§5.8).
-                let ctx = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc))?;
+                let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
+                    if self.sema.inst.stack.is_sfinae() {
+                        let loc = self.written(WrittenKey::Type(q), loc);
+                        if !as_nns || self.has_spec_type_node(q, loc) {
+                            self.note_spec_type(q, loc, None, None, Some(n), None);
+                        }
+                    }
+                    return Err(SubstFail);
+                };
                 let loc = self.written(WrittenKey::Type(q), loc);
                 self.dtor_template_name = no_kw;
-                let d = self.member_template_named(n, name, loc)?;
+                let Ok(d) = self.member_template_named(n, name, loc) else {
+                    if self.sema.inst.stack.is_sfinae()
+                        && (!as_nns || self.has_spec_type_node(q, loc))
+                    {
+                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                    }
+                    return Err(SubstFail);
+                };
                 if !as_nns {
                     self.ctor_name_despite_keyword(n, name, true, loc);
                 }
