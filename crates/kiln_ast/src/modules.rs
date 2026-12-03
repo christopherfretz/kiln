@@ -167,36 +167,30 @@ impl ModuleTable {
         u.merged.get(k).is_some_and(|&(lo, _)| lo <= i)
     }
 
-    /// True if unit `unit` is a header unit reached from the main unit
-    /// (unit 0) through header-unit imports alone, without passing
-    /// through any imported named-module unit. A header unit reached
-    /// only through an imported named-module unit has its
-    /// internal-linkage dynamic initializers run by that named module's
-    /// `_ZGIW` instead of this unit.
-    pub fn is_main_header_unit(&self, unit: u16) -> bool {
-        if unit == 0
-            || !self.units.get(usize::from(unit)).is_some_and(|u| u.kind == UnitKind::Header)
-        {
-            return false;
-        }
+    /// Per unit: true if the unit is a header unit reached from the main
+    /// unit (unit 0) through header-unit imports alone, without passing
+    /// through any imported named-module unit. A header unit reached only
+    /// through an imported named-module unit has its internal-linkage
+    /// dynamic initializers run by that named module's `_ZGIW` instead of
+    /// this unit (WP-4143, WP-4165).
+    pub fn main_header_units(&self) -> Vec<bool> {
         let n = self.units.len();
-        let mut seen = vec![false; n];
+        let mut reachable = vec![false; n];
+        if n <= 1 {
+            return reachable;
+        }
         let mut stack = vec![0usize];
-        seen[0] = true;
         while let Some(cur) = stack.pop() {
             for (k, _) in &self.units[cur].imports {
                 let Some(v) = self.unit_by_key(k) else { continue };
                 let vi = usize::from(v);
-                if vi < n && !seen[vi] && self.units[vi].kind == UnitKind::Header {
-                    if v == unit {
-                        return true;
-                    }
-                    seen[vi] = true;
+                if vi != 0 && vi < n && !reachable[vi] && self.units[vi].kind == UnitKind::Header {
+                    reachable[vi] = true;
                     stack.push(vi);
                 }
             }
         }
-        false
+        reachable
     }
 
     /// Heap bytes.
@@ -251,5 +245,80 @@ mod tests {
         // A change at the same index replaces the previous one.
         t.set_owner_from(DeclId::new(30), b);
         assert_eq!(t.owner(DeclId::new(31)), b);
+    }
+
+    #[test]
+    fn main_header_units_reachability() {
+        let mut empty = ModuleTable::default();
+        assert!(empty.main_header_units().is_empty());
+        empty.units.push(UnitInfo::default());
+        assert_eq!(empty.main_header_units(), vec![false]);
+
+        // Graph:
+        //   unit 0 (main) -> imports "h_dir", "m"
+        //   unit 1 ("h_dir", Header) -> imports "h_chain", "h_diamond"
+        //   unit 2 ("h_chain", Header) -> imports "h_dir" (cycle)
+        //   unit 3 ("m", Interface) -> imports "h_mod_only", "h_diamond"
+        //   unit 4 ("h_mod_only", Header) -> imports "h_mod_sub"
+        //   unit 5 ("h_mod_sub", Header)
+        //   unit 6 ("h_diamond", Header)
+        let t = ModuleTable {
+            units: vec![
+                UnitInfo {
+                    kind: UnitKind::NonModule,
+                    imports: vec![("\"h_dir".into(), false), ("m".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_dir".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_chain".into(), true), ("\"h_diamond".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_chain".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_dir".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "m".into(),
+                    kind: UnitKind::Interface,
+                    module: Some("m".into()),
+                    imports: vec![("\"h_mod_only".into(), true), ("\"h_diamond".into(), true)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_mod_only".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_mod_sub".into(), true)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_mod_sub".into(),
+                    kind: UnitKind::Header,
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_diamond".into(),
+                    kind: UnitKind::Header,
+                    ..UnitInfo::default()
+                },
+            ],
+            active: true,
+            ..ModuleTable::default()
+        };
+        assert_eq!(
+            t.main_header_units(),
+            vec![
+                false, // 0: main
+                true,  // 1: h_dir (direct header import)
+                true,  // 2: h_chain (transitive through h_dir)
+                false, // 3: m (named module)
+                false, // 4: h_mod_only (only through named module m)
+                false, // 5: h_mod_sub (only through h_mod_only via m)
+                true,  // 6: h_diamond (reached through h_dir as well as m)
+            ]
+        );
     }
 }

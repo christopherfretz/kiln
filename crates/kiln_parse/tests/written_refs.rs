@@ -5020,13 +5020,19 @@ template void f2<int>();
             .map(|(id, _)| id)
             .expect("operator== on line 13");
         let ga2_flag = entry_at(t, sm, (13, 68));
-        for (label, id) in [("pred(V{})", ga2_pred), ("V{} == V{}", ga2_eq), ("V::flag", ga2_flag)]
-        {
-            let owners: Vec<_> = t.specs_of(id).map(|(_, r)| spec_name(r.spec)).collect();
-            assert!(
-                owners.is_empty(),
-                "alias-synthesis-resolved {label} must not be stolen by f2<int>: {owners:?}"
-            );
+        for (id, entity_lc) in [(ga2_pred, pred_a), (ga2_eq, eq_a), (ga2_flag, flag_a)] {
+            let rows: Vec<_> = t
+                .specs_of(id)
+                .map(|(_, r)| {
+                    let e = r.entity.expect("entity");
+                    (
+                        line_col(sm, ast.decls.get(e).loc()),
+                        spec_name(r.spec),
+                        ast.decls.get(r.spec).kind(),
+                    )
+                })
+                .collect();
+            assert_eq!(rows, [(entity_lc, "GA2".to_owned(), K::TypeAliasTemplate)]);
         }
     });
 }
