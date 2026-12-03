@@ -1794,23 +1794,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> Option<DeclId> {
         let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
-        let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
-        let after_inst = match info.kind {
-            SpecKind::ImplicitInstantiation => used,
-            SpecKind::ExplicitInstantiationDeclaration
-            | SpecKind::ExplicitInstantiationDefinition => true,
-            SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
-        };
-        if after_inst {
-            // [temp.expl.spec]/7.
-            let explicit = u32::from(info.kind != SpecKind::ImplicitInstantiation);
-            let at = self.member_use_loc(m, info.point_of_instantiation);
-            let note = self.diag(DiagId::note_instantiation_required_here, at).arg(explicit);
-            let e = self
-                .diag(DiagId::sema_spec_after_instantiation, name_loc)
-                .arg(self.decl_name_str(self.ast.decls.get(m).name()))
-                .with_note(note);
-            self.emit(e);
+        if !self.check_member_function_specialization(m, info, name_loc) {
             return None;
         }
         // An implicit `operator==` ([class.compare.default]/4) or an
@@ -1913,6 +1897,36 @@ impl Sema<'_, '_> {
         Some(replaced_deferred)
     }
 
+    /// [temp.expl.spec]/7: each explicit specialization of a member
+    /// function must precede the first use that instantiates its definition.
+    fn check_member_function_specialization(
+        &mut self,
+        m: DeclId,
+        info: kiln_ast::templates::MemberSpecInfo,
+        name_loc: Loc,
+    ) -> bool {
+        let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
+        let after_inst = match info.kind {
+            SpecKind::ImplicitInstantiation => used,
+            SpecKind::ExplicitInstantiationDeclaration
+            | SpecKind::ExplicitInstantiationDefinition => true,
+            SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
+        };
+        if after_inst {
+            // [temp.expl.spec]/7.
+            let explicit = u32::from(info.kind != SpecKind::ImplicitInstantiation);
+            let at = self.member_use_loc(m, info.point_of_instantiation);
+            let note = self.diag(DiagId::note_instantiation_required_here, at).arg(explicit);
+            let e = self
+                .diag(DiagId::sema_spec_after_instantiation, name_loc)
+                .arg(self.decl_name_str(self.ast.decls.get(m).name()))
+                .with_note(note);
+            self.emit(e);
+            return false;
+        }
+        true
+    }
+
     /// After `template<>`, an out-of-line redeclaration `p` of a
     /// constructor, destructor, conversion function, or `operator=` of an
     /// implicit class template specialization explicitly specializes it
@@ -1920,11 +1934,11 @@ impl Sema<'_, '_> {
     /// pattern (clang `CheckMemberSpecialization`). Static data members go
     /// through `act_on_explicit_member_var_spec`. Returns false after
     /// diagnosing [temp.expl.spec]/7 (explicit specialization after
-    /// instantiation). The head is consumed: the declarations in the body
-    /// that follows are not under it.
+    /// instantiation). The head is consumed before the body is parsed.
     pub(crate) fn mark_member_explicit_spec(
         &mut self,
         p: DeclId,
+        d: &Declarator,
         is_dtor: bool,
         name_loc: Loc,
     ) -> bool {
@@ -1979,6 +1993,9 @@ impl Sema<'_, '_> {
                 .with_note(note);
             self.emit(e);
             return false;
+        }
+        if self.kind_of(first) == DeclKind::CXXConstructor {
+            self.check_spec_default_args(p, d, first);
         }
         if info.kind == SpecKind::ImplicitInstantiation {
             self.ast.templates.update_member_spec(i, |x| {

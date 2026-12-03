@@ -682,7 +682,7 @@ impl Sema<'_, '_> {
                 }
                 Some(p) => {
                     if !(self.at_explicit_head() && self.templ.explicit_inst.is_some()) {
-                        if !self.mark_member_explicit_spec(p, shape == Shape::Dtor, sloc) {
+                        if !self.mark_member_explicit_spec(p, d, shape == Shape::Dtor, sloc) {
                             return None;
                         }
                         if let Some((id, sel)) = self.defaulted_member_definition(p) {

@@ -21,6 +21,7 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
+use crate::decl::MergedDefault;
 use crate::declspec::{Chunk, Declarator, DefaultArg, ParamInfo};
 use crate::scope::{Scope, ScopeKind};
 
@@ -581,7 +582,7 @@ impl Sema<'_, '_> {
     /// The default arguments of lambda parameters `params`, checking
     /// that every parameter after one with a default argument has one
     /// too ([dcl.fct.default]/4).
-    fn lambda_default_args(&mut self, params: &[ParamInfo]) -> Vec<Option<ExprId>> {
+    fn lambda_default_args(&mut self, params: &[ParamInfo]) -> Vec<MergedDefault> {
         if let Some(first) = params.iter().position(|p| p.default_arg != DefaultArg::None) {
             for p in params.iter().skip(first + 1) {
                 if p.default_arg != DefaultArg::None
@@ -602,8 +603,8 @@ impl Sema<'_, '_> {
         params
             .iter()
             .map(|p| match p.default_arg {
-                DefaultArg::Parsed(e) => Some(e),
-                _ => None,
+                DefaultArg::Parsed(e) => MergedDefault::Parsed(e),
+                _ => MergedDefault::None,
             })
             .collect()
     }
