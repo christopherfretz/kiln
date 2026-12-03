@@ -1560,25 +1560,33 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         if layout {
-            let starts = (0..cf.new_ns.len() as u32)
-                .map(NsRef::New)
-                .chain(cf.rehome_ns.iter().map(|&(d, _)| NsRef::Real(v.ns_primary(d))));
-            for s in starts {
-                let mut seen = vec![s];
-                let mut cur = s;
-                while let Some(p) = v.parent(cur) {
-                    if seen.contains(&p) {
-                        return Err(NsViewError::ParentCycle(p));
-                    }
-                    seen.push(p);
-                    cur = p;
-                }
-            }
+            v.check_parent_cycles()?;
             v.check_layout_names()?;
         }
         v.check_plain_runs()?;
         v.check_macro_state(None)?;
         Ok(v)
+    }
+
+    /// Refuses ([`NsViewError::ParentCycle`]) a namespace the view
+    /// creates or re-homes whose parent chain returns to itself.
+    fn check_parent_cycles(&self) -> Result<(), NsViewError> {
+        let cf = self.cf;
+        let starts = (0..cf.new_ns.len() as u32)
+            .map(NsRef::New)
+            .chain(cf.rehome_ns.iter().map(|&(d, _)| NsRef::Real(self.ns_primary(d))));
+        for s in starts {
+            let mut seen = vec![s];
+            let mut cur = s;
+            while let Some(p) = self.parent(cur) {
+                if seen.contains(&p) {
+                    return Err(NsViewError::ParentCycle(p));
+                }
+                seen.push(p);
+                cur = p;
+            }
+        }
+        Ok(())
     }
 
     /// Refuses ([`NsViewError::Unanswerable`]) a namespace the view
