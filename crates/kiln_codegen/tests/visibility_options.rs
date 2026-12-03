@@ -163,3 +163,113 @@ int use_declarations() { return by_attr() + by_flag() + local; }
         assert_eq!(f.visibility, expected, "{name}");
     }
 }
+
+/// WP-4098: `#pragma GCC visibility push(...)` does not apply to explicit
+/// instantiations; both `VisibilityQuery` and emitted LLVM IR agree across
+/// default and `-fvisibility=hidden` at both clang 19 and clang 22.
+#[test]
+fn explicit_instantiation_ignores_pragma_visibility() {
+    let sm = SourceManager::new();
+    let file = sm
+        .add_virtual(
+            "explicit_inst_vis.cpp",
+            r#"template <class T> struct TV {
+  void f() {}
+  struct Inner { void im() {} };
+  static int s;
+};
+template <class T> int TV<T>::s = 1;
+#pragma GCC visibility push(hidden)
+template struct TV<int>;
+#pragma GCC visibility pop
+#pragma GCC visibility push(protected)
+template struct TV<long>;
+#pragma GCC visibility pop
+#pragma GCC visibility push(default)
+template struct TV<short>;
+#pragma GCC visibility pop
+
+template <class T> struct TVMem {
+  struct Inner { void im() {} };
+};
+#pragma GCC visibility push(hidden)
+template struct TVMem<int>::Inner;
+#pragma GCC visibility pop
+
+template <class T> struct AttrInst { void f() {} };
+template struct __attribute__((visibility("default"))) AttrInst<int>;
+
+template <class T> struct SpecC { void f() {} };
+#pragma GCC visibility push(hidden)
+template <> struct SpecC<int> { void f() {} };
+#pragma GCC visibility pop
+void use_spec() { SpecC<int>{}.f(); }
+"#
+            .to_owned(),
+        )
+        .unwrap();
+    let interner = Arc::new(Interner::new());
+    let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let target = Target::for_arch(Arch::X86_64);
+    let mut tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &diags,
+        target.clone(),
+        &ParseOptions::default(),
+        ConstexprLimits::default(),
+    );
+    assert_eq!(diags.error_count(), 0);
+    let llvm_vis = |v| match v {
+        AstVisibility::Default => Visibility::Default,
+        AstVisibility::Hidden => Visibility::Hidden,
+        AstVisibility::Protected => Visibility::Protected,
+    };
+    for (flag_vis, clang_compat) in [
+        (Visibility::Default, 22),
+        (Visibility::Default, 19),
+        (Visibility::Hidden, 22),
+        (Visibility::Hidden, 19),
+    ] {
+        let opts = CodegenOptions {
+            visibility: flag_vis,
+            type_visibility: flag_vis,
+            clang_compat,
+            ..CodegenOptions::default()
+        };
+        let module = emit(&mut tu.ast, &mut tu.oven, &target, &opts).expect("lowering");
+        let query = VisibilityQuery::new(&tu.ast, visibility_options(&opts));
+        let expected_inst = flag_vis;
+        for (sym, want) in [
+            ("_ZN2TVIiE1fEv", expected_inst),
+            ("_ZN2TVIlE1fEv", expected_inst),
+            ("_ZN2TVIsE1fEv", expected_inst),
+            ("_ZN5TVMemIiE5Inner2imEv", expected_inst),
+            ("_ZN8AttrInstIiE1fEv", Visibility::Default),
+            ("_ZN5SpecCIiE1fEv", Visibility::Hidden),
+        ] {
+            let (_, f) = module.functions().find(|(_, f)| f.name() == sym).unwrap();
+            assert_eq!(f.visibility, want, "sym={sym} flag={flag_vis:?} compat={clang_compat}");
+        }
+        // AST VisibilityQuery on the explicit instantiation specializations matches IR.
+        for d in tu.ast.decls.ids() {
+            if let Some((_, spec)) = tu.ast.spec_info(d)
+                && spec.kind == kiln_ast::templates::SpecKind::ExplicitInstantiationDefinition
+                && tu
+                    .ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|id| interner.as_str(id) == "TV")
+            {
+                assert_eq!(
+                    llvm_vis(query.visibility(d)),
+                    expected_inst,
+                    "AST query mismatch on TV explicit inst (flag={flag_vis:?} compat={clang_compat})"
+                );
+            }
+        }
+    }
+}

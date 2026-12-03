@@ -907,10 +907,9 @@ mod behaviour {
     }
 
     /// Prefixes that end with open state: carried exactly (a `push_macro`
-    /// whose pop is in the main file, `#pragma pack(push)`, `#pragma GCC
-    /// visibility push`) or refused at the producer with a `-v` note (a
-    /// global module fragment's `module;`); a header ending inside `#if` is
-    /// an error, so there is no PCH.
+    /// whose pop is in the main file, `#pragma pack(push)`) or refused at
+    /// the producer with a `-v` note (a global module fragment's `module;`);
+    /// a header ending inside `#if` is an error, so there is no PCH.
     #[test]
     fn open_state_at_the_end_of_the_prefix() {
         let d = scratch("open");
@@ -920,13 +919,13 @@ mod behaviour {
                 (
                     "p.h",
                     "#define LEVEL 1\n#pragma push_macro(\"LEVEL\")\n#undef LEVEL\n#define LEVEL 2\n\
-                     #pragma pack(push, 1)\n#pragma GCC visibility push(hidden)\n",
+                     #pragma pack(push, 1)\n",
                 ),
                 (
                     "m.cpp",
-                    "struct S { char c; int i; };\nint hidden_fn() { return LEVEL; }\n\
-                     #pragma GCC visibility pop\n#pragma pack(pop)\n#pragma pop_macro(\"LEVEL\")\n\
-                     int shown() { return LEVEL * 10 + (int)sizeof(S) + hidden_fn(); }\n",
+                    "struct S { char c; int i; };\nint packed_fn() { return LEVEL; }\n\
+                     #pragma pack(pop)\n#pragma pop_macro(\"LEVEL\")\n\
+                     int shown() { return LEVEL * 10 + (int)sizeof(S) + packed_fn(); }\n",
                 ),
                 ("gmf.h", "module;\n"),
                 ("if.h", "#if 1\nint x;\n"),
@@ -948,7 +947,7 @@ mod behaviour {
         };
         let (rl, sl) = (out(&["-fno-kiln-pch-snapshot"], "r.ll"), out(&[], "s.ll"));
         assert_eq!(sl, rl);
-        assert!(sl.contains("define hidden noundef i32 @_Z9hidden_fnv()"), "{sl}");
+        assert!(sl.contains("define dso_local noundef i32 @_Z9packed_fnv()"), "{sl}");
         assert!(sl.contains("ret i32 2"), "{sl}");
         assert!(sl.contains("define dso_local noundef i32 @_Z5shownv()"), "{sl}");
         let o = kiln(
@@ -964,6 +963,85 @@ mod behaviour {
         assert_eq!(o.code, 1);
         assert!(o.stderr.contains("unterminated conditional directive"), "{}", o.stderr);
         assert!(!d.join("if.h.pch").exists());
+    }
+
+    /// WP-4099: `#pragma GCC visibility push(...)` does not carry across a
+    /// PCH boundary in either snapshot or replay mode (matching clang 19/22).
+    /// Declarations inside the PCH keep their pushed visibility, consumer
+    /// declarations do not inherit it, and `#pragma GCC visibility pop` in
+    /// the consumer produces `#pragma visibility pop with no matching
+    /// #pragma visibility push`.
+    #[test]
+    fn pragma_visibility_not_carried_across_pch() {
+        let d = scratch("vis_boundary");
+        write(
+            &d,
+            &[
+                (
+                    "p.h",
+                    "#pragma once\n\
+                     #pragma GCC visibility push(hidden)\n\
+                     struct H { void f() {} };\n\
+                     template <class T> struct HT { void g() {} };\n",
+                ),
+                (
+                    "nopop.cpp",
+                    "void vis_fn() {}\n\
+                     int main() { H h; h.f(); HT<int> t; t.g(); vis_fn(); }\n",
+                ),
+                (
+                    "pop.cpp",
+                    "void vis_fn() {}\n\
+                     #pragma GCC visibility pop\n\
+                     int main() { vis_fn(); }\n",
+                ),
+                (
+                    "leading_pop.cpp",
+                    "#pragma GCC visibility pop\n\
+                     void vis_fn() {}\n",
+                ),
+                ("extra.h", "void extra_fn() {}\n"),
+                ("with_extra.cpp", "int main() { extra_fn(); }\n"),
+            ],
+        );
+        produce(&d, &["-std=c++20"], "c++-header", "p.h", "p.pch");
+
+        // 1. Consumer without pop: PCH entities stay hidden, consumer entities are default.
+        let emit_ir = |extra: &[&str], src: &str, f: &str| {
+            let mut a =
+                vec!["-std=c++20", "-include-pch", "p.pch", "-S", "-emit-llvm", src, "-o", f];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), !extra.contains(&"-fno-kiln-pch-snapshot"), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+        let rl = emit_ir(&["-fno-kiln-pch-snapshot"], "nopop.cpp", "r.ll");
+        let sl = emit_ir(&[], "nopop.cpp", "s.ll");
+        assert_eq!(sl, rl);
+        assert!(sl.contains("define dso_local void @_Z6vis_fnv()"), "{sl}");
+        assert!(sl.contains("define linkonce_odr hidden void @_ZN1H1fEv("), "{sl}");
+        assert!(sl.contains("define linkonce_odr hidden void @_ZN2HTIiE1gEv("), "{sl}");
+
+        // 2. Consumer extra `-include` after `-include-pch`: also does not inherit PCH push.
+        let erl =
+            emit_ir(&["-fno-kiln-pch-snapshot", "-include", "extra.h"], "with_extra.cpp", "er.ll");
+        let esl = emit_ir(&["-include", "extra.h"], "with_extra.cpp", "es.ll");
+        assert_eq!(esl, erl);
+        assert!(esl.contains("define dso_local void @_Z8extra_fnv()"), "{esl}");
+
+        // 3. Consumer `#pragma GCC visibility pop` (after a decl and at column 1):
+        //    both snapshot and replay emit clang's unmatched pop error.
+        for (src, line) in [("pop.cpp", 2), ("leading_pop.cpp", 1)] {
+            let (r, s) = both(&d, &["-std=c++20"], "p.pch", &["-fsyntax-only", src]);
+            assert!(restored(&s), "{}", s.stderr);
+            assert_eq!((r.code, s.code), (1, 1), "r={}\ns={}", r.stderr, s.stderr);
+            assert_eq!(diags(&s), diags(&r));
+            let want = format!(
+                "{src}:{line}:13: error: #pragma visibility pop with no matching #pragma visibility push"
+            );
+            assert!(diags(&s).contains(&want), "got:\n{}", diags(&s));
+        }
     }
 
     /// The `-MD` list (spec/driver.md "Dependency output"): with

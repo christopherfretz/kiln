@@ -183,25 +183,27 @@ impl Sema<'_, '_> {
 
     /// The visibility attributes of declaration `decl` against its
     /// previous declarations (clang `mergeDeclAttributes`), then the
-    /// `#pragma GCC visibility` in effect: an attribute after the
-    /// definition when the definition has none is ignored with a warning
-    /// (`warn_attribute_precede_definition`); one that differs from a
-    /// previous declaration's is `err_mismatched_visibility` and the
-    /// previous one is kept. A namespace-scope function or variable with
-    /// external linkage, or a class (`tag`), that has no visibility
-    /// attribute here or on a previous declaration takes the pragma's
-    /// as an implicit attribute.
+    /// `#pragma GCC visibility` in effect (when `pragma` is true; clang
+    /// never applies pushed pragma visibility to explicit instantiations):
+    /// an attribute after the definition when the definition has none is
+    /// ignored with a warning (`warn_attribute_precede_definition`); one
+    /// that differs from a previous declaration's is
+    /// `err_mismatched_visibility` and the previous one is kept. A
+    /// namespace-scope function or variable with external linkage, or a
+    /// class (`tag`), that has no visibility attribute here or on a
+    /// previous declaration takes the pragma's as an implicit attribute.
     pub(crate) fn finish_visibility_attrs(
         &mut self,
         decl: DeclId,
         attrs: &mut Vec<AttrId>,
         tag: bool,
+        pragma: bool,
     ) {
         let own = attrs.iter().position(|&a| self.ast.attrs.get(a).kind == AttrKind::VISIBILITY);
         // Without an attribute of its own and without a pragma in effect
         // nothing below applies; the previous declarations are not walked
         // (a run of redeclarations would be quadratic, WP-1076).
-        if own.is_none() && !matches!(self.vis_stack.last(), Some(Some(_))) {
+        if own.is_none() && (!pragma || !matches!(self.vis_stack.last(), Some(Some(_)))) {
             return;
         }
         let prior = self.prior_visibility_attr(decl);
@@ -226,6 +228,9 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 attrs.remove(i);
             }
+            return;
+        }
+        if !pragma {
             return;
         }
         // A folded class redeclaration (`struct S;` naming the class) may
@@ -395,6 +400,13 @@ impl Sema<'_, '_> {
                 }
             },
         }
+    }
+
+    /// Clears the `#pragma GCC visibility` stack at a PCH boundary
+    /// (WP-4099): unlike `#pragma pack`, clang does not serialize or carry
+    /// the pushed visibility stack across a PCH boundary.
+    pub fn clear_pragma_visibility(&mut self) {
+        self.vis_stack.clear();
     }
 
     /// Namespace definition `ns` with visibility attribute: the pragma

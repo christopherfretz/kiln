@@ -687,16 +687,16 @@ pub(crate) fn consumer(
     out.pch.deps = rec.files.iter().map(|f| (resolve(&f.spelled), f.system)).collect();
     // A replay takes the producer's `-include`s, then the header, then the
     // consumer's own; a restore enters only the consumer's own.
-    let mut includes: Vec<String> = rec.includes.iter().map(|i| resolve(i)).collect();
-    includes.push(resolve(&rec.main));
-    includes.extend(args.includes.iter().filter(|i| !rec.includes.contains(i)).cloned());
-    out.includes = includes;
+    let extras: Vec<String> =
+        args.includes.iter().filter(|i| !rec.includes.contains(i)).cloned().collect();
+    out.pch.replay_prefix_includes = rec.includes.len() + 1;
+    out.includes = rec.includes.iter().map(|i| resolve(i)).collect();
+    out.includes.push(resolve(&rec.main));
+    out.includes.extend(extras.iter().cloned());
     if args.pch.snapshot.loads() {
         // WP-1383 (the default since WP-1404): the snapshot stands in
         // for the producer's `-include`s and the header; the replay
         // arguments below stay the fallback.
-        let extras: Vec<String> =
-            args.includes.iter().filter(|i| !rec.includes.contains(i)).cloned().collect();
         let found = match snapshot_refused(args, &rec, inputs) {
             Some(why) => Err(crate::pch_snapshot::Refusal::quiet(why)),
             None => crate::pch_snapshot::find(args, tc, std, diag_opts, pch, &rec, extras),

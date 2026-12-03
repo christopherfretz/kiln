@@ -510,6 +510,31 @@ pub fn build_predefines(base: &str, cfg: &PredefConfig, cmdline: &[CmdMacro]) ->
     out
 }
 
+/// The byte offset in `predefines` (built by [`build_predefines`]) right
+/// after the `replay_includes`-th `#include` line in the `<command line>`
+/// section, or `None` when `replay_includes == 0`. Used when replaying a
+/// PCH (`-fno-kiln-pch-snapshot`) to mark the end of the PCH prefix
+/// without adding a line to `<command line>` (WP-4099).
+#[must_use]
+pub fn pch_replay_end_offset(predefines: &str, replay_includes: usize) -> Option<u32> {
+    if replay_includes == 0 {
+        return None;
+    }
+    let start = predefines.find("# 1 \"<command line>\"")?;
+    let mut off = start;
+    let mut seen = 0;
+    for line in predefines[start..].split_inclusive('\n') {
+        off += line.len();
+        if line.starts_with("#include \"") {
+            seen += 1;
+            if seen == replay_includes {
+                return u32::try_from(off).ok();
+            }
+        }
+    }
+    None
+}
+
 /// `f` inside a `"..."` header name, `\\` and `"` escaped.
 fn push_escaped(out: &mut String, f: &str) {
     for c in f.chars() {

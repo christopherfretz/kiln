@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4098, WP-4099)
+
+- `#pragma GCC visibility push(...)` no longer applies to explicit
+  instantiations of class templates or member classes (`template struct TV<int>;`,
+  `extern template struct ...`, `template struct TV<int>::Inner;`), matching
+  Clang 19 and 22 under both default visibility and `-fvisibility=hidden`
+  (explicit `__attribute__((visibility(...)))` on explicit instantiations and
+  `#pragma GCC visibility` on primary templates and explicit specializations
+  continue to apply).
+- `#pragma GCC visibility` stack state no longer carries across a PCH boundary
+  in either snapshot PCH or replay PCH (`-fno-kiln-pch-snapshot`) modes,
+  matching Clang 19 and 22: declarations inside the PCH keep their pushed
+  visibility, consumer declarations do not inherit it, and an unmatched
+  `#pragma GCC visibility pop` in the consumer diagnoses
+  `#pragma visibility pop with no matching #pragma visibility push`.
+  `Sema::vis_stack` moved from snapshot state to scratch (PCH snapshot format
+  version bumped to 237).
+
 ### Fixed (WP-4061)
 
 - Replaying a class-scope variable template specialization during qualifier

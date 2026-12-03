@@ -79,6 +79,7 @@
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
+//! | `vis_stack` | scratch | the prefix's `#pragma GCC visibility` stack: clang does not carry pushed visibilities across a PCH boundary, so the consumer starts empty (WP-4099) |
 //! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
@@ -142,7 +143,7 @@ macro_rules! sema_fields {
                 explicit_memo, glibc_float128_alias, cfg_out, inferred_noreturn,
                 gsl_inferred_pointers, pack, ms_struct_pragma, fp_pragma, scopes,
                 volatile_assigns, imm, invalid_defining, local_externs, c_param_tags,
-                dropped_qualified_locals, vis_stack, weak_pending, extname_pending, pragma_attrs,
+                dropped_qualified_locals, weak_pending, extname_pending, pragma_attrs,
                 missing_typename_fns, extern_c,
                 global_ops, braced_args, unowned_params, decomp_written, written_tl_patterns,
                 binding_packs, shadow_ctor, binding_pack_elems, refs_minus_assign, attr_macros,
@@ -204,7 +205,7 @@ macro_rules! sema_fields {
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
-                cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
+                cand_scratch, deduce_scratch, complex_div_unmet, vis_stack, recent_toks,
                 written_walk_prov, lmarks],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],

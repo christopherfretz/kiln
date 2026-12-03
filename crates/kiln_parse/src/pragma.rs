@@ -625,6 +625,7 @@ impl Parser<'_, '_> {
                 }
             }
             Event::Visibility { loc, push: None } => self.s.act_on_pragma_visibility(None, loc),
+            Event::EndPchPrefix => self.s.clear_pragma_visibility(),
             Event::PragmaWeak { name, loc, target: None } => self.s.act_on_pragma_weak(name, loc),
             Event::PragmaWeak { name, loc, target: Some(t) } => {
                 self.s.act_on_pragma_weak_alias((name, loc), t);

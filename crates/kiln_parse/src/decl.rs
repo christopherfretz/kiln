@@ -3164,6 +3164,7 @@ impl Parser<'_, '_> {
         // template, a partial or explicit specialization, or a member of a
         // class template defined out of line) takes no declarator.
         let templated = !nested && keyword != TagKeyword::Enum && self.s.in_template_declaration();
+        let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
         let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
         if let Some((_, at)) = name {
@@ -3237,7 +3238,7 @@ impl Parser<'_, '_> {
             let name = name.map_or(Span::INVALID, |(_, l)| Span::new(l, name_end));
             self.ext_tag_head(d, kw_loc, ext_qual, name);
         }
-        self.s.act_on_tag_attrs(d, &attrs, use_);
+        self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
         if use_ != TagUse::Reference {
             self.s.ast.clause_extents.bind_attrs_range(
                 tag_amark,
@@ -3467,6 +3468,7 @@ impl Parser<'_, '_> {
         // clang then requires `template<>`).
         let nested = Self::nested_tag_context(ctx);
         let templated = !nested && self.s.in_template_declaration();
+        let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let r = self.s.act_on_class_template_id_tag(
             keyword,
@@ -3521,7 +3523,7 @@ impl Parser<'_, '_> {
                     tag_amark_end,
                     kiln_ast::clause_extents::AttrTarget::Decl(d),
                 );
-                self.s.act_on_tag_attrs(d, &attrs, use_);
+                self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
             }
             if use_ == TagUse::Definition {
                 match rec {

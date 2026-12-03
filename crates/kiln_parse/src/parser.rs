@@ -563,6 +563,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub(crate) fn end_prefix(&mut self) {
         self.handle_events(usize::MAX);
         self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
+        // WP-4099: clang does not carry `#pragma GCC visibility` across a
+        // PCH boundary; clear it for both snapshot and in-memory prefix
+        // continuation.
+        self.s.clear_pragma_visibility();
     }
 
     /// Whether the parser is at rest for a snapshot of the semantic state

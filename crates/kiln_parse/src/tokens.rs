@@ -63,6 +63,10 @@ pub enum Event {
         /// The pushed visibility (`None` for `pop`).
         push: Option<String>,
     },
+    /// End of a replayed PCH prefix (`-fno-kiln-pch-snapshot`, WP-4099):
+    /// resets per-TU pragma state that clang does not carry across a PCH
+    /// boundary (the `#pragma GCC visibility` stack).
+    EndPchPrefix,
     /// `#pragma weak name` or `#pragma weak name = target`.
     PragmaWeak {
         /// The name.
@@ -255,6 +259,10 @@ pub struct TokenSource<'a, 'sm> {
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
+    /// Byte offset inside `<built-in>` right after the last `#include` of a
+    /// replayed PCH prefix (WP-4099); cleared once [`Event::EndPchPrefix`]
+    /// has been queued.
+    pch_replay_end_offset: Option<u32>,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -279,6 +287,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         } else {
             ALTERNATIVE_TOKENS.iter().map(|&(s, p)| (interner.intern(s), p)).collect()
         };
+        let pch_replay_end_offset = pp.options().pch_replay_end_offset;
         TokenSource {
             pp,
             diags,
@@ -289,6 +298,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             alternatives,
             keep_all: false,
             rows: None,
+            pch_replay_end_offset,
         }
     }
 
@@ -473,6 +483,33 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             Marker::UnitEnd { key, image } => {
                 self.events.push_back((next, Event::UnitEnd { key, image }));
             }
+            Marker::FileChange(fc) => {
+                if let Some(end_off) = self.pch_replay_end_offset
+                    && let Some(predef) = self.pp.predefines_file()
+                {
+                    let at_or_past = |loc: Loc| {
+                        self.pp
+                            .source_manager()
+                            .offset_of(loc)
+                            .is_some_and(|(f, off)| f == predef && off >= end_off)
+                    };
+                    let crossed = match fc {
+                        kiln_pp::FileChange::Exit { file, exited, resume, .. } => {
+                            exited == predef || (file == predef && at_or_past(resume))
+                        }
+                        kiln_pp::FileChange::Enter { from: Some(from), .. } => at_or_past(from),
+                        kiln_pp::FileChange::Rename { file, at, .. } => {
+                            file == predef && at_or_past(at)
+                        }
+                        kiln_pp::FileChange::Enter { from: None, .. }
+                        | kiln_pp::FileChange::SystemHeader { .. } => false,
+                    };
+                    if crossed {
+                        self.pch_replay_end_offset = None;
+                        self.events.push_back((next, Event::EndPchPrefix));
+                    }
+                }
+            }
             // Already reported by the preprocessor, or no effect on
             // phase 7 (the `#embed` bytes are ordinary literals). A module
             // directive left as text: only a preprocessing-only run
@@ -481,7 +518,6 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             Marker::Module { directive: None, .. }
             | Marker::PragmaMessage { .. }
             | Marker::Ident { .. }
-            | Marker::FileChange(_)
             | Marker::Embed { .. }
             | Marker::Define { .. }
             | Marker::Undef { .. }

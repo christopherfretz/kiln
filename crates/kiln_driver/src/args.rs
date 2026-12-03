@@ -1342,6 +1342,10 @@ pub struct PchArgs {
     /// snapshot pass, WP-1403; set by `crate::pch_snapshot`, never by an
     /// option).
     pub record_lookups: bool,
+    /// Number of leading `Args::includes` entries that belong to a replayed
+    /// PCH prefix (`rec.includes` plus `rec.main`, WP-4099; set by
+    /// `crate::pch`, 0 otherwise).
+    pub replay_prefix_includes: usize,
 }
 
 /// `-fkiln-pch-snapshot`'s mode (spec/pch.md, spec/snap.md
