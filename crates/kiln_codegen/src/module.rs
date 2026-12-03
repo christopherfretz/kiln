@@ -841,10 +841,10 @@ impl<'a> Cg<'a> {
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
         ) || ast.decls.lexical_ctx(d) == Some(sem)
             || ast.instantiated_from(ast.first(d)).is_none()
-            // `template <> int C<int>::m = 5;` is an ordinary definition.
-            || ast
-                .member_spec_info(ast.first(d))
-                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+            // `template <> int C<int>::m = 5;` (and an out-of-class member
+            // definition of a class-scope explicit specialization) is an
+            // ordinary definition.
+            || self.is_member_explicit_spec(d)
         {
             return false;
         }
@@ -1450,7 +1450,8 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1506,12 +1507,19 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let eligible = |s: &Self, f: DeclId| {
-            ast.decls.function(f).is_some_and(|x| x.body.is_some() && x.templ.get().is_none())
-                && !ast.decls.get(f).has(DeclFlags::INVALID)
+            ast.decls.function(f).is_some_and(|x| {
+                x.body.is_some()
+                    && (x.templ.get().is_none()
+                        || (ast
+                            .spec_info(f)
+                            .is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
+                            && ast.class_scope_specialization_pattern(f).is_none()))
+            }) && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
         };
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1597,8 +1605,15 @@ impl<'a> Cg<'a> {
     /// because its class is attached to a named module ([class.mfct]/1).
     fn module_non_inline_def(&self, m: DeclId) -> bool {
         let ast = self.ast;
+        let non_instantiated = |f: &kiln_ast::decl::FunctionData| {
+            f.templ.get().is_none()
+                || (ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(m).is_none())
+        };
         ast.modules.active
-            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && f.templ.get().is_none())
+            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && non_instantiated(f))
             && !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && ast.module_attachment(m).is_some()
             && !self.discardable_fn(m)
@@ -1815,7 +1830,11 @@ impl<'a> Cg<'a> {
     pub(crate) fn em(&self) -> Emit<'a> {
         Emit::new(
             self.ast,
-            EmissionOpts { c: self.opts.c.is_some(), gnu89_inline: self.opts.gnu89_inline },
+            EmissionOpts {
+                c: self.opts.c.is_some(),
+                gnu89_inline: self.opts.gnu89_inline,
+                clang_compat: self.opts.clang_compat,
+            },
         )
     }
 
@@ -1876,7 +1895,9 @@ impl<'a> Cg<'a> {
     fn instantiated_var_def(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let instantiated = match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, _)) => true,
+            Some((TemplLinkKind::MemberOfSpecialization, _)) => {
+                !self.is_member_explicit_spec(first)
+            }
             Some((TemplLinkKind::Specialization, _)) => {
                 let ctx = ast.decls.get(first).ctx();
                 let in_class = ctx.is_some_and(|c| {
@@ -1888,14 +1909,10 @@ impl<'a> Cg<'a> {
                 // An explicit specialization declared in a class template
                 // is redeclared with each instantiated class, which the
                 // walk does not reach either.
-                let in_instantiated = || {
-                    ctx.and_then(|c| ast.spec_info(c))
-                        .is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
-                };
                 in_class
                     && ast.spec_info(first).is_some_and(|(_, s)| {
                         s.kind == SpecKind::ImplicitInstantiation
-                            || (s.kind == SpecKind::ExplicitSpecialization && in_instantiated())
+                            || ast.class_scope_specialization_pattern(first).is_some()
                     })
             }
             _ => false,
@@ -1908,6 +1925,7 @@ impl<'a> Cg<'a> {
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
                 && ast.is_var_definition(r)
+                && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
                 && ast.decls.var(r).is_some_and(|v| {
                     (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
                         && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
@@ -1989,11 +2007,14 @@ impl<'a> Cg<'a> {
     }
 
     /// Whether member `m` of a class template specialization is an
-    /// explicit specialization (`template<> void X<int>::f() {}`).
+    /// explicit specialization (`template<> void X<int>::f() {}`) or a
+    /// user-written out-of-class definition of a member of an instantiated
+    /// class-scope explicit specialization ([temp.expl.spec]/5).
     pub(crate) fn is_member_explicit_spec(&self, m: DeclId) -> bool {
         let ast = self.ast;
-        ast.member_spec_info(ast.first(m))
-            .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+        let first = ast.first(m);
+        ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+            || ast.has_written_out_of_class_member_def(first)
     }
 
     /// Whether variable or function `first` is under an explicit
@@ -2151,8 +2172,9 @@ impl<'a> Cg<'a> {
             ast.redecls_of(f).any(|r| ast.decls.function(r).is_some_and(|x| x.spec.is_inline()))
         };
         let first = ast.first(d);
-        let explicit_spec = ast.spec_info(first).map(|(_, s)| s.kind)
+        let explicit_spec = (ast.spec_info(first).map(|(_, s)| s.kind)
             == Some(SpecKind::ExplicitSpecialization)
+            && ast.class_scope_specialization_pattern(first).is_none())
             || self.is_member_explicit_spec(first);
         spec(d) || (!explicit_spec && ast.instantiated_from(first).is_some_and(spec))
     }
@@ -2184,7 +2206,7 @@ impl<'a> Cg<'a> {
     /// class's kind to its members in `InstantiateClassMembers`).
     /// `None` when implicit or an explicit specialization.
     pub(crate) fn explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
-        self.ast.governing_explicit_inst_kind(first)
+        self.ast.governing_explicit_inst_kind_compat(first, self.opts.clang_compat)
     }
 
     // ---- types ---------------------------------------------------------
@@ -4357,7 +4379,9 @@ impl<'a> Cg<'a> {
         match ast.templ_link(first).get() {
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
                 let m = ast.templates.member_spec(i)?;
-                if m.kind == SpecKind::ExplicitSpecialization {
+                if m.kind == SpecKind::ExplicitSpecialization
+                    || ast.has_written_out_of_class_member_def(first)
+                {
                     return None;
                 }
                 if explicit(m.kind)
@@ -4370,6 +4394,11 @@ impl<'a> Cg<'a> {
                 }
             }
             Some((TemplLinkKind::Specialization, _)) => match ast.spec_info(first)?.1.kind {
+                SpecKind::ExplicitSpecialization
+                    if ast.class_scope_specialization_pattern(first).is_some() =>
+                {
+                    Some(Linkage::LinkOnceOdr)
+                }
                 SpecKind::ExplicitSpecialization => None,
                 k if explicit(k) => Some(Linkage::WeakOdr),
                 _ => Some(Linkage::LinkOnceOdr),

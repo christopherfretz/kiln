@@ -741,10 +741,13 @@ impl<'a> VisibilityQuery<'a> {
             return false;
         }
         let first = ast.first(d);
-        let own = ast
-            .spec_info(first)
-            .map(|(_, s)| s.kind)
-            .or_else(|| ast.member_spec_info(first).map(|(_, m)| m.kind));
+        let own = (!ast.has_written_out_of_class_member_def(first))
+            .then(|| {
+                ast.spec_info(first)
+                    .map(|(_, s)| s.kind)
+                    .or_else(|| ast.member_spec_info(first).map(|(_, m)| m.kind))
+            })
+            .flatten();
         let explicit_inst = |k: Option<SpecKind>| {
             matches!(
                 k,
@@ -754,7 +757,9 @@ impl<'a> VisibilityQuery<'a> {
                 )
             )
         };
-        if explicit_inst(own) || explicit_inst(ast.governing_explicit_inst_kind(first)) {
+        if explicit_inst(own)
+            || explicit_inst(ast.governing_explicit_inst_kind_compat(first, self.opts.clang_compat))
+        {
             return false;
         }
         self.fn_inlined(first)
