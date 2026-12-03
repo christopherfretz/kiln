@@ -475,3 +475,177 @@ int use_filescope() { return gvt<int>() + counter<int>.n + pv<int *>() + td<int>
     check_ir_agreement(src, false);
     check_ir_vs_clang(src);
 }
+
+fn emit_module_for_std(src: &str, std: Std) -> kiln_llvm::Module {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("var_spec.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { std, ..ParseOptions::default() };
+    let mut tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default());
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "parse errors ({std:?}): {errors:?}");
+    let cg_opts =
+        CodegenOptions { source_filename: "var_spec.cpp".to_owned(), ..CodegenOptions::default() };
+    emit(&mut tu.ast, &mut tu.oven, &target, &cg_opts).expect("codegen")
+}
+
+const VAR_SPEC_CXX20_SRC: &str = r"
+template <class T> struct O {
+  template <class U> static constexpr int v = 1;
+  template <class U> static constexpr int v_unused = 1;
+  template <class U> static constexpr int iv = 1;
+  template <class U> static constexpr int iv_unused = 1;
+  template <class U> static int m;
+  template <class U> static const int cv = 1;
+  template <class U> static int mv;
+};
+template <> template <> constexpr int O<char>::v<long> = 32;
+template <> template <> constexpr int O<char>::v_unused<long> = 33;
+template <> template <> inline constexpr int O<char>::iv<long> = 34;
+template <> template <> inline constexpr int O<char>::iv_unused<long> = 35;
+template <> template <> inline int O<char>::m<long> = 36;
+template <> template <> const int O<char>::cv<long> = 37;
+template <> template <> int O<char>::mv<long> = 38;
+extern template struct O<char>;
+
+struct S {
+  template <class U> static constexpr int v = 1;
+  template <class U> static constexpr int cwg = 1;
+  template <> constexpr int cwg<long> = 39;
+  template <> constexpr int cwg<short> = 40;
+  template <> constexpr int cwg<double> = 41;
+  template <class U> static constexpr int p = 1;
+  template <class U> static constexpr int p<U *> = 42;
+};
+template <> constexpr int S::v<long> = 43;
+template <> constexpr int S::cwg<double>;
+
+template <class T> struct CwgO {
+  template <class U> static constexpr int v = 1;
+  template <> constexpr int v<long> = 44;
+  template <> constexpr int v<short> = 45;
+};
+CwgO<char> cwgo;
+
+template <class T> constexpr int g_c = 1;
+template <> constexpr int g_c<int> = 46;
+template <class T> constexpr int g_ic = 1;
+template <> inline constexpr int g_ic<int> = 47;
+template <> inline constexpr int g_ic<long> = 48;
+template <class T> int g_i = 1;
+template <> inline int g_i<int> = 49;
+
+template <class T> struct M {
+  static const int s;
+  static const int ics;
+  static int is;
+};
+template <> constexpr int M<char>::s = 50;
+template <> inline constexpr int M<char>::ics = 51;
+template <> inline int M<char>::is = 52;
+
+template <class T> struct M2 { static constexpr int s = 1; };
+template <> const int M2<char>::s = 53;
+
+namespace {
+  template <class T> struct AnonO { template <class U> static constexpr int v = 1; };
+  template <> template <> constexpr int AnonO<char>::v<long> = 54;
+}
+
+const int *use_c() {
+  static const int *ps[] = {
+      &O<char>::v<long>, &O<char>::iv<long>, &O<char>::cv<long>,
+      &S::v<long>, &S::cwg<long>, &S::p<int *>, &CwgO<char>::v<long>,
+      &g_c<int>, &g_ic<int>, &M<char>::s, &M<char>::ics, &M2<char>::s,
+      &AnonO<char>::v<long>,
+  };
+  return ps[0];
+}
+int *use_m() {
+  static int *ps[] = {&O<char>::m<long>, &O<char>::mv<long>, &g_i<int>, &M<char>::is};
+  return ps[0];
+}
+";
+
+const VAR_SPEC_CXX14_SRC: &str = r"
+template <class T> struct O { template <class U> static constexpr int v = 1; };
+template <> template <> constexpr int O<char>::v<long> = 32;
+struct S { template <class U> static constexpr int v = 1; };
+template <> constexpr int S::v<long> = 33;
+template <class T> struct M { static const int s; };
+template <> constexpr int M<char>::s = 34;
+const int *use() { return &O<char>::v<long> + (&S::v<long> - &M<char>::s); }
+";
+
+#[test]
+fn constexpr_static_member_var_template_spec_ir_linkage() {
+    use kiln_llvm::Linkage as LlvmLinkage;
+
+    // [dcl.constexpr]/1, [dcl.inline], [temp.expl.spec] (WP-4071):
+    // Verify exact LLVM IR linkage and COMDAT placement across C++20 and C++14
+    // for constexpr static member variable-template explicit/partial
+    // specializations and all sibling forms.
+    check_ir_agreement(VAR_SPEC_CXX20_SRC, false);
+
+    let m20 = emit_module_for_std(VAR_SPEC_CXX20_SRC, Std::Cxx20);
+    let expect_global = |m: &kiln_llvm::Module, sym: &str, linkage: LlvmLinkage, comdat: bool| {
+        let g = m.get_global(sym).unwrap_or_else(|| panic!("expected global {sym} to be emitted"));
+        let gv = m.global(g);
+        assert!(gv.initializer().is_some(), "expected {sym} to be a definition, not a declaration");
+        assert_eq!(gv.linkage, linkage, "wrong linkage for {sym}");
+        assert_eq!(gv.comdat.is_some(), comdat, "wrong comdat presence for {sym}");
+    };
+    let expect_omitted = |m: &kiln_llvm::Module, sym: &str| {
+        assert!(m.get_global(sym).is_none(), "expected unused discardable {sym} to be omitted");
+    };
+
+    // Out-of-class constexpr static member var-template explicit specs: weak_odr + comdat
+    // (emitted even when unused for declaration-only / C++14 TUs, matching GCC 16).
+    expect_global(&m20, "_ZN1OIcE1vIlEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1OIcE8v_unusedIlEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1S1vIlEE", LlvmLinkage::WeakOdr, true);
+
+    // Explicit `inline constexpr` and `inline` specs: linkonce_odr + comdat (discardable).
+    expect_global(&m20, "_ZN1OIcE2ivIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN1OIcE9iv_unusedIlEE");
+    expect_global(&m20, "_ZN1OIcE1mIlEE", LlvmLinkage::LinkOnceOdr, true);
+
+    // In-class CWG 727 constexpr explicit/partial specs: linkonce_odr + comdat (discardable),
+    // promoted to weak_odr + comdat by an out-of-line redundant redeclaration.
+    expect_global(&m20, "_ZN1S3cwgIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN1S3cwgIsEE");
+    expect_global(&m20, "_ZN1S3cwgIdEE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1S1pIPiEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN4CwgOIcE1vIlEE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_ZN4CwgOIcE1vIsEE");
+
+    // Non-constexpr const and mutable member var-template explicit specs: strong external, no comdat.
+    expect_global(&m20, "_ZN1OIcE2cvIlEE", LlvmLinkage::External, false);
+    expect_global(&m20, "_ZN1OIcE2mvIlEE", LlvmLinkage::External, false);
+
+    // Non-member var-template explicit specs: constexpr alone is NOT inline; inline/inline constexpr ARE.
+    expect_global(&m20, "_Z3g_cIiE", LlvmLinkage::External, false);
+    expect_global(&m20, "_Z4g_icIiE", LlvmLinkage::LinkOnceOdr, true);
+    expect_omitted(&m20, "_Z4g_icIlE");
+    expect_global(&m20, "_Z3g_iIiE", LlvmLinkage::LinkOnceOdr, true);
+
+    // Static data member explicit specs.
+    expect_global(&m20, "_ZN1MIcE1sE", LlvmLinkage::WeakOdr, true);
+    expect_global(&m20, "_ZN1MIcE3icsE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN1MIcE2isE", LlvmLinkage::LinkOnceOdr, true);
+    expect_global(&m20, "_ZN2M2IcE1sE", LlvmLinkage::External, false);
+
+    // Anonymous-namespace constexpr static member var-template explicit spec: internal, no comdat.
+    expect_global(&m20, "_ZN12_GLOBAL__N_15AnonOIcE1vIlEE", LlvmLinkage::Internal, false);
+
+    // C++14: constexpr static data members are NOT implicitly inline -> strong external, no comdat.
+    let m14 = emit_module_for_std(VAR_SPEC_CXX14_SRC, Std::Cxx14);
+    expect_global(&m14, "_ZN1OIcE1vIlEE", LlvmLinkage::External, false);
+    expect_global(&m14, "_ZN1S1vIlEE", LlvmLinkage::External, false);
+    expect_global(&m14, "_ZN1MIcE1sE", LlvmLinkage::External, false);
+}
