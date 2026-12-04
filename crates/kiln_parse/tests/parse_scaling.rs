@@ -596,4 +596,20 @@ fn template_spec_shared_base_distinct_names_scaling() {
             s
         },
     );
+
+    assert_linear("interleaved out-of-class opaque enums with template queries", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "template<> struct X<{i}> {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "struct U{i} {{ enum E : int; }};\n\
+                 enum U{i}::E : int {{ e{i} = {i} }};\n\
+                 int v{i}(X<{i} + 0>::name);"
+            );
+        }
+        s
+    });
 }

@@ -184,6 +184,10 @@ struct SharedSpecBaseRecord {
     /// Folded summary when this base is small; `None` when it is a shared
     /// checkpoint queried lazily via [`SharedSpecBaseIndex::memo`].
     small_summary: Option<SmallBaseSummary>,
+    /// True if this record or any transitive base still had an undefined opaque
+    /// unscoped member enum when scanned (so out-of-class enumerators might be
+    /// added later; callers conservatively fall back to real scope annotation).
+    has_undefined_opaque_enum: bool,
 }
 
 /// Shared per-base-record index reused across all class templates and pattern
@@ -10305,6 +10309,7 @@ impl Sema<'_, '_> {
             && self.std < kiln_lex::Std::Cxx17
             && !self.inst.deferring_init
             && self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr() && x.init.is_none())
+            && !self.ast.is_var_definition(v)
             && (self.ast.is_in_class_static(v) || self.ast.is_member_spec_declaration(v))
         {
             // clang words it "declaration of constexpr static data member
@@ -13786,19 +13791,6 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
-        // An out-of-class definition of an opaque unscoped member enum injects
-        // enumerators into an already-completed enclosing record; drop transient
-        // spec-member caches so subsequent lookahead sees the new enumerators
-        // (WP-4133, WP-4197).
-        if !self.is_scoped_enum(e)
-            && self.ast.prev(e).is_some()
-            && self.ast.decls.get(e).ctx().is_some_and(|p| self.kind_of(p) == DeclKind::CXXRecord)
-        {
-            let mut memo = self.classify_memo.borrow_mut();
-            memo.pattern_members = PatternMemberIndex::default();
-            memo.template_spec_members = TemplateSpecMemberIndex::default();
-            memo.shared_spec_bases = SharedSpecBaseIndex::default();
-        }
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -15440,10 +15432,12 @@ impl Sema<'_, '_> {
 
     /// Collects direct member classifications of a single record definition
     /// `def` (including unscoped enum enumerators, skipping friends; without
-    /// borrowing `classify_memo`).
-    fn scan_record_direct_members(&self, def: DeclId) -> Vec<(Symbol, NameClass)> {
+    /// borrowing `classify_memo`). Also returns whether `def` still has an
+    /// undefined opaque unscoped member enum whose enumerators may appear later.
+    fn scan_record_direct_members(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, bool) {
         let mut entries = Vec::new();
         let mut seen = kiln_source::fx::FxHashSet::default();
+        let mut has_undefined_opaque_enum = false;
         let mut record_name = |name: Symbol| {
             if !seen.insert(name) {
                 return;
@@ -15460,26 +15454,29 @@ impl Sema<'_, '_> {
                 continue;
             }
             if self.kind_of(m) == DeclKind::Enum && !self.is_scoped_enum(m) {
-                let edef = self.ast.definition(m).unwrap_or(m);
-                for e in self.ast.members(edef) {
-                    if let Some(ename) = self.ast.decls.get(e).name().as_ident() {
-                        record_name(ename);
+                if let Some(edef) = self.ast.definition(m) {
+                    for e in self.ast.members(edef) {
+                        if let Some(ename) = self.ast.decls.get(e).name().as_ident() {
+                            record_name(ename);
+                        }
                     }
+                } else {
+                    has_undefined_opaque_enum = true;
                 }
             }
             if let Some(mname) = self.ast.decls.get(m).name().as_ident() {
                 record_name(mname);
             }
         }
-        entries
+        (entries, has_undefined_opaque_enum)
     }
 
     /// Collects direct member classifications and direct non-dependent base
     /// class definitions of a single specialized class definition `def`
     /// (without borrowing `classify_memo`).
     fn scan_spec_member_def(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, Vec<DeclId>, bool) {
-        let entries = self.scan_record_direct_members(def);
-        let has_dep = self.has_dependent_bases(def);
+        let (entries, has_undef_enum) = self.scan_record_direct_members(def);
+        let has_dep = self.has_dependent_bases(def) || has_undef_enum;
         let mut bases = Vec::new();
         if !has_dep {
             for b in self.ast.decls.bases(def, &self.ast.lists) {
@@ -15575,25 +15572,41 @@ impl Sema<'_, '_> {
         // Phase 2: scan direct members of each newly discovered base once.
         let scanned: Vec<_> = post_order
             .into_iter()
-            .map(|(bdef, db)| (bdef, self.scan_record_direct_members(bdef), db))
+            .map(|(bdef, db)| {
+                let (entries, has_undef) = self.scan_record_direct_members(bdef);
+                (bdef, entries, has_undef, db)
+            })
             .collect();
         // Phase 3: insert into shared index in post-order and build small summaries.
         let mut memo = self.classify_memo.borrow_mut();
         let shared = &mut memo.shared_spec_bases;
-        for (bdef, entries, direct_bases) in scanned {
+        for (bdef, entries, own_has_undef, direct_bases) in scanned {
             if shared.records.contains_key(&bdef) {
                 continue;
             }
+            let has_undefined_opaque_enum = own_has_undef
+                || direct_bases
+                    .iter()
+                    .any(|cb| shared.records.get(cb).is_some_and(|r| r.has_undefined_opaque_enum));
             let mut own_members = kiln_source::fx::FxHashMap::default();
             for (name, class) in entries {
                 let _ = shared.all_names.insert(name);
                 let _ = own_members.insert(name, class);
             }
-            let small_summary =
-                Self::build_small_base_summary(bdef, &own_members, &direct_bases, &shared.records);
-            let _ = shared
-                .records
-                .insert(bdef, SharedSpecBaseRecord { own_members, direct_bases, small_summary });
+            let small_summary = if has_undefined_opaque_enum {
+                None
+            } else {
+                Self::build_small_base_summary(bdef, &own_members, &direct_bases, &shared.records)
+            };
+            let _ = shared.records.insert(
+                bdef,
+                SharedSpecBaseRecord {
+                    own_members,
+                    direct_bases,
+                    small_summary,
+                    has_undefined_opaque_enum,
+                },
+            );
         }
     }
 
@@ -15814,6 +15827,10 @@ impl Sema<'_, '_> {
         let Some(rec) = shared.records.get(&bdef) else {
             return;
         };
+        if rec.has_undefined_opaque_enum {
+            let _ = state.has_dep_base.insert(pm_first);
+            return;
+        }
         if let Some(sum) = &rec.small_summary {
             for &(name, psc) in &sum.members {
                 kiln_ast::expr::note_search_steps(1);
@@ -15850,6 +15867,10 @@ impl Sema<'_, '_> {
         let Some(rec) = shared.records.get(&bdef) else {
             return;
         };
+        if rec.has_undefined_opaque_enum {
+            state.has_dep_base = true;
+            return;
+        }
         if let Some(sum) = &rec.small_summary {
             for &(name, psc) in &sum.members {
                 kiln_ast::expr::note_search_steps(1);

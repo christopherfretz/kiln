@@ -1041,7 +1041,11 @@ impl Sema<'_, '_> {
             .filter(|&c| self.kind_of(c) == kiln_ast::decl::DeclKind::CXXRecord)
             .or_else(|| self.ast.decls.get(f).ctx())
             .unwrap_or(self.ast.tu);
+        let access = self.kind_of(f).is_function().then(|| self.friend_template_access_ctx(f));
         let r = self.in_inst_context(ctx, |s| {
+            if let Some(a) = access {
+                s.access_ctx = Some(a);
+            }
             let this = s.act_on_start_this_scope(method, quals);
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
