@@ -5714,7 +5714,8 @@ written declaration with a
 `decl_qualifier(d)` except a using-declaration, and every occurrence in
 `explicit_inst_qualifiers(d)`. It includes unqualified redeclarations
 such as definitions after forwards, repeated function prototypes,
-repeated `extern` variables and repeated declarations of a typedef-name.
+repeated `extern` variables, and repeated typedef, alias and
+alias-template declarations.
 
 `WrittenRefs::declared(id)` gives the declaration whose name the
 entry records. It names the written redeclaration or specialization,
@@ -5726,13 +5727,22 @@ snapshots and BMI declaration images. A dependent qualified member
 friend such as `friend int legacy::KT<T>::m();` can have `entity = None`
 and `REF_DEPENDENT` while `declared(id)` names its written `Friend`.
 
-**Verification (WP-4262).** With `KILN_VERIFY_WRITTEN_REFS=1` and
-declaration extents enabled, kiln checks the row count, qualifier and
-declared link against the declaration and explicit-instantiation qualifier
-records. It also checks written unqualified redeclarations using
-redeclaration chains and extent name locations, including multiple
-declarations kept under one declaration ID. Each name must have exactly
-one declarative row whose `declared(id)` is the declaration being checked.
+**Verification (WP-4262).** With `KILN_VERIFY_WRITTEN_REFS=1`,
+written references and declaration extents enabled, kiln checks the row
+count, qualifier and declared link against the declaration and
+explicit-instantiation qualifier records. The unqualified check uses
+name locations in extents for declarations linked to a previous
+declaration and for later written occurrences kept under one declaration
+ID. Each checked name must have one declarative row. Its `declared(id)`
+must name the written declaration, or the `Friend` node when a function
+or tag shares its written name with a friend declaration.
+
+Compiles without declaration extents skip these declaration-target
+checks. The unqualified check skips declarations without a name extent,
+the first occurrence under an unlinked declaration ID, and unqualified
+friend type declarations that name an existing type without creating a
+redeclaration node, such as `friend class Y;`, `friend KT<S>;`,
+`friend Al;` and `friend T;`.
 
 Label uses (`RefRole::Label`, WP-3688): `goto l`, `&&l`, and each label
 operand of `asm goto` record a `Label` entry at the label identifier's
