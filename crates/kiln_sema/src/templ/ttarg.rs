@@ -139,17 +139,34 @@ impl Sema<'_, '_> {
             return Some(ty);
         }
         let at = self.ast.decls.get(d).loc();
-        let wkey = self.records_written_refs().then(|| {
+        let assoc = m
+            .levels
+            .iter()
+            .rev()
+            .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
+            .map(|l| l.assoc);
+        let in_own_partial = assoc.is_some_and(|a| self.is_active_partial_deduction(a));
+        let wkey = (self.records_written_refs() && !in_own_partial).then(|| {
             let depth = self.inst.stack.len() as u32;
-            let key = m
-                .levels
-                .iter()
-                .rev()
-                .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
-                .map(|l| self.prior_arg_spec_key(d, l.assoc));
+            let key = assoc.map(|a| self.prior_arg_spec_key(d, a));
             self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
         });
-        let r = Substituter::new(self, m).ty(ty, at).unwrap_or(ty);
+        let scope = crate::templ::written::WrittenScope {
+            side: crate::templ::written::WrittenSide::Before,
+            bound: at,
+            ..crate::templ::written::WrittenScope::after(at)
+        };
+        let r = if let (true, Some(partial)) = (in_own_partial, assoc) {
+            self.in_template_context(partial, |s| {
+                s.access_ctx = Some(partial);
+                let mut sub = Substituter::new(s, m);
+                sub.final_subst = true;
+                sub.with_written_scope(scope, |sub| sub.ty(ty, at))
+            })
+            .unwrap_or(ty)
+        } else {
+            Substituter::new(self, m).with_written_scope(scope, |sub| sub.ty(ty, at)).unwrap_or(ty)
+        };
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
