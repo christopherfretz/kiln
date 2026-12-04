@@ -441,6 +441,11 @@ impl Sema<'_, '_> {
                     || t.params(&p)
                         .iter()
                         .any(|&x| self.type_names_enclosing(x, max_depth, enc, lvl))
+                    || matches!(
+                        t.exc_spec(&p),
+                        kiln_ast::types::ExcSpec::NoexceptExpr { expr, .. }
+                        if self.expr_names_enclosing(expr, max_depth, enc, lvl)
+                    )
             }
             TypeView::Auto { deduced, args, .. } => {
                 deduced.is_some_and(|d| self.type_names_enclosing(d, max_depth, enc, lvl))
@@ -457,9 +462,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn args_names_enclosing(
+    fn arg_names_enclosing(
         &self,
-        args: kiln_ast::ids::ArgListId,
+        a: TemplateArg,
         max_depth: u32,
         enc: &[DeclId],
         lvl: u32,
@@ -468,7 +473,7 @@ impl Sema<'_, '_> {
         if lvl > 256 {
             return false;
         }
-        self.ast.types.args(args).iter().any(|&a| match a.view() {
+        match a.view() {
             ArgView::Type(x) => self.type_names_enclosing(x, max_depth, enc, lvl + 1),
             ArgView::Expr { expr, .. } => self.expr_names_enclosing(expr, max_depth, enc, lvl + 1),
             ArgView::Profile(p) => self
@@ -481,7 +486,57 @@ impl Sema<'_, '_> {
             }
             ArgView::Pack(l) => self.args_names_enclosing(l, max_depth, enc, lvl + 1),
             _ => false,
-        })
+        }
+    }
+
+    fn args_names_enclosing(
+        &self,
+        args: kiln_ast::ids::ArgListId,
+        max_depth: u32,
+        enc: &[DeclId],
+        lvl: u32,
+    ) -> bool {
+        if lvl > 256 {
+            return false;
+        }
+        self.ast.types.args(args).iter().any(|&a| self.arg_names_enclosing(a, max_depth, enc, lvl))
+    }
+
+    fn template_param_list_names_enclosing(
+        &self,
+        tpl: TemplateParamListId,
+        max_depth: u32,
+        enc: &[DeclId],
+        lvl: u32,
+    ) -> bool {
+        if lvl > 256 {
+            return false;
+        }
+        let lvl = lvl + 1;
+        let l = *self.ast.templates.param_list(tpl);
+        if self.ast.lists.iter::<DeclId>(l.params).any(|p| {
+            let parm = self.ast.template_parm(p);
+            parm.and_then(|i| i.constraint)
+                .is_some_and(|c| self.expr_names_enclosing(c, max_depth, enc, lvl))
+                || parm.and_then(|i| i.params).is_some_and(|tp| {
+                    self.template_param_list_names_enclosing(tp, max_depth, enc, lvl)
+                })
+                || self
+                    .ast
+                    .decls
+                    .get(p)
+                    .ty()
+                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                || self
+                    .ast
+                    .templates
+                    .defaults
+                    .get(p)
+                    .is_some_and(|&a| self.arg_names_enclosing(a, max_depth, enc, lvl))
+        }) {
+            return true;
+        }
+        l.requires.is_some_and(|r| self.expr_names_enclosing(r, max_depth, enc, lvl))
     }
 
     fn template_name_names_enclosing(
@@ -690,10 +745,7 @@ impl Sema<'_, '_> {
                 .cast_written_type(e)
                 .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl)),
             ExprKind::LambdaExpr => {
-                if self.lambda_names_enclosing(e, max_depth, enc, lvl) {
-                    return true;
-                }
-                false
+                return self.lambda_names_enclosing(e, max_depth, enc, lvl);
             }
             ExprKind::StmtExpr => {
                 self.stmt_names_enclosing(self.ast.exprs.stmt_expr_body(e), max_depth, enc, lvl)
@@ -738,9 +790,16 @@ impl Sema<'_, '_> {
     }
 
     /// Walks a `LambdaExpr`'s captures, call-operator signature (template
-    /// parameters, constraints, parameters, default arguments, return type,
-    /// exception specification), and body statements for references to an
-    /// enclosing template (`requires ([]{ return sizeof(T); }() > 0)`).
+    /// parameters, constraints, default arguments, parameters, default
+    /// arguments, return type, exception specification, trailing requires),
+    /// and body statements for references to an enclosing template
+    /// (`requires ([]{ return sizeof(T); }() > 0)`).
+    ///
+    /// Called directly as a terminal arm of `expr_names_enclosing` (without
+    /// falling through to `children`) and walks only the call operator's
+    /// return type / `noexcept(...)` (not the full function type) so each
+    /// capture initializer and parameter type is visited once, keeping nested
+    /// lambdas linear.
     fn lambda_names_enclosing(
         &self,
         e: kiln_ast::ExprId,
@@ -749,32 +808,61 @@ impl Sema<'_, '_> {
         lvl: u32,
     ) -> bool {
         let lam = self.ast.exprs.lambda(e);
-        if lam.captures.iter().any(|c| {
-            c.var.is_some_and(|v| {
-                self.ast
-                    .decls
-                    .get(v)
-                    .ty()
-                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
-                    || self
-                        .ast
-                        .decls
-                        .var(v)
-                        .and_then(|vd| vd.init)
-                        .is_some_and(|i| self.expr_names_enclosing(i, max_depth, enc, lvl))
-            })
-        }) {
+        let cap_hit =
+            match lam.inits {
+                Some(inits) => {
+                    self.ast
+                        .lists
+                        .iter::<kiln_ast::ExprId>(inits)
+                        .any(|i| self.expr_names_enclosing(i, max_depth, enc, lvl))
+                        || lam.captures.iter().any(|c| {
+                            c.init
+                                && c.var.is_some_and(|v| {
+                                    self.ast.decls.get(v).ty().is_some_and(|t| {
+                                        self.type_names_enclosing(t, max_depth, enc, lvl)
+                                    })
+                                })
+                        })
+                }
+                None => lam.captures.iter().any(|c| {
+                    c.var.is_some_and(|v| {
+                        self.ast
+                            .decls
+                            .get(v)
+                            .ty()
+                            .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                            || (c.init
+                                && self.ast.decls.var(v).and_then(|vd| vd.init).is_some_and(|i| {
+                                    self.expr_names_enclosing(i, max_depth, enc, lvl)
+                                }))
+                    })
+                }),
+            };
+        if cap_hit {
             return true;
         }
         if let Some(op) = lam.call_op {
-            if self
-                .ast
-                .decls
-                .get(op)
-                .ty()
-                .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
-            {
-                return true;
+            if let Some(mut op_ty) = self.ast.decls.get(op).ty() {
+                for _ in 0..=16 {
+                    match self.ast.types.view(op_ty.ty()) {
+                        TypeView::Attributed { modified: x, .. }
+                        | TypeView::Paren(x)
+                        | TypeView::ExtQual { base: x, .. } => op_ty = x,
+                        TypeView::Function(p) => {
+                            if self.type_names_enclosing(p.ret(), max_depth, enc, lvl)
+                                || matches!(
+                                    self.ast.types.exc_spec(&p),
+                                    kiln_ast::types::ExcSpec::NoexceptExpr { expr, .. }
+                                    if self.expr_names_enclosing(expr, max_depth, enc, lvl)
+                                )
+                            {
+                                return true;
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
             }
             if let Some(f) = self.ast.decls.function(op)
                 && self.ast.lists.iter::<DeclId>(f.params).any(|p| {
@@ -793,25 +881,11 @@ impl Sema<'_, '_> {
             {
                 return true;
             }
-            if let Some(tpl) = self.ast.template_info(op).map(|i| i.params) {
-                let l = *self.ast.templates.param_list(tpl);
-                if self.ast.lists.iter::<DeclId>(l.params).any(|p| {
-                    self.ast
-                        .template_parm(p)
-                        .and_then(|i| i.constraint)
-                        .is_some_and(|c| self.expr_names_enclosing(c, max_depth, enc, lvl))
-                        || self
-                            .ast
-                            .decls
-                            .get(p)
-                            .ty()
-                            .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
-                }) || l
-                    .requires
-                    .is_some_and(|r| self.expr_names_enclosing(r, max_depth, enc, lvl))
-                {
-                    return true;
-                }
+            if let Some(tmpl) = self.ast.described_template(op)
+                && let Some(tpl) = self.ast.template_info(tmpl).map(|i| i.params)
+                && self.template_param_list_names_enclosing(tpl, max_depth, enc, lvl)
+            {
+                return true;
             }
             if self
                 .ast

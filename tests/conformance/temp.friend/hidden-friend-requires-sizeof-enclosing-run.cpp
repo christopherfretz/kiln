@@ -13,7 +13,7 @@
 // - distinct specializations (`OutF<int>::In`, `OutF<double>::In`) declaring
 //   distinct constrained friend templates without redefinition conflict.
 //@ expect: run
-//@ stdout: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23
+//@ stdout: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24
 #include <cstddef>
 #include <cstdio>
 
@@ -146,11 +146,26 @@ template <class T> struct H1S {
   friend int h1_g(H1S, U) { return 21; }
 };
 
-// H2: Lambda body inside requires-clause naming enclosing template parameter `T`
-// must keep friends distinct across instantiations.
+// H2 / r3: Lambda body and generic-lambda template head requires-clause naming
+// enclosing template parameter `T` must keep friends distinct across
+// instantiations (both `T`-dependent and `T`-independent friend signatures;
+// `<T N = 0>` and `<class V = T>` distinctness are in
+// `hidden-friend-requires-generic-lambda-ok.cpp` because clang 19/22 reject
+// those valid forms).
 template <class T> struct H2Lam {
   template <class U> requires ([] { return sizeof(T); }() > 0)
   friend int h2_lam(H2Lam, U) { return 22; }
+
+  template <class U> requires ([] { return sizeof(T); }() > 0)
+  friend void h2_lam_distinct(U) {}
+
+  template <class U>
+  requires ([]<class V> requires (sizeof(T) > 0) (V) { return true; }(0))
+  friend void h3_lam_head_req_distinct(U) {}
+
+  template <class U>
+  requires ([]<class V> requires (sizeof(T) > 0) (V) { return true; }(0))
+  friend int h3_lam_head_req(H2Lam, U) { return 24; }
 };
 
 // L5: Lazy redeclaration matching of a non-enclosing constrained friend
@@ -181,15 +196,16 @@ int main() {
   H1S<double>::In h1ib;
   (void)h1ib;
   H2Lam<int> l1;
-  H2Lam<double> l2;
+  H2Lam<long> l2;
   (void)l2;
   OpFriend<int> opf;
   (void)opf;
 
-  std::printf("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
-              s6(a, 1), s7(a, 1), s8(a, 1), s9(a, 1), g1(a), g2(a), tc(a, 1),
-              param_sz(a, 1), align_fn(a, 1), pick_t(a, 1), pick_nt(a), sib_ok(a, 1),
-              df(d, 1), df_trail(d, 1), dg(d), pf(p, 1), ol(o, 1), deep(c, 1),
-              h1_vt(h1ia, 1), h1_b(h1a, 1), h1_g(h1a, 1), h2_lam(l1, 1),
-              (OpTag{} + 1));
+  std::printf(
+      "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+      s6(a, 1), s7(a, 1), s8(a, 1), s9(a, 1), g1(a), g2(a), tc(a, 1),
+      param_sz(a, 1), align_fn(a, 1), pick_t(a, 1), pick_nt(a), sib_ok(a, 1),
+      df(d, 1), df_trail(d, 1), dg(d), pf(p, 1), ol(o, 1), deep(c, 1),
+      h1_vt(h1ia, 1), h1_b(h1a, 1), h1_g(h1a, 1), h2_lam(l1, 1),
+      (OpTag{} + 1), h3_lam_head_req(l1, 1));
 }

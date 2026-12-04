@@ -17,10 +17,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     Instead, `Sema::constraints_name_enclosing` determines whether constraints
     depend on an enclosing template parameter or enclosing templated class
     (such as `sizeof(In)`, `sizeof(typename OutF::In)`, `sizeof(S)`,
-    `offsetof(In, y)`, type-constraints, lambda bodies, `UnresolvedLookupExpr`
-    qualifiers, and trailing requires-clauses, preserving `-fclang-compat>=22`
-    typedef-qualifier rules from WP-4351) via a pure read-only AST walk without
-    evaluating or instantiating them, and `Sema::ensure_friend_cmp_constraints`
+    `offsetof(In, y)`, type-constraints, lambda captures/template heads/default
+    arguments/bodies, `UnresolvedLookupExpr` qualifiers, and trailing
+    requires-clauses, preserving `-fclang-compat>=22` typedef-qualifier rules
+    from WP-4351) via a pure linear read-only AST walk without evaluating or instantiating them, and `Sema::ensure_friend_cmp_constraints`
     lazily substitutes non-enclosing constraints only when redeclaration
     matching actually encounters a prior candidate with non-identical
     constraints.

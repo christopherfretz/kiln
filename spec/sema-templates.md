@@ -3547,27 +3547,39 @@ reports a dropped statement, part or declaration lookup.
   is matched, each type-constraint and requires-clause is compared as its
   substitution with the specialization's arguments, the friend's own
   parameters at their retained depth (`Sema::friend_cmp_constraints`;
-  clang's `AreConstraintExpressionsEqual`). A constraint whose
-  substitution is not dependent names only the enclosing class's
-  parameters ([temp.friend]/9): it is compared as written, so the friend
-  stays a template of its own (WP-446; libc++ 22 `stack`/`queue`
-  `operator<=>`; `temp.friend/constrained-friend-template-*.cpp`). A
-  constraint whose substitution used an enclosing level's argument (or
-  the injected-class-name's instantiated class), even one that also
-  names the friend's own parameters, makes the friend a template of its
-  own: no earlier declaration is looked up, so `template<class Self,
-  class U = T> requires is_same_v<remove_cvref_t<Self>, W> friend U
-  get(Self&&)` defined in `W<int>` and `W<long>` declares two templates,
-  without a "redefines default argument" or "redefinition" error
-  (`Sema::friend_template_apart`, `Substituter::outer_used`; clang's
-  `FriendConstraintsDependOnEnclosingTemplate`; WP-726,
-  `temp.friend/p9-constraint-on-enclosing-distinct.cpp`). The constraint
-  may be a template parameter's type-constraint
+  clang's `AreConstraintExpressionsEqual`). Rather than substituting the
+  constraint eagerly during class instantiation (which breaks
+  `sizeof(Self)` / incomplete-member constraints when the friend is not
+  yet used, WP-4386; see `spec/landed/sema/WP-4386.md`), class
+  instantiation classifies the friend with a read-only AST walk
+  (`Sema::constraints_name_enclosing`, mirroring clang's
+  `FriendConstraintsDependOnEnclosingTemplate`) and records a transient
+  `PendingFriendCmp` entry (`Sema::pending_friend_cmp`) for any
+  non-enclosing friend template so `Sema::ensure_friend_cmp_constraints`
+  substitutes its comparison constraints lazily only if a namespace-scope
+  template with the same name is actually matched in `redecl.rs`. A
+  constraint whose walk finds no enclosing template parameter or
+  enclosing templated class is compared against existing namespace-scope
+  templates; a constraint whose walk names an enclosing template level
+  (a template parameter at depth `< max_depth`, an enclosing templated
+  class or its injected-class-name, a member of an enclosing class, an
+  `UnresolvedLookupExpr` qualifier at every compat level, a non-typedef
+  `Elaborated` qualifier — or at `clang_compat < 22`, also a typedef/alias
+  qualifier — or any of these inside a lambda's captures, template head,
+  template parameter defaults, call-operator signature, or body) makes
+  the friend a template of its own: no earlier declaration is looked up,
+  so `template<class Self, class U = T> requires
+  is_same_v<remove_cvref_t<Self>, W> friend U get(Self&&)` defined in
+  `W<int>` and `W<long>` declares two templates, without a "redefines
+  default argument" or "redefinition" error (`Sema::friend_template_apart`;
+  WP-726, WP-4386,
+  `temp.friend/p9-constraint-on-enclosing-distinct.cpp`,
+  `temp.friend/hidden-friend-requires-sizeof-enclosing-run.cpp`). The
+  constraint may be a template parameter's type-constraint
   (`template<std::convertible_to<T> U>`) or name a level further out
   (a member class template of a class template), or name a member class
-  of the enclosing template, which substitutes to another class (the
-  injected-class-name of `outer<C>::type`, defined in the class or out
-  of line; WP-789,
+  of the enclosing template (the injected-class-name of `outer<C>::type`,
+  defined in the class or out of line; WP-789,
   `temp.friend/constrained-friend-of-member-class-of-template-run.cpp`).
   A non-template friend
   with a requires-clause is apart the same way (the paragraph's "such a
@@ -3583,11 +3595,10 @@ reports a dropped statement, part or declaration lookup.
   a requires clause must be a definition` (clang
   `err_non_temp_friend_decl_with_requires_clause_must_be_def`), and a
   non-defining friend template whose type-constraint, head or trailing
-  requires-clause names a parameter of an enclosing template level
-  (`constraints_name_enclosing`, via `mark_used_expr` for each outer
-  depth; an alias or the injected-class-name of the enclosing template
-  counts, a static data member or member class does not, as clang's
-  `FriendConstraintsDependOnEnclosingTemplate`) as `friend declaration
+  requires-clause names a parameter or class of an enclosing template
+  level (`constraints_name_enclosing`, via the read-only AST walk
+  `expr_names_enclosing` / `type_names_enclosing` / `nns_names_enclosing` /
+  `lambda_names_enclosing`) as `friend declaration
   with a constraint that depends on an enclosing template parameter must
   be a definition` (`err_friend_decl_with_enclosing_temp_constraint_must_be_def`).
   Both are at the declaration's start after its template head (the first
