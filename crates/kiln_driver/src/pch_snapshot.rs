@@ -298,7 +298,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs.
 /// version 248 (batch49 on top of 247): the class-C subject diagnostic ids
 /// (WP-4307: `sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
-/// `sema_attribute_independent_class_typedef_only`).
+/// `sema_attribute_independent_class_typedef_only`); typedef alignment for
+/// reflection values and the `TypeContext::reflection_arg_keys` map of
+/// witness-free template arguments (WP-4171).
 pub(crate) const FORMAT_VERSION: u32 = 248;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

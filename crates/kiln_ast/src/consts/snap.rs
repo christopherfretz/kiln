@@ -21,6 +21,32 @@ use super::{
     X_UPATH, hash_path, kind,
 };
 use crate::ids::{ConstValueId, DeclId, ReflectionId};
+use crate::reflect::{Reflectee, ReflectionTable};
+
+impl ConstStore {
+    /// Check cross-arena references stored as raw words in reflection scalars.
+    pub(crate) fn check_reflections(
+        &self,
+        reflections: &ReflectionTable,
+    ) -> Result<(), &'static str> {
+        for n in self.pools.nodes.iter().filter(|n| n.kind() == kind::REFL) {
+            if n.a as usize > reflections.len() {
+                return Err("constant reflection id out of range");
+            }
+            if n.b != 0 {
+                let id = ReflectionId::new(n.a);
+                match reflections.get(id) {
+                    Reflectee::Type(_) => {}
+                    Reflectee::Value(c)
+                        if c.index() as usize <= self.len()
+                            && self.node(c).kind() == kind::REFL => {}
+                    _ => return Err("invalid alignment on constant reflection"),
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 impl Pools {
     /// Whether value `id` (in range) decodes without a panic.
@@ -80,7 +106,8 @@ impl Pools {
                         .checked_add(n.extra() as usize)
                         .is_some_and(|e| e <= self.paths.len())
             }
-            kind::REFL => ReflectionId::try_new(n.a).is_some(),
+            kind::REFL => ReflectionId::try_new(n.a)
+                .is_some_and(|id| n.b == 0 || (id != ReflectionId::NULL && n.b.is_power_of_two())),
             kind::AGG => (n.a as usize) + 1 < self.aggs.len(),
             _ => false,
         }

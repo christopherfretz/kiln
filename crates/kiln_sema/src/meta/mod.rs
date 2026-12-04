@@ -34,6 +34,29 @@ fn fail<T>(loc: Loc, msg: impl Into<String>) -> Result<T, MetaError> {
     Err(MetaError::note(loc, msg))
 }
 
+/// A constant reflection's semantic ID and the alignment carried by its
+/// scalar info value, when one is present.
+struct ConstantReflection {
+    id: ReflectionId,
+    alignment: u32,
+}
+
+impl ConstantReflection {
+    fn out(self) -> MetaOut {
+        if self.alignment == 0 {
+            MetaOut::Info(self.id)
+        } else {
+            MetaOut::Scalar(u128::from(self.id.bits_with_alignment(self.alignment)))
+        }
+    }
+}
+
+impl From<ReflectionId> for ConstantReflection {
+    fn from(id: ReflectionId) -> Self {
+        Self { id, alignment: 0 }
+    }
+}
+
 /// Whether `s` is an identifier ([lex.name]/1, basic source characters).
 fn is_identifier(s: &str) -> bool {
     let mut cs = s.chars();

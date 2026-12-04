@@ -2095,7 +2095,15 @@ impl SemEquiv<'_> {
                     }
                     acc
                 }
-                (Scalar::Reflection { ty: ta, id: ia }, Scalar::Reflection { ty: tb, id: ib }) => {
+                (
+                    Scalar::Reflection { ty: ta, id: ia, alignment: aa },
+                    Scalar::Reflection { ty: tb, id: ib, alignment: ab },
+                ) => {
+                    // Layout queries can observe a difference even when
+                    // reflection equality uses the same canonical identity.
+                    if aa != ab {
+                        return SigCheck::SignatureChanged;
+                    }
                     let mut acc = self.same_type(ta, tb, depth + 1);
                     if acc == SigCheck::SignatureChanged {
                         return SigCheck::SignatureChanged;

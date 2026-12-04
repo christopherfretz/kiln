@@ -2795,7 +2795,7 @@ impl<'a> AstBuilder<'a> {
     ) -> ExprId {
         use crate::reflect::Reflectee;
         let mut deps = ExprDeps::NONE;
-        let mut operand = operand;
+        let mut key = operand;
         match operand {
             Reflectee::Type(t) => {
                 // An instantiation-dependent type (`ND<T>` with
@@ -2810,7 +2810,7 @@ impl<'a> AstBuilder<'a> {
                     deps |= ExprDeps::VALUE_INST;
                 }
                 if !deps.contains(ExprDeps::VALUE_INST) {
-                    operand = Reflectee::Type(self.ast.reflection_type(t));
+                    key = Reflectee::Type(self.ast.reflection_type(t));
                 }
             }
             Reflectee::Decl(d) | Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
@@ -2835,9 +2835,16 @@ impl<'a> AstBuilder<'a> {
         let b = if deps.contains(ExprDeps::VALUE_INST) {
             0
         } else {
-            self.ast.reflections.intern(operand).map_or(0, crate::ids::ReflectionId::index)
+            self.ast.reflections.intern(key).map_or(0, crate::ids::ReflectionId::index)
         };
-        let (aux, a) = (operand.tag(), operand.payload());
+        // The written type can carry alignment sugar that the identity drops.
+        let stored = match operand {
+            Reflectee::Type(t) if key != operand && self.ast.layout_attributed_typedef(t) => {
+                operand
+            }
+            _ => key,
+        };
+        let (aux, a) = (stored.tag(), stored.payload());
         let e =
             self.simple(ExprKind::CXXReflectExpr, ValueCategory::PRValue, deps, aux, ty, loc, a, b);
         self.ast.exprs.cold.end_loc.insert(e, end).expect(FRESH_EXPR);

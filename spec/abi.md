@@ -167,7 +167,10 @@ replaceable allocation functions mangle as clang's: `_Znwm`, `_Znam`,
 
 A GCC `aligned` attribute on a typedef or an enum **replaces** the
 alignment and may lower it. `typedef int A1 __attribute__((aligned(1)))`
-has alignment 1.
+has alignment 1. A fixed enumeration uses its underlying integer's size
+and natural alignment before applying attributes on the enum declaration.
+Alignment on a typedef naming the integer does not transfer to the enum
+(WP-4170, [dcl.enum]).
 
 **Typedef-carried alignment** (one rule, `kiln_ast` `layout_sugar.rs`,
 WP-1567, WP-1547). Which sugar carries such an alignment is decided in

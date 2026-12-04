@@ -251,6 +251,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   locations. Written-reference rollback skips scanning declarative owner
   links when the surviving entries and declarations keep them all.
 
+### Fixed (WP-4170, WP-4171)
+
+- Fixed enumerations use the natural alignment of the underlying integer.
+  Alignment requested on the enum itself still controls its layout.
+- `alignment_of` retains alignment requested by a GNU aligned typedef
+  through cv qualifiers, `decltype`, and copies of the reflection value.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
