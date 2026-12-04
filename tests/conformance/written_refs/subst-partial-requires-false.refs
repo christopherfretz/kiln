@@ -469,12 +469,127 @@
 453:50-453:53  type  'H4U' -> H4U@249:8 in=static_assert@453:1
 453:15-453:45  nns  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=static_assert@453:1
 453:63-453:64  expr  'v' -> PNestedReqInnerThenSilentOuter<H4, H4U, false>::v@443:24 q=453:15 in=static_assert@453:1
+470:18-470:26  type  'H6NoCopy' -> H6NoCopy@468:8 in=(anonymous)@470:27 how=injected
+477:25-477:26  type  'T' -> T@476:17 in=PWrongArityExtra@477:8
+477:37-477:38  type  'T' -> T@476:17 in=PWrongArityExtra@477:8
+477:44-477:45  expr  't' -> t@477:39 in=PWrongArityExtra@477:8
+477:46-477:47  member  'g' -> (dependent) in=PWrongArityExtra@477:8
+477:46-477:47  member  'g' -> H6Obj::g@460:7 key=partial:PWrongArityExtra@477:8<H6Obj, false>
+477:8-477:24  spec-target  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=PWrongArityExtra@477:8
+485:23-485:24  type  'T' -> T@484:17 in=PWrongArityFew@485:8
+485:35-485:36  type  'T' -> T@484:17 in=PWrongArityFew@485:8
+485:42-485:43  expr  't' -> t@485:37 in=PWrongArityFew@485:8
+485:44-485:45  member  'f' -> (dependent) in=PWrongArityFew@485:8
+485:44-485:45  member  'f' -> H6Obj::f@459:7 key=partial:PWrongArityFew@485:8<H6Obj, false>
+485:8-485:22  spec-target  'PWrongArityFew' -> PWrongArityFew@481:35 in=PWrongArityFew@485:8
+493:24-493:25  type  'T' -> T@492:17 in=PCallDataMember@493:8
+493:36-493:37  type  'T' -> T@492:17 in=PCallDataMember@493:8
+493:43-493:44  expr  't' -> t@493:38 in=PCallDataMember@493:8
+493:45-493:49  member  'size' -> (dependent) in=PCallDataMember@493:8
+493:45-493:49  member  'size' -> H6Obj::size@461:7 key=partial:PCallDataMember@493:8<H6Obj, false>
+493:8-493:23  spec-target  'PCallDataMember' -> PCallDataMember@489:35 in=PCallDataMember@493:8
+501:23-501:24  type  'T' -> T@500:17 in=PPrivateMember@501:8
+501:35-501:36  type  'T' -> T@500:17 in=PPrivateMember@501:8
+501:42-501:43  expr  't' -> t@501:37 in=PPrivateMember@501:8
+501:44-501:50  member  'secret' -> (dependent) in=PPrivateMember@501:8
+501:44-501:50  member  'secret' -> H6Priv::secret@466:7 key=partial:PPrivateMember@501:8<H6Priv, false>
+501:8-501:22  spec-target  'PPrivateMember' -> PPrivateMember@497:35 in=PPrivateMember@501:8
+509:21-509:22  type  'T' -> T@508:17 in=PDeletedCopy@509:8
+509:33-509:34  type  'T' -> T@508:17 in=PDeletedCopy@509:8
+509:40-509:41  type  'T' -> T@508:17 in=PDeletedCopy@509:8
+509:42-509:43  expr  't' -> t@509:35 in=PDeletedCopy@509:8
+509:8-509:20  spec-target  'PDeletedCopy' -> PDeletedCopy@505:35 in=PDeletedCopy@509:8
+517:18-517:19  type  'T' -> T@516:17 in=PSizeofFn@517:8
+517:48-517:49  nns  'T' -> T@516:17 in=PSizeofFn@517:8
+517:51-517:58  type  'fn_type' -> (dependent) q=517:48 in=PSizeofFn@517:8
+517:51-517:58  type  'fn_type' -> H6Obj::fn_type@462:9 key=partial:PSizeofFn@517:8<H6Obj, false>
+517:8-517:17  spec-target  'PSizeofFn' -> PSizeofFn@513:35 in=PSizeofFn@517:8
+525:18-525:19  type  'T' -> T@524:17 in=PWNnsFail@525:8
+525:43-525:44  nns  'T' -> T@524:17 in=PWNnsFail@525:8
+525:46-525:50  nns  'Nope' -> (dependent) q=525:43 in=PWNnsFail@525:8
+525:61-525:62  template  'M' -> (dependent) q=525:46 in=PWNnsFail@525:8
+525:41-525:42  template  'W' -> W@345:42 in=PWNnsFail@525:8
+525:8-525:17  spec-target  'PWNnsFail' -> PWNnsFail@521:35 in=PWNnsFail@525:8
+534:22-534:23  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
+534:34-534:35  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
+534:43-534:44  expr  't' -> t@534:36 in=PRetTypeFalse@534:8
+534:45-534:46  member  'g' -> (dependent) in=PRetTypeFalse@534:8
+534:45-534:46  member  'g' -> H6Obj::g@460:7 key=partial:PRetTypeFalse@534:8<H6Obj, false>
+534:54-534:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeFalse@534:8
+534:8-534:21  spec-target  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=PRetTypeFalse@534:8
+547:5-547:6  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
+548:14-548:15  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
+548:43-548:44  expr  't' -> t@548:16 in=PRetTypeArgFail@546:8
+548:45-548:46  member  'g' -> (dependent) in=PRetTypeArgFail@546:8
+548:63-548:64  nns  'T' -> T@545:17 in=PRetTypeArgFail@546:8
+548:66-548:67  nns  'A' -> (dependent) q=548:63 in=PRetTypeArgFail@546:8
+548:78-548:82  template  'Nope' -> (dependent) q=548:66 in=PRetTypeArgFail@546:8
+548:61-548:62  template  'W' -> W@345:42 in=PRetTypeArgFail@546:8
+548:54-548:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeArgFail@546:8
+546:8-546:23  spec-target  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=PRetTypeArgFail@546:8
+556:23-556:25  type  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
+556:21-556:22  template  'L' -> L@72:28 in=PPackReqTrue@556:8
+556:72-556:74  nns  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
+556:76-556:77  type  'X' -> (dependent) q=556:72 in=PPackReqTrue@556:8
+556:76-556:77  type  'X' -> HasAll::X@20:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
+556:76-556:77  type  'X' -> S::X@12:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
+556:8-556:20  spec-target  'PPackReqTrue' -> PPackReqTrue@552:35 in=PPackReqTrue@556:8
+564:24-564:26  type  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
+564:22-564:23  template  'L' -> L@72:28 in=PPackReqFalse@564:8
+564:73-564:75  nns  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
+564:77-564:81  type  'Nope' -> (dependent) q=564:73 in=PPackReqFalse@564:8
+564:77-564:81  type  'Nope' -> (unresolved) key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
+564:77-564:81  type  'Nope' -> HasAll::Nope@19:10 key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
+564:8-564:21  spec-target  'PPackReqFalse' -> PPackReqFalse@560:35 in=PPackReqFalse@564:8
+568:32-568:37  type  'H6Obj' -> H6Obj@458:8 in=static_assert@568:1
+568:15-568:31  nns  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=static_assert@568:1
+568:47-568:48  expr  'v' -> PWrongArityExtra<H6Obj, false>::v@478:24 q=568:15 in=static_assert@568:1
+569:30-569:35  type  'H6Obj' -> H6Obj@458:8 in=static_assert@569:1
+569:15-569:29  nns  'PWrongArityFew' -> PWrongArityFew@481:35 in=static_assert@569:1
+569:45-569:46  expr  'v' -> PWrongArityFew<H6Obj, false>::v@486:24 q=569:15 in=static_assert@569:1
+570:31-570:36  type  'H6Obj' -> H6Obj@458:8 in=static_assert@570:1
+570:15-570:30  nns  'PCallDataMember' -> PCallDataMember@489:35 in=static_assert@570:1
+570:46-570:47  expr  'v' -> PCallDataMember<H6Obj, false>::v@494:24 q=570:15 in=static_assert@570:1
+571:30-571:36  type  'H6Priv' -> H6Priv@464:8 in=static_assert@571:1
+571:15-571:29  nns  'PPrivateMember' -> PPrivateMember@497:35 in=static_assert@571:1
+571:46-571:47  expr  'v' -> PPrivateMember<H6Priv, false>::v@502:24 q=571:15 in=static_assert@571:1
+572:28-572:36  type  'H6NoCopy' -> H6NoCopy@468:8 in=static_assert@572:1
+572:15-572:27  nns  'PDeletedCopy' -> PDeletedCopy@505:35 in=static_assert@572:1
+572:46-572:47  expr  'v' -> PDeletedCopy<H6NoCopy, false>::v@510:24 q=572:15 in=static_assert@572:1
+573:25-573:30  type  'H6Obj' -> H6Obj@458:8 in=static_assert@573:1
+573:15-573:24  nns  'PSizeofFn' -> PSizeofFn@513:35 in=static_assert@573:1
+573:40-573:41  expr  'v' -> PSizeofFn<H6Obj, false>::v@518:24 q=573:15 in=static_assert@573:1
+574:25-574:27  type  'H4' -> H4@234:8 in=static_assert@574:1
+574:15-574:24  nns  'PWNnsFail' -> PWNnsFail@521:35 in=static_assert@574:1
+574:37-574:38  expr  'v' -> PWNnsFail<H4, false>::v@526:24 q=574:15 in=static_assert@574:1
+575:29-575:34  type  'H6Obj' -> H6Obj@458:8 in=static_assert@575:1
+575:15-575:28  nns  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=static_assert@575:1
+575:44-575:45  expr  'v' -> PRetTypeFalse<H6Obj, false>::v@535:24 q=575:15 in=static_assert@575:1
+576:31-576:43  type  'H6RetFailObj' -> H6RetFailObj@538:8 in=static_assert@576:1
+576:15-576:30  nns  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=static_assert@576:1
+576:53-576:54  expr  'v' -> PRetTypeArgFail<H6RetFailObj, false>::v@549:24 q=576:15 in=static_assert@576:1
+577:30-577:31  type  'S' -> S@11:8 in=static_assert@577:1
+577:33-577:39  type  'HasAll' -> HasAll@18:8 in=static_assert@577:1
+577:28-577:29  template  'L' -> L@72:28 in=static_assert@577:1
+577:15-577:27  nns  'PPackReqTrue' -> PPackReqTrue@552:35 in=static_assert@577:1
+577:49-577:50  expr  'v' -> PPackReqTrue<L<S, HasAll>, true>::v@557:24 q=577:15 in=static_assert@577:1
+578:31-578:37  type  'HasAll' -> HasAll@18:8 in=static_assert@578:1
+578:39-578:40  type  'S' -> S@11:8 in=static_assert@578:1
+578:29-578:30  template  'L' -> L@72:28 in=static_assert@578:1
+578:15-578:28  nns  'PPackReqFalse' -> PPackReqFalse@560:35 in=static_assert@578:1
+578:51-578:52  expr  'v' -> PPackReqFalse<L<HasAll, S>, false>::v@565:24 q=578:15 in=static_assert@578:1
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
 keys  key=partial:PCall@89:8<L<S>, true> rows=2
 keys  key=partial:PCall@89:8<L<S>, true> root[0]=L<S>
 keys  key=partial:PCall@89:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PCallDataMember@493:8<H6Obj, false> rows=1
+keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[0]=H6Obj
+keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> rows=0
+keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> root[0]=H6NoCopy
+keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> root[1]=requires (H6NoCopy t) { }
 keys  key=partial:PE@44:8<S, false> rows=2
 keys  key=partial:PE@44:8<S, false> root[0]=S
 keys  key=partial:PE@44:8<S, false> root[1]=requires { }
@@ -562,6 +677,15 @@ keys  key=partial:PP@30:8<S, false> root[1]=requires { }
 keys  key=partial:PP@30:8<int, false> rows=1
 keys  key=partial:PP@30:8<int, false> root[0]=int
 keys  key=partial:PP@30:8<int, false> root[1]=requires { }
+keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> rows=2
+keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> root[0]=L<HasAll, S>
+keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> root[1]=requires { }
+keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> rows=2
+keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
+keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> root[1]=requires { }
+keys  key=partial:PPrivateMember@501:8<H6Priv, false> rows=1
+keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[0]=H6Priv
+keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[1]=requires (H6Priv t) { }
 keys  key=partial:PQualAddrLast@203:8<D4, false> rows=2
 keys  key=partial:PQualAddrLast@203:8<D4, false> root[0]=D4
 keys  key=partial:PQualAddrLast@203:8<D4, false> root[1]=requires { }
@@ -577,6 +701,12 @@ keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[1]=requires { }
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[0]=D4
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> rows=1
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[0]=H6Obj
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:PSizeofFn@517:8<H6Obj, false> rows=1
+keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[0]=H6Obj
+keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[1]=requires { }
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> rows=3
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[1]=H4U
@@ -588,3 +718,9 @@ keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> rows=2
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[0]=H4
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[1]=requires { }
+keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> rows=1
+keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> root[0]=H6Obj
+keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:PWrongArityFew@485:8<H6Obj, false> rows=1
+keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[0]=H6Obj
+keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[1]=requires (H6Obj t) { }

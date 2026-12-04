@@ -8997,11 +8997,20 @@ requirement, it likewise records `(unresolved)` on that variable
 template entry, following the convention for failed calls; when a
 qualifier names a non-class, the bound qualifier prefix is recorded and
 the terminal name is marked `(unresolved)` per the same convention.
-Fail-closed: if a requirement fails during substitution without
-recording an `(unresolved)` row (or a miss) for the failing name — or
-if a bound qualifier prefix still holds an unsubstituted component
-(such as a member-rooted qualifier before relook) — the enclosing key
-scope is poisoned so no incomplete key is committed.
+Fail-closed: sites that fail inside a requirement without recording
+rows for their bound qualifier prefix or failing name — such as a
+dependent template-template argument (`TemplateName::DependentIdentifier`),
+a pseudo-destructor, a reflection operand, a qualified member
+conversion-function-id, a member-qualifier root relook, an implicit
+dependent member qualifier, a failing return-type-requirement argument
+or concept-id check, an ambiguous occurrence choice, or a bound
+qualifier prefix that still holds an unsubstituted component (such as a
+member-rooted qualifier before relook) — explicitly poison the enclosing
+key scope (when not in a pack-expansion probe) so no incomplete key is
+committed, while requirements that fail after all names resolve (such as
+wrong call arity, calling a data member, private access, deleted
+constructors, or `sizeof` of a function type) still commit their keys
+with complete rows.
 
 #### 18.14.3 Key scopes
 

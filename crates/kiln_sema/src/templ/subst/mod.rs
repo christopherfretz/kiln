@@ -392,6 +392,26 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         self.failed_nns = saved;
     }
 
+    /// Poisons the active recording key scope when evaluating a requirement
+    /// of a `requires`-expression (WP-4254), skipped during pack-probing sweeps
+    /// (`pack.found.is_some()`).
+    #[inline]
+    pub(crate) fn poison_req_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_requirement_key_scope();
+        }
+    }
+
+    /// Poisons the active recording key scope directly (WP-4254: for
+    /// requirement sites like `return_type_requirement` that do not push a
+    /// `RequirementInstantiation` frame), skipped during pack-probing sweeps.
+    #[inline]
+    pub(crate) fn poison_active_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_active_key_scope();
+        }
+    }
+
     /// Remembers the unconverted substituted operands of the pattern
     /// operator expression `pattern` just rebuilt, for
     /// [`Sema::note_written_spec_oper`] (one branch when recording is off).
@@ -1231,33 +1251,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::DependentIdentifier { nns, name } => {
-                let q = self.nns(nns, loc)?;
-                // Still dependent (`decltype(u)::In::template Y` in a
-                // generic lambda of the template being instantiated, any
-                // dependent component, [temp.dep.type]/6): kept.
-                if self.nns_still_dependent(q) {
-                    let r = self
-                        .sema
-                        .ast
-                        .types
-                        .template_name(TemplateName::DependentIdentifier { nns: q, name });
-                    self.rebuilt_template_name(n, loc, r);
-                    return Ok(r);
-                }
-                let d = self.member_template_named(q, name, loc)?;
-                // Its row (spec/ast.md §18.9.4, WP-3919).
-                if self.sema.ast.written_refs.has_pattern_nodes()
-                    && let Ok(ctx) = self.nns_context(q, loc)
-                {
-                    let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
-                    self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
-                }
-                let underlying = self.sema.template_name_for(d);
-                Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
-                    nns: q,
-                    template_kw: true,
-                    underlying,
-                }))
+                self.dependent_template_name(n, nns, name, loc)
             }
             // A member template of a class template names the member of
             // the instantiated class ([temp.mem]).
@@ -1291,6 +1285,60 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             _ => Ok(n),
         }
+    }
+
+    /// Substitutes a dependent qualified template name `T::template M`.
+    fn dependent_template_name(
+        &mut self,
+        n: TemplateNameId,
+        nns: NnsId,
+        name: Symbol,
+        loc: Loc,
+    ) -> SubstResult<TemplateNameId> {
+        let saved_nns = self.take_failed_nns();
+        let q = match self.nns(nns, loc) {
+            Ok(q) => {
+                self.failed_nns = saved_nns;
+                q
+            }
+            Err(err) => {
+                self.failed_nns = saved_nns;
+                self.poison_req_key();
+                return Err(err);
+            }
+        };
+        // Still dependent (`decltype(u)::In::template Y` in a
+        // generic lambda of the template being instantiated, any
+        // dependent component, [temp.dep.type]/6): kept.
+        if self.nns_still_dependent(q) {
+            let r = self
+                .sema
+                .ast
+                .types
+                .template_name(TemplateName::DependentIdentifier { nns: q, name });
+            self.rebuilt_template_name(n, loc, r);
+            return Ok(r);
+        }
+        let d = match self.member_template_named(q, name, loc) {
+            Ok(d) => d,
+            Err(err) => {
+                self.poison_req_key();
+                return Err(err);
+            }
+        };
+        // Its row (spec/ast.md §18.9.4, WP-3919).
+        if self.sema.ast.written_refs.has_pattern_nodes()
+            && let Ok(ctx) = self.nns_context(q, loc)
+        {
+            let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
+            self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+        }
+        let underlying = self.sema.template_name_for(d);
+        Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
+            nns: q,
+            template_kw: true,
+            underlying,
+        }))
     }
 
     /// Substitutes into a nested-name-specifier (§5.3): the result

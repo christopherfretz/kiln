@@ -451,3 +451,128 @@ static_assert(PH5MemRoot<H5Obj, H4U, false>::v == 1);
 static_assert(PNestedReqInnerThenOuter<H4, H4U, false>::v == 1);
 static_assert(PNestedReqInTmplArg<H4Bool, H4U, false>::v == 1);
 static_assert(PNestedReqInnerThenSilentOuter<H4, H4U, false>::v == 1);
+
+// 10. Round 6 H6 (semantic failures after all names resolve MUST keep their
+//     keys and complete rows), H7 (pack requires-expressions MUST keep their
+//     keys), and additional silent-exit / return-type-requirement coverage.
+struct H6Obj {
+  int f(int);
+  int g();
+  int size;
+  using fn_type = void();
+};
+struct H6Priv {
+private:
+  int secret();
+};
+struct H6NoCopy {
+  H6NoCopy() = default;
+  H6NoCopy(const H6NoCopy&) = delete;
+};
+
+template <class T, bool B> struct PWrongArityExtra {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PWrongArityExtra<T, requires(T t) { t.g(1); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PWrongArityFew {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PWrongArityFew<T, requires(T t) { t.f(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PCallDataMember {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PCallDataMember<T, requires(T t) { t.size(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PPrivateMember {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PPrivateMember<T, requires(T t) { t.secret(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PDeletedCopy {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PDeletedCopy<T, requires(T t) { T(t); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PSizeofFn {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PSizeofFn<T, requires { sizeof(typename T::fn_type); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PWNnsFail {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PWNnsFail<T, requires { typename W<T::Nope::template M>; }> {
+  static constexpr int v = 1;
+};
+
+template <class A, class B> concept H6Same = false;
+template <class T, bool B> struct PRetTypeFalse {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PRetTypeFalse<T, requires(T t) { { t.g() } -> H6Same<int>; }> {
+  static constexpr int v = 1;
+};
+
+struct H6RetFailObj {
+  struct A {};
+  int g();
+};
+template <class T, bool B> struct PRetTypeArgFail {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PRetTypeArgFail<
+    T,
+    requires(T t) { requires requires { { t.g() } -> H6Same<W<T::A::template Nope>>; }; }> {
+  static constexpr int v = 1;
+};
+
+template <class Q, bool B> struct PPackReqTrue {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PPackReqTrue<L<Ts...>, requires { requires (requires { typename Ts::X; } && ...); }> {
+  static constexpr int v = 1;
+};
+
+template <class Q, bool B> struct PPackReqFalse {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PPackReqFalse<L<Ts...>, requires { requires (requires { typename Ts::Nope; } && ...); }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PWrongArityExtra<H6Obj, false>::v == 1);
+static_assert(PWrongArityFew<H6Obj, false>::v == 1);
+static_assert(PCallDataMember<H6Obj, false>::v == 1);
+static_assert(PPrivateMember<H6Priv, false>::v == 1);
+static_assert(PDeletedCopy<H6NoCopy, false>::v == 1);
+static_assert(PSizeofFn<H6Obj, false>::v == 1);
+static_assert(PWNnsFail<H4, false>::v == 1);
+static_assert(PRetTypeFalse<H6Obj, false>::v == 1);
+static_assert(PRetTypeArgFail<H6RetFailObj, false>::v == 1);
+static_assert(PPackReqTrue<L<S, HasAll>, true>::v == 1);
+static_assert(PPackReqFalse<L<HasAll, S>, false>::v == 1);

@@ -74,9 +74,6 @@ pub(crate) struct KeyScope {
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
-    /// Count of `(unresolved)` rows recorded in this scope (used by
-    /// `requires`-expression fail-closed checking; WP-4254).
-    pub(crate) unresolved_count: u32,
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -93,9 +90,6 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
-    /// Count of spec-miss recording events (used by `requires`-expression
-    /// fail-closed checking; WP-4254).
-    pub(crate) miss_events: u32,
     /// The written decl-specifiers being rebuilt in the current instantiation.
     pub(crate) current_instantiation_rebuild:
         Option<crate::written_specs::CurrentInstantiationRefs>,
@@ -212,7 +206,6 @@ impl Sema<'_, '_> {
             serial,
             rows,
             root,
-            unresolved_count: 0,
         });
         Some(KeyScopeId(id))
     }
@@ -303,12 +296,6 @@ impl Sema<'_, '_> {
         self.key_scopes.recording(scope)?;
         let s = &mut self.key_scopes.scopes[scope.index as usize];
         let row = SubstRef { flags: row.flags | scope.flags, ..row };
-        if row.entity.is_none()
-            && row.how != kiln_ast::written_refs::RefLookup::Builtin
-            && row.flags & SUBST_DEPENDENT == 0
-        {
-            s.unresolved_count = s.unresolved_count.wrapping_add(1);
-        }
         if let Some(i) = s.rows.iter().position(|r| *r == row) {
             return u32::try_from(i).ok();
         }
@@ -416,47 +403,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Snapshot of the active recording key scope's requirement-failure
-    /// counters before substituting a requirement (WP-4254). Returns `None`
-    /// when keys are off or no recording scope owns this requirement.
-    pub(crate) fn req_key_mark(&self) -> Option<(ScopeRef, u32, u32)> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let id = self.written_key_scope()?;
-        let s = &self.key_scopes.scopes[id.0 as usize];
-        let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
-        Some((scope, s.unresolved_count, self.key_scopes.miss_events))
-    }
-
-    /// Fail-closed check after a requirement substitution fails (WP-4254,
-    /// spec/ast.md §18.14.2): if the requirement recorded neither an
-    /// `(unresolved)` row in `scope` nor a spec miss since `mark`, poison
-    /// `scope` so no incomplete key is committed.
-    pub(crate) fn req_key_fail_closed(&mut self, mark: Option<(ScopeRef, u32, u32)>) {
-        let Some((scope, unresolved, misses)) = mark else { return };
-        if let Some(s) = self.key_scopes.recording(scope)
-            && s.unresolved_count == unresolved
-            && self.key_scopes.miss_events == misses
-        {
-            self.key_scope_poison(scope);
-        }
-    }
-
-    /// Restores the outer requirement's `unresolved_count` after a nested
-    /// `requires`-expression finishes (WP-4254): an `(unresolved)` row
-    /// recorded inside an already-settled nested `requires`-expression must
-    /// not mask an unaccounted failure later in the enclosing requirement.
-    pub(crate) fn req_key_restore_mark(&mut self, mark: Option<(ScopeRef, u32, u32)>) {
-        let Some((scope, unresolved, _)) = mark else { return };
-        if self.key_scopes.recording(scope).is_some() {
-            self.key_scopes.scopes[scope.index as usize].unresolved_count = unresolved;
-        }
-    }
-
     /// Poisons the active recording key scope when evaluating a requirement
     /// of a `requires`-expression (WP-4254 fail-closed backstop for sites
-    /// that cannot record their bound qualifier prefix).
+    /// that fail silently or cannot record their bound qualifier prefix).
     pub(crate) fn poison_requirement_key_scope(&mut self) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -467,6 +416,19 @@ impl Sema<'_, '_> {
         if self.in_requirement_for_scope(k) {
             self.key_scope_poison(k);
         }
+    }
+
+    /// Poisons the active recording key scope directly (WP-4254: used by
+    /// `return_type_requirement`, which does not push a
+    /// `RequirementInstantiation` frame of its own).
+    pub(crate) fn poison_active_key_scope(&mut self) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        let serial = self.key_scopes.scopes[id.0 as usize].serial;
+        let k = ScopeRef { index: id.0, serial, flags: 0 };
+        self.key_scope_poison(k);
     }
 
     /// Stops the scopes open now from recording until

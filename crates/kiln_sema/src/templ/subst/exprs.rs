@@ -938,7 +938,7 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXPseudoDestructorExpr => {
                 let r = self.pseudo_destructor_expr(e, loc);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.sema.poison_requirement_key_scope();
+                    self.poison_req_key();
                 }
                 r
             }
@@ -951,7 +951,7 @@ impl Substituter<'_, '_, '_> {
                     Ok(name) => name,
                     Err(err) => {
                         if self.sema.ast.templates.expr_nns.get(e).is_some() {
-                            self.sema.poison_requirement_key_scope();
+                            self.poison_req_key();
                         }
                         return Err(err);
                     }
@@ -968,7 +968,7 @@ impl Substituter<'_, '_, '_> {
                                 Ok(v) => v,
                                 Err(err) => {
                                     self.failed_nns = saved_nns;
-                                    self.sema.poison_requirement_key_scope();
+                                    self.poison_req_key();
                                     return Err(err);
                                 }
                             }
@@ -1035,7 +1035,7 @@ impl Substituter<'_, '_, '_> {
                 let name = match self.member_name(name, loc) {
                     Ok(name) => name,
                     Err(err) => {
-                        self.sema.poison_requirement_key_scope();
+                        self.poison_req_key();
                         return Err(err);
                     }
                 };
@@ -1483,7 +1483,7 @@ impl Substituter<'_, '_, '_> {
                     _ => self.reflect_dependent_name(e, loc, end),
                 };
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.sema.poison_requirement_key_scope();
+                    self.poison_req_key();
                 }
                 r
             }
@@ -2562,7 +2562,7 @@ impl Substituter<'_, '_, '_> {
             Ok(name) => name,
             Err(err) => {
                 if self.sema.ast.templates.expr_nns.get(e).is_some() {
-                    self.sema.poison_requirement_key_scope();
+                    self.poison_req_key();
                 }
                 return Err(err);
             }
@@ -2585,7 +2585,7 @@ impl Substituter<'_, '_, '_> {
                 let nns = match self.written_expr_scope(e, from, |s| s.nns(q, from)) {
                     Ok(nns) => nns,
                     Err(err) => {
-                        self.sema.poison_requirement_key_scope();
+                        self.poison_req_key();
                         return Err(err);
                     }
                 };
@@ -2611,7 +2611,7 @@ impl Substituter<'_, '_, '_> {
                 }
                 let at = at.unwrap_or(loc);
                 let Ok(ctx) = self.nns_context(nns, at) else {
-                    self.sema.poison_requirement_key_scope();
+                    self.poison_req_key();
                     return Err(SubstFail);
                 };
                 Some(crate::using::Qualifier { ctx, nns, loc: at })

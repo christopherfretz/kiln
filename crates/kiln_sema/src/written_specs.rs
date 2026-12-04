@@ -745,7 +745,6 @@ impl Sema<'_, '_> {
                 // partial's template-id as the anchor in either key mode.
                 if let Some((_, pending)) = self.key_scopes.partial_misses.last_mut() {
                     *pending = Some(miss);
-                    self.key_scopes.miss_events = self.key_scopes.miss_events.wrapping_add(1);
                 }
             }
             None => self.finish_missing_spec_row(None, at, concrete),
@@ -817,7 +816,6 @@ impl Sema<'_, '_> {
             at
         };
         self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
-        self.key_scopes.miss_events = self.key_scopes.miss_events.wrapping_add(1);
         self.capture_written_memo_miss(at);
     }
 
