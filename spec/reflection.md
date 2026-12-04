@@ -1722,10 +1722,13 @@ built without the flag matches a consumer built without it.
   (`reflect_constant_array`, including empty `std::array<T, 0>`, and
   `reflect_constant_string`, WP-4293) writes `vr <len> _ZTA...`, matching
   GCC 16.1 byte-for-byte for non-empty and empty arrays, nested arrays,
-  class/enum/pointer arrays, and NUL-terminated 1-byte character arrays
-  (`char`, `signed char`, `unsigned char`, `char8_t`, emitting const-qualified
-  unsigned byte literals `LS_<u8>E` as GCC 16.1's `STRING_CST` mangling does
-  on both `-fsigned-char` and `-funsigned-char`, WP-4355);
+  scalar/enum/pointer arrays, class arrays without nested negative 1-byte
+  character arrays (`WP-4398` tracks matching GCC 16.1's unsigned-byte
+  `La255E`/`Lc255E` on char arrays nested inside class-typed frozen objects),
+  and NUL-terminated 1-byte character arrays (`char`, `signed char`,
+  `unsigned char`, `char8_t`, emitting const-qualified unsigned byte literals
+  `LS_<u8>E` as GCC 16.1's `STRING_CST` mangling does on both `-fsigned-char`
+  and `-funsigned-char`, WP-4355);
   kiln intentionally does not replicate three GCC 16.1 bugs (dumping raw
   UTF-16/UTF-32 bytes for `u`/`U`/`L` strings, double-wrapping `tlS0_` on
   non-NUL-terminated 1-byte character arrays, and colliding

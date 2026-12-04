@@ -19,9 +19,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Mangling of class-type NTTPs with `const` array members (`WP-4356`):
   `Mangler::array_or_vector_value` now recursively drops cv-qualifiers from
   array element types (`A<N>_<T>`, not `A<N>_K<T>`) for C++20 class NTTP array
-  values (`!const_char_lits`), matching Clang 19 and Clang 22 on both `x86_64`
-  and `aarch64` while keeping `A<N>_K<T>` for GCC-mode `_ZTA` constant-array
-  objects. No PCH/BMI format change.
+  values (`!const_char_lits && !in_mangleable_const`), matching Clang 19 and
+  Clang 22 on both `x86_64` and `aarch64` while keeping `A<N>_K<T>` for `_ZTA`
+  frozen constant-array objects across all reflection-mangling modes. No
+  PCH/BMI format change.
 
 ### Fixed (WP-4293)
 

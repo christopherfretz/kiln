@@ -1618,9 +1618,10 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 /// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
 /// `_ZTA` and its value as a template argument in a fresh substitution table.
 /// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
-/// NUL-terminated 1-byte `char`/`char8_t` arrays write const-qualified
-/// character literals (`LS_<byte>E`) to match GCC 16.1's COMDAT symbols and
-/// `LDmvr...` reflection literals byte-for-byte.
+/// NUL-terminated 1-byte character arrays (`char`, `signed char`,
+/// `unsigned char`, `char8_t`) write const-qualified unsigned-byte literals
+/// (`LS_<u8>E`, WP-4355) to match GCC 16.1's COMDAT symbols and `LDmvr...`
+/// reflection literals byte-for-byte.
 pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
     let mut m = Mangler::new(ast, anon, "_ZTA");
     m.const_char_lits = true;
@@ -4092,13 +4093,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// Mangled array or non-bit-packed vector constant: `[X]tl <type>
     /// <elem>* E[E]`, trailing zero-initialized elements dropped.
     ///
-    /// - When `self.const_char_lits` is set (GCC-mode `_ZTA` frozen constant
-    ///   objects for `reflect_constant_array` / `define_static_array`,
-    ///   WP-4293 / WP-4355): keeps array element cv-qualifiers (`A<N>_K<T>`)
-    ///   and emits const-qualified unsigned-byte literals (`LS_<u8>E`) for
-    ///   top-level NUL-terminated 1-byte character arrays (`char`,
-    ///   `signed char`, `unsigned char`, `char8_t`), matching GCC 16.1
-    ///   `STRING_CST` mangling on both `-fsigned-char` and `-funsigned-char`.
+    /// - Inside `_ZTA` frozen constant objects (`self.const_char_lits` or
+    ///   `self.in_mangleable_const`, all reflection-mangling modes,
+    ///   WP-4293 / WP-4355): keeps array element cv-qualifiers (`A<N>_K<T>`),
+    ///   and for standalone `@_ZTA` / `LDmvr` top-level NUL-terminated 1-byte
+    ///   character arrays (`char`, `signed char`, `unsigned char`, `char8_t`,
+    ///   when `self.const_char_lits` is set) emits const-qualified
+    ///   unsigned-byte literals (`LS_<u8>E`), matching GCC 16.1 `STRING_CST`
+    ///   mangling on both `-fsigned-char` and `-funsigned-char`.
     /// - Otherwise (C++20 class NTTP arrays, WP-4356): recursively drops
     ///   cv-qualifiers from array element types (`A<N>_<T>`), matching Clang
     ///   19 and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`).
@@ -4134,6 +4136,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push_str(if top { "Xtl" } else { "tl" });
         if is_array
             && !self.const_char_lits
+            && !self.in_mangleable_const
             && let Some((dims, inner)) = Self::const_array_parts(self.ast, ty, true)
         {
             self.const_array_type(&dims, inner);
