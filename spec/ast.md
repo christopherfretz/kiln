@@ -7085,6 +7085,8 @@ instantiation stack (§8.4) from the innermost frame:
   each element's resolutions are keyed to that function (zero `spec-miss`),
   while nested template instantiations, concepts, partial specializations,
   and generic lambdas inside the body keep their own keys (`expansion-stmt.cpp`);
+  the coroutine whose body holds the expansion keeps its own implicit suspends
+  in the main table (`expansion-stmt-coroutine.cpp`);
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
   substituted with the satisfying arguments; [temp.constr.sat]): the

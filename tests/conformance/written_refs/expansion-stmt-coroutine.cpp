@@ -72,3 +72,32 @@ Task dep_coro_expansion(A a) {
 }
 
 Task use_dep = dep_coro_expansion(Ready{});
+
+// Lambda coroutine inside an expansion body keeps ALL of its prologue rows
+// (promise, operator new/delete, initial/final suspends) keyed together under
+// `spec=lam` (or `spec=tlam<int>`), not split across main and spec tables.
+void lam() {
+  template for (auto aw : {Ready{}, OtherReady{}}) {
+    auto c = [aw]() -> Task {
+      int r = co_await aw;
+      co_return r;
+    };
+    (void)c();
+  }
+}
+
+template <class T>
+void tlam(T) {
+  template for (auto aw : {Ready{}, OtherReady{}}) {
+    auto c = [aw]() -> Task {
+      int r = co_await aw;
+      co_return r;
+    };
+    (void)c();
+  }
+}
+
+void use_lams() {
+  lam();
+  tlam(0);
+}

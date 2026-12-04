@@ -869,7 +869,7 @@ impl Sema<'_, '_> {
         // main table regardless of where the first `co_await` is written
         // (WP-4313).
         let saved_spec_key = (self.records_written_refs()
-            && self.ast.written_refs.spec_key().is_some()
+            && self.ast.written_refs.spec_key().is_some_and(|(_, k)| k == f)
             && !self.inst.stack.frames.iter().any(|fr| {
                 !matches!(
                     fr.kind,
