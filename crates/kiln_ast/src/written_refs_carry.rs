@@ -973,6 +973,7 @@ impl Ast {
                 QualStep::Inline(d) => {
                     self.decls.namespace(d).is_some_and(crate::decl::NamespaceData::is_inline)
                 }
+                QualStep::AnonRecord(d) => self.is_anonymous_record(d),
             };
             if !valid {
                 return Err("a namespace lookup path step naming the wrong declaration kind");
@@ -2315,7 +2316,19 @@ mod tests {
             true,
             None,
         );
-        let steps = [QualStep::Udir(dirs[0]), QualStep::Udir(dirs[1]), QualStep::Inline(inline)];
+        let anon = ast.builder().record(
+            crate::DeclHead::new(inline, DeclName::EMPTY, Loc::from_raw(7)),
+            crate::decl::TagKind::Union,
+            None,
+        );
+        let _ = ast.builder().begin_record_definition(anon);
+        ast.builder().complete_record_definition(anon, crate::decl::DefinitionBits::ANONYMOUS);
+        let steps = [
+            QualStep::Udir(dirs[0]),
+            QualStep::Udir(dirs[1]),
+            QualStep::Inline(inline),
+            QualStep::AnonRecord(anon),
+        ];
         let t = &mut ast.written_refs;
         t.set_on(true);
         let id = t.push(entry(RefQualifier::NONE)).unwrap();
@@ -2349,7 +2362,7 @@ mod tests {
         let mut oob = section.clone();
         oob.qual_paths.clear();
         assert!(WrittenRefs::from_section(oob, true).is_err());
-        for bad in [QualStep::Udir(tu), QualStep::Inline(target)] {
+        for bad in [QualStep::Udir(tu), QualStep::Inline(target), QualStep::AnonRecord(target)] {
             let mut wrong_kind = section.clone();
             wrong_kind.qual_paths[0][0] = bad;
             assert!(ast.check_qual_path_decls(&wrong_kind).is_err());

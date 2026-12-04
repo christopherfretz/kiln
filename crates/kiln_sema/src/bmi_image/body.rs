@@ -1339,13 +1339,16 @@ pub(super) fn dc_ok(img: &Image, nparams: usize, w: u32, dc: Dc) -> bool {
                     | Payload::Nttp { .. }
                     // A local structured binding (WP-1343).
                     | Payload::Binding { .. }
-            ) || (
-                // A non-static data member (or anonymous-union indirect field)
-                // named by an id-expression in an unevaluated operand or as
-                // a `MemberExpr`'s `UsingShadow` target ([expr.prim.id.general]/4,
-                // `sizeof(m)` in a member's type; WP-1360, WP-3731).
-                matches!(d.payload, Payload::Field { .. } | Payload::Indirect { .. }) && in_class()
-            )
+                    // An injected anonymous-union member (class or namespace scope).
+                    | Payload::Indirect { .. }
+            ) || (matches!(d.payload, Payload::AnonObj { .. }) && !in_class())
+                || (
+                    // A non-static data member named by an id-expression in an
+                    // unevaluated operand or as a `MemberExpr`'s `UsingShadow`
+                    // target ([expr.prim.id.general]/4, `sizeof(m)` in a
+                    // member's type; WP-1360, WP-3731).
+                    matches!(d.payload, Payload::Field { .. }) && in_class()
+                )
         }
         Dc::Member => {
             matches!(

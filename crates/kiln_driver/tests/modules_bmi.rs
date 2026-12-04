@@ -6035,3 +6035,485 @@ int main() {
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "cnt=1 s=1 outer=43 m=42", "{cc}");
     }
 }
+
+const WP4237_IFACE_SRC: &str = "\
+export module m;
+export using AS = struct { int x; int g(); };
+int AS::g() { return x + 1; }
+export void t7(AS) {}
+export using AE = enum { a = 3 };
+export int t8(AE e) { return static_cast<int>(e); }
+using MS = struct { int y; };
+void t9(MS) {}
+export void call_t9() { t9(MS{1}); }
+template <class T> struct Box {};
+export void call_internal();
+module :private;
+using CL = const struct { int z; };
+void t_cl(CL) {}
+using P = struct { int z; } *;
+void t_p(P) {}
+using CE = const enum { ce_a };
+void t_ce(CE) {}
+namespace { struct Anon {}; }
+void t_box(Box<Anon>) {}
+void call_internal() { t_cl(CL{1}); t_p(nullptr); t_ce(ce_a); t_box(Box<Anon>{}); }
+";
+
+const WP4237_USER_SRC: &str = "\
+import m;
+int main() {
+  AS s{41};
+  t7(s);
+  call_t9();
+  call_internal();
+  return (s.g() == 42 && t8(AE::a) == 3) ? 0 : 1;
+}
+";
+
+fn wp4237_check_clang_symbols(d: &Path, k_syms: &[String]) {
+    for cc in ["clang++-22", "clang++-19"] {
+        let has_cc = Command::new(cc)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        if !has_cc {
+            continue;
+        }
+        let pcm = format!("m_{cc}.pcm");
+        let o1 = Command::new(cc)
+            .args(["-std=c++20", "--precompile", "m.cppm", "-o", &pcm])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o1.status.success(), "{cc} precompile:\n{}", String::from_utf8_lossy(&o1.stderr));
+        let o2 = Command::new(cc)
+            .args(["-std=c++20", "-S", "-emit-llvm", &pcm, "-o", "-"])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o2.status.success(), "{cc} emit-llvm:\n{}", String::from_utf8_lossy(&o2.stderr));
+        let clang_ir = String::from_utf8_lossy(&o2.stdout);
+        let mut c_syms: Vec<String> = ir_defined_symbols(&clang_ir)
+            .into_iter()
+            .map(|(_, s)| s)
+            .filter(|s| s != "_ZGIW1m")
+            .collect();
+        c_syms.sort();
+        assert_eq!(k_syms, c_syms.as_slice(), "kiln vs {cc} defined symbols in m.cppm");
+    }
+}
+
+/// WP-4237: alias-named unnamed classes and enumerations (`export using AS =
+/// struct { ... };`, `export using AE = enum { ... };`, non-exported module
+/// linkage `using MS = struct { ... };`) get their alias name for linkage
+/// purposes (`[dcl.typedef]/9`), emit external/module-linkage symbols matching
+/// clang 19 and 22 (`_ZW1m2t7S_2AS`, `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`,
+/// `_ZW1m2t9S_2MS`), keep non-qualifying cv/pointer alias forms internal, and
+/// round-trip across all three BMI modes (`kind=1`, `kind=2`, `kind=2 --bmi-image`).
+#[test]
+fn wp4237_alias_named_anon_tag_linkage_and_bmi() {
+    let d = scratch("wp4237-mod-alias-anon");
+    std::fs::write(d.join("m.cppm"), WP4237_IFACE_SRC).unwrap();
+    std::fs::write(d.join("u.cpp"), WP4237_USER_SRC).unwrap();
+
+    ok(&d, &["-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let syms = ir_defined_symbols(&ir);
+
+    for expected in [
+        "_ZW1m2t7S_2AS",
+        "_ZNW1m2AS1gEv",
+        "_ZW1m2t8S_2AE",
+        "_ZW1m2t9S_2MS",
+        "_ZW1m7call_t9v",
+        "_ZW1m13call_internalv",
+    ] {
+        assert!(
+            syms.iter().any(|(p, s)| !p.starts_with("internal") && s == expected),
+            "expected non-internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+    for expected in
+        ["_Z4t_cl3$_0", "_Z3t_pP3$_1", "_Z4t_ce3$_2", "_Z5t_boxW1m3BoxIN12_GLOBAL__N_14AnonEE"]
+    {
+        assert!(
+            syms.iter().any(|(p, s)| p.starts_with("internal") && s == expected),
+            "expected internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+
+    let mut k_syms: Vec<String> =
+        syms.into_iter().map(|(_, s)| s).filter(|s| s != "_ZGIW1m").collect();
+    k_syms.sort();
+    wp4237_check_clang_symbols(&d, &k_syms);
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let m_obj = format!("m_{tag}.o");
+        let u_obj = format!("u_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let f_mod = format!("-fmodule-file=m={pcm}");
+
+        let mut a1 = flags.clone();
+        a1.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        ok(&d, &a1);
+
+        let mut a2 = flags.clone();
+        a2.extend(["-c", &pcm, "-o", &m_obj]);
+        ok(&d, &a2);
+
+        let mut a3 = flags.clone();
+        a3.extend(["-c", &f_mod, "u.cpp", "-o", &u_obj]);
+        ok(&d, &a3);
+
+        ok(&d, &[&m_obj, &u_obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).status().unwrap();
+        assert!(run.success(), "{tag} execution failed: {run}");
+    }
+}
+
+/// Namespace-scope anonymous unions with default member initializers (on the
+/// first member, on a later member, inside a named or unnamed namespace, and
+/// in a nested anonymous struct) must round-trip through BMI declaration
+/// images without diagnosing premature NSDMI use, and produce the initialized
+/// runtime values across `--bmi-kind=1`, `--bmi-kind=2`, and `-fkiln-bmi-image`.
+#[test]
+fn namespace_anon_union_default_member_init_bmi_image() {
+    let d = scratch("ns-anon-union-dmi-bmi");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m_anon_dmi;
+static union { int iv_first = 5; };
+static union { int skip_a; int iv_later = 5; };
+namespace named {
+  static union { int ns_first = 5; };
+  static union { int skip_b; int ns_later = 5; };
+}
+namespace {
+  union { int skip_c; int anon_ns_iv = 5; };
+}
+static union {
+  int skip_outer;
+  struct {
+    int skip_inner;
+    int nested_iv = 5;
+  };
+};
+export int get_first() { return iv_first; }
+export int get_later() { return iv_later; }
+export int get_ns_first() { return named::ns_first; }
+export int get_ns_later() { return named::ns_later; }
+export int get_anon_ns() { return anon_ns_iv; }
+export int get_nested() { return nested_iv; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        "import m_anon_dmi;
+int main() {
+  return (get_first() == 5 && get_later() == 5 && get_ns_first() == 5 && get_ns_later() == 5
+          && get_anon_ns() == 5 && get_nested() == 5)
+             ? 0
+             : 1;
+}
+",
+    )
+    .unwrap();
+
+    for (tag, flags, expect_img) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"], false),
+        ("k2", vec!["-fkiln-bmi-kind=2"], false),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"], true),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let mod_o = format!("m_{tag}.o");
+        let main_o = format!("main_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let mod_arg = format!("-fmodule-file=m_anon_dmi={pcm}");
+        let mod_out = format!("-fmodule-output={pcm}");
+
+        let mut mod_args = flags.clone();
+        mod_args.extend(["-c", "m.cppm", &mod_out, "-o", &mod_o]);
+        ok(&d, &mod_args);
+
+        let mut main_args = flags.clone();
+        if expect_img {
+            main_args.push("-v");
+        }
+        main_args.extend(["-c", &mod_arg, "main.cpp", "-o", &main_o]);
+        let out = kiln(&d, &main_args);
+        assert_eq!(out.code, 0, "{tag} main.cpp failed:\n{}", out.stderr);
+        if expect_img {
+            assert!(
+                out.stderr.contains("imported 'm_anon_dmi' from its declaration image"),
+                "{tag}: expected declaration-image import, got:\n{}",
+                out.stderr
+            );
+        }
+
+        ok(&d, &[&mod_o, &main_o, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{tag}: runtime check failed: {:?}", run.status);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn export_using_gmf_enum_enumerators_all_bmi_modes() {
+    let d = scratch("export-using-gmf-enum");
+    std::fs::write(
+        d.join("h2.h"),
+        r"#pragma once
+enum En { ea = 4 };
+inline constexpr int fe(En e) { return e; }
+
+enum class Sc { sa = 7 };
+inline constexpr int fsc(Sc s) { return static_cast<int>(s); }
+
+typedef enum { ta = 11 } E;
+inline constexpr int fte(E e) { return e; }
+
+typedef enum { ta2 = 12 } EExp;
+using U = enum { ua = 13 };
+
+enum En2 { eb = 17 };
+typedef En2 En2Td;
+using En2Alias = En2;
+
+namespace N {
+enum NEn { na = 19 };
+}
+
+namespace M {
+enum MEn { ma = 23 };
+}
+
+inline namespace I {
+enum IEn { ia = 29 };
+}
+
+enum Fwd : int;
+enum Fwd : int { fa = 31 };
+
+inline constexpr int use_all(En e, Sc s, E t) {
+  return fe(e) + fsc(s) + fte(t);
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        r#"module;
+#include "h2.h"
+export module m;
+export using ::En;
+export using ::fe;
+export using ::Sc;
+export using ::fsc;
+export using ::E;
+export using ::fte;
+export using ::EExp;
+export using ::ta2;
+export using ::U;
+export using ::En2Td;
+export using ::En2Alias;
+export namespace N {
+  using N::NEn;
+}
+export using M::MEn;
+export using ::IEn;
+export using ::Fwd;
+export using ::use_all;
+export int module_fn(En e) { return fe(e) + 1; }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("b.cpp"),
+        r"import m;
+
+static_assert(En::ea == 4);
+static_assert(ea == 4);
+static_assert(::ea == 4);
+static_assert(fe(En::ea) == 4);
+static_assert(fe(ea) == 4);
+static_assert(fsc(Sc::sa) == 7);
+static_assert(E::ta == 11);
+static_assert(fte(E::ta) == 11);
+static_assert(EExp::ta2 == 12);
+static_assert(ta2 == 12);
+static_assert(U::ua == 13);
+static_assert(En2Td::eb == 17);
+static_assert(En2Alias::eb == 17);
+static_assert(N::NEn::na == 19);
+static_assert(N::na == 19);
+static_assert(MEn::ma == 23);
+static_assert(IEn::ia == 29);
+static_assert(ia == 29);
+static_assert(Fwd::fa == 31);
+static_assert(fa == 31);
+static_assert(use_all(En::ea, Sc::sa, E::ta) == 22);
+
+int from_using_ns() {
+  using namespace N;
+  return na;
+}
+
+int main() {
+  enum En x = ea;
+  int sum = fe(En::ea) + fe(x) + fsc(Sc::sa) + fte(E::ta) + EExp::ta2 + ta2
+            + U::ua + En2Td::eb + En2Alias::eb + N::NEn::na + N::na
+            + from_using_ns() + MEn::ma + IEn::ia + ia + Fwd::fa + fa
+            + module_fn(En::ea);
+  // 4 + 4 + 7 + 11 + 12 + 12 + 13 + 17 + 17 + 19 + 19 + 19 + 23 + 29 + 29 + 31 + 31 + 5 = 302
+  return sum == 302 ? 0 : 1;
+}
+",
+    )
+    .unwrap();
+
+    // Negative cases matching clang 22: plain enumerators are NOT visible
+    // when only a typedef/alias was exported, or when a namespace enum was
+    // exported into a different namespace, or when an inline-namespace enum
+    // was exported only at global scope.
+    let neg_cases = [
+        ("neg_typedef_anon.cpp", "import m;\nint f() { return ta; }\n"),
+        ("neg_using_anon.cpp", "import m;\nint f() { return ua; }\n"),
+        ("neg_alias_named.cpp", "import m;\nint f() { return eb; }\n"),
+        ("neg_cross_ns_plain.cpp", "import m;\nint f() { return ma; }\n"),
+        ("neg_cross_ns_qual.cpp", "import m;\nint f() { return M::ma; }\n"),
+        ("neg_inline_ns_qual.cpp", "import m;\nint f() { return I::ia; }\n"),
+    ];
+    for (file, src) in neg_cases {
+        std::fs::write(d.join(file), src).unwrap();
+    }
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let m_obj = format!("m_{tag}.o");
+        let b_obj = format!("b_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let f_mod = format!("-fmodule-file=m={pcm}");
+
+        let f_out = format!("-fmodule-output={pcm}");
+        let mut mod_args = flags.clone();
+        mod_args.extend(["-c", "m.cppm", &f_out, "-o", &m_obj]);
+        ok(&d, &mod_args);
+
+        let mut cli_args = flags.clone();
+        cli_args.extend(["-c", &f_mod, "b.cpp", "-o", &b_obj]);
+        ok(&d, &cli_args);
+
+        ok(&d, &[&m_obj, &b_obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{tag} run failed with {:?}", run.status.code());
+
+        for (file, _) in neg_cases {
+            let mut neg_args = flags.clone();
+            neg_args.extend(["-fsyntax-only", &f_mod, file]);
+            let o = kiln(&d, &neg_args);
+            assert_ne!(o.code, 0, "{tag} expected {file} to fail");
+        }
+    }
+}
+
+#[test]
+fn export_using_purview_enum_enumerators_declaration_image() {
+    let d = scratch("export-using-purview-enum-image");
+    // Verify a pure-purview module carried directly by the declaration image
+    // (`-fkiln-bmi-image`, 0 refused decls) with `export using` of enums
+    // (named unscoped, scoped, typedef unnamed, alias).
+    std::fs::write(
+        d.join("m_img.cppm"),
+        r"export module m_img;
+export namespace N {
+  enum NEn { na = 19 };
+  enum class NSc { sa = 7 };
+  typedef enum { ta = 11 } NE;
+  using NEnAlias = NEn;
+}
+export using N::NEn;
+export using N::NSc;
+export using N::NE;
+export using N::NEnAlias;
+export inline constexpr int fimg(NEn e, NSc s, NE t) {
+  return e + static_cast<int>(s) + t;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("b_img.cpp"),
+        r"import m_img;
+static_assert(NEn::na == 19);
+static_assert(N::na == 19);
+static_assert(static_cast<int>(NSc::sa) == 7);
+static_assert(NE::ta == 11);
+static_assert(NEnAlias::na == 19);
+static_assert(fimg(NEn::na, NSc::sa, NE::ta) == 37);
+int main() { return fimg(NEn::na, NSc::sa, NE::ta) == 37 ? 0 : 1; }
+",
+    )
+    .unwrap();
+    std::fs::write(d.join("b_img_neg.cpp"), "import m_img;\nint f() { return na; }\n").unwrap();
+    let img_mod = kiln(
+        &d,
+        &[
+            "-fkiln-bmi-kind=2",
+            "-fkiln-bmi-image",
+            "-fkiln-bmi-image-census",
+            "-c",
+            "m_img.cppm",
+            "-fmodule-output=m_img.pcm",
+            "-o",
+            "m_img.o",
+        ],
+    );
+    assert_eq!(img_mod.code, 0, "m_img.cppm:\n{}", img_mod.stderr);
+    assert!(
+        img_mod.stderr.contains(", 0 not"),
+        "expected declaration image to carry all decls of m_img.cppm:\n{}",
+        img_mod.stderr
+    );
+    ok(
+        &d,
+        &[
+            "-fkiln-bmi-kind=2",
+            "-fkiln-bmi-image",
+            "-c",
+            "-fmodule-file=m_img=m_img.pcm",
+            "b_img.cpp",
+            "-o",
+            "b_img.o",
+        ],
+    );
+    ok(&d, &["m_img.o", "b_img.o", "-o", "prog_img_carried"]);
+    let run = Command::new(d.join("prog_img_carried")).output().unwrap();
+    assert!(run.status.success(), "prog_img_carried failed");
+    let neg = kiln(
+        &d,
+        &[
+            "-fkiln-bmi-kind=2",
+            "-fkiln-bmi-image",
+            "-fsyntax-only",
+            "-fmodule-file=m_img=m_img.pcm",
+            "b_img_neg.cpp",
+        ],
+    );
+    assert_ne!(neg.code, 0, "expected plain `na` from N::NEn re-exported to :: to fail");
+}

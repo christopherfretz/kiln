@@ -85,6 +85,10 @@ pub(crate) struct LateFnParts {
     /// (such as a dependent friend specialization) re-entered for late
     /// `noexcept` / contract replay (WP-3784).
     pub(crate) friend_params: Vec<DeclId>,
+    /// The namespace qualifier of a namespace-qualified friend declarator,
+    /// re-entered for unqualified lookup during late `noexcept` replay
+    /// ([basic.lookup.unqual]/6, WP-4234b).
+    pub(crate) friend_ns_qual: Option<DeclId>,
     pub(crate) delay_args: bool,
     pub(crate) delay_noexcept: bool,
 }
@@ -975,14 +979,18 @@ impl Parser<'_, '_> {
         }
         if let Some(t) = parts.noexcept {
             let friend_decl = parts.friend_decl;
+            let friend_ns_qual = parts.friend_ns_qual;
             self.with_late_ambient(f, kiln_sema::AmbientPart::LateExceptionSpec, |p| {
                 p.begin_replay_late(t);
                 let wmark = p.s.written_ref_mark();
+                let ns_entered =
+                    friend_ns_qual.is_some_and(|ns| p.s.act_on_enter_friend_ns_scope(ns));
                 // [expr.prim.this]/2: `this` may appear in a member
                 // function's noexcept-specifier.
                 let this = p.s.act_on_start_delayed_exception_spec(f);
                 let spec = p.parse_exception_spec();
                 p.s.act_on_end_this_scope(this);
+                p.s.act_on_exit_friend_ns_scope(ns_entered);
                 if !p.at_eof() {
                     p.error_here(DiagId::parse_except_spec_unparsed);
                 }
@@ -2150,6 +2158,11 @@ impl Parser<'_, '_> {
                     && self.s.ast.decls.get(fd).kind() == DeclKind::Friend
                 {
                     parts.friend_decl = Some(fd);
+                    if let Some(q) = d.qualifier
+                        && self.s.ast.decls.get(q).kind() == DeclKind::Namespace
+                    {
+                        parts.friend_ns_qual = Some(q);
+                    }
                     if target.is_none()
                         && let Some(ps) = d.function_params()
                     {

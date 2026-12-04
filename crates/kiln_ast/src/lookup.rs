@@ -790,7 +790,13 @@ impl Ast {
         on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
     ) -> FilteredLookup {
         let holder = self.primary_context(ctx);
-        let found = self.filter_lookup(edges.local_ordinary(holder, name), kind, accept, visible);
+        let found =
+            self.filter_lookup(edges.local_ordinary(holder, name), kind, accept, &mut |raw| {
+                visible(raw).or_else(|| {
+                    self.is_exported_unscoped_enumerator_in_edges(edges, holder, raw, visible)
+                        .then_some(raw)
+                })
+            });
         if !found.is_empty() || edges.has_no_using_directives() {
             return found;
         }
@@ -812,17 +818,30 @@ impl Ast {
             |n, via| {
                 on_arrive(n, via);
                 let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
-                if self.filter_lookup(here.iter().copied(), kind, accept, visible).is_empty() {
+                let mut vis_in_n = |raw: DeclId| {
+                    visible(raw).or_else(|| {
+                        self.is_exported_unscoped_enumerator_in_edges(edges, n, raw, visible)
+                            .then_some(raw)
+                    })
+                };
+                if self.filter_lookup(here.iter().copied(), kind, accept, &mut vis_in_n).is_empty()
+                {
                     return false;
                 }
                 for &decl in &here {
                     on_udir_hit(decl, n, via);
                 }
-                v.extend(here);
+                for decl in here {
+                    if self.decls.hidden_shadow(decl).is_none()
+                        && let Some(resolved) = vis_in_n(decl)
+                    {
+                        v.push(resolved);
+                    }
+                }
                 true
             },
         );
-        self.filter_lookup(v, kind, accept, visible)
+        self.filter_lookup(v, kind, accept, &mut Some)
     }
 
     /// The type of tag `d` (shared by all its redeclarations).

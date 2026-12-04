@@ -25,6 +25,128 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   resolves through the dependent base instead of the enclosing class. No
   PCH/BMI format change.
 
+### Fixed (WP-4255, WP-4256)
+
+- Partial-specialization template template parameter checks (`WP-4255`):
+  - `check_deduced_template_template_args` in `deduce_partial` now runs inside
+    the `PartialMatch` key scope rather than before `key_scope_open`.
+  - Dependent non-type parameter types of a partial specialization's own
+    template template parameters (`ttp_nttp_type`, `ttp22_nttp_type`) no longer
+    override `spec_key` during `PartialSpecDeduction`, substitute under
+    `WrittenScope::Before` so repeated types resolve their exact occurrences,
+    and walk through `PartialOrderingTtp` frames into the owning `PartialMatch`
+    key scope (while keeping foreign template template parameters isolated).
+    This eliminates leaked template-level `spec=` rows on matching and
+    non-matching partial specializations, drops `ttp-head` `unaccounted` to 0,
+    and preserves identical `specs()` with keys on and keys off.
+- Dependent field designators (`WP-4256`):
+  - Field designators (`RefRole::Designator`) resolved during template
+    instantiation now record keyed `SubstRef` rows in partial-specialization
+    matching (`unaccounted == 0`) and `SpecRef` rows in ordinary template
+    instantiations (including nested, C99 nested, anonymous-member, and
+    overload-selected designators), `SUBST_DEPENDENT` rows when still dependent
+    (such as inside generic lambdas), `NotReached` marks in empty pack
+    expansions, SFINAE key-scope poisoning or `(unresolved)` rows on failure,
+    and `SpecMiss` backstops when the pattern entry is absent.
+  - BMI declaration-image import repopulates the transient `designators` map
+    from imported `REF_DEPENDENT` `RefRole::Designator` entries so post-import
+    instantiations match replay bit-for-bit. No PCH/BMI format change.
+
+### Fixed (WP-4259)
+
+- Exact-path edited re-run (`kiln_driver::exact_path`): classify
+  `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
+  `OrderedPragmaKind::Unused` (`"unused"`), and record `#pragma unused(...)`
+  in `Parser::ordered_pragmas` whenever any target does not resolve to a
+  parameter or non-`extern` function-local declaration (including all
+  namespace-scope pragmas and in-function / inline-member-body /
+  lambda-initializer pragmas referencing namespace-scope, block-scope
+  `extern`, or undeclared names), while leaving in-function pragmas whose
+  targets all resolve to parameters or non-`extern` function-local
+  declarations unrecorded so they do not refuse unrelated namespace-scope
+  moves. Refuses moves that cross an `ORDERED` pragma, contain one inside the
+  moved declaration, or declare a target named by one with
+  `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
+  `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
+  `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
+### Fixed (WP-4308)
+
+- GNU `error("msg")` / `warning("msg")` (and `[[gnu::error]]` /
+  `[[gnu::warning]]`) are no longer accepted and dropped. They stay on the
+  function declaration as clang's `ErrorAttr` (spelling and message, shown
+  by `-fdump-ast`, carried by PCH snapshots and module images), are
+  inherited by redeclarations, and lower to `"dontcall-error"` /
+  `"dontcall-warn"` on the function as clang does, with `!srcloc` on each
+  call. A call that survives to the back end now fails the compile (or
+  warns); an uncalled declaration, `sizeof`, or a discarded `if constexpr`
+  branch does not.
+- clang's checks: only functions (`'error' attribute only applies to
+  functions`, a `-Wignored-attributes` warning in a type position), a
+  string literal first, exactly one argument, conflicting spellings,
+  a different message (`-Wignored-attributes`), and one added by a
+  redeclaration (`does not appear on the first declaration`).
+- PCH snapshot format bumped.
+
+### Fixed (WP-4286)
+
+- Memoized constant-value and reflection walks (`ConstValueId` and
+  `ReflectionId` with cycle-safe `Memo<T>` / `saw_cycle`) in
+  `kiln_ast::linkage` (`LinkageWalk::value_linkage`, `TuLocalWalk::value`,
+  `reflection_linkage`, and `TuLocalWalk::reflection`) and in
+  `kiln_abi::mangle::Vis` (sharing `DeclId`, `ConstValueId`, and
+  `ReflectionId` memo tables across `is_internal_symbol`,
+  `has_internal_linkage`, `Vis::value`, and `Vis::reflection`),
+  fixing exponential `2^depth` blowup on shared constant-relocation DAGs such
+  as chained `reflect_constant_array` or `TemplateParamObject` pointers.
+  No PCH/BMI format change.
+
+### Fixed (WP-4300)
+
+- Allow qualified lookup inside a reachable enumeration (`Sema::lookup_qualified_walk`
+  and `Sema::lookup_in_dn` for `DeclKind::Enum`) to find all enumerators of
+  the enumeration regardless of global-module-fragment ownership
+  (`[module.reach]/5`), fixing `"no member named"` errors in importers across
+  BMI kind 1, BMI kind 2, and BMI declaration image (`--bmi-image`) for
+  `export using ::En;` (`En::ea`), scoped enums (`Sc::sa`), `typedef enum { ... } E;`
+  (`E::ea`), `using U = enum { ... };` (`U::ua`), and aliases to named enums
+  (`EnAlias::ea`).
+- Make unscoped enumerators visible to unqualified and namespace-qualified
+  lookup (`ea`, `::ea`, `N::ea`) in a namespace `ns` when `ns` holds a visible
+  `UsingShadow` targeting that enumeration (`Ast::is_exported_unscoped_enumerator_in_edges`
+  in `walk_ns_qualified`, `Sema::lookup_in_dn`, and `Sema::lookup_name_walk`),
+  matching clang 22 and GCC while keeping plain enumerators hidden when only a
+  typedef/alias is exported or when the `export using` targets a different
+  namespace. No PCH/BMI format change.
+
+### Fixed (WP-4254)
+
+- A partial-specialization match completing through a `false`
+  `requires`-expression in its template arguments now commits its
+  `PartialMatch` substitution key and records `(unresolved)` keyed rows
+  carrying `REF_UNRESOLVED` (qualifying for §18.14.11 close accounting)
+  for failing names (including failing middle nested-name-specifier
+  components such as `T::Nope::Deeper`, `T::template Miss<int>::type`,
+  `T::Nope::v`, and `T::template Miss<int>::v`) inside requirements (and
+  requires-parameters / nested requirements) instead of poisoning the key
+  scope, leaving unreached subsequent requirements rowless and avoiding
+  spurious rows during pack-expansion probes. Return-type-requirement
+  type-constraint arguments substitute under a `RequirementInstantiation`
+  SFINAE frame so non-name failures (`void&`, `int&*`) commit their keys
+  without poisoning while unrecorded name failures still poison. Empty-pack
+  fold sweeps (`EmptySweep`) with nested `requires`-expressions stay inside
+  the discarded-trial exemption (no spurious `spec-miss` with keys on). With
+  `-fkiln-written-ref-keys` off, names inside requirements in
+  partial-specialization template arguments likewise fall under the
+  `PartialSpecDeductionWithoutKeys` exemption (no `spec-miss`), keeping
+  `specs()` identical with keys on and off. Requirement sites that fail
+  without recording their bound qualifier prefix or failing name — or with
+  an unsubstituted qualifier prefix — explicitly poison the enclosing key
+  scope (skipped during pack-expansion probes) so no incomplete key is
+  committed, while requirements that fail after all names resolve still
+  commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
+  BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
@@ -88,6 +210,133 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - `using a::f, b::g;` produces one `Using` declaration per declarator holding
     its qualifier and `using-decl` rows, with `specs()` identical across key
     modes and full PCH snapshot round-trip. No PCH/BMI format change.
+
+### Fixed (WP-4244)
+
+- Eliminated exponential (`O(2^k)`) compile-time blowup in `kiln_abi::mangle`
+  linkage queries on deeply nested local classes (`C1::f -> C2::f -> ... -> Ck::f`):
+  `has_internal_linkage` now delegates enclosing-record visibility once to
+  `Vis::tag` instead of redundantly walking the enclosing context loop, and
+  `is_internal_symbol`, `has_internal_linkage`, `is_unique_external`, and
+  `Vis::tag` share per-query memoization tables in `Vis` (depth 32–64 drops
+  from >9.5 min to ~0.03–0.12 s in a debug build). No PCH/BMI format change.
+
+### Fixed (WP-4237)
+
+- Alias-declarations naming an unnamed class, union, or enumeration
+  (`using L = struct { ... };`, `using E = enum { ... };`, `[dcl.typedef]/9`)
+  now record `typedef_for_anon` on the unnamed tag, emit the declared tag in
+  block `DeclStmt`s ahead of the `TypeAlias`, and propagate `typedef_for_anon`
+  through template instantiation (matching `typedef` and clang 19/22):
+  - Namespace-scope and class-scope alias-named unnamed tags now get external
+    linkage and emit their out-of-line members (`_ZN1L1gEv`, `_ZN1L1sEv`,
+    `_ZN5Outer1M1gEv`) while cv-qualified, pointer/reference/array, named-tag,
+    and second-alias forms preserve `[dcl.typedef]/9` rules.
+  - Named modules emit external/module-linkage symbols (`_ZW1m2t7S_2AS`,
+    `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`, `_ZW1m2t9S_2MS`), omit `W<module>` on
+    no-linkage unnamed namespace-scope tags without `typedef_for_anon`, and
+    round-trip across all three BMI modes (`kind=1`, `kind=2`,
+    `kind=2 --bmi-image`) and PCH.
+  - Fixed instantiation ICEs (`member '' of 'mf' was not instantiated` /
+    `no member named ''`) for local alias-named classes and enums inside member
+    functions of class templates and member function templates.
+  - Un-xfailed `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`
+    and added `tests/mangle/alias_anon_tag.cpp` and `dcl.typedef/` run/PCH
+    tests. No PCH/BMI format change.
+
+### Fixed (WP-4222)
+
+- Out-of-line member definitions of class templates now rebuild leading return,
+  static-member, and `decltype`/NTTP types and qualifiers through concrete
+  template-ids over current-instantiation members (`W<typename C<T>::type>::it`,
+  `W<typename C<T>::type>::V`), aliases of non-dependent base members
+  (`C<T>::In2::type`, `C<T>::In2::Q`), base enumerations (`C<T>::E::e1`,
+  `C<T>::F::f1`), concrete base member templates (`C<T>::template Tm<int>::type`,
+  `::Q`), and nested class templates (`O<T>::template C<U>::In::type`,
+  `::Own::type`), while deferring lookups into unentered dependent member
+  classes and enumerations (`[temp.dep.type]/1`) so forward-declared nested
+  classes match consistently across in-class and out-of-line declarations;
+  every written name records an accurate definition-time or specialization row
+  with zero `SpecMiss`es and identical `specs()` in both key modes. No PCH/BMI
+  format change.
+
+### Fixed (WP-4235)
+
+- Pinned redeclaration `lexical_ctx`, `prev`, `enclosing_namespace`, and
+  `Route::found` invariants for qualified out-of-line redeclarations/definitions
+  (functions, variables, classes, opaque enums, and templates of each), friend
+  declarations, block-scope function / `extern` variable declarations, and
+  reopened namespaces (`spec/ast.md` §4.4, §18.16.4; unit tests `wp4235_*` in
+  `crates/kiln_parse/tests/written_refs/namespace_routes.rs`).
+- Fixed qualified out-of-line redeclarations/definitions targeting entities
+  inside an inline namespace: variables and variable templates (`L::iv`,
+  `L::tv`) now take the inline namespace `v1` as `Decl::ctx()` (matching
+  functions and clang), while tag kinds (`L::S`, `L::TC`, `L::E`) keep the
+  written outer namespace `L` as `Decl::ctx()` to match clang's ABI and derive
+  `Ast::enclosing_namespace` and inline-namespace lookup route steps from the
+  entity's first declaration.
+- Fixed qualified namespace route recording for redeclared variable template-ids
+  (`legacy::tv<int>` / `a::atv<int>` / `L::itv<int>`):
+  `Sema::written_lookup_provenance` now matches non-shadow
+  `DeclRefExtra::found_decl` against redeclarations of the same entity so
+  qualified routes stay `Complete` and report the latest visible
+  redeclaration. No PCH/BMI format change.
+
+### Fixed (WP-4263 Stage 1)
+
+- **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `242 -> 243` (no BMI capsule or BMI image format change).
+
+### Fixed (WP-4216, WP-4234)
+
+- **WP-4216** (`[expr.unary.noexcept]`, `[expr.call]`): `Sema::can_throw` and
+  `Sema::resolve_operand_exc_specs` now descend into `CXXDefaultArgExpr`
+  (`Ast::default_arg_expr`) and `CXXDefaultInitExpr` (`Ast::default_init_expr`),
+  so `noexcept(expr)` accounts for potentially-throwing default arguments
+  (including conversions, temporaries, destructors of default-argument
+  temporaries, `__LINE__`-dependent default arguments, nested default
+  arguments, and default member initializers) (`spec/sema.md`,
+  `tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`).
+- **WP-4234a** (`[except.spec]/13`, `[temp.friend]/1`): `declare_friend_spec`,
+  `instantiate_friend_spec`, and `declare_member_template_spec_friend` now
+  resolve a specialization's pending exception specification before befriending
+  it even when the friend declarator's own `noexcept(...)` is late-parsed,
+  `act_on_friend_exception_spec` compares the replayed specification at the end
+  of the class, and `check_member_access` matches `delayed_access_depth`
+  against `access_start()` so an outer declaration's delay point never swallows
+  access checks inside a template instantiation (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`).
+- **WP-4234b** (`[class.mem.general]/7`, `[except.spec]/5`): qualified friend
+  declarations inside a class body now delay parenthesized `noexcept(...)` /
+  `throw(...)` to the befriending class's complete-class context (re-entering a
+  namespace qualifier's scope for `[basic.lookup.unqual]/6` lookup while
+  keeping `ctx` on the class), and `check_delayed_exc_equiv` resolves a
+  previous declaration's uninstantiated exception specification once the
+  delayed specification is replayed after friendship has been granted,
+  eliminating spurious access errors on befriended member functions and their
+  friend declarators (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`).
+- **WP-4234c** (`[dcl.type.auto.deduct]/2`, `[expr.prim.lambda.closure]`):
+  lambdas with constrained deduced trailing return types (`-> C auto`,
+  `-> C decltype(auto)`) now record their `Declarator::trailing_constraint`
+  location in `inst.concepts.placeholder_locs` (and preserve it through
+  `Substituter::lambda_declarator`), so `"deduced type ... does not satisfy"`
+  points at the type-constraint rather than at `[` (`spec/sema-lambda.md`,
+  `tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
+- No PCH/BMI format change.
+
+### Added (WP-4290)
+
+- Written references record transparent `QualStep::AnonRecord(DeclId)` route
+  steps (dumped as `anon:union@<l:c>` / `anon:struct@<l:c>`) with `Route::found`
+  pointing to the member `Field` for both qualified and unqualified lookups of
+  namespace-scope anonymous-union members, including nested anonymous
+  structs/unions, non-static anonymous unions in unnamed namespaces, inline
+  namespaces, and using-directives (`spec/ast.md` §18.16.4; class-scope and
+  block-scope anonymous-union lookups remain `RouteState::NotInScope`).
+- BMI declaration images now carry namespace-scope anonymous unions and
+  `QualStep::AnonRecord` route steps alongside PCH snapshots (`PCH: YES` —
+  `FORMAT_VERSION 244 -> 245`;
+  `BMI capsule: NO`; `BMI image: YES` — `IMAGE_VERSION 135 -> 136`).
 
 ### Fixed (WP-4225)
 

@@ -249,6 +249,26 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
+    /// Deepest failing dependent nested-name-specifier component encountered
+    /// during the current `nns()` call so the enclosing type or expression can
+    /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
+    /// an `(unresolved)` keyed row to that component rather than dropping it or
+    /// blaming the terminal name; WP-4254).
+    pub(crate) failed_nns: Option<FailedNns>,
+    /// Substituted nested-name-specifier for the expression `e` currently being
+    /// rebuilt, so `note_written_spec_expr` still records bound prefix rows
+    /// when lookup of the terminal name fails and returns a qualifier-less
+    /// recovery expression (WP-4254).
+    pub(crate) subst_expr_nns: Option<(kiln_ast::ExprId, NnsId)>,
+}
+
+/// Bound qualifier state captured on a SFINAE failure inside `nns()` /
+/// `member_nns()` (WP-4254).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FailedNns {
+    pub(crate) stop_loc: Option<Loc>,
+    pub(crate) prefix: Option<NnsId>,
+    pub(crate) mark_unresolved: bool,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -311,6 +331,74 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
+            failed_nns: None,
+            subst_expr_nns: None,
+        }
+    }
+
+    /// Records a failing middle nested-name-specifier component at `fail_loc`
+    /// with bound `prefix` to its left, marking that component `(unresolved)`
+    /// (WP-4254).
+    #[inline]
+    pub(crate) fn note_failed_nns(&mut self, fail_loc: Loc, prefix: Option<NnsId>) {
+        self.record_failed_nns(Some(fail_loc), prefix, true);
+    }
+
+    /// Records bound `prefix` to the left of the component at `stop_loc`
+    /// without marking that component `(unresolved)` (e.g. when its template
+    /// arguments failed before the template name was reached; WP-4254).
+    #[inline]
+    pub(crate) fn note_failed_nns_prefix(&mut self, stop_loc: Loc, prefix: Option<NnsId>) {
+        self.record_failed_nns(Some(stop_loc), prefix, false);
+    }
+
+    /// Records a failure on the terminal entry after its full qualifier `nns`
+    /// bound (e.g. `nns_context` failed in `member_nns`; WP-4254).
+    #[inline]
+    pub(crate) fn note_failed_nns_terminal(&mut self, nns: Option<NnsId>) {
+        self.record_failed_nns(None, nns, true);
+    }
+
+    #[inline]
+    fn record_failed_nns(
+        &mut self,
+        stop_loc: Option<Loc>,
+        prefix: Option<NnsId>,
+        mark_unresolved: bool,
+    ) {
+        if self.failed_nns.is_none()
+            && self.pack.found.is_none()
+            && self.sema.inst.stack.is_sfinae()
+            && self.sema.ast.written_refs.has_pattern_nodes()
+        {
+            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved });
+        }
+    }
+
+    /// Saves and clears `failed_nns` only when pattern nodes are recorded (L3).
+    #[inline]
+    pub(crate) fn take_failed_nns(&mut self) -> Option<FailedNns> {
+        if self.sema.ast.written_refs.has_pattern_nodes() { self.failed_nns.take() } else { None }
+    }
+
+    /// Flushes any captured `failed_nns` against `node` and restores `saved`.
+    #[inline]
+    pub(crate) fn flush_failed_nns(&mut self, node: PatternNode, saved: Option<FailedNns>) {
+        if let Some(f) = self.failed_nns.take()
+            && self.pack.found.is_none()
+        {
+            self.sema.note_written_spec_nns_failed(node, f.stop_loc, f.prefix, f.mark_unresolved);
+        }
+        self.failed_nns = saved;
+    }
+
+    /// Poisons the active recording key scope when evaluating a requirement
+    /// of a `requires`-expression (WP-4254), skipped during pack-probing sweeps
+    /// (`pack.found.is_some()`).
+    #[inline]
+    pub(crate) fn poison_req_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_requirement_key_scope();
         }
     }
 
@@ -1153,33 +1241,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::DependentIdentifier { nns, name } => {
-                let q = self.nns(nns, loc)?;
-                // Still dependent (`decltype(u)::In::template Y` in a
-                // generic lambda of the template being instantiated, any
-                // dependent component, [temp.dep.type]/6): kept.
-                if self.nns_still_dependent(q) {
-                    let r = self
-                        .sema
-                        .ast
-                        .types
-                        .template_name(TemplateName::DependentIdentifier { nns: q, name });
-                    self.rebuilt_template_name(n, loc, r);
-                    return Ok(r);
-                }
-                let d = self.member_template_named(q, name, loc)?;
-                // Its row (spec/ast.md §18.9.4, WP-3919).
-                if self.sema.ast.written_refs.has_pattern_nodes()
-                    && let Ok(ctx) = self.nns_context(q, loc)
-                {
-                    let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
-                    self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
-                }
-                let underlying = self.sema.template_name_for(d);
-                Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
-                    nns: q,
-                    template_kw: true,
-                    underlying,
-                }))
+                self.dependent_template_name(n, nns, name, loc)
             }
             // A member template of a class template names the member of
             // the instantiated class ([temp.mem]).
@@ -1215,9 +1277,69 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Substitutes a dependent qualified template name `T::template M`.
+    fn dependent_template_name(
+        &mut self,
+        n: TemplateNameId,
+        nns: NnsId,
+        name: Symbol,
+        loc: Loc,
+    ) -> SubstResult<TemplateNameId> {
+        let saved_nns = self.take_failed_nns();
+        let q = match self.nns(nns, loc) {
+            Ok(q) => {
+                self.failed_nns = saved_nns;
+                q
+            }
+            Err(err) => {
+                self.failed_nns = saved_nns;
+                self.poison_req_key();
+                return Err(err);
+            }
+        };
+        // Still dependent (`decltype(u)::In::template Y` in a
+        // generic lambda of the template being instantiated, any
+        // dependent component, [temp.dep.type]/6): kept.
+        if self.nns_still_dependent(q) {
+            let r = self
+                .sema
+                .ast
+                .types
+                .template_name(TemplateName::DependentIdentifier { nns: q, name });
+            self.rebuilt_template_name(n, loc, r);
+            return Ok(r);
+        }
+        let d = match self.member_template_named(q, name, loc) {
+            Ok(d) => d,
+            Err(err) => {
+                self.poison_req_key();
+                return Err(err);
+            }
+        };
+        // Its row (spec/ast.md §18.9.4, WP-3919).
+        if self.sema.ast.written_refs.has_pattern_nodes()
+            && let Ok(ctx) = self.nns_context(q, loc)
+        {
+            let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
+            self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+        }
+        let underlying = self.sema.template_name_for(d);
+        Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
+            nns: q,
+            template_kw: true,
+            underlying,
+        }))
+    }
+
     /// Substitutes into a nested-name-specifier (§5.3): the result
     /// names the instantiated context.
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
+        if let Some(qual) = self.ci_rebuild {
+            return Ok(self
+                .sema
+                .rebuild_ci_nns_info(n, qual, loc, true, 0)
+                .map_or(n, crate::decl::CiNns::nns));
+        }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
             // `A::y` in the pattern of `A` names the specialization being
@@ -1255,7 +1377,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 );
                 let ty = self.ty(ty, at);
                 self.nns_template_id = false;
-                let ty = ty?;
+                let ty = match ty {
+                    Ok(t) => t,
+                    Err(err) => {
+                        if let Some(p) = prefix {
+                            self.note_failed_nns_prefix(
+                                self.written(WrittenKey::Nns(n), loc),
+                                Some(p),
+                            );
+                        }
+                        return Err(err);
+                    }
+                };
                 Nns::Type { prefix, ty, template_kw }
             }
             Nns::Identifier { prefix, name } => {
@@ -1272,10 +1405,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // the substituted prefix (WP-121).
                     return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
                 }
-                let ctx = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc))?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
+                let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc)) else {
+                    self.note_failed_nns(nl, Some(p));
+                    return Err(SubstFail);
+                };
                 let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl)
                 else {
+                    self.note_failed_nns(nl, Some(p));
                     return Err(SubstFail);
                 };
                 return Ok(self.sema.nns_component(Some(p), c, spelled));

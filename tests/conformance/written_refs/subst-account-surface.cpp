@@ -1,8 +1,8 @@
-// WP-4245 §0, §2.2, D9: stage-1 completeness accounts fail closed (unaccounted > 0)
-// on known silent/miss/TTP-head sites (designators, member-pointer qualifiers,
-// macro-spelled arguments, TTP parameter heads, and discarded `if constexpr`
-// branches inside lambdas), while generic lambdas bind via `SUBST_DEPENDENT`
-// (`unaccounted=0`).
+// WP-4245 §0, §2.2, D9 (updated by WP-4255, WP-4256): completeness accounts
+// bind designators (`PDesig`) and TTP parameter heads (`PTtp`) with
+// `unaccounted=0`, while failing closed (`unaccounted > 0`) on remaining
+// known sites (member-pointer qualifiers, macro-spelled arguments, and
+// discarded `if constexpr` branches inside lambdas).
 //@ written-refs: subst-account-surface.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++20
@@ -15,7 +15,7 @@ struct S {
   static constexpr int k = 1;
 };
 
-// Designator in argument: silent today -> unaccounted=1.
+// Designator in argument: keyed row -> unaccounted=0 (WP-4256).
 template <class T, class = void> struct PDesig {
   static constexpr int v = 0;
 };
@@ -40,7 +40,7 @@ template <class T> struct PMacro<T *, void_t<DEP_X(T)>> {
   static constexpr int v = 1;
 };
 
-// TTP head substituted before scope opens (F3) -> unaccounted >= 1.
+// TTP head substituted under PartialMatch key scope -> unaccounted=0 (WP-4255).
 template <S::X *> struct Holder {};
 template <class T, class Q> struct PTtp {
   static constexpr int v = 0;

@@ -789,8 +789,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
     }
 
-    /// Records an `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`)
-    /// at `loc` when §19 declaration extents are enabled.
+    /// Records an `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`,
+    /// or `#pragma unused` with any non-local target) at `loc` when §19
+    /// declaration extents are enabled.
     pub(crate) fn record_ordered_pragma(
         &mut self,
         loc: Loc,
@@ -3438,7 +3439,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     if self.tok_at(close + 1).kind == TokKind::Punct(Punct::ColonColon) => {}
                 _ => break,
             }
-            let dep_prefix = qual.is_some_and(|(c, _)| self.s.is_dependent_ctx(c));
+            let dep_prefix = qual.is_some_and(|(c, _)| {
+                self.s.is_dependent_ctx(c) || self.s.is_unentered_dependent_member_qualifier(c)
+            });
             let member = if qual.is_none() && !template_kw {
                 // `x.X<int>::f()`: a member template of the object's class
                 // first ([basic.lookup.qual.general]/2).

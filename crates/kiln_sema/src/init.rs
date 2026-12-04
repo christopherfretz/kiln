@@ -452,6 +452,9 @@ impl Sema<'_, '_> {
         l: &InitList,
         at: Loc,
     ) -> ExprId {
+        if self.records_written_refs() && !self.inst.stack.is_empty() {
+            self.note_written_spec_init_list_designators_failed(l);
+        }
         let end = self.token_end(l.rbrace).unwrap_or(l.rbrace);
         let msg = self
             .diag(DiagId::sema_designated_init_non_aggregate, at)
@@ -2830,6 +2833,12 @@ impl Sema<'_, '_> {
                 // (docs/status/deviations.md); GCC has no nested
                 // designators.
                 (Some(_), Designator::Field(_, l, _)) => {
+                    if self.records_written_refs() && !self.inst.stack.is_empty() {
+                        self.note_written_spec_designators_failed(&items[*pos].designator[k..]);
+                        if let InitValue::List(nested) = &items[*pos].value {
+                            self.note_written_spec_init_list_designators_failed(nested);
+                        }
+                    }
                     let at = self.period_before(l);
                     let end = self.token_end(l).unwrap_or(l);
                     let msg = self
@@ -2838,7 +2847,15 @@ impl Sema<'_, '_> {
                         .range(Span::new(at, end));
                     self.emit(msg);
                 }
-                (_, d) => self.designator_mismatch(ty, &d),
+                (_, d) => {
+                    if self.records_written_refs() && !self.inst.stack.is_empty() {
+                        self.note_written_spec_designators_failed(&items[*pos].designator[k..]);
+                        if let InitValue::List(nested) = &items[*pos].value {
+                            self.note_written_spec_init_list_designators_failed(nested);
+                        }
+                    }
+                    self.designator_mismatch(ty, &d);
+                }
             }
             *pos += 1;
             return self.recover(ty, &[], lbrace);
@@ -2850,6 +2867,12 @@ impl Sema<'_, '_> {
         // instantiation failed, [temp.inst]/2) is not checked; it is
         // taken to consume one initializer, quietly.
         if self.is_invalid_class(ty) {
+            if self.records_written_refs() && !self.inst.stack.is_empty() && *pos < items.len() {
+                self.note_written_spec_designators_failed(&items[*pos].designator);
+                if let InitValue::List(nested) = &items[*pos].value {
+                    self.note_written_spec_init_list_designators_failed(nested);
+                }
+            }
             *pos = (*pos + 1).min(items.len());
             return self.recover(ty, &[], lbrace);
         }
@@ -2920,6 +2943,12 @@ impl Sema<'_, '_> {
                     }
                 };
                 let Some((idx, direct)) = self.designated_field(&fields, name) else {
+                    if self.records_written_refs() && !self.inst.stack.is_empty() {
+                        self.note_written_spec_designators_failed(&item.designator[k..]);
+                        if let InitValue::List(nested) = &item.value {
+                            self.note_written_spec_init_list_designators_failed(nested);
+                        }
+                    }
                     let msg = self
                         .diag(DiagId::sema_field_designator_unknown, dloc)
                         .arg(self.ast.symbols().as_str(name).to_string())
@@ -2929,7 +2958,7 @@ impl Sema<'_, '_> {
                     continue;
                 };
                 if self.records_written_refs() {
-                    self.resolve_written_designator(dloc, fields[idx]);
+                    self.resolve_written_designator(dloc, fields[idx], direct, r);
                 }
                 // A member of an anonymous struct or union is designated
                 // through it (clang's implicit designator for an
@@ -3191,6 +3220,12 @@ impl Sema<'_, '_> {
                     Designator::Index(ie, _) => (ie, None),
                     Designator::Range(a, b, _, _) => (a, Some(b)),
                     ref d @ Designator::Field(..) => {
+                        if self.records_written_refs() && !self.inst.stack.is_empty() {
+                            self.note_written_spec_designators_failed(&item.designator[k..]);
+                            if let InitValue::List(nested) = &item.value {
+                                self.note_written_spec_init_list_designators_failed(nested);
+                            }
+                        }
                         self.designator_mismatch(ty, d);
                         *pos += 1;
                         continue;
