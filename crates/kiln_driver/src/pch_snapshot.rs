@@ -294,7 +294,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
 /// version 245 (WP-4290 on top of 244) `QualStep::AnonRecord` route steps
 /// (transparent anonymous-union and anonymous-struct members).
-pub(crate) const FORMAT_VERSION: u32 = 245;
+/// version 246 (WP-4305 on top of 245) the diagnostic ID
+/// `sema_namespace_availability_unsupported`.
+pub(crate) const FORMAT_VERSION: u32 = 246;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

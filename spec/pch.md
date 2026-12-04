@@ -197,6 +197,9 @@ travels in the attribute arena like any other).
 Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
 transparent anonymous-union and anonymous-struct members.
 
+Version 246 (WP-4305) adds the diagnostic id
+`sema_namespace_availability_unsupported`.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

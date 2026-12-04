@@ -458,6 +458,7 @@ impl Parser<'_, '_> {
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
         let attrs_start = self.loc();
+        self.s.begin_namespace_availability();
         self.parse_attributes(&mut attrs);
         let attrs_before_name = !attrs.is_empty();
         // An attribute-specifier, even an empty `[[]]` or one whose
@@ -468,8 +469,11 @@ impl Parser<'_, '_> {
             && self.peek_is(1, Punct::Equal)
         {
             let _ = ns_loc;
+            let availability = self.s.end_namespace_availability();
             self.s.reject_annotations_in(&attrs, Some("a namespace alias"));
-            if attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION) {
+            if availability.is_some()
+                || attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION)
+            {
                 self.s.error(DiagId::parse_attributes_on_namespace_alias, attrs_start);
             }
             let nl = self.bump().span.lo;
@@ -485,6 +489,7 @@ impl Parser<'_, '_> {
             return;
         }
         let Some((names, name_spans)) = self.parse_namespace_names(inline_loc) else {
+            let _ = self.s.end_namespace_availability();
             return;
         };
         if self.s.clang_compat >= 22 && !names.is_empty() {
@@ -503,6 +508,7 @@ impl Parser<'_, '_> {
         } else {
             post_attrs_start
         };
+        self.end_namespace_head_availability(names.len() > 1);
         let nested_attrs = names.len() > 1
             && self.diagnose_nested_namespace_head(&attrs, had_spec, first_attr_loc, inline_loc);
         if !self.at(Punct::LBrace) {
@@ -607,6 +613,18 @@ impl Parser<'_, '_> {
             self.s.error(DiagId::parse_nested_namespace_inline, il);
         }
         rejected
+    }
+
+    /// The end of a namespace definition's attributes: an `availability`
+    /// attribute for the target's platform among them fails closed
+    /// (WP-4305, until WP-4306), except on a nested namespace definition,
+    /// whose attributes are an error of their own.
+    fn end_namespace_head_availability(&mut self, nested: bool) {
+        if let Some(at) = self.s.end_namespace_availability()
+            && !nested
+        {
+            self.s.reject_namespace_availability(at);
+        }
     }
 
     fn apply_namespace_attrs(

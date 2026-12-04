@@ -130,6 +130,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
   BMI capsule: NO, BMI image: NO`).
 
+### Fixed (WP-4305)
+
+- An `availability` attribute that names the target's platform (Android
+  for a `*-linux-android*` target) on a namespace definition, in any
+  spelling clang accepts (`__attribute__((availability))`,
+  `__attribute__((__availability__))`, `[[clang::availability]]`,
+  `[[clang::__availability__]]`, before or after the name), or applied
+  to namespaces by `#pragma clang attribute`, is an error ("'availability'
+  attribute on a namespace is not supported yet") instead of being
+  silently ignored, so a unit clang may reject for a use of an
+  unavailable, obsoleted or deprecated namespace is never accepted. This
+  is interim until the attribute is implemented (WP-4306). An
+  `availability` attribute for another platform, or on a GNU/Linux
+  target, stays ignored, as clang ignores it; availability on functions,
+  variables and types is unchanged.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

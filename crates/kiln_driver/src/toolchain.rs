@@ -78,6 +78,15 @@ impl Target {
     }
 }
 
+/// The platform clang's `availability` attribute names for `--target=<t>`
+/// (clang `TargetInfo::getPlatformName`): `android` for an Android
+/// triple (`aarch64-linux-android30`); `None` for a GNU/Linux one, where
+/// clang ignores every `availability` attribute (WP-4305).
+pub fn availability_platform(target: Option<&str>) -> Option<&'static str> {
+    let mut parts = target?.split('-').skip(1);
+    parts.any(|p| p.starts_with("android")).then_some("android")
+}
+
 /// A language standard (`-std=`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LangStd {
@@ -993,6 +1002,17 @@ fn gcc_version_key(s: &str) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn availability_platforms() {
+        let p = |t| availability_platform(Some(t));
+        assert_eq!(p("aarch64-linux-android30"), Some("android"));
+        assert_eq!(p("aarch64-unknown-linux-android"), Some("android"));
+        assert_eq!(p("x86_64-linux-android21"), Some("android"));
+        assert_eq!(p("aarch64-linux-gnu"), None);
+        assert_eq!(p("x86_64"), None);
+        assert_eq!(availability_platform(None), None);
+    }
 
     #[test]
     fn targets() {
