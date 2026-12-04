@@ -2415,7 +2415,9 @@ impl<'a> Cg<'a> {
                 DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
                 // A non-template tag with a definition prints under its
                 // definition's semantic context (`struct.L::C`, not
-                // `struct.L::v1::C`; WP-4292).
+                // `struct.L::v1::C`; WP-4292). `ast.definition(x)` returns
+                // `Some(x)` when `x` has no redeclaration group (and `None`
+                // when a redeclaration group has no definition).
                 DeclKind::CXXRecord | DeclKind::Enum
                     if ast.described_template(x).is_none() && ast.spec_info(x).is_none() =>
                 {

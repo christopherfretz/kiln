@@ -110,18 +110,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
-/// The `_Z` symbols clang's IR for `file` names.
-fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
-    let out = Command::new("clang++-19")
-        .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
-        .args([&format!("--target={triple}"), "-o", "-"])
-        .arg(file)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
-    }
-    let ir = String::from_utf8_lossy(&out.stdout);
+fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for (i, _) in ir.match_indices("@_Z") {
         let rest = &ir[i + 1..];
@@ -133,7 +122,47 @@ fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, Str
             names.insert(name.to_owned());
         }
     }
-    Some(Ok(names))
+    names
+}
+
+/// The `_Z` symbols clang's IR for `file` names.
+fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
+    let out = Command::new("clang++-19")
+        .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
+        .args([&format!("--target={triple}"), "-o", "-"])
+        .arg(file)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
+}
+
+/// The `_Z` symbols `compiler`'s IR for in-memory C++ `src` names; `None`
+/// when `compiler` is not installed.
+fn clang_names_src(
+    compiler: &str,
+    src: &str,
+    triple: &str,
+) -> Option<Result<BTreeSet<String>, String>> {
+    use std::io::Write;
+    let mut child = Command::new(compiler)
+        .args(["-x", "c++", "-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
+        .args([&format!("--target={triple}"), "-o", "-", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(src.as_bytes());
+    }
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
 }
 
 #[test]
@@ -337,6 +366,136 @@ int call_all() {
                 "unexpected demangled names from {tool}: {demangled:#?}"
             );
             break;
+        }
+    }
+}
+
+/// WP-4292 (spec/abi.md §8.15): two-TU symbol pair for an out-of-line tag
+/// definition of an entity declared in an inline namespace.
+///
+/// A TU seeing only the forward declaration emits/references `_Z3apiPN1L2v11CE`
+/// (with `v1`), while a TU seeing the out-of-line definition `struct L::C {};`
+/// emits `_Z3apiPN1L1CE` (without `v1`), matching `clang++-19` and
+/// `clang++-22`.
+#[test]
+fn out_of_line_inline_ns_tag_two_tu_symbol_pair() {
+    let fwd_tu = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+void api(L::C*);
+void call(L::C* p) { api(p); }
+";
+    let def_tu = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+struct L::C {};
+void api(L::C*) {}
+";
+    for &(triple, arch) in TRIPLES {
+        let fwd_kiln = kiln_names(fwd_tu, arch).expect("parse and mangle fwd_tu");
+        assert!(
+            fwd_kiln.contains("_Z3apiPN1L2v11CE"),
+            "fwd_tu [{triple}]: kiln expected _Z3apiPN1L2v11CE, got {fwd_kiln:#?}"
+        );
+        assert!(
+            !fwd_kiln.contains("_Z3apiPN1L1CE"),
+            "fwd_tu [{triple}]: kiln unexpectedly emitted _Z3apiPN1L1CE in {fwd_kiln:#?}"
+        );
+        assert!(
+            fwd_kiln.contains("_Z4callPN1L2v11CE"),
+            "fwd_tu [{triple}]: kiln expected _Z4callPN1L2v11CE, got {fwd_kiln:#?}"
+        );
+
+        let def_kiln = kiln_names(def_tu, arch).expect("parse and mangle def_tu");
+        assert!(
+            def_kiln.contains("_Z3apiPN1L1CE"),
+            "def_tu [{triple}]: kiln expected _Z3apiPN1L1CE, got {def_kiln:#?}"
+        );
+        assert!(
+            !def_kiln.contains("_Z3apiPN1L2v11CE"),
+            "def_tu [{triple}]: kiln unexpectedly emitted _Z3apiPN1L2v11CE in {def_kiln:#?}"
+        );
+
+        for compiler in ["clang++-19", "clang++-22"] {
+            let Some(fwd_c) = clang_names_src(compiler, fwd_tu, triple) else {
+                if compiler == "clang++-19" {
+                    assert!(
+                        std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                        "clang++-19 not found and KILN_REQUIRE_LLVM=1"
+                    );
+                }
+                eprintln!("{compiler} not found; skipping {compiler} check for [{triple}]");
+                continue;
+            };
+            let fwd_c = fwd_c.unwrap_or_else(|e| panic!("{compiler} [{triple}] fwd_tu: {e}"));
+            assert!(
+                fwd_c.contains("_Z3apiPN1L2v11CE") && !fwd_c.contains("_Z3apiPN1L1CE"),
+                "{compiler} [{triple}] fwd_tu: expected _Z3apiPN1L2v11CE only, got {fwd_c:#?}"
+            );
+
+            let def_c = clang_names_src(compiler, def_tu, triple)
+                .expect("compiler available")
+                .unwrap_or_else(|e| panic!("{compiler} [{triple}] def_tu: {e}"));
+            assert!(
+                def_c.contains("_Z3apiPN1L1CE") && !def_c.contains("_Z3apiPN1L2v11CE"),
+                "{compiler} [{triple}] def_tu: expected _Z3apiPN1L1CE only, got {def_c:#?}"
+            );
+        }
+    }
+}
+
+/// WP-4292 (spec/abi.md §8.15): intentional in-TU before-the-definition
+/// difference from clang.
+///
+/// When `void before_def(L::C*) {}` is defined before `struct L::C {};` in the
+/// same TU, clang mangles at first emission or use and emits
+/// `_Z10before_defPN1L2v11CE`, whereas kiln mangles after the whole TU is
+/// parsed and emits `_Z10before_defPN1L1CE`.
+#[test]
+fn out_of_line_inline_ns_tag_before_def_in_tu() {
+    let src = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+void before_def(L::C*) {}
+struct L::C {};
+";
+    for &(triple, arch) in TRIPLES {
+        let ours = kiln_names(src, arch).expect("parse and mangle before_def");
+        assert!(
+            ours.contains("_Z10before_defPN1L1CE"),
+            "[{triple}]: kiln expected _Z10before_defPN1L1CE, got {ours:#?}"
+        );
+        assert!(
+            !ours.contains("_Z10before_defPN1L2v11CE"),
+            "[{triple}]: kiln unexpectedly emitted _Z10before_defPN1L2v11CE in {ours:#?}"
+        );
+
+        for compiler in ["clang++-19", "clang++-22"] {
+            let Some(theirs) = clang_names_src(compiler, src, triple) else {
+                if compiler == "clang++-19" {
+                    assert!(
+                        std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                        "clang++-19 not found and KILN_REQUIRE_LLVM=1"
+                    );
+                }
+                eprintln!("{compiler} not found; skipping {compiler} check for [{triple}]");
+                continue;
+            };
+            let theirs = theirs.unwrap_or_else(|e| panic!("{compiler} [{triple}] before_def: {e}"));
+            assert!(
+                theirs.contains("_Z10before_defPN1L2v11CE")
+                    && !theirs.contains("_Z10before_defPN1L1CE"),
+                "{compiler} [{triple}] before_def: expected _Z10before_defPN1L2v11CE only, got {theirs:#?}"
+            );
         }
     }
 }

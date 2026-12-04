@@ -2,8 +2,8 @@
 // construction vtables (_ZTC), typeinfo (_ZTI/_ZTS), thunks (_ZTh/_ZTv), and
 // named IR struct types for out-of-line definitions of non-template tags
 // declared inside inline namespaces, plus control cases for class templates
-// (primary, explicit, and partial specializations) which keep the inline
-// namespace.
+// and their specializations (implicit, explicit, and partial) which keep the
+// inline namespace.
 //@ expect: ir
 //@ std: c++20
 

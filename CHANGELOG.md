@@ -16,9 +16,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   for out-of-line definitions of non-template tags (`struct`/`union`/`enum`)
   declared inside inline namespaces now uses the definition's enclosing
   namespace (`L::C` -> `N1L1CE`, `%"struct.L::C"`) while forward-declared-only
-  tags and class template specializations (primary, explicit, partial) keep the
-  inline namespace (`N1L2v1...E`), matching `clang++-19` and `clang++-22`. No
-  PCH/BMI format change.
+  tags and class templates and their specializations (implicit, explicit, and
+  partial) keep the inline namespace (`N1L2v1...E`), matching `clang++-19` and
+  `clang++-22`. No PCH/BMI format change.
 
 ### Fixed (WP-4225)
 

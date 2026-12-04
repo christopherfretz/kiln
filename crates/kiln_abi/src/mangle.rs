@@ -279,6 +279,10 @@ fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(c) = constrained_friend_class(ast, d) {
         return Some(c);
     }
+    // For a non-template tag, resolve through `ast.definition(d)` to pick up an
+    // out-of-line definition's semantic context. Note that `ast.definition(d)`
+    // returns `Some(d)` when `d` has no redeclaration group (reducing to `d`'s
+    // own context) and `None` when a redeclaration group has no definition.
     if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
         && ast.described_template(d).is_none()
         && ast.spec_info(d).is_none()
