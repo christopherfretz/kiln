@@ -426,6 +426,11 @@ impl Test<'_> {
             c.arg(format!("-fclang-compat={n}"));
         }
         c.args(self.args_for(program, spec));
+        // Match the consumer's extent option. The producer still records
+        // written references only when the test asks for them.
+        if self.is_kiln(program) && spec.written_refs.is_some() && self.cfg.pch_diff.is_none() {
+            c.arg("-fkiln-decl-extents");
+        }
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
         let o = self.exec(who, &c, self.cfg.compile_timeout)?;
@@ -1319,7 +1324,8 @@ impl Test<'_> {
         // compiles' results (the table through a snapshot has its own
         // tests, spec/ast.md §18.10.5).
         if spec.written_refs.is_some() && reports {
-            cmd.arg("-fkiln-dump-written-refs");
+            cmd.args(["-fkiln-dump-written-refs", "-fkiln-decl-extents"]);
+            cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
         }
         // The extents are carried in PCH snapshots, but the dump is a
         // single-pass flag (spec/ast.md §19.6): the PCH differential

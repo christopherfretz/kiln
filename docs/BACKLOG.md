@@ -1720,6 +1720,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4192 | account for concrete substitution lookups with a specialization row, keyed row or miss | WP-4189 | done (#1150) |
 | WP-4215 | record complete written redeclaration targets and the declaration each such entry names | WP-4192 | done (#1163) |
 | WP-4262 | verify written unqualified redeclaration rows and record repeated type-alias declarations | WP-4215 | done (#1200) |
+| WP-4391 | run the declarative written-reference verifier in conformance and record rejected class explicit-instantiation extents | WP-4262 | in progress |
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4212 | record current-instantiation member names in out-of-line leading return types, variable types, and decltype operands | WP-4192 | done (#1154) |
 | WP-4245 | checkable completeness account for substitution keys (stage 1: parse-time region spans, close accounting with multi-reach checking, `EmptySweep` not-reached marks, probe truncation, key-scoped misses, explicit delegation & member-partial `outer_bound` records, PCH 241 / BMI 134 carriage, differential verifier checks 1–3, and census tool) | WP-4193 | in progress |

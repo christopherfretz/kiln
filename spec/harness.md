@@ -937,9 +937,14 @@ so it is deterministic.
 A test with a `written-refs:` directive is kiln-specific too (the SKIP
 reason names `written-refs:`). Its kiln compile gets
 `-fkiln-dump-written-refs`, which prints the written-reference table
-(spec/ast.md §18.6) on standard output, and the runner compares that output
-exactly with the golden, a path relative to the test's directory. A
-mismatch is a **FAIL** with a line diff; a missing golden is an **ERROR**;
+(spec/ast.md §18.6) on standard output. It also gets
+`-fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1`, so the
+verifier cross-checks declarative rows against the extents and qualifier
+records (spec/ast.md §18.4). A `pch:` producer uses the same extent flag
+and records written references only if the test enables them. The runner
+compares the dump exactly with the golden, a path relative to the test's
+directory. A mismatch is a **FAIL** with a line diff. A missing golden is
+an **ERROR**.
 `--update` rewrites the golden. The check runs after the test kind's own
 checks pass. The PCH differential (`--pch-diff`) checks no dump.
 

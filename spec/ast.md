@@ -5715,7 +5715,9 @@ written declaration with a
 `explicit_inst_qualifiers(d)`. It includes unqualified redeclarations
 such as definitions after forwards, repeated function prototypes,
 repeated `extern` variables, and repeated typedef, alias and
-alias-template declarations.
+alias-template declarations. A rejected explicit instantiation of a
+class template keeps its own declaration extent and written name when
+its template-id identifies a specialization (WP-4391).
 
 `WrittenRefs::declared(id)` gives the declaration whose name the
 entry records. It names the written redeclaration or specialization,

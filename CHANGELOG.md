@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4391)
+
+- Written-reference conformance tests now enable declaration extents and
+  run the declarative-row verifier. A rejected explicit instantiation of
+  a class template keeps its own extent and written name when lookup
+  identified the specialization.
+- An elaborated type specifier that redeclares a tag previously introduced
+  by a hidden friend records the new declaration as its written owner.
+
 ### Fixed (WP-4262)
 
 - Repeated type-alias declarations now record their redeclaration names

@@ -385,3 +385,46 @@ fn verifier_reports_missing_duplicate_and_misowned_unqualified_redeclarations() 
         );
     }
 }
+
+#[test]
+fn elaborated_parameter_records_the_hidden_friends_redeclaration() {
+    let source = include_str!(
+        "../../../tests/conformance/temp.friend/qualified-friend-elaborated-param-refs.cpp"
+    );
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("friend-params.cpp", source.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let diag_options = DiagOptions::default();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag_options, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx26,
+        written_refs: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let ast =
+        parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default()).ast;
+    let diagnostics = sink.take();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let params = source.find("fs<>(struct MB *, struct MB *)").unwrap() + "fs<>(".len();
+    let mut names = source[params..].match_indices("MB *");
+    let ref_at = |offset| {
+        let loc = at(&sm, file, params + offset);
+        ast.written_refs.iter().find(|(_, row)| row.range.lo == loc).unwrap()
+    };
+    let (redecl_id, redecl) = ref_at(names.next().unwrap().0);
+    let (type_id, type_ref) = ref_at(names.next().unwrap().0);
+    let owner = ast.written_refs.declared(redecl_id).unwrap();
+    assert_eq!(redecl.role, Elaborated);
+    assert_eq!(ast.decls.get(owner).kind(), CXXRecord);
+    assert_eq!(ast.decls.get(owner).loc(), redecl.range.lo);
+    assert_ne!(ast.first(owner), owner);
+    assert_eq!(redecl.entity, Some(ast.first(owner)));
+    assert_eq!(type_ref.role, RefRole::Type);
+    assert_eq!(type_ref.entity, redecl.entity);
+    assert_eq!(ast.written_refs.declared(type_id), None);
+}
