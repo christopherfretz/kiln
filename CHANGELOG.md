@@ -35,6 +35,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     from imported `REF_DEPENDENT` `RefRole::Designator` entries so post-import
     instantiations match replay bit-for-bit. No PCH/BMI format change.
 
+### Fixed (WP-4259)
+
+- Exact-path edited re-run (`kiln_driver::exact_path`): classify
+  `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
+  `OrderedPragmaKind::Unused` (`"unused"`), and record `#pragma unused(...)`
+  in `Parser::ordered_pragmas` whenever any target does not resolve to a
+  parameter or non-`extern` function-local declaration (including all
+  namespace-scope pragmas and in-function / inline-member-body /
+  lambda-initializer pragmas referencing namespace-scope, block-scope
+  `extern`, or undeclared names), while leaving in-function pragmas whose
+  targets all resolve to parameters or non-`extern` function-local
+  declarations unrecorded so they do not refuse unrelated namespace-scope
+  moves. Refuses moves that cross an `ORDERED` pragma, contain one inside the
+  moved declaration, or declare a target named by one with
+  `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
+  `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
+  `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
