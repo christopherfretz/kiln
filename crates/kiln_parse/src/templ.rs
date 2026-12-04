@@ -2070,7 +2070,7 @@ impl Parser<'_, '_> {
             return None;
         }
         let name_loc = self.bump().span.lo;
-        if self.s.is_dependent_ctx(q.ctx) {
+        if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_member_qualifier(q.ctx) {
             let targs = if self.at(Punct::Less) {
                 let (args, _, _) = self.parse_template_arg_list()?;
                 Some(self.s.ast.types.arg_list(&args))

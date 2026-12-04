@@ -105,6 +105,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     and added `tests/mangle/alias_anon_tag.cpp` and `dcl.typedef/` run/PCH
     tests. No PCH/BMI format change.
 
+### Fixed (WP-4222)
+
+- Out-of-line member definitions of class templates now rebuild leading return,
+  static-member, and `decltype`/NTTP types and qualifiers through concrete
+  template-ids over current-instantiation members (`W<typename C<T>::type>::it`,
+  `W<typename C<T>::type>::V`), aliases of non-dependent base members
+  (`C<T>::In2::type`, `C<T>::In2::Q`), base enumerations (`C<T>::E::e1`,
+  `C<T>::F::f1`), concrete base member templates (`C<T>::template Tm<int>::type`,
+  `::Q`), and nested class templates (`O<T>::template C<U>::In::type`,
+  `::Own::type`), while deferring lookups into unentered dependent member
+  classes and enumerations (`[temp.dep.type]/1`) so forward-declared nested
+  classes match consistently across in-class and out-of-line declarations;
+  every written name records an accurate definition-time or specialization row
+  with zero `SpecMiss`es and identical `specs()` in both key modes. No PCH/BMI
+  format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
