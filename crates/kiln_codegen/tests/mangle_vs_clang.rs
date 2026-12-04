@@ -50,6 +50,11 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     kiln_names_with_opts(src, arch, &ParseOptions::default(), 19)
 }
 
+fn kiln_names_compat(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {
+    let opts = ParseOptions { clang_compat: compat, ..ParseOptions::default() };
+    kiln_names_with_opts(src, arch, &opts, compat)
+}
+
 fn kiln_names_with_opts(
     src: &str,
     arch: Arch,
@@ -127,7 +132,15 @@ fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
 
 /// The `_Z` symbols clang's IR for `file` names.
 fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
-    let out = Command::new("clang++-19")
+    clang_names_with("clang++-19", file, triple)
+}
+
+fn clang_names_with(
+    tool: &str,
+    file: &Path,
+    triple: &str,
+) -> Option<Result<BTreeSet<String>, String>> {
+    let out = Command::new(tool)
         .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
         .args([&format!("--target={triple}"), "-o", "-"])
         .arg(file)
@@ -1043,4 +1056,61 @@ struct L::C {};
             );
         }
     }
+}
+
+/// WP-4384: while standard lookup (`[temp.dep.type]/5.4`) resolves qualified
+/// names found in non-dependent bases of a class with a dependent base, clang
+/// treats them as dependent (`CXXRecordDecl::hasAnyDependentBases`). Verify
+/// that kiln's Itanium mangling matches clang (`sr1DE...` vs `sr1DIT_EE...`
+/// and `N1DIT_E...E` / `NNS0_IT_EE...E`) across both clang 19 and clang 22 on
+/// both `aarch64` and `x86_64`.
+#[test]
+fn dependent_base_lookup_matches_clang_19_and_22() {
+    let file = corpus_dir().join("dependent_base_lookup.cpp");
+    let src = std::fs::read_to_string(&file).expect("read dependent_base_lookup.cpp");
+    let mut failures = Vec::new();
+    for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
+        for &(triple, arch) in TRIPLES {
+            let Some(c) = clang_names_with(tool, &file, triple) else {
+                eprintln!("{tool} not found; skipping compat {compat} [{triple}]");
+                continue;
+            };
+            let theirs = match c {
+                Ok(n) => n,
+                Err(e) => {
+                    failures.push(format!("{tool} [{triple}]: failed: {e}"));
+                    continue;
+                }
+            };
+            let ours = match kiln_names_compat(&src, arch, compat) {
+                Ok(n) => n,
+                Err(e) => {
+                    failures.push(format!("compat {compat} [{triple}]: {e}"));
+                    continue;
+                }
+            };
+            for n in &theirs {
+                if !ours.contains(n) {
+                    failures.push(format!(
+                        "{tool} (compat {compat}) [{triple}]: kiln does not produce {n}"
+                    ));
+                }
+            }
+            eprintln!(
+                "dependent_base_lookup [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
+                theirs.len()
+            );
+            assert!(
+                theirs.len() >= 100,
+                "{tool} [{triple}] produced only {} symbols",
+                theirs.len()
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} WP-4384 mangling mismatches:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
