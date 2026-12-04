@@ -8,6 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4384)
+
+- ABI mangling of qualified names and types through a class with a dependent
+  base (`D::NQ`, `typename D::NT`, `D::BQ`, `D<T>::NQ`, `D::Nested::NV`):
+  - Keep standard qualified lookup (`[temp.dep.type]/5.4`, so `D::NQ` and
+    `typename D::NT` continue to resolve through non-dependent bases for
+    semantics, written-refs, extents, using-declarations, elaborated tags, and
+    out-of-line member definitions) while mangling resolved expressions and
+    types written through a qualifier naming a class with a dependent base
+    using the written dependent qualifier (`sr1DE2NQ`, `N1DIT_E2NTE`,
+    `sr1DE2BQ`), matching clang 19 and clang 22 on both `x86_64` and `aarch64`
+    (clang treats these qualified names as dependent).
+  - Made `Sema::has_dependent_bases` transitive via `has_dependent_bases_in`
+    with an O(1) `DeclFlags::DEPENDENT_CTX` fast-path.
+  - Added `tests/mangle/dependent_base_lookup.cpp` (124 symbols verified
+    against clang 19 and clang 22 on both `x86_64` and `aarch64`) and
+    conformance tests in `tests/conformance/temp.dep.type/`. No PCH/BMI format
+    change.
+
 ### Fixed (WP-4303)
 
 - Mangle bare injected-class-name qualifiers (`TypeView::InjectedClassName`,

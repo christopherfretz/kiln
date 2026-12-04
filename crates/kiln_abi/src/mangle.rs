@@ -380,6 +380,10 @@ enum Sub {
     Module(u32),
     /// The injected-class-name of a class template pattern.
     Injected(DeclId),
+    /// A clang-dependent type or prefix inherited across a class with a
+    /// dependent base (`typename D::NT`, `D::Nested::`, WP-4384), by index
+    /// into `Mangler::dep_base_subs`.
+    DepBase(u32),
     /// A non-canonical instantiation-dependent (non-dependent) type entry:
     /// occupies a substitution index without matching any later lookup
     /// (clang `mangleType` skips canonicalization for such types, WP-4211).
@@ -1654,6 +1658,17 @@ fn push_call_offset(s: &mut String, (nv, virt): (i64, i64)) {
     }
 }
 
+/// One enclosing class template (or partial specialization) whose
+/// injected-class-name (`X` / `X<P...>`) is an `InjectedClassNameType`
+/// in uninstantiated signatures and constraints of its members (WP-818,
+/// WP-4303, WP-4384).
+#[derive(Clone, Copy)]
+pub(super) struct ClassScopeEntry {
+    pub(super) template: DeclId,
+    pub(super) partial_args: Option<ArgListId>,
+    pub(super) key: DeclId,
+}
+
 /// The Itanium mangler state for one symbol.
 #[allow(clippy::struct_excessive_bools, reason = "independent per-run flags")]
 struct Mangler<'a, 'b> {
@@ -1663,6 +1678,8 @@ struct Mangler<'a, 'b> {
     subs: Vec<Sub>,
     /// The module-name prefixes seen (`A`, `A.B`), for [`Sub::Module`].
     modnames: Vec<&'a str>,
+    /// Interned keys for [`Sub::DepBase`] (WP-4384).
+    dep_base_subs: Vec<dep::DepBaseSub>,
     /// How constructor and destructor variants are spelled.
     structors: StructorSpelling,
     /// Template parameters mangle with their declared depth (`TL0__`):
@@ -1700,9 +1717,9 @@ struct Mangler<'a, 'b> {
     /// of one names it only by position, but its arguments group as its
     /// own template head says (`T_IJilEE`, WP-818).
     ttp_scope: Vec<DeclId>,
-    /// The class templates enclosing the function whose name is being
-    /// mangled, for [`Mangler::injected_template`].
-    class_scope: Vec<DeclId>,
+    /// The class templates (or partial specializations) enclosing the function
+    /// being mangled, for [`Mangler::matching_class_scope`].
+    class_scope: Vec<ClassScopeEntry>,
     /// The `CXXRecord`s enclosing the function currently being mangled (their
     /// first declarations, together with any template pattern each enclosing
     /// specialization or member class was instantiated from), used to tell an
@@ -1843,6 +1860,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: String::from(prefix),
             subs: Vec::new(),
             modnames: Vec::new(),
+            dep_base_subs: Vec::new(),
             structors: StructorSpelling::Itanium,
             real_depth: false,
             head_only: false,
@@ -2153,7 +2171,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let enclosing = self.enclosing_records_of(d);
         let saved_enclosing = std::mem::replace(&mut self.enclosing_records, enclosing);
         self.name(d, v);
-        self.class_scope = saved_scope;
         self.fn_depth = saved;
         self.enable_if_conds(d);
         let scope = self.ttp_scope_of(d);
@@ -2161,6 +2178,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.bare_function_type(d);
         self.ttp_scope = saved;
         self.enclosing_records = saved_enclosing;
+        self.class_scope = saved_scope;
     }
 
     /// The template template parameters of `d`'s template and of the
@@ -2183,17 +2201,47 @@ impl<'a, 'b> Mangler<'a, 'b> {
         out
     }
 
-    /// The class templates enclosing `d` (their first declarations).
-    fn class_scope_of(&self, d: DeclId) -> Vec<DeclId> {
+    /// The class templates (and partial specializations) enclosing `d`,
+    /// including pattern ancestors of instantiated member class templates.
+    fn class_scope_of(&self, d: DeclId) -> Vec<ClassScopeEntry> {
         let ast = self.ast;
         let mut out = Vec::new();
         let mut cur = self.parent(d);
         while let Some(c) = cur {
             if ast.decls.get(c).kind() == DeclKind::CXXRecord {
                 let first = ast.first(c);
-                if let Some(t) = self.spec_of(first).map(|s| s.0).or(ast.described_template(first))
+                let partial = ast.partial_spec_info(first).or_else(|| {
+                    ast.instantiated_from(first).and_then(|o| ast.partial_spec_info(ast.first(o)))
+                });
+                if let Some((_, ps)) = partial {
+                    let key = ast.first(ps.partial);
+                    let mut tmpl = ast.first(ps.template);
+                    loop {
+                        out.push(ClassScopeEntry {
+                            template: tmpl,
+                            partial_args: Some(ps.canonical),
+                            key,
+                        });
+                        let Some(orig) = ast.instantiated_from(tmpl) else { break };
+                        let orig = ast.first(orig);
+                        if orig == tmpl {
+                            break;
+                        }
+                        tmpl = orig;
+                    }
+                } else if let Some(t) =
+                    self.spec_of(first).map(|s| s.0).or(ast.described_template(first))
                 {
-                    out.push(ast.first(t));
+                    let mut tmpl = ast.first(t);
+                    loop {
+                        out.push(ClassScopeEntry { template: tmpl, partial_args: None, key: tmpl });
+                        let Some(orig) = ast.instantiated_from(tmpl) else { break };
+                        let orig = ast.first(orig);
+                        if orig == tmpl {
+                            break;
+                        }
+                        tmpl = orig;
+                    }
                 }
             }
             cur = self.parent(c);
@@ -2231,61 +2279,64 @@ impl<'a, 'b> Mangler<'a, 'b> {
         out
     }
 
+    /// The enclosing [`ClassScopeEntry`] whose current instantiation `q` is:
+    /// `X<P...>` for `X`'s own parameters `P` (or a partial specialization's
+    /// own canonical arguments). Single injected-class-name detection path
+    /// shared by constraints, dependent template names, and dependent-base
+    /// qualifier checks (WP-4303, WP-4384).
+    pub(super) fn matching_class_scope(&self, q: QualType) -> Option<ClassScopeEntry> {
+        if self.class_scope.is_empty() {
+            return None;
+        }
+        let ast = self.ast;
+        if !ast.types.effective_quals(q).is_empty() {
+            return None;
+        }
+        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(q)
+        else {
+            return None;
+        };
+        let n = ast.types.canonical_template_name(name);
+        let TemplateName::Template(t) = ast.types.template_name_view(n) else { return None };
+        let t = ast.first(t);
+        for &entry in &self.class_scope {
+            if entry.template != t {
+                continue;
+            }
+            if let Some(pa) = entry.partial_args {
+                if ast.types.canonical_args(args) == pa {
+                    return Some(entry);
+                }
+                continue;
+            }
+            let Some(info) = ast.template_info(t) else { continue };
+            let params: Vec<DeclId> =
+                ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
+            let arg_slice = ast.types.args(args);
+            if params.len() == arg_slice.len()
+                && params.iter().zip(arg_slice).all(|(&p, a)| self.is_own_param_arg(p, a.view()))
+            {
+                return Some(entry);
+            }
+        }
+        None
+    }
+
     /// The class template `t` enclosing the current function when `q` is
     /// `t<P...>` for `t`'s own parameters `P` (the current instantiation).
     fn enclosing_injected_template(&self, q: QualType) -> Option<DeclId> {
-        let ast = self.ast;
-        if !ast.types.effective_quals(q).is_empty() {
-            return None;
-        }
-        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(q)
-        else {
-            return None;
-        };
-        let n = ast.types.canonical_template_name(name);
-        let TemplateName::Template(t) = ast.types.template_name_view(n) else { return None };
-        let t = ast.first(t);
-        let info = ast.template_info(t)?;
-        let pat = info.pattern.map(|p| ast.first(p))?;
-        if !self.enclosing_records.contains(&pat) {
-            return None;
-        }
-        let params: Vec<DeclId> =
-            ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
-        let args = ast.types.args(args);
-        (params.len() == args.len()
-            && params.iter().zip(args).all(|(&p, a)| self.is_own_param_arg(p, a.view())))
-        .then_some(t)
+        self.matching_class_scope(q).map(|e| e.template)
     }
 
-    /// The class template `X` in [`Mangler::class_scope`] whose
-    /// injected-class-name `q` is: `X<P...>` for its own parameters `P`,
-    /// inside a constraint.
-    fn injected_template(&self, q: QualType) -> Option<DeclId> {
-        if !self.real_depth || self.class_scope.is_empty() {
+    /// The class template (or partial specialization) in
+    /// [`Mangler::class_scope`] whose injected-class-name `q` is: `X<P...>`
+    /// for its own parameters `P` (or a partial specialization's own
+    /// arguments), inside a constraint.
+    pub(super) fn injected_template(&self, q: QualType) -> Option<DeclId> {
+        if !self.real_depth {
             return None;
         }
-        let ast = self.ast;
-        if !ast.types.effective_quals(q).is_empty() {
-            return None;
-        }
-        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(q)
-        else {
-            return None;
-        };
-        let n = ast.types.canonical_template_name(name);
-        let TemplateName::Template(t) = ast.types.template_name_view(n) else { return None };
-        let t = ast.first(t);
-        if !self.class_scope.contains(&t) {
-            return None;
-        }
-        let info = ast.template_info(t)?;
-        let params: Vec<DeclId> =
-            ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
-        let args = ast.types.args(args);
-        (params.len() == args.len()
-            && params.iter().zip(args).all(|(&p, a)| self.is_own_param_arg(p, a.view())))
-        .then_some(t)
+        self.matching_class_scope(q).map(|e| e.key)
     }
 
     /// Whether `a` is template parameter `p` itself (`T...` for a pack).
@@ -4067,6 +4118,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
+        // A qualified type inherited across a class with a dependent base
+        // (`typename D::NT`, `typename D::template NTA<int>`,
+        // `typename D::Nested::NT2`, or compound types wrapping one) resolves
+        // through the non-dependent base under standard lookup
+        // ([temp.dep.type]/5.4), while clang keeps it dependent; emit clang's
+        // dependent-name mangling and substitutions (WP-4384).
+        if ast.types.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && self.has_dep_base_type(q)
+        {
+            self.dep_base_ty(q);
+            return;
+        }
         let (q, inst_only) = self.normalize_ty(q);
         let quals = ast.types.effective_quals(q);
         let view = if inst_only { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
@@ -4368,15 +4431,21 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         self.out.push('M');
         self.ty(QualType::unqual(class));
-        let (pointee, inst_only) = self.normalize_ty(pointee);
-        if let Some(p) = ast.types.proto_of(pointee.ty()).copied() {
-            let fkey = if inst_only { Sub::Opaque } else { Sub::Type(pointee) };
+        if ast.types.flags(pointee.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && self.has_dep_base_type(pointee)
+        {
+            self.ty(pointee);
+            return;
+        }
+        let (norm, inst_only) = self.normalize_ty(pointee);
+        if let Some(p) = ast.types.proto_of(norm.ty()).copied() {
+            let fkey = if inst_only { Sub::Opaque } else { Sub::Type(norm) };
             if inst_only || !self.try_sub(fkey) {
-                self.function_type(pointee, &p, true, true);
+                self.function_type(norm, &p, true, true);
                 self.subs.push(fkey);
             }
         } else {
-            self.ty(pointee);
+            self.ty(norm);
         }
     }
 
