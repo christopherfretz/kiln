@@ -1863,7 +1863,7 @@ impl Oven {
                             self.resolve_global(b, g as u32, top as u32)
                         }
                     };
-                    if self.is_ephemeral_global(g as u32, p).0 {
+                    if self.is_ephemeral_global(g as u32, p).1 {
                         self.run.impure += 1;
                     }
                     self.regs[d] = u128::from(p);

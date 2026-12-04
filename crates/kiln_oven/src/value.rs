@@ -390,7 +390,9 @@ impl Oven {
         let eph = std::mem::take(&mut self.run.thaw_ephemeral);
         let bound = std::mem::take(&mut self.run.thaw_bound);
         if eph {
-            self.run.impure += 1;
+            if bound {
+                self.run.impure += 1;
+            }
             for g in self.run.thaw_globals.drain(..) {
                 if !self.provisional.contains(&g) {
                     self.provisional.push(g);
@@ -3212,7 +3214,9 @@ impl Oven {
                 };
                 let (eph, bound) = self.is_ephemeral_global(g, p);
                 if eph {
-                    self.run.impure += 1;
+                    if bound {
+                        self.run.impure += 1;
+                    }
                     self.note_thaw_ephemeral(bound);
                 }
                 p
@@ -3250,7 +3254,9 @@ impl Oven {
                 {
                     let bound = !self.run.bound_tainted_thawed.is_empty()
                         && self.run.bound_tainted_thawed.contains(&c);
-                    self.run.impure += 1;
+                    if bound {
+                        self.run.impure += 1;
+                    }
                     self.note_thaw_ephemeral(bound);
                 }
                 p
@@ -3260,7 +3266,9 @@ impl Oven {
                 if !self.run.provisional_lets.is_empty() && self.run.provisional_lets.contains(&d) {
                     let bound = !self.run.bound_tainted_lets.is_empty()
                         && self.run.bound_tainted_lets.contains(&d);
-                    self.run.impure += 1;
+                    if bound {
+                        self.run.impure += 1;
+                    }
                     self.note_thaw_ephemeral(bound);
                 }
                 p
