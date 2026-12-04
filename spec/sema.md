@@ -4089,7 +4089,17 @@ instantiation unless stated.
   (`Sema::vis_stack`); an externally visible namespace-scope function or
   variable, or a class, declared under a push with no attribute on it or
   a previous declaration gets the pushed visibility as an implicit
-  attribute. A namespace definition with a `visibility` attribute
+  attribute. Explicit instantiations of class templates and member
+  classes (including `extern template` and explicit instantiations of
+  already-declared specializations) do not inherit the pushed
+  visibility (WP-4098; an explicit `__attribute__((visibility(...)))` on
+  the explicit instantiation still applies, and primary templates and
+  explicit class specializations still inherit the pragma). `vis_stack`
+  is not carried across a PCH boundary (WP-4099): it is scratch in PCH
+  snapshots (`Parser::end_prefix` clears it) and cleared by
+  `Event::EndPchPrefix` at each replayed PCH boundary, so a consumer's
+  `pop` reports an unmatched-pop error and a consumer's own `-include`
+  push still applies. A namespace definition with a `visibility` attribute
   suspends the stack in its body (a marker, pushed before its `{` is
   consumed and popped before its `}` is, since consuming either lexes a
   following pragma): a `pop` there is `#pragma visibility pop with no

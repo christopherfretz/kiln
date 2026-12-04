@@ -84,6 +84,7 @@ pub use options::{
 pub use pragma::wrap_differential_pp_pragmas;
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
+    pch_replay_end_offsets,
 };
 pub use preprocessor::{
     MacroDefDigest, Marker, ObservedBuiltinMacroKind, ObservedBuiltinMacroUse, ObservedDirective,

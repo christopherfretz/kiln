@@ -6810,8 +6810,9 @@ begins (the *baseline*: the predefines and the command line read, no
   - `clang deprecated`, `final` and `restrict_expansion` keep no state
     yet (spec/pp.md deviation 3);
   - every other pragma reaches Sema as tokens. A PCH's snapshot carries
-    all of Sema's pragma state, a pending `#pragma weak` included
-    (spec/pch.md "Consumer").
+    Sema's pragma state, a pending `#pragma weak` included, except
+    `Sema::vis_stack` (`#pragma GCC visibility`), which is scratch and
+    dropped at every PCH boundary (WP-4099; spec/pch.md "Consumer").
 
 **Compact tokens; no lexing on load.** A body token is its kind (a tag
 and a payload: the identifier's name index, the literal's encoding, the

@@ -5150,7 +5150,7 @@ impl Sema<'_, '_> {
         }
         self.check_optnone_conflicts(decl, &mut attrs);
         self.check_naked_conflicts(decl, &mut attrs);
-        self.finish_visibility_attrs(decl, &mut attrs, false);
+        self.finish_visibility_attrs(decl, &mut attrs, false, true);
         self.apply_pragma_weak(decl, &mut attrs);
         self.finish_decl_alignment(decl, &mut attrs);
         // WP-803: an `overloadable` function is never the C library
@@ -5255,7 +5255,7 @@ impl Sema<'_, '_> {
         self.check_carries_dependency_redecl(decl, &attrs);
         self.check_optnone_conflicts(decl, &mut attrs);
         self.check_naked_conflicts(decl, &mut attrs);
-        self.finish_visibility_attrs(decl, &mut attrs, false);
+        self.finish_visibility_attrs(decl, &mut attrs, false, true);
         self.act_on_asm_label(ds, d, decl, &mut attrs);
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
@@ -19271,7 +19271,13 @@ impl Sema<'_, '_> {
     /// `use_` is the head's use: a declaration or definition merges its
     /// alignment attributes with the previous declaration's
     /// ([dcl.align]/6, [`Sema::merge_aligned_redecl`]).
-    pub fn act_on_tag_attrs(&mut self, d: DeclId, attrs: &[AttrId], use_: TagUse) {
+    pub fn act_on_tag_attrs(
+        &mut self,
+        d: DeclId,
+        attrs: &[AttrId],
+        use_: TagUse,
+        explicit_inst: bool,
+    ) {
         let mut attrs = attrs.to_vec();
         let transparent = self.transparent_union_head(d, &mut attrs, use_);
         if matches!(use_, TagUse::Declaration | TagUse::Definition) {
@@ -19292,7 +19298,7 @@ impl Sema<'_, '_> {
         }
         attrs.extend(transparent);
         if matches!(use_, TagUse::Declaration | TagUse::Definition) {
-            self.finish_visibility_attrs(d, &mut attrs, true);
+            self.finish_visibility_attrs(d, &mut attrs, true, !explicit_inst);
         }
         if self.ast.decls.get(d).kind() == DeclKind::Enum {
             // `alignas` on an enumeration is rejected ([dcl.align]/1).

@@ -135,7 +135,10 @@ pub(crate) fn classify_event_for_exact_path(e: &Event) -> Option<PragmaExactClas
         Event::LoopHints { .. } | Event::PragmaCommentLib(_) | Event::PragmaUnusedDiag { .. } => {
             Some(PragmaExactClass::Inert)
         }
-        Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
+        Event::ModuleDirective(_)
+        | Event::UnitBegin { .. }
+        | Event::UnitEnd { .. }
+        | Event::EndPchPrefix => None,
     }
 }
 
@@ -199,7 +202,10 @@ pub fn wrap_differential_parse_pragmas() -> Vec<(&'static str, &'static str, &'s
                 "",
             )),
             Event::LoopHints { .. } => Some(("event:loop_hints", "", "")),
-            Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
+            Event::ModuleDirective(_)
+            | Event::UnitBegin { .. }
+            | Event::UnitEnd { .. }
+            | Event::EndPchPrefix => None,
         }
     }
     let _ = event_sample as fn(&Event) -> Option<(&'static str, &'static str, &'static str)>;
@@ -1142,6 +1148,7 @@ impl Parser<'_, '_> {
             Event::Visibility { loc, push: None } => {
                 self.s.act_on_pragma_visibility(None, loc);
             }
+            Event::EndPchPrefix => self.s.clear_pragma_visibility(),
             Event::PragmaWeak { name, loc, target: None } => {
                 self.s.act_on_pragma_weak(name, loc);
                 self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Weak, &[name]);
