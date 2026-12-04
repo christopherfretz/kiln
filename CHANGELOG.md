@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4235)
+
+- Pinned redeclaration `lexical_ctx`, `prev`, `enclosing_namespace`, and
+  `Route::found` invariants for qualified out-of-line redeclarations/definitions
+  (functions, variables, classes, opaque enums, and templates of each), friend
+  declarations, block-scope function / `extern` variable declarations, and
+  reopened namespaces (`spec/ast.md` §4.4, §18.16.4; unit tests `wp4235_*` in
+  `crates/kiln_parse/tests/written_refs/namespace_routes.rs`).
+- Fixed qualified namespace route recording for redeclared variable template-ids
+  (`legacy::tv<int>` / `a::atv<int>`): `Sema::written_lookup_provenance` now
+  matches non-shadow `DeclRefExtra::found_decl` against redeclarations of the
+  same entity so qualified routes stay `Complete` and report the latest visible
+  redeclaration. No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

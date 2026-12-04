@@ -2405,7 +2405,14 @@ impl Sema<'_, '_> {
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
-            && r.found.is_none_or(|raw| found.found.contains(&raw))
+            && r.found.is_none_or(|raw| {
+                found.found.contains(&raw)
+                    || (self.kind_of(raw) != DeclKind::UsingShadow
+                        && found.found.iter().any(|&f| {
+                            self.kind_of(f) != DeclKind::UsingShadow
+                                && self.ast.first(f) == self.ast.first(raw)
+                        }))
+            })
         {
             self.record_qualified_routes(id, ns, &p);
         }

@@ -566,3 +566,312 @@ fn qualified_namespace_lookup_keeps_distinct_alias_declarations() {
         }
     });
 }
+
+fn find_decl_at(
+    ast: &Ast,
+    sm: &SourceManager,
+    line: u32,
+    spelling: &str,
+    kind: DeclKind,
+) -> DeclId {
+    (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == kind
+                && n.loc().is_valid()
+                && line_col(sm, n.loc()).0 == line
+                && sm.span_text(kiln_source::Span::new(
+                    n.loc(),
+                    n.loc().with_offset(spelling.len() as u32),
+                )) == Some(spelling)
+        })
+        .unwrap_or_else(|| panic!("missing {kind:?} '{spelling}' at line {line}"))
+}
+
+fn assert_wp4235_qual_cases(
+    ast: &Ast,
+    sm: &SourceManager,
+    cases: &[(&str, u32, u32, u32, DeclKind)],
+    lex_ctx: DeclId,
+    enc_ns: DeclId,
+) {
+    for &(sp, first_ln, redecl_ln, use_ln, kind) in cases {
+        let first = find_decl_at(ast, sm, first_ln, sp, kind);
+        let redecl = find_decl_at(ast, sm, redecl_ln, sp, kind);
+        assert_eq!(ast.decls.lexical_ctx(redecl), Some(lex_ctx), "{sp} lexical_ctx");
+        assert_eq!(ast.prev(redecl), Some(first), "{sp} prev");
+        assert_eq!(ast.enclosing_namespace(redecl), enc_ns, "{sp} enc_ns");
+        let r = only_route(ast, row(ast, sm, use_ln, sp));
+        assert_eq!(r.found, redecl, "qualified {sp} Route::found is latest redecl");
+        assert!(matches!(r.kind, RouteKind::Qualified { ns, .. } if ns == enc_ns));
+    }
+}
+
+#[test]
+fn wp4235_qualified_redecl_context_and_route_found() {
+    // WP-4235 items 1 & 5 (p1, p4, p7 + var/opaque-enum/class-template/variable-template variants).
+    let src = "\
+namespace legacy {
+  int f();
+  extern int v;
+  struct C;
+  enum E : int;
+  template <class T> T tf(T);
+  template <class T> extern T tv;
+  template <class T> struct TC;
+  namespace a {
+    int af();
+    extern int av;
+    struct AC;
+    enum AE : int;
+    template <class T> T atf(T);
+    template <class T> extern T atv;
+    template <class T> struct ATC;
+  }
+}
+int legacy::f() { return 1; }
+int legacy::v = 2;
+struct legacy::C { int k = 3; };
+enum legacy::E : int { e1 = 4 };
+template <class T> T legacy::tf(T t) { return t; }
+template <class T> T legacy::tv = T(5);
+template <class T> struct legacy::TC { T m; };
+int use_p1_p7() {
+  legacy::C c;
+  legacy::E e = legacy::e1;
+  legacy::TC<int> tc{1};
+  return legacy::f() + legacy::v + c.k + static_cast<int>(e) + legacy::tf(c.k) + legacy::tv<int> + tc.m;
+}
+namespace legacy {
+  int a::af() { return 5; }
+  int a::av = 6;
+  struct a::AC { int k = 7; };
+  enum a::AE : int { ae1 = 8 };
+  template <class T> T a::atf(T t) { return t; }
+  template <class T> T a::atv = T(9);
+  template <class T> struct a::ATC { T m; };
+  inline int use_p1_in_ns() { return f() + v; }
+  inline int use_p4() {
+    a::AC ac;
+    a::AE ae = a::ae1;
+    a::ATC<int> atc{1};
+    return a::af() + a::av + ac.k + static_cast<int>(ae) + a::atf(1) + a::atv<int> + atc.m;
+  }
+}
+";
+    with_ast(src, |ast, sm| {
+        let legacy_ns1 = find_decl_at(ast, sm, 1, "legacy", DeclKind::Namespace);
+        let a_ns = find_decl_at(ast, sm, 9, "a", DeclKind::Namespace);
+        let legacy_ns2 = find_decl_at(ast, sm, 32, "legacy", DeclKind::Namespace);
+        let file_cases = [
+            ("f", 2, 19, 30, DeclKind::Function),
+            ("v", 3, 20, 30, DeclKind::Var),
+            ("C", 4, 21, 27, DeclKind::CXXRecord),
+            ("E", 5, 22, 28, DeclKind::Enum),
+            ("tf", 6, 23, 30, DeclKind::FunctionTemplate),
+            ("tv", 7, 24, 30, DeclKind::VarTemplate),
+            ("TC", 8, 25, 29, DeclKind::ClassTemplate),
+        ];
+        assert_wp4235_qual_cases(ast, sm, &file_cases, ast.tu, legacy_ns1);
+        let f_redecl = find_decl_at(ast, sm, 19, "f", DeclKind::Function);
+        let unqual_f = only_route(ast, row(ast, sm, 40, "f"));
+        assert_eq!(unqual_f.found, f_redecl);
+        assert!(
+            matches!(unqual_f.kind, RouteKind::Ordinary { scope, udir: None, .. } if scope == legacy_ns1)
+        );
+        let ns_cases = [
+            ("af", 10, 33, 45, DeclKind::Function),
+            ("av", 11, 34, 45, DeclKind::Var),
+            ("AC", 12, 35, 42, DeclKind::CXXRecord),
+            ("AE", 13, 36, 43, DeclKind::Enum),
+            ("atf", 14, 37, 45, DeclKind::FunctionTemplate),
+            ("atv", 15, 38, 45, DeclKind::VarTemplate),
+            ("ATC", 16, 39, 44, DeclKind::ClassTemplate),
+        ];
+        assert_wp4235_qual_cases(ast, sm, &ns_cases, legacy_ns2, a_ns);
+    });
+}
+
+#[test]
+fn wp4235_friend_redecl_context_and_route_found() {
+    // WP-4235 items 2 & 5 (p3 + friend class, friend class template, and first-decl friends).
+    let src = "\
+inline int f() { return 9; }
+namespace legacy {
+  inline int f() { return 1; }
+  struct FC;
+  template <class T> struct FTC;
+}
+namespace legacy {
+  struct C {
+    friend int f();
+    friend struct FC;
+    template <class T> friend struct FTC;
+    friend int hidden_f(C) { return 2; }
+    friend struct FirstClass;
+    template <class T> friend struct FirstTC;
+  };
+  struct FirstClass {};
+  inline int g() { return f() + legacy::f() + hidden_f(C{}); }
+}
+";
+    with_ast(src, |ast, sm| {
+        let legacy_ns = find_decl_at(ast, sm, 2, "legacy", DeclKind::Namespace);
+        let f_first = find_decl_at(ast, sm, 3, "f", DeclKind::Function);
+        let cls_first = find_decl_at(ast, sm, 4, "FC", DeclKind::CXXRecord);
+        let tmpl_first = find_decl_at(ast, sm, 5, "FTC", DeclKind::ClassTemplate);
+        let host = find_decl_at(ast, sm, 8, "C", DeclKind::CXXRecord);
+
+        let f_friend = find_decl_at(ast, sm, 9, "f", DeclKind::Function);
+        assert_eq!(ast.decls.lexical_ctx(f_friend), Some(host));
+        assert_eq!(ast.prev(f_friend), Some(f_first));
+        assert_eq!(ast.enclosing_namespace(f_friend), legacy_ns);
+
+        // `friend struct FC;` for an already-declared class keeps a Friend decl targeting FC
+        // without creating a duplicate CXXRecord redeclaration.
+        let fc_friend_decl = (1..=ast.decls.len() as u32)
+            .map(DeclId::new)
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::Friend && n.loc().is_valid() && line_col(sm, n.loc()).0 == 10
+            })
+            .expect("Friend decl on line 10");
+        assert_eq!(ast.decls.get(fc_friend_decl).ctx(), Some(host));
+        assert!(matches!(
+            ast.decls.friend_target(fc_friend_decl),
+            kiln_ast::decl::FriendTarget::Type { ty, .. } if ast.types.as_record(ty) == Some(cls_first)
+        ));
+
+        let ftc_friend = find_decl_at(ast, sm, 11, "FTC", DeclKind::ClassTemplate);
+        assert_eq!(ast.decls.lexical_ctx(ftc_friend), Some(host));
+        assert_eq!(ast.prev(ftc_friend), Some(tmpl_first));
+        assert_eq!(ast.enclosing_namespace(ftc_friend), legacy_ns);
+
+        // First-declaration friends have prev == None and lexical_ctx == host.
+        let hidden_f = find_decl_at(ast, sm, 12, "hidden_f", DeclKind::Function);
+        let first_cls = find_decl_at(ast, sm, 13, "FirstClass", DeclKind::CXXRecord);
+        let first_tc = find_decl_at(ast, sm, 14, "FirstTC", DeclKind::ClassTemplate);
+        for d in [hidden_f, first_cls, first_tc] {
+            assert_eq!(ast.decls.lexical_ctx(d), Some(host));
+            assert_eq!(ast.prev(d), None);
+            assert_eq!(ast.enclosing_namespace(d), legacy_ns);
+        }
+        // A later namespace-scope definition links back to the friend's first declaration.
+        let first_cls_def = find_decl_at(ast, sm, 16, "FirstClass", DeclKind::CXXRecord);
+        assert_eq!(ast.prev(first_cls_def), Some(first_cls));
+
+        // Item 5 after item 2: ordinary and qualified lookups of `f` after `friend int f();`
+        // report the earlier namespace-scope declaration (not the friend redeclaration); ADL of a
+        // hidden friend reports the friend declaration itself.
+        let f_rows: Vec<_> = ast
+            .written_refs
+            .iter()
+            .filter(|(_, r)| line_col(sm, r.range.lo).0 == 17 && sm.span_text(r.range) == Some("f"))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(f_rows.len(), 2, "expected unqualified f() and legacy::f() on line 17");
+        let unqual_r = only_route(ast, f_rows[0]);
+        assert_eq!(unqual_r.found, f_first);
+        assert!(
+            matches!(unqual_r.kind, RouteKind::Ordinary { scope, udir: None, .. } if scope == legacy_ns)
+        );
+        let qual_r = only_route(ast, f_rows[1]);
+        assert_eq!(qual_r.found, f_first);
+        assert!(matches!(qual_r.kind, RouteKind::Qualified { ns, .. } if ns == legacy_ns));
+
+        let adl_r = only_route(ast, row(ast, sm, 17, "hidden_f"));
+        assert_eq!(adl_r.found, hidden_f);
+        assert!(matches!(adl_r.kind, RouteKind::AdlFriend { class } if class == host));
+    });
+}
+
+#[test]
+fn wp4235_block_and_reopened_ns_redecl_context_and_route_found() {
+    // WP-4235 items 3, 4 & 5 (p5 + extern var, first-decl block fn/var, reopened namespace).
+    let src = "\
+namespace legacy {
+  inline int f() { return 1; }
+  extern int v;
+}
+namespace legacy {
+  inline int g() {
+    int f();
+    extern int v;
+    int first_blk_fn();
+    extern int first_blk_var;
+    return f() + v + first_blk_fn() + first_blk_var + legacy::f();
+  }
+}
+namespace reopen {
+  int rf();
+}
+namespace reopen {
+  int rf() { return 1; }
+  inline int use_rf() { return rf(); }
+}
+";
+    with_ast(src, |ast, sm| {
+        let legacy_ns = find_decl_at(ast, sm, 1, "legacy", DeclKind::Namespace);
+        let f_first = find_decl_at(ast, sm, 2, "f", DeclKind::Function);
+        let v_first = find_decl_at(ast, sm, 3, "v", DeclKind::Var);
+        let g_fn = find_decl_at(ast, sm, 6, "g", DeclKind::Function);
+        let f_local = find_decl_at(ast, sm, 7, "f", DeclKind::Function);
+        let v_local = find_decl_at(ast, sm, 8, "v", DeclKind::Var);
+        let first_blk_fn = find_decl_at(ast, sm, 9, "first_blk_fn", DeclKind::Function);
+        let first_blk_var = find_decl_at(ast, sm, 10, "first_blk_var", DeclKind::Var);
+
+        for d in [f_local, v_local, first_blk_fn, first_blk_var] {
+            let lctx = ast.decls.lexical_ctx(d).expect("block decl has lexical_ctx");
+            assert_eq!(lctx, g_fn);
+            assert!(!matches!(
+                ast.decls.get(lctx).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ));
+            assert_eq!(ast.enclosing_namespace(d), legacy_ns);
+        }
+        assert_eq!(ast.prev(f_local), Some(f_first));
+        assert_eq!(ast.prev(v_local), Some(v_first));
+        assert_eq!(ast.prev(first_blk_fn), None);
+        assert_eq!(ast.prev(first_blk_var), None);
+
+        // Item 5 after item 3: unqualified lookup inside the block reports the block-scope decl;
+        // qualified lookup into the namespace reports the namespace-scope decl.
+        let f_rows: Vec<_> = ast
+            .written_refs
+            .iter()
+            .filter(|(_, r)| line_col(sm, r.range.lo).0 == 11 && sm.span_text(r.range) == Some("f"))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(f_rows.len(), 2, "expected f() and legacy::f() on line 11");
+        let blk_r = only_route(ast, f_rows[0]);
+        assert_eq!(blk_r.found, f_local);
+        assert!(
+            matches!(blk_r.kind, RouteKind::Ordinary { scope, udir: None, .. } if scope == g_fn)
+        );
+        let qual_r = only_route(ast, f_rows[1]);
+        assert_eq!(qual_r.found, f_first);
+        assert!(matches!(qual_r.kind, RouteKind::Qualified { ns, .. } if ns == legacy_ns));
+
+        let first_blk_r = only_route(ast, row(ast, sm, 11, "first_blk_fn"));
+        assert_eq!(first_blk_r.found, first_blk_fn);
+        assert!(
+            matches!(first_blk_r.kind, RouteKind::Ordinary { scope, udir: None, .. } if scope == g_fn)
+        );
+
+        // Item 4: redeclaration in a reopened namespace.
+        let reopen_ns1 = find_decl_at(ast, sm, 14, "reopen", DeclKind::Namespace);
+        let reopen_ns2 = find_decl_at(ast, sm, 17, "reopen", DeclKind::Namespace);
+        let rf_first = find_decl_at(ast, sm, 15, "rf", DeclKind::Function);
+        let rf_second = find_decl_at(ast, sm, 18, "rf", DeclKind::Function);
+        assert_eq!(ast.decls.lexical_ctx(rf_second), Some(reopen_ns2));
+        assert_eq!(ast.prev(rf_second), Some(rf_first));
+        assert_eq!(
+            ast.enclosing_namespace(ast.decls.lexical_ctx(rf_second).unwrap()),
+            ast.enclosing_namespace(rf_second)
+        );
+        assert_eq!(ast.enclosing_namespace(rf_second), reopen_ns1);
+        let rf_r = only_route(ast, row(ast, sm, 19, "rf"));
+        assert_eq!(rf_r.found, rf_second);
+    });
+}

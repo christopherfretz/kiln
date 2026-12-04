@@ -2061,6 +2061,38 @@ merging a redeclaration walks it only when the walk can change the
 result; otherwise a file of N redeclarations of one entity is O(N²)
 (spec/landed/abi/WP-1076.md).
 
+**Context, predecessor, and namespace invariants on redeclarations (WP-4235):**
+
+- **Qualified redeclarations/definitions** written at file scope or in an
+  enclosing namespace's opening (functions, variables, classes, opaque
+  enumerations, and templates of each): `DeclArena::lexical_ctx(d)` is the
+  opening where `d` is written (`TranslationUnit` or the enclosing namespace
+  opening); `Ast::prev(d)` is `Some(p)` naming the declaration `d` redeclares
+  (never `None`); and `Ast::enclosing_namespace(d)` is the entity's primary
+  namespace.
+- **Friend declarations** inside a class `C`: for a friend function or
+  non-dependent friend class template redeclaring an entity already declared in
+  its namespace, `DeclArena::lexical_ctx(d) == Some(C)`, `Ast::prev(d)` is the
+  earlier declaration, and `Ast::enclosing_namespace(d)` is the entity's
+  primary namespace. For a friend's first declaration (`friend int f();`,
+  `friend struct X;`, `template <class T> friend struct Y;`),
+  `DeclArena::lexical_ctx(d) == Some(C)` and `Ast::prev(d) == None` (a later
+  namespace-scope redeclaration links its `prev` back to it). For a
+  non-template friend class naming an already-declared class (`friend struct
+  FC;`), sema reuses the existing `CXXRecord` and emits only a
+  `DeclKind::Friend` in `C` (`ctx == Some(C)`) targeting that record type.
+- **Block-scope function declarations and `extern` variable declarations:**
+  `DeclArena::lexical_ctx(d)` is the enclosing function (never a namespace
+  opening or `TranslationUnit`), `Ast::enclosing_namespace(d)` is the enclosing
+  primary namespace, and `Ast::prev(d)` is the visible namespace-scope
+  declaration if any, else `None`.
+- **Reopened namespaces:** for a redeclaration `d` in a subsequent opening `O`
+  of namespace `N`, `DeclArena::lexical_ctx(d) == Some(O)`, `Ast::prev(d)`
+  links to the prior declaration, and
+  `Ast::enclosing_namespace(O) == Ast::enclosing_namespace(d) == Ast::first(N)`.
+  Tested in `crates/kiln_parse/tests/written_refs/namespace_routes.rs`
+  (`wp4235_*`).
+
 ### 4.5 Linkage and language linkage (WP-2025)
 `kiln_ast::linkage` computes both, from the `Ast` alone, so that sema,
 mangling, reflection and tooling clients (which read the `Ast` after the
@@ -9904,7 +9936,28 @@ scopes via `first`: the `UsingShadow` when there is one (including when
 the selected entity is a function template specialization), or the
 visible redeclaration in the lookup scope (for example, an `extern "C"`
 redeclaration in the associated namespace or a block-local `extern`
-function declaration).
+function declaration). Specifically, after the redeclaration forms of
+§4.4 (WP-4235):
+
+- After a **qualified redeclaration or definition** at file scope or in an
+  enclosing namespace's opening (functions, variables, classes, opaque
+  enumerations, and templates of each — including qualified variable
+  template-ids whose `DeclRefExtra::found_decl` names the canonical template),
+  both qualified lookup into the namespace and unqualified lookup inside it
+  report the **latest visible redeclaration** in the namespace's lookup table
+  (the qualified redeclaration/definition itself).
+- After a **friend redeclaration** of an already-declared namespace-scope
+  entity (`friend int f();`), both ordinary and qualified lookup report the
+  **earlier namespace-scope declaration** (the friend redeclaration does not
+  replace the namespace lookup table's entry). An ADL lookup finding a
+  first-declared hidden friend (`RouteKind::AdlFriend`) reports the hidden
+  friend declaration itself.
+- After a **block-scope function declaration** (`int f();` inside function
+  `g`), unqualified lookup inside the block
+  (`RouteKind::Ordinary { scope: g, .. }`) reports the **block-scope
+  declaration itself** (whose `prev` links to any visible namespace-scope
+  declaration); qualified lookup into the namespace (`N::f()`) reports the
+  namespace-scope declaration.
 
 **Agreement with `FoundDecl::found` (WP-4083).** `FoundDecl::found` in
 `found_at_definition` (§18.12.3) and in `OperSearch` (§18.13.10) follows
