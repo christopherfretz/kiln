@@ -8,6 +8,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4311)
+
+- Added importer-first and module-first dynamic initialization execution coverage (`modules_bmi::wp4311_importer_first_standard_init_order`) across `--bmi-kind=1`, `--bmi-kind=2`, and `--bmi-kind=2 -fkiln-bmi-image`, pinning `[basic.start.dynamic]/3` guarantees that imported inline variables initialize ahead of the importer's ordered variables (including when read through non-inline module functions or non-inline class-member definitions, across chained inline variable initializers `a2`/`b2`, and alongside imported variable-template specializations and discarded/unevaluated references). No PCH/BMI format change.
+
 ### Fixed (WP-4239)
 
 - Named-module Itanium mangling now omits the `W<module>` prefix for unnamed namespace-scope structs, unions, and enums without a typedef name for linkage, anonymous-namespace tags, and `internal_linkage` class-template specializations (while keeping `W<module>` on typedef-named unnamed tags, template-template arguments, and externally visible class templates instantiated with unnamed/internal arguments), matching clang 19 and 22.

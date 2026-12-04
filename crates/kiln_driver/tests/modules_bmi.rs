@@ -7095,3 +7095,163 @@ fn wp4237_alias_named_anon_tag_linkage_and_bmi() {
         assert!(run.success(), "{tag} execution failed: {run}");
     }
 }
+
+/// WP-4311: `[basic.start.dynamic]/3` importer-first dynamic initialization
+/// guarantees for imported inline variables across all three BMI modes
+/// (`--bmi-kind=1`, `--bmi-kind=2`, and `--bmi-kind=2 -fkiln-bmi-image`) and
+/// both link orders (module-first and importer-first).
+///
+/// Kiln intentionally preserves base eager comdat-keyed guarded initialization
+/// for imported non-internal inline variables ahead of the importer's ordered
+/// variables (WP-1653) rather than adopting clang's importer-first violation:
+/// 1. `int w = get_cfg();` where non-inline module function `get_cfg()` (and an
+///    in-class member of a module class, which is non-inline in a named module)
+///    reads `export inline Cfg cfg` gives `w == 42` even when linked
+///    importer-first (including under `--bmi-image`).
+/// 2. `b2`'s initializer reads `a2` while `main` references only `b2`: `a2` is
+///    initialized before `b2` without segfaulting in either link order.
+/// 3. Imported inline `einl` always initializes before the importer's ordered
+///    `main_o` (never `+main_o +einl`).
+/// 4. An imported function template referencing inline `ti` and variable
+///    template `vt<int>` runs `+ti` before `+vt`, and imported inline variables
+///    named only in a discarded `if constexpr` branch or `sizeof`/`decltype`
+///    are initialized ahead of `main_o`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both link orders across all three BMI modes")]
+fn wp4311_importer_first_standard_init_order() {
+    let d = scratch("wp4311-std-init-order");
+    std::fs::write(
+        d.join("m.cppm"),
+        r#"export module wp4311_std;
+extern "C" int printf(const char*, ...);
+
+export struct Log {
+  const char* name;
+  Log(const char* n) : name(n) { printf("+%s ", name); }
+  ~Log() { printf("-%s ", name); }
+};
+
+export struct Cfg {
+  int val;
+  Cfg() : val(42) {}
+};
+export inline Cfg cfg;
+export int get_cfg() { return cfg.val; }
+
+export struct CfgBox {
+  // In a named module, an in-class member definition is NOT implicitly inline.
+  int read_cfg() { return cfg.val; }
+};
+
+export struct Holder {
+  int storage;
+  int* ptr;
+  Holder() : storage(77), ptr(&storage) {}
+};
+export struct Reader {
+  int val;
+  Reader(Holder& h) : val(*h.ptr) {}
+};
+export inline Holder a2;
+export inline Reader b2(a2);
+
+export inline Log einl("einl");
+export inline Log ti("ti");
+export inline Log disc("disc");
+export inline Log uneval("uneval");
+export template <class T> Log vt("vt");
+
+export template <class T>
+int use_tpl() {
+  (void)ti.name;
+  (void)vt<T>.name;
+  if constexpr (false) {
+    (void)disc.name;
+  }
+  return (int)sizeof(uneval) + (int)sizeof(decltype(uneval));
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        r#"import wp4311_std;
+extern "C" int printf(const char*, ...);
+
+int w = get_cfg();
+CfgBox box_inst;
+int w_mem = box_inst.read_cfg();
+Log main_o("main_o");
+
+int main() {
+  int r = b2.val;
+  int sz = use_tpl<int>();
+  printf("w=%d wm=%d r=%d sz=%d\n", w, w_mem, r, sz > 0 ? 1 : 0);
+  return (w == 42 && w_mem == 42 && r == 77 && sz > 0) ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let m_obj = format!("m_{tag}.o");
+        let u_obj = format!("u_{tag}.o");
+        let f_mod = format!("-fmodule-file=wp4311_std={pcm}");
+
+        let mut a1 = flags.clone();
+        a1.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        ok(&d, &a1);
+
+        let mut a2 = flags.clone();
+        a2.extend(["-c", &pcm, "-o", &m_obj]);
+        ok(&d, &a2);
+
+        let mut a3 = flags.clone();
+        a3.extend(["-c", &f_mod, "main.cpp", "-o", &u_obj]);
+        ok(&d, &a3);
+
+        for (order_tag, objs) in [("mod_first", [&m_obj, &u_obj]), ("imp_first", [&u_obj, &m_obj])]
+        {
+            let exe = format!("prog_{tag}_{order_tag}");
+            ok(&d, &[objs[0], objs[1], "-o", &exe]);
+            let out = Command::new(d.join(&exe)).output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "{tag}/{order_tag} failed ({:?}): stdout={stdout:?}",
+                out.status
+            );
+            assert!(
+                stdout.contains("w=42 wm=42 r=77 sz=1\n"),
+                "{tag}/{order_tag} wrong runtime values: {stdout:?}"
+            );
+            let pos = |tok: &str| {
+                stdout
+                    .find(tok)
+                    .unwrap_or_else(|| panic!("{tag}/{order_tag} missing {tok} in {stdout:?}"))
+            };
+            // [basic.start.dynamic]/3: imported inline variables initialize
+            // ahead of the importer's ordered variables in both link orders.
+            assert!(
+                pos("+einl ") < pos("+main_o "),
+                "{tag}/{order_tag}: einl must precede main_o: {stdout:?}"
+            );
+            // Pin current behaviour: `vt<int>` is an implicit instantiation
+            // (unordered by [basic.start.dynamic]/3), and kiln initializes
+            // imported inline `ti` before `vt<int>` across all modes/orders.
+            assert!(
+                pos("+ti ") < pos("+vt "),
+                "{tag}/{order_tag}: pinned order ti before vt: {stdout:?}"
+            );
+            assert!(
+                pos("+disc ") < pos("+main_o ") && pos("+uneval ") < pos("+main_o "),
+                "{tag}/{order_tag}: disc/uneval must precede main_o: {stdout:?}"
+            );
+        }
+    }
+}
