@@ -1499,9 +1499,10 @@ impl Sema<'_, '_> {
         // after it ([`Sema::report_deferred_immediates`]), another's here.
         // The initializer is folded at most once for both.
         let all_ok = results.iter().all(Result::is_ok);
-        let folds = var.is_some_and(|v| self.checks_constant_init(v))
-            && (all_ok || (report_after.is_none() && escalating.is_none()))
-            && self.try_fold(e).is_some();
+        let folds = (all_ok || (report_after.is_none() && escalating.is_none()))
+            && var.is_some_and(|v| {
+                self.checks_constant_init(v) && self.fold_constant_init(e, v).is_some()
+            });
         let deferred = folds && all_ok;
         let validated = folds && !all_ok;
         for (&(c, callee), r) in outer.iter().zip(results) {

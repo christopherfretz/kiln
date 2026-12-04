@@ -465,7 +465,7 @@ impl Sema<'_, '_> {
             if self.is_constexpr_var(v) {
                 return false;
             }
-            if self.checks_constant_init(v) && self.try_fold(e).is_some() {
+            if self.checks_constant_init(v) && self.fold_constant_init(e, v).is_some() {
                 self.consteval_only_inits.insert(v);
                 return false;
             }
@@ -519,11 +519,11 @@ impl Sema<'_, '_> {
         }
         let Some(c) = self.fold_constant_init(init, v) else { return };
         let rej = self.last_eval_rejected();
-        if !self.ast.has_consteval_only_value(c) {
-            return;
-        }
         let ty = n.ty().unwrap_or(QualType::ERROR);
-        if self.ast.types.is_reference(ty) {
+        // Code generation cannot evaluate a reflection intrinsic. Retain
+        // a materializable initializer that consumed consteval-only values,
+        // as well as the value of a reference to an immediate object.
+        if !self.ast.has_consteval_only_value(c) || self.ast.types.is_reference(ty) {
             if self.ast.decls.begin_eval(v).is_ok() {
                 if self.clang_compat >= 22 && rej != 0 {
                     self.ast.decls.finish_eval(v, None);

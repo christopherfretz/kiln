@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4403)
+
+- Emit constant-initialized ordinary globals whose initializers compare
+  reflections from `template_arguments_of` and `reflect_constant`.
+
 ### Fixed (WP-4170, WP-4171)
 
 - Fixed enumerations use the natural alignment of the underlying integer.
