@@ -173,7 +173,10 @@ Version 241 (WP-4215 + WP-4218) carries the written-reference table's `declared`
 links to the exact declarations written in the prefix (spec/ast.md §18) and
 `LookupLog::list_origins` (`SearchDirOrigin` per search-list entry).
 Version 242 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
-(`ColdMap<DeclId, ListId>`).
+(`ColdMap<DeclId, ListId>`). Version 243 (WP-4263 Stage 2) adds
+`InstState::anon_window` (`AnonWindowGraph`: request edges, pins, seeds, tag
+sets, and deferred vtable requesters) so tag propagation continues identically
+across PCH boundaries (`reproducible::anon_window_tags_round_trip`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

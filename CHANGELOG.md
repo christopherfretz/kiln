@@ -8,6 +8,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4263 Stage 2)
+
+- **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions, transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` `242 -> 243` (no BMI capsule or BMI image format change).
+
 ### Fixed (WP-4263 Stage 1)
 
 - **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `241 -> 242` (no BMI capsule or BMI image format change).

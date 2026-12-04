@@ -1031,7 +1031,7 @@ fn var_type_has_tags(ast: &Ast, d: DeclId) -> bool {
         return false;
     }
     let mut anon = AnonIds::new();
-    let mut m = Mangler::new(ast, &mut anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "");
     !m.variable_type_tags(d).is_empty()
 }
 
@@ -1206,8 +1206,7 @@ fn mangle_structor_impl(
         }
         return decl_name(ast, d);
     }
-    let mut m = Mangler::new(ast, anon, "_Z");
-    m.suppressed = suppressed;
+    let mut m = Mangler::new_with_suppressed(ast, anon, "_Z", suppressed);
     m.encoding(d, v);
     m.out
 }
@@ -1216,7 +1215,7 @@ fn mangle_structor_impl(
 /// substitutions numbered within it): the definition hash's name of a
 /// function template specialization's arguments (`odr_def`).
 pub fn mangle_template_args(ast: &Ast, anon: &mut AnonIds, list: ArgListId) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     m.template_args(list);
     m.out
 }
@@ -1226,7 +1225,7 @@ pub fn mangle_template_args(ast: &Ast, anon: &mut AnonIds, list: ArgListId) -> S
 /// within a context (clang `ItaniumNumberingContext::getManglingNumber`).
 pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
     let mut anon = AnonIds::default();
-    let mut m = Mangler::new(ast, &mut anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "");
     m.lambda_sig(Some(call_op));
     m.out
 }
@@ -1234,17 +1233,20 @@ pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
 /// The name of the comdat shared by the variants of structor `d`
 /// (Itanium 5.1.4.4 `C5`/`D5`, clang `mangleCXXCtorComdat` /
 /// `mangleCXXDtorComdat`): the base-object mangling with `5` for `2`.
+/// Named late without `anon_window_tags` suppression (verified against
+/// clang++-19 and clang++-22, WP-4263).
 pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, "_Z");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_Z");
     m.structors = StructorSpelling::Comdat;
     m.encoding(d, Structor::Base);
     m.out
 }
 
 /// The linkage name of template parameter object `d` ([temp.param]/8):
-/// `_ZTA` and its value as a template argument.
+/// `_ZTA` and its value as a template argument. Named late without
+/// `anon_window_tags` suppression (WP-4263).
 pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, "_ZTA");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZTA");
     if let Some(v) = ast.templates.param_object_value(d) {
         let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
         m.value_arg(ast.types.canonical(ty).without_quals(), v);
@@ -1312,7 +1314,7 @@ pub fn mangle_thread_local(ast: &Ast, anon: &mut AnonIds, d: DeclId, prefix: &st
 /// and called by its importers (spec/modules.md §7).
 pub fn mangle_module_initializer(ast: &Ast, name: &str, partition: Option<&str>) -> String {
     let mut anon = AnonIds::new();
-    let mut m = Mangler::new(ast, &mut anon, "_ZGI");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "_ZGI");
     m.module_name(name);
     if let Some(p) = partition {
         m.out.push_str("WP");
@@ -1346,7 +1348,7 @@ pub fn mangle_ref_temporary(
 /// The <type> mangling of `q` on its own (no substitutions shared with
 /// an enclosing symbol).
 pub fn mangle_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     m.ty(q);
     m.out
 }
@@ -1358,7 +1360,7 @@ pub fn mangle_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
 /// `int[4]` and `int[]` agree, [basic.link]/11) and a top-level function
 /// type has no exception specification (`noexcept` is the row's own flag).
 pub fn mangle_declared_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     let c = ast.types.canonical(q);
     match ast.types.canonical_view(c) {
         TypeView::ConstantArray(_)
@@ -1397,7 +1399,7 @@ pub fn mangle_rtti_with_marker_check(
     q: QualType,
     prefix: &str,
 ) -> (String, bool) {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.marker_check = true;
     m.ty(q);
     (m.out, m.no_marker)
@@ -1413,7 +1415,7 @@ pub fn mangle_member_pointer_rtti(
     class: kiln_ast::ids::TypeId,
     prefix: &str,
 ) -> String {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.member_pointer(pointee, class);
     m.out
 }
@@ -1422,7 +1424,7 @@ pub fn mangle_member_pointer_rtti(
 /// (`_ZTV` vtable, `_ZTT` VTT, `_ZTI` `type_info`, `_ZTS` `type_info` name;
 /// WP-080).
 pub fn mangle_class_special(ast: &Ast, anon: &mut AnonIds, prefix: &str, class: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.tag(class);
     m.out
 }
@@ -1438,7 +1440,7 @@ pub fn mangle_ctor_vtable(
     base: DeclId,
 ) -> String {
     use std::fmt::Write as _;
-    let mut m = Mangler::new(ast, anon, "_ZTC");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZTC");
     m.tag(most_derived);
     let _ = write!(m.out, "{offset}_");
     m.tag(base);
@@ -1458,7 +1460,7 @@ pub fn mangle_thunk(
     this: (i64, i64),
     ret: (i64, i64),
 ) -> String {
-    let mut m = Mangler::new(ast, anon, "_ZT");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZT");
     let covariant = ret != (0, 0);
     if covariant {
         m.out.push('c');
@@ -1658,7 +1660,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
         format!("{}{elt}", if bits == 64 { "__simd64_" } else { "__simd128_" })
     }
 
-    fn new(ast: &'a Ast, anon: &'b mut AnonIds, prefix: &str) -> Self {
+    /// Top-level unsuppressed mangler (for late-named or standalone symbols
+    /// that must never suppress unnamed local class typedefs, WP-4263).
+    /// Nested partial mangling inside an active [`Mangler`] MUST use
+    /// [`Self::sub_mangler`] so `suppressed` is never dropped.
+    fn new_unsuppressed(ast: &'a Ast, anon: &'b mut AnonIds, prefix: &str) -> Self {
+        Self::new_with_suppressed(ast, anon, prefix, &[])
+    }
+
+    fn new_with_suppressed(
+        ast: &'a Ast,
+        anon: &'b mut AnonIds,
+        prefix: &str,
+        suppressed: &'a [u32],
+    ) -> Self {
         Mangler {
             ast,
             anon,
@@ -1682,8 +1697,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
             encoding_stack: Vec::new(),
             active_requires: Vec::new(),
             cycle_hit: false,
-            suppressed: &[],
+            suppressed,
         }
+    }
+
+    /// Creates a nested fresh-substitution [`Mangler`] that inherits this
+    /// symbol's `suppressed` local-class tags (WP-4263). Use this whenever
+    /// mangling a partial component inside an active [`Mangler`] run.
+    pub(super) fn sub_mangler<'c>(&'c mut self, prefix: &str) -> Mangler<'a, 'c> {
+        Mangler::new_with_suppressed(self.ast, &mut *self.anon, prefix, self.suppressed)
     }
 
     /// True if `d` is an unnamed local class whose typedef/alias linkage name

@@ -62,6 +62,15 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
+            if self.inst.anon_window.tracking
+                && self
+                    .ast
+                    .decls
+                    .var(s)
+                    .is_some_and(|x| x.spec.placeholder() != kiln_ast::decl::VarPlaceholder::None)
+            {
+                self.note_anon_request(s);
+            }
             return Ok(self.ast.latest(s));
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
@@ -341,6 +350,9 @@ impl Sema<'_, '_> {
     /// codegen see the variable's own context rather than the use site's)
     /// before instantiating the initializer.
     pub(crate) fn instantiate_var_spec_init(&mut self, v: DeclId, poi: Loc) {
+        if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
+            self.note_anon_inst_entry(v);
+        }
         if self.inst.fatal || !self.inst.member_defs.contains(&v) {
             return;
         }
@@ -663,7 +675,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `d`'s semantic context is a class.
-    fn is_in_record_ctx(&self, d: DeclId) -> bool {
+    pub(crate) fn is_in_record_ctx(&self, d: DeclId) -> bool {
         self.ast.decls.get(d).ctx().is_some_and(|c| {
             self.ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
         })

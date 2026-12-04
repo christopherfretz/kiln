@@ -215,6 +215,14 @@ impl Sema<'_, '_> {
     /// function at once, a variable returned to be recorded once what it
     /// requires is instantiated.
     fn instantiate_pending(&mut self, p: PendingInst) -> Option<DeclId> {
+        let saved_target =
+            self.inst.anon_window.pending_drain_target.replace(self.ast.first(p.decl));
+        let res = self.instantiate_pending_inner(p);
+        self.inst.anon_window.pending_drain_target = saved_target;
+        res
+    }
+
+    fn instantiate_pending_inner(&mut self, p: PendingInst) -> Option<DeclId> {
         if self.ast.templates.is_late_explicit_inst(self.ast.first(p.decl)) {
             // Explicitly instantiated before its template was defined:
             // codegen defines these itself (`emit_late_explicit_insts`).

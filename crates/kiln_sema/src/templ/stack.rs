@@ -637,6 +637,11 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        if crate::templ::anon_window::is_anon_unit_frame(f.kind)
+            && !self.inst.anon_window.open_windows.is_empty()
+        {
+            self.truncate_anon_windows_for(f.entity);
+        }
         if let Some(span) = f.trace {
             self.end_inst_trace(span, &f);
         }

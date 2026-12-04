@@ -110,6 +110,10 @@ impl Substituter<'_, '_, '_> {
             if let Some(v) = methods {
                 self.class_body_with(x, d, Some(v), anon);
             } else {
+                // WP-4263: open an unnamed-local-class window when the pattern
+                // has a typedef/alias linkage name; closed when the typedef is
+                // instantiated (`typedef_decl_in`) or the opening unit exits.
+                self.sema.open_anon_window(x, d);
                 let saved = self.local_late.replace(Vec::new());
                 let mut v = Vec::new();
                 self.class_body_with(x, d, Some(&mut v), anon);
@@ -164,20 +168,24 @@ impl Substituter<'_, '_, '_> {
             // Under its own frame, requested at the outermost local
             // class (clang `InstantiateClassMembers` from
             // `VisitCXXRecordDecl`, DR1484).
-            if self.sema.ast.definition(m.f).is_none()
-                && self.sema.push_inst_frame(FrameKind::MemberFunction, m.f, m.pdef, poi)
-            {
-                // The enclosing function's references still waiting for
-                // the end of their full-expression (a tuple-like
-                // binding's `get` call) are not the member's: its body is
-                // a function of its own ([basic.def.odr]/10, clang's
-                // pushed function scope and evaluation context).
-                let odr = std::mem::take(&mut self.sema.pending_odr);
-                let caps = std::mem::take(&mut self.sema.potential_caps);
-                self.function_def(m.f, m.pdef, m.body);
-                self.sema.pending_odr = odr;
-                self.sema.potential_caps = caps;
-                self.sema.pop_inst_frame();
+            if self.sema.ast.definition(m.f).is_none() {
+                // WP-4263 hook 3: seed `m.f` with windows open in the
+                // enclosing unit and link `current_unit -> m.f` before `m.f`
+                // becomes the current unit.
+                self.sema.seed_local_method_anon_window(m.f);
+                if self.sema.push_inst_frame(FrameKind::MemberFunction, m.f, m.pdef, poi) {
+                    // The enclosing function's references still waiting for
+                    // the end of their full-expression (a tuple-like
+                    // binding's `get` call) are not the member's: its body is
+                    // a function of its own ([basic.def.odr]/10, clang's
+                    // pushed function scope and evaluation context).
+                    let odr = std::mem::take(&mut self.sema.pending_odr);
+                    let caps = std::mem::take(&mut self.sema.potential_caps);
+                    self.function_def(m.f, m.pdef, m.body);
+                    self.sema.pending_odr = odr;
+                    self.sema.potential_caps = caps;
+                    self.sema.pop_inst_frame();
+                }
             }
             self.leave_delayed_chain(&chain);
         }

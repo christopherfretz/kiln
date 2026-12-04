@@ -3310,6 +3310,22 @@ diagnostic says why` (`sema_inst_part_dropped`):
   (§5.6 "Local classes", `local_late_parts`): `the default argument of
   parameter 'x' of 'g'`, `the exception specification of 'g'`, `the
   default member initializer of 'a'`, each in the local class.
+- *Unnamed local class linkage-name window* (WP-4263 Stage 2,
+  `templ/anon_window.rs`). When `Substituter::local_class` instantiates an
+  unnamed local class whose pattern carries `typedef_for_anon`, it opens a
+  window in `InstState::anon_window` until `typedef_decl_in` attaches
+  `typedef_for_anon` to the instantiated class (or the opening unit exits).
+  Requests from class-level contexts (`local_late_parts`) pin the requested
+  entity to the typedef name; `local_methods` seeds each local member function
+  with the windows open in the enclosing unit and propagates tags online along
+  instantiation request edges (`note_used_for_instantiation`,
+  `note_var_referenced`, `instantiate_function_definition`,
+  `instantiate_static_member_def`/`_init`, `instantiate_var_spec_init`,
+  vtable uses, constant-evaluation `ensure_body`, and return-type deduction)
+  into `Ast::templates.anon_window_tags` for eligible entities. Because tags
+  are computed as the least fixpoint over the request graph, mangled names are
+  order-independent across translation units and PCH snapshots (spec/abi.md
+  §8.10).
 - *Declaration lookup.* `find_instantiated_decl` maps a pattern
   declaration to its instantiation; when nothing finds it (not the
   instantiated parent's members, not the local scope, not a re-instantiation

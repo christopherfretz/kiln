@@ -284,7 +284,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// per search-list entry).
 /// version 242 (WP-4263 Stage 1 on top of 241) `TemplateTables::anon_window_tags`
 /// (`ColdMap<DeclId, ListId>`).
-pub(crate) const FORMAT_VERSION: u32 = 242;
+/// version 243 (WP-4263 Stage 2 on top of 242) `InstState::anon_window`
+/// (`AnonWindowGraph`: order-independent request graph for unnamed local class
+/// linkage-name suppression).
+pub(crate) const FORMAT_VERSION: u32 = 243;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
