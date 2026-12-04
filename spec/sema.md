@@ -3295,9 +3295,14 @@ instantiation unless stated.
   nullptr` is no constant expression) and testing it is no tautology. A
   specialization under an explicit instantiation declaration defines
   nothing here: a variable template specialization is no definition, and
-  a function codegen gives no body (an inline member at `-O0`; it is
-  `available_externally` when optimizing) is an `extern_weak`
-  declaration (`Module` `declare_fn`, `Ast::is_weak_imported_if_undefined`).
+  a function specialization that is not `constexpr`/`consteval`, has no
+  deduced return type and is not defaulted on its first declaration has
+  no body (`Ast::extern_inst_has_no_body`; clang instantiates those
+  three, and an inline one only after codegen has declared it). One
+  predicate, `Ast::is_weak_imported`, decides codegen's `extern_weak`
+  (an inline member is still `available_externally` when optimizing),
+  the Oven's refusal of a weak address in a comparison and the null
+  tests that are not folded (`if (&E<int>::f)` stays a run-time test).
   Deliberate difference: the decision is per translation unit, so a
   call emitted before a redeclaration adds the attribute (`void g();
   void h() { g(); } void g() attr;`) is `extern_weak` too, where clang

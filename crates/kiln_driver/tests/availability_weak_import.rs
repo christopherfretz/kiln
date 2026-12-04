@@ -128,8 +128,8 @@ fn linkage(ll: &str) -> Vec<(String, bool)> {
 }
 
 /// Compiles `t.cpp` for `triple` to IR with `cmd` at `opt` (LLVM's
-/// passes off): the declarations' linkage.
-fn compile(dir: &Path, cmd: &Path, triple: &str, opt: &str, extra: &[&str]) -> Vec<(String, bool)> {
+/// passes off).
+fn ir(dir: &Path, cmd: &Path, triple: &str, opt: &str, extra: &[&str]) -> String {
     let o = Command::new(cmd)
         .args(["-std=c++26", "-S", "-emit-llvm", opt, "-Xclang", "-disable-llvm-passes"])
         .args(["-o", "-", "-w"])
@@ -142,7 +142,37 @@ fn compile(dir: &Path, cmd: &Path, triple: &str, opt: &str, extra: &[&str]) -> V
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{} {triple} {extra:?}:\n{stderr}", cmd.display());
-    linkage(&String::from_utf8_lossy(&o.stdout))
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// [`ir`]: the declarations' linkage.
+fn compile(dir: &Path, cmd: &Path, triple: &str, opt: &str, extra: &[&str]) -> Vec<(String, bool)> {
+    linkage(&ir(dir, cmd, triple, opt, extra))
+}
+
+/// The definition of `@sym` in `ll` (or its global's line), without
+/// attribute group references and comments.
+fn body(ll: &str, sym: &str) -> String {
+    let head = format!(" @{sym}(");
+    let var = format!("@{sym} = ");
+    let mut out = String::new();
+    let mut on = false;
+    for l in ll.lines() {
+        if l.starts_with(&var) {
+            return l.to_owned();
+        }
+        on |= l.starts_with("define ") && l.contains(&head);
+        if on {
+            let l = l.split(" #").next().unwrap_or(l);
+            let l = l.split(';').next().unwrap_or(l).trim_end();
+            out.push_str(l);
+            out.push('\n');
+            if l == "}" {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The installed oracles, with kiln's flags to compare with each.
@@ -176,13 +206,17 @@ fn not_yet_introduced_declarations_are_weak_imports() {
     }
 }
 
-/// Specializations under an explicit instantiation declaration: the
-/// translation unit defines none of them (clang
-/// `isThisDeclarationADefinition` is `DeclarationOnly` for the variable
-/// template specialization, and no body is instantiated for the
-/// functions), so each is a weak import; only the member defined in its
-/// class is an inline function, which `-O2` instantiates and emits
-/// `available_externally`.
+/// Specializations under an explicit instantiation declaration whose
+/// body clang has not instantiated when the unit uses them: the variable
+/// template specialization is no definition (clang
+/// `isThisDeclarationADefinition` is `DeclarationOnly`), a function
+/// neither inline nor `constexpr` nor with a deduced return type is never
+/// instantiated, and an inline member is instantiated only at the end of
+/// the unit (`-O2` emits it `available_externally`), so each is a weak
+/// import, and a null test of its address stays a run-time test at every
+/// `-O` (`guard`, `b1`). A `constexpr` member, a `constexpr` function
+/// template and one with a deduced return type are instantiated when
+/// referenced: strong, and their null tests fold (`guard3`).
 const EXTERN_TEMPLATE: &str = "\
 #define A __attribute__((availability(android, introduced=33)))
 template <class T> void fd() A;
@@ -192,11 +226,27 @@ template <class T> struct C { void m() A; static T s A; };
 template <class T> void C<T>::m() {}
 template <class T> T C<T>::s = 0;
 extern template struct C<int>;
-template <class T> struct E { void m() A {} };
+template <class T> struct E {
+  void m() A {}
+  static void sm() A {}
+  constexpr int cm() A { return 1; }
+};
 extern template struct E<int>;
 template <class T> T vd A;
 extern template int vd<int>;
-int use() { fd<int>(); C<int>().m(); E<int>().m(); return C<int>::s + vd<int>; }
+template <class T> constexpr int cfd() A;
+template <class T> constexpr int cfd() { return 7; }
+extern template int cfd<int>();
+template <class T> auto afd() A;
+template <class T> auto afd() { return 8; }
+extern template auto afd<int>();
+int use() {
+  fd<int>(); C<int>().m(); E<int>().m();
+  return C<int>::s + vd<int> + E<int>().cm() + cfd<int>() + afd<int>();
+}
+void guard() { if (&E<int>::sm) E<int>::sm(); }
+bool b1 = &E<int>::sm != nullptr;
+int guard3() { return &cfd<int> ? cfd<int>() : 0; }
 ";
 
 #[test]
@@ -208,17 +258,30 @@ fn extern_template_specializations_are_weak_imports() {
     for triple in ["aarch64-linux-android31", "x86_64-linux-android21", "aarch64-linux-android33"] {
         let old = level(triple).is_some_and(|l| l < (33, 0));
         for opt in ["-O0", "-O2"] {
-            let got = compile(&d, &kiln, triple, opt, &[]);
+            let ll = ir(&d, &kiln, triple, opt, &[]);
+            let got = linkage(&ll);
             let weak = |sym: &str| got.iter().find(|(n, _)| n == sym).map(|&(_, w)| w);
             for sym in ["_Z2fdIiEvv", "_ZN1CIiE1mEv", "_ZN1CIiE1sE", "_Z2vdIiE"] {
                 assert_eq!(weak(sym), Some(old), "{triple} {opt}: @{sym}\n{got:?}");
             }
             let inline_weak = old && opt == "-O0";
-            assert_eq!(weak("_ZN1EIiE1mEv"), Some(inline_weak), "{triple} {opt}: {got:?}");
+            for sym in ["_ZN1EIiE1mEv", "_ZN1EIiE2smEv"] {
+                assert_eq!(weak(sym), Some(inline_weak), "{triple} {opt}: @{sym}\n{got:?}");
+            }
+            for sym in ["_ZN1EIiE2cmEv", "_Z3cfdIiEiv", "_Z3afdIiEDav"] {
+                assert_eq!(weak(sym), Some(false), "{triple} {opt}: @{sym}\n{got:?}");
+            }
+            let test = body(&ll, "_Z5guardv").contains("icmp ne ptr @_ZN1EIiE2smEv, null");
+            assert_eq!(test, old, "{triple} {opt}: the guard\n{ll}");
+            assert!(!body(&ll, "_Z6guard3v").contains("icmp"), "{triple} {opt}:\n{ll}");
             for (oracle, compat) in &oracles {
-                let want = compile(&d, Path::new(oracle), triple, opt, &[]);
-                let got = compile(&d, &kiln, triple, opt, compat);
-                assert_eq!(got, want, "{triple} {opt}: kiln {compat:?} vs {oracle}");
+                let want = ir(&d, Path::new(oracle), triple, opt, &[]);
+                let got = ir(&d, &kiln, triple, opt, compat);
+                let what = format!("{triple} {opt}: kiln {compat:?} vs {oracle}");
+                assert_eq!(linkage(&got), linkage(&want), "{what}");
+                for sym in ["_Z5guardv", "b1", "_Z6guard3v"] {
+                    assert_eq!(body(&got, sym), body(&want, sym), "{what}: @{sym}");
+                }
             }
         }
     }

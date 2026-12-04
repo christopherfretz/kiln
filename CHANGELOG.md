@@ -26,8 +26,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   level N, as in clang; without `strict`, a function or variable
   introduced after the target's level is a weak import as in clang (the
   NDK's weak-symbol mode): a declaration the unit does not define (a
-  specialization under `extern template` included) is an `extern_weak`
-  reference, and `&f != nullptr` is not a constant expression. A class template's attribute applies to a specialization
+  specialization under `extern template` whose body clang would not have
+  instantiated included) is an `extern_weak` reference, `&f != nullptr`
+  is not a constant expression and `if (&f)` stays a run-time test. A class template's attribute applies to a specialization
   once it is instantiated (`TU<char> *p` is accepted); clang 22's
   diagnostic at the point of instantiation is followed under
   `-fclang-compat=22`, not under 19. WP-4305's interim error for

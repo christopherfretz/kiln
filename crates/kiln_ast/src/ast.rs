@@ -2180,27 +2180,57 @@ impl Ast {
 
     /// clang `Decl::isWeakImported`: `d` is not a function the
     /// translation unit defines (codegen emits a definition with its own
-    /// linkage), and `d` (or the pattern it was instantiated from)
-    /// carries `weak_import` on some declaration (sema dropped the
-    /// attribute from a variable's definition), or an `availability`
-    /// attribute introduces it after the target's version
+    /// linkage; [`Ast::extern_inst_has_no_body`] is no definition), and
+    /// `d` (or the pattern it was instantiated from) carries
+    /// `weak_import` on some declaration (sema dropped the attribute
+    /// from a variable's definition), or an `availability` attribute
+    /// introduces it after the target's version
     /// ([`Ast::availability_weak_imported`]; clang's `AR_NotYetIntroduced`,
-    /// the NDK's weak-symbol mode).
+    /// the NDK's weak-symbol mode). One predicate for codegen's
+    /// `extern_weak`, the Oven's weak comparisons and the folding of null
+    /// tests.
     pub fn is_weak_imported(&self, d: DeclId) -> bool {
-        if self.decls.function(d).is_some() && self.definition(d).is_some() {
+        if self.decls.function(d).is_some()
+            && self.definition(d).is_some()
+            && !self.extern_inst_has_no_body(d)
+        {
             return false;
         }
-        self.is_weak_imported_if_undefined(d)
-    }
-
-    /// [`Ast::is_weak_imported`] for a function the translation unit
-    /// gives no body even though it has a definition: one under an
-    /// explicit instantiation declaration that codegen does not emit
-    /// (clang never instantiated it, so `hasBody()` is false).
-    pub fn is_weak_imported_if_undefined(&self, d: DeclId) -> bool {
         let k = crate::attr::AttrKind::WEAK_IMPORT;
         (self.attrs.has_kind(k) && self.inherited_attr(d, k).is_some())
             || self.availability_weak_imported(d)
+    }
+
+    /// Whether function `d` is a specialization under an explicit
+    /// instantiation declaration whose body clang has not instantiated
+    /// when the unit uses it ([temp.explicit]/12): its
+    /// `InstantiateFunctionDefinition` skips a function that is neither
+    /// inline nor has a deduced return type, and instantiates an inline
+    /// one only at the end of the unit, after codegen has declared it;
+    /// a `constexpr`/`consteval` function is instantiated when it is
+    /// referenced (`MarkFunctionReferenced`), one with a deduced return
+    /// type to know its type, and one explicitly defaulted on its first
+    /// declaration is defined where it is odr-used ([dcl.fct.def.default]/5).
+    pub fn extern_inst_has_no_body(&self, d: DeclId) -> bool {
+        let first = self.first(d);
+        if self.governing_explicit_inst_kind(first)
+            != Some(crate::templates::SpecKind::ExplicitInstantiationDeclaration)
+        {
+            return false;
+        }
+        if self
+            .decls
+            .function(first)
+            .is_some_and(|f| f.spec.defaulted() == crate::decl::Defaulted::Explicit)
+        {
+            return false;
+        }
+        !self.redecls_of(first).any(|r| {
+            self.decls.function(r).is_some_and(|f| {
+                f.spec.constexpr_kind() != crate::decl::ConstexprKind::None
+                    || f.spec.return_deduced()
+            })
+        })
     }
 
     /// The symbol a GNU `weakref` declaration `d` refers to: the target of
