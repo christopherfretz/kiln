@@ -28,16 +28,7 @@ pub fn target_for_types(types: &TargetTypes) -> Target {
     Target::for_types(types)
 }
 
-/// `(sizeof, alignof)` of `ty` in bytes, or `None` for incomplete,
-/// function, `void` and dependent types (which `sizeof` rejects before
-/// asking).
-pub fn size_align(ast: &Ast, ty: QualType, target: &Target) -> Option<(u64, u64)> {
-    if !is_complete_object(ast, ty) {
-        return None;
-    }
-    let l = kiln_abi::type_size_align(ast, ty, target);
-    Some((l.size, l.align))
-}
+pub use crate::layout::size_align;
 
 /// True if `ty` is a complete object type (its size is known).
 pub fn is_complete_object(ast: &Ast, ty: QualType) -> bool {

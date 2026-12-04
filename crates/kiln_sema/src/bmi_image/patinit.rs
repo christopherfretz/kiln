@@ -416,7 +416,7 @@ impl Sema<'_, '_> {
                     },
                     InitRec::List(l) => {
                         let written = image_list(l, main, &slot);
-                        PatternMemInitArgs::List(self.dependent_init_list(&written))
+                        PatternMemInitArgs::List(self.dependent_init_list_raw(&written))
                     }
                 };
                 list.push(PatternMemInit {

@@ -123,6 +123,14 @@ impl Sig {
     }
 }
 
+/// Whether dynamic global variable initializers in this unit are emitted
+/// eagerly or deferred into `to_emit` until `emit_deferred` (WP-4144, WP-4239).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModuleVarInitMode {
+    Eager,
+    Deferred,
+}
+
 /// A definition to emit (clang `DeferredDeclsToEmit` entry).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Def {
@@ -130,6 +138,9 @@ pub(crate) enum Def {
     Decl(DeclId),
     /// One variant of a constructor or destructor definition.
     Structor(DeclId, mangle::Structor),
+    /// A dynamic global variable initializer deferred into `to_emit` in a
+    /// named module unit (`__cxx_global_var_init`, WP-4144 / WP-4239).
+    VarInit(DeclId, GlobalId, bool),
 }
 
 /// Module emission state.
@@ -151,12 +162,19 @@ pub(crate) struct Cg<'a> {
     /// Functions declared for an `optnone` declaration: neither they nor
     /// their call sites get the `-Os`/`-Oz` size attributes.
     pub optnone_fns: FxHashSet<FuncId>,
+    /// Functions with `"dontcall-error"` / `"dontcall-warn"` (GNU `error`
+    /// / `warning`; WP-4308): their direct calls carry `!srcloc`.
+    pub dontcall_fns: FxHashSet<FuncId>,
     /// Functions declared for a declaration with a `no_builtin` attribute
     /// (its first declaration): their call sites carry its
     /// `"no-builtin*"` attributes ([`Self::call_size_attrs`]; WP-808).
     pub nba_fns: FxHashMap<FuncId, DeclId>,
     /// First declaration → global variable.
     pub gvars: FxHashMap<DeclId, GlobalId>,
+    /// Per module unit: true if it is a header unit reached from unit 0
+    /// through header-unit imports alone (precomputed once per TU from
+    /// [`kiln_ast::modules::ModuleTable::main_header_units`]; WP-4165).
+    pub main_header_units: Vec<bool>,
     /// Whether any visibility other than default can arise (a
     /// `-fvisibility*` flag or a visibility attribute in the TU): when
     /// not, every symbol is default and the model is skipped.
@@ -357,6 +375,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
+    /// Whether dynamic global variable initializers in this named module unit
+    /// are deferred into `to_emit` until `emit_deferred`, matching clang's
+    /// `DeferredDeclsToEmit` ordering and `$_N` lambda ordinals (WP-4144,
+    /// WP-4239). Switched to `Eager` once `emit_deferred` begins.
+    module_var_inits: ModuleVarInitMode,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -435,8 +458,14 @@ impl<'a> Cg<'a> {
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
+            dontcall_fns: FxHashSet::default(),
             nba_fns: FxHashMap::default(),
             gvars: FxHashMap::default(),
+            main_header_units: if ast.modules.active {
+                ast.modules.main_header_units()
+            } else {
+                Vec::new()
+            },
             deferred: FxHashMap::default(),
             completion_index: FxHashMap::default(),
             walk_epoch: u32::MAX,
@@ -515,6 +544,18 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
+            module_var_inits: if ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| {
+                    if opts.clang_compat >= 22 {
+                        u.kind.is_named()
+                    } else {
+                        u.kind == kiln_ast::modules::UnitKind::Implementation
+                    }
+                }) {
+                ModuleVarInitMode::Deferred
+            } else {
+                ModuleVarInitMode::Eager
+            },
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -642,6 +683,7 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
+        self.module_var_inits = ModuleVarInitMode::Eager;
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -794,7 +836,7 @@ impl<'a> Cg<'a> {
                 let at = self.prev_position(ctx, &members[..i]);
                 let saved = self.explicit_anchor.replace(at);
                 self.parse_time_handed.insert(d);
-                self.emit_class_members(d)?;
+                self.emit_class_members(d, None)?;
                 self.explicit_anchor = saved;
             } else if self.listed_explicit_fn(d) {
                 // `template int f<long>(long);`.
@@ -841,10 +883,10 @@ impl<'a> Cg<'a> {
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
         ) || ast.decls.lexical_ctx(d) == Some(sem)
             || ast.instantiated_from(ast.first(d)).is_none()
-            // `template <> int C<int>::m = 5;` is an ordinary definition.
-            || ast
-                .member_spec_info(ast.first(d))
-                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+            // `template <> int C<int>::m = 5;` (and an out-of-class member
+            // definition of a class-scope explicit specialization) is an
+            // ordinary definition.
+            || self.is_member_explicit_spec(d)
         {
             return false;
         }
@@ -968,7 +1010,7 @@ impl<'a> Cg<'a> {
                     self.emit_global_structor(def)?;
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(def)?;
+                    self.emit_class_members(def, Some(ast.first(m)))?;
                 }
                 _ => self.emit_global_fn(def)?,
             }
@@ -1099,7 +1141,7 @@ impl<'a> Cg<'a> {
                     if !ast.templates.is_moved_class_inst(ast.first(d))
                         && !self.parse_time_handed.contains(&d)
                     {
-                        self.emit_class_members(d)?;
+                        self.emit_class_members(d, None)?;
                     }
                     if ast.modules.active {
                         self.emit_module_class_defs(d, 0)?;
@@ -1331,13 +1373,15 @@ impl<'a> Cg<'a> {
                 let _ = mangle::mangle_decl(ast, &mut self.anon, first);
             }
             self.deferred.insert(first, d);
-            self.alias_target_needed(first)?;
+            if self.deferred_visible_to_alias(d) {
+                self.alias_target_needed(first)?;
+            }
         }
         Ok(())
     }
 
     /// The static data members and nested classes of class `d`.
-    fn emit_class_members(&mut self, d: DeclId) -> R<()> {
+    fn emit_class_members(&mut self, d: DeclId, explicit_member_root: Option<DeclId>) -> R<()> {
         let ast = self.ast;
         if ast.decls.get(d).has(DeclFlags::INVALID) {
             return Ok(());
@@ -1346,21 +1390,28 @@ impl<'a> Cg<'a> {
         // class (or of a member class) defines every member that is not
         // a template, used or not (clang `InstantiateClassMembers` hands
         // each definition to `HandleTopLevelDecl`).
-        let explicit = self.class_explicit_inst_kind(ast.first(d))
-            == Some(SpecKind::ExplicitInstantiationDefinition);
+        let first = ast.first(d);
+        let explicit =
+            self.class_explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDefinition);
         // clang `EmitTopLevelDecl(ClassTemplateSpecialization)`: only the
         // specialization named by the explicit instantiation, not its
         // member classes.
         if ast
-            .spec_info(ast.first(d))
+            .spec_info(first)
             .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
         {
             self.di_complete_template_definition(d);
         }
-        if explicit && self.is_dynamic(d) && self.vtable_explicit_inst_kind(ast.first(d)).is_some()
-        {
-            let at = self.explicit_anchor.unwrap_or(ast.first(d));
-            self.explicit_vtables.push((at, ast.first(d)));
+        let emit_vtable = if explicit_member_root == Some(first) {
+            // A direct explicit instantiation can require a vtable whose
+            // linkage was set by an earlier implicit instantiation.
+            self.vtable_linkage(d) != crate::vtable::VtLinkage::External
+        } else {
+            explicit && self.vtable_explicit_inst_kind(first).is_some()
+        };
+        if self.is_dynamic(d) && emit_vtable {
+            let at = self.explicit_anchor.unwrap_or(first);
+            self.explicit_vtables.push((at, first));
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
         for m in members {
@@ -1379,7 +1430,12 @@ impl<'a> Cg<'a> {
             // skips `TSK_ExplicitSpecialization`).
             // Friends appear in the lexical member list, but class
             // instantiation does not emit the functions they declare.
-            if explicit
+            // An explicit instantiation of an already complete member
+            // class keeps its vtable kind, but its members can still
+            // have acquired explicit instantiation definitions.
+            let explicit_member = explicit
+                || explicit_member_root.is_some() && self.is_explicit_inst_definition(ast.first(m));
+            if explicit_member
                 && (self.is_member_explicit_spec(m)
                     || n.misc().friend() != FriendKind::None
                     || self.keyed_explicit_members.contains(&ast.first(m)))
@@ -1387,12 +1443,14 @@ impl<'a> Cg<'a> {
                 continue;
             }
             match n.kind() {
-                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion if explicit => {
+                DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion
+                    if explicit_member =>
+                {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_fn(def)?;
                     }
                 }
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit => {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor if explicit_member => {
                     if let Some(def) = ast.definition(m) {
                         self.emit_global_structor(def)?;
                     }
@@ -1410,7 +1468,7 @@ impl<'a> Cg<'a> {
                 }
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
-                DeclKind::Var if explicit && !self.var_is_inline(m) => {
+                DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
                     if let Some(def) = ast.redecls_of(m).find(|&r| r != ast.first(m)) {
                         self.emit_global_var(def)?;
                     }
@@ -1419,7 +1477,7 @@ impl<'a> Cg<'a> {
                 // definition only when inline ([class.static.data]/3,4).
                 DeclKind::Var if self.var_is_inline(m) => self.emit_global_var(m)?,
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_class_members(m)?;
+                    self.emit_class_members(m, explicit_member_root)?;
                 }
                 _ => {}
             }
@@ -1450,7 +1508,8 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1506,12 +1565,19 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let eligible = |s: &Self, f: DeclId| {
-            ast.decls.function(f).is_some_and(|x| x.body.is_some() && x.templ.get().is_none())
-                && !ast.decls.get(f).has(DeclFlags::INVALID)
+            ast.decls.function(f).is_some_and(|x| {
+                x.body.is_some()
+                    && (x.templ.get().is_none()
+                        || (ast
+                            .spec_info(f)
+                            .is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
+                            && ast.class_scope_specialization_pattern(f).is_none()))
+            }) && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
         };
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1597,8 +1663,15 @@ impl<'a> Cg<'a> {
     /// because its class is attached to a named module ([class.mfct]/1).
     fn module_non_inline_def(&self, m: DeclId) -> bool {
         let ast = self.ast;
+        let non_instantiated = |f: &kiln_ast::decl::FunctionData| {
+            f.templ.get().is_none()
+                || (ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && ast.class_scope_specialization_pattern(m).is_none())
+        };
         ast.modules.active
-            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && f.templ.get().is_none())
+            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && non_instantiated(f))
             && !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && ast.module_attachment(m).is_some()
             && !self.discardable_fn(m)
@@ -1674,19 +1747,64 @@ impl<'a> Cg<'a> {
             return Ok(());
         }
         if !self.discardable_var(d) || self.var_must_emit(d) {
-            if !self.discardable_var(d) && self.owned_by_imported_unit(d) {
-                return Ok(());
+            if self.owned_by_imported_unit(d) {
+                if !self.discardable_var(d) {
+                    return Ok(());
+                }
+                // An internal-linkage variable of an imported named-module
+                // unit (`static`, anonymous namespace, GMF `const`, `static
+                // inline`, `static thread_local`, etc.) is owned and
+                // initialized by that unit's object file (via its `_ZGIW` or
+                // `__tls_init`), unless the main unit also parsed it through
+                // a shared header (`is_merged_into_main`). Defer it to first
+                // use, like `emit_global_fn` does for imported discardable
+                // functions, so an importer does not re-run its dynamic
+                // initializer or destructor while an exported inline function
+                // or template that odr-uses it still finds its definition
+                // (WP-4143). Non-internal discardable variables (inline
+                // variables, inline static data members, implicit
+                // instantiations) keep their eager comdat-keyed guarded
+                // initializer so partially-ordered initialization precedes
+                // the importer's own (WP-1653).
+                if !mangle::is_internal_symbol(ast, d) || ast.modules.is_merged_into_main(d) {
+                    return self.emit_var_def(d);
+                }
+            } else if self.imported_transitive_header_internal_var(d) {
+                // Fall through to defer: this header unit was imported only
+                // by an imported named-module unit, whose `_ZGIW` runs its
+                // internal-linkage initializers.
+            } else {
+                return self.emit_var_def(d);
             }
-            return self.emit_var_def(d);
         }
         self.note_deferred_init(first, d);
         if self.gvars.contains_key(&first) {
             self.to_emit.push(Def::Decl(d));
         } else {
             self.deferred.insert(first, d);
-            self.alias_target_needed(first)?;
+            if self.deferred_visible_to_alias(d) {
+                self.alias_target_needed(first)?;
+            }
         }
         Ok(())
+    }
+
+    /// Whether `d` is an internal-linkage variable of a header unit that
+    /// this compilation reached only through an imported named-module unit
+    /// (not directly imported by unit 0 or by another header unit unit 0
+    /// imports, and not merged into unit 0's own text).
+    pub(crate) fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
+            return false;
+        }
+        let unit = mt.owner(d).unit;
+        unit != 0
+            && mt
+                .units
+                .get(usize::from(unit))
+                .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
+            && !self.main_header_units.get(usize::from(unit)).copied().unwrap_or(false)
     }
 
     /// The definitions Sema instantiated at the end of the translation
@@ -1784,6 +1902,13 @@ impl<'a> Cg<'a> {
                     }
                     continue;
                 }
+                Def::VarInit(d, g, perform) => {
+                    self.emit_var_init_fn(d, g, perform)?;
+                    if !self.to_emit.is_empty() || !self.deferred_vtables.is_empty() {
+                        self.emit_deferred()?;
+                    }
+                    continue;
+                }
             };
             let first = self.ast.first(d);
             if self.ast.decls.get(d).kind() == DeclKind::Var {
@@ -1815,7 +1940,11 @@ impl<'a> Cg<'a> {
     pub(crate) fn em(&self) -> Emit<'a> {
         Emit::new(
             self.ast,
-            EmissionOpts { c: self.opts.c.is_some(), gnu89_inline: self.opts.gnu89_inline },
+            EmissionOpts {
+                c: self.opts.c.is_some(),
+                gnu89_inline: self.opts.gnu89_inline,
+                clang_compat: self.opts.clang_compat,
+            },
         )
     }
 
@@ -1876,7 +2005,9 @@ impl<'a> Cg<'a> {
     fn instantiated_var_def(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let instantiated = match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, _)) => true,
+            Some((TemplLinkKind::MemberOfSpecialization, _)) => {
+                !self.is_member_explicit_spec(first)
+            }
             Some((TemplLinkKind::Specialization, _)) => {
                 let ctx = ast.decls.get(first).ctx();
                 let in_class = ctx.is_some_and(|c| {
@@ -1888,14 +2019,10 @@ impl<'a> Cg<'a> {
                 // An explicit specialization declared in a class template
                 // is redeclared with each instantiated class, which the
                 // walk does not reach either.
-                let in_instantiated = || {
-                    ctx.and_then(|c| ast.spec_info(c))
-                        .is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
-                };
                 in_class
                     && ast.spec_info(first).is_some_and(|(_, s)| {
                         s.kind == SpecKind::ImplicitInstantiation
-                            || (s.kind == SpecKind::ExplicitSpecialization && in_instantiated())
+                            || ast.class_scope_specialization_pattern(first).is_some()
                     })
             }
             _ => false,
@@ -1905,11 +2032,18 @@ impl<'a> Cg<'a> {
         }
         ast.redecls_of(first).find(|&r| {
             let n = ast.decls.get(r);
+            let defines = ast.is_var_definition(r)
+                || ast.spec_info(r).is_some_and(|(_, i)| {
+                    i.kind == SpecKind::ImplicitInstantiation && !ast.is_in_class_static(i.from)
+                });
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
-                && ast.decls.var(r).is_some_and(|v| {
-                    v.init.is_some() && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                })
+                && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
+                && defines
+                && ast
+                    .decls
+                    .var(r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
     }
 
@@ -1971,8 +2105,16 @@ impl<'a> Cg<'a> {
 
     pub(crate) fn discardable_var(&self, d: DeclId) -> bool {
         // clang `DeclMustBeEmitted`: a `Strong` inline variable is
-        // emitted where it is defined, internal or not.
-        if self.var_strong_inline(d) && self.var_instantiation_linkage(self.ast.first(d)).is_none()
+        // emitted where it is defined, internal or not. An instantiated
+        // out-of-class redeclaration (`template<class T> constexpr int B<T>::n;`)
+        // stays discardable until odr-used, whereas a user-written top-level
+        // redundant redeclaration (`constexpr int O<char>::I<int>::c;`) is emitted.
+        let first = self.ast.first(d);
+        let written_redecl = self.ast.redecls_of(first).any(|r| {
+            r != first && !self.ast.is_in_class_static(r) && self.ast.instantiated_from(r).is_none()
+        });
+        if self.var_strong_inline(d)
+            && (self.var_instantiation_linkage(first).is_none() || written_redecl)
         {
             return false;
         }
@@ -1987,11 +2129,14 @@ impl<'a> Cg<'a> {
     }
 
     /// Whether member `m` of a class template specialization is an
-    /// explicit specialization (`template<> void X<int>::f() {}`).
+    /// explicit specialization (`template<> void X<int>::f() {}`) or a
+    /// user-written out-of-class definition of a member of an instantiated
+    /// class-scope explicit specialization ([temp.expl.spec]/5).
     pub(crate) fn is_member_explicit_spec(&self, m: DeclId) -> bool {
         let ast = self.ast;
-        ast.member_spec_info(ast.first(m))
-            .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+        let first = ast.first(m);
+        ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+            || ast.has_written_out_of_class_member_def(first)
     }
 
     /// Whether variable or function `first` is under an explicit
@@ -2149,8 +2294,9 @@ impl<'a> Cg<'a> {
             ast.redecls_of(f).any(|r| ast.decls.function(r).is_some_and(|x| x.spec.is_inline()))
         };
         let first = ast.first(d);
-        let explicit_spec = ast.spec_info(first).map(|(_, s)| s.kind)
+        let explicit_spec = (ast.spec_info(first).map(|(_, s)| s.kind)
             == Some(SpecKind::ExplicitSpecialization)
+            && ast.class_scope_specialization_pattern(first).is_none())
             || self.is_member_explicit_spec(first);
         spec(d) || (!explicit_spec && ast.instantiated_from(first).is_some_and(spec))
     }
@@ -2182,7 +2328,7 @@ impl<'a> Cg<'a> {
     /// class's kind to its members in `InstantiateClassMembers`).
     /// `None` when implicit or an explicit specialization.
     pub(crate) fn explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
-        self.ast.governing_explicit_inst_kind(first)
+        self.ast.governing_explicit_inst_kind_compat(first, self.opts.clang_compat)
     }
 
     // ---- types ---------------------------------------------------------
@@ -2286,9 +2432,30 @@ impl<'a> Cg<'a> {
             let s = mangle::decl_name(ast, d);
             if s.is_empty() { "anon".to_owned() } else { s }
         };
+        let parent_of = |x: DeclId| {
+            let n = ast.decls.get(x);
+            match n.kind() {
+                // A namespace reopened through an inline namespace set prints
+                // under its lexical parent, as clang's `printQualifiedName`
+                // does (`struct.A::R::U`, spec/sema.md §4.6).
+                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
+                // A non-template tag with a definition prints under its
+                // definition's semantic context (`struct.L::C`, not
+                // `struct.L::v1::C`; WP-4292). `ast.definition(x)` returns
+                // `Some(x)` when `x` has no redeclaration group (and `None`
+                // when a redeclaration group has no definition).
+                DeclKind::CXXRecord | DeclKind::Enum
+                    if ast.described_template(x).is_none() && ast.spec_info(x).is_none() =>
+                {
+                    let def = ast.definition(x).unwrap_or(x);
+                    ast.decls.get(def).ctx()
+                }
+                _ => n.ctx(),
+            }
+        };
         // clang `printQualifiedName` on a function-local declaration
         // prints only its name.
-        let mut ctx = ast.decls.get(d).ctx();
+        let mut ctx = parent_of(d);
         while let Some(c) = ctx {
             match ast.decls.get(c).kind() {
                 DeclKind::LinkageSpec | DeclKind::Export => ctx = ast.decls.get(c).ctx(),
@@ -2297,7 +2464,7 @@ impl<'a> Cg<'a> {
             }
         }
         let mut parts = vec![leaf()];
-        let mut cur = ast.decls.get(d).ctx();
+        let mut cur = parent_of(d);
         while let Some(x) = cur {
             let n = ast.decls.get(x);
             match n.kind() {
@@ -2341,13 +2508,7 @@ impl<'a> Cg<'a> {
                     });
                 }
             }
-            // A namespace reopened through an inline namespace set prints
-            // under its lexical parent, as clang's `printQualifiedName`
-            // does (`struct.A::R::U`, spec/sema.md §4.6).
-            cur = match n.kind() {
-                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
-                _ => n.ctx(),
-            };
+            cur = parent_of(x);
         }
         parts.reverse();
         parts.join("::")
@@ -3084,6 +3245,27 @@ impl<'a> Cg<'a> {
         names.split(',').any(|n| n == "*" || Some(n) == name)
     }
 
+    /// clang `SetFunctionAttributes` for a function with an `ErrorAttr`
+    /// (GNU `error` / `warning`, inherited from any redeclaration or the
+    /// instantiated pattern; WP-4308): `"dontcall-error"` /
+    /// `"dontcall-warn"` with the message, on its declaration and its
+    /// definition alike. Returns whether `d` has one.
+    pub(crate) fn dontcall_attr(&self, d: DeclId, out: &mut Vec<Attr>) -> bool {
+        use kiln_ast::attr::{AttrKind as K, AttrNode};
+        let Some(n) = self.ast.inherited_attr(d, K::ERROR) else { return false };
+        let Some(lit) = <kiln_ast::ids::StringLitId as kiln_ast::ids::RawId>::from_raw(n.a) else {
+            return false;
+        };
+        let msg = String::from_utf8_lossy(self.ast.strings.bytes(lit));
+        let key = if n.flags & AttrNode::ERROR_IS_WARNING != 0 {
+            "dontcall-warn"
+        } else {
+            "dontcall-error"
+        };
+        out.push(Attr::string(key, &msg));
+        true
+    }
+
     /// The function attributes of clang `addNoBuiltinAttributes`, on a
     /// declaration, a definition and a call site alike, for function `d`
     /// (`None`: a helper without a declaration, or an indirect call):
@@ -3360,6 +3542,10 @@ impl<'a> Cg<'a> {
         }
         self.ann_note_fn(&name, first);
         self.fns.insert(first, f);
+        // Its calls carry `!srcloc` (WP-4308), known before any is emitted.
+        if ast.inherited_attr(first, kiln_ast::attr::AttrKind::ERROR).is_some() {
+            self.dontcall_fns.insert(f);
+        }
         if let Some(def) = self.deferred.remove(&first) {
             if self.read_with_imported_body(def) {
                 // clang reads this part of the imported body only now
@@ -3692,6 +3878,9 @@ impl<'a> Cg<'a> {
             fa.push(Attr::Flag(AttrKind::NonLazyBind));
         }
         self.target_attrs_of(&mut fa, Some(first));
+        if self.dontcall_attr(first, &mut fa) {
+            self.dontcall_fns.insert(f);
+        }
         let optnone = self.has_fn_attr(first, kiln_ast::attr::AttrKind::OPTNONE);
         if optnone {
             strip_size_attrs(&mut fa);
@@ -3826,6 +4015,9 @@ impl<'a> Cg<'a> {
             a.push(Attr::Flag(AttrKind::OptimizeNone));
         }
         a.extend(extra);
+        if let Some(d) = decl {
+            self.dontcall_attr(d, &mut a);
+        }
         self.def_attrs(&mut a);
         self.vscale_attr(&mut a, decl);
         self.target_attrs_of(&mut a, decl);
@@ -3978,13 +4170,27 @@ impl<'a> Cg<'a> {
     /// points it at the importer's own copy); both stay `external`.
     fn available_externally(&mut self, first: DeclId, g: GlobalId, ty: QualType) -> R<()> {
         let ast = self.ast;
-        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
-            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
-        });
+        if self.m.global(g).linkage == Linkage::ExternWeak {
+            return Ok(());
+        }
         let owner = ast.modules.owner(first);
         let from_module = owner.purview
             && ast.modules.is_imported_named_unit(owner.unit)
             && !mangle::is_internal_symbol(ast, first);
+        // [temp.explicit]/14 (WP-4180): a variable under an explicit
+        // instantiation declaration (`extern template`) has no definition
+        // emitted here; clang `GetOrCreateLLVMGlobal` still exposes a constant
+        // initializer on its defining (or sole in-class) declaration as
+        // `available_externally constant`.
+        if self.is_explicit_inst_declaration(first) {
+            let init_decl =
+                ast.redecls_of(first).find(|&r| ast.is_var_definition(r)).unwrap_or(first);
+            let init = ast.decls.var(init_decl).and_then(|v| v.init);
+            return self.available_externally_init(first, g, ty, init, from_module);
+        }
+        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
+            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        });
         if !in_record {
             let strong = from_module
                 && !self.var_is_inline(first)
@@ -3994,7 +4200,9 @@ impl<'a> Cg<'a> {
                     .var(first)
                     .is_some_and(|v| v.spec.tls() == kiln_ast::decl::TlsKind::None);
             if strong {
-                return self.available_externally_value(first, g, ty, true);
+                let init =
+                    ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init));
+                return self.available_externally_init(first, g, ty, init, true);
             }
             return Ok(());
         }
@@ -4014,48 +4222,50 @@ impl<'a> Cg<'a> {
         {
             return Ok(());
         }
-        self.available_externally_value(first, g, ty, false)
+        let init = ast.decls.var(first).and_then(|v| v.init);
+        self.available_externally_init(first, g, ty, init, false)
     }
 
     /// The value part of [`Self::available_externally`]: a `const`
-    /// variable without `mutable` members whose initializer folded
-    /// gets it as an `available_externally` constant. For a
-    /// namespace-scope variable of a module (`ns`) the initializer may
-    /// be on any redeclaration (`export extern const int c; const int
-    /// c = 1;`), its destruction must be constant (clang's constant
-    /// emitter fails otherwise, as the module's own definition is then
-    /// not `constant`), and the value must name no internal-linkage
-    /// entity.
-    fn available_externally_value(
+    /// variable without `mutable` members or non-trivial destruction (or a
+    /// reference) whose initializer `init` folded gets it as an
+    /// `available_externally constant`. When `check_local` is set (an imported
+    /// named-module variable), the value must name no internal-linkage entity.
+    fn available_externally_init(
         &mut self,
         first: DeclId,
         g: GlobalId,
         ty: QualType,
-        ns: bool,
+        init: Option<kiln_ast::ExprId>,
+        check_local: bool,
     ) -> R<()> {
         let ast = self.ast;
-        if !ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty) {
+        let is_ref = ast.types.is_reference(ty);
+        if !is_ref && (!ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty)) {
             return Ok(());
         }
-        if ns && self.var_destructed_class(first, ty).is_some() {
+        if !is_ref && self.var_destructed_class(first, ty).is_some() {
             return Ok(());
         }
         // A member of a class with internal linkage too (clang: its
         // odr-use without a definition is ill-formed, no diagnostic
         // required, and fails to link either way; WP-1517).
-        let init = if ns {
-            ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init))
-        } else {
-            ast.decls.var(first).and_then(|v| v.init)
-        };
         let Some(init) = init else { return Ok(()) };
-        let Some(c) = self.folds.get(init) else { return Ok(()) };
-        let c = self.const_value(c, ty, Some(init), true)?;
-        if self.m.const_type(c) != self.m.global(g).value_type() {
+        let c = if ast.is_trivial_default_construction(init) {
+            self.null_const(ty)?
+        } else {
+            let Some(c) = self.folds.get(init) else { return Ok(()) };
+            self.const_value(c, ty, Some(init), true)?
+        };
+        if check_local && self.names_local_global(c) {
             return Ok(());
         }
-        if ns && self.names_local_global(c) {
-            return Ok(());
+        let ity = self.m.const_type(c);
+        if ity != self.m.global(g).value_type() {
+            if self.m.global(g).initializer().is_some() {
+                return Ok(());
+            }
+            self.m.retype_global_to_end(g, ity);
         }
         if let Err(e) = self.m.set_initializer(g, Some(c)) {
             return err(Some(ast.decls.get(first).loc()), format!("bad initializer: {e:?}"));
@@ -4337,7 +4547,12 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            self.emit_var_init_fn(d, g, needs_init)?;
+            if self.module_var_inits == ModuleVarInitMode::Deferred {
+                self.to_emit.push(Def::VarInit(d, g, needs_init));
+                self.reserve_module_var_init_slot(first, d);
+            } else {
+                self.emit_var_init_fn(d, g, needs_init)?;
+            }
         }
         self.di_global_var(d, g);
         Ok(())
@@ -4355,7 +4570,9 @@ impl<'a> Cg<'a> {
         match ast.templ_link(first).get() {
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
                 let m = ast.templates.member_spec(i)?;
-                if m.kind == SpecKind::ExplicitSpecialization {
+                if m.kind == SpecKind::ExplicitSpecialization
+                    || ast.has_written_out_of_class_member_def(first)
+                {
                     return None;
                 }
                 if explicit(m.kind)
@@ -4368,6 +4585,11 @@ impl<'a> Cg<'a> {
                 }
             }
             Some((TemplLinkKind::Specialization, _)) => match ast.spec_info(first)?.1.kind {
+                SpecKind::ExplicitSpecialization
+                    if ast.class_scope_specialization_pattern(first).is_some() =>
+                {
+                    Some(Linkage::LinkOnceOdr)
+                }
                 SpecKind::ExplicitSpecialization => None,
                 k if explicit(k) => Some(Linkage::WeakOdr),
                 _ => Some(Linkage::LinkOnceOdr),
@@ -4629,6 +4851,16 @@ impl<'a> Cg<'a> {
         // has modules (C++20 and later); clang 20+ emits none.
         if self.opts.clang_compat < 22 && self.opts.cxx_modules {
             m.add_named_metadata("llvm.linker.options", &[]);
+        }
+        // `#pragma comment(lib, "...")` (ELF; WP-4111): `!llvm.dependent-libraries`
+        // (after `!llvm.linker.options`, before `!llvm.module.flags`).
+        if !self.ast.dependent_libraries.is_empty() {
+            let mut nodes = Vec::with_capacity(self.ast.dependent_libraries.len());
+            for &lit in &self.ast.dependent_libraries {
+                let s = m.md_string(self.ast.strings.bytes(lit));
+                nodes.push(m.md_tuple(&[Some(s)]));
+            }
+            m.add_named_metadata("llvm.dependent-libraries", &nodes);
         }
         // clang `CodeGenModule::Release`: the DWARF version (whenever one
         // was given), then the debug metadata version (spec/codegen.md

@@ -1,0 +1,50 @@
+spec-redecl-transparent-linkage.h:3:43-3:44  type  'T' -> T@spec-redecl-transparent-linkage.h:3:18 in=first@spec-redecl-transparent-linkage.h:3:52
+spec-redecl-transparent-linkage.h:3:71-3:76  expr  'first' -> first@spec-redecl-transparent-linkage.h:3:52 in=n::linked@spec-redecl-transparent-linkage.h:3:36
+spec-redecl-transparent-linkage.h:3:77-3:82  member  'value' -> (dependent) in=n::linked@spec-redecl-transparent-linkage.h:3:36
+spec-redecl-transparent-linkage.h:3:77-3:82  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::linked<Arg>@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:4:45-4:46  type  'T' -> T@spec-redecl-transparent-linkage.h:4:18 in=first@spec-redecl-transparent-linkage.h:4:54
+spec-redecl-transparent-linkage.h:4:73-4:78  expr  'first' -> first@spec-redecl-transparent-linkage.h:4:54 in=n::ordinary@spec-redecl-transparent-linkage.h:4:36
+spec-redecl-transparent-linkage.h:4:79-4:84  member  'value' -> (dependent) in=n::ordinary@spec-redecl-transparent-linkage.h:4:36
+spec-redecl-transparent-linkage.h:4:79-4:84  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::ordinary<Arg>@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:5:37-5:38  nns  'T' -> T@spec-redecl-transparent-linkage.h:5:18 in=n::variable@spec-redecl-transparent-linkage.h:5:45
+spec-redecl-transparent-linkage.h:5:40-5:44  type  'Type' -> (dependent) q=spec-redecl-transparent-linkage.h:5:37 in=n::variable@spec-redecl-transparent-linkage.h:5:45
+spec-redecl-transparent-linkage.h:5:40-5:44  type  'Type' -> Arg::Type@spec-redecl-transparent-linkage.h:1:20 spec=n::variable<Arg>@spec-redecl-transparent-linkage.h:5:45
+spec-redecl-transparent-linkage.h:9:45-9:46  type  'T' -> T@spec-redecl-transparent-linkage.h:9:20 in=second@spec-redecl-transparent-linkage.h:9:54
+spec-redecl-transparent-linkage.h:9:74-9:80  expr  'second' -> second@spec-redecl-transparent-linkage.h:9:54 in=n::linked@spec-redecl-transparent-linkage.h:9:38
+spec-redecl-transparent-linkage.h:9:81-9:86  member  'value' -> (dependent) in=n::linked@spec-redecl-transparent-linkage.h:9:38
+spec-redecl-transparent-linkage.h:9:81-9:86  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::linked<Arg>@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:9:38-9:44  redecl  'linked' -> n::linked@spec-redecl-transparent-linkage.h:3:36 in=n::linked@spec-redecl-transparent-linkage.h:9:38
+spec-redecl-transparent-linkage.h:11:45-11:46  type  'T' -> T@spec-redecl-transparent-linkage.h:11:18 in=second@spec-redecl-transparent-linkage.h:11:54
+spec-redecl-transparent-linkage.h:11:74-11:80  expr  'second' -> second@spec-redecl-transparent-linkage.h:11:54 in=n::ordinary@spec-redecl-transparent-linkage.h:11:36
+spec-redecl-transparent-linkage.h:11:81-11:86  member  'value' -> (dependent) in=n::ordinary@spec-redecl-transparent-linkage.h:11:36
+spec-redecl-transparent-linkage.h:11:81-11:86  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::ordinary<Arg>@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:11:36-11:44  redecl  'ordinary' -> n::ordinary@spec-redecl-transparent-linkage.h:4:36 in=n::ordinary@spec-redecl-transparent-linkage.h:11:36
+spec-redecl-transparent-linkage.h:12:30-12:31  nns  'T' -> T@spec-redecl-transparent-linkage.h:12:18 in=n::variable@spec-redecl-transparent-linkage.h:12:38
+spec-redecl-transparent-linkage.h:12:33-12:37  type  'Type' -> (dependent) q=spec-redecl-transparent-linkage.h:12:30 in=n::variable@spec-redecl-transparent-linkage.h:12:38
+spec-redecl-transparent-linkage.h:12:33-12:37  type  'Type' -> Arg::Type@spec-redecl-transparent-linkage.h:1:20 spec=n::variable<Arg>@spec-redecl-transparent-linkage.h:5:45
+spec-redecl-transparent-linkage.h:12:38-12:46  redecl  'variable' -> n::variable@spec-redecl-transparent-linkage.h:5:45 in=n::variable@spec-redecl-transparent-linkage.h:12:38
+spec-redecl-transparent-linkage.h:15:43-15:44  type  'T' -> T@spec-redecl-transparent-linkage.h:15:18 in=third@spec-redecl-transparent-linkage.h:15:52
+spec-redecl-transparent-linkage.h:15:71-15:76  expr  'third' -> third@spec-redecl-transparent-linkage.h:15:52 in=n::linked@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:77-15:82  member  'value' -> (dependent) in=n::linked@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:77-15:82  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::linked<Arg>@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:93-15:98  expr  'third' -> third@spec-redecl-transparent-linkage.h:15:52 in=n::linked@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:99-15:104  member  'value' -> (dependent) in=n::linked@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:99-15:104  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::linked<Arg>@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:15:36-15:42  redecl  'linked' -> n::linked@spec-redecl-transparent-linkage.h:3:36 in=n::linked@spec-redecl-transparent-linkage.h:15:36
+spec-redecl-transparent-linkage.h:16:45-16:46  type  'T' -> T@spec-redecl-transparent-linkage.h:16:18 in=third@spec-redecl-transparent-linkage.h:16:54
+spec-redecl-transparent-linkage.h:16:73-16:78  expr  'third' -> third@spec-redecl-transparent-linkage.h:16:54 in=n::ordinary@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:79-16:84  member  'value' -> (dependent) in=n::ordinary@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:79-16:84  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::ordinary<Arg>@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:95-16:100  expr  'third' -> third@spec-redecl-transparent-linkage.h:16:54 in=n::ordinary@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:101-16:106  member  'value' -> (dependent) in=n::ordinary@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:101-16:106  member  'value' -> Arg::value@spec-redecl-transparent-linkage.h:1:36 spec=n::ordinary<Arg>@spec-redecl-transparent-linkage.h:16:36
+spec-redecl-transparent-linkage.h:16:36-16:44  redecl  'ordinary' -> n::ordinary@spec-redecl-transparent-linkage.h:4:36 in=n::ordinary@spec-redecl-transparent-linkage.h:16:36
+7:15-7:16  nns  'n' -> n@spec-redecl-transparent-linkage.h:2:11 in=static_assert@7:1 routes=ord(::->n@spec-redecl-transparent-linkage.h:14:11)
+7:18-7:24  expr  'linked' -> n::linked<Arg>@spec-redecl-transparent-linkage.h:15:36 found=n::linked@spec-redecl-transparent-linkage.h:15:36 q=7:15 in=static_assert@7:1 routes=qual(n@spec-redecl-transparent-linkage.h:2:11->n::linked@spec-redecl-transparent-linkage.h:15:36)
+7:25-7:28  type  'Arg' -> Arg@spec-redecl-transparent-linkage.h:1:8 in=static_assert@7:1
+7:40-7:41  nns  'n' -> n@spec-redecl-transparent-linkage.h:2:11 in=static_assert@7:1 routes=ord(::->n@spec-redecl-transparent-linkage.h:14:11)
+7:43-7:51  expr  'ordinary' -> n::ordinary<Arg>@spec-redecl-transparent-linkage.h:16:36 found=n::ordinary@spec-redecl-transparent-linkage.h:16:36 q=7:40 in=static_assert@7:1 routes=qual(n@spec-redecl-transparent-linkage.h:2:11->n::ordinary@spec-redecl-transparent-linkage.h:16:36)
+7:52-7:55  type  'Arg' -> Arg@spec-redecl-transparent-linkage.h:1:8 in=static_assert@7:1
+8:21-8:22  nns  'n' -> n@spec-redecl-transparent-linkage.h:2:11 in=read@8:5 routes=ord(::->n@spec-redecl-transparent-linkage.h:14:11)
+8:33-8:36  type  'Arg' -> Arg@spec-redecl-transparent-linkage.h:1:8 in=read@8:5
+8:24-8:32  expr  'variable' -> n::variable@spec-redecl-transparent-linkage.h:5:45 found=n::variable@spec-redecl-transparent-linkage.h:5:45 q=8:21 in=read@8:5 routes=qual(n@spec-redecl-transparent-linkage.h:2:11->n::variable@spec-redecl-transparent-linkage.h:12:38)

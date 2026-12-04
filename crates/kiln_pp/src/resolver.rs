@@ -241,9 +241,9 @@ impl<F: HeaderFs> HeaderSearch<F> {
         r
     }
 
-    /// Identify-only lookup (`stat` for `(dev, ino)` with zero bytes read and
-    /// zero loc space consumed): reuses any already-loaded or already-identified
-    /// entry in `self.cache`.
+    /// Identify-only lookup (zero content bytes read and zero loc space
+    /// consumed): reuses any already-loaded or already-identified entry
+    /// in `self.cache`.
     fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
         match self.cache.get(path).copied() {
             Some(CacheEntry::Loaded(id) | CacheEntry::Identified(id)) => return Some(id),
@@ -512,6 +512,28 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
             o(sm, SearchEvent::HasInclude { file: r.file, path, characteristic });
         }
         Some(r)
+    }
+
+    fn capsule_includes_match(
+        &mut self,
+        sm: &SourceManager,
+        capsule: &crate::bmi::Capsule,
+        main: FileId,
+    ) -> bool {
+        let characteristics = self.dir_info.clone();
+        let matches =
+            crate::modules::capsule_inputs::live_includes_match(sm, capsule, main, |req| {
+                let mut result = self.lookup(sm, req)?;
+                result.path = self.requested_path(req, &result).or(result.path);
+                Some(result)
+            });
+        self.dir_info = characteristics;
+        matches
+    }
+
+    fn requested_path(&self, req: &IncludeRequest, result: &ResolvedInclude) -> Option<String> {
+        let dir = self.list.dirs().get(result.lookup_index? as usize)?;
+        Some(join_path(dir.requested_path()?, &req.name))
     }
 
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {

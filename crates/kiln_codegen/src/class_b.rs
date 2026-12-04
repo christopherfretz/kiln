@@ -148,6 +148,7 @@ impl Cg<'_> {
     /// sanitizer of `kinds`: those an ignorelist lists the function `name`
     /// under, by `fun:` (its mangled name), `mainfile:`, or `src:` (the
     /// file of `loc`'s expansion, the main file without one).
+    #[expect(clippy::disallowed_methods, reason = "position: sanitizer ignorelist")]
     pub(crate) fn ignored_sanitizers(&self, kinds: San, name: &str, loc: Option<Loc>) -> San {
         let Some(list) = self.opts.ignorelist.as_deref() else { return San::NONE };
         let main = self.opts.source_filename.as_str();
@@ -282,6 +283,7 @@ impl Cg<'_> {
             return true;
         }
         let ast = self.ast;
+        #[expect(clippy::disallowed_methods, reason = "position: sanitizer ignorelist")]
         if let Some(sm) = self.sm
             && let Some(loc) = loc
             && let Some((fid, _)) = sm.offset_of(sm.expansion_loc(loc))

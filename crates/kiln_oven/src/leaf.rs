@@ -212,9 +212,7 @@ impl Oven {
         news: &[DeclId],
         fail: Option<Failed>,
     ) {
-        for g in self.provisional.drain(..) {
-            self.globals[g as usize].state = GState::Unresolved;
-        }
+        self.clear_provisional_globals();
         let placed = object.and_then(|d| self.place_init_object(b, d));
         for &d in news {
             self.global_index(b.ast(), d);
@@ -228,6 +226,7 @@ impl Oven {
                         self.globals[pg as usize].state = GState::Unresolved;
                     }
                 }
+                self.clear_provisional_caches();
             }
         }
         if let Some(g) = placed {
@@ -433,7 +432,7 @@ impl Oven {
         let entry = self.global_map.get(&ast.first(d)).copied();
         let state = match entry.map(|g| (g, self.globals[g as usize].state)) {
             None => GState::Unresolved,
-            Some((g, GState::Resolved(_))) if self.provisional.contains(&g) => GState::Unresolved,
+            Some((g, GState::Resolved(_))) if self.is_provisional(g) => GState::Unresolved,
             Some((_, st)) => st,
         };
         if info.usable {

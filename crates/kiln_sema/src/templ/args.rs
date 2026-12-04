@@ -746,7 +746,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        self.ast.types.is_dependent(declared)
+        self.is_instantiation_dependent_type(declared)
             && (self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
                 || prior.iter().any(|&a| {
                     self.ast
@@ -1118,9 +1118,20 @@ impl Sema<'_, '_> {
             }
             (DeclKind::TemplateTypeParm, ArgView::Type(t)) => {
                 self.check_cxx98_type_arg(t, at);
-                // Before C++17 an argument's exception specification is
-                // not part of it (spec/types.md §5.4).
-                Ok(TemplateArg::ty(self.ast.types.without_exc_sugar(t)))
+                // Before C++17 an argument's exception specification is not part
+                // of its canonical type (spec/types.md §5.4). Under clang 22+,
+                // alias templates substitute their sugared arguments directly
+                // (`conv.sugared`), preserving a written exception specification
+                // (including dependent `noexcept(expr)`) while `conv.canonical`
+                // still strips it (WP-4238).
+                let arg_ty = if self.clang_compat >= 22
+                    && self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+                {
+                    t
+                } else {
+                    self.ast.types.without_exc_sugar(t)
+                };
+                Ok(TemplateArg::ty(arg_ty))
             }
             (DeclKind::TemplateTypeParm, ArgView::Template(name))
                 if self.var_or_concept_arg_missing_args(name, at) =>
@@ -1226,17 +1237,31 @@ impl Sema<'_, '_> {
         at: Loc,
     ) -> Result<QualType, ()> {
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        if !self.ast.types.is_dependent(ty) {
+        if !self.is_instantiation_dependent_type(ty) {
             return Ok(ty);
         }
         let args = self.prior_levels(tmpl, depth, prior);
         let decl = self.ast.decls.get(p).loc();
+        let begin = self.ast.decls.cold.begin_loc.get(p).copied();
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
-            // Its type is written before its name (spec/sema-templates.md §5.8).
-            let scope =
-                WrittenScope { side: WrittenSide::Before, bound: decl, ..WrittenScope::after(at) };
+            // Its type starts at its decl-specifiers when known (so a
+            // declarator like `auto (*P)(typename T::X)` finds names written
+            // after `P`; spec/sema-templates.md §5.8).
+            let scope = match begin {
+                Some(b) if b <= decl => WrittenScope {
+                    anchor: at,
+                    side: WrittenSide::After,
+                    bound: b,
+                    limit: Loc::INVALID,
+                },
+                _ => WrittenScope {
+                    side: WrittenSide::Before,
+                    bound: decl,
+                    ..WrittenScope::after(at)
+                },
+            };
             s.with_written_scope(scope, |s| s.ty(ty, at)).map_err(|_| ())
         })
         .map(|t| self.adjust_nttp_type(t))
@@ -1366,7 +1391,7 @@ impl Sema<'_, '_> {
         let elem = self.templ.nttp_elem.take();
         let declared =
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
-        let substituted = elem.is_none() && self.ast.types.is_dependent(declared);
+        let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
         if substituted {
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
@@ -1426,6 +1451,7 @@ impl Sema<'_, '_> {
         // A type substituted from dependent prior arguments stays
         // dependent: checked once they are substituted.
         if self.nttp_type_pending(p, prior) {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let pty = self.nttp_arg_param_type(tmpl, depth, p, at, prior)?;
@@ -1441,6 +1467,7 @@ impl Sema<'_, '_> {
             || self.is_ctad_placeholder(pty)
             || self.placeholder_keyword(pty).is_some()
         {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let from = self.begin_loc(e);
@@ -2354,7 +2381,11 @@ impl Sema<'_, '_> {
         r
     }
 
-    #[allow(clippy::too_many_arguments, reason = "mirrors default_template_arg")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "mirrors default_template_arg with delegation and substitution"
+    )]
     fn default_template_arg_in(
         &mut self,
         tmpl: DeclId,
@@ -2378,6 +2409,20 @@ impl Sema<'_, '_> {
         let written_at =
             dependent.then(|| self.inherited_default_loc(tmpl, p)).flatten().unwrap_or(at);
         let a = if dependent {
+            if !self.key_scopes.scopes.is_empty()
+                && !prior.iter().any(|&x| {
+                    self.ast.types.arg_flags(x).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                })
+            {
+                let so_far = self.ast.types.arg_list(prior);
+                let canon = self.ast.types.canonical_args(so_far);
+                self.key_scope_delegate(
+                    kiln_ast::written_refs::SubstKind::DefaultArg,
+                    self.ast.first(tmpl),
+                    canon,
+                    kiln_ast::RawId::raw(p),
+                );
+            }
             if !self.push_inst_frame(FrameKind::DefaultTemplateArg, p, tmpl, loc) {
                 return Err(());
             }
@@ -2523,7 +2568,7 @@ impl Sema<'_, '_> {
             })
         };
         orig_p.is_none_or(|op| {
-            self.ast.decls.get(op).ty().is_some_and(|t| self.ast.types.is_dependent(t))
+            self.ast.decls.get(op).ty().is_some_and(|t| self.is_instantiation_dependent_type(t))
         })
     }
 

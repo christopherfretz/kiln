@@ -15,7 +15,8 @@ use std::fmt::Write as _;
 use kiln_ast::decl::{DeclKind, DefinitionBits, NamespaceData};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::{
-    BuiltinType, PrintOptions, Quals, TypeNames, TypeView, VectorKind, write_arg_list_c, write_type,
+    BuiltinType, PrintOptions, Quals, TypeKind, TypeNames, TypeView, VectorKind, write_arg_list_c,
+    write_type,
 };
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, TypeId};
 use kiln_source::SourceManager;
@@ -549,6 +550,10 @@ impl<'a> CPrinter<'a> {
         self.ast.types.kind(t).is_array()
     }
 
+    fn paren_shown(&self, inner: QualType) -> bool {
+        !self.empty_ph && self.ast.types.kind(self.split(inner).0) != TypeKind::Function
+    }
+
     fn can_prefix_quals(&self, t: TypeId) -> bool {
         let ctx = &self.ast.types;
         let mut t = t;
@@ -568,6 +573,7 @@ impl<'a> CPrinter<'a> {
                             | TypeView::MemberPointer { .. }
                             | TypeView::Vector { .. }
                             | TypeView::Function(_)
+                            | TypeView::Paren(_)
                     );
                 }
             }
@@ -667,6 +673,12 @@ impl<'a> CPrinter<'a> {
                     self.push("(");
                 }
             }
+            TypeView::Paren(inner) => {
+                self.before(inner);
+                if self.paren_shown(inner) {
+                    self.push("(");
+                }
+            }
             TypeView::Record(d) | TypeView::Enum(d) => {
                 let mut s = String::new();
                 if !self.canonical_tags {
@@ -760,6 +772,12 @@ impl<'a> CPrinter<'a> {
                 self.after(e);
             }
             TypeView::Function(_) => self.function_after(t),
+            TypeView::Paren(inner) => {
+                if self.paren_shown(inner) {
+                    self.push(")");
+                }
+                self.after(inner);
+            }
             TypeView::Complex(e) => self.after(e),
             TypeView::Vector { elem, count, kind, .. } => {
                 self.after(elem);

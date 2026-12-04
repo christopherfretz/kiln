@@ -259,13 +259,16 @@ impl Preprocessor<'_, '_> {
     /// Makes `st` this preprocessor's state, as if the header it was
     /// taken after had been read at `at` (spec/pp.md "Preprocessor-state record").
     pub fn install_state(&mut self, st: &PpState, at: Loc) {
+        self.macro_history = None;
         if let Some(r) = &self.record {
             r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
         for d in &st.macros {
+            self.record_macro_event(d.name, Some(d), at);
             self.macros.map.insert(d.name, d.clone());
         }
         for u in &st.undefs {
+            self.record_macro_event(*u, None, at);
             self.macros.map.remove(u);
         }
         for (n, v) in &st.pushed {

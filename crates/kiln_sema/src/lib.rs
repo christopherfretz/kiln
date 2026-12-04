@@ -19,6 +19,7 @@ mod addr_space;
 mod after_def;
 mod align_redecl;
 mod alloc_decl;
+pub mod ambient;
 mod annot;
 mod annotate_attr;
 mod arm_builtins;
@@ -27,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 pub mod attr_triage;
+mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
@@ -60,6 +62,7 @@ mod diagnose_if;
 mod empty_body;
 mod enable_if;
 mod entity;
+mod error_attr;
 pub mod except;
 mod expansion;
 pub mod expr;
@@ -90,6 +93,7 @@ mod internal_linkage;
 mod jump_scope;
 mod kind_conflict;
 pub mod lambda;
+mod layout;
 pub mod literal;
 mod literal_op;
 mod local_friend;
@@ -170,6 +174,7 @@ mod vla;
 mod weak_import;
 mod written_keys;
 mod written_marks;
+mod written_memos;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -179,9 +184,12 @@ mod x86_interrupt;
 use kiln_abi::Target;
 use kiln_ast::types::{PrintOptions, TargetTypes, print_type};
 use kiln_ast::{Ast, AstBuilder, DeclId, ExprId, QualType};
-use kiln_diag::{Diag, DiagEngine, DiagId};
+use kiln_diag::{Diag, DiagClass, DiagEngine, DiagId, DiagKind};
 use kiln_source::{Loc, Span};
 
+pub use ambient::{
+    AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
+};
 pub use bmi_ast::CarriedSection as CarriedConstants;
 pub use bmi_image::{CensusRow, ImageCensus, ModuleImage};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
@@ -202,7 +210,12 @@ pub use kiln_oven::{
     Budget, EvalContext, EvalFailure, EvalKind, FoldFlags, FoldPolicy, FoldValue, Oven,
 };
 pub use kiln_oven::{HostCalls, HostError, HostOut};
+pub use modules::{ModuleAmbientSnapshot, ModulePhase};
 pub use never_constant::BuiltinQuery;
+#[doc(hidden)]
+pub use oven_bridge::__eval_answer_with_oven_gate;
+pub use oven_bridge::EvalAnswer;
+pub use pragma_pack::{OrderedPragmaEvent, OrderedPragmaKind};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
 pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
@@ -271,19 +284,18 @@ pub struct Sema<'a, 'sm> {
     /// The full target description (layout for `sizeof`/`alignof`,
     /// spec/abi.md).
     pub abi: Target,
-    /// The class layouts computed for the deallocation-function lookup of
-    /// virtual destructors ([`Sema::complete_class_align`]), kept between
-    /// classes so a class lattice is laid out once rather than once per
-    /// class (WP-450). It holds complete classes only (a class still being
-    /// defined is laid out over it but not kept, WP-428), and a complete
-    /// class's layout never changes within the TU.
-    pub(crate) layout_cache: kiln_abi::LayoutCache,
+    /// The sealed class layout cache ([`layout::SealedLayoutCache`]),
+    /// accessible exclusively through [`layout`] so every layout query (hit or
+    /// miss) records its answer into the active reader's `layout_digest`.
+    pub(crate) layout_cache: layout::SealedLayoutCache,
     /// The named sections seen, each with the first declaration placed in
     /// it and its flags (clang `ASTContext::SectionInfos`; [`section`]).
     pub(crate) sections: kiln_source::fx::FxHashMap<Box<[u8]>, section::SectionInfo>,
-    /// The current section of each `#pragma clang section` kind
-    /// ([`section`]).
-    pub(crate) clang_sections: section::ClangSections,
+    /// Ambient translation-unit state (pragma stacks, reverted traits, glibc
+    /// `_Float128` alias, active module region & visible imports). Every field
+    /// is private to [`ambient`] so all mutations flow through
+    /// [`Sema::ambient_mut`] and bump [`Sema::ambient_epoch`].
+    pub(crate) ambient: ambient::Ambient,
     /// The known `no_sanitize("...")` arguments clang does not allow on a
     /// global variable, by attribute: warned about once the subject is
     /// known to be one (WP-675; `class_b_attrs`).
@@ -560,20 +572,6 @@ pub struct Sema<'a, 'sm> {
     /// warning, so GCC-built code still compiles, and `C::C` as a type
     /// names the class ([class.qual]/2 is not enforced; spec/driver.md).
     pub permissive: bool,
-    /// glibc's x86-64 `<bits/floatn.h>` declared `typedef __float128
-    /// _Float128;` in a system header (the parser drops it, spec/types.md
-    /// §5.1). From then on, as in clang (where that typedef makes the two
-    /// one type), function types that differ only in `_Float128` against
-    /// `__float128` convert by a function pointer conversion
-    /// (`conv::qual::is_function_conversion`; WP-1058).
-    pub glibc_float128_alias: bool,
-    /// The revertible trait keywords (`__is_arithmetic`, ...) this unit
-    /// turned into identifiers, in revert order (spec/parse.md §1, "Trait
-    /// keywords"). The parser keeps the keyword table; this is its
-    /// written copy, so a parser built over a restored snapshot reverts
-    /// them again (clang serializes `hasRevertedTokenIDToIdentifier` per
-    /// identifier in a PCH; WP-1721).
-    pub reverted_traits: Vec<kiln_source::symbol::Symbol>,
     /// The dumps of `-fkiln-dump-cfg` and lines of `-fkiln-cfg-stats`.
     pub cfg_out: String,
     /// `-fkiln-cfg-max-elems`: a body whose graph would hold more
@@ -596,17 +594,6 @@ pub struct Sema<'a, 'sm> {
     /// for a pattern naming a dependent type (clang
     /// `TemplateDeclInstantiator::InstantiateTypedefNameDecl`).
     pub(crate) in_typedef_instantiation: bool,
-    /// The `#pragma pack` / `#pragma options align` state (clang's
-    /// `AlignPackStack`, [`pragma_pack`]). Applied to each class
-    /// definition as it begins (`record_pack`).
-    pub(crate) pack: pragma_pack::PackStack,
-    /// `#pragma ms_struct on` is in effect (clang `MSStructPragmaOn`):
-    /// each class definition that begins gets an implicit `ms_struct`.
-    pub(crate) ms_struct_pragma: bool,
-    /// The FP pragma state (clang's `CurFPFeatureOverrides` and
-    /// `FpPragmaStack`): the override in effect, relative to the command
-    /// line, and the `float_control(push)` entries.
-    pub(crate) fp_pragma: (kiln_ast::fp::FpOverride, Vec<kiln_ast::fp::FpOverride>),
     pub(crate) scopes: scope::ScopeStack,
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
@@ -718,23 +705,8 @@ pub struct Sema<'a, 'sm> {
     /// linkage (clang pushes the invalid out-of-line declaration on the
     /// block's scope chain; WP-235).
     pub(crate) dropped_qualified_locals: kiln_source::fx::FxHashSet<DeclId>,
-    /// The `#pragma GCC visibility` stack (clang `VisContext`): a pushed
-    /// visibility (0 default, 1 hidden, 2 protected) and the pragma's
-    /// location, or `None` for a namespace with a visibility attribute,
-    /// which suspends the pragma in its body (spec/sema.md §4.5).
-    pub(crate) vis_stack: Vec<Option<(u32, Loc)>>,
-    /// The open namespace definitions that pushed a `None` entry.
+    /// The open namespace definitions that pushed a `None` entry on `vis_stack`.
     pub(crate) vis_namespaces: Vec<DeclId>,
-    /// The `#pragma weak` pragmas that preceded any declaration of their
-    /// identifier (clang `WeakUndeclaredIdentifiers`).
-    pub(crate) weak_pending: Vec<pragma_names::WeakPending>,
-    /// The `#pragma redefine_extname` pragmas that preceded any
-    /// declaration of their identifier (clang
-    /// `ExtnameUndeclaredIdentifiers`).
-    pub(crate) extname_pending: Vec<pragma_names::ExtnamePending>,
-    /// The `#pragma clang attribute push` groups, innermost last (clang
-    /// `PragmaAttributeStack`).
-    pub(crate) pragma_attrs: Vec<pragma_attr::PragmaAttrGroup>,
     /// Functions declared with a parameter that needed the missing-
     /// `typename` recovery: no qualified redeclaration matches them
     /// (spec/sema-templates.md, clang's invalid declaration).
@@ -1031,6 +1003,10 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The written-reference owner while deducing an alias guide.
+    pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// Live-cache provenance for alias substitution and constraints.
+    pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
     /// marks off.
     pub(crate) lmarks: written_marks::LookupMarks,
@@ -1055,11 +1031,10 @@ pub struct Sema<'a, 'sm> {
     /// proves a failed instantiation step was diagnosed
     /// ([`Sema::failure_mark`]; spec/sema-templates.md §4.6, WP-1054).
     pub(crate) failures: std::cell::Cell<u64>,
-    /// The depth of GNU `__extension__` the parser is inside: while it
-    /// is positive, [`Sema::emit`] drops extension diagnostics (the ones
-    /// `-pedantic` turns on; clang's `ExtensionRAIIObject` and
-    /// `AllExtensionsSilenced`). Only the parse is covered: a template
-    /// instantiated later reports them again, as clang does
+    /// The parser's nesting depth of GNU `__extension__`. It silences
+    /// default-off extension diagnostics in this scope (clang's
+    /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
+    /// Substitution failures still reach the active SFINAE trap
     /// (spec/parse.md "`__extension__`").
     pub extensions_silenced: std::cell::Cell<u32>,
     /// The designator warnings of a braced list checked in a template
@@ -1672,9 +1647,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             diags,
             target,
             abi,
-            layout_cache: kiln_abi::LayoutCache::default(),
+            layout_cache: layout::SealedLayoutCache::default(),
             sections: kiln_source::fx::FxHashMap::default(),
-            clang_sections: section::ClangSections::default(),
+            ambient: ambient::Ambient::default(),
             no_sanitize_not_global: kiln_source::fx::FxHashMap::default(),
             attr_spellings: kiln_source::fx::FxHashMap::default(),
             traits: templ::builtins::TraitState::default(),
@@ -1738,8 +1713,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             redecl_index: overload::redecl_index::RedeclIndex::default(),
             explicit_memo: templ::explicit_memo::ExplicitMemo::default(),
             permissive: false,
-            glibc_float128_alias: false,
-            reverted_traits: Vec::new(),
             cfg_out: String::new(),
             cfg_max_elems: cfg::DEFAULT_MAX_ELEMS,
             cfg_body: cfg::BodyCfg::default(),
@@ -1747,9 +1720,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
-            pack: pragma_pack::PackStack::default(),
-            ms_struct_pragma: false,
-            fp_pragma: (kiln_ast::fp::FpOverride::NONE, Vec::new()),
             scopes: scope::ScopeStack::from(vec![scope::Scope {
                 first_decl: 0,
                 ..scope::Scope::new(ScopeKind::TranslationUnit, Some(tu))
@@ -1782,11 +1752,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             local_externs: Vec::new(),
             c_param_tags: Vec::new(),
             dropped_qualified_locals: kiln_source::fx::FxHashSet::default(),
-            vis_stack: Vec::new(),
             vis_namespaces: Vec::new(),
-            weak_pending: Vec::new(),
-            extname_pending: Vec::new(),
-            pragma_attrs: Vec::new(),
             missing_typename_fns: kiln_source::fx::FxHashSet::default(),
             extern_c: kiln_source::fx::FxHashMap::default(),
             oven: Some(Box::new(Oven::new(Budget::default()))),
@@ -1852,6 +1818,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            alias_guide_scope: None,
+            written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
@@ -2070,20 +2038,32 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// here` note (spec/sema-class.md §4.5) goes first, as the innermost
     /// code-synthesis context.
     pub fn emit(&self, mut d: Diag) {
+        // Clang classifies substitution failures before diagnostic
+        // suppression. Outside that path, __extension__ silences only
+        // extensions disabled by default, even if flags enable them.
         if self.extensions_silenced.get() > 0
-            && d.id().is_some_and(|id| id.class() == kiln_diag::DiagClass::Extension)
+            && d.id().is_some_and(|id| {
+                id.kind() == DiagKind::Extension && !(is_sfinae_failure(id) && self.sfinae_traps())
+            })
         {
             return;
         }
         if d.id().is_some_and(|id| {
-            id.class() == kiln_diag::DiagClass::Error
-                || id.is_default_error()
-                || is_sfinae_failure(id)
-                || self.diags.severity_at(id, d.loc()) >= kiln_diag::Severity::Error
+            id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
         }) {
             self.failures.set(self.failures.get() + 1);
             for &o in self.omitted_inits.iter().rev() {
                 d = d.with_note(self.omitted_init_note(o));
+            }
+            if let Some(frame) = self.inst.stack.frames.last() {
+                for &(shape, loc) in frame.cwg1558_clang_notes.iter().rev() {
+                    d = d.with_note(Diag::text_note(
+                        format!(
+                            "instantiation-dependent {shape} operand is substituted per CWG 1558 (clang accepts this)"
+                        ),
+                        Span::empty(loc),
+                    ));
+                }
             }
         }
         // The overload candidates' notes go with the error they explain,
@@ -2114,10 +2094,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         {
             // Dedup is per instantiation (spec/diag.md §7.4).
             d = d.context(self.inst.stack.context_key());
-            let sev = self.diags.severity_at(id, d.loc());
+            let hard_error = id.class() == DiagClass::Error;
             // clang's `NoSFINAE` errors (`SFINAE_Report`) print even in
             // a SFINAE context, with the context notes.
-            if self.sfinae_traps() && !is_sfinae_report(id) && !self.host_failure_escapes(sev) {
+            if self.sfinae_traps()
+                && !is_sfinae_report(id)
+                && !(hard_error && self.host_failure_escapes())
+            {
                 if self.inst.suppress_access.get() && is_access_error(id) {
                     if let Some(s) = self.inst.sfinae.borrow_mut().last_mut()
                         && s.first.is_none()
@@ -2126,12 +2109,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                     }
                     return;
                 }
-                // A warning that is an error only through `-Werror` is
-                // still a warning here (clang's SFINAE response follows
-                // the diagnostic's class, not its mapped severity).
-                let failure = (sev >= kiln_diag::Severity::Error
-                    && (id.class() != kiln_diag::DiagClass::Warning || id.is_default_error()))
-                    || is_sfinae_failure(id);
+                // Clang's SFINAE response is fixed by the diagnostic ID.
+                let failure = hard_error || is_sfinae_failure(id);
                 if failure && let Some(s) = self.inst.sfinae.borrow_mut().last_mut() {
                     s.errors += 1;
                     if s.first.is_none() {
@@ -2171,16 +2150,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         d.emit(self.diags);
     }
 
-    /// Whether an error of severity `sev` emitted in a SFINAE context
-    /// reports a constant evaluation that failed at a host call there
+    /// Whether a hard error emitted in a SFINAE context reports a
+    /// constant evaluation that failed at a host call there
     /// (`Sema::note_host_failure_in_sfinae`, WP-2501): it prints, with
     /// the context notes, as clang's `SFINAE_Report` errors do, and the
     /// mark (`SfinaeState::host_failure` of the innermost SFINAE context)
     /// is spent; it ends with its context.
-    fn host_failure_escapes(&self, sev: kiln_diag::Severity) -> bool {
-        if sev < kiln_diag::Severity::Error {
-            return false;
-        }
+    fn host_failure_escapes(&self) -> bool {
         match self.inst.sfinae.borrow_mut().last_mut() {
             Some(s) if s.host_failure => {
                 s.host_failure = false;
@@ -2752,13 +2728,16 @@ fn is_access_error(id: DiagId) -> bool {
 /// scalar initializer and brace elision in a designated initializer
 /// (clang 19 marks each `SFINAEFailure`, WP-1236). So is a qualified
 /// injected-class-name taken for its type or template despite the
-/// `typename`/`template` keyword ([class.qual]/2, WP-1889).
+/// `typename`/`template` keyword ([class.qual]/2, WP-1889). Clang also
+/// marks C++17 bool increment ([expr.pre.incr]/1) and the C++11
+/// extension converting a string literal to `char*` (WP-4084).
 fn is_sfinae_failure(id: DiagId) -> bool {
     matches!(
         id,
         DiagId::sema_cce_narrowing_value
             | DiagId::sema_designated_init_brace_elision
             | DiagId::sema_designated_init_reordered
+            | DiagId::sema_increment_bool
             | DiagId::sema_init_list_constant_narrowing
             | DiagId::sema_init_list_constant_narrowing_const_reference
             | DiagId::sema_init_list_type_narrowing
@@ -2771,5 +2750,6 @@ fn is_sfinae_failure(id: DiagId) -> bool {
             | DiagId::sema_ovl_ambiguous_reversed_operator
             | DiagId::sema_ovl_rewrite_equalequal_not_bool_ext
             | DiagId::sema_qualified_ctor_name_despite_keyword
+            | DiagId::sema_writable_string_conversion
     )
 }

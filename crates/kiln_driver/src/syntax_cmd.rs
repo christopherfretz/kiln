@@ -389,6 +389,7 @@ impl SyntaxJob<'_> {
             complex_promoted: a.complex_promoted(),
             sve: feats.sve,
             sve_vector_bits: feats.sve_vector_bits,
+            availability_target: crate::toolchain::availability_target(a.target.as_deref()),
             aarch64_cpu_valid: crate::features::aarch64_attr_cpu_valid,
             target_features: if x86 { Vec::new() } else { feats.extra.clone() },
             x86_features: if x86 { feats.extra.clone() } else { Vec::new() },
@@ -536,6 +537,8 @@ impl SyntaxJob<'_> {
             return;
         };
         let Some(target) = self.target(engine) else { return };
+        let search_identity = hooks.is_some().then(|| inputs.list.identity_text());
+        let search_identity = search_identity.as_deref().unwrap_or("");
         if let Some(restore) = restore {
             // WP-1383: the prefix's state restored.
             let Some(parts) =
@@ -564,7 +567,7 @@ impl SyntaxJob<'_> {
             restore.timer.mark("continue");
             restore.timer.report();
             crate::pch_snapshot::phase("restore and main file with end of unit");
-            let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks };
+            let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
             self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
             return;
         }
@@ -594,7 +597,7 @@ impl SyntaxJob<'_> {
             limits,
             crate::host_test::handler(a),
         );
-        let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks };
+        let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
         self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
     }
 
@@ -624,6 +627,7 @@ impl SyntaxJob<'_> {
             events: crate::front_end::SearchEvents::default(),
             overlay: None,
             overlay_failures: Vec::new(),
+            fixed_date_time: None,
         };
         let (pp, _) =
             job.build_preprocessor_with(sm, engine, interner, inputs, true, Some(&hooks))?;
@@ -675,7 +679,7 @@ impl SyntaxJob<'_> {
         // From the run's environment, not the process's (spec/driver.md
         // "Front-end library entry").
         tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
-        let Finish { interner, popts, verify, dump_opts, hooks } = fin;
+        let Finish { interner, popts, verify, dump_opts, hooks, search_identity } = fin;
         let entry = hooks.is_some() || a.no_side_outputs;
         job.note_image_imports(&pp);
         if engine.error_count() == 0 && !entry {
@@ -699,6 +703,8 @@ impl SyntaxJob<'_> {
                 lang: &job.std,
                 popts,
                 main: main_id,
+                args: job.args,
+                search_identity,
             };
             h.see(&unit, &mut pp);
         }
@@ -736,6 +742,9 @@ impl SyntaxJob<'_> {
         result.output.push_str(&tu.cfg_dump);
         if a.dump_written_refs {
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+        }
+        if a.dump_written_ref_census {
+            result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
         }
         if a.decl_extents {
             self.verify_decl_extents(&tu.ast, result);
@@ -803,6 +812,7 @@ struct Finish<'f, 'h, 'sm> {
     verify: Option<&'f Rc<RefCell<Verifier<'sm>>>>,
     dump_opts: Option<DumpOptions<'sm>>,
     hooks: Option<&'f mut Hooks<'h>>,
+    search_identity: &'f str,
 }
 
 impl SyntaxJob<'_> {

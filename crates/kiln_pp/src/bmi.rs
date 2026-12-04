@@ -27,10 +27,11 @@ use crate::include::IncludeKind;
 pub const MAGIC: [u8; 8] = *b"KILNBMI\0";
 /// The first 4 bytes of a clang module file (an AST file).
 pub const CLANG_MAGIC: [u8; 4] = *b"CPCH";
-/// The layout version this reader accepts and this writer produces.
-/// Version 2 (WP-3875): each [`CapsuleFile`] carries the exporter's absolute
-/// `disk_path` alongside its spelled `path` and text.
-pub const FORMAT_VERSION: u32 = 2;
+/// The layout version this writer produces. Version 3 (WP-4188) adds an
+/// optional input digest for header-unit constant reuse; the reader also
+/// accepts version 2.
+pub const FORMAT_VERSION: u32 = 3;
+const FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE: u32 = 2;
 /// The kind byte of a source capsule.
 pub const KIND_CAPSULE: u8 = 1;
 /// The kind byte of a capsule followed by sections (spec/modules.md
@@ -135,7 +136,8 @@ pub struct IncludeHit {
     pub system: bool,
     /// [`crate::ResolvedInclude::extern_c`].
     pub extern_c: bool,
-    /// [`crate::ResolvedInclude::path`].
+    /// The path joined with the requested directory spelling, or
+    /// [`crate::ResolvedInclude::path`] when there is no alternate spelling.
     pub path: Option<String>,
 }
 
@@ -200,6 +202,10 @@ pub struct Capsule {
     pub module: String,
     /// The unit's kind.
     pub kind: UnitKind,
+    /// The header unit's feature-query and lexical configuration, when
+    /// its producer observed no run-varying preprocessing input. Older
+    /// capsules carry no evidence.
+    pub header_input_digest: Option<u64>,
     /// The `<built-in>` buffer of the compile that wrote it.
     pub predefines: String,
     /// The flags fingerprint: (key, effective flag spelling) pairs.
@@ -661,6 +667,7 @@ pub fn write(c: &Capsule) -> Vec<u8> {
     w.str(&c.sha);
     w.str(&c.module);
     w.u8(c.kind.code());
+    w.opt_u64(c.header_input_digest);
     w.str(&c.predefines);
     w.pairs(&c.fingerprint);
     w.pairs(&c.imports);
@@ -993,7 +1000,7 @@ impl R<'_> {
 
 /// Checks the magic and the format version of the `len`-byte module file
 /// `src`.
-fn prefix(src: &mut dyn io::Read, len: u64) -> Res<R<'_>> {
+fn prefix(src: &mut dyn io::Read, len: u64) -> Res<(R<'_>, u32)> {
     let mut p = [0u8; PREFIX_LEN];
     let have = usize::try_from(len.min(PREFIX_LEN as u64)).unwrap_or(PREFIX_LEN);
     if src.read_exact(&mut p[..have]).is_err() {
@@ -1006,19 +1013,20 @@ fn prefix(src: &mut dyn io::Read, len: u64) -> Res<R<'_>> {
         return corrupt("truncated");
     }
     let format = u32::from_le_bytes([p[8], p[9], p[10], p[11]]);
-    if format != FORMAT_VERSION {
+    if format != FORMAT_VERSION && format != FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE {
         return Err(BmiError::Format(format));
     }
     if p[12] != KIND_CAPSULE && p[12] != KIND_SECTIONS {
         return corrupt("unknown module file kind");
     }
-    Ok(R {
+    let reader = R {
         kind: p[12],
         src,
         left: len - (PREFIX_LEN + 8) as u64,
         sum: fnv(FNV_OFFSET, &p),
         track: true,
-    })
+    };
+    Ok((reader, format))
 }
 
 fn header(r: &mut R<'_>) -> Res<Header> {
@@ -1043,8 +1051,62 @@ fn header(r: &mut R<'_>) -> Res<Header> {
 /// format, or whose header is malformed.
 pub fn peek(bytes: &[u8]) -> Result<Header, BmiError> {
     let mut src = bytes;
-    let mut r = prefix(&mut src, bytes.len() as u64)?;
+    let (mut r, _) = prefix(&mut src, bytes.len() as u64)?;
     header(&mut r)
+}
+
+/// Streaming 128-bit FNV-1a reader that records the exact byte count and
+/// content digest of the bytes actually read from the underlying stream.
+struct Fnv1a128Reader<R> {
+    inner: R,
+    size: u64,
+    digest: u128,
+}
+
+impl<R> Fnv1a128Reader<R> {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+    fn new(inner: R) -> Self {
+        Self { inner, size: 0, digest: Self::OFFSET }
+    }
+}
+
+impl<R: io::Read> io::Read for Fnv1a128Reader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.size = self.size.saturating_add(n as u64);
+        for &b in &buf[..n] {
+            self.digest = (self.digest ^ u128::from(b)).wrapping_mul(Self::PRIME);
+        }
+        Ok(n)
+    }
+}
+
+/// Reads a module file held in memory and returns `(capsule, size, fnv1a_128)`
+/// computed directly over `bytes`.
+///
+/// # Errors
+/// As [`read_from`].
+pub fn read_with_digest(bytes: &[u8]) -> Result<(Capsule, u64, u128), BmiError> {
+    let mut src = Fnv1a128Reader::new(bytes);
+    let cap = read_from(&mut src, bytes.len() as u64)?;
+    Ok((cap, src.size, src.digest))
+}
+
+/// Reads the module file at `path` as it streams in ([`read_from`]), returning
+/// `(capsule, size, fnv1a_128)` computed directly over the bytes actually read
+/// (zero second disk read / zero TOCTOU window).
+///
+/// # Errors
+/// As [`read_from`]; a file that cannot be opened is
+/// [`BmiError::Corrupt`] ("unreadable").
+pub fn read_file_with_digest(path: &Path) -> Result<(Capsule, u64, u128), BmiError> {
+    let Ok(f) = std::fs::File::open(path) else { return corrupt("unreadable") };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return corrupt("unreadable") };
+    let mut src = Fnv1a128Reader::new(io::BufReader::with_capacity(64 * 1024, f));
+    let cap = read_from(&mut src, len)?;
+    Ok((cap, src.size, src.digest))
 }
 
 /// Reads a module file held in memory. Total: every malformed input is
@@ -1080,8 +1142,8 @@ pub fn read_file(path: &Path) -> Result<Capsule, BmiError> {
 /// truncated or malformed body, an out-of-range file index or trailing
 /// bytes.
 pub fn read_from(src: &mut dyn io::Read, len: u64) -> Result<Capsule, BmiError> {
-    let mut r = prefix(src, len)?;
-    let body = body(&mut r);
+    let (mut r, format) = prefix(src, len)?;
+    let body = body(&mut r, format);
     let sum_ok = match r.checksum_ok() {
         Ok(ok) => ok,
         // A body error found before the file ran short explains it best.
@@ -1095,8 +1157,13 @@ pub fn read_from(src: &mut dyn io::Read, len: u64) -> Result<Capsule, BmiError> 
 
 /// Decodes the body after the prefix; on success every body byte has
 /// been read.
-fn body(r: &mut R<'_>) -> Res<Capsule> {
+fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
     let h = header(r)?;
+    let header_input_digest =
+        if format == FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE { None } else { r.opt_u64()? };
+    if header_input_digest.is_some() && h.kind != UnitKind::HeaderUnit {
+        return corrupt("header input evidence on a named module");
+    }
     let predefines = r.str()?;
     let fingerprint = r.pairs()?;
     let imports = r.pairs()?;
@@ -1176,6 +1243,7 @@ fn body(r: &mut R<'_>) -> Res<Capsule> {
         sha: h.sha,
         module: h.module,
         kind: h.kind,
+        header_input_digest,
         predefines,
         fingerprint,
         imports,
@@ -1223,6 +1291,7 @@ mod tests {
             sha: "abc".to_owned(),
             module: "m:p".to_owned(),
             kind: UnitKind::InterfacePartition,
+            header_input_digest: None,
             predefines: "#define __kiln__ 1\n".to_owned(),
             fingerprint: vec![("std".into(), "-std=c++20".into())],
             imports: vec![("n".into(), "n.pcm".into())],
@@ -1313,6 +1382,26 @@ mod tests {
         let mut b = write(&sample());
         b[8] = 9;
         assert_eq!(read(&b), Err(BmiError::Format(9)));
+    }
+
+    #[test]
+    fn header_input_evidence_round_trips_and_v2_has_none() {
+        let mut c = sample2();
+        c.module = "\"/proj/h.h".to_owned();
+        c.kind = UnitKind::HeaderUnit;
+        c.header_input_digest = Some(0x7654_3210_fedc_ba98);
+        let bytes = write(&c);
+        assert_eq!(read(&bytes), Ok(c.clone()));
+
+        let flag = PREFIX_LEN + 3 * 4 + c.version.len() + c.sha.len() + c.module.len() + 1;
+        let mut previous = bytes[..bytes.len() - 8].to_vec();
+        assert_eq!(previous[flag], 1);
+        previous.drain(flag..flag + 9);
+        previous[8..12].copy_from_slice(&FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE.to_le_bytes());
+        previous.extend_from_slice(&checksum(&previous).to_le_bytes());
+        assert_eq!(peek(&previous).unwrap().kind, UnitKind::HeaderUnit);
+        c.header_input_digest = None;
+        assert_eq!(read(&previous), Ok(c));
     }
 
     /// Every truncation and every single-byte flip is an error, never a

@@ -463,6 +463,10 @@ pub struct TemplateTables {
     /// `N <class> F <name>`, spec/abi.md §"Member-like constrained
     /// friends"; WP-1146).
     pub member_like_friend: ColdMap<DeclId, DeclId>,
+    /// Unnamed local classes (canonical first `DeclId`s in a `ListId`) whose
+    /// typedef/alias linkage name is suppressed while mangling eligible
+    /// symbols of an instantiated function or variable (WP-4263).
+    pub anon_window_tags: ColdMap<DeclId, ListId>,
     /// Set by sema right before it creates a template's pattern: the next
     /// declaration the builder adds is neither a member nor a name (its
     /// template decl is both, [`AstBuilder::template_decl`]).
@@ -633,6 +637,7 @@ impl Default for TemplateTables {
             unresolved_found: ColdMap::new("unresolved_found"),
             ttp_owner: ColdMap::new("ttp_owner"),
             member_like_friend: ColdMap::new("member_like_friend"),
+            anon_window_tags: ColdMap::new("anon_window_tags"),
             expr_nns: ColdMap::new("expr_nns"),
             oper_lookups: crate::oper_lookup::OperLookups::new(),
             pattern_next: false,
@@ -1017,6 +1022,26 @@ impl TemplateTables {
         self.param_object_values.get(&d).copied()
     }
 
+    /// True if no entity has suppressed unnamed-local-class window tags
+    /// (O(1) fast path for the mangler, WP-4263).
+    pub fn anon_window_tags_empty(&self) -> bool {
+        self.anon_window_tags.is_empty()
+    }
+
+    /// The `ListId` of suppressed unnamed-local-class `DeclId`s for
+    /// canonical entity `first`, if any (WP-4263).
+    pub fn anon_window_tags_of(&self, first: DeclId) -> Option<ListId> {
+        self.anon_window_tags.get(first).copied()
+    }
+
+    /// Records or updates the suppressed unnamed-local-class `ListId` for
+    /// canonical entity `first` (WP-4263).
+    pub fn set_anon_window_tags(&mut self, first: DeclId, tags: ListId) {
+        if !self.anon_window_tags.refine(first, tags) {
+            let _ = self.anon_window_tags.insert(first, tags);
+        }
+    }
+
     /// `h` with `DEPENDENT_CTX` added while inside a template.
     pub(crate) fn dependent_head(&self, mut h: DeclHead) -> DeclHead {
         if self.dependent_depth > 0 {
@@ -1066,6 +1091,7 @@ impl HeapSize for TemplateTables {
         r.push(self.pseudo_dtor_first.mem_row());
         r.push(self.template_kw.mem_row());
         r.push(self.unresolved_found.mem_row());
+        r.push(self.anon_window_tags.mem_row());
         r.push(self.expr_nns.mem_row());
         self.oper_lookups.mem_rows(&mut r);
         r.push(MemRow::of_vec("templ.specs", &self.specs));
@@ -1351,15 +1377,18 @@ impl Ast {
         }
     }
 
-    /// Whether variable `v`, declared without an initializer, is an
-    /// explicit specialization of a static data member or of a static data
-    /// member template, which is then a declaration, not a definition
-    /// ([temp.expl.spec]/14; clang `VarDecl::isThisDeclarationADefinition`
-    /// returns `DeclarationOnly`): `template<> int C<char>::n;` and
-    /// `template<> const int S::v<int>;` are neither default-initialized
-    /// nor emitted, and a later one with an initializer defines them.
+    /// Whether variable `v`, declared outside its class without an
+    /// initializer, is an explicit specialization of a static data member
+    /// or of a static data member template, which is then a declaration,
+    /// not a definition ([temp.expl.spec]/14; clang
+    /// `VarDecl::isThisDeclarationADefinition` returns `DeclarationOnly`):
+    /// `template<> int C<char>::n;` and `template<> const int S::v<int>;`
+    /// are neither default-initialized nor emitted, and a later one with an
+    /// initializer defines them. An in-class specialization (CWG 727, e.g.
+    /// `template<> constexpr int v<int>;`) follows the ordinary in-class
+    /// static member rules instead (`inline`/`constexpr` defines).
     pub fn is_member_spec_declaration(&self, v: DeclId) -> bool {
-        if self.decls.var(v).is_none_or(|x| x.init.is_some()) {
+        if self.is_in_class_static(v) || self.decls.var(v).is_none_or(|x| x.init.is_some()) {
             return false;
         }
         let in_record = self
@@ -1393,15 +1422,52 @@ impl Ast {
     }
 
     /// The pattern of a class-scope explicit specialization redeclared
-    /// by instantiating its enclosing class ([temp.expl.spec]/2, CWG 727).
-    /// A written explicit specialization points to itself.
-    pub fn class_scope_specialization_pattern(&self, class: DeclId) -> Option<DeclId> {
-        let first = self.first(class);
+    /// by instantiating its enclosing class ([temp.expl.spec]/2, CWG 727),
+    /// for a member class, function, or variable template specialization
+    /// (e.g. `O<char>::I<int>`, `O<char>::mt<int>()`, `Q<char>::v<int>`).
+    /// A user-written explicit specialization points to itself (for a class
+    /// or variable) or to its template (for a function), returning `None`.
+    pub fn class_scope_specialization_pattern(&self, d: DeclId) -> Option<DeclId> {
+        let first = self.first(d);
         let (_, info) = self.spec_info(first)?;
         (info.kind == SpecKind::ExplicitSpecialization
-            && self.decls.get(first).kind() == DeclKind::CXXRecord
-            && info.from != first)
-            .then_some(info.from)
+            && info.from != first
+            && !is_template_kind(self.decls.get(info.from).kind()))
+        .then_some(info.from)
+    }
+
+    /// Whether `d` (`TemplLinkKind::MemberOfSpecialization`) has a
+    /// user-written out-of-class definition (e.g. `int O<char>::I<int>::nf() {}`,
+    /// `int O<char>::I<int>::sd = 4;`, `struct O<char>::I<int>::Inner { ... };`,
+    /// `[temp.expl.spec]/5`): a member of an instantiated class-scope explicit
+    /// specialization defined at namespace scope without `template<>`. Such a
+    /// definition is an ordinary non-template definition, not instantiated from
+    /// a pattern and not governed by an enclosing explicit instantiation.
+    pub fn has_written_out_of_class_member_def(&self, d: DeclId) -> bool {
+        use crate::decl::{Defaulted, PayloadClass};
+        let first = self.first(d);
+        if self.member_spec_info(first).is_none() {
+            return false;
+        }
+        let owner = self.decls.get(first).ctx();
+        self.redecls_of(first).any(|r| {
+            r != first
+                && self.decls.lexical_ctx(r) != owner
+                && self.decls.get(r).misc().friend() == FriendKind::None
+                && self.instantiated_from(r).is_none()
+                && match self.decls.get(r).kind() {
+                    DeclKind::Var => !self.is_in_class_static(r) && self.is_var_definition(r),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+                        self.definition(first) == Some(r)
+                    }
+                    k if k.payload() == PayloadClass::Function => {
+                        self.decls.function(r).is_some_and(|f| {
+                            f.body.is_some() || f.spec.defaulted() == Defaulted::Explicit
+                        })
+                    }
+                    _ => false,
+                }
+        })
     }
 
     /// Whether `d`, or the pattern it was instantiated from (through
@@ -1438,11 +1504,34 @@ impl Ast {
         self.governing_explicit_inst(d).map(|(_, k)| k)
     }
 
+    /// [`Self::governing_explicit_inst_kind`] at `-fclang-compat=<clang_compat>`.
+    pub fn governing_explicit_inst_kind_compat(
+        &self,
+        d: DeclId,
+        clang_compat: u32,
+    ) -> Option<SpecKind> {
+        self.governing_explicit_inst_compat(d, clang_compat).map(|(_, k)| k)
+    }
+
     /// [`Self::governing_explicit_inst_kind`] with the declaration whose
     /// kind it is: `d`'s first declaration, or the enclosing class
     /// specialization (or member class) whose explicit instantiation
     /// covers it.
     pub fn governing_explicit_inst(&self, d: DeclId) -> Option<(DeclId, SpecKind)> {
+        self.governing_explicit_inst_compat(d, 22)
+    }
+
+    /// [`Self::governing_explicit_inst`] at `-fclang-compat=<clang_compat>`:
+    /// clang 19's `InstantiateClassMembers` governed class-scope explicit
+    /// specializations of member function templates under an enclosing
+    /// class's explicit instantiation, whereas clang 22 leaves them out
+    /// ([temp.explicit]/10). Member variable template specializations are
+    /// left out in both.
+    pub fn governing_explicit_inst_compat(
+        &self,
+        d: DeclId,
+        clang_compat: u32,
+    ) -> Option<(DeclId, SpecKind)> {
         let first = self.first(d);
         let explicit = |k: SpecKind| match k {
             SpecKind::ExplicitInstantiationDeclaration
@@ -1451,8 +1540,51 @@ impl Ast {
             _ => None,
         };
         let with = |x: DeclId, k: Option<SpecKind>| k.map(|k| (x, k));
+        let enclosing = |mut ctx: Option<DeclId>| {
+            while let Some(c) = ctx {
+                if !matches!(
+                    self.decls.get(c).kind(),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                ) {
+                    break;
+                }
+                if self.member_spec_info(c).is_some()
+                    && (self.excluded_from_explicit_instantiation(c)
+                        || self.has_written_out_of_class_member_def(c))
+                {
+                    return None;
+                }
+                // An ordinary specialization of a member template
+                // governs its own members ([temp.explicit]/10; WP-812).
+                // A class-scope explicit specialization redeclared
+                // with its enclosing class inherits that class's kind.
+                if let Some((_, s)) = self.spec_info(c) {
+                    if s.kind != SpecKind::ExplicitSpecialization
+                        || self.class_scope_specialization_pattern(c).is_none()
+                    {
+                        return with(self.first(c), explicit(s.kind).flatten());
+                    }
+                    if self.excluded_from_explicit_instantiation(c) {
+                        return None;
+                    }
+                }
+                if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
+                    return with(self.first(c), k);
+                }
+                ctx = self.decls.get(c).ctx();
+            }
+            None
+        };
         match self.templ_link(first).get() {
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
+                if self
+                    .templates
+                    .member_spec(i)
+                    .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
+                    || self.has_written_out_of_class_member_def(first)
+                {
+                    return None;
+                }
                 if let Some(k) = self.templates.member_spec(i).and_then(|m| explicit(m.kind)) {
                     return with(first, k);
                 }
@@ -1466,42 +1598,18 @@ impl Ast {
                 {
                     return None;
                 }
-                let mut ctx = self.decls.get(first).ctx();
-                while let Some(c) = ctx {
-                    if !matches!(
-                        self.decls.get(c).kind(),
-                        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
-                    ) {
-                        break;
-                    }
-                    if self.member_spec_info(c).is_some()
-                        && self.excluded_from_explicit_instantiation(c)
-                    {
-                        return None;
-                    }
-                    // An ordinary specialization of a member template
-                    // governs its own members ([temp.explicit]/10; WP-812).
-                    // A class-scope explicit specialization redeclared
-                    // with its enclosing class inherits that class's kind.
-                    if let Some((_, s)) = self.spec_info(c) {
-                        if s.kind != SpecKind::ExplicitSpecialization
-                            || self.class_scope_specialization_pattern(c).is_none()
-                        {
-                            return with(self.first(c), explicit(s.kind).flatten());
-                        }
-                        if self.excluded_from_explicit_instantiation(c) {
-                            return None;
-                        }
-                    }
-                    if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
-                        return with(self.first(c), k);
-                    }
-                    ctx = self.decls.get(c).ctx();
-                }
-                None
+                enclosing(self.decls.get(first).ctx())
             }
             Some((TemplLinkKind::Specialization, _)) => {
-                with(first, self.spec_info(first).and_then(|(_, s)| explicit(s.kind)).flatten())
+                if clang_compat < 22
+                    && self.decls.function(first).is_some()
+                    && self.class_scope_specialization_pattern(first).is_some()
+                    && !self.excluded_from_explicit_instantiation(first)
+                {
+                    enclosing(self.decls.get(first).ctx())
+                } else {
+                    with(first, self.spec_info(first).and_then(|(_, s)| explicit(s.kind)).flatten())
+                }
             }
             _ => None,
         }

@@ -245,14 +245,6 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Whether `stash` holds an error.
-    pub(crate) fn stash_has_error(&self, stash: &[Diag]) -> bool {
-        stash.iter().any(|d| {
-            d.id()
-                .is_some_and(|id| self.diags.severity_at(id, d.loc()) >= kiln_diag::Severity::Error)
-        })
-    }
-
     // -- parameter copies and the promise ------------------------------------------
 
     /// An implicit local variable `name` of type `ty` (clang
@@ -485,7 +477,7 @@ impl Sema<'_, '_> {
                 s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
             });
             self.rollback_token_less(tl);
-            if !self.is_err_expr(x) && !self.stash_has_error(&stash) {
+            if !self.is_err_expr(x) && !stash.has_error() {
                 let v = self.coro_var("__promise", ty, floc, InitStyle::Call);
                 self.act_on_init(v, Initializer::Paren(args, floc, floc));
                 return Some(v);
@@ -870,8 +862,27 @@ impl Sema<'_, '_> {
         // in a specialization, as the claimant of its initializer.
         let tl = self.ast.written_refs.token_less_mark();
         let claimant = self.written_tl_claimant.take();
+        // In a non-template coroutine whose first `co_await` appears inside
+        // an expansion statement (`template for`), `expansion_element` has
+        // `spec_key` set to the enclosing function; clear it around the
+        // coroutine's own initial/final suspends so their rows stay in the
+        // main table regardless of where the first `co_await` is written
+        // (WP-4313).
+        let saved_spec_key = (self.records_written_refs()
+            && self.ast.written_refs.spec_key().is_some_and(|(_, k)| k == f)
+            && !self.inst.stack.frames.iter().any(|fr| {
+                !matches!(
+                    fr.kind,
+                    crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::LambdaSubstitution
+                )
+            }))
+        .then(|| self.ast.written_refs.set_spec_key(None));
         let init = self.build_suspend(promise, "initial_suspend", 0, floc);
         let fin = init.and_then(|_| self.build_suspend(promise, "final_suspend", 1, floc));
+        if let Some(prev) = saved_spec_key {
+            self.ast.written_refs.set_spec_key(prev);
+        }
         self.written_tl_claimant = claimant;
         if self.records_written_refs() {
             self.ast.written_refs.pin_token_less_since(tl, f);
@@ -1458,7 +1469,7 @@ impl Sema<'_, '_> {
         } else {
             let v = self.coro_var("__coro_gro", gro_ty, floc, InitStyle::C);
             let ((), stash) = self.capturing(|s| s.act_on_init(v, Initializer::Expr(gro)));
-            let failed = self.stash_has_error(&stash);
+            let failed = stash.has_error();
             self.release(stash, Vec::new());
             if failed || self.ast.decls.get(v).has(DeclFlags::INVALID) {
                 return None;

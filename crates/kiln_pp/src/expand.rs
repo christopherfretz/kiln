@@ -247,7 +247,9 @@ impl Preprocessor<'_, '_> {
                 used: Cell::new(false),
                 allow_redef: Cell::new(false),
             };
-            self.macros.map.insert(name, Rc::new(def));
+            let def = Rc::new(def);
+            self.record_macro_event(name, Some(&def), Loc::INVALID);
+            self.macros.map.insert(name, def);
         }
     }
 
@@ -276,6 +278,7 @@ impl Preprocessor<'_, '_> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
         let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        self.record_macro_use(s, t.tok.span.lo);
         self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
             return Some(t);
@@ -316,6 +319,7 @@ impl Preprocessor<'_, '_> {
     fn expand_macro_inner(&mut self, t: PpTok, def: &Def, full: bool) -> Option<PpTok> {
         let parent = if full { self.rec_parent() } else { u32::MAX };
         if let Some(b) = def.builtin {
+            self.macro_history_expansion(t.tok.span, def);
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
             if full {
                 self.rec_builtin = Some((Rc::clone(def), parent));
@@ -349,6 +353,7 @@ impl Preprocessor<'_, '_> {
         };
         let range = Span::new(t.tok.span.lo, end);
         self.callbacks.macro_expands(&t.tok, def, range);
+        self.macro_history_expansion(t.tok.span, def);
         let sol = t.has(TokFlags::START_OF_LINE);
         let ls = t.has(TokFlags::LEADING_SPACE);
         if def.body.is_empty() {
@@ -851,12 +856,23 @@ impl Preprocessor<'_, '_> {
                 let use_pre = self.needs_preexpansion(a.raw(argno));
                 if use_pre {
                     self.pre_expand(a, argno);
-                } else if self.rec_scratch_depth > 0 {
-                    for t in a.raw(argno) {
-                        if let Some(s) = t.ident()
-                            && !t.pf.contains(PpFlags::NO_EXPAND)
-                        {
-                            self.rec_scratch_left(t.tok.span.lo, s, None);
+                } else {
+                    if self.macro_history.is_some() && !self.in_directive {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.macro_history_name(t.tok.span.lo, s);
+                            }
+                        }
+                    }
+                    if self.rec_scratch_depth > 0 {
+                        for t in a.raw(argno) {
+                            if let Some(s) = t.ident()
+                                && !t.pf.contains(PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
+                            }
                         }
                     }
                 }
@@ -1049,6 +1065,7 @@ impl Preprocessor<'_, '_> {
         // The builtin-macro literal table: the first operand that is (or
         // was pasted from) a builtin's result (WP-2821).
         let mut mark = None;
+        let mut shifted = self.is_position_literal(start);
         let mut buf = std::mem::take(&mut self.paste_buf);
         // While recording: the operands' locations before pasting.
         let mut invalid = false;
@@ -1094,6 +1111,7 @@ impl Preprocessor<'_, '_> {
                     .into_iter()
                     .find(|&l| self.builtin_literal_of(l).is_some());
             }
+            shifted |= self.is_position_literal(rhs.tok.span.lo);
             let Some(t) = res else {
                 invalid = true;
                 let l = self.add_exp(op.lo, 2, cx.exp, ExpansionKind::Macro { name: cx.name_span });
@@ -1139,6 +1157,12 @@ impl Preprocessor<'_, '_> {
             self.inherit_builtin_literal(l, &[m]);
         }
         lhs.tok.span = Span::new(l, l.with_offset(len));
+        if shifted {
+            self.note_position_paste(lhs.tok.span);
+        }
+        if let Some(name) = lhs.ident() {
+            self.macro_history_name(l, name);
+        }
         lhs
     }
 
@@ -1219,6 +1243,14 @@ impl Preprocessor<'_, '_> {
             let ops: Vec<Loc> =
                 toks.iter().take_while(|t| !t.is_eof()).map(|t| t.tok.span.lo).collect();
             self.inherit_builtin_literal(r.span.lo, &ops);
+        }
+        if self.macro_history.is_some()
+            && toks
+                .iter()
+                .take_while(|t| !t.is_eof())
+                .any(|t| self.is_position_literal(t.tok.span.lo))
+        {
+            self.note_position_literal(r.span.lo);
         }
         PpTok::new(r)
     }
@@ -1404,6 +1436,22 @@ impl Preprocessor<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn expand_builtin(&mut self, t: PpTok, b: Builtin) -> Option<PpTok> {
         use std::fmt::Write as _;
+        // Header-unit input evidence (spec/modules.md §11.6) covers changes
+        // between runs as well as position changes within a TU.
+        if matches!(
+            b,
+            Builtin::Date
+                | Builtin::Time
+                | Builtin::Timestamp
+                | Builtin::BaseFile
+                | Builtin::File
+                | Builtin::FileName
+                | Builtin::Line
+                | Builtin::IncludeLevel
+                | Builtin::Counter
+        ) {
+            self.note_varying_header_input();
+        }
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();
@@ -1435,6 +1483,10 @@ impl Preprocessor<'_, '_> {
         {
             r.query_begin();
         }
+        // Rule C-pp: classify every builtin exhaustively before entering the
+        // per-builtin arm; every non-`Constant` builtin is recorded centrally
+        // with its expanded-value digest once `text` is produced.
+        let pos_kind = crate::ObservedBuiltinMacroKind::from_position_class(b.position_class());
         match b {
             Builtin::Pragma => return self.handle_pragma_op(t, pending),
             Builtin::Line => {
@@ -1472,7 +1524,13 @@ impl Preprocessor<'_, '_> {
                 self.emit(Diag::new(DiagId::pp_date_time, t.tok.span));
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let ts = self.opts.timestamp.clone().or_else(|| self.file_timestamp());
-                let _ = write!(text, "\"{}\"", ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????"));
+                let spelled = ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????");
+                if let Some(file) = self.cur_file_ref().map(|fr| fr.file)
+                    && !self.timestamp_expansions.iter().any(|(f, s)| *f == file && s == spelled)
+                {
+                    self.timestamp_expansions.push((file, spelled.to_owned()));
+                }
+                let _ = write!(text, "\"{spelled}\"");
             }
             Builtin::IncludeLevel => {
                 let _ = write!(text, "{}", self.include_depth);
@@ -1532,6 +1590,10 @@ impl Preprocessor<'_, '_> {
                 }
             }
         }
+        if let Some(pk) = pos_kind {
+            let digest = crate::preprocessor::fnv1a_64(text.as_bytes());
+            self.record_builtin_use(t.tok.span.lo, pk, digest);
+        }
         let old = self.rec_cur;
         if let Some((def, parent)) = pending {
             let div = self.shadow_builtin(b, seq0);
@@ -1542,6 +1604,9 @@ impl Preprocessor<'_, '_> {
         }
         let mut r = PpTok::new(self.scratch_tok(&text, kind, at, name_span, EntryKind::Builtin));
         self.rec_cur = old;
+        if b.is_position_sensitive() {
+            self.note_position_literal(r.tok.span.lo);
+        }
         // The builtin-macro literal table (WP-2821): the builtins whose
         // value is a property of the place, order or time of the
         // expansion, or of the target; not the feature queries.

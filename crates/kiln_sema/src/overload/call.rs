@@ -106,7 +106,7 @@ impl Sema<'_, '_> {
         let tl = self.token_less_rollback_mark();
         let (r, stash) =
             self.capturing(|s| s.resolve_unresolved_call(retry, args, braced).map(|(e, _)| e));
-        let Some(f) = r.filter(|_| !self.stash_has_error(&stash)).and_then(|e| {
+        let Some(f) = r.filter(|_| !stash.has_error()).and_then(|e| {
             let k = self.ast.exprs.get(e).kind();
             (k == ExprKind::DeclRefExpr).then(|| self.ast.exprs.decl(e))
         }) else {
@@ -167,7 +167,7 @@ impl Sema<'_, '_> {
         self.rollback_token_less(tl);
         self.ovl.lists.truncate(mark);
         let f = match out {
-            OvlOutcome::Success(b) if !self.stash_has_error(&stash) => Some(set.cand(b).func()),
+            OvlOutcome::Success(b) if !stash.has_error() => Some(set.cand(b).func()),
             _ => None,
         };
         self.end_set(set);
@@ -418,14 +418,14 @@ impl Sema<'_, '_> {
             // call's arguments convert to its parameters: a candidate that
             // is not viable leaves the name unresolved, as a set of two
             // does (spec/ast.md §18.9.4).
-            let parked = self.ast.written_refs.take_spec_pending(ule);
+            let parked = self.ast.written_refs.take_spec_outcome(ule);
             let e = self.finish_overload_ref(d, f, naming, n.loc(), nns, ule, true);
-            if let Some((entry, spec)) = parked {
+            if let Some((entry, target)) = parked {
                 self.ovl.single_specs.push(super::SingleWrittenSpec {
                     callee: e,
                     set: ule,
                     entry,
-                    spec,
+                    target,
                     func: d,
                     found: f,
                     naming,
