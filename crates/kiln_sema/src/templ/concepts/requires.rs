@@ -87,9 +87,8 @@ impl Substituter<'_, '_, '_> {
                 // element, or still a pack when its expansion names a
                 // retained level (§7.2, `requires(T... t, U... u)` in a
                 // member template with only `T` known).
-                let r = self.sfinae(body, n.loc(), |s| {
-                    s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
-                });
+                let r =
+                    self.sfinae(body, n.loc(), |s| s.expand_type_pattern(pat, n.loc(), false).ok());
                 match r {
                     Some((Some(Expansion::Elements(v)), Ok(()))) => {
                         let mut decls = Vec::with_capacity(v.len());

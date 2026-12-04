@@ -686,6 +686,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         found
     }
 
+    /// Passes the type spellings of a pattern with no expansion elements.
+    /// A later occurrence of the same interned type has its own token.
+    pub(crate) fn skip_written_types(&self, types: &[QualType], loc: Loc) {
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        for &ty in types {
+            let key = WrittenKey::Type(ty);
+            if self.sema.templ.written_locs.contains_key(&key) {
+                let skipped = self.occurrence(key, loc, true);
+                self.unguess(skipped);
+            }
+        }
+    }
+
     /// Records that the pattern context `pattern` is instantiated as
     /// `inst` (member lookups through it go to `inst`'s member map).
     pub fn map_context(&mut self, pattern: DeclId, inst: DeclId) {
@@ -909,7 +924,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let r = match a.view() {
             ArgView::Type(q) => {
                 let Some(p) = type_pattern(self.sema, q) else { return Ok(None) };
-                match self.expand_pattern_rewrap(None, |s| s.element_ty(p, loc))? {
+                match self.expand_type_pattern(p, loc, true)? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
                         v.into_iter()
@@ -1392,7 +1407,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
         if pack && let Some(pat) = crate::templ::pack::type_pattern(self.sema, t) {
-            let tys = match self.expand_pattern(|s| s.element_ty(pat, loc))? {
+            let tys = match self.expand_type_pattern(pat, loc, false)? {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 crate::templ::pack::Expansion::Unexpanded(x) => {
                     let ty = self.sema.ast.types.pack_expansion(x, None);

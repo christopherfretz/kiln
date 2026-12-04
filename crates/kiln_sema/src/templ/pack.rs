@@ -2,7 +2,8 @@
 //! pattern into its elements ([temp.variadic]/5–8), the length check,
 //! and the per-list helpers the substituter's expansion sites call.
 //!
-//! The packs of a pattern and their lengths are found by a *probe*: the
+//! A type pattern whose packs are all known to be empty is skipped without
+//! substitution. Otherwise the packs and their lengths are found by a *probe*: the
 //! pattern is substituted with no pack index; the first pack argument (or
 //! instantiated function parameter pack) the substitution reaches records
 //! its length and name and stops the probe. Each element is then
@@ -15,12 +16,13 @@ use kiln_ast::QualType;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, TemplateArg, TypeKind, TypeView};
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeKind, TypeView};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::args::ArgLookup;
 use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// The state of the innermost expansion in progress.
@@ -336,6 +338,148 @@ impl Substituter<'_, '_, '_> {
         self.expand_pattern_impl(ellipsis, true, f)
     }
 
+    /// A type expansion can have no elements even when substituting an
+    /// unrelated part of its pattern would fail ([temp.variadic]/7).
+    pub(crate) fn expand_type_pattern(
+        &mut self,
+        pattern: QualType,
+        loc: Loc,
+        rewrap: bool,
+    ) -> SubstResult<Expansion<QualType>> {
+        let outer_used = self.outer_used.get();
+        let mut skipped = Vec::new();
+        if self.sema.has_unexpanded_pack(pattern)
+            && self.empty_type_pattern(pattern, &mut skipped, 0) == Some(true)
+        {
+            self.skip_written_types(&skipped, loc);
+            self.pack.rewrap.clear();
+            return Ok(Expansion::Elements(Vec::new()));
+        }
+        self.outer_used.set(outer_used);
+        self.expand_pattern_impl(None, rewrap, |s| s.element_ty(pattern, loc))
+    }
+
+    /// Some(true) when this subtree names one or more packs, all known
+    /// empty. Some(false) when it names none. Falls back to the ordinary
+    /// probe for retained or non-empty packs and for forms this walk
+    /// cannot inspect. Also gathers the dependent type spellings so the
+    /// written-occurrence cursor can pass them without looking them up.
+    fn empty_type_pattern(
+        &self,
+        q: QualType,
+        skipped: &mut Vec<QualType>,
+        depth: u32,
+    ) -> Option<bool> {
+        let t = &self.sema.ast.types;
+        let flags = t.qflags(q);
+        if !Sema::dependent_flags(flags) {
+            return Some(false);
+        }
+        if depth > 256 {
+            return None;
+        }
+        let depth = depth + 1;
+        match t.view(q.ty()) {
+            TypeView::TemplateTypeParm(d) => {
+                let info = self.sema.ast.template_parm(d)?;
+                if info.pack {
+                    self.empty_pack_argument(info.depth, info.index)
+                } else {
+                    Some(false)
+                }
+            }
+            TypeView::CanonTemplateTypeParm { depth, index, pack } => {
+                if pack {
+                    self.empty_pack_argument(u16::try_from(depth).ok()?, u16::try_from(index).ok()?)
+                } else {
+                    Some(false)
+                }
+            }
+            TypeView::SubstTemplateTypeParmPack { pack, .. } => {
+                (t.args(pack).is_empty() && self.partial_pack.is_none()).then_some(true)
+            }
+            TypeView::TemplateSpecialization { name, args, .. }
+                if !Sema::dependent_flags(t.template_name_flags(name)) =>
+            {
+                self.empty_type_args(args, skipped, depth)
+            }
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                let has_pack = self.empty_type_qualifier(nns, skipped, depth)?
+                    | self.empty_type_args(args, skipped, depth)?;
+                skipped.push(q.without_quals());
+                Some(has_pack)
+            }
+            TypeView::DependentName { nns, .. } => {
+                let has_pack = self.empty_type_qualifier(nns, skipped, depth)?;
+                skipped.push(q.without_quals());
+                Some(has_pack)
+            }
+            TypeView::Pointer(x)
+            | TypeView::LValueRef(x)
+            | TypeView::RValueRef(x)
+            | TypeView::IncompleteArray(x)
+            | TypeView::Paren(x)
+            | TypeView::Atomic(x)
+            | TypeView::ExtQual { base: x, .. } => self.empty_type_pattern(x, skipped, depth),
+            _ => None,
+        }
+    }
+
+    fn empty_pack_argument(&self, depth: u16, index: u16) -> Option<bool> {
+        if self.partial_pack == Some((depth, index)) {
+            return None;
+        }
+        let ArgLookup::Arg(a) = self.lookup(depth, index) else { return None };
+        let ArgView::Pack(l) = a.view() else { return None };
+        self.sema.ast.types.args(l).is_empty().then_some(true)
+    }
+
+    fn empty_type_args(
+        &self,
+        args: ArgListId,
+        skipped: &mut Vec<QualType>,
+        depth: u32,
+    ) -> Option<bool> {
+        let t = &self.sema.ast.types;
+        let mut has_pack = false;
+        for &arg in t.args(args) {
+            has_pack |= match arg.view() {
+                ArgView::Type(q) => self.empty_type_pattern(q, skipped, depth)?,
+                ArgView::Pack(args) if depth <= 256 => {
+                    self.empty_type_args(args, skipped, depth + 1)?
+                }
+                _ if !Sema::dependent_flags(t.arg_flags(arg)) => false,
+                _ => return None,
+            };
+        }
+        Some(has_pack)
+    }
+
+    fn empty_type_qualifier(
+        &self,
+        nns: NnsId,
+        skipped: &mut Vec<QualType>,
+        depth: u32,
+    ) -> Option<bool> {
+        if depth > 256 {
+            return None;
+        }
+        match self.sema.ast.types.nns_view(nns) {
+            Nns::Type { prefix, ty, .. } => {
+                let outer = match prefix {
+                    Some(prefix) => self.empty_type_qualifier(prefix, skipped, depth + 1)?,
+                    None => false,
+                };
+                Some(outer | self.empty_type_pattern(ty, skipped, depth + 1)?)
+            }
+            Nns::Identifier { prefix: Some(prefix), .. } => {
+                self.empty_type_qualifier(prefix, skipped, depth + 1)
+            }
+            Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. } => Some(false),
+            _ => None,
+        }
+    }
+
     fn expand_pattern_impl<T>(
         &mut self,
         ellipsis: Option<Loc>,
@@ -476,36 +620,57 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         items: &[T],
         pattern_of: impl Fn(&Sema<'_, '_>, T) -> Option<T>,
-        mut each: impl FnMut(&mut Self, T) -> SubstResult<T>,
+        each: impl FnMut(&mut Self, T) -> SubstResult<T>,
+        rewrap: impl Fn(&mut Self, T) -> T,
+    ) -> SubstResult<Vec<T>> {
+        self.expand_list_with(
+            items,
+            pattern_of,
+            each,
+            |s, pattern, each| s.expand_pattern_rewrap(None, |s| each(s, pattern)),
+            rewrap,
+        )
+    }
+
+    fn expand_list_with<T: Copy, F: FnMut(&mut Self, T) -> SubstResult<T>>(
+        &mut self,
+        items: &[T],
+        pattern_of: impl Fn(&Sema<'_, '_>, T) -> Option<T>,
+        mut each: F,
+        mut expand: impl FnMut(&mut Self, T, &mut F) -> SubstResult<Expansion<T>>,
         rewrap: impl Fn(&mut Self, T) -> T,
     ) -> SubstResult<Vec<T>> {
         let mut out = Vec::with_capacity(items.len());
-        for &x in items {
-            if let Some(p) = pattern_of(self.sema, x) {
-                match self.expand_pattern_rewrap(None, |s| each(s, p))? {
-                    Expansion::Elements(v) => {
-                        let rw = self.take_rewrap();
-                        for (k, y) in v.into_iter().enumerate() {
-                            out.push(if rw.get(k) == Some(&true) { rewrap(self, y) } else { y });
-                        }
+        for &item in items {
+            let Some(pattern) = pattern_of(self.sema, item) else {
+                out.push(each(self, item)?);
+                continue;
+            };
+            match expand(self, pattern, &mut each)? {
+                Expansion::Elements(elements) => {
+                    let flags = self.take_rewrap();
+                    for (i, element) in elements.into_iter().enumerate() {
+                        out.push(if flags.get(i) == Some(&true) {
+                            rewrap(self, element)
+                        } else {
+                            element
+                        });
                     }
-                    Expansion::Unexpanded(y) => out.push(rewrap(self, y)),
                 }
-            } else {
-                out.push(each(self, x)?);
+                Expansion::Unexpanded(item) => out.push(rewrap(self, item)),
             }
         }
         Ok(out)
     }
 
-    /// Substitutes into a list of types that may contain pack
-    /// expansions.
+    /// Substitutes into a list of types that may contain pack expansions.
     pub fn expand_types(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
-        self.expand_list(
+        self.expand_list_with(
             tys,
             type_pattern,
-            |s, q| s.element_ty(q, loc),
-            |s, q| s.sema.ast.types.pack_expansion(q, None),
+            |s, ty| s.element_ty(ty, loc),
+            |s, pattern, _| s.expand_type_pattern(pattern, loc, true),
+            |s, ty| s.sema.ast.types.pack_expansion(ty, None),
         )
     }
 
@@ -523,7 +688,7 @@ impl Substituter<'_, '_, '_> {
         self.sweep_note_retained(PackOperand::Type(t));
         if self.pack_index.is_some()
             && !from_elements
-            && self.sema.ast.types.qflags(t).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+            && self.sema.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
         {
             self.pack.partial = true;
             return Err(SubstFail);
@@ -881,7 +1046,7 @@ impl Substituter<'_, '_, '_> {
             let at = self.sema.begin_loc(index);
             return Ok(self.sema.act_pack_indexing_type(p, at, index));
         }
-        match self.expand_pattern(|s| s.element_ty(pattern, loc))? {
+        match self.expand_type_pattern(pattern, loc, false)? {
             Expansion::Unexpanded(p) => {
                 let at = self.sema.begin_loc(index);
                 Ok(self.sema.act_pack_indexing_type(p, at, index))
@@ -1063,10 +1228,47 @@ pub(crate) enum PackOperand {
     Expr(ExprId),
     Type(QualType),
     /// A nested-name-specifier (`Ts::` of a using-declarator).
-    Nns(kiln_ast::NnsId),
+    Nns(NnsId),
 }
 
 impl Sema<'_, '_> {
+    /// A type argument expansion in a trailing return type may still
+    /// have a pack to deduce after explicit arguments are substituted.
+    /// A return type with an expression may also name a function
+    /// parameter, whose mapping is made during final substitution.
+    pub(super) fn trailing_type_pack_expansion(&self, ty: QualType) -> bool {
+        self.type_arg_expansion(ty, 0) && !self.ast.types.has_written_exprs(ty)
+    }
+
+    fn type_arg_expansion(&self, ty: QualType, depth: u32) -> bool {
+        let types = &self.ast.types;
+        if depth > 256 || !Self::dependent_flags(types.qflags(ty)) {
+            return false;
+        }
+        match types.view(ty.ty()) {
+            TypeView::PackExpansion { .. } => true,
+            TypeView::TemplateSpecialization { args, .. }
+            | TypeView::DependentTemplateSpecialization { args, .. } => {
+                self.args_type_expansion(args, depth + 1)
+            }
+            TypeView::Pointer(t)
+            | TypeView::LValueRef(t)
+            | TypeView::RValueRef(t)
+            | TypeView::Paren(t)
+            | TypeView::Elaborated { named: t, .. } => self.type_arg_expansion(t, depth + 1),
+            _ => false,
+        }
+    }
+
+    fn args_type_expansion(&self, args: ArgListId, depth: u32) -> bool {
+        depth <= 256
+            && self.ast.types.args(args).iter().any(|arg| match arg.view() {
+                ArgView::Type(ty) => self.type_arg_expansion(ty, depth),
+                ArgView::Pack(args) => self.args_type_expansion(args, depth + 1),
+                _ => false,
+            })
+    }
+
     /// [temp.variadic]/12: an operand that names a pack outside any
     /// expansion is ill-formed. Reports "`what` contains unexpanded
     /// parameter pack 'Ts'" at `at` (clang's `DiagnoseUnexpandedParameterPack`,
@@ -1092,9 +1294,7 @@ impl Sema<'_, '_> {
                 self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
             }
             PackOperand::Type(t) => self.has_unexpanded_pack(t),
-            PackOperand::Nns(n) => {
-                self.ast.types.nns_flags(n).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
-            }
+            PackOperand::Nns(n) => self.ast.types.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK),
         }
     }
 
@@ -1370,7 +1570,7 @@ impl Sema<'_, '_> {
                     out.push(d);
                 }
                 let args = if n.kind() == ExprKind::ConceptSpecializationExpr {
-                    kiln_ast::ids::ArgListId::from_raw(n.b())
+                    ArgListId::from_raw(n.b())
                 } else {
                     self.ast.templates.expr_targs.get(e).copied()
                 };
@@ -1546,7 +1746,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn arg_list_packs(&self, args: kiln_ast::ArgListId, out: &mut Vec<DeclId>, depth: u32) {
+    fn arg_list_packs(&self, args: ArgListId, out: &mut Vec<DeclId>, depth: u32) {
         for &a in self.ast.types.args(args) {
             match a.view() {
                 ArgView::Type(x) => self.type_packs(x, out, depth),
@@ -1558,8 +1758,7 @@ impl Sema<'_, '_> {
 
     /// The packs a nested-name-specifier names (`Ts::` in
     /// `typename Ts::type`), outermost prefix first.
-    fn nns_packs(&self, n: kiln_ast::NnsId, out: &mut Vec<DeclId>, depth: u32) {
-        use kiln_ast::types::{Nns, TypeFlags};
+    fn nns_packs(&self, n: NnsId, out: &mut Vec<DeclId>, depth: u32) {
         let t = &self.ast.types;
         if depth > 256 || !t.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK) {
             return;

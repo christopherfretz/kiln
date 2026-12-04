@@ -872,17 +872,17 @@ impl Sema<'_, '_> {
             } && !fn_has_pack;
             // A call substitutes the leading return type too. clang
             // substitutes a trailing one as well, after the parameter
-            // types; kiln does only when it holds a lambda-expression,
-            // whose closures that substitution numbers (the finished
-            // specialization's are the next numbers: spec/sema-lambda.md
-            // §3.5, WP-1086). Any other is left to the specialization.
+            // types. Check the closures it numbers (§3.5, WP-1086) and
+            // type-only argument expansions, whose packs may still be
+            // open even when they ultimately deduce empty (§7.2).
             let ret = if whole {
                 None
             } else {
                 self.ast.types.proto_of(pfn.ty()).and_then(|p| {
                     let r = p.ret();
                     if p.info().trailing_return() {
-                        self.trailing_return_has_lambda(r).then_some((r, true))
+                        (self.trailing_return_has_lambda(r) || self.trailing_type_pack_expansion(r))
+                            .then_some((r, true))
                     } else {
                         self.is_dependent_type(r).then_some((r, false))
                     }
