@@ -259,14 +259,23 @@ impl Sema<'_, '_> {
     /// `Var` / `ParmVar` declarations with an implicit `AttrKind::UNUSED`,
     /// warning on undeclared, non-variable, or already-used (`-Wused-but-marked-unused`)
     /// arguments in argument order.
+    ///
+    /// Returns every target identifier that did not resolve to a parameter
+    /// (`DeclKind::ParmVar`) or non-`extern` function-local variable
+    /// (`DeclKind::Var` with `decl_in_local_scope` and storage `!= Extern`),
+    /// so the parser records `#pragma unused(...)` as an `ORDERED` pragma
+    /// whenever any target can observe or mutate namespace-scope declarations
+    /// across TU positions (WP-4259).
     pub fn act_on_pragma_unused(
         &mut self,
         pragma_loc: Loc,
         idents: &[(kiln_source::symbol::Symbol, Loc)],
-    ) {
+    ) -> Vec<kiln_source::symbol::Symbol> {
+        let mut non_local = Vec::new();
         for &(sym, id_loc) in idents {
             let found = self.lookup_name(sym, crate::lookup::LookupKind::Ordinary);
             if found.decls.is_empty() {
+                non_local.push(sym);
                 let name = format!("'{}'", self.ast.symbols().as_str(sym));
                 let d = self
                     .diag(DiagId::sema_pragma_unused_undeclared, pragma_loc)
@@ -280,6 +289,17 @@ impl Sema<'_, '_> {
                 let kind = self.ast.decls.get(decl).kind();
                 if matches!(kind, kiln_ast::decl::DeclKind::Var | kiln_ast::decl::DeclKind::ParmVar)
                 {
+                    let is_local = kind == kiln_ast::decl::DeclKind::ParmVar
+                        || (self.decl_in_local_scope(decl)
+                            && !self.ast.is_block_scope_extern(decl)
+                            && self
+                                .ast
+                                .decls
+                                .var(decl)
+                                .is_some_and(|v| v.spec.storage() != VarStorage::Extern));
+                    if !is_local {
+                        non_local.push(sym);
+                    }
                     if self.ast.decls.get(self.ast.first(decl)).has(DeclFlags::USED) {
                         let name = self.name_for_diagnostic(decl);
                         let d = self
@@ -302,9 +322,11 @@ impl Sema<'_, '_> {
                     continue;
                 }
             }
+            non_local.push(sym);
             let d = self.diag(DiagId::sema_pragma_unused_not_var, pragma_loc).allow_duplicate();
             self.emit(d);
         }
+        non_local
     }
 
     /// The `#pragma clang section` attributes of `from` on `to`, an

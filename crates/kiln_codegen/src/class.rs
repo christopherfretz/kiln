@@ -2242,7 +2242,10 @@ impl Cg<'_> {
         let arrow = ast.exprs.get(callee_e).has(ExprFlags::ARROW);
         let args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(e)).collect();
         let qualified = ast.exprs.decl_ref_extra(callee_e).is_some_and(|x| x.qualifier.is_some());
-        self.emit_method_call(e, md, base, arrow, &args, dest, qualified)
+        let outer = self.f.call_expr_loc.replace(ast.exprs.get(callee_e).loc());
+        let r = self.emit_method_call(e, md, base, arrow, &args, dest, qualified);
+        self.f.call_expr_loc = outer;
+        r
     }
 
     /// A call of member function `md` on object `base` (`arrow`: a
