@@ -1100,14 +1100,17 @@ impl Parser<'_, '_> {
     }
 
     /// Applies a `#pragma unused(...)` at the current scope, recording it as an
-    /// `ORDERED` pragma only when applied at namespace scope (in-function
-    /// `#pragma unused(...)` is block-local and must not refuse unrelated
-    /// namespace-scope moves; WP-4259).
+    /// `ORDERED` pragma whenever any target does not resolve to a parameter or
+    /// non-`extern` function-local declaration (including all namespace-scope
+    /// pragmas and in-function / inline-member-body / lambda-initializer
+    /// pragmas referencing namespace-scope, block-scope `extern`, or undeclared
+    /// names; WP-4259). In-function pragmas whose targets all resolve to
+    /// parameters or non-`extern` function-local declarations are not recorded
+    /// so they do not refuse unrelated namespace-scope moves.
     fn apply_pragma_unused(&mut self, loc: Loc, idents: &[(Symbol, Loc)]) {
-        self.s.act_on_pragma_unused(loc, idents);
-        if !self.s.in_local_scope() {
-            let names: Vec<Symbol> = idents.iter().map(|&(sym, _)| sym).collect();
-            self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Unused, &names);
+        let non_local = self.s.act_on_pragma_unused(loc, idents);
+        if !non_local.is_empty() {
+            self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Unused, &non_local);
         }
     }
 

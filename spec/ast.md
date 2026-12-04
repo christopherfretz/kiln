@@ -2253,9 +2253,17 @@ architecture enforcing **Invariant I**:
       body), `run_exact_path` refuses with
       `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`.
     - *`ORDERED` pragmas:* `#pragma weak`, `#pragma redefine_extname`, and
-      namespace-scope `#pragma unused` are recorded in TU translation order;
-      crossing one or naming a declared identifier of a moved declaration
-      refuses with `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
+      `#pragma unused(...)` whenever any target does not resolve to a parameter
+      or non-`extern` function-local declaration (including all namespace-scope
+      pragmas and in-function / inline-member-body / lambda-initializer pragmas
+      referencing namespace-scope, block-scope `extern`, or undeclared names)
+      are recorded in TU translation order; in-function `#pragma unused(...)`
+      whose targets all resolve to parameters or non-`extern` function-local
+      declarations are not recorded so they do not refuse unrelated
+      namespace-scope moves. Crossing an `ORDERED` pragma, containing one
+      inside a moved declaration, or naming a declared identifier of a moved
+      declaration refuses with
+      `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
   - **Rule A-chain (enclosing lexical context + module region):**
     For every `MovedDecl`, Kiln walks outwards through `ast.decls.lexical_ctx`
     matching exhaustively on `DeclKind` (zero wildcard arm). Plain named

@@ -790,8 +790,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     }
 
     /// Records an `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`,
-    /// or namespace-scope `#pragma unused`) at `loc` when §19 declaration
-    /// extents are enabled.
+    /// or `#pragma unused` with any non-local target) at `loc` when §19
+    /// declaration extents are enabled.
     pub(crate) fn record_ordered_pragma(
         &mut self,
         loc: Loc,

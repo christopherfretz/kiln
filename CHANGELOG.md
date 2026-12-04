@@ -12,11 +12,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Exact-path edited re-run (`kiln_driver::exact_path`): classify
   `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
-  `OrderedPragmaKind::Unused` (`"unused"`), and record namespace-scope
-  `#pragma unused(...)` in `Parser::ordered_pragmas` (while leaving
-  in-function `#pragma unused(...)` unrecorded so block-local uses do not
-  refuse unrelated namespace-scope moves), refusing moves that cross or
-  declare a target of a namespace-scope `#pragma unused(...)` with
+  `OrderedPragmaKind::Unused` (`"unused"`), and record `#pragma unused(...)`
+  in `Parser::ordered_pragmas` whenever any target does not resolve to a
+  parameter or non-`extern` function-local declaration (including all
+  namespace-scope pragmas and in-function / inline-member-body /
+  lambda-initializer pragmas referencing namespace-scope, block-scope
+  `extern`, or undeclared names), while leaving in-function pragmas whose
+  targets all resolve to parameters or non-`extern` function-local
+  declarations unrecorded so they do not refuse unrelated namespace-scope
+  moves. Refuses moves that cross an `ORDERED` pragma, contain one inside the
+  moved declaration, or declare a target named by one with
   `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
   `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
   `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.

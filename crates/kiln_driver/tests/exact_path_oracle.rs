@@ -6442,13 +6442,20 @@ fn stage2_r4_h4_ordered_pragmas_redefine_extname_and_weak() {
     assert_eq!(r.errors, 0);
 }
 
-/// WP-4259 (origin WP-3994): namespace-scope `#pragma unused(...)` is an
-/// `ORDERED` pragma (`OrderedPragmaKind::Unused`), so moving `static int foo`
-/// past `#pragma unused(foo)` (or crossing it with an unrelated declaration)
-/// refuses with `InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. }`,
-/// whereas in-function `#pragma unused(x)` is block-local and MUST NOT refuse
-/// unrelated namespace-scope moves.
+/// WP-4259 (origin WP-3994): `#pragma unused(...)` is an `ORDERED` pragma
+/// (`OrderedPragmaKind::Unused`) whenever any target does not resolve to a
+/// parameter or non-`extern` function-local declaration — including all
+/// namespace-scope pragmas and in-function, inline-member-body, and
+/// lambda-initializer pragmas referencing namespace-scope, block-scope
+/// `extern`, or undeclared names. Moving a named declaration (forward or
+/// reverse), crossing the pragma, or moving a declaration containing such a
+/// pragma refuses with
+/// `InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. }`,
+/// whereas in-function `#pragma unused(...)` whose targets all resolve to
+/// parameters or non-`extern` function-local declarations is not recorded and
+/// MUST NOT refuse unrelated namespace-scope moves.
 #[test]
+#[allow(clippy::too_many_lines, reason = "WP-4259 sub-case matrix for #pragma unused")]
 fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
     // 1. Namespace-scope repro: move `static int foo = 1;` past `#pragma unused(foo)`.
     {
@@ -6561,14 +6568,195 @@ fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
         assert_eq!(r.errors, 0);
     }
 
-    // 3. In-function `#pragma unused(x)` MUST NOT record an ordered pragma or
-    //    refuse an unrelated namespace-scope move crossing the function.
+    // 3. In-function, inline-member-body, and lambda-initializer
+    //    `#pragma unused(g)` referencing a namespace-scope, block-scope
+    //    `extern`, or undeclared name is NOT local: both forward and reverse
+    //    moves of `g` MUST be refused with `OrderedPragmaConflict`.
     {
-        let dir = Scratch::new("s2-r4-h4-unused-in-fn");
+        let cases: &[(&str, &str, DeclKind, &str, bool)] = &[
+            (
+                "in-fn-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "void f() {\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "in-fn-reverse-g",
+                concat!(
+                    "void f() {\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "inline-member-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "struct S {\n",
+                    "    void m() {\n",
+                    "#pragma unused(g)\n",
+                    "    }\n",
+                    "};\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "inline-member-reverse-g",
+                concat!(
+                    "struct S {\n",
+                    "    void m() {\n",
+                    "#pragma unused(g)\n",
+                    "    }\n",
+                    "};\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "lambda-init-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "int k = [] {\n",
+                    "#pragma unused(g)\n",
+                    "    return 0;\n",
+                    "}();\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "lambda-init-reverse-g",
+                concat!(
+                    "int k = [] {\n",
+                    "#pragma unused(g)\n",
+                    "    return 0;\n",
+                    "}();\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "mixed-param-and-global-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "void f(int x) {\n",
+                    "#pragma unused(x, g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "block-scope-extern-g",
+                concat!(
+                    "int g = 0;\n",
+                    "void f() {\n",
+                    "    extern int g;\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+        ];
+
+        for &(label, code, kind, decl_name, move_to_end) in cases {
+            let dir = Scratch::new(&format!("s2-r4-h4-unused-{label}"));
+            let main = dir.write("t.cpp", code);
+            let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+                assert_eq!(
+                    fe.ordered_pragmas.len(),
+                    1,
+                    "[{label}] expected 1 recorded ordered pragma, got {:?}",
+                    fe.ordered_pragmas
+                );
+                assert_eq!(
+                    fe.ordered_pragmas[0].targets.as_slice(),
+                    ["g"],
+                    "[{label}] expected non-local target [\"g\"], got {:?}",
+                    fe.ordered_pragmas[0].targets
+                );
+                let (p_ast, p_sm) = (fe.ast, fe.sm);
+                let cfg = ExactPathConfig::from_front_end(fe);
+                let target_decl = named(p_ast, kind, decl_name)[0];
+                let paste_at = if move_to_end { u32_of(code.len()) } else { 0 };
+                let edit = build_move_edit(p_ast, p_sm, &main, target_decl, paste_at);
+                let err = run_exact_path(
+                    p_ast,
+                    p_sm,
+                    &cfg,
+                    "kiln++",
+                    &cl,
+                    opts_with_extents(),
+                    &edit,
+                    |_| (),
+                )
+                .expect_err(&format!(
+                    "[{label}] moving {decl_name} past/with non-local #pragma unused(g) MUST be refused"
+                ));
+                assert!(
+                    matches!(
+                        err,
+                        ExactPathError::InvalidMove {
+                            decl,
+                            reason: InvalidMoveReason::OrderedPragmaConflict {
+                                pragma: "unused",
+                                ref targets,
+                            },
+                            ..
+                        } if decl == target_decl && targets.as_slice() == ["g"]
+                    ),
+                    "[{label}] expected OrderedPragmaConflict(unused, [\"g\"]), got {err:?}"
+                );
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "[{label}] expected 0 parse/sema errors");
+        }
+    }
+
+    // 4. In-function `#pragma unused(x, y, z)` targeting only parameters and
+    //    non-`extern` function-local variables MUST NOT record an ordered
+    //    pragma or refuse an unrelated namespace-scope move crossing the
+    //    function.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-in-fn-local");
         let code = concat!(
             "namespace N { }\n",
             "void f(int x) {\n",
-            "    #pragma unused(x)\n",
+            "    int y = 1;\n",
+            "    static int z = 2;\n",
+            "    #pragma unused(x, y, z)\n",
             "}\n",
             "namespace N { int other(); }\n",
         );
@@ -6580,7 +6768,7 @@ fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
         let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
             assert!(
                 fe.ordered_pragmas.is_empty(),
-                "in-function #pragma unused(x) must not record an ordered pragma, got {:?}",
+                "in-function #pragma unused(x, y, z) on parameter/local vars must not record an ordered pragma, got {:?}",
                 fe.ordered_pragmas
             );
             let (p_ast, p_sm) = (fe.ast, fe.sm);
@@ -6591,7 +6779,9 @@ fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
                 run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
                     assert!(u.decl_map.get(other).is_some());
                 })
-                .expect("in-function #pragma unused(x) MUST NOT refuse unrelated namespace move");
+                .expect(
+                    "in-function #pragma unused(x, y, z) MUST NOT refuse unrelated namespace move",
+                );
             assert_eq!(rep.report.errors, 0);
         })
         .unwrap();

@@ -153,7 +153,8 @@ pub enum OrderedPragmaKind {
     Weak,
     /// `#pragma redefine_extname old new`.
     RedefineExtname,
-    /// Namespace-scope `#pragma unused(id1, ...)`.
+    /// `#pragma unused(id1, ...)` with at least one target that does not
+    /// resolve to a parameter or non-`extern` function-local declaration.
     Unused,
 }
 
