@@ -2637,6 +2637,12 @@ existing spelling. The terminal identifier and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
 
+For an ordinary class-head name, request an unrooted spelling for GCC
+portability. GCC 16.1 accepts `struct N::S {}` when defining an earlier
+declaration of `N::S` and rejects `struct ::N::S {}`, which Clang accepts.
+Class specializations report the explicit `GccPortability` refusal
+described below.
+
 For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
@@ -2677,14 +2683,19 @@ set. A using-directive can make a name visible without making it
 available for a redeclaration there. The lexical namespace of a
 qualified redeclaration or specialization must also enclose the named
 namespace. An unqualified redeclaration must name a member of its own
-namespace. A kept unqualified explicit specialization can name a
-primary template in that namespace's inline set (WP-4392). Qualified
-explicit specializations through an inline parent must use a non-rooted
-qualifier for a class, and must name a namespace distinct from the
-lexical namespace for a class or variable. These restrictions cover
-forms accepted by Clang and rejected by GCC.
-These checks can also give `QualifierUnstable`. Dependent
-names, class-member paths, and source forms without sufficient lookup
+namespace. A kept unqualified full or partial specialization or explicit
+instantiation can name a primary template in that namespace's inline set.
+Each intervening namespace must be inline. A using-directive cannot
+establish this ownership. These checks can give `QualifierUnstable`.
+
+For class specializations the query returns `GccPortability` for a
+rooted qualifier or one that names the lexical namespace. It also
+returns `GccPortability` when a qualified variable-template
+specialization or instantiation names the lexical namespace. This
+policy applies to both direct ownership and ownership through inline
+namespaces (WP-4404).
+
+Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated

@@ -35,34 +35,21 @@ pub enum DeclarativeSpelling {
     Ordinary,
     /// A friend declaration.
     Friend,
-    /// Keep an unqualified explicit specialization as written.
+    /// Keep an unqualified specialization or explicit instantiation as written.
     KeepUnqualifiedSpecialization,
-    /// An explicit specialization with a proposed namespace qualifier.
+    /// A full or partial specialization with a proposed namespace qualifier.
     QualifiedSpecialization {
         /// The qualifier begins with `::`.
         rooted: bool,
     },
+    /// An explicit instantiation with a proposed namespace qualifier.
+    QualifiedInstantiation,
 }
 
 impl DeclarativeSpelling {
-    fn accepts_inline_member(
-        self,
-        qualified: bool,
-        local_qualifier: bool,
-        primary: DeclKind,
-    ) -> bool {
+    fn accepts_inline_member(self, qualified: bool) -> bool {
         match self {
             Self::KeepUnqualifiedSpecialization => !qualified,
-            Self::QualifiedSpecialization { rooted } => {
-                qualified
-                    && match primary {
-                        // GCC rejects a class-head's leading `::` and
-                        // extra qualification within the same namespace.
-                        DeclKind::ClassTemplate => !rooted && !local_qualifier,
-                        DeclKind::VarTemplate => !local_qualifier,
-                        _ => true,
-                    }
-            }
             _ => qualified,
         }
     }
@@ -323,6 +310,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(_, site)| site.at)
     }
 
+    /// The lexical namespace of the edited name, including at a known paste.
+    ///
+    /// # Errors
+    /// The row is missing source evidence or its paste position is unknown.
+    pub fn edit_namespace(&self, at: Loc, enclosing: DeclId) -> Result<NsRef, NsViewError> {
+        self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
+    }
+
     /// Spells the named namespaces from the translation unit down to
     /// `target`. The translation unit itself gives an empty sequence.
     /// Returns `None` when an unnamed namespace prevents that spelling.
@@ -453,9 +448,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// find an entity without making it a member of this namespace.
     /// An ordinary qualified declaration must appear in a namespace
     /// enclosing the named namespace. A qualified friend can name a
-    /// namespace elsewhere. An unqualified explicit specialization can be
-    /// kept in the inline namespace's enclosing namespace. Other
-    /// unqualified spellings require a direct member of the edit's namespace.
+    /// namespace elsewhere. Unqualified specializations and explicit
+    /// instantiations can be kept in the inline namespace's enclosing
+    /// namespace. Other unqualified spellings require a direct member of
+    /// the edit's namespace.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -488,8 +484,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template))
             .or_else(|| ast.described_template(entity))
             .map(|d| ast.first(d));
-        let primary = ast.decls.get(template.unwrap_or(entity)).kind();
-        let inline = spelling.accepts_inline_member(namespace.is_some(), scope == owner, primary);
+        let inline = spelling.accepts_inline_member(namespace.is_some());
         let limit = LookupLimit::Site(at);
         let mut owns = false;
         view.own_set(

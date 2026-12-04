@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4404)
+
+- Exact namespace respelling accepts kept unqualified partial
+  specializations and explicit instantiations in an inline namespace's
+  parent. It reports `GccPortability` for unsupported class
+  specialization and variable-template qualifiers in both direct and
+  inline-parent contexts.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

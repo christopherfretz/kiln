@@ -226,6 +226,8 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
+    /// GCC rejects this qualifier on a specialization or instantiation.
+    GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
     /// A qualifier component is an active macro at the edit point.
@@ -370,12 +372,15 @@ fn check_spelling(
     if needs_ownership {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         let spelling = declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
-        if !lookup
-            .owns_at(original.start, enclosing, after.namespace, entity, kind, spelling)
-            .map_err(|_| R::NoEvidence)?
-        {
-            return Err(R::QualifierUnstable);
-        }
+        check_declarative_ownership(
+            session.ast,
+            lookup,
+            (original.start, enclosing),
+            after.namespace,
+            entity,
+            kind,
+            spelling,
+        )?;
     }
     Ok(path)
 }
@@ -391,25 +396,75 @@ fn declarative_spelling(
     if row.role == RefRole::Elaborated {
         return DeclarativeSpelling::Friend;
     }
-    let explicit = row.role == RefRole::SpecTarget
-        && ast.written_refs.declared(id).is_some_and(|d| {
-            // A later explicit instantiation can reuse a specialization's
-            // declaration ID without being that written declaration.
-            ast.decls.get(d).loc() == row.range.lo
-                && ast
-                    .spec_info(d)
-                    .or_else(|| ast.spec_info(ast.first(d)))
-                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
-        });
-    if !explicit {
+    if row.role != RefRole::SpecTarget {
         return DeclarativeSpelling::Ordinary;
     }
-    if rooted || !qualifier.is_empty() {
+    if !rooted && qualifier.is_empty() {
+        return if unchanged {
+            DeclarativeSpelling::KeepUnqualifiedSpecialization
+        } else {
+            DeclarativeSpelling::Ordinary
+        };
+    }
+    let specialization = ast.written_refs.declared(id).is_some_and(|d| {
+        // A later explicit instantiation can reuse the specialization's
+        // declaration ID. Its written name has a different location.
+        ast.decls.get(d).loc() == row.range.lo
+            && (ast.partial_spec_info(d).is_some()
+                || ast
+                    .spec_info(d)
+                    .or_else(|| ast.spec_info(ast.first(d)))
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization))
+    });
+    if specialization {
         DeclarativeSpelling::QualifiedSpecialization { rooted }
-    } else if unchanged {
-        DeclarativeSpelling::KeepUnqualifiedSpecialization
     } else {
-        DeclarativeSpelling::Ordinary
+        DeclarativeSpelling::QualifiedInstantiation
+    }
+}
+
+fn check_declarative_ownership(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    namespace: Option<NsRef>,
+    entity: DeclId,
+    kind: LookupKind,
+    spelling: DeclarativeSpelling,
+) -> Result<(), RequalReason> {
+    use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
+    use RequalReason as R;
+    if !lookup
+        .owns_at(at, enclosing, namespace, entity, kind, spelling)
+        .map_err(|_| R::NoEvidence)?
+    {
+        return Err(R::QualifierUnstable);
+    }
+    if matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation)
+        && let Some(namespace) = namespace
+    {
+        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
+        if gcc_rejects_template_qualification(ast, entity, spelling, scope == namespace) {
+            return Err(R::GccPortability);
+        }
+    }
+    Ok(())
+}
+
+fn gcc_rejects_template_qualification(
+    ast: &Ast,
+    entity: DeclId,
+    spelling: DeclarativeSpelling,
+    local: bool,
+) -> bool {
+    let entity = ast.first(ast.strip_shadow(entity));
+    match ast.decls.get(entity).kind() {
+        DeclKind::ClassTemplate => matches!(
+            spelling,
+            DeclarativeSpelling::QualifiedSpecialization { rooted } if rooted || local
+        ),
+        DeclKind::VarTemplate => local,
+        _ => false,
     }
 }
 
