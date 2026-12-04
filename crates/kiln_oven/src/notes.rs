@@ -84,10 +84,24 @@ pub(crate) fn name_of(ast: &Ast, d: DeclId) -> String {
     s
 }
 
+/// `d`'s name as clang prints an `APValue` base (`APValue::printPretty`:
+/// `NamedDecl::printName`): a specialization without its template
+/// arguments (`&v`, `&f`).
+fn base_name_of(ast: &Ast, d: DeclId) -> String {
+    let mut s = String::new();
+    write_name_for_diag_args(ast, d, &mut s, false);
+    s
+}
+
 /// `d`'s name as clang's `getNameForDiagnostic` (unqualified): a function
 /// template or variable template specialization with its arguments
 /// (`f<int>`, `v<int>`).
 fn write_name_for_diag(ast: &Ast, d: DeclId, out: &mut String) {
+    write_name_for_diag_args(ast, d, out, true);
+}
+
+/// [`write_name_for_diag`], with a specialization's arguments if `args`.
+fn write_name_for_diag_args(ast: &Ast, d: DeclId, out: &mut String, args: bool) {
     let names = AstNames::new(ast);
     // A decomposition's variable prints as `[a, b]` (clang
     // `DecompositionDecl::printName`).
@@ -103,6 +117,9 @@ fn write_name_for_diag(ast: &Ast, d: DeclId, out: &mut String) {
         return;
     }
     names.write_name(d, out);
+    if !args {
+        return;
+    }
     if let Some((_, info)) = ast.spec_info(d) {
         if ast.decls.get(d).kind().is_function() {
             kiln_ast::types::write_arg_list(&ast.types, &names, info.print_args, out);
@@ -1505,7 +1522,7 @@ impl Oven {
         let p = Ptr::decode(raw);
         if p.is_fn() {
             return match self.funcs.get(p.off as usize).and_then(|f| f.decl) {
-                Some(d) => format!("&{}", name_of(ast, d)),
+                Some(d) => format!("&{}", base_name_of(ast, d)),
                 None => "&<function>".into(),
             };
         }
@@ -1520,7 +1537,7 @@ impl Oven {
                 s.push_str("this");
             }
             Origin::Var(d) | Origin::Global(d) | Origin::External(d) | Origin::Unknown(d) => {
-                s.push_str(&name_of(ast, d));
+                s.push_str(&base_name_of(ast, d));
             }
             Origin::Str(id, _) => ast.strings.write_literal(id, &mut s),
             // clang's `APValue::printPretty`: an expression base (a

@@ -6704,7 +6704,7 @@ a separate table: the main table keeps one entry per written name.
   | field | type | meaning |
   |---|---|---|
   | `entry` | `WrittenRefId` (4) | the pattern's main-table entry: `DEPENDENT`, no entity; or a member qualifier's component the definition resolved and the instantiation looked up again in the object's class (below) |
-  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name (§18.9.2) |
+  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name, or the enclosing non-template function for an expansion statement inside one (§18.9.2) |
   | `entity` | `Option<DeclId>` (4) | what the name denotes there, as §18.2's `entity` (a function template's specialization, a class's first declaration, ...); `None`: unresolved (§18.9.3) |
   | `found` | `Option<DeclId>` (4) | what lookup found, when it differs from `entity` (the template of a specialization) |
   | `adl` | `Option<AdlSetId>` (4) | a dependent unqualified call's associated set in this specialization (§18.7.4), interned with the main table's sets |
@@ -7108,6 +7108,21 @@ instantiation stack (§8.4) from the innermost frame:
   template of a class template partial specialization
   (`PS<char, int>::g<...>`);
 
+- an expansion statement (`template for`, [stmt.expand], WP-4313): inside a
+  template instantiation (function template, member function of a class
+  template specialization, generic lambda's call operator) each element's
+  expansion already runs under that instantiation's frame, so dependent
+  operators, calls, members, and nested types in the pattern body record
+  their `SpecRef` rows (one per distinct resolution across elements) under
+  that specialization; inside a non-template function (including an
+  explicit specialization or non-generic lambda), where expansion runs
+  outside any template instantiation frame, `Substituter::expansion_element`
+  sets `spec_key` to the enclosing function at the current frame depth so
+  each element's resolutions are keyed to that function (zero `spec-miss`),
+  while nested template instantiations, concepts, partial specializations,
+  and generic lambdas inside the body keep their own keys (`expansion-stmt.cpp`);
+  the coroutine whose body holds the expansion keeps its own implicit suspends
+  in the main table (`expansion-stmt-coroutine.cpp`);
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
   substituted with the satisfying arguments; [temp.constr.sat]): the

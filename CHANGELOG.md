@@ -130,6 +130,74 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
   BMI capsule: NO, BMI image: NO`).
 
+### Added (WP-4306)
+
+- clang's `availability` attribute is implemented for every declaration
+  kind clang accepts (functions, variables, fields, types, enumerators,
+  namespaces, templates) and in each of its spellings
+  (`__attribute__((availability))`, `__availability__`,
+  `[[clang::availability]]`, `[[_Clang::availability]]`, `#pragma clang
+  attribute`), instead of being ignored. The platform and the API level
+  come from a `*-linux-android<N>` target; a use of an unavailable,
+  obsoleted or (with `strict`) not yet introduced declaration is an error
+  and a deprecated one a warning, with clang's messages and notes;
+  `message=`/`replacement=` are shown, redeclarations merge and inherit
+  the attribute (with clang's `-Wavailability` warnings), and unavailable
+  or deprecated contexts suppress uses as in clang. The bionic-style
+  `__availability__(android, strict, introduced=N)` is an error before
+  level N, as in clang; without `strict`, a function or variable
+  introduced after the target's level is a weak import as in clang (the
+  NDK's weak-symbol mode): a declaration the unit does not define (a
+  specialization under `extern template` whose body clang would not have
+  instantiated included) is an `extern_weak` reference, `&f != nullptr`
+  is not a constant expression and `if (&f)` stays a run-time test. A class template's attribute applies to a specialization
+  once it is instantiated (`TU<char> *p` is accepted); clang 22's
+  diagnostic at the point of instantiation is followed under
+  `-fclang-compat=22`, not under 19. WP-4305's interim error for
+  namespaces is removed. The attribute survives precompiled headers
+  (snapshot format 246) and module declaration images (IMAGE_VERSION
+  137).
+  Diagnostics about a `[[clang::availability(...)]]` attribute point at
+  its name, as clang's do.
+
+### Fixed (WP-4305)
+
+- An `availability` attribute that names the target's platform (Android
+  for a `*-linux-android*` target) on a namespace definition, in any
+  spelling clang accepts (`__attribute__((availability))`,
+  `__attribute__((__availability__))`, `[[clang::availability]]`,
+  `[[clang::__availability__]]`, before or after the name), or applied
+  to namespaces by `#pragma clang attribute`, is an error ("'availability'
+  attribute on a namespace is not supported yet") instead of being
+  silently ignored, so a unit clang may reject for a use of an
+  unavailable, obsoleted or deprecated namespace is never accepted. This
+  is interim until the attribute is implemented (WP-4306). An
+  `availability` attribute for another platform, or on a GNU/Linux
+  target, stays ignored, as clang ignores it; availability on functions,
+  variables and types is unchanged.
+
+### Fixed (WP-4239)
+
+- Named-module Itanium mangling now omits the `W<module>` prefix for unnamed namespace-scope structs, unions, and enums without a typedef name for linkage, anonymous-namespace tags, and `internal_linkage` class-template specializations (while keeping `W<module>` on typedef-named unnamed tags, template-template arguments, and externally visible class templates instantiated with unnamed/internal arguments), matching clang 19 and 22.
+- Deferred dynamic global variable initializers in named module units now share the `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static`, inline, and template functions (for all named module units under `-fclang-compat=22` and for module implementation units under `-fclang-compat=19`), fixing `$_N` lambda ordinal divergence when `static` functions with lambdas are interleaved with global/static variable initializers.
+- `Cg::init_priority` now matches clang 19 and 22 across non-template redeclarations, non-member variable templates (taking `init_priority` from the pattern's first declaration, while explicit specializations follow their own redeclaration chain), member variable templates, and static data members of class templates (taking the pattern chain latest-first before the instantiation's copied in-class attribute, while explicit specializations follow their own redeclaration chain), placing prioritized variable-template initializers inside `_ZGIW<module>` ahead of ordered initializers while comdat inline-variable and variable-template entries continue to precede `_ZGIW<module>` in `@llvm.global_ctors`. No PCH/BMI format change.
+
+### Fixed (WP-4313)
+
+- Key per-expansion written-reference `SpecRef` rows of an expansion statement
+  (`template for`, [stmt.expand]) inside a non-template function (including
+  non-generic lambdas and explicit specializations) to the enclosing function
+  via `WrittenRefs::set_spec_key` during `Substituter::expansion_element`
+  (`spec/ast.md` §18.9.2), eliminating false `spec-miss` on `(translation unit)`
+  and recording real per-iteration operator, call, member, and dependent-type
+  resolutions with keys-on/keys-off `specs()` parity and PCH/BMI round-trip
+  carriage while keeping nested template, concept, partial-specialization, and
+  generic-lambda keys isolated. Token-less rows inside non-template expansion
+  bodies now record in the per-specialization table keyed to the enclosing
+  function, while a non-template coroutine's implicit initial/final suspend
+  rows remain in the main table regardless of whether the first `co_await`
+  appears inside or before the expansion. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
@@ -320,6 +388,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `QualStep::AnonRecord` route steps alongside PCH snapshots (`PCH: YES` —
   `FORMAT_VERSION 244 -> 245`;
   `BMI capsule: NO`; `BMI image: YES` — `IMAGE_VERSION 135 -> 136`).
+
+### Fixed (WP-4292)
+
+- Itanium mangling of type references, vtables (`_ZTV`), VTTs (`_ZTT`),
+  construction vtables (`_ZTC`), RTTI (`_ZTI`/`_ZTS`), thunks, pointer-to-member
+  types, template arguments, ABI substitutions, and LLVM IR named record types
+  for out-of-line definitions of non-template tags (`struct`/`union`/`enum`)
+  declared inside inline namespaces now uses the definition's enclosing
+  namespace (`L::C` -> `N1L1CE`, `%"struct.L::C"`) while forward-declared-only
+  tags and class templates and their specializations (implicit, explicit, and
+  partial) keep the inline namespace (`N1L2v1...E`), matching `clang++-19` and
+  `clang++-22`. No PCH/BMI format change.
 
 ### Fixed (WP-4225)
 

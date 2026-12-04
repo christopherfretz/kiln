@@ -16,6 +16,8 @@ AsmOperandWidths = "asm-operand-widths" [];
 Assume = "assume" [];
 AtomicImplicitSeqCst = "atomic-implicit-seq-cst" [];
 AtomicMemoryOrdering = "atomic-memory-ordering" [];
+// WP-4306: clang `-Wavailability`.
+Availability = "availability" [];
 BindingInCondition = "binding-in-condition" [];
 BitfieldWidth = "bitfield-width" [];
 BracedScalarInit = "braced-scalar-init" [];

@@ -112,7 +112,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// parse-time region spans, outer-bound records and delegation records.
 /// Version 136 (WP-4290) records whether a namespace-scope anonymous union
 /// object was declared `static`.
-pub(crate) const IMAGE_VERSION: u32 = 136;
+/// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
+pub(crate) const IMAGE_VERSION: u32 = 137;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

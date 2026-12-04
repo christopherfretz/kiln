@@ -1357,6 +1357,26 @@ impl Substituter<'_, '_, '_> {
                 .find(|fr| fr.entity == f)
                 .map(|fr| fr.subst_locals.len())
         });
+        // An expansion statement in a non-template function expands its
+        // synthetic pattern outside any template instantiation frame; key
+        // the per-expansion resolutions to the enclosing function
+        // (spec/ast.md §18.9.2, WP-4313).
+        let inst_depth = self.sema.inst.stack.len() as u32;
+        let wkey = (self.sema.records_written_refs()
+            && self.sema.ast.written_refs.spec_key().is_none()
+            && self.sema.alias_guide_scope.is_none()
+            && self.sema.inst.stack.frames.iter().all(|fr| {
+                matches!(
+                    fr.kind,
+                    crate::templ::stack::FrameKind::LambdaSubstitution
+                        | crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::RequirementInstantiation
+                )
+            }))
+        .then(|| {
+            let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
+            self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
+        });
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);
@@ -1390,6 +1410,9 @@ impl Substituter<'_, '_, '_> {
         let failed_init_use = child.failed_init_use;
         let failed_locals = std::mem::take(&mut child.failed_locals);
         drop(child);
+        if let Some(prev) = wkey {
+            self.sema.ast.written_refs.set_spec_key(prev);
+        }
         if let (Some(f), Some(mark)) = (active_fn, locals_mark)
             && let Some(fr) = self.sema.inst.stack.frames.iter_mut().rev().find(|fr| fr.entity == f)
         {

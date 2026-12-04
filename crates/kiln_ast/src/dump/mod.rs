@@ -2379,6 +2379,29 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
     }
 
+    /// clang's `AvailabilityAttr` arguments: the platform, the three
+    /// versions (`0` for none), `Unavailable`, the message, `Strict`, the
+    /// replacement and the priority (WP-4306).
+    fn availability_args(&mut self, node: &crate::attr::AttrNode) {
+        use crate::availability::Availability;
+        let Some(av) = Availability::of_list(&self.ast.lists, node.b) else { return };
+        let syms = self.ast.symbols();
+        let text = |s: Option<kiln_source::symbol::Symbol>| s.map_or("", |s| syms.as_str(s));
+        let platform = syms.as_str(kiln_source::symbol::Symbol::from_index(node.a));
+        let _ = write!(
+            self.line,
+            " {platform} {} {} {}{} \"{}\"{} \"{}\" {}",
+            av.introduced,
+            av.deprecated,
+            av.obsoleted,
+            if av.unavailable { " Unavailable" } else { "" },
+            text(av.message),
+            if av.strict { " Strict" } else { "" },
+            text(av.replacement),
+            u8::from(node.flags & crate::attr::AttrNode::AVAIL_PRAGMA != 0),
+        );
+    }
+
     fn attr_line(&mut self, a: AttrId) {
         let node = *self.ast.attrs.get(a);
         if let Some(name) = attrs::class_name(&node) {
@@ -2396,6 +2419,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
         if node.flags & 1 != 0 {
             self.line.push_str(" Implicit");
+        }
+        if node.kind == AttrKind::AVAILABILITY {
+            self.availability_args(&node);
         }
         if node.kind == AttrKind::ASM_LABEL
             && let Some(l) = StringLitId::from_raw(node.a)
