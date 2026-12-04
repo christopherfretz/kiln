@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
         self.kind_of(c) == DeclKind::CXXRecord
             && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
             && self.inst.stack.is_empty()
+            && !self.templ.entering_context
             && !self.encloses(c, self.ctx)
             && !self.in_declarator_scope_of(c)
     }
@@ -82,6 +83,53 @@ impl Sema<'_, '_> {
     /// LL::N`).
     pub fn is_unentered_dependent_qualifier(&self, q: DeclId) -> bool {
         self.is_unentered_dependent_class(self.type_name_qualifier(q))
+    }
+
+    /// True if `d` (a dependent class or enumeration) is a member of an
+    /// enclosing class template (not a local class or enumeration inside a
+    /// function template or generic lambda): only class-template members
+    /// can be explicitly specialized out-of-line ([temp.expl.spec]/1,
+    /// [temp.dep.type]/1).
+    fn is_class_template_member_ctx(&self, d: DeclId) -> bool {
+        let mut cur = self.ast.decls.get(d).ctx();
+        let mut saw_record = false;
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            let k = self.kind_of(c);
+            if k == DeclKind::CXXRecord {
+                saw_record = true;
+                cur = self.ast.decls.get(c).ctx();
+                continue;
+            }
+            if k.is_function() {
+                return false;
+            }
+            break;
+        }
+        saw_record
+    }
+
+    /// Whether class `q` (or the class a typedef `q` names) is an unentered
+    /// dependent **member** class of a class template (excluding local
+    /// classes of function templates / generic lambdas, which cannot be
+    /// explicitly specialized; WP-4222).
+    pub fn is_unentered_dependent_member_qualifier(&self, q: DeclId) -> bool {
+        let c = self.type_name_qualifier(q);
+        self.is_unentered_dependent_class(c) && self.is_class_template_member_ctx(c)
+    }
+
+    /// Whether enumeration `e`, named by a nested-name-specifier, is a
+    /// dependent member enumeration of a class template not currently being
+    /// defined ([temp.dep.type]/1: a member enumeration of a class template
+    /// can be explicitly specialized, so `C::E::e1` waits for instantiation).
+    pub fn is_unentered_dependent_enum(&self, e: DeclId) -> bool {
+        let e = self.type_name_qualifier(e);
+        self.kind_of(e) == DeclKind::Enum
+            && self.ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
+            && self.inst.stack.is_empty()
+            && !self.templ.entering_context
+            && !self.encloses(e, self.ctx)
+            && self.is_class_template_member_ctx(e)
     }
 
     /// Whether nested-name-specifier context `q` (or the class a typedef
@@ -126,18 +174,21 @@ impl Sema<'_, '_> {
         name: Symbol,
         template_id: bool,
     ) -> Option<NnsId> {
-        if self.is_dependent_ctx(q.ctx) {
+        if self.is_dependent_ctx(q.ctx)
+            || self.is_unentered_dependent_member_qualifier(q.ctx)
+            || self.is_unentered_dependent_enum(q.ctx)
+        {
             Some(q.nns)
         } else if !template_id
             && self.is_unentered_dependent_qualifier(q.ctx)
             && matches!(self.classify_name(name, Some(q.ctx)), crate::decl::NameClass::Type(..))
         {
-            // `L::N` naming a type of a dependent class that is not the
-            // current instantiation, in an expression: a member of an
-            // unknown specialization, looked up again (and diagnosed as
-            // a type without `typename`) at instantiation
-            // ([temp.res.general]/3, [temp.dep.type]/6; WP-1084). A value
-            // found there is bound now: it cannot change.
+            // `L::N` naming a type of a dependent local class that is not the
+            // current instantiation, in an expression: a member of an unknown
+            // specialization, looked up again (and diagnosed as a type without
+            // `typename`) at instantiation ([temp.res.general]/3,
+            // [temp.dep.type]/6; WP-1084). A value in a local class is bound
+            // now: a local class cannot be explicitly specialized.
             Some(q.nns)
         } else if template_id
             && (matches!(
@@ -257,11 +308,12 @@ impl Sema<'_, '_> {
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         if let Some((p, pn)) = prefix
-            && self.is_dependent_ctx(p)
+            && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
             let n = self.ast.types.nns(Nns::Identifier { prefix: Some(pn), name });
             self.note_written_loc(WrittenKey::Nns(n), loc);
-            return Some((p, n));
+            let ctx = if self.is_dependent_ctx(p) { p } else { self.decltype_scope_marker() };
+            return Some((ctx, n));
         }
         let scope = self.templ.member_scope.take();
         let chain = self.templ.member_dependent_chain.take();
