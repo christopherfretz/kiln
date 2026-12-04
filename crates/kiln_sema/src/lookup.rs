@@ -10,7 +10,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// Lookup-table entry flags (owned by spec/sema-overload.md §2.3): a hidden
 /// friend's entry is `ADL_ONLY`, invisible to ordinary and qualified
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
-pub use kiln_ast::lookup::LookupFlags;
+pub use kiln_ast::lookup::{LookupFlags, LookupKind, is_tag_kind, is_type_kind};
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
@@ -20,30 +20,6 @@ use kiln_source::symbol::Symbol;
 use crate::Sema;
 use crate::conv::bases::{BasePath, subobject_key};
 use crate::scope::{Ns, ScopeKind};
-
-/// What a lookup is for: which declarations it may find.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum LookupKind {
-    /// Ordinary lookup: anything; non-tags hide tags of the same scope.
-    Ordinary,
-    /// An elaborated-type-specifier (`struct S`): tags only
-    /// ([basic.lookup.elab]).
-    Tag,
-    /// The name before `::` ([basic.lookup.qual]/1): namespaces, types
-    /// and enumerations.
-    Nested,
-    /// A using-declarator's target ([namespace.udecl]/1): everything,
-    /// tags and non-tags alike (no hiding).
-    All,
-    /// A type-only lookup ([basic.lookup.general]/4): types and type
-    /// templates; namespaces and non-types are skipped (the class-name of
-    /// a base-specifier, [class.derived.general]/2).
-    Type,
-    /// A namespace-name ([basic.lookup.udir]): namespaces and namespace
-    /// aliases only, so a type or function of the same name in an inner
-    /// scope does not stop the lookup.
-    Namespace,
-}
 
 /// Named namespace declarations and aliases by spelling. A name with
 /// distinct declarations has no unique candidate, even if only one is
@@ -301,24 +277,6 @@ impl Found {
     }
 }
 
-/// True if `k` declares a type.
-pub fn is_type_kind(k: DeclKind) -> bool {
-    matches!(
-        k,
-        DeclKind::CXXRecord
-            | DeclKind::Enum
-            | DeclKind::Typedef
-            | DeclKind::TypeAlias
-            | DeclKind::TemplateTypeParm
-            | DeclKind::UnresolvedUsingTypename
-    )
-}
-
-/// True if `k` is a tag (class or enumeration).
-pub fn is_tag_kind(k: DeclKind) -> bool {
-    matches!(k, DeclKind::CXXRecord | DeclKind::Enum)
-}
-
 impl Sema<'_, '_> {
     /// Interns `s`.
     pub fn intern(&self, s: &str) -> Symbol {
@@ -330,134 +288,15 @@ impl Sema<'_, '_> {
     }
 
     fn accept(&self, d: DeclId, kind: LookupKind) -> bool {
-        let k = self.kind_of(d);
-        // C17 6.2.3p1: tags are a name space of their own.
-        if self.is_c() && is_tag_kind(k) && kind != LookupKind::Tag {
-            return false;
-        }
-        match kind {
-            LookupKind::Ordinary | LookupKind::All => true,
-            LookupKind::Tag => is_tag_kind(k),
-            LookupKind::Nested => {
-                is_type_kind(k)
-                    || matches!(
-                        k,
-                        DeclKind::Namespace
-                            | DeclKind::NamespaceAlias
-                            | DeclKind::ClassTemplate
-                            | DeclKind::TypeAliasTemplate
-                            | DeclKind::TemplateTemplateParm
-                    )
-            }
-            LookupKind::Type => {
-                is_type_kind(k)
-                    || matches!(
-                        k,
-                        DeclKind::ClassTemplate
-                            | DeclKind::TypeAliasTemplate
-                            | DeclKind::TemplateTemplateParm
-                    )
-            }
-            LookupKind::Namespace => matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias),
-        }
+        self.ast.accept_lookup(d, kind, self.is_c())
     }
 
-    /// Filters the results of one scope: using-shadows are looked through
-    /// ([namespace.udecl]/1); non-tags hide tags ([basic.scope.hiding]/2)
-    /// for ordinary lookup; duplicates (the same entity via two paths,
-    /// e.g. a declaration and a using-declaration naming it) collapse to
-    /// the later path; an unresolved `using_if_exists` target is dropped
-    /// when anything else is found.
+    /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
     fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
-        let mut out = Found::default();
-        // The `first` of each kept result, by index (WP-655): one `first`
-        // per result instead of one per pair. Inline for the usual few.
-        let mut firsts = [self.ast.tu; 8];
-        let mut firsts_spill: Vec<DeclId> = Vec::new();
-        for raw in v {
-            if self.ast.decls.hidden_shadow(raw).is_some() {
-                continue;
-            }
-            let Some(raw) = self.module_visible_redecl(raw) else { continue };
-            let d = self.ast.strip_shadow(raw);
-            if !self.accept(d, kind) {
-                continue;
-            }
-            let f = self.ast.first(d);
-            let n = out.decls.len();
-            let first_of = |i: usize| {
-                if i < firsts.len() { firsts[i] } else { firsts_spill[i - firsts.len()] }
-            };
-            if let Some(i) = (0..n).find(|&i| first_of(i) == f) {
-                out.decls[i] = d;
-                out.found[i] = raw;
-            } else {
-                if n < firsts.len() {
-                    firsts[n] = f;
-                } else {
-                    firsts_spill.push(f);
-                }
-                out.decls.push(d);
-                out.found.push(raw);
-            }
-        }
-        let keep = |out: &mut Found, pred: &dyn Fn(DeclId) -> bool| {
-            let mut i = 0;
-            while i < out.decls.len() {
-                if pred(out.decls[i]) {
-                    i += 1;
-                } else {
-                    out.decls.remove(i);
-                    out.found.remove(i);
-                }
-            }
-        };
-        // clang `LookupResult::resolveKind` ignores an invalid declaration
-        // unless it is the only one left: a typedef-name diagnosed as
-        // redefining a class or enumeration of its scope (`struct t1 {};
-        // typedef long t1;`) leaves the name denoting the class.
-        if out.decls.len() > 1 && out.decls.iter().any(|&d| is_tag_kind(self.kind_of(d))) {
-            keep(&mut out, &|d| !self.is_invalid_typedef_name(d));
-        }
-        if kind == LookupKind::Ordinary && out.decls.iter().any(|&d| !is_tag_kind(self.kind_of(d)))
-        {
-            // [basic.scope.hiding]/2 as clang applies it
-            // (`LookupResult::resolveKind`): a unique tag is hidden by a
-            // name declared in the same scope; a tag of another scope (a
-            // namespace nominated by a different using-directive) makes
-            // the lookup ambiguous instead ([basic.lookup.general]/1).
-            let tags: Vec<usize> =
-                (0..out.decls.len()).filter(|&i| is_tag_kind(self.kind_of(out.decls[i]))).collect();
-            let hide = match tags[..] {
-                [t] => {
-                    let other = if t == 0 { out.decls.len() - 1 } else { 0 };
-                    // clang's `getContextForScopeMatching`: the context
-                    // the declaration (or using-declaration) is in, past
-                    // transparent contexts.
-                    let scope_of = |raw: DeclId| {
-                        let mut c = self.ast.decls.get(raw).ctx()?;
-                        for _ in 0..64 {
-                            if !self.ast.is_transparent(c) {
-                                break;
-                            }
-                            c = self.ast.decls.get(c).ctx()?;
-                        }
-                        Some(self.ast.first(c))
-                    };
-                    scope_of(out.found[t]) == scope_of(out.found[other])
-                }
-                // Distinct tags are of distinct scopes: ambiguous.
-                _ => false,
-            };
-            if hide {
-                keep(&mut out, &|d| !is_tag_kind(self.kind_of(d)));
-            }
-        }
-        let unresolved = |d: DeclId| self.kind_of(d) == DeclKind::UnresolvedUsingIfExists;
-        if out.decls.iter().any(|&d| !unresolved(d)) {
-            keep(&mut out, &|d| !unresolved(d));
-        }
-        out
+        let filtered = self.ast.filter_lookup(v, kind, &mut |d| self.accept(d, kind), &mut |raw| {
+            self.module_visible_redecl(raw)
+        });
+        Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
     }
 
     /// The members of context `ctx` named `name` (its own table, inline
@@ -492,7 +331,8 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_qualified_dn`] with its provenance when `prov`
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Delegates the namespace walk to
+    /// [`kiln_ast::Ast::walk_ns_qualified`].
     pub(crate) fn lookup_qualified_walk(
         &self,
         ctx: DeclId,
@@ -519,27 +359,18 @@ impl Sema<'_, '_> {
         if prov {
             p.scope = Some(ctx);
         }
+        self.note_lookup_mark();
         let record_qualified =
             prov && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
-        let found = self.lookup_in_dn(ctx, name, kind);
-        if !found.is_empty() || self.ast.lookup.has_no_using_directives() {
-            if record_qualified {
-                self.keep_qualified_candidates(&mut p, name, kind, &found);
-            }
-            return (found, p);
-        }
-        // [namespace.qual]/2: when `ctx` (with its inline namespace set)
-        // declares nothing acceptable, the namespaces nominated by its
-        // using-directives are searched, each in the same way, and the
-        // results are united. Every namespace is searched once. The walk
-        // is shared with the finished-unit query (spec/ast.md §4.3.1).
-        let mut v = Vec::new();
         let holder = self.ast.primary_context(ctx);
-        kiln_ast::ns_lookup::walk_using_directive_closure(
+        let filtered = self.ast.walk_ns_qualified(
             &self.ast,
             ctx,
-            kiln_ast::ns_lookup::ClosureOrder::DepthFirst,
-            |n, via| {
+            name,
+            kind,
+            &mut |d| self.accept(d, kind),
+            &mut |raw| self.module_visible_redecl(raw),
+            &mut |n, via| {
                 if prov {
                     let from = if via == holder {
                         UdirFrom::Root { via: UdirVia::Namespace(holder), eff: holder }
@@ -548,25 +379,17 @@ impl Sema<'_, '_> {
                     };
                     p.udir_graph.push(UdirArrival { to: self.ast.first(n), from });
                 }
-                let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
-                if self.filter(here.clone(), kind).is_empty() {
-                    return false;
-                }
+            },
+            &mut |decl, nominated, via| {
                 if prov {
-                    p.udirs.extend(here.iter().map(|&decl| UdirHit {
-                        decl,
-                        nominated: n,
-                        via: UdirVia::Namespace(via),
-                    }));
+                    p.udirs.push(UdirHit { decl, nominated, via: UdirVia::Namespace(via) });
                 }
-                v.extend(here);
-                true
             },
         );
         if p.udirs.is_empty() {
             p.udir_graph.clear();
         }
-        let found = self.filter(v, kind);
+        let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
         if record_qualified {
             self.keep_qualified_candidates(&mut p, name, kind, &found);
         }
@@ -916,8 +739,7 @@ impl Sema<'_, '_> {
 
     /// A typedef or alias-declaration diagnosed as invalid.
     fn is_invalid_typedef_name(&self, d: DeclId) -> bool {
-        let n = self.ast.decls.get(d);
-        matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
+        kiln_ast::lookup::is_invalid_typedef_name(&self.ast, d)
     }
 
     /// clang `LookupResult::resolveKind` ("ignore an invalid declaration

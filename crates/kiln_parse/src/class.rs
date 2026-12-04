@@ -822,28 +822,45 @@ impl Parser<'_, '_> {
                     self.s.act_on_exit_reentered_template_scopes(n);
                 }
                 LateItem::Nsdmi { field, toks } if ph == Phase::Nsdmi => {
+                    let f = *field;
                     let toks = toks.take();
-                    self.replay_nsdmi(*field, toks);
+                    self.with_late_ambient(f, kiln_sema::AmbientPart::LateMemberInit, |p| {
+                        p.replay_nsdmi(f, toks);
+                    });
                 }
                 LateItem::Body { f, ctor, toks } if ph == Phase::Body => {
+                    let f = *f;
+                    let ctor = *ctor;
                     let toks = toks.take();
-                    self.begin_replay_late(toks);
-                    let n = self.s.act_on_reenter_template_scopes(*f);
-                    self.parse_function_definition(*f, *ctor);
-                    self.s.act_on_exit_reentered_template_scopes(n);
-                    self.finish_replay();
+                    self.with_late_ambient(f, kiln_sema::AmbientPart::LateBody, |p| {
+                        p.begin_replay_late(toks);
+                        let n = p.s.act_on_reenter_template_scopes(f);
+                        p.parse_function_definition(f, ctor);
+                        p.s.act_on_exit_reentered_template_scopes(n);
+                        p.finish_replay();
+                    });
                 }
                 LateItem::Contracts { f, toks } if ph == Phase::Body => {
+                    let f = *f;
                     let toks = toks.take();
-                    let n = self.s.act_on_reenter_template_scopes(*f);
-                    self.s.act_on_start_delayed_method(*f);
-                    self.replay_member_contract_specs(*f, toks, ContractDeclKind::Definition);
-                    self.s.act_on_finish_delayed_method(*f);
-                    self.s.act_on_exit_reentered_template_scopes(n);
+                    self.with_late_ambient(f, kiln_sema::AmbientPart::LateContracts, |p| {
+                        let n = p.s.act_on_reenter_template_scopes(f);
+                        p.s.act_on_start_delayed_method(f);
+                        p.replay_member_contract_specs(f, toks, ContractDeclKind::Definition);
+                        p.s.act_on_finish_delayed_method(f);
+                        p.s.act_on_exit_reentered_template_scopes(n);
+                    });
                 }
                 LateItem::Attr { decl, toks } if ph == Phase::Method => {
+                    let decl = *decl;
                     let toks = toks.take();
-                    self.replay_member_tsa_args(*decl, toks);
+                    if let Some(d) = decl {
+                        self.with_late_ambient(d, kiln_sema::AmbientPart::LateAttrArgs, |p| {
+                            p.replay_member_tsa_args(Some(d), toks);
+                        });
+                    } else {
+                        self.replay_member_tsa_args(None, toks);
+                    }
                 }
                 LateItem::Nested(c) => self.replay_phase(c, ph),
                 _ => {}
@@ -907,75 +924,83 @@ impl Parser<'_, '_> {
             |x| self.s.ast.lists.iter::<DeclId>(x.params).collect(),
         );
         for (i, t) in parts.default_args {
-            self.begin_replay_late(t);
-            let wmark = self.s.written_ref_mark();
-            let eq = self.bump().span.lo;
-            if let Some(&p) = params.get(i) {
-                self.s.act_on_start_delayed_default_arg(p);
-            }
-            let mark = self.s.begin_default_arg_uses();
-            if self.at(Punct::LBrace) {
-                // `= { ... }` ([dcl.fct.default]/1: an initializer-clause).
-                if let Ok(l) = self.parse_init_list() {
-                    if !self.at_eof() {
-                        self.error_here(DiagId::parse_default_arg_unparsed);
+            let target_decl = params.get(i).copied().unwrap_or(f);
+            self.with_late_ambient(target_decl, kiln_sema::AmbientPart::LateDefaultArg, |p| {
+                p.begin_replay_late(t);
+                let wmark = p.s.written_ref_mark();
+                let eq = p.bump().span.lo;
+                if let Some(&param) = params.get(i) {
+                    p.s.act_on_start_delayed_default_arg(param);
+                }
+                let mark = p.s.begin_default_arg_uses();
+                if p.at(Punct::LBrace) {
+                    // `= { ... }` ([dcl.fct.default]/1: an initializer-clause).
+                    if let Ok(l) = p.parse_init_list() {
+                        if !p.at_eof() {
+                            p.error_here(DiagId::parse_default_arg_unparsed);
+                        }
+                        if let Some(&param) = params.get(i) {
+                            p.trace(|_| format!("default_arg({i})"));
+                            let pty = p.s.ast.decls.get(param).ty().unwrap_or(QualType::ERROR);
+                            if !p.s.reject_param_pack_default(pty, eq) {
+                                p.s.act_on_param_default_list(param, &l);
+                            }
+                        }
                     }
-                    if let Some(&p) = params.get(i) {
-                        self.trace(|_| format!("default_arg({i})"));
-                        let pty = self.s.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-                        if !self.s.reject_param_pack_default(pty, eq) {
-                            self.s.act_on_param_default_list(p, &l);
+                } else if let Some(e) = p.parse_assignment_expr() {
+                    if !p.at_eof() {
+                        p.error_here(DiagId::parse_default_arg_unparsed);
+                    }
+                    if let Some(&param) = params.get(i) {
+                        p.trace(|_| format!("default_arg({i})"));
+                        // [dcl.fct.default]/9 (checked on the written
+                        // argument, as for one parsed in place).
+                        if p.s.check_default_arg_refs(e) {
+                            p.s.act_on_param_default_arg(param, e, eq);
+                        } else {
+                            p.s.invalidate(param);
                         }
                     }
                 }
-            } else if let Some(e) = self.parse_assignment_expr() {
-                if !self.at_eof() {
-                    self.error_here(DiagId::parse_default_arg_unparsed);
-                }
-                if let Some(&p) = params.get(i) {
-                    self.trace(|_| format!("default_arg({i})"));
-                    // [dcl.fct.default]/9 (checked on the written
-                    // argument, as for one parsed in place).
-                    if self.s.check_default_arg_refs(e) {
-                        self.s.act_on_param_default_arg(p, e, eq);
-                    } else {
-                        self.s.invalidate(p);
-                    }
-                }
-            }
-            let arg = params
-                .get(i)
-                .filter(|&&p| !self.s.ast.decls.get(p).has(DeclFlags::INVALID))
-                .and_then(|&p| self.s.ast.decls.param(p))
-                .and_then(|x| x.default_arg);
-            self.s.end_default_arg_uses(mark, arg);
-            self.s.act_on_end_delayed_default_arg();
-            self.s.claim_written_refs(wmark, params.get(i).copied());
-            self.finish_replay();
+                let arg = params
+                    .get(i)
+                    .filter(|&&param| !p.s.ast.decls.get(param).has(DeclFlags::INVALID))
+                    .and_then(|&param| p.s.ast.decls.param(param))
+                    .and_then(|x| x.default_arg);
+                p.s.end_default_arg_uses(mark, arg);
+                p.s.act_on_end_delayed_default_arg();
+                p.s.claim_written_refs(wmark, params.get(i).copied());
+                p.finish_replay();
+            });
         }
         if let Some(t) = parts.noexcept {
-            self.begin_replay_late(t);
-            let wmark = self.s.written_ref_mark();
-            // [expr.prim.this]/2: `this` may appear in a member
-            // function's noexcept-specifier.
-            let this = self.s.act_on_start_delayed_exception_spec(f);
-            let spec = self.parse_exception_spec();
-            self.s.act_on_end_this_scope(this);
-            if !self.at_eof() {
-                self.error_here(DiagId::parse_except_spec_unparsed);
-            }
-            self.trace(|_| "exception_spec".to_owned());
-            let owner = if let Some(fd) = parts.friend_decl {
-                self.s.act_on_friend_exception_spec(fd, f, spec)
-            } else {
-                self.s.act_on_exception_spec(f, spec);
-                f
-            };
-            self.s.claim_written_refs(wmark, Some(owner));
-            self.finish_replay();
+            let friend_decl = parts.friend_decl;
+            self.with_late_ambient(f, kiln_sema::AmbientPart::LateExceptionSpec, |p| {
+                p.begin_replay_late(t);
+                let wmark = p.s.written_ref_mark();
+                // [expr.prim.this]/2: `this` may appear in a member
+                // function's noexcept-specifier.
+                let this = p.s.act_on_start_delayed_exception_spec(f);
+                let spec = p.parse_exception_spec();
+                p.s.act_on_end_this_scope(this);
+                if !p.at_eof() {
+                    p.error_here(DiagId::parse_except_spec_unparsed);
+                }
+                p.trace(|_| "exception_spec".to_owned());
+                let owner = if let Some(fd) = friend_decl {
+                    p.s.act_on_friend_exception_spec(fd, f, spec)
+                } else {
+                    p.s.act_on_exception_spec(f, spec);
+                    f
+                };
+                p.s.claim_written_refs(wmark, Some(owner));
+                p.finish_replay();
+            });
         }
         if let Some((t, how)) = parts.contracts {
-            self.replay_member_contract_specs(f, t, how);
+            self.with_late_ambient(f, kiln_sema::AmbientPart::LateContracts, |p| {
+                p.replay_member_contract_specs(f, t, how);
+            });
         }
         self.trace(|p| format!("finish_delayed_method({})", p.decl_name(f)));
         self.s.act_on_finish_delayed_method(f);
@@ -1954,9 +1979,11 @@ impl Parser<'_, '_> {
         let wmark = self.member_ref_mark;
         self.member_ref_mark = self.s.written_ref_mark();
         // The member's first token (spec/ast.md §19.3).
+        let read_mark = self.s.decl_read_scope_mark();
         self.ext_lead();
         self.parse_member_declaration_inner();
         self.ext_drop_lead();
+        self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
         self.member_depr = saved;
         self.s.end_delayed_deprecation_to(level, None);

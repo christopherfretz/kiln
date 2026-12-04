@@ -18,6 +18,35 @@ pub enum Host {
     Hosted,
 }
 
+/// The `#[ignore]` exact-path tests executed by the pre-tag `exact-path`
+/// release-gate step (`crates/kiln_driver/tests/exact_path_matrix.rs`).
+pub const EXACT_PATH_TESTS: &[&str] = &[
+    "stage2_r7_randomized_soak_full",
+    "stage2_r7_bits_stdcpp_noop_zero_evictions",
+    "stage2_r7_llvm19_support_cost_benchmark",
+];
+
+/// Arguments passed to `cargo` for the `exact-path` release-gate step.
+pub fn exact_path_cargo_args() -> Vec<String> {
+    let mut args: Vec<String> = [
+        "test",
+        "-p",
+        "kiln_driver",
+        "--test",
+        "exact_path_matrix",
+        "--",
+        "--ignored",
+        "--exact",
+        "--test-threads=1",
+        "--nocapture",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    args.extend(EXACT_PATH_TESTS.iter().map(|t| (*t).to_owned()));
+    args
+}
+
 /// What a step runs and how its result is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -27,6 +56,8 @@ pub enum Kind {
     Ci { args: &'static [&'static str], oracle19: bool },
     /// `scripts/pch-release-gate.sh <kiln++> <dir> all`.
     Pch,
+    /// `cargo test -p kiln_driver --test exact_path_matrix -- --ignored --exact ...`.
+    ExactPath,
     /// `cargo xtask gcc-torture` at one `-std`.
     Torture { std: &'static str },
     /// `cargo xtask libcxx std libcxx` (Local) or the sweep's shards (Hosted).
@@ -280,6 +311,22 @@ fn defs() -> Vec<Def> {
             &[],
             'h',
         ),
+        d(
+            "exact-path",
+            Host::Local,
+            Kind::ExactPath,
+            "exact-path",
+            "`exact_path_matrix` ignored pre-tag tests passed",
+            "exit 0 and all 3 ignored exact-path tests (`stage2_r7_randomized_soak_full`, \
+             `stage2_r7_bits_stdcpp_noop_zero_evictions`, \
+             `stage2_r7_llvm19_support_cost_benchmark`) pass",
+            EXACT_PATH_TESTS.len() as u64,
+            EXACT_PATH_TESTS.len() as u64,
+            10,
+            2,
+            &[],
+            'a',
+        ),
     ]
 }
 
@@ -480,6 +527,70 @@ pub fn read_pch(log: &str, exit_ok: bool) -> Measured {
         } else {
             "no `pch-release-gate: pass` line".into()
         },
+    }
+}
+
+/// `exact-path` output: verifies each test in [`EXACT_PATH_TESTS`] ran and
+/// passed (handling both single-line `test <name> ... ok` and `--nocapture`
+/// multi-line `test <name> ... <stderr>\nok` under `--test-threads=1`), and
+/// that none failed or went missing.
+pub fn read_exact_path(log: &str, exit_ok: bool) -> Measured {
+    let lines: Vec<&str> = log.lines().collect();
+    let mut passed = 0u64;
+    let mut failed = 0u64;
+    let mut problems = Vec::new();
+    for &name in EXACT_PATH_TESTS {
+        let prefix = format!("test {name} ... ");
+        let mut status: Option<bool> = None;
+        for (i, line) in lines.iter().enumerate() {
+            let Some(rem) = line.strip_prefix(&prefix) else { continue };
+            let trimmed = rem.trim();
+            if trimmed == "ok" {
+                status = Some(true);
+            } else if trimmed == "FAILED" {
+                status = Some(false);
+            } else {
+                let mut last_non_empty = "";
+                for &next in &lines[i + 1..] {
+                    if next.starts_with("test ") || next == "failures:" {
+                        break;
+                    }
+                    let t = next.trim();
+                    if !t.is_empty() {
+                        last_non_empty = t;
+                    }
+                }
+                if last_non_empty == "ok" {
+                    status = Some(true);
+                } else if last_non_empty == "FAILED" {
+                    status = Some(false);
+                }
+            }
+            break;
+        }
+        match status {
+            Some(true) => passed += 1,
+            Some(false) => {
+                failed += 1;
+                problems.push(format!("{name} (FAILED)"));
+            }
+            None => problems.push(format!("{name} (missing)")),
+        }
+    }
+    let want = EXACT_PATH_TESTS.len() as u64;
+    let pass = exit_ok && failed == 0 && passed == want;
+    let detail = if pass {
+        format!("all {passed} exact-path pre-tag tests passed")
+    } else if problems.is_empty() {
+        format!("exit non-zero ({passed}/{want} passed)")
+    } else {
+        format!("{passed}/{want} passed; {}", problems.join(", "))
+    };
+    Measured {
+        counts: vec![("passed".into(), passed), ("failed".into(), failed)],
+        units: passed,
+        pass,
+        detail,
     }
 }
 

@@ -282,10 +282,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 241 (WP-4215 + WP-4218 on top of 240) `WrittenRefsSection::declared`
 /// links written declarations, and `LookupLog::list_origins` (`SearchDirOrigin`
 /// per search-list entry).
-/// version 242 (WP-4245 on top of 241) substitution-key completeness accounts (`SubstKey::unaccounted`,
+/// version 242 (WP-4245 + WP-3994 on top of 241) substitution-key completeness accounts (`SubstKey::unaccounted`,
 /// parse-time region spans, member-partial `outer_bound` records, explicit
 /// delegation records, and per-key account metadata in `WrittenRefsSection`,
-/// plus `HeadBuild::region_spans`).
+/// plus `HeadBuild::region_spans`), and `Sema::ambient` (`Ambient` struct
+/// encapsulating the ambient state fields, including `optimize_off`) with the
+/// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
 pub(crate) const FORMAT_VERSION: u32 = 242;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

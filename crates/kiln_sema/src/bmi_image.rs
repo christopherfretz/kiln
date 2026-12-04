@@ -5268,7 +5268,10 @@ impl Writer<'_, '_, '_> {
         let mt = &ast.modules;
         let sm = s.diags.sm();
         self.module_header()?;
-        self.img.main = sm.file_name(self.main).to_owned();
+        #[expect(clippy::disallowed_methods, reason = "position: BMI image main file name")]
+        {
+            self.img.main = sm.file_name(self.main).to_owned();
+        }
         let mut st = Pass::default();
         for d in self.collect_order() {
             self.late_def_at(d, &mut st)?;
@@ -5477,7 +5480,7 @@ impl Writer<'_, '_, '_> {
         // module file keeps the revert per identifier; the image does not
         // carry it, so the importer replays the unit (spec/parse.md §1,
         // "Trait keywords"; WP-1721).
-        if !s.reverted_traits.is_empty() {
+        if !s.reverted_traits().is_empty() {
             return Err("a trait keyword reverted to an identifier");
         }
         // S6: a unit with imports, or a partition, is entered by replaying
@@ -5643,6 +5646,7 @@ impl Writer<'_, '_, '_> {
             () => why.to_owned(),
         };
         let row = c.by_reason.get(&reason).copied();
+        #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
         let example = sm.presumed_line_col(at).map_or_else(
             || format!("{:?} '{}'", ast.decls.get(d).kind(), self.s.qualified_decl_name(d)),
             |p| format!("{}:{}:{}", p.file_name, p.line, p.col),
@@ -5795,6 +5799,7 @@ impl Writer<'_, '_, '_> {
         if !o.purview {
             // Predefined declarations have no location in a real
             // file; anything else is a global module fragment.
+            #[expect(clippy::disallowed_methods, reason = "position: BMI file table metadata")]
             let real = sm
                 .offset_of(sm.expansion_loc(n.loc()))
                 .is_some_and(|(f, _)| !crate::bmi_ast::unstable_file(sm.file_name(f)));

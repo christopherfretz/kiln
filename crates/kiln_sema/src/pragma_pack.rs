@@ -71,11 +71,11 @@ pub(crate) enum AlignMode {
 /// One value of the stack (clang `AlignPackInfo` on kiln's targets).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 pub(crate) struct PackValue {
-    mode: AlignMode,
+    pub(crate) mode: AlignMode,
     /// Set by `#pragma pack` (clang `IsPackAttr`).
-    pack_attr: bool,
+    pub(crate) pack_attr: bool,
     /// The pack value in bytes (0: none).
-    n: u16,
+    pub(crate) n: u16,
 }
 
 impl PackValue {
@@ -145,6 +145,39 @@ impl PackStack {
     }
 }
 
+/// Kind of an `ORDERED` pragma whose relative position against declarations or
+/// named identifiers affects declaration semantics (spec/ast.md §4.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderedPragmaKind {
+    /// `#pragma weak name` or `#pragma weak alias = target`.
+    Weak,
+    /// `#pragma redefine_extname old new`.
+    RedefineExtname,
+}
+
+impl OrderedPragmaKind {
+    /// Stable pragma kind spelling for diagnostics and structured errors.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Weak => "weak",
+            Self::RedefineExtname => "redefine_extname",
+        }
+    }
+}
+
+/// One `ORDERED` pragma observed during parsing, ordered in translation-unit
+/// source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderedPragmaEvent {
+    /// Expansion location of the pragma in the translation unit.
+    pub loc: Loc,
+    /// Which ordered pragma this is.
+    pub kind: OrderedPragmaKind,
+    /// Target identifier(s) named by the pragma.
+    pub targets: Vec<String>,
+}
+
 impl Sema<'_, '_> {
     /// `#pragma pack(...)` at `loc` (its `pack` token), parsed by the
     /// parser (clang `PragmaPackHandler`) into `action`, the label and the
@@ -156,7 +189,7 @@ impl Sema<'_, '_> {
         label: Option<&str>,
         align: Option<PackAlignArg>,
     ) {
-        let mode = self.pack.current.mode;
+        let mode = self.ambient().pack.current.mode;
         let mut n = 0u16;
         if let Some(a) = align {
             // pack(0) is pack() for the value; any other value must be
@@ -173,7 +206,7 @@ impl Sema<'_, '_> {
             }
         }
         if action.show {
-            let shown = match self.pack.current.max_field_align() {
+            let shown = match self.ambient().pack.current.max_field_align() {
                 0 => 8,
                 v => v,
             };
@@ -185,13 +218,13 @@ impl Sema<'_, '_> {
                 let d = self.diag(DiagId::sema_pragma_pack_pop_identifier_and_alignment, loc);
                 self.emit(d);
             }
-            if self.pack.stack.is_empty() {
+            if self.ambient().pack.stack.is_empty() {
                 let d =
                     self.diag(DiagId::sema_pragma_pop_failed, loc).arg("pack").arg("stack empty");
                 self.emit(d);
             }
         }
-        self.pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
+        self.ambient_mut().pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
     }
 
     /// `#pragma options align=k` / `#pragma align=k` at `loc` (the
@@ -208,9 +241,9 @@ impl Sema<'_, '_> {
                 return;
             }
             OptionsAlign::Reset => {
-                let cur = self.pack.current;
+                let cur = self.ambient().pack.current;
                 let pop = PackAction { pop: true, ..PackAction::default() };
-                if !self.pack.stack.is_empty() {
+                if !self.ambient().pack.stack.is_empty() {
                     (pop, AlignMode::Native)
                 } else if cur.mode != AlignMode::Native || cur.pack_attr {
                     (PackAction::default(), AlignMode::Native)
@@ -223,7 +256,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        self.pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
+        self.ambient_mut().pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
     }
 
     /// The end of the translation unit: every push without its pop
@@ -231,8 +264,9 @@ impl Sema<'_, '_> {
     /// first; when the value in effect is the default, the innermost
     /// also notes the pragma that reset it.
     pub(crate) fn diagnose_unterminated_pragma_pack(&mut self) {
-        let reset = (self.pack.current == PackValue::default()).then_some(self.pack.current_loc);
-        let slots: Vec<Loc> = self.pack.stack.iter().rev().map(|s| s.push_loc).collect();
+        let reset = (self.ambient().pack.current == PackValue::default())
+            .then_some(self.ambient().pack.current_loc);
+        let slots: Vec<Loc> = self.ambient().pack.stack.iter().rev().map(|s| s.push_loc).collect();
         for (i, push) in slots.into_iter().enumerate() {
             let mut d = self.diag(DiagId::sema_pragma_pack_no_pop_eof, push);
             if i == 0

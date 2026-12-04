@@ -140,6 +140,11 @@ impl Parser<'_, '_> {
                 self.s.act_on_pragma_attribute_push(p.loc, p.namespace);
             }
             _ => {
+                let expanded_digest = if self.s.ast.decl_extents.is_on() {
+                    self.digest_expanded_tokens(&p.tokens)
+                } else {
+                    0
+                };
                 self.begin_replay(p.tokens, p.end);
                 let parsed = self.attr_pragma_body(p.loc);
                 while !self.at_eof() {
@@ -151,6 +156,9 @@ impl Parser<'_, '_> {
                     self.s.act_on_pragma_attribute_push(p.loc, p.namespace);
                 }
                 for e in entries {
+                    if self.s.ast.decl_extents.is_on() {
+                        self.attr_pragma_entry_digests.insert(e.loc, expanded_digest);
+                    }
                     self.s.act_on_pragma_attribute_attribute(p.loc, &e.name, e.loc, e.attr, &rules);
                 }
             }

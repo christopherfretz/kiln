@@ -505,6 +505,10 @@ impl Sema<'_, '_> {
 /// chains at their nearest common file. A location in a buffer outside
 /// the main file's include tree (the predefines, the command line)
 /// precedes everything.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "position: diagnostic ordering in -Wimplicit-fallthrough and candidate notes"
+)]
 pub(crate) fn before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let chain = |l: Loc| {
         let mut v = Vec::new();

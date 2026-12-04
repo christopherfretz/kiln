@@ -132,6 +132,43 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - `act_on_non_type_template_param` records `begin_loc` so written-reference
     scopes for post-name declarator chunks (`auto (*P)(void_t<typename T::X> *)`)
     attribute `PartialMatch` rows to the parameter's own written tokens.
+### Added (WP-3994)
+
+- Tooling clients: unified namespace-qualified lookup core and ambiguity
+  classification in `kiln_ast::lookup` (`LookupEdgeProvider`,
+  `Ast::walk_ns_qualified` delegating to `ns_lookup::walk_closure`,
+  `Ast::filter_lookup`, `Ast::designated_type`,
+  `Ast::is_ambiguous_ordinary_lookup`,
+  `Ast::is_ambiguous_namespace_scope_lookup`, `Ast::classify_ns_lookup`,
+  `Ast::lookup_ns_qualified*`, and C++20 module visibility via
+  `Ast::module_visibility` / `Ast::module_visible_redecl`, shared directly
+  with `Sema::lookup_qualified_walk`), exact-path edited re-run
+  (`kiln_driver::exact_path::run_exact_path` with mandatory
+  `ExactPathConfig`), total 1-to-1 old-to-new declaration map
+  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason` including
+  structured `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+  enforcing both identity and value via result-equality `R-equal` across
+  `Sema::with_oven<R: EvalAnswer>` (`R-value`), sealed `SealedLayoutCache` +
+  traits (`R-layout`), sealed `SealedSatCache` (`R-sat`), stored-value
+  comparison, and structural class-layout `R-record`, per-unit
+  `unattributed_referent_count`, strict cross-pass injectivity, moved-declaration
+  verbatim/signature compatibility checks, inclusion-order disambiguation for
+  twice-included unedited headers, and owner-mapped implicit special members,
+  deduction guides, lambda closures with Itanium numbering checks, and unique
+  TU-scope builtins), and annotated plain
+  namespace-qualified lookup on `P'`. Re-parses `P'` under the TU's exact
+  configuration through `kiln_source::Overlay`, unconditionally verifies full
+  configuration equivalence (expanded `argv`, working directory, resolved
+  header-search list, sysroot, `-fmodule-file` map, environment variables,
+  predefines, language/target, and semantic parser options;
+  `ExactPathError::ConfigMismatch`), enforces position-state equivalence
+  (`Ambient` funnel, Rules A-sample/A-equal/A-inert/A-chain, C-pp/C-sema/C-lint,
+  S-state, and Rule T with closed `InvalidMoveReason`, `MovedLineFileNote`,
+  `KeptLineShift`, and `coordinate_read_count`), refuses PCH flags via
+  structured `DiagId` checks (`ExactPathError::PchRefused`), is parallel-safe,
+  bounded, and deterministic; bumps PCH snapshot `FORMAT_VERSION` (`241 -> 242`, shared with WP-4245)
+  for `Sema::ambient` with zero BMI schema changes (spec/ast.md §4.3.2–§4.3.3,
+  spec/driver.md "Exact-path edited re-run", spec/sema.md §8b).
 
 ### Fixed (WP-4178)
 
@@ -450,6 +487,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ends in repeated slashes. Header search removes one trailing slash
   when it realizes each directory. GCC source-location builtins use the
   directory's requested spelling.
+
 ### Fixed (WP-4182)
 
 - A `new` expression whose value-dependent initializer deduces a fixed
@@ -481,6 +519,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Added regression, header-unit import (`import "t.h";`), `clang++-19` AST
   differential, and 250-seed randomized macro-redefinition soak coverage
   across all four namespace/friend views (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4168)
 
 - Added `kiln_ast::visibility::VisKind` (`Value`, `Type`) and

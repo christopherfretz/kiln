@@ -61,6 +61,8 @@ pub use kiln_sema::session::{
 };
 pub use kiln_sema::{HostCalls, HostError, HostOut};
 pub use parser::{PExpr, Parser};
+#[doc(hidden)]
+pub use pragma::wrap_differential_parse_pragmas;
 pub use stmt_extents::StmtExtents;
 pub use tentative::TypeIdContext;
 pub use token_table::{TokenRow, TokenTable};
@@ -402,6 +404,23 @@ pub struct ParsedTu {
     /// token the parser split as its pieces. For
     /// [`continue_preprocessed`], the tokens after the prefix.
     pub token_table: Option<TokenTable>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (default empty otherwise; WP-3994, Rule A-sample).
+    pub ambient_log: kiln_sema::AmbientLog,
+    /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
+    /// instantiation frame was active (counted, not asserted, in r5).
+    pub ambient_in_inst_reads: u64,
+    /// Rule C-sema semantic coordinate reads logged when §19 declaration
+    /// extents are enabled (empty otherwise; WP-3994).
+    pub pos_reads: Vec<kiln_sema::PosRead>,
+    /// Per-declaration semantic answer log recorded while checking
+    /// declarations when §19 declaration extents are enabled
+    /// (spec/ast.md §4.3.3, WP-3994 r7).
+    pub answers: kiln_ast::exact_map::AnswerLog,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (empty otherwise;
+    /// WP-3994).
+    pub ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
 }
 
 impl ParsedTu {
@@ -695,7 +714,10 @@ fn finish_tu<'a, 'sm>(
     main: &str,
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
-    let (mut s, mut src) = p.finish();
+    let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
+    let ambient_in_inst_reads = s.ambient_in_inst_reads();
+    let pos_reads = s.take_pos_reads();
+    let answers = s.take_answers();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
@@ -759,6 +781,11 @@ fn finish_tu<'a, 'sm>(
         image_census,
         tokens,
         token_table,
+        ambient_log,
+        ambient_in_inst_reads,
+        pos_reads,
+        answers,
+        ordered_pragmas,
     };
     (tu, src.into_preprocessor())
 }
