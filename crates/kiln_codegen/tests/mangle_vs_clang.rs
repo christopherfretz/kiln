@@ -656,6 +656,7 @@ fn assert_non_suppressed_symbols(
         mangle::mangle_guard(ast, anon, d.sl_var, 0),
         "_ZGVZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl"
     );
+}
 
 /// WP-4292 (spec/abi.md §8.15): two-TU symbol pair for an out-of-line tag
 /// definition of an entity declared in an inline namespace.
