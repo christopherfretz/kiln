@@ -10543,12 +10543,15 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
-whose lookup found a declaration has a route set, including a component
-in an overload set or an ambiguous lookup. Every unqualified namespace
-or namespace-alias lookup in scope has a route set. The other in-scope
-rows have a route set once their lookup selected a function or recorded
-a failure. Other rows have no set. `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+component whose lookup found a declaration has a route set, including a
+component in an overload set or an ambiguous lookup. Every unqualified
+namespace or namespace-alias lookup in scope has a route set. Every
+unqualified expression reference to a namespace-scope anonymous-union member
+(including nested anonymous structs/unions inside one) has a route set,
+whereas unqualified uses of plain namespace variables still have none. The
+other in-scope rows have a route set once their lookup selected a function or
+recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -10615,15 +10618,23 @@ and `RouteKind` is:
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
   under [namespace.qual]/2.
 
-**Namespace steps (WP-4142).** `WrittenRefs::qual_steps(&Route)` and
+**Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
 ordered slice of `QualStep`. `Udir(d)` follows a using-directive.
 `Ast::using_directive_scopes(d)` returns its inhabiting scope and
 nominated namespace, with namespace reopenings represented by their
 primary contexts. `Inline(n)` enters the inline namespace `n` from
-its enclosing namespace. The steps interleave in lookup order. For
+its enclosing namespace. `AnonRecord(r)` enters the anonymous union
+or nested anonymous struct/union `r` from its enclosing scope
+([class.union.anon]/1, WP-4290). The steps interleave in lookup order. For
 example, a directive to a namespace whose inline namespace contains
-the found name yields `Udir(d), Inline(n)`.
+the found name yields `Udir(d), Inline(n)`, and a member of a nested
+anonymous struct inside a namespace-scope anonymous union appends
+`AnonRecord(union), AnonRecord(struct)` with `Route::found` set to the
+leaf `Field` declaration rather than the injected `IndirectField`. On a
+using-declaration row targeting a namespace-scope anonymous-union member,
+the row's `entity` is the injected `IndirectField` while `Route::found` is
+the leaf `Field`.
 
 A `Qualified` route starts with the actual namespace `ns` named by the
 qualifier. If the qualifier names an alias, the route starts at its
@@ -10664,21 +10675,29 @@ substitution rows are `spec_route_selected` and `subst_route_selected`.
 
 An `Ordinary` route retains its `scope` and `udir` description. Its
 `path` records the ordered namespace steps, including the directives
-in `udir` even when there are no inline steps. Unqualified namespace
-name lookup records every distinct route to each retained declaration,
-with the same scope and path rules as ordinary function lookup. A
-namespace alias retains its own identity even when another alias or
-a namespace declaration denotes the same namespace. Both ordinary and
-qualified route sets preserve those distinct candidates. Selection
-matches the declaration selected by the row, including an alias
-independently of its target. An unnamed namespace's
+in `udir` even when there are no inline or anonymous-record steps.
+Unqualified namespace name lookup records every distinct route to each
+retained declaration, with the same scope and path rules as ordinary
+function lookup. Unqualified references to namespace-scope
+anonymous-union members (including non-static anonymous unions in
+unnamed namespaces and nested anonymous structs/unions inside them)
+record their ordinary routes with `Route::found` equal to the member
+`Field` and trailing `QualStep::AnonRecord` steps (WP-4290); class-scope
+and block-scope anonymous-union member lookups remain outside namespace
+route scope (`RouteState::NotInScope`), like other class and local
+variable lookups. A namespace alias retains its own identity even when
+another alias or a namespace declaration denotes the same namespace.
+Both ordinary and qualified route sets preserve those distinct
+candidates. Selection matches the declaration selected by the row,
+including an alias independently of its target. An unnamed namespace's
 implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
 set on `d`. The dump prints a qualified route as
-`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
-before the arrow for nonempty paths. Ordinary routes with inline steps
-append the same field after any existing `udir=` field. Directive-only
-ordinary routes show their steps in `udir=`. PCH and BMI
-carry the path steps and remap their declaration IDs.
+`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>>anon:<tag>@<l:c>`
+before the arrow for nonempty paths. Ordinary routes with inline or
+anonymous-record steps append the same field after any existing `udir=`
+field. Directive-only ordinary routes show their steps in `udir=`. PCH
+and BMI carry the path steps (including namespace-scope anonymous unions
+in declaration images) and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
 of one directive or `Chain(UdirChainId)` for two or more; the table

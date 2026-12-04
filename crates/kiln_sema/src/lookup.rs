@@ -929,7 +929,7 @@ impl Sema<'_, '_> {
                                 matches!(
                                     self.kind_of(d),
                                     DeclKind::Function | DeclKind::FunctionTemplate
-                                )
+                                ) || self.is_ns_anon_indirect(d)
                             })
                         {
                             p.block_raws = self.block_scope_raws(s, name, kind);

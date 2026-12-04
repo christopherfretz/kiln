@@ -1035,6 +1035,25 @@ impl Ast {
         crate::ids::ListId::new(n.data())
     }
 
+    /// The leaf member `Field` of an `IndirectField` (`None` if `d` is not an
+    /// `IndirectField`).
+    pub fn indirect_field_leaf(&self, d: DeclId) -> Option<DeclId> {
+        (self.decls.get(d).kind() == DeclKind::IndirectField)
+            .then(|| self.lists.iter::<DeclId>(self.indirect_field_chain(d)).last())
+            .flatten()
+    }
+
+    /// True when `d` is an anonymous union or anonymous struct record
+    /// ([class.union.anon]).
+    pub fn is_anonymous_record(&self, d: DeclId) -> bool {
+        let d = self.primary_context(d);
+        self.decls.get(d).name() == DeclName::EMPTY
+            && self
+                .decls
+                .record(d)
+                .is_some_and(|r| r.defn.contains(crate::decl::DefinitionBits::ANONYMOUS))
+    }
+
     /// The inline payload word of a using-family declaration
     /// (spec/ast.md §4.2): a `UsingShadow`'s target, a `UsingEnum`'s
     /// enumeration, a `NamespaceAlias`'s aliased namespace or alias as

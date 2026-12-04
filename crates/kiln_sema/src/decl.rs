@@ -14801,6 +14801,39 @@ impl Sema<'_, '_> {
     /// type and injects each member's name into the enclosing scope as an
     /// `IndirectField` (spec/sema.md §4.4).
     fn act_on_anonymous_record(&mut self, ds: &DeclSpec, rec: DeclId) -> DeclId {
+        self.act_on_anonymous_record_inner(ds, rec, false)
+    }
+
+    /// Like [`Self::act_on_decl_spec_only`] for an anonymous record loaded
+    /// from a BMI declaration image: skips [`Self::act_on_uninit`] on a
+    /// namespace-scope unnamed object so the importer can run it once field
+    /// default member initializers and bodies are restored.
+    pub(crate) fn act_on_image_anonymous_record(
+        &mut self,
+        ds: &DeclSpec,
+        rec: DeclId,
+    ) -> Option<DeclId> {
+        let n = *self.ast.decls.get(rec);
+        if n.kind() != DeclKind::CXXRecord
+            || !self
+                .ast
+                .decls
+                .record(rec)
+                .is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS))
+            || ds.invalid
+            || n.has(DeclFlags::INVALID)
+        {
+            return None;
+        }
+        Some(self.act_on_anonymous_record_inner(ds, rec, true))
+    }
+
+    fn act_on_anonymous_record_inner(
+        &mut self,
+        ds: &DeclSpec,
+        rec: DeclId,
+        defer_uninit: bool,
+    ) -> DeclId {
         let ctx = self.ctx;
         let union = ds.keyword == TagKeyword::Union;
         let in_class = self.ast.decls.get(ctx).kind() == DeclKind::CXXRecord;
@@ -14864,7 +14897,7 @@ impl Sema<'_, '_> {
             // `BuildAnonymousStructOrUnion`): a default member initializer
             // of one of its members, at any level of nesting, initializes
             // it (WP-1593).
-            if !invalid {
+            if !invalid && !defer_uninit {
                 self.act_on_uninit(v);
             }
             v
