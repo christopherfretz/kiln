@@ -486,6 +486,136 @@ impl Sema<'_, '_> {
         self.note_written_spec_qualifiers(w, keys, nns);
     }
 
+    /// Records the instantiation-time resolution (or failure) of the dependent
+    /// field designator at `loc` (WP-4256): a `SpecRef` and/or `SubstRef` row
+    /// when `field` is resolved, an unresolved row (or SFINAE key-scope poison)
+    /// when `field` is `None`, or a `SpecMiss` when the pattern entry is
+    /// missing.
+    pub(crate) fn note_written_spec_designator(
+        &mut self,
+        loc: Loc,
+        field: Option<DeclId>,
+        naming_class: Option<DeclId>,
+    ) {
+        if !self.records_written_refs()
+            || self.inst.stack.is_empty()
+            || self.key_scopes.image_builds != 0
+        {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.designator_at(loc) else {
+            if self.ast.written_refs.records_pattern_nodes()
+                && loc.is_valid()
+                && (!self.inst.stack.is_sfinae() || field.is_some())
+            {
+                self.note_written_spec_miss(loc, field.is_some());
+            }
+            return;
+        };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        if self
+            .written_current_instantiation_rebuild()
+            .is_some_and(|scope| scope.entries.contains(&w.index()))
+            && let Some(d) = field
+        {
+            self.resolve_written_ci_name(w, None, d, None, None);
+            return;
+        }
+        let keys = self.written_row_keys(w, None);
+        match field {
+            Some(d) => {
+                self.push_written_spec(w, keys, Some(d), None, naming_class);
+            }
+            None if self.inst.stack.is_sfinae() => {
+                if let Some(k) = keys.key {
+                    self.key_scope_poison(k);
+                }
+            }
+            None => {
+                self.push_written_spec(w, keys, None, None, None);
+            }
+        }
+    }
+
+    /// Marks the dependent field designator at `loc` as still dependent after
+    /// substitution (or not-reached during an `EmptySweep`; WP-4256).
+    pub(crate) fn note_written_spec_designator_dependent(&mut self, loc: Loc) {
+        if !self.records_written_refs()
+            || self.inst.stack.is_empty()
+            || self.key_scopes.image_builds != 0
+        {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.designator_at(loc) else { return };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let keys = self.written_row_keys(w, None);
+        self.note_keyed_designator_still_dependent(w, keys.key);
+    }
+
+    /// Notes failure for every field designator in `ds` (WP-4256).
+    pub(crate) fn note_written_spec_designators_failed(&mut self, ds: &[crate::init::Designator]) {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
+            return;
+        }
+        for d in ds {
+            if let crate::init::Designator::Field(_, dloc, _) = *d {
+                self.note_written_spec_designator(dloc, None, None);
+            }
+        }
+    }
+
+    /// Notes failure for every field designator in `l` and its nested braced
+    /// lists (WP-4256).
+    pub(crate) fn note_written_spec_init_list_designators_failed(
+        &mut self,
+        l: &crate::init::InitList,
+    ) {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
+            return;
+        }
+        for item in &l.items {
+            self.note_written_spec_designators_failed(&item.designator);
+            if let crate::init::InitValue::List(nested) = &item.value {
+                self.note_written_spec_init_list_designators_failed(nested);
+            }
+        }
+    }
+
+    /// Notes every field designator in a still-dependent `InitListExpr` `e` as
+    /// still dependent (WP-4256).
+    pub(crate) fn note_written_spec_init_list_expr_dependent(&mut self, e: ExprId) {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
+            return;
+        }
+        if self.ast.exprs.get(e).kind() != ExprKind::InitListExpr {
+            return;
+        }
+        let inits: Vec<ExprId> =
+            self.ast.lists.iter::<ExprId>(self.ast.exprs.init_list_inits(e)).collect();
+        for x in inits {
+            let mut cur = x;
+            if self.ast.exprs.get(cur).kind() == ExprKind::PackExpansionExpr {
+                cur = self.ast.exprs.operand(cur);
+            }
+            if self.ast.exprs.get(cur).kind() == ExprKind::DesignatedInitExpr {
+                let ds: Vec<kiln_ast::expr::Designator> = self.ast.exprs.designators(cur).to_vec();
+                for d in ds {
+                    if let kiln_ast::expr::Designator::Field { loc, .. } = d {
+                        self.note_written_spec_designator_dependent(loc);
+                    }
+                }
+                let inner = self.ast.exprs.designated_init(cur);
+                self.note_written_spec_init_list_expr_dependent(inner);
+            } else if self.ast.exprs.get(cur).kind() == ExprKind::InitListExpr {
+                self.note_written_spec_init_list_expr_dependent(cur);
+            }
+        }
+    }
+
     fn defer_written_spec(&mut self, w: WrittenRefId, keys: RowKeys, x: ExprId) {
         if (keys.spec.is_none() && keys.key.is_none()) || self.written_ctx_dependent(keys) {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
@@ -645,11 +775,17 @@ impl Sema<'_, '_> {
 
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
-        let frame = self.inst.stack.frames.last()?;
-        if *depth != self.inst.stack.len()
-            || frame.kind != FrameKind::PartialSpecDeduction
+        if *depth == 0
+            || *depth > self.inst.stack.len()
+            || !self.inst.stack.frames[*depth..]
+                .iter()
+                .all(|f| f.kind == FrameKind::PartialOrderingTtp)
             || self.in_written_resolution_trial()
         {
+            return None;
+        }
+        let frame = self.inst.stack.frames.get(*depth - 1)?;
+        if frame.kind != FrameKind::PartialSpecDeduction {
             return None;
         }
         if pending.is_some() {
@@ -702,7 +838,9 @@ impl Sema<'_, '_> {
                 .inst
                 .stack
                 .frames
-                .last()
+                .iter()
+                .rev()
+                .find(|f| f.kind != FrameKind::PartialOrderingTtp)
                 .is_some_and(|f| f.kind == FrameKind::PartialSpecDeduction)
         {
             return MissingSpecRow::Exempt(SpecExemption::PartialSpecDeductionWithoutKeys);

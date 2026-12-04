@@ -125,8 +125,9 @@ pub struct ModuleAmbientSnapshot {
     pub visible_imports: Vec<String>,
 }
 
-/// The non-ambient parse state of one unit being read (preamble diagnostics and
-/// open `export` declarations).
+/// The per-unit parse state of one unit being read (preamble diagnostics, open
+/// `export` declarations, and the enclosing unit's saved
+/// `Sema::ambient().optimize_off` restored on `act_on_unit_end`).
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
 struct Frame {
     /// The first token (`export` / `module`) of the module declaration.
@@ -141,9 +142,9 @@ struct Frame {
     decl_seen: bool,
     /// Open export declarations: (decl, `export` location).
     exports: Vec<(DeclId, Loc)>,
-    /// Enclosing unit's `Sema::optimize_off`, restored on `act_on_unit_end`
-    /// so an open `#pragma clang optimize off` in an imported module does not
-    /// leak into the importer (WP-4111).
+    /// Enclosing unit's `Sema::ambient().optimize_off`, restored on
+    /// `act_on_unit_end` so an open `#pragma clang optimize off` in an
+    /// imported module does not leak into the importer (WP-4111).
     saved_optimize_off: Option<Loc>,
 }
 

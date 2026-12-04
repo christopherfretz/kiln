@@ -115,7 +115,6 @@ const DEBUG: &str = "debug info only";
 const INSTR: &str = "instrumentation or hardening only; dropping it changes no semantics";
 const HINT: &str = "optimization hint; dropping it is a valid refinement";
 const INLINE: &str = "inlining or call-optimization hint; dropping it changes no semantics";
-const DIAG_REJECT: &str = "only makes clang diagnose a use; no code generation effect";
 
 /// The rows, sorted by name.
 pub static TABLE: &[Row] = &[
@@ -180,7 +179,6 @@ pub static TABLE: &[Row] = &[
     r("enforce_read_only_placement", G | CL, C, ANALYSIS),
     r("enforce_tcb", G | CL, C, ANALYSIS),
     r("enforce_tcb_leaf", G | CL, C, ANALYSIS),
-    r("error", G | GS, C, DIAG_REJECT),
     r("exclusive_lock_function", G, C, TSA),
     r("exclusive_locks_required", G | CL, C, TSA),
     r("exclusive_trylock_function", G, C, TSA),
@@ -329,7 +327,6 @@ pub static TABLE: &[Row] = &[
     r("vec_type_hint", G, C, OFFLOAD),
     r("vecreturn", G | CL, C, OFFLOAD),
     r("warn_unused", G | GS, C, ANALYSIS),
-    r("warning", G | GS, C, DIAG_REJECT),
     r("work_group_size_hint", G, C, OFFLOAD),
 ];
 

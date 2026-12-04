@@ -3477,8 +3477,9 @@ impl Substituter<'_, '_, '_> {
     fn init_value(&mut self, x: ExprId) -> SubstResult<InitItem> {
         let (designator, x) = if self.sema.ast.exprs.get(x).kind() == ExprKind::DesignatedInitExpr {
             let ds = self.sema.ast.exprs.designators(x).to_vec();
+            let first_begin = self.sema.ast.templates.expr_begin.get(x).copied();
             let init = self.sema.ast.exprs.designated_init(x);
-            (self.designators(&ds)?, init)
+            (self.designators(&ds, first_begin)?, init)
         } else {
             (Vec::new(), x)
         };
@@ -3493,16 +3494,23 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The designators of a clause, array indices substituted.
+    /// Preserves the pattern `DesignatedInitExpr`'s recorded leading `.`
+    /// location (`first_begin`) so rebuilt still-dependent designators keep
+    /// their exact written extent.
     fn designators(
         &mut self,
         ds: &[kiln_ast::expr::Designator],
+        first_begin: Option<Loc>,
     ) -> SubstResult<Vec<crate::init::Designator>> {
         use crate::init::Designator as D;
         use kiln_ast::expr::Designator as A;
         let mut out = Vec::with_capacity(ds.len());
-        for d in ds {
+        for (i, d) in ds.iter().enumerate() {
             out.push(match *d {
-                A::Field { name, loc } => D::Field(name, loc, loc),
+                A::Field { name, loc } => {
+                    let dot = if i == 0 { first_begin.unwrap_or(loc) } else { loc };
+                    D::Field(name, loc, dot)
+                }
                 A::Index { index, loc } => D::Index(self.expr(index)?, loc),
                 A::Range { first, last, loc, ellipsis } => {
                     D::Range(self.expr(first)?, self.expr(last)?, loc, ellipsis)

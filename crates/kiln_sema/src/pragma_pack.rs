@@ -153,6 +153,9 @@ pub enum OrderedPragmaKind {
     Weak,
     /// `#pragma redefine_extname old new`.
     RedefineExtname,
+    /// `#pragma unused(id1, ...)` with at least one target that does not
+    /// resolve to a parameter or non-`extern` function-local declaration.
+    Unused,
 }
 
 impl OrderedPragmaKind {
@@ -162,6 +165,7 @@ impl OrderedPragmaKind {
         match self {
             Self::Weak => "weak",
             Self::RedefineExtname => "redefine_extname",
+            Self::Unused => "unused",
         }
     }
 }

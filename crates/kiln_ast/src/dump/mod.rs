@@ -2423,6 +2423,15 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             self.line.push_str(&String::from_utf8_lossy(self.ast.strings.bytes(l)));
             self.line.push('"');
         }
+        if node.kind == AttrKind::ERROR
+            && let Some(l) = StringLitId::from_raw(node.a)
+        {
+            // clang names the spelling, then the message.
+            let warning = node.flags & crate::attr::AttrNode::ERROR_IS_WARNING != 0;
+            self.line.push_str(if warning { " warning \"" } else { " error \"" });
+            self.line.push_str(&String::from_utf8_lossy(self.ast.strings.bytes(l)));
+            self.line.push('"');
+        }
         if node.kind == AttrKind::WEAKREF {
             // clang keeps the target in the `AliasAttr`.
             self.line.push_str(" \"\"");
