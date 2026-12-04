@@ -495,7 +495,11 @@ impl Sema<'_, '_> {
                 }
             }
             s.scopes.push(scope);
-            s.ast.templates.dependent_depth += 1;
+            // Save/restore `dependent_depth` so lazy redeclaration substitution
+            // sees the same depth (+1 for the friend's own template head)
+            // regardless of the caller's nesting depth.
+            let prev_dep_depth = s.ast.templates.dependent_depth;
+            s.ast.templates.dependent_depth = prev_dep_depth + 1;
             {
                 let mut sub = crate::templ::subst::Substituter::new(s, &pending.args);
                 sub.map_contexts(&pending.pairs);
@@ -519,7 +523,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            s.ast.templates.dependent_depth -= 1;
+            s.ast.templates.dependent_depth = prev_dep_depth;
             let _ = s.scopes.pop();
         });
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);

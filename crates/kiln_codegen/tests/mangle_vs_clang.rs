@@ -47,6 +47,11 @@ fn corpus_dir() -> PathBuf {
 
 /// Kiln's names for every function and variable declared in `src`.
 fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
+    kiln_names_compat(src, arch, 19)
+}
+
+/// Kiln's names for every function and variable declared in `src` at `-fclang-compat=<compat>`.
+fn kiln_names_compat(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -59,7 +64,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
         file,
         &engine,
         target,
-        &ParseOptions::default(),
+        &ParseOptions { clang_compat: compat, ..ParseOptions::default() },
         ConstexprLimits::default(),
     );
     let errors: Vec<String> =
@@ -69,8 +74,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     }
     let ast = &tu.ast;
     let mut names = BTreeSet::new();
-    // The oracle is clang 19 (member-like friend templates differ; WP-1146).
-    let anon = &mut mangle::AnonIds::new().with_clang_compat(19);
+    let anon = &mut mangle::AnonIds::new().with_clang_compat(compat);
     // A module interface unit's initializer (`_ZGI`).
     if let Some(u) = ast.modules.units.first()
         && u.kind.is_interface()
@@ -112,7 +116,15 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
 
 /// The `_Z` symbols clang's IR for `file` names.
 fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
-    let out = Command::new("clang++-19")
+    clang_names_with("clang++-19", file, triple)
+}
+
+fn clang_names_with(
+    compiler: &str,
+    file: &Path,
+    triple: &str,
+) -> Option<Result<BTreeSet<String>, String>> {
+    let out = Command::new(compiler)
         .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
         .args([&format!("--target={triple}"), "-o", "-"])
         .arg(file)
@@ -627,4 +639,30 @@ fn assert_non_suppressed_symbols(
         mangle::mangle_guard(ast, anon, d.sl_var, 0),
         "_ZGVZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl"
     );
+}
+
+#[test]
+fn wp4350_wp4351_match_clang22_on_both_arches() {
+    let dir = corpus_dir();
+    let files = [
+        dir.join("lambda_in_member_requires_clause.cpp"),
+        dir.join("constrained_friend_member_qualifier.cpp"),
+    ];
+    for file in &files {
+        let src = std::fs::read_to_string(file).expect("read mangle test");
+        for &(triple, arch) in TRIPLES {
+            let Some(clang_syms) = clang_names_with("clang++-22", file, triple) else {
+                continue;
+            };
+            let clang_syms = clang_syms.expect("clang++-22 compile");
+            let kiln_syms = kiln_names_compat(&src, arch, 22).expect("kiln parse");
+            for sym in &clang_syms {
+                assert!(
+                    kiln_syms.contains(sym),
+                    "{} [{triple}] (clang-22): kiln missing {sym}",
+                    file.display()
+                );
+            }
+        }
+    }
 }

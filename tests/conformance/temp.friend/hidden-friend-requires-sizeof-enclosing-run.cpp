@@ -13,7 +13,7 @@
 // - distinct specializations (`OutF<int>::In`, `OutF<double>::In`) declaring
 //   distinct constrained friend templates without redefinition conflict.
 //@ expect: run
-//@ stdout: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+//@ stdout: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23
 #include <cstddef>
 #include <cstdio>
 
@@ -130,6 +130,40 @@ template <class T> struct A {
 };
 } // namespace ns
 
+// H1: UnresolvedLookupExpr qualifier naming enclosing class/template (`S::B<U>`,
+// `In::VT<int>`, `S::g(U{})`) must keep friends distinct across instantiations.
+template <class T> struct H1S {
+  template <class U> static constexpr bool B = sizeof(T) > 0 && sizeof(U) > 0;
+  template <class U> static constexpr bool g(U) { return sizeof(T) > 0; }
+  struct In {
+    template <class X> static constexpr bool VT = sizeof(T) > 0 && sizeof(X) > 0;
+    template <class U> requires In::VT<int>
+    friend int h1_vt(In, U) { return 19; }
+  };
+  template <class U> requires H1S::B<U>
+  friend int h1_b(H1S, U) { return 20; }
+  template <class U> requires (H1S::g(U{}))
+  friend int h1_g(H1S, U) { return 21; }
+};
+
+// H2: Lambda body inside requires-clause naming enclosing template parameter `T`
+// must keep friends distinct across instantiations.
+template <class T> struct H2Lam {
+  template <class U> requires ([] { return sizeof(T); }() > 0)
+  friend int h2_lam(H2Lam, U) { return 22; }
+};
+
+// L5: Lazy redeclaration matching of a non-enclosing constrained friend
+// operator template against an already-declared namespace-scope template
+// (`match_special_template` path).
+struct OpTag {};
+template <class U> requires (sizeof(U) > 0)
+int operator+(OpTag, U) { return 23; }
+template <class T> struct OpFriend {
+  template <class U> requires (sizeof(U) > 0)
+  friend int operator+(OpTag, U);
+};
+
 int main() {
   constexpr OutF<int>::In ca{};
   static_assert(off_ce(ca, 1) == 99);
@@ -140,9 +174,22 @@ int main() {
   Part<int *> p;
   OutLine<int>::In o;
   ns::A<int>::B<char>::C c;
+  H1S<int> h1a;
+  H1S<double> h1b;
+  (void)h1b;
+  H1S<int>::In h1ia;
+  H1S<double>::In h1ib;
+  (void)h1ib;
+  H2Lam<int> l1;
+  H2Lam<double> l2;
+  (void)l2;
+  OpFriend<int> opf;
+  (void)opf;
 
-  std::printf("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+  std::printf("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
               s6(a, 1), s7(a, 1), s8(a, 1), s9(a, 1), g1(a), g2(a), tc(a, 1),
               param_sz(a, 1), align_fn(a, 1), pick_t(a, 1), pick_nt(a), sib_ok(a, 1),
-              df(d, 1), df_trail(d, 1), dg(d), pf(p, 1), ol(o, 1), deep(c, 1));
+              df(d, 1), df_trail(d, 1), dg(d), pf(p, 1), ol(o, 1), deep(c, 1),
+              h1_vt(h1ia, 1), h1_b(h1a, 1), h1_g(h1a, 1), h2_lam(l1, 1),
+              (OpTag{} + 1));
 }

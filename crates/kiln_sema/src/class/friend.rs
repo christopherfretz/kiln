@@ -270,6 +270,11 @@ impl Sema<'_, '_> {
     /// `ConstraintRefersToContainingTemplateChecker`, [temp.friend]/9,
     /// WP-4386). Pure read-only AST inspection: never instantiates or
     /// evaluates constraint expressions.
+    ///
+    /// Deliberate standard-following divergences from Clang's checker (which
+    /// misses these and wrongly treats them as non-enclosing): outer
+    /// `sizeof...(Ts)`, outer template template parameters, and
+    /// compound-requirement type-constraints naming enclosing parameters.
     pub(crate) fn constraints_name_enclosing(
         &self,
         list: TemplateParamListId,
@@ -339,8 +344,12 @@ impl Sema<'_, '_> {
                     || self.type_names_enclosing(injected, max_depth, enc, lvl)
             }
             TypeView::Elaborated { nns, named, .. } => {
-                nns.is_some_and(|n| self.nns_names_enclosing(n, max_depth, enc, lvl))
-                    || self.type_names_enclosing(named, max_depth, enc, lvl)
+                let typedef_named =
+                    matches!(t.view(named.ty()), TypeView::Typedef { .. } | TypeView::Using { .. });
+                nns.is_some_and(|n| {
+                    (self.clang_compat < 22 || !typedef_named)
+                        && self.nns_names_enclosing(n, max_depth, enc, lvl)
+                }) || self.type_names_enclosing(named, max_depth, enc, lvl)
             }
             TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {
                 self.type_names_enclosing(underlying, max_depth, enc, lvl)
@@ -561,6 +570,12 @@ impl Sema<'_, '_> {
                         .expr_targs
                         .get(e)
                         .is_some_and(|&l| self.args_names_enclosing(l, max_depth, enc, lvl))
+                    || self
+                        .ast
+                        .templates
+                        .expr_nns
+                        .get(e)
+                        .is_some_and(|&q| self.nns_names_enclosing(q, max_depth, enc, lvl))
                     || (self.clang_compat < 22
                         && self
                             .ast
@@ -674,6 +689,15 @@ impl Sema<'_, '_> {
                 .exprs
                 .cast_written_type(e)
                 .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl)),
+            ExprKind::LambdaExpr => {
+                if self.lambda_names_enclosing(e, max_depth, enc, lvl) {
+                    return true;
+                }
+                false
+            }
+            ExprKind::StmtExpr => {
+                self.stmt_names_enclosing(self.ast.exprs.stmt_expr_body(e), max_depth, enc, lvl)
+            }
             ExprKind::RequiresExpr => {
                 let Some(rq) = self.ast.requires_of(e) else { return false };
                 let param_hit = self.ast.lists.iter::<DeclId>(rq.params).any(|p| {
@@ -711,6 +735,212 @@ impl Sema<'_, '_> {
             return true;
         }
         self.type_names_enclosing(n.ty(), max_depth, enc, lvl)
+    }
+
+    /// Walks a `LambdaExpr`'s captures, call-operator signature (template
+    /// parameters, constraints, parameters, default arguments, return type,
+    /// exception specification), and body statements for references to an
+    /// enclosing template (`requires ([]{ return sizeof(T); }() > 0)`).
+    fn lambda_names_enclosing(
+        &self,
+        e: kiln_ast::ExprId,
+        max_depth: u32,
+        enc: &[DeclId],
+        lvl: u32,
+    ) -> bool {
+        let lam = self.ast.exprs.lambda(e);
+        if lam.captures.iter().any(|c| {
+            c.var.is_some_and(|v| {
+                self.ast
+                    .decls
+                    .get(v)
+                    .ty()
+                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                    || self
+                        .ast
+                        .decls
+                        .var(v)
+                        .and_then(|vd| vd.init)
+                        .is_some_and(|i| self.expr_names_enclosing(i, max_depth, enc, lvl))
+            })
+        }) {
+            return true;
+        }
+        if let Some(op) = lam.call_op {
+            if self
+                .ast
+                .decls
+                .get(op)
+                .ty()
+                .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+            {
+                return true;
+            }
+            if let Some(f) = self.ast.decls.function(op)
+                && self.ast.lists.iter::<DeclId>(f.params).any(|p| {
+                    self.ast
+                        .decls
+                        .get(p)
+                        .ty()
+                        .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                        || self
+                            .ast
+                            .decls
+                            .param(p)
+                            .and_then(|pd| pd.default_arg)
+                            .is_some_and(|d| self.expr_names_enclosing(d, max_depth, enc, lvl))
+                })
+            {
+                return true;
+            }
+            if let Some(tpl) = self.ast.template_info(op).map(|i| i.params) {
+                let l = *self.ast.templates.param_list(tpl);
+                if self.ast.lists.iter::<DeclId>(l.params).any(|p| {
+                    self.ast
+                        .template_parm(p)
+                        .and_then(|i| i.constraint)
+                        .is_some_and(|c| self.expr_names_enclosing(c, max_depth, enc, lvl))
+                        || self
+                            .ast
+                            .decls
+                            .get(p)
+                            .ty()
+                            .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                }) || l
+                    .requires
+                    .is_some_and(|r| self.expr_names_enclosing(r, max_depth, enc, lvl))
+                {
+                    return true;
+                }
+            }
+            if self
+                .ast
+                .templates
+                .trailing_requires
+                .get(op)
+                .is_some_and(|&r| self.expr_names_enclosing(r, max_depth, enc, lvl))
+            {
+                return true;
+            }
+        }
+        lam.body.is_some_and(|b| self.stmt_names_enclosing(b, max_depth, enc, lvl))
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one arm per StmtKind")]
+    fn stmt_names_enclosing(
+        &self,
+        s: kiln_ast::StmtId,
+        max_depth: u32,
+        enc: &[DeclId],
+        lvl: u32,
+    ) -> bool {
+        use kiln_ast::stmt::StmtKind;
+        if lvl > 256 {
+            return false;
+        }
+        let lvl = lvl + 1;
+        let st = self.ast.stmts.get(s);
+        match st.kind() {
+            StmtKind::CompoundStmt => self
+                .ast
+                .lists
+                .iter::<kiln_ast::StmtId>(self.ast.stmts.compound_body(s))
+                .any(|sub| self.stmt_names_enclosing(sub, max_depth, enc, lvl)),
+            StmtKind::ExprStmt => {
+                self.expr_names_enclosing(self.ast.stmts.expr_stmt_expr(s), max_depth, enc, lvl)
+            }
+            StmtKind::ReturnStmt => self
+                .ast
+                .stmts
+                .return_value(s)
+                .is_some_and(|e| self.expr_names_enclosing(e, max_depth, enc, lvl)),
+            StmtKind::CoreturnStmt => self
+                .ast
+                .stmts
+                .coreturn_operand(s)
+                .is_some_and(|e| self.expr_names_enclosing(e, max_depth, enc, lvl)),
+            StmtKind::DeclStmt => {
+                self.ast.lists.iter::<DeclId>(self.ast.stmts.decl_stmt_decls(s)).any(|d| {
+                    self.ast
+                        .decls
+                        .get(d)
+                        .ty()
+                        .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                        || self
+                            .ast
+                            .decls
+                            .var(d)
+                            .and_then(|v| v.init)
+                            .is_some_and(|i| self.expr_names_enclosing(i, max_depth, enc, lvl))
+                })
+            }
+            StmtKind::IfStmt => {
+                let d = self.ast.stmts.if_data(s);
+                d.init.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+                    || d.cond.is_some_and(|x| self.expr_names_enclosing(x, max_depth, enc, lvl))
+                    || d.then.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+                    || d.els.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+            }
+            StmtKind::SwitchStmt => {
+                let d = self.ast.stmts.switch_data(s);
+                d.init.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+                    || self.expr_names_enclosing(d.cond, max_depth, enc, lvl)
+                    || self.stmt_names_enclosing(d.body, max_depth, enc, lvl)
+            }
+            StmtKind::CaseStmt => {
+                let d = self.ast.stmts.case_data(s);
+                self.expr_names_enclosing(d.lhs, max_depth, enc, lvl)
+                    || d.rhs.is_some_and(|x| self.expr_names_enclosing(x, max_depth, enc, lvl))
+                    || self.stmt_names_enclosing(d.sub, max_depth, enc, lvl)
+            }
+            StmtKind::DefaultStmt => {
+                self.stmt_names_enclosing(self.ast.stmts.default_sub(s), max_depth, enc, lvl)
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = self.ast.stmts.loop_data(s);
+                d.init.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+                    || d.cond.is_some_and(|x| self.expr_names_enclosing(x, max_depth, enc, lvl))
+                    || d.inc.is_some_and(|x| self.expr_names_enclosing(x, max_depth, enc, lvl))
+                    || d.body.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+            }
+            StmtKind::CXXForRangeStmt => {
+                let d = self.ast.stmts.range_for_data(s);
+                d.init.is_some_and(|x| self.stmt_names_enclosing(x, max_depth, enc, lvl))
+                    || self
+                        .ast
+                        .decls
+                        .var(d.range)
+                        .and_then(|v| v.init)
+                        .is_some_and(|i| self.expr_names_enclosing(i, max_depth, enc, lvl))
+                    || self
+                        .ast
+                        .decls
+                        .get(d.loop_var)
+                        .ty()
+                        .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                    || self.stmt_names_enclosing(d.body, max_depth, enc, lvl)
+            }
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => {
+                self.stmt_names_enclosing(self.ast.stmts.sub_stmt(s), max_depth, enc, lvl)
+            }
+            StmtKind::CXXTryStmt => {
+                self.stmt_names_enclosing(self.ast.stmts.try_block(s), max_depth, enc, lvl)
+                    || self
+                        .ast
+                        .lists
+                        .iter::<kiln_ast::StmtId>(self.ast.stmts.try_handlers(s))
+                        .any(|h| self.stmt_names_enclosing(h, max_depth, enc, lvl))
+            }
+            StmtKind::CXXCatchStmt => {
+                self.ast
+                    .stmts
+                    .catch_var(s)
+                    .and_then(|v| self.ast.decls.get(v).ty())
+                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+                    || self.stmt_names_enclosing(self.ast.stmts.catch_block(s), max_depth, enc, lvl)
+            }
+            _ => false,
+        }
     }
 
     /// [`Sema::declare_friend`]: true (after reporting it) if a friend
