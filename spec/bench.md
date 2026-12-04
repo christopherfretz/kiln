@@ -428,9 +428,11 @@ the fixed 300 s timeout) fails the entry, and its remaining runs are skipped.
 - **Resource limits**: every run is capped at `--mem-limit` MiB of address
   space (`RLIMIT_AS`), exactly as in `cargo xtask test` (`spec/harness.md`
   "Resource limits"): the `sh -c 'ulimit -v ...; exec "$@"'` wrapper, run
-  outside GNU time so the measured process is the compiler; for a kiln
-  subject the cap is raised by kiln's stack reservation (the entry's last
-  `-fkiln-stack-size=`, else 1024 MiB). A run that runs out of memory under
+  outside GNU time so the measured process is the compiler. For a kiln
+  subject the cap includes the entry's last valid `-fkiln-stack-size=`
+  allowance. The default allowance on Linux is one third of the budget,
+  rounded up to MiB and clamped to 4–1024 MiB. Other platforms default to
+  1024 MiB. A run that runs out of memory under
   the cap fails the entry with `killed (memory limit <cap> MiB address
   space): <how it ended>` and the first lines of its stderr. The cap bounds
   address space, not resident memory, so it does not perturb the peak-RSS

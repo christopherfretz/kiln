@@ -49,6 +49,7 @@ impl Parser<'_, '_> {
         let mut stmts = Vec::new();
         self.parse_local_labels(&mut stmts);
         while !self.at(Punct::RBrace) && !self.at_eof() {
+            self.take_unused_pragmas();
             self.in_stmt_expr = stmt_expr;
             if let Some(s) = self.parse_statement() {
                 stmts.push(s);
@@ -61,6 +62,7 @@ impl Parser<'_, '_> {
             self.expected_here("statement");
         }
         self.take_fp_pragmas(FpAt::Statement);
+        self.take_unused_pragmas();
         let rbrace = self.expect_closing(Punct::RBrace, Punct::LBrace, lbrace);
         if new_scope {
             self.s.pop_scope();
@@ -133,6 +135,9 @@ impl Parser<'_, '_> {
     /// labels a null statement (C++23 [stmt.label]).
     fn parse_labeled_sub(&mut self, in_stmt_expr: bool) -> StmtId {
         let loc = self.loc();
+        if self.reject_unused_pragmas_expected("expression") {
+            return self.s.act_on_null_stmt(loc);
+        }
         if self.at(Punct::RBrace) {
             return self.s.act_on_null_stmt(loc);
         }
@@ -147,6 +152,9 @@ impl Parser<'_, '_> {
             return None;
         }
         self.take_fp_pragmas(FpAt::Statement);
+        if self.reject_unused_pragmas_expected("expression") {
+            return None;
+        }
         // Loop-hint pragmas before the statement (clang
         // `ParsePragmaLoopHint`): attributes of it, before any `[[...]]`.
         let (mut hints, hints_at) = match self.take_loop_hints() {
@@ -675,7 +683,8 @@ impl Parser<'_, '_> {
     ) -> StmtId {
         let name_span = self.bump().span;
         let colon = self.bump().span.lo;
-        // GNU attributes after the colon are the label's (kiln keeps none); a
+        // GNU attributes after the colon are the label's (kiln keeps none,
+        // after the subject checks of `act_on_label_attrs`); a
         // C++11 attribute-specifier-seq there starts the sub-statement and
         // appertains to it or to the declaration it declares ([stmt.pre]/1,
         // [stmt.label]; clang `ParseLabeledStatement`), so an annotation there
@@ -687,6 +696,7 @@ impl Parser<'_, '_> {
         }
         let label_amark_end = self.s.ast.clause_extents.attr_mark();
         let l = self.s.act_on_label(name, loc);
+        self.s.act_on_label_attrs(l, label_attrs);
         self.ext_label(l, ext_lead, name_span);
         let trailing = self.at(Punct::RBrace);
         let sub = self.parse_labeled_sub(in_stmt_expr);

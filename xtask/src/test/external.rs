@@ -207,13 +207,8 @@ pub fn run(
     let cases = sources(dir)?;
     let next = AtomicUsize::new(0);
     let summary = Mutex::new(Summary::default());
-    let cap = cap.map(|c| {
-        if kind == CompilerKind::Kiln {
-            c.plus(process::kiln_stack_reservation_mib::<&str>(&[]))
-        } else {
-            c
-        }
-    });
+    let cap =
+        cap.map(|c| if kind == CompilerKind::Kiln { c.with_kiln_stack::<&str>(&[]) } else { c });
     std::thread::scope(|s| {
         for worker in 0..jobs.clamp(1, cases.len().max(1)) {
             let (next, summary, cases) = (&next, &summary, &cases);
@@ -221,13 +216,18 @@ pub fn run(
                 while let Some(path) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let cmd = command(compiler, kind, path, &["-fsyntax-only"]);
                     let (v, wall, rss) = match measure {
-                        None => match process::run(&mut process::limited(&cmd, cap), TIMEOUT) {
+                        None => match process::run(
+                            &mut process::limited_compiler(&cmd, cap, kind),
+                            TIMEOUT,
+                        ) {
                             Ok(o) => (classify(&o), Duration::ZERO, None),
                             Err(_) => (Verdict::Crashed, Duration::ZERO, None),
                         },
                         Some(m) => {
                             let rss_file = m.scratch.join(format!("rss-{worker}.txt"));
-                            match process::run_measured(&cmd, m.probe, &rss_file, TIMEOUT, cap) {
+                            match process::run_measured(
+                                &cmd, m.probe, &rss_file, TIMEOUT, cap, kind,
+                            ) {
                                 Ok(r) => (classify(&r.as_output()), r.wall, r.max_rss_kb),
                                 Err(_) => (Verdict::Crashed, Duration::ZERO, None),
                             }

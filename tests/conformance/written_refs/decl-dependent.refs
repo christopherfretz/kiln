@@ -19,6 +19,7 @@
 23:54-23:55  type  'T' -> T@23:17 in=make@23:29
 23:48-23:53  template  'Shape' -> Shape@20:27 in=make@23:29
 23:58-23:63  designator  'width' -> (dependent) in=make@23:29
+23:58-23:63  designator  'width' -> Shape<int>::width@21:5 spec=make<int>@23:29
 23:66-23:67  expr  'w' -> w@23:36 in=make@23:29
 24:20-24:25  type  'Plain' -> Plain@9:8 in=plain@24:26
 24:43-24:48  type  'Plain' -> Plain@9:8 in=plain@24:26

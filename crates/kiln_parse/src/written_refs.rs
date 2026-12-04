@@ -103,7 +103,7 @@ impl Parser<'_, '_> {
     /// template of an explicit specialization or instantiation, or the
     /// member of a class template specialization one instantiates
     /// (`spec-target`), the earlier declaration a friend function
-    /// redeclares (`elaborated`) or a qualified declarator-id redeclares
+    /// redeclares (`elaborated`) or another declarator-id redeclares
     /// (`redecl`). A first declaration's own name is not recorded. Callers
     /// run it before the declaration claims its names.
     pub(crate) fn note_declarator_ref(&mut self, decl: Option<DeclId>, d: &Declarator) {
@@ -118,12 +118,19 @@ impl Parser<'_, '_> {
     }
 
     fn note_declarator_ref_entry(&mut self, decl: Option<DeclId>, d: &Declarator) {
+        let instantiation = self.s.explicit_inst_named();
         if d.id_recorded {
             // A template-id's template name, recorded with lookup's first
             // template: an explicit specialization or instantiation names
             // the one it matched (a friend's is patched by sema, which
             // matches it).
-            let Some(id) = d.id_ref.filter(|_| !d.friend) else { return };
+            let Some(id) = d.id_ref else { return };
+            if let Some(declared) = decl.or(instantiation) {
+                self.s.ast.written_refs.set_declared(id, declared);
+            }
+            if d.friend {
+                return;
+            }
             let t = self.s.ast.written_refs.take_inst_target(d.name_loc()).or_else(|| {
                 let x = decl?;
                 self.s.ast.spec_info(x).map(|(_, i)| i.template)
@@ -165,7 +172,7 @@ impl Parser<'_, '_> {
         let friend = d.friend;
         // An explicit instantiation declares nothing; sema says what it
         // named ([temp.explicit]/3).
-        if let Some(t) = self.s.ast.written_refs.take_inst_target(d.name_loc()) {
+        if let Some(t) = self.s.ast.written_refs.take_inst_target(d.name_loc()).or(instantiation) {
             let id = self.s.note_written_decl_name(
                 range,
                 Some(t),
@@ -173,6 +180,9 @@ impl Parser<'_, '_> {
                 d.id_link,
                 false,
             );
+            if let (Some(id), Some(declared)) = (id, instantiation) {
+                self.s.ast.written_refs.set_declared(id, declared);
+            }
             self.note_decl_tilde(id, tilde);
             return;
         }
@@ -198,16 +208,17 @@ impl Parser<'_, '_> {
         let first = ast.first(target);
         let (entity, role) = if let Some(t) = spec {
             (Some(t), RefRole::SpecTarget)
-        } else if qualified {
+        } else if qualified || first != target {
             let role = if friend { RefRole::Elaborated } else { RefRole::Redecl };
             (Some(first).filter(|&f| f != target), role)
-        } else if friend && first != target {
-            (Some(first), RefRole::Elaborated)
         } else {
             return;
         };
         let dep = entity.is_none() && d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
         let id = self.s.note_written_decl_name(range, entity, role, d.id_link, dep);
+        if let Some(id) = id {
+            self.s.ast.written_refs.set_declared(id, decl);
+        }
         self.note_decl_tilde(id, tilde);
     }
 
@@ -244,6 +255,9 @@ impl Parser<'_, '_> {
             }
         };
         let id = self.s.note_written_decl_name(range, entity, RefRole::Elaborated, d.id_link, dep);
+        if let Some(id) = id {
+            self.s.ast.written_refs.set_declared(id, decl);
+        }
         self.note_decl_tilde(id, tilde);
         None
     }

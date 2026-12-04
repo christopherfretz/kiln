@@ -49,6 +49,7 @@ impl Sema<'_, '_> {
     /// whose `;` is spelled on the presumed line of `stmt_loc` and is not
     /// preceded by a macro expanding to nothing (`if (c) EMPTY;`). `after`
     /// is the end of the `)` before the body. Returns the `;`.
+    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
     fn empty_body_semi(&self, stmt_loc: Loc, after: Loc, body: StmtId) -> Option<Loc> {
         if !self.inst.stack.is_empty() {
             return None;
@@ -132,6 +133,7 @@ impl Sema<'_, '_> {
             let probable = next.kind() == StmtKind::CompoundStmt
                 || {
                     let sm = self.diags.sm();
+                    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
                     let col = |l: Loc| sm.presumed_line_col(l).map(|p| p.col);
                     let loop_loc = self.ast.stmts.get(w[0]).loc();
                     matches!((col(self.stmt_begin_loc(w[1])), col(loop_loc)), (Some(b), Some(s)) if b > s)

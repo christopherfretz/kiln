@@ -13,8 +13,8 @@
 18:33-18:34  expr  'a' -> a@18:18 in=operator+=@18:4
 19:16-19:17  type  'B' -> B@6:8 in=(anonymous)@19:17
 19:19-19:20  type  'B' -> B@6:8 in=(anonymous)@19:20
-25:5-25:7  nns  'n2' -> n2@21:11 in=(anonymous)@25:10
-25:9-25:10  type  'X' -> n2::X@22:8 q=25:5 in=(anonymous)@25:10
+25:5-25:7  nns  'n2' -> n2@21:11 in=(anonymous)@25:10 routes=ord(::->n2@21:11)
+25:9-25:10  type  'X' -> n2::X@22:8 q=25:5 in=(anonymous)@25:10 routes=qual(n2@21:11->n2::X@22:8)
 27:17-27:18  type  'W' -> W@24:8 in=(anonymous)@27:18
 27:20-27:21  type  'W' -> W@24:8 in=(anonymous)@27:21
 33:3-33:4  type  'B' -> B@6:8 in=n3::Sub::operator->@33:6
@@ -145,26 +145,26 @@
 77:49-77:50  operator  '*' -> (dependent) in=dep_mul@77:25 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 77:49-77:50  operator  '*' -> n6::operator*@56:5 spec=dep_mul<n6::D6>@77:25 how=adl adl-ns=n6@54:11,:: adl-cls=n6::D6@55:8,B@6:8 adl-bring=n6@54:11<-n6::D6@55:8;::<-B@6:8 routes=adl-ns(n6@54:11->n6::operator*@56:5) search=operator*:member+unqualified+adl(n6::operator*@56:5)
 79:11-79:13  expr  'pe' -> pe<n1::D1>@59:25 found=pe@59:25 in=r1@79:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->pe@59:25),adl-ns(::->pe@59:25)
-79:14-79:16  nns  'n1' -> n1@9:11 in=r1@79:6
-79:18-79:20  type  'D1' -> n1::D1@10:8 q=79:14 in=r1@79:6
-80:1-80:3  nns  'n1' -> n1@9:11 in=d_global@80:8
-80:5-80:7  type  'D1' -> n1::D1@10:8 q=80:1 in=d_global@80:8
+79:14-79:16  nns  'n1' -> n1@9:11 in=r1@79:6 routes=ord(::->n1@9:11)
+79:18-79:20  type  'D1' -> n1::D1@10:8 q=79:14 in=r1@79:6 routes=qual(n1@9:11->n1::D1@10:8)
+80:1-80:3  nns  'n1' -> n1@9:11 in=d_global@80:8 routes=ord(::->n1@9:11)
+80:5-80:7  type  'D1' -> n1::D1@10:8 q=80:1 in=d_global@80:8 routes=qual(n1@9:11->n1::D1@10:8)
 81:11-81:19  expr  'd_global' -> d_global@80:8 in=r2@81:6
 81:23-81:31  expr  'd_global' -> d_global@80:8 in=r2@81:6
 81:20-81:22  operator  '==' -> operator==@12:6 in=r2@81:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->operator==@12:6),adl-ns(::->operator==@12:6) search=operator==:member+member-rev+unqualified+adl(operator==@12:6,operator==@27:6) ne-search=:::()
 83:14-83:15  type  'B' -> B@6:8 in=b@83:16
-83:19-83:21  nns  'n1' -> n1@9:11 in=d@83:26
-83:23-83:25  type  'D1' -> n1::D1@10:8 q=83:19 in=d@83:26
-83:29-83:31  nns  'n2' -> n2@21:11 in=x@83:35
-83:33-83:34  type  'X' -> n2::X@22:8 q=83:29 in=x@83:35
-83:38-83:40  nns  'n3' -> n3@29:11 in=s@83:46
-83:42-83:45  type  'Sub' -> n3::Sub@30:8 q=83:38 in=s@83:46
-83:49-83:51  nns  'n4' -> n4@40:11 in=c@83:55
-83:53-83:54  type  'C' -> n4::C@42:8 q=83:49 in=c@83:55
-83:58-83:60  nns  'n5' -> n5@50:11 in=bd@83:68
-83:62-83:67  type  'BiDer' -> n5::BiDer@51:8 q=83:58 in=bd@83:68
-83:72-83:74  nns  'n6' -> n6@54:11 in=d6@83:79
-83:76-83:78  type  'D6' -> n6::D6@55:8 q=83:72 in=d6@83:79
+83:19-83:21  nns  'n1' -> n1@9:11 in=d@83:26 routes=ord(::->n1@9:11)
+83:23-83:25  type  'D1' -> n1::D1@10:8 q=83:19 in=d@83:26 routes=qual(n1@9:11->n1::D1@10:8)
+83:29-83:31  nns  'n2' -> n2@21:11 in=x@83:35 routes=ord(::->n2@21:11)
+83:33-83:34  type  'X' -> n2::X@22:8 q=83:29 in=x@83:35 routes=qual(n2@21:11->n2::X@22:8)
+83:38-83:40  nns  'n3' -> n3@29:11 in=s@83:46 routes=ord(::->n3@29:11)
+83:42-83:45  type  'Sub' -> n3::Sub@30:8 q=83:38 in=s@83:46 routes=qual(n3@29:11->n3::Sub@30:8)
+83:49-83:51  nns  'n4' -> n4@40:11 in=c@83:55 routes=ord(::->n4@40:11)
+83:53-83:54  type  'C' -> n4::C@42:8 q=83:49 in=c@83:55 routes=qual(n4@40:11->n4::C@42:8)
+83:58-83:60  nns  'n5' -> n5@50:11 in=bd@83:68 routes=ord(::->n5@50:11)
+83:62-83:67  type  'BiDer' -> n5::BiDer@51:8 q=83:58 in=bd@83:68 routes=qual(n5@50:11->n5::BiDer@51:8)
+83:72-83:74  nns  'n6' -> n6@54:11 in=d6@83:79 routes=ord(::->n6@54:11)
+83:76-83:78  type  'D6' -> n6::D6@55:8 q=83:72 in=d6@83:79 routes=qual(n6@54:11->n6::D6@55:8)
 84:9-84:16  expr  'dep_add' -> dep_add<n1::D1>@60:25 found=dep_add@60:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->dep_add@60:25),adl-ns(::->dep_add@60:25)
 84:17-84:18  expr  'd' -> d@83:26 in=use_all@83:6
 85:10-85:11  expr  'd' -> d@83:26 in=use_all@83:6

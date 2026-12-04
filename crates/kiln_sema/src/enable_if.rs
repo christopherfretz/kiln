@@ -188,9 +188,7 @@ impl Sema<'_, '_> {
                     let (r, diags) =
                         self.capturing(|s| conv::implicit_convert(s, e, to, ConvCtx::Argument));
                     self.rollback_token_less(tl);
-                    let s_failed = |s: &Self, d: &[kiln_diag::Diag]| s.stash_has_error(d);
-                    let failed = s_failed(self, &diags);
-                    r.ok().filter(|_| !failed)
+                    r.ok().filter(|_| !diags.has_error())
                 });
                 unbound |= r.is_none();
                 r
@@ -529,6 +527,7 @@ impl Substituter<'_, '_, '_> {
                     trace: None,
                     key_scope: 0,
                     subst_locals: Vec::new(),
+                    cwg1558_clang_notes: Vec::new(),
                 });
                 Some(saved)
             }

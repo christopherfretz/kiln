@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use kiln_pp::{DirGroup, SearchDirSpec, join_path};
+use kiln_pp::{DirGroup, SearchDirOrigin, SearchDirSpec, join_path};
 
-use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmSelection, Search};
+use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmError, LlvmSelection, Search};
 
 /// A supported target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,38 @@ impl Target {
     pub fn is_aarch64(&self) -> bool {
         self.arch == "aarch64"
     }
+}
+
+/// The platform clang's `availability` attribute names for `--target=<t>`
+/// (clang `TargetInfo::getPlatformName`): `android` for an Android
+/// triple (`aarch64-linux-android30`), with the triple's version
+/// (`getPlatformMinVersion`, `30`; empty when none is written); `None`
+/// for a GNU/Linux one, where clang ignores every `availability`
+/// attribute (WP-4305, WP-4306).
+pub fn availability_target(
+    target: Option<&str>,
+) -> Option<(&'static str, kiln_ast::availability::Version)> {
+    let env = target?.split('-').skip(1).find(|p| p.starts_with("android"))?;
+    // clang `Triple::getEnvironmentVersion`: the `major[.minor[.micro]]`
+    // after the environment name; a component that is not a number ends
+    // it (WP-4306).
+    let mut parts = [0u32; 3];
+    let mut written = 0;
+    for (i, c) in env["android".len()..].split('.').take(3).enumerate() {
+        let digits: String = c.chars().take_while(char::is_ascii_digit).collect();
+        let Ok(n) = digits.parse::<u32>() else { break };
+        parts[i] = n;
+        written = i + 1;
+        if digits.len() != c.len() {
+            break;
+        }
+    }
+    let version = kiln_ast::availability::Version {
+        major: parts[0],
+        minor: (written > 1).then_some(parts[1]),
+        subminor: (written > 2).then_some(parts[2]),
+    };
+    Some(("android", version))
 }
 
 /// A language standard (`-std=`).
@@ -582,6 +614,19 @@ impl Toolchain {
         ))
     }
 
+    /// The C++ standard library's directories in driver search order.
+    ///
+    /// Paths retain their driver spelling, including directories that
+    /// header search later drops as nonexistent or duplicate. An empty
+    /// list means no headers were located for `lib`. Use
+    /// [`Self::system_include_specs`] for per-invocation include flags.
+    pub fn cxx_stdlib_dirs(&self, lib: StdLib) -> Vec<PathBuf> {
+        match lib {
+            StdLib::LibCxx => self.libcxx_dirs(),
+            StdLib::LibStdCxx => self.libstdcxx_dirs(),
+        }
+    }
+
     /// The toolchain's include directories, after the user's, in clang's
     /// order (`Linux::AddClangCXXStdlibIncludeArgs`, then
     /// `Linux::AddClangSystemIncludeArgs`).
@@ -590,13 +635,12 @@ impl Toolchain {
         if o.nostdinc {
             return v;
         }
-        let sys = |v: &mut Vec<SearchDirSpec>, p: String| {
-            v.push(SearchDirSpec::of_toolchain(p, DirGroup::System));
+        let sys = |v: &mut Vec<SearchDirSpec>, p: String, origin: SearchDirOrigin| {
+            v.push(SearchDirSpec::of_toolchain(p, DirGroup::System, origin));
         };
         if cplusplus && !o.nostdincxx && !o.nostdlibinc {
-            match o.stdlib {
-                StdLib::LibCxx => self.libcxx_dirs(&mut v),
-                StdLib::LibStdCxx => self.libstdcxx_dirs(&mut v),
+            for path in self.cxx_stdlib_dirs(o.stdlib) {
+                sys(&mut v, path.to_string_lossy().into_owned(), SearchDirOrigin::CxxStdlib);
             }
         }
         if !o.nobuiltininc {
@@ -604,20 +648,28 @@ impl Toolchain {
             // has one (clang's own resource directories do not).
             let overlay = join_path(&self.resource_dir, "include-clang22");
             if o.clang_major >= 22 && Path::new(&overlay).is_dir() {
-                sys(&mut v, overlay);
+                sys(&mut v, overlay, SearchDirOrigin::ResourceDir);
             }
-            sys(&mut v, join_path(&self.resource_dir, "include"));
+            sys(&mut v, join_path(&self.resource_dir, "include"), SearchDirOrigin::ResourceDir);
         }
         if o.nostdlibinc {
             return v;
         }
         let root = &self.sysroot;
-        sys(&mut v, format!("{root}/usr/local/include"));
+        sys(&mut v, format!("{root}/usr/local/include"), SearchDirOrigin::System);
         if let Some(g) = &self.gcc {
-            sys(&mut v, format!("{}/../../../../{}/include", g.path, g.triple));
+            sys(
+                &mut v,
+                format!("{}/../../../../{}/include", g.path, g.triple),
+                SearchDirOrigin::System,
+            );
         }
         let externc = |v: &mut Vec<SearchDirSpec>, p: String| {
-            v.push(SearchDirSpec::of_toolchain(p, DirGroup::ExternCSystem));
+            v.push(SearchDirSpec::of_toolchain(
+                p,
+                DirGroup::ExternCSystem,
+                SearchDirOrigin::ExternCSystem,
+            ));
         };
         let multiarch = format!("{root}/usr/include/{}", self.target.multiarch);
         if Path::new(&multiarch).is_dir() {
@@ -634,12 +686,7 @@ impl Toolchain {
     /// resource-directory `<contracts>` is the one found, and codegen
     /// emits the default handler.
     pub fn stdlib_ships_contracts(&self, stdlib: StdLib) -> bool {
-        let mut v = Vec::new();
-        match stdlib {
-            StdLib::LibCxx => self.libcxx_dirs(&mut v),
-            StdLib::LibStdCxx => self.libstdcxx_dirs(&mut v),
-        }
-        v.iter().any(|d| Path::new(&d.path).join("contracts").is_file())
+        self.cxx_stdlib_dirs(stdlib).iter().any(|dir| dir.join("contracts").is_file())
     }
 
     /// libstdc++'s `libstdc++exp.a` in the selected GCC installation (GCC
@@ -667,19 +714,23 @@ impl Toolchain {
     /// `<llvm>/bin/../include`, `<sysroot>/usr/local/include`,
     /// `<sysroot>/usr/include` with a `c++/v1`, the per-target directory
     /// first if it exists.
-    fn libcxx_dirs(&self, v: &mut Vec<SearchDirSpec>) {
-        let Some(base) = self.libcxx_include_base() else { return };
-        let per_target = format!("{base}/{}/c++/v1", self.target.triple);
-        if Path::new(&per_target).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(per_target, DirGroup::System));
+    fn libcxx_dirs(&self) -> Vec<PathBuf> {
+        let Some(base) = self.libcxx_include_base() else { return Vec::new() };
+        let mut dirs = Vec::new();
+        let per_target = PathBuf::from(format!("{base}/{}/c++/v1", self.target.triple));
+        if per_target.is_dir() {
+            dirs.push(per_target);
         }
-        v.push(SearchDirSpec::of_toolchain(format!("{base}/c++/v1"), DirGroup::System));
+        dirs.push(PathBuf::from(format!("{base}/c++/v1")));
+        dirs
     }
 
-    /// The include base holding the libc++ headers (`<base>/c++/v1`):
-    /// the first of `<llvm>/bin/../include`, `<sysroot>/usr/local/include`,
-    /// `<sysroot>/usr/include` that has one, as [`Self::libcxx_dirs`].
-    fn libcxx_include_base(&self) -> Option<String> {
+    /// The include base holding libc++'s `c++/v1`, from the selected LLVM
+    /// installation, `<sysroot>/usr/local/include`, or
+    /// `<sysroot>/usr/include`, in that order. Use [`Self::cxx_stdlib_dirs`]
+    /// to get the ordered header search list, including the per-target
+    /// directory when present.
+    pub fn libcxx_include_base(&self) -> Option<String> {
         let llvm = self.llvm_dir().map(|d| format!("{}/bin/../include", d.display()));
         llvm.into_iter()
             .chain([
@@ -737,35 +788,33 @@ impl Toolchain {
     }
 
     /// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
-    fn libstdcxx_dirs(&self, v: &mut Vec<SearchDirSpec>) {
-        let Some(g) = &self.gcc else { return };
+    fn libstdcxx_dirs(&self) -> Vec<PathBuf> {
+        let Some(g) = &self.gcc else { return Vec::new() };
         // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
         // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
         // packages), whose target directory is `.../<v>/<triple>`.
         let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
         if Path::new(&cross).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(cross.clone(), DirGroup::System));
-            v.push(SearchDirSpec::of_toolchain(format!("{cross}/{}", g.triple), DirGroup::System));
-            v.push(SearchDirSpec::of_toolchain(format!("{cross}/backward"), DirGroup::System));
-            return;
+            let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
+            let backward = PathBuf::from(format!("{cross}/backward"));
+            return vec![PathBuf::from(cross), target_dir, backward];
         }
         let inc = format!("{}/../../../../include", g.path);
         let base = format!("{inc}/c++/{}", g.version);
         if !Path::new(&base).is_dir() {
-            return;
+            return Vec::new();
         }
-        v.push(SearchDirSpec::of_toolchain(base.clone(), DirGroup::System));
-        let triple_dir = format!("{inc}/{}/c++/{}", g.triple, g.version);
-        let nested = format!("{base}/{}", g.triple);
+        let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
         // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
         // it exists, else the nested one (listed even when missing, so `-v`
         // reports it as nonexistent).
-        if Path::new(&triple_dir).is_dir() {
-            v.push(SearchDirSpec::of_toolchain(triple_dir, DirGroup::System));
+        let target_dir = if triple_dir.is_dir() {
+            triple_dir
         } else {
-            v.push(SearchDirSpec::of_toolchain(nested, DirGroup::System));
-        }
-        v.push(SearchDirSpec::of_toolchain(format!("{base}/backward"), DirGroup::System));
+            PathBuf::from(format!("{base}/{}", g.triple))
+        };
+        let backward = PathBuf::from(format!("{base}/backward"));
+        vec![PathBuf::from(base), target_dir, backward]
     }
 }
 
@@ -821,7 +870,15 @@ impl Tool {
 impl Toolchain {
     /// The selected LLVM installation's prefix, if one was found.
     pub fn llvm_dir(&self) -> Option<&Path> {
-        self.llvm.as_ref().ok().map(|i| i.dir.as_path())
+        self.try_llvm_dir().ok()
+    }
+
+    /// The selected LLVM installation's prefix.
+    ///
+    /// # Errors
+    /// The reason selection failed when there is no installation.
+    pub fn try_llvm_dir(&self) -> Result<&Path, &LlvmError> {
+        self.llvm.as_ref().map(|i| i.dir.as_path())
     }
 
     /// The major version of the LLVM installation that consumes kiln's IR
@@ -837,6 +894,13 @@ impl Toolchain {
     pub fn find_tool(&self, tool: Tool) -> Option<PathBuf> {
         let p = self.llvm_dir()?.join("bin").join(tool.name());
         p.is_file().then_some(p)
+    }
+
+    /// `<llvm>/bin/clang++` of the selected LLVM installation, or `None` if
+    /// there is none (WP-4219). Same path [`Self::find_tool`]`(Tool::Linker)`
+    /// returns.
+    pub fn clang_driver(&self) -> Option<PathBuf> {
+        self.find_tool(Tool::Linker)
     }
 }
 
@@ -963,6 +1027,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn availability_targets() {
+        let p = |t| availability_target(Some(t)).map(|(p, v)| (p, v.to_string()));
+        assert_eq!(p("aarch64-linux-android30"), Some(("android", "30".to_owned())));
+        assert_eq!(p("aarch64-linux-android30.1"), Some(("android", "30.1".to_owned())));
+        assert_eq!(p("aarch64-unknown-linux-android"), Some(("android", "0".to_owned())));
+        assert_eq!(p("x86_64-linux-android21"), Some(("android", "21".to_owned())));
+        assert_eq!(p("aarch64-linux-gnu"), None);
+        assert_eq!(p("x86_64"), None);
+        assert_eq!(availability_target(None), None);
+    }
+
+    #[test]
     fn targets() {
         assert_eq!(Target::parse("aarch64-unknown-linux-gnu"), Some(AARCH64));
         assert_eq!(Target::parse("aarch64-linux-gnu"), Some(AARCH64));
@@ -1031,5 +1107,38 @@ mod tests {
         assert!(old("8") && old("9.2") && old("9.3.0") && old("x"));
         assert!(!old("9") && !old("9.3") && !old("9.3.1") && !old("9.4.0") && !old("14"));
         assert!(!old("9.3.x") && !old("10-win32") && !old("16.1.0"));
+    }
+
+    // WP-4219: `Toolchain::clang_driver` returns `<llvm>/bin/clang++` (the
+    // same path `find_tool(Tool::Linker)` returns), or `None` without one.
+    #[test]
+    fn clang_driver_matches_linker_tool() {
+        let mut tc = Toolchain::new(Target::host(), None, None, None);
+        assert_eq!(tc.clang_driver(), tc.find_tool(Tool::Linker));
+
+        let root =
+            std::env::temp_dir().join(format!("kiln-wp4219-clang-driver-{}", std::process::id()));
+        let bin = root.join("bin");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&bin).unwrap();
+
+        tc.llvm = Ok(crate::llvm::LlvmInstall {
+            dir: root.clone(),
+            major: 22,
+            origin: crate::llvm::Origin::Flag,
+        });
+        assert_eq!(tc.clang_driver(), None);
+        assert_eq!(tc.clang_driver(), tc.find_tool(Tool::Linker));
+
+        let clangxx = bin.join("clang++");
+        std::fs::write(&clangxx, "").unwrap();
+        assert_eq!(tc.clang_driver().as_deref(), Some(clangxx.as_path()));
+        assert_eq!(tc.clang_driver(), tc.find_tool(Tool::Linker));
+
+        tc.llvm = Err(LlvmError::NotFound { tried: Vec::new(), not_on_path: Vec::new() });
+        assert_eq!(tc.clang_driver(), None);
+        assert_eq!(tc.clang_driver(), tc.find_tool(Tool::Linker));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

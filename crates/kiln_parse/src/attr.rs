@@ -150,6 +150,9 @@ fn takes_expr_args(name: &str) -> bool {
             | "swift_async_context"
             | "swift_error_result"
             | "swift_indirect_result"
+            // clang `ErrorAttr`'s message (WP-4308).
+            | "error"
+            | "warning"
     ) || kiln_ast::attr::CC_ATTR_SPELLINGS.contains(&n)
         || class_b_takes_expr_args(n)
 }
@@ -279,7 +282,9 @@ fn string_literal_arg(name: &str, i: usize) -> bool {
         | "function_return"
         | "alias"
         | "ifunc"
-        | "weakref" => i == 0,
+        | "weakref"
+        | "error"
+        | "warning" => i == 0,
         // The messages of `enable_if` and `diagnose_if` (and the
         // latter's kind).
         "enable_if" => i == 1,
@@ -1115,6 +1120,15 @@ impl Parser<'_, '_> {
                 // at its name when it has an argument list.
                 loc = name_loc;
                 self.parse_gsl_type_arg()
+            } else if clang_assume
+                && self.at(Punct::LParen)
+                && kiln_ast::attr::normalize_attr_name(&text) == "availability"
+            {
+                // clang `ParseAvailabilityAttribute` (WP-4306): the
+                // attribute starts at its name.
+                loc = name_loc;
+                let open = self.bump().span.lo;
+                self.parse_availability_args(open)
             } else if let Some(clause) = self.at(Punct::LParen).then(|| {
                 let sc = scope.map(|s| self.s.ast.symbols().as_str(s));
                 std_arg_clause(&text, sc, self.s.is_c(), self.std)
@@ -1482,6 +1496,9 @@ impl Parser<'_, '_> {
         }
         let Some(open) = self.eat(Punct::LParen) else { return Some(Vec::new()) };
         let text = self.s.ast.symbols().as_str(name).to_owned();
+        if kiln_ast::attr::normalize_attr_name(&text) == "availability" {
+            return self.parse_availability_args(open);
+        }
         if !takes_expr_args(&text) {
             self.skip_until(&[Punct::RParen], false, true);
             return Some(Vec::new());

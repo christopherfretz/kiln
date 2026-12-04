@@ -128,7 +128,7 @@ the process's), and only the paths it opens: every name header search
 builds (`inc/x.h`) stays as written; its `open` loads through the source
 manager, which has the same directory. `HeaderFs::identify(sm, path) ->
 Option<FileId>` (WP-3862, WP-3865; defaults to `open`) identifies a regular
-file by `(dev, ino)` via `SourceManager::identify_regular_file` (on
+file via `SourceManager::identify_regular_file` (on
 `RealFs` and `OverlayFs`) or `SourceManager::add_identified_virtual` (on
 `MemoryFs`) without reading bytes, UTF-8 decoding, or consuming file
 location space; `HeaderSearch::resolve_embed` and `HeaderSearch::probe_skipped`
@@ -140,20 +140,33 @@ and `header_unit_key_in` resolve against the source manager's.
 
 **Realizing the list.** `SearchList::build(specs, cplusplus, fs)`
 implements clang `InitHeaderSearch::AddPath`, `Realize` and
-`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain }`
+`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain, origin }`
 in `cc1` order (`toolchain` marks the toolchain's own directories,
-WP-3275).
+WP-3275; `origin: SearchDirOrigin` distinguishes `User`, `CxxStdlib`,
+`ResourceDir`, `System`, and `ExternCSystem`, carried onto `SearchDir::origin`
+and `LookupLog::list_origins`, WP-4218).
 
 - A nonexistent directory is dropped with an
   `ignoring nonexistent directory` note.
+- Realizing an existing search directory removes one trailing slash
+  except for the root path `/` (WP-4154). File lookup and duplicate
+  notes use this spelling. The dropped-directory records preserve the
+  requested spelling. GCC source-location builtins join the requested
+  directory with the header name. Clang source locations and dependency
+  output use the realized directory. A BMI lookup log keeps the requested
+  spelling so replay can reproduce both paths. PCH identity records
+  the contributing requested directories for GCC source locations when
+  their header spelling differs from the realized one.
 - The list is ordered by group:
   1. `-iquote`;
   2. `-I` (`<...>` searches start here: `angled_start`);
   3. `System`, `ExternCSystem` and the language's `-c-isystem` /
      `-cxx-isystem`, in their order of appearance;
   4. `-idirafter`.
-- Duplicates (same directory identity) are dropped within the quote group
-  and within the rest. A user directory duplicated by a later system
+- Duplicates (same canonical directory path, a case variant verified
+  against the directory's entries, or the same created directory in an
+  overlay) are dropped within the quote group and within the rest
+  (WP-4125). A user directory duplicated by a later system
   directory is the one dropped (`as it is a non-system directory that
   duplicates a system directory`).
 - `verbose_text()` is clang's `-v` block, byte for byte.
@@ -181,9 +194,10 @@ WP-3275).
 - The name is the `FileManager` name, so `__FILE__`, line markers,
   diagnostics and `-M` output all spell it as clang does.
   `ResolvedInclude::path` carries the path the lookup found the file by.
-  A file is one file (`kiln_source` identity: device and inode), so
-  `#pragma once`, `#import` and the guard optimization see it through any
-  path, and `__FILE__`, line markers and diagnostics keep the name it was
+  Canonical paths and recognized hard-link aliases share a file identity
+  (`spec/source.md` "`SourceManager` API"). `#pragma once`, `#import` and
+  guard optimization use that identity. `__FILE__`, line markers and
+  diagnostics keep the name the file was
   first loaded by (clang's `ContentCache::OrigEntry`). The `-M` output
   lists every distinct path an `#include` reached it by, skipped or
   entered (clang's per-`FileID` name and `FileSkipped`; `spec/driver.md`
@@ -240,7 +254,8 @@ search record what the PCH snapshot's lookup-tolerant search path needs
 `None`) and `Preprocessor::take_lookup_log` hand it over. A
 `LookupLog` holds a table of directory names and, in the order first
 seen, one `Lookup` per distinct key, and the search list the lookups
-used (`list`, `angled_start`), the `--embed-dir` list
+used (`list`, `list_origins` carrying each directory's `SearchDirOrigin`
+per WP-4218, `angled_start`), the `--embed-dir` list
 (`embed_dirs`, WP-2829) and the search directories the command named
 that the list does not search (`dropped`, WP-3275, below):
 
@@ -367,6 +382,7 @@ The default is `NoIncludes`, which finds nothing.
 
 ```rust
 pub trait IfEvaluator {
+    fn header_input_digest(&self) -> Option<u64> { None }
     fn eval(&mut self, cx: &mut dyn IfContext) -> bool;
     fn eval_value(&mut self, cx: &mut dyn IfContext) -> Option<i64> { self.nested().eval_value(cx) }
     fn nested(&self) -> IfEval { IfEval::default() }
@@ -389,6 +405,13 @@ The core keeps the structure of conditional groups: nesting, skipping
 the unterminated-conditional and stray-`#else` diagnostics. Only the
 value of an expression comes from the evaluator. The `__has_*` operators
 expand as builtin macros before the evaluator sees them, as in clang.
+
+For header-unit constant reuse (spec/modules.md §11.6),
+`header_input_digest` identifies the evaluator's semantics and effective
+inputs across compiler runs. For the same expression and preprocessor
+inputs, equal digests promise the same evaluation. `IfEval` includes its
+character encoding parameters. The default `None` leaves the evaluator
+unverified and prevents reuse. It still evaluates conditions normally.
 
 An expression read while the installed evaluator runs, the `limit(e)`
 or `clang::offset(e)` parameter of a `__has_embed` inside `#if` / `#elif`,
@@ -499,6 +522,7 @@ differences) and `tests/ifeval_conformance.rs` (the corpus cases below).
 
 ```rust
 pub trait FeatureQueries {
+    fn header_input_digest(&self) -> Option<u64> { None }
     fn has_feature(&self, name: &str) -> bool { false }
     fn has_extension(&self, name: &str) -> bool { self.has_feature(name) }
     fn has_builtin(&self, name: &str) -> u32 { 0 }
@@ -521,6 +545,15 @@ clang's wording and spells the result. Values other than 0 and 1 get an
 
 The default is `NoFeatures`, which uses the trait defaults (only Table 23
 and the keyword list). A driver installs `ClangFeatures`.
+
+For header-unit constant reuse, a provider can return a stable digest
+that covers every input to its query answers. Equal digests promise equal
+answers across compiler runs. The default `None` leaves the answers
+unverified and only prevents reuse of carried constants (spec/modules.md
+§11.6). `ClangFeatures` treats a custom target-builtin hook as unverified
+unless it is installed with `with_keyed_target_builtins`. The caller's
+key identifies the hook's required-feature answers, and the digest also
+covers the hook's prefix and enabled features.
 
 #### Feature queries: `ClangFeatures` (WP-015)
 
@@ -1217,6 +1250,51 @@ stored per token):
   `str(b0..b1)` for `#x`).
 - `Unknown`: a macro location the record did not see made (see Coverage).
 
+**Source spelling (WP-4183).** `PpRecord::spelled_in(sm, loc) -> SpelledIn`
+classifies a location by where its characters were written. It follows
+every `Origin::Arg { from, .. }` to its source before classifying it.
+Each step uses the recorded argument's immediate spelling location.
+The lookup cost per step is independent of the argument's token count.
+
+- `File(loc)` is a direct location in the main file or an entered
+  inclusion, including a forced include.
+- `Arg(loc)` reaches such a file location through one or more argument
+  substitutions. It retains the exact byte and inclusion instance.
+- `Body(def, loc)` is a byte of the replacement list of `def`. The
+  location is `sm.spelling_loc` of the body location, including an
+  offset inside a token. An argument written in another macro's
+  replacement list gives `Body` for that macro.
+- `Made(def, kind)` is a scratch-space token that `def` made.
+- `Outside` covers invalid and unallocated locations, direct locations
+  in pseudo-buffers and imported declaration images, and unknown or
+  imported macro origins. A made origin without a definition also gives
+  `Outside`, including a glued header name and the bytes of `#embed`.
+
+`Body` and `Made` require `DefSource::File` or `DefSource::ForcedInclude`.
+Builtin, predefined, command-line, and unrecorded restored or imported
+definitions give `Outside` for both origins. The rules cover a header
+unit imported from source and a precompiled header processed from
+source in this run.
+
+For a prebuilt module file or restored snapshot, source spelling also
+requires a buffer whose contents the source manager has verified
+against its disk file. File and argument results check the spelling
+buffer. Body and made results check the definition's buffer.
+`spelled_in` forces verification of a provisional buffer through
+`SourceManager::file_matches_disk`. The source manager caches the
+path-identity and content checks per file, including failed checks.
+A file needs at most one verification read. Reading the buffer before
+the query or querying a different location first gives the same result.
+
+Header-unit import reads the file during include resolution, so the
+replay can reuse it when its contents match the capsule. A changed
+primary header is processed from source during a live import
+(spec/modules.md §11.6). An overlay alone cannot verify a capsule's
+disk spelling. A size-only capsule
+load or PCH metadata validation alone supplies no content proof.
+Answers based on a provisional buffer give `Outside` if verification
+fails or is unavailable. The query stores no additional per-token data.
+
 **Conditionals** (`conds()`, `cond(c)`, dense `CondIx`; stage 2). One
 row per conditional directive, in the order the directives are met:
 the ones in live text and the ones in skipped groups. A `Conditional`
@@ -1324,7 +1402,7 @@ they fill:
 | `AfterDepthLimit` | the limit was hit earlier and the file was entered before: not entered again (clang's include-cycle cut) | yes | |
 | `NotFound` | no file (an error) | none | |
 | `Malformed` | no usable header name, or a directive inside macro arguments: nothing was looked up | none | |
-| `Embedded` | an `#embed` whose resource was found | `file`: the resource's `FileId` in the `SourceManager` (same identity as `Entered` rows' `file`, resolved via identify-only `stat` for `(dev, ino)` with zero extra file reads, zero UTF-8 decoding, and zero file location-space consumption, promoting in place on the same `FileId` if the file is later entered) when the bytes came from a file, `None` only when replayed from a module file (WP-3862; skipped when recording is off); `lookup`: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
+| `Embedded` | an `#embed` whose resource was found | `file`: the resource's `FileId` in the `SourceManager` (same identity as `Entered` rows' `file`, resolved via identify-only lookup with zero extra file reads, zero UTF-8 decoding, and zero file location-space consumption, promoting in place on the same `FileId` if the file is later entered) when the bytes came from a file, `None` only when replayed from a module file (WP-3862; skipped when recording is off); `lookup`: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
 | `Imported` | a header-unit import whose macros came from a module file, or from an earlier import of the unit | yes | an instance when kiln replays the module file's copy of the header |
 
 A header-unit import built from source here is `Entered`, its instance
@@ -1370,8 +1448,8 @@ index, `#embed` over `--embed-dir` / includer / working directory) via
 `IncludeResolver::probe_skipped`:
 
 - `SkippedIncResolution::Found(FileId)`: a matching file was identified
-  via `stat` for `(dev, ino)` with zero file reads, zero UTF-8 decoding,
-  and zero file location-space consumption (same `SourceManager` `FileId`
+  with zero file reads, zero UTF-8 decoding, and zero file
+  location-space consumption (same `SourceManager` `FileId`
   identity as live inclusions; if later live-included, the same `FileId`
   promotes in place and adopts the live include's path spelling).
 - `SkippedIncResolution::NotFound`: search completed and found no match
@@ -1392,10 +1470,10 @@ never perturbs preprocessor or driver state:
    file, malformed operands, etc. stay silent).
 4. No `LookupLog`, `HeaderSearch::characteristic` (`dir_info`), live
    `HeaderSearch::lookups` (`LookupFileCache`), include-guard, macro,
-   header-map, or module-map side effects occur; the skipped file is only
-   `stat`ed for `(dev, ino)` identity (never read, UTF-8-decoded, lexed, or
-   parsed, consuming zero file location space and storing no content bytes
-   in PCH snapshots). Probing does populate the shared filesystem path
+   header-map, or module-map side effects occur. The source manager
+   identifies the skipped file with zero content reads and zero file
+   location space. PCH snapshots store zero content bytes for it.
+   Probing populates the shared filesystem path
    (`Missing`/`Identified`), directory-existence (`is_dir`), and
    miss-triggered directory-listing (`list_dir`) caches, which cannot
    change lookup results unless the filesystem changes mid-TU.
@@ -1937,6 +2015,7 @@ nothing was recorded:
 | `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
 | `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
+| `spelled_in(sm, loc)` | `SpelledIn::File` for direct locations in the main file or entered inclusions, `Outside` otherwise |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
@@ -2184,13 +2263,11 @@ Driver:
 resolved against the working directory, `-working-directory` included; a
 file is volatile when its spelling lies under a prefix at a
 path-component boundary, resolved lexically or with symbolic links
-resolved (each side both ways), or when the file or a directory above its
-canonical path is the file or directory a prefix names, by device and
-inode: a hard link to a prefix that names a file, a prefix spelled in
-another case on a case-insensitive file system; the prefixes are resolved
-once, when the run starts: a prefix that does not exist then matches only
-lexically, and the answer for each directory above a file is kept for the
-whole run), `-fkiln-pp-shadow-havoc=f1|all`,
+resolved (each side both ways). Verified case variants of a canonical
+prefix also match (spec/source.md "`SourceManager` API"). A prefix naming
+a regular file with multiple hard links also matches a hard-link alias
+through device and inode (WP-4125). Prefixes are resolved at the start
+of the run. A missing prefix matches lexically), `-fkiln-pp-shadow-havoc=f1|all`,
 `-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
 `-fkiln-dump-pp-record` (spec/driver.md).
 

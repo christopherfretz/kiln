@@ -1,0 +1,17 @@
+8:14-8:16  redecl  'bx' -> bx@7:14 in=bx@8:14
+9:9-9:11  expr  'bx' -> bx@8:14 in=h@6:6
+11:5-11:7  redecl  'bx' -> bx@7:14 in=bx@11:5
+15:14-15:16  redecl  'gx' -> gx@13:5 in=gx@15:14
+16:14-16:16  redecl  'gx' -> gx@13:5 in=gx@16:14
+17:9-17:11  expr  'gx' -> gx@16:14 in=h2@14:6
+23:14-23:16  redecl  'nx' -> N::nx@22:14 in=N::nx@23:14
+24:9-24:11  expr  'nx' -> N::nx@23:14 in=N::h3@21:6
+26:5-26:7  redecl  'nx' -> N::nx@22:14 in=N::nx@26:5
+32:16-32:18  redecl  'mx' -> mx@30:14 in=mx@32:16
+33:16-33:18  redecl  'mx' -> mx@30:14 in=mx@33:16
+35:14-35:16  redecl  'mx' -> mx@30:14 in=mx@35:14
+36:9-36:11  expr  'mx' -> mx@35:14 in=h4@29:6
+38:5-38:7  redecl  'mx' -> mx@30:14 in=mx@38:5
+42:14-42:16  redecl  'ax' -> ax@41:14 in=ax@42:14
+43:9-43:11  expr  'ax' -> ax@42:14 in=h5@40:6
+45:5-45:7  redecl  'ax' -> ax@41:14 in=ax@45:5

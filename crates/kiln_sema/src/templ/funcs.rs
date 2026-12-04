@@ -145,10 +145,17 @@ impl Sema<'_, '_> {
             QualType::ERROR,
             fspec,
         );
+        // Its parameters' attributes (and signature declaration, for pre-C++17
+        // redeclarations whose parameter/return exception specifications differ
+        // or redeclarations with different alias sugar): the template's latest
+        // valid non-friend declaration visible at the point of specialization
+        // (spec/sema.md §4.5 "Parameter attributes" rule 5; WP-4238).
+        let attrs_from = self.param_attrs_source(tmpl, pattern);
+        let sig_from = attrs_from.unwrap_or(pattern);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(i, |s| {
                 s.kind = SpecKind::ImplicitInstantiation;
-                s.from = pattern;
+                s.from = sig_from;
                 s.point_of_instantiation = poi;
             });
         }
@@ -179,9 +186,6 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        // Its parameters' attributes: the template's latest declaration's
-        // (spec/sema.md §4.5 "Parameter attributes" rule 5).
-        let attrs_from = self.param_attrs_source(tmpl, pattern);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -217,8 +221,7 @@ impl Sema<'_, '_> {
             let _ = self.templ.fn_spec_failed_gen.insert(spec, self.decl_gen());
             return Err(());
         }
-        if self.fn_spec(pattern).is_explicit()
-            && self.ast.decls.cold.explicit_expr.get(pattern).is_some()
+        if self.ast.decls.cold.explicit_expr.get(pattern).is_some_and(|&e| self.expr_needs_subst(e))
         {
             let _ = self.templ.explicit_pending.insert(spec);
         }
@@ -250,7 +253,7 @@ impl Sema<'_, '_> {
     /// getTemplatedDecl())`), so a class that befriends the template by a
     /// later redeclaration (`template <class T> friend B<T::I> f();`)
     /// grants its signature access ([temp.friend]/1, WP-1493).
-    fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
+    pub(crate) fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
         self.ctor_guide_class(spec).unwrap_or(spec)
     }
 
@@ -481,6 +484,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(f);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pdef, f);
             sub.map_params(&pp, &fp);
             // A definition after the declaration: its own written types.
             sub.redecl_written_types(f, pdef);
@@ -491,6 +495,16 @@ impl Sema<'_, '_> {
             // redefinition of a forward declaration's `e`; an expanded
             // pack's elements take the pack's name.
             sub.rename_params_from_pattern(&pp);
+            if !sub.sema.ast.types.options().noexcept_in_type
+                && sub.sema.ast.spec_info(f).is_some_and(|(_, s)| s.from != pdef)
+                && !sub
+                    .sema
+                    .ast
+                    .types
+                    .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
+            {
+                sub.retype_params_from_pattern(&pp);
+            }
             sub.sema.act_on_start_function_def(f);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
@@ -701,6 +715,8 @@ impl Sema<'_, '_> {
             let inst_loc = ext.unwrap_or(template_loc);
             self.record_fn_inst_written_args(m.spec, d, name_loc);
             self.note_explicit_inst_type(m.spec, inst_loc, ty);
+            self.note_explicit_inst_named(m.spec);
+            self.note_written_inst_target(name_loc, m.template);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -711,8 +727,6 @@ impl Sema<'_, '_> {
             self.explicit_inst_annotations(m.spec, ds, d, name_loc);
             let n = self.decl_name(m.template);
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
-            self.note_explicit_inst_named(m.spec);
-            self.note_written_inst_target(name_loc, m.template);
             self.act_on_explicit_function_inst(
                 m,
                 ext.is_some(),
@@ -753,6 +767,8 @@ impl Sema<'_, '_> {
             return;
         };
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
+        self.note_explicit_inst_named(m.spec);
+        self.note_written_inst_target(loc, m.template);
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
@@ -760,8 +776,6 @@ impl Sema<'_, '_> {
         self.explicit_inst_attrs(m.spec, &ds.attrs);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.note_explicit_inst_named(m.spec);
-        self.note_written_inst_target(loc, m.template);
         self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
     }
 
@@ -801,8 +815,13 @@ impl Sema<'_, '_> {
         }
         self.templ.cur = None;
         self.warn_explicit_spec_storage(ds, d);
-        let notes = !matches!(name.kind(), DeclNameKind::Conversion);
-        let m = self.match_function_spec_noted(templates, None, name, ty, false, loc, notes)?;
+        let notes = !matches!(name.kind(), DeclNameKind::Conversion) || d.qualifier.is_none();
+        let explicit = d
+            .spec_id
+            .as_ref()
+            .filter(|s| !s.args.is_empty())
+            .map(|s| self.ast.types.arg_list(&s.args));
+        let m = self.match_function_spec_noted(templates, explicit, name, ty, false, loc, notes)?;
         self.act_on_explicit_function_spec(ds, ty, d, m, loc)
     }
 
@@ -1770,6 +1789,7 @@ impl Sema<'_, '_> {
         self.add_pragma_attrs(f, &mut attrs);
         if !attrs.is_empty() {
             self.check_decl_attrs(f, &mut attrs);
+            self.check_optnone_conflicts(f, &mut attrs);
         }
         if !attrs.is_empty() {
             self.builder().prepend_attrs(f, &attrs);
@@ -1847,21 +1867,30 @@ impl Sema<'_, '_> {
     /// `template<> T C<args>::s ...;` for static data member `m` of an
     /// implicit class template specialization ([temp.expl.spec]/1): the
     /// member's definition is no longer instantiated from the pattern
-    /// (clang `CheckMemberSpecialization`). False after a diagnostic
-    /// ([temp.expl.spec]/7).
-    pub(crate) fn act_on_explicit_member_var_spec(&mut self, m: DeclId, name_loc: Loc) -> bool {
+    /// (clang `CheckMemberSpecialization`). `None` after a diagnostic
+    /// ([temp.expl.spec]/7); otherwise `Some(replaced_deferred)` where
+    /// `replaced_deferred` is true when a deferred in-class inline/constexpr
+    /// definition was replaced by this explicit specialization.
+    pub(crate) fn act_on_explicit_member_var_spec(
+        &mut self,
+        m: DeclId,
+        name_loc: Loc,
+    ) -> Option<bool> {
         if self.at_explicit_head()
             && self.templ.explicit_spec.is_some()
             && self.templ.explicit_spec_c_linkage
         {
-            return false;
+            return None;
         }
         let first = self.ast.first(m);
         let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
-            return true;
+            return Some(false);
         };
         let after_inst = match info.kind {
-            SpecKind::ImplicitInstantiation => self.ast.decls.get(first).has(DeclFlags::USED),
+            SpecKind::ImplicitInstantiation => {
+                self.ast.decls.get(first).has(DeclFlags::USED)
+                    || info.point_of_instantiation != Loc::INVALID
+            }
             SpecKind::ExplicitInstantiationDeclaration
             | SpecKind::ExplicitInstantiationDefinition => true,
             SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
@@ -1875,15 +1904,15 @@ impl Sema<'_, '_> {
                 .arg(self.decl_name_str(self.ast.decls.get(first).name()))
                 .with_note(note);
             self.emit(e);
-            return false;
+            return None;
         }
         self.ast.templates.update_member_spec(i, |x| {
             x.kind = SpecKind::ExplicitSpecialization;
             x.point_of_instantiation = Loc::INVALID;
         });
         self.inst.member_defs.remove(&first);
-        self.inst.deferred_inits.remove(&first);
-        true
+        let replaced_deferred = self.inst.deferred_inits.remove(&first);
+        Some(replaced_deferred)
     }
 
     /// [temp.expl.spec]/7: each explicit specialization of a member
@@ -1917,32 +1946,88 @@ impl Sema<'_, '_> {
     }
 
     /// After `template<>`, an out-of-line redeclaration `p` of a
-    /// constructor or destructor of an implicit class template
-    /// specialization explicitly specializes it ([temp.expl.spec]/1,
-    /// §4.5). The head is consumed before the body is parsed.
-    pub(crate) fn mark_member_explicit_spec(&mut self, p: DeclId, d: &Declarator) -> bool {
+    /// constructor, destructor, conversion function, or `operator=` of an
+    /// implicit class template specialization explicitly specializes it
+    /// ([temp.expl.spec]/1, §4.5): it is no longer instantiated from the
+    /// pattern (clang `CheckMemberSpecialization`). Static data members go
+    /// through `act_on_explicit_member_var_spec`. Returns false after
+    /// diagnosing [temp.expl.spec]/7 (explicit specialization after
+    /// instantiation). The head is consumed before the body is parsed.
+    pub(crate) fn mark_member_explicit_spec(
+        &mut self,
+        p: DeclId,
+        d: &Declarator,
+        is_dtor: bool,
+        name_loc: Loc,
+    ) -> bool {
         if self.templ.explicit_spec.is_none() || !self.at_explicit_head() {
             return true;
         }
         self.templ.explicit_spec = None;
+        self.templ.spec_own_header = None;
+        if self.templ.explicit_spec_c_linkage {
+            return false;
+        }
         let first = self.ast.first(p);
         let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
             return true;
         };
-        if self.kind_of(first) == DeclKind::CXXConstructor {
-            if !self.check_member_function_specialization(first, info, d.name_loc()) {
-                return false;
+        let after_inst = if is_dtor {
+            // clang diagnoses explicit specialization of a destructor after
+            // `extern template` or after an explicit instantiation definition
+            // of a defaulted/deleted destructor, whereas an already-instantiated
+            // user-provided body falls through to redefinition (or accepts a
+            // declaration-only specialization), and implicit uses do not block
+            // specialization.
+            match info.kind {
+                SpecKind::ExplicitInstantiationDeclaration => true,
+                SpecKind::ExplicitInstantiationDefinition => !self
+                    .ast
+                    .redecls_of(first)
+                    .any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some())),
+                SpecKind::Undeclared
+                | SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitSpecialization => false,
             }
+        } else {
+            let used = self.ast.decls.get(first).has(DeclFlags::USED)
+                || self.ast.definition(first).is_some();
+            match info.kind {
+                SpecKind::ImplicitInstantiation => {
+                    used && self.defaulted_member_definition(first).is_none()
+                }
+                SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition => true,
+                SpecKind::Undeclared | SpecKind::ExplicitSpecialization => false,
+            }
+        };
+        if after_inst {
+            let explicit = u32::from(info.kind != SpecKind::ImplicitInstantiation);
+            let at = self.member_use_loc(first, info.point_of_instantiation);
+            let note = self.diag(DiagId::note_instantiation_required_here, at).arg(explicit);
+            let e = self
+                .diag(DiagId::sema_spec_after_instantiation, name_loc)
+                .arg(self.decl_name_str(self.ast.decls.get(first).name()))
+                .with_note(note);
+            self.emit(e);
+            return false;
+        }
+        if self.kind_of(first) == DeclKind::CXXConstructor {
             self.check_spec_default_args(p, d, first);
         }
-        // Clang can defer a runtime destructor's definition even after
-        // an implicit or explicit destructor call. A body instantiated
-        // already is handled by the ordinary redefinition check.
         if info.kind == SpecKind::ImplicitInstantiation {
             self.ast.templates.update_member_spec(i, |x| {
                 x.kind = SpecKind::ExplicitSpecialization;
                 x.point_of_instantiation = Loc::INVALID;
             });
+            if !self.ast.decls.get(first).has(DeclFlags::USED) {
+                // [temp.expl.spec]/12: clear the unused instantiation's
+                // inline flags before the specialization can inherit
+                // them. A used destructor with a deferred definition
+                // keeps the inline status of its existing declaration.
+                let spec = self.fn_spec(first).with_inline(false).with_implicit_inline(false);
+                self.ast.decls.respecify_function(first, spec);
+            }
         }
         true
     }

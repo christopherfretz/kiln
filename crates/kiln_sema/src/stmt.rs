@@ -432,7 +432,7 @@ impl Sema<'_, '_> {
     /// The FP pragma state in effect (spec/codegen.md "Floating-point
     /// semantics").
     pub fn fp_pragma_state(&self) -> kiln_ast::fp::FpOverride {
-        self.fp_pragma.0
+        self.ambient().fp_pragma.0
     }
 
     /// Records the FP pragma state now in effect for the mem-initializers
@@ -443,8 +443,11 @@ impl Sema<'_, '_> {
     /// its pattern's: `Ast::init_fp`, and for a default argument
     /// `Substituter::default_arg_one`).
     pub(crate) fn note_init_fp(&mut self, d: DeclId) {
+        if !self.inst.stack.is_empty() {
+            return;
+        }
         let fp = self.fp_pragma_state();
-        if fp != kiln_ast::fp::FpOverride::NONE && self.inst.stack.is_empty() {
+        if fp != kiln_ast::fp::FpOverride::NONE {
             let _ = self.ast.decls.cold.init_fp.insert(d, fp);
         }
     }
@@ -452,14 +455,14 @@ impl Sema<'_, '_> {
     /// Sets the FP pragma state (a pragma, or the end of a compound
     /// statement restoring its enclosing state).
     pub fn set_fp_pragma_state(&mut self, fp: kiln_ast::fp::FpOverride) {
-        self.fp_pragma.0 = fp;
+        self.ambient_mut().fp_pragma.0 = fp;
         self.sync_round_scope();
     }
 
     /// The FP options in effect: the command line's with the pragma
     /// state applied.
     pub fn fp_in_effect(&self) -> kiln_ast::fp::FpOptions {
-        self.fp_pragma.0.apply(self.fp)
+        self.ambient().fp_pragma.0.apply(self.fp)
     }
 
     /// Makes the builder record the directed rounding mode and dynamic
@@ -467,7 +470,7 @@ impl Sema<'_, '_> {
     /// (`ExprArena::round_scope`, `ExprArena::fp_env_scope`; clang keeps
     /// `CurFPFeatures` on each node).
     pub fn sync_round_scope(&mut self) {
-        let eff = self.fp_in_effect();
+        let eff = self.ambient_of_pattern().fp_pragma.0.apply(self.fp);
         let r = eff.rounding();
         self.ast.exprs.round_scope = r.is_directed().then_some(r);
         self.ast.exprs.fp_env_scope = eff.env_dependent();
@@ -475,8 +478,8 @@ impl Sema<'_, '_> {
 
     /// `#pragma float_control(push)`: saves the state.
     pub fn fp_pragma_push(&mut self) {
-        let cur = self.fp_pragma.0;
-        self.fp_pragma.1.push(cur);
+        let cur = self.ambient().fp_pragma.0;
+        self.ambient_mut().fp_pragma.1.push(cur);
     }
 
     /// `#pragma float_control(pop)`: restores the last saved state; false
@@ -485,7 +488,7 @@ impl Sema<'_, '_> {
     /// a state without a pragma's evaluation method evaluates as `source`
     /// from here on, even an empty one (clang 19 and 22; WP-1808).
     pub fn fp_pragma_pop(&mut self) -> bool {
-        match self.fp_pragma.1.pop() {
+        match self.ambient_mut().fp_pragma.1.pop() {
             Some(mut s) => {
                 if s.mask & kiln_ast::fp::fp_bit::EVAL == 0
                     && self.fp.eval != kiln_ast::fp::FpEval::Source
@@ -1871,6 +1874,13 @@ impl Sema<'_, '_> {
             }
         }
         d
+    }
+
+    /// The GNU attributes written after the colon of label `l`: kiln
+    /// keeps none, but checks their subject as clang's
+    /// `ProcessDeclAttributeList` does for the `LabelDecl` (WP-4308).
+    pub fn act_on_label_attrs(&mut self, l: DeclId, mut attrs: Vec<kiln_ast::AttrId>) {
+        self.check_error_attrs(l, &mut attrs);
     }
 
     /// `name: sub`.

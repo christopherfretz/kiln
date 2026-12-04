@@ -1043,8 +1043,8 @@ All of these are built by sema actions, which compute dependence as in
   specialization 'P'" with the failed-deduction notes
   (`temp.expl.spec/special-member-template-spec-run.cpp`,
   `special-member-template-spec-no-match.cpp`).
-- In class (CWG727, [temp.expl.spec]/2; WP-3794, WP-3861): the same for a
-  constructor or `operator=` declarator after `template<>` inside the
+- In class (CWG727, [temp.expl.spec]/2; WP-3794, WP-3861, WP-4120): the same for a
+  constructor, conversion-function, or `operator=` declarator after `template<>` inside the
   class definition, of a class template too. In a class template the
   pattern's declaration is a specialization of the pattern's member
   template, and each instantiation of the class declares it again
@@ -1564,12 +1564,53 @@ asks exactly one of:
   its arguments) is checked when parsed, as clang does.
 - *instantiation-dependent* (`Sema::is_instantiation_dependent_type`,
   either bit): the type mentions a template parameter or a template's
-  local, so substitution must still visit it and its sugar. Only the
-  bookkeeping for a re-substituted pattern asks it: written locations
-  (§5.8, `note_written_loc`, `begin_loc`, `note_ref_loc`,
-  `type_spec_locs`, a trailing `->`), a declared type kept for the next
-  substitution (`subst/decls.rs`), and the non-type template parameter
-  types `ttarg*.rs` substitutes.
+  local, so substitution must still visit it and its sugar. Alongside
+  the bookkeeping for a re-substituted pattern (written locations §5.8,
+  `note_written_loc`, `begin_loc`, `note_ref_loc`, `type_spec_locs`, a
+  trailing `->`, declared types kept in `subst/decls.rs`, and the
+  non-type template parameter types `ttarg*.rs` substitutes), CWG 1558
+  (WP-4191) requires substituting instantiation-dependent constructs
+  whose canonical type or value is already known:
+  - non-type template parameter types in class, variable, alias,
+    function, member, concept, and deduction-guide heads (`args.rs`
+    `nttp_type`, `nttp_arg_param_type`, `nttp_type_pending`,
+    `default_param_is_dependent`), including deduced non-type parameters
+    and trailing empty non-type parameter packs during function template
+    deduction (`deduce_call.rs`, skipping pack-expansion parameter types
+    carrying `UNEXPANDED_PACK`) and class/variable template
+    partial-specialization matching (`order.rs`
+    `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
+    `PartialMatch` key scope for non-pack, empty/non-empty pack, and
+    pack-expansion NTTP parameter types, WP-4210);
+  - `noexcept(expr)` specifiers whose operand is instantiation-dependent
+    (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
+    `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
+    local,lambda}.rs`, and `decl.rs` `rebuild_ci_type`): the canonical
+    exception specification remains `Nothrow` / `None`, while the
+    sugared function type carries `TypeFlags::INSTANTIATION_DEPENDENT`
+    (via `TypeContext::function_with_flags`) so pointer-to-function
+    types and deferred member/function specifications still substitute
+    the operand;
+  - `explicit(expr)` specifiers whose operand is instantiation-dependent
+    (`templ/funcs.rs` `explicit_pending`, `subst/decls.rs`
+    `function_spec_explicit` and member constructor/conversion
+    substitution), including expressions that evaluated to `false` at
+    template definition time;
+  - `alignas(...)` and base-specifier operands that are
+    instantiation-dependent without being type- or value-dependent
+    (such as `alignas(sizeof(I *))`, `alignas(I *)`, `B<sizeof(I *)>`,
+    and `BT<I *>`) substitute per CWG 1558 and GCC 16.1; when
+    substitution diagnoses an error in one of these shapes (which clang
+    19 and 22 prematurely fold and accept), `Sema::emit` attaches an
+    explanatory note (`cwg1558_clang_notes`: `instantiation-dependent
+    <alignas|base-specifier> operand is substituted per CWG 1558 (clang
+    accepts this)`; pinned in
+    `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
+  Written-reference rows for dependent names inside these constructs
+  arrive through the ordinary substitution path
+  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`,
+  and `written_refs::cwg1558_partial_spec_head_rows_from_substitution`
+  for `PartialMatch` keyed rows in partial-specialization heads).
 - *value-dependent* (`Sema::expr_is_value_dependent`, [temp.dep.constexpr]):
   an expression's value is unknown; constant evaluation, narrowing and
   `static_assert` wait for it. A value-dependent template argument makes
@@ -1619,33 +1660,62 @@ are not dependent, and never inside the declarator of an out-of-line
 member of the class. `is_unentered_dependent_qualifier` also accepts a
 typedef of such a class.
 
-Lookup into the class still happens at definition time: kiln finds the
-member, and it decides only *how the name is treated*. Three rules
-follow.
+Lookup into an unentered dependent class or member enumeration is deferred
+until instantiation (`[temp.dep.type]/1`, `/6`; WP-4222), matching clang's
+`computeDeclContext` so that forward-declared or explicitly specialized member
+classes and enumerations match consistently across in-class declarations and
+out-of-line member definitions:
 
-1. **Types named through it are dependent qualified names**
-   ([temp.res.general]/4). Take `L::N`, where `N` is a type member of
-   such a class `L` and the name is outside `L`:
+1. **Types and nested qualifiers named through an unentered dependent class
+   stay dependent** ([temp.res.general]/4, [temp.dep.type]/6). Take `L::N`,
+   where `L` is a dependent member or local class named outside `L`:
    - The parser's lookahead scans it as a dependent name
      (`scan_name_walk_in`, `NameClass::Dependent`).
+   - `parse_qualified_type_rest`, `act_on_nested_name_component`, and
+     `parse_nested_name` (when not entering a declarator-id qualifier via
+     `entering_context`) form dependent names (`DependentName`,
+     `DependentTemplateSpecialization`, `Nns::Identifier`) rather than eagerly
+     resolving into `L`.
    - It is a type, with no `typename`, only where [temp.res.general]/4
      implies one: a member declaration, a parameter, and so on.
    - In a template argument, or in a declaration where a type is
      required, the parser reports clang's "missing 'typename' prior to
      dependent type name" at definition time (`parse_template_type_name`,
      `check_missing_typename_in_class`).
-   - An expression (`L::N()`, `sizeof(L::N)`) builds a
-     `DependentScopeDeclRefExpr` (`dep_member_nns`). A statement such as
-     `L::N *p;` is a multiplication, and `p` is undeclared at definition
-     time.
-   - Values found in the class (static members, member functions,
-     enumerators) are still bound at definition time. Only a type
-     defers.
+   - Qualified value expressions (`L::N()`, `sizeof(L::N)`, `C::In::Q`,
+     `C::E::e1` for a dependent member class `In` or dependent member
+     enumeration `E` via `is_unentered_dependent_qualifier` /
+     `is_unentered_dependent_enum`) build a `DependentScopeDeclRefExpr`
+     (`dep_member_nns`, `parse_qualified_operator_id`,
+     `parse_operator_template_id`) so their lookup waits for instantiation.
+     A statement such as `L::N *p;` is a multiplication, and `p` is
+     undeclared at definition time.
    - The lookahead classifies a member of a specialization that is not
      instantiated yet by the template's pattern (WP-276). Once a
      qualifier component is a non-dependent class, or a class or alias
      template with non-dependent arguments (`O<int>::M::N`), no class
      below it is dependent, even though it is found in the pattern.
+     When lookahead cannot match an already-defined specialization via
+     `lookahead_existing_spec` (spec/parse.md) and falls back to a
+     member class of a non-current pattern (`X<A>::Member::`,
+     `X<A>::Mid::Member::`), that member class is an unresolved
+     specialization scope (`unresolved_specialization_scope`) when the
+     final name is not resolved in the pattern or conflicts with an
+     explicit/partial specialization (for example, `Member` is
+     forward-declared in the primary template and explicitly specialized
+     for `X<A>`, two specializations disagree on the member's kind, a
+     specialization overrides a primary member with the opposite kind, or
+     a partial specialization defines it; WP-4103, WP-4149):
+     `annotate_template_scope` (at statement/specifier starts) and
+     `annotate_scope_at` (during `is_cxx_function_declarator` /
+     `is_cxx_type_id` disambiguation) parse the qualifier ahead to
+     classify the name in the real specialization, while names already
+     unambiguously resolved in the pattern with no conflicting
+     specialization are never turned into ambiguous declarations.
+     Specialization-member lookups use incremental O(1)-amortized caches
+     in `ClassifyMemo` (`pattern_members`, `spec_lookahead`; WP-4150) so
+     large specialization tables scale linearly without changing PCH/BMI
+     schemas.
    - `friend T::X;` and `friend Outer::value_type;` ([class.friend]/3),
      where the name is the whole friend declaration, name a type without
      `typename`. This is clang's implicit typename in a class member
@@ -2299,8 +2369,17 @@ silently (`diag = None`) at those sites. S3O lists them.
      enumeration value that fits it, any other fixed type only a value of
      that type, a dependent type anything (its deduction checked it), and
      a placeholder type a value whose type it deduces from (`auto *P`
-     takes `&x` but not `0` or `nullptr`; `auto Q::*M` takes `&Q::m`;
-     `nttp_placeholder_matches`), a deduced class template placeholder
+     takes `&x` but not `0` or `nullptr`; `auto (*P)(int)` takes `&f`
+     for `int f(int)` or `double g(int)` but not `int h(double)`; `auto
+     (C::*P)(int)` and `auto Q::*M` match matching member pointers;
+     `auto (&P)(int)` matches function references; `nttp_type_has_placeholder`
+     walks every declarator of `placeholder_step` via `contains_deduced`,
+     `nttp_placeholder_matches` delegates to `deduce_match_exact_exc` with
+     `[conv.qual]`, CWG 1584, and exact exception-specification equality and
+     checks non-bare constrained placeholders silently,
+     and `fixed_nttp_type_mismatch` / `nttp_arg_type` retain declared
+     reference types of synthesized NTTPs; WP-4224), a deduced class template
+     placeholder
      (`template <fs F>`, [dcl.type.class.deduct]/2) a value whose type is a
      specialization of that template (its copy deduction candidate,
      [over.match.class.deduct]/1.3; `ctad_placeholder_matches`; WP-1217,
@@ -2814,9 +2893,21 @@ definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
 `MarkVTableUsed(..., true)`; WP-730,
-`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A class-scope
-explicit specialization redeclared with the enclosing class inherits the
-enclosing explicit instantiation kind for its members (CWG 727, WP-3987).
+`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A class-scope explicit specialization redeclared with the enclosing class
+inherits the enclosing explicit instantiation kind for its members (CWG 727,
+WP-3987), except for members with a user-written out-of-line definition
+(`Ast::has_written_out_of_class_member_def`, requiring `is_var_definition`
+for variables so C++17+ redundant `constexpr` redeclarations keep their
+inline instantiation linkage; WP-4056, WP-4138). A direct member class of a
+class-scope explicit specialization defined out-of-line at namespace scope
+(`struct O<char>::I<int>::OutN { ... };`) is a non-templated type for
+explicit instantiation (`sema_explicit_inst_nontemplate_type`, noting the
+latest declaration), and an explicit instantiation of any still-undefined
+member class reports `sema_explicit_inst_undefined_member` (`member class`,
+with `note_forward_declaration` at the pattern; WP-4138). Before C++17,
+non-inline `constexpr` static data members are not deferred by `defers_init`
+(only `inline` static data members defer their in-class initializers,
+matching clang; WP-4138).
 A member explicit instantiation of a constructor, destructor, or member
 `operator=` (`template X<int>::X();`) reaches sema through the
 special-member declarator path and names the existing member (WP-170);
@@ -2938,13 +3029,25 @@ member templates):
    class instantiation and `spec_args`). Test:
    `temp.expl.spec/member-partial-spec-of-implicit-spec-run.cpp`.
 
-**Constructors and destructors of an implicit instantiation**
+**Constructors, destructors, and conversion functions of an implicit instantiation**
 (`template<> A<int>::A(int) {...}`, [temp.expl.spec]/1): the out-of-line
 redeclaration marks the member specialization explicit
 (`mark_member_explicit_spec`) and consumes the `template<>` head, so the
 block-scope declarations of its body are not under it (`int i(n);` there is
 a local, not an extraneous variable specialization; WP-803,
 `temp.expl.spec/special-member-spec-body-locals-run.cpp`).
+For a member without an instantiating use, the first explicit
+specialization clears the instantiated declaration's inline flags
+([temp.expl.spec]/12). Constructors, conversion functions, and `operator=`
+specialized after an explicit or implicit instantiation, and destructors
+specialized after `extern template` or an explicit instantiation definition
+of a defaulted/deleted destructor, receive the ordinary member diagnostic
+([temp.expl.spec]/7; WP-4113). A runtime use can leave a destructor's
+body deferred. A later explicit specialization supplies that body and
+retains the used declaration's inline status, as in clang.
+Tests include `codegen/member_specialization_inline.cpp`,
+`codegen/destructor_specialization_after_use.cpp`, and
+`temp.expl.spec/member-conversion-specialization-after-use.cpp`.
 
 **Member classes and member enumerations of an implicit instantiation**
 ([temp.expl.spec]/1, /5, /7; WP-206), such as `template<> struct
@@ -4140,6 +4243,15 @@ and the §6.2 tests.
 with a `VarTemplateSpecialization` decl.
 - The type is substituted immediately: the expression needs it.
 - Partial specializations are selected as in §4.4.
+- A concrete class-scope explicit specialization can have a member
+  variable template redeclared out of line (WP-4100). An initialized
+  redeclaration on the concrete member's own chain supplies the
+  definition. Substitution uses the levels of its template head.
+  Specializations formed before that definition can find it when
+  their initializer is instantiated, including at an explicit
+  instantiation definition after an `extern template` declaration.
+  A redeclaration of that concrete member without an initializer
+  remains a declaration.
 - A template declared with a placeholder anywhere in its type (`auto`,
   `auto&`, `const auto*`; `contains_undeduced_auto`, not only a
   top-level `auto`) instantiates its initializer at the specialization
@@ -4214,8 +4326,11 @@ the same rule, which is clang's `DoMarkVarDeclReferenced`.
   constinit T C<I>::m{};` gives no "'constinit' specifier missing"
   warning.
 - Other variables are queued in `pending` when they are odr-used.
-  That includes an inline static data member whose in-class initializer
-  was deferred (§4.4; `deferred_inits`): the drain instantiates its
+  That includes an inline static data member (with or without an in-class
+  initializer, `[temp.inst]/4`, WP-4113) whose definition was deferred
+  (§4.4; `deferred_inits`; non-inline C++14 `static constexpr` in-class
+  initializers are instantiated eagerly with the class rather than
+  deferred): the drain instantiates its
   initializer in queue order, interleaved with the out-of-line static
   data members and function templates queued around it, so the
   diagnostics and the emitted `__cxx_global_var_init` functions follow
@@ -4377,6 +4492,48 @@ WP-070b):
   for redefinition notes without moving the first declaration's `loc`;
   `temp.expl.spec/static-member-template-no-init-redecl-{run,ir}.cpp`,
   `temp.expl.spec/static-member-template-redef-errors.cpp`).
+  An out-of-line declaration of a static data member of an implicitly
+  instantiated nested member class inside a class-scope explicit
+  specialization (such as `O<char>::I<int>::Nn::x`, where `I<int>` takes
+  no `template<>` header yet `Nn` is still an instantiated member class)
+  is also an explicit member specialization (`is_explicit_member_var_spec_decl`,
+  WP-4159): without an initializer it is declaration-only (rejected in
+  pre-C++17 mode when `constexpr`, accepted in C++17+ and diagnosed as an
+  undefined inline variable only if odr-used without a definition), it
+  does not inherit `constexpr` or `inline` from the primary pattern, and
+  declaring or defining it after an instantiating use (including a
+  constant-expression use that instantiated its deferred initializer) is
+  rejected as an explicit specialization after instantiation
+  (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
+  `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
+  In-class explicit specializations of static member variable templates
+  (`template<> constexpr int v<int>;`, CWG 727) are not
+  `is_member_spec_declaration` (WP-4175): they follow the ordinary
+  in-class static member rules (`inline`/`constexpr` defines, so an
+  uninitialized scalar `constexpr` specialization is rejected in C++17+
+  as requiring a constant initializer, and in pre-C++17 as requiring an
+  initializer unless explicitly `inline`;
+  `temp.expl.spec/class-scope-var-template-constexpr-uninit-{errors,cxx14-errors}.cpp`).
+  When an enclosing class template is instantiated, `member_explicit_var_spec`
+  defers `inline` (including C++17+ implicitly-inline `constexpr`) class-scope
+  specializations without placeholder or incomplete-array types via
+  `defers_inline_member_init` and `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type specializations such as `template<> inline U u<int>;` are not
+  default-initialized until the specialization itself is used
+  (`temp.expl.spec/class-scope-var-template-dep-uninit-{unused,used}-cxx{14,17,20}*.cpp`).
+  Pre-C++17 `static constexpr` data members are not implicitly `inline`,
+  so `Substituter::defers_init` only defers `inline` static data members
+  (WP-4174, WP-4175): in C++14 an in-class `static constexpr` initializer
+  is instantiated eagerly with the class (just like `static const`), so
+  an out-of-line definition without an initializer of a direct member of
+  a class-scope explicit specialization (`constexpr int
+  O<char>::I<int>::dc;`) is accepted as a strong definition, while
+  supplying a duplicate initializer on an out-of-line definition or
+  explicit specialization (`template<> constexpr int A<int>::k = 7;`) is
+  rejected as already initialized (and specializing after a
+  constant-expression use is rejected as specialization after
+  instantiation; `temp.expl.spec/class-scope-direct-constexpr-member-cxx14-{ir,errors}.cpp`,
+  `temp.expl.spec/static-constexpr-member-spec-reinit-{cxx14-errors,cxx17-run}.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
@@ -4504,19 +4661,31 @@ like clang's.
 
 With `ci_rebuild: Some(pattern)` and no argument levels the substituter
 rebuilds an expression in the current instantiation instead of
-substituting (clang's `CurrentInstantiationRebuilder`; WP-1154,
+substituting (clang's `CurrentInstantiationRebuilder`; WP-1154, WP-4222,
 spec/sema-class.md §8.3 "Out-of-line declarator scope"): `ty` hands every
-type to `Sema::rebuild_ci_type`, and a `DependentScopeDeclRefExpr`
-`C<X>::m` whose qualifier names the current instantiation is formed again
-as the class's own id-expression when lookup finds `m`. With explicit
-template arguments (`C<X>::template f<U>`) it is formed as the class's
-template-id (WP-1169). A `PackExpansionExpr` rebuilds its pattern, and a
-`PackIndexingExpr` its index; the rebuilt index replaces the written one
-only while it stays value-dependent (`ci_index_value_dependent`, a
-`sizeof`/`alignof` of a non-dependent type is not), so a rebuilt index
-that clang would leave unconverted does not become equivalent to the
-in-class one. `Substituter::ci_expr_operand_ty` rebuilds the operand of
-`typeof` and the index of an unselected pack-indexing type.
+type to `Sema::rebuild_ci_type`, and `nns` / `DependentScopeDeclRefExpr`
+rebuild qualifiers through `Sema::rebuild_ci_nns_info` (`CiNns::Lookup`
+for an entered current instantiation or a concrete non-dependent class or
+enumeration reached through it, including concrete template-ids over
+current-instantiation members `W<typename C<T>::type>::`, aliases of
+non-dependent base members `C<T>::In2::`, base enumerations `C<T>::E::`,
+base member templates `C<T>::template Tm<int>::`, and nested class
+templates `O<T>::template C<U>::`; `CiNns::Dependent` when the rebuilt
+qualifier remains dependent, such as an unentered dependent member class
+`C<T>::In::` or a dependent alias `C<T>::TrD::`). A
+`DependentScopeDeclRefExpr` whose rebuilt qualifier resolves to a lookup
+context is formed again as the class's own id-expression when lookup
+finds the member (or template-id with explicit template arguments
+`C<X>::template f<U>`, WP-1169); when the qualifier rebuilds to a
+still-dependent specifier, the `DependentScopeDeclRefExpr` is rebuilt on
+that specifier so its canonical profile matches the in-class declaration.
+A `PackExpansionExpr` rebuilds its pattern, and a `PackIndexingExpr` its
+index; the rebuilt index replaces the written one only while it stays
+value-dependent (`ci_index_value_dependent`, a `sizeof`/`alignof` of a
+non-dependent type is not), so a rebuilt index that clang would leave
+unconverted does not become equivalent to the in-class one.
+`Substituter::ci_expr_operand_ty` rebuilds the operand of `typeof` and
+the index of an unselected pack-indexing type.
 
 ### 5.3 Types
 
@@ -5127,6 +5296,20 @@ here because the GCC cases reaching them are template tests:
   enclosing local (WP-789,
   `tests/conformance/class.local/member-body-after-tuple-binding-run.cpp`).
   Local enumerations are substituted the same way.
+  When a member of a local class (for example a member template,
+  deferred method body, NSDMI, lazy default argument, exception
+  specification, or contract) is instantiated on demand after the
+  enclosing function or generic lambda body has already returned (or
+  after PCH/module import), the fresh `Substituter` calls
+  `seed_enclosing_from(pat, inst)` (`templ/subst/lambda.rs`; WP-4097).
+  That walks `(pat, inst)` outward in lockstep, maps enclosing local
+  classes in `pairs`, maps enclosing function parameters (handling a
+  pack in any position, multiple packs, and retained packs) and lambda
+  init-captures (first mapping wins) in `locals`, and records enclosing
+  functions in `enclosing_fns` so lazy enclosing-local resolution
+  (`map_enclosing_locals`) resolves unevaluated uses (`decltype`,
+  `sizeof`, `sizeof...`) of enclosing parameters and locals (tests
+  `expr.prim.lambda/generic-lambda-unevaluated-enclosing-param-{run,fail,pch-run,module-run}.cpp`).
   An anonymous struct or union member of a local class is instantiated as
   in a class template (`unnamed_member_class`), which declares its member
   object and injects its members' names (WP-192). A block-scope
@@ -5284,10 +5467,9 @@ member is an error at its instantiation
 - Warnings and remarks are held back in `SfinaeState.warnings` (WP-392).
   What counts is the diagnostic's class, not its mapped severity: a
   warning that `-Werror` turns into an error is held back like any
-  warning and does not fail the substitution (clang's SFINAE response
-  is per diagnostic id; WP-418,
+  warning (WP-418,
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
-  A warning whose default mapping is an error still fails it.
+  A warning whose default mapping is an error follows the same rule.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
   (`is_sfinae_failure`): `ext_pointer_to_const_ref_member_on_rvalue`
   for a pre-C++20 pointer-to-member call on an rvalue and
@@ -5306,8 +5488,10 @@ member is an error at its instantiation
   `#pragma GCC diagnostic ignored "-Wnarrowing"` or `-Wno-narrowing`
   still sees the substitution fail (WP-685,
   `tests/conformance/temp.deduct.general/narrowing-ignored-still-substitution-failure.cpp`),
-  and `-Winjected-class-name` (the next row's injected-class-name taken
-  despite its keyword).
+  `-Winjected-class-name` (the next row's injected-class-name taken
+  despite its keyword), C++17 bool increment ([expr.pre.incr]/1,
+  `-Wincrement-bool`), and string literal conversion to `char*` since
+  C++11 (`-Wwritable-strings`, WP-4084).
   When function template deduction forms a specialization, the ones its
   signature substitution produced move to
   `TemplState.suppressed_diags: FxHashMap<DeclId, Vec<Diag>>`, keyed by
@@ -5844,14 +6028,23 @@ formed it:
   - A redeclaration's types: when a member function, function
     template or static data member is instantiated, each of its
     declarations other than the first (`Substituter::other_redecls`:
-    same semantic context, outside a class or a friend of a class that
-    is not templated) has its own
-    return and parameter types (or its type) substituted once more
+    same semantic context, including other openings of the same
+    namespace, outside a class or a friend of a class that is not
+    templated) has its own return and parameter types (or its type)
+    substituted once more
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
     instantiation itself keeps the first declaration's types,
-    spec/ast.md §18.9.1). A variable template's specialization does the
-    same for the template's other declarations, and a member variable
+    spec/ast.md §18.9.1). For function specializations, `written_types_of`
+    checks access in `friend_template_access_ctx(key)` (matching
+    `get_function_spec_signature` and `instantiate_exception_spec`,
+    WP-4145) and temporarily maps each redeclaration's own parameters onto
+    `key`'s so a friend redeclaration's trailing return type naming a
+    parameter and private member (e.g. `-> decltype(t.secret)`) succeeds
+    without a spurious miss. A friend in a namespace reopening gets
+    this pass for either spelling of its declarator-id (WP-4375).
+    A variable template's specialization does the same for the template's
+    other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is
     the in-class declaration's when its exception specification is
@@ -6838,6 +7031,13 @@ initializer-list guides first, with the whole list as the argument.
 Without user guides, an aggregate class template adds the aggregate
 deduction candidate (P1816). An alias template deduces through the
 transformed guides of the template its defining-type-id names (P1814).
+The associated deducibility constraint matches that type against the
+candidate return type, fills missing alias arguments from defaults,
+and substitutes the resulting alias template-id, including its
+associated constraints and any aliases in its defining type. A
+substitution failure removes the candidate. Successful guide lookups
+are recorded under the guide specialization (spec/ast.md §18.9.2,
+WP-4189).
 A constant template argument of class type there (a lambda-expression,
 `template<class T> using AT = A<T, []{}>`) is substituted into each guide
 and evaluated as a prvalue of class type; the Oven's `init_inner` takes
@@ -7252,11 +7452,25 @@ For `template<> R f<args>(params)` or `template<> R f(params)`, and for
      specification matches `noexcept(false)`. The check comes after the
      after-instantiation check (§4.5).
    Tests: `tests/conformance/temp.explicit/exception-spec-match.cpp`,
-   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`.
-   Left: a friend whose noexcept-specifier waits for the end of its
-   class is not compared, where clang checks it later. Instantiating an
-   explicit instantiation definition does not instantiate a pending
-   specification, which clang does in `InstantiateFunctionDefinition`.
+   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`,
+   `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`,
+   `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`.
+   (WP-4234a/b) When a friend naming a specialization has a late-parsed
+   `noexcept(...)`, `declare_friend_spec` / `instantiate_friend_spec` resolves
+   the specialization's exception specification before befriending it (with
+   delayed-access checks matching `access_start()` so an outer declaration's
+   delay point never swallows the instantiation's access checks), and
+   `act_on_friend_exception_spec` compares the replayed specification against
+   it at the end of the class. A qualified friend declaration naming a member
+   function also delays its parenthesized `noexcept(...)` to the befriending
+   class's complete-class context (re-entering a namespace qualifier's scope
+   for `[basic.lookup.unqual]/6` lookup while keeping `ctx` on the class), and
+   `check_delayed_exc_equiv` resolves a pending uninstantiated specification on
+   the befriended member only once the delayed specification is replayed after
+   friendship has been granted.
+   Left: instantiating an explicit instantiation definition does not
+   instantiate a pending specification, which clang does in
+   `InstantiateFunctionDefinition`.
 3. Take the most specialized of those that succeed (§6.7).
 4. If none or several remain, the errors are clang's: "no function
    template matches function template specialization 'f'" and
@@ -9542,22 +9756,24 @@ instantiation report has no row for what follows the fatal).
   frame. With less than 1 MiB remaining, the fatal error is "kiln:
   stack exhausted during template instantiation; reduce nesting or raise
   -fkiln-stack-size", followed by the instantiation stack.
-- The sema thread is spawned with `-fkiln-stack-size`, default 256 MiB.
-  This is reserved address space; pages are committed lazily.
-- `stress/template-depth-1024.cpp` asserts that depth 1024 of the worst
-  bench pattern uses less than ¼ of the default stack.
+- The sema thread uses the stack selected by the driver or
+  `-fkiln-stack-size`. This reserves address space and commits pages
+  lazily.
 
 *Landed (WP-086).*
 - `kiln_sema::stack_guard`: `StackGuard { base, size }` is installed per
   thread (`StackGuard::install(size)`, a thread-local) by the driver's
   `main` on the compiling thread; a thread without one (unit tests,
   library callers) never trips. The red zone is 1 MiB (`RED_ZONE`).
-- **Default 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below), not
-  256 MiB: one instantiation level of the `R<N>::v` chain costs up to
-  ~300 KiB in a debug build, so 256 MiB does not reach the default depth
-  1024 there. `-fkiln-stack-size=N[K|M|G]` (last valid one wins; values
-  below 4 MiB are raised to 4 MiB; a malformed value is
-  `drv_invalid_value`).
+- **Default up to 1 GiB** (`DEFAULT_STACK_SIZE`; Q4 decision below). On
+  Linux a finite soft address-space limit selects one quarter of the
+  limit, clamped to 4 MiB–1 GiB. An unlimited or unavailable limit uses
+  1 GiB. The last valid `-fkiln-stack-size=N[K|M|G]` overrides the default.
+  Values below 4 MiB are raised to 4 MiB and a malformed value is
+  `drv_invalid_value`. The `R<1023>::v` chain compiles with a 64 MiB stack
+  in a debug build. The driver test exercises 4,096 nested constexpr
+  calls under a 768 MiB cap with the default stack and
+  `-fconstexpr-depth=8192`.
 - The fatal is `sema_stack_exhausted`: "kiln: stack exhausted during
   {parsing|template instantiation|constant evaluation}; reduce nesting
   or raise -fkiln-stack-size", where the phase is the checking site:
@@ -9578,7 +9794,8 @@ instantiation report has no row for what follows the fatal).
   frame push or the Oven entry for `N - 1` trips first depends on frame
   sizes). Both are `skip(clang)`: clang stops at its
   bracket depth (256) and its own depth/stack handling instead.
-- With the default 1 GiB, 50,000 parentheses parse without a trip
+- With an unlimited address space and the default 1 GiB stack, 50,000
+  parentheses parse without a trip
   (debug 0.11 s); depth 100000 hits `-ftemplate-depth` in release and
   the guard (during constant evaluation, at depth ~22,500) in debug.
 - The native stack each depth limit costs per level (instantiation
@@ -10210,10 +10427,9 @@ first instead of emitting them (§5.7).
     (default 10, 0 = all) and `-fkiln-instantiation-report[=all|json|text]`
     (the report goes to stderr; timing only with the flag);
     `ArgError::InvalidFlagValue` maps to `drv_invalid_value`;
-  - `main` runs the compile on a thread with a 1 GiB reserved stack.
-    *WP-086:* this is now the Q4 sema thread, sized by
-    `-fkiln-stack-size` (default 1 GiB) with `StackGuard` installed
-    (§10.3).
+  - `main` runs the compile on the Q4 sema thread with `StackGuard`
+    installed. Its stack defaults to up to 1 GiB and
+    `-fkiln-stack-size` overrides it (§10.3).
 - `kiln_diag`: the instantiation notes, `sema_template_recursion_depth`
   (fatal), the undefined-template, arity, argument-kind, nested-name and
   `typename` errors, appended at the end of the tables.
@@ -12063,9 +12279,9 @@ Each question has a recommendation (R).
    256 MiB reserved stack, plus `StackGuard` with a 1 MiB red zone. The
    alternative is a `stacker`-style segmented stack, which needs `unsafe`
    in a dependency and conflicts with the unsafe policy.
-   **Decided (WP-086):** the dedicated thread and `StackGuard` as
-   recommended, with a **1 GiB** default: a debug build needs more than
-   256 MiB for depth 1024, and the reservation costs only address space.
+   **Decided (WP-086, WP-4077):** the dedicated thread and `StackGuard`
+   with a default of up to 1 GiB. A finite Linux address-space limit
+   reduces the reservation (§10.3).
 5. **Q5: Oven reentrancy (R-OVEN-1) and `EvalKind::Constraint`.** **R:**
    the Oven owner confirms that nested evaluation from bridge callbacks
    works (`ensure_body(…, &mut Oven)`). Otherwise fall back to "no
@@ -12127,7 +12343,7 @@ Each question has a recommendation (R).
 | Q1 | Concepts are M3. ROADMAP M3/M4 edited. |
 | Q2 | Pack indexing (P2662) is M3, in WP-072. ROADMAP edited. |
 | Q3 | Implement non-dependent subtree sharing in WP-070a behind `-fno-share-nondependent`; `ExprDeps::LOCAL` is added to ast.md §5 by that WP; keep it only if the report shows ≥15% `inst.bytes` saved on `libcxx_m3.cpp`, else remove the code (no dead flags). WP-070a could not measure it (§14 Q3), so it moves to WP-071 with the same rule; nothing landed. |
-| Q4 | Dedicated sema thread (1 GiB reserved stack by default — 256 MiB until WP-086 measured debug builds — `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
+| Q4 | Dedicated sema thread (up to 1 GiB by default, reduced under finite Linux address-space limits as described in §10.3, `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
 | Q5 | R-OVEN-1 accepted: the Oven supports nested `evaluate` from bridge callbacks (a stack of `EvalContext`s; the frame space uses marks per context and is reset only when the outermost context ends; budget shared, `depth` counts nested contexts). It lands in **WP-061b** (which already reworks `mem.rs` reset) with `EvalKind::Constraint`; `ensure_body(&mut self, f, oven: &mut Oven)` is the contract. No fallback. |
 | Q6 | R-OVEN-2 accepted: frozen values are hash-consed by content in `ConstStore` (WP-061b, `frozen_bytes` counts only new values). |
 | Q7 | Constexpr function templates are instantiated immediately at odr-use, as clang. |

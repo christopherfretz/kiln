@@ -168,6 +168,7 @@ impl Cg<'_> {
     /// The file name and line constants of `loc` (clang
     /// `EmitAnnotationUnit` / `EmitAnnotationLineNo`: the presumed
     /// location, `#line` applied).
+    #[expect(clippy::disallowed_methods, reason = "position: logged in kiln_sema::annotate_attr")]
     fn ann_unit_line(&mut self, loc: Loc) -> (Value, Value) {
         let (name, line) = match self.sm.and_then(|sm| sm.presumed_line_col(loc)) {
             Some(p) => (p.file_name.as_bytes().to_vec(), p.line),

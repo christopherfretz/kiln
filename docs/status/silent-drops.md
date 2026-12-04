@@ -261,7 +261,7 @@ error at a use. `common` is rejected in C++ as clang does (WP-807);
 - `-Wunknown-attributes` warning but otherwise matches clang's runtime behaviour: handle attributes
   (`acquire_handle` etc.), typestate (`consumable`, `callable_when`, `param_typestate`,
   `return_typestate`, `set_typestate`, `test_typestate`), `annotate`/`annotate_type`,
-  `argument_with_type_tag`/`pointer_with_type_tag`/`type_tag_for_datatype`, `availability`,
+  `argument_with_type_tag`/`pointer_with_type_tag`/`type_tag_for_datatype`,
   `available_only_in_default_eval_method`, `called_once`, `coro_lifetimebound`, `coro_wrapper`,
   `coro_return_type`, `coro_disable_lifetimebound`, `counted_by`/`counted_by_or_null`/`sized_by`/
   `sized_by_or_null`, `diagnose_as_builtin`, `enforce_tcb`/`enforce_tcb_leaf`,
@@ -372,25 +372,24 @@ attribute` in WP-1399 are implemented). Unknown pragmas get -Wunknown-pragmas ex
 
 Owner: `clang fp` / `float_control` / `CX_LIMITED_RANGE` implemented in WP-806 (#364); the rest open.
 
-- `#pragma clang optimize off` (:31): no `optnone` on following functions.
+- `#pragma clang optimize off` / `on`: implemented in WP-4111 (range-based `optnone` / `noinline`).
 - `clang fp reassociate(on)`, `clang fp contract(fast)`, `float_control(precise, off)` (:31, :24):
   loosening only; kiln stays strict (slower, still correct).
 - `#pragma STDC CX_LIMITED_RANGE ON` (:118): full-range complex mul/div kept.
-- `#pragma comment(lib, "x")` (:24): clang ELF emits `llvm.dependent-libraries` (lld honors it);
-  dropped -> possible link failure (loud).
+- `#pragma comment(lib, "x")`: implemented in WP-4111 (ELF `!llvm.dependent-libraries` + macro expansion).
 
 ### Class C
 
 Owner: open (class C).
 
-- `#pragma unused(x)` (:24) — spurious -Wunused possible.
+- `#pragma unused(x)`: implemented in WP-4111 (macro expansion, `AttrKind::UNUSED` suppression of `-Wunused-*`, and diagnostics).
 - `clang max_tokens_here/total` (:31) — never warns.
 - `clang deprecated/final/restrict_expansion` (kiln_pp pragma.rs:303) — no warnings at macro uses
   (documented, spec/pp.md deviation 3).
 - `GCC dependency` (kiln_pp pragma.rs:218) — no date check.
-- `omp`, `omp simd` (:24) — silent; clang without -fopenmp has an off-by-default
+- `omp`, `omp simd` (:24) — silent (not macro-expanded during compilation without `-fopenmp`, WP-4111); clang without -fopenmp has an off-by-default
   -Wsource-uses-openmp; `-fopenmp` itself is rejected. Near parity.
-- `comment(compiler/user/exestr)` — clang ELF warns; kiln silent.
+- `comment(compiler/user/exestr/linker)`: warns `ignored` on ELF (WP-4111).
 - `clang __debug` (:31).
 
 Doc drift (not behaviour): kiln_pp pragma.rs:524-527 and kiln_parse pragma.rs:105-106 say

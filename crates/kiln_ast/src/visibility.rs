@@ -30,6 +30,16 @@ pub enum Visibility {
     Protected,
 }
 
+/// Whether a visibility query asks for value visibility or type visibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VisKind {
+    /// Value visibility (`visibility` attribute): functions and variables.
+    Value,
+    /// Type visibility (`type_visibility` attribute, falling back to
+    /// `visibility`): classes, enumerations, vtables, VTTs and RTTI.
+    Type,
+}
+
 /// Hidden < protected < default (clang's `Visibility` order).
 const fn rank(v: Visibility) -> u8 {
     match v {
@@ -259,6 +269,47 @@ impl<'a> VisibilityQuery<'a> {
         self.type_lv_of(q)
     }
 
+    /// The explicit visibility declaration `d` inherits from its enclosing
+    /// namespace openings, or `None` when none carries a `visibility` (or, for
+    /// [`VisKind::Type`], `type_visibility`) attribute (spec/ast.md §29.3).
+    ///
+    /// Uses the same walk as [`Self::lv`] / [`Self::value_lv`] /
+    /// [`Self::class_lv`]: the innermost enclosing namespace opening carrying
+    /// an attribute of `kind` wins (for [`VisKind::Type`], `type_visibility`
+    /// takes precedence over `visibility` on the same opening). Reopenings
+    /// without an attribute do not inherit an earlier opening's attribute;
+    /// `#pragma GCC visibility` is suspended inside an opening with
+    /// `visibility(...)` and is not attached to the namespace itself.
+    pub fn namespace_explicit(&self, d: DeclId, kind: VisKind) -> Option<Visibility> {
+        let ty = kind == VisKind::Type;
+        let has_attr = self.ast.attrs.has_kind(AttrKind::VISIBILITY)
+            || (ty && self.ast.attrs.has_kind(AttrKind::TYPE_VISIBILITY));
+        if !has_attr {
+            return None;
+        }
+        self.namespace_explicit_walk(d, ty)
+    }
+
+    /// The nearest enclosing namespace opening with a `visibility` (or, when
+    /// `ty` is true, `type_visibility`) attribute.
+    fn namespace_explicit_walk(&self, d: DeclId, ty: bool) -> Option<Visibility> {
+        let ast = self.ast;
+        let mut c = self.parent_ctx(d);
+        while let Some(x) = c {
+            let k = ast.decls.get(x).kind();
+            if k == DeclKind::TranslationUnit {
+                break;
+            }
+            if k == DeclKind::Namespace
+                && let Some(v) = self.vis_of(x, ty, false)
+            {
+                return Some(v);
+            }
+            c = self.parent_ctx(x);
+        }
+        None
+    }
+
     /// The definition of tag `d`, else its first declaration.
     fn canon_tag(&self, d: DeclId) -> DeclId {
         self.ast.definition(d).unwrap_or_else(|| self.ast.first(d))
@@ -305,23 +356,8 @@ impl<'a> VisibilityQuery<'a> {
         if !comp.ignore_explicit {
             if let Some(v) = self.explicit_vis(d, comp) {
                 lv.merge_vis(v, true);
-            } else {
-                // The nearest enclosing namespace with an attribute (or a
-                // `#pragma GCC visibility` around it) counts as explicit.
-                let mut c = self.parent_ctx(d);
-                while let Some(x) = c {
-                    let k = ast.decls.get(x).kind();
-                    if k == DeclKind::TranslationUnit {
-                        break;
-                    }
-                    if k == DeclKind::Namespace
-                        && let Some(v) = self.vis_of(x, comp.ty, false)
-                    {
-                        lv.merge_vis(v, true);
-                        break;
-                    }
-                    c = self.parent_ctx(x);
-                }
+            } else if let Some(v) = self.namespace_explicit_walk(d, comp.ty) {
+                lv.merge_vis(v, true);
             }
             if !lv.explicit {
                 lv.merge_vis(self.global_vis(comp), false);
@@ -376,9 +412,21 @@ impl<'a> VisibilityQuery<'a> {
         let class_lv = self.lv_comp(class, class_comp);
         let first = ast.first(d);
         let k = ast.decls.get(d).kind();
+        // Direct members of a class-scope explicit specialization (`O<H>::I<int>::sdm`)
+        // and members of an out-of-line defined nested class (`OutN::on`) are not
+        // explicit member specializations in clang; out-of-line definitions of members
+        // of an instantiated member class (`O<H>::I<int>::N::n`, `N::Deep::d`,
+        // `N::OutDeep`) are, so a direct visibility attribute on them suppresses the
+        // enclosing specialization's template-argument visibility.
         let member_spec = |x: DeclId| {
-            ast.member_spec_info(ast.first(x))
-                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+            let f = ast.first(x);
+            ast.member_spec_info(f).is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                || (ast.has_written_out_of_class_member_def(f)
+                    && ast.decls.get(f).ctx().is_some_and(|c| {
+                        let cf = ast.first(c);
+                        ast.member_spec_info(cf).is_some()
+                            && !ast.has_written_out_of_class_member_def(cf)
+                    }))
         };
         let mut suppressor = None;
         if k.is_function() {
@@ -786,5 +834,134 @@ impl<'a> VisibilityQuery<'a> {
             cur = ast.instantiated_from(ast.first(x)).map(|p| ast.first(p));
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::attr::AttrSyntax;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::VarSpec;
+    use crate::names::DeclName;
+
+    fn vis_attr(ast: &mut Ast, kind: AttrKind, vis: u32) -> crate::ids::AttrId {
+        ast.attrs.push(AttrNode {
+            kind,
+            syntax: AttrSyntax::Gnu,
+            flags: AttrNode::CHECKED,
+            loc: Loc::INVALID,
+            a: vis,
+            b: 0,
+        })
+    }
+
+    #[test]
+    fn namespace_explicit_unit() {
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(
+            interner.clone(),
+            crate::types::TypeContext::new(crate::types::TargetTypes::default()),
+        );
+        let tu = ast.tu;
+        let name = |s: &str| DeclName::ident(interner.intern(s));
+        let i32_ty = QualType::INT;
+
+        // No visibility attributes at all -> None even when options are active.
+        let top = AstBuilder::new(&mut ast).var(
+            DeclHead::new(tu, name("top"), Loc::INVALID),
+            i32_ty,
+            VarSpec::default(),
+            None,
+        );
+        let q_inactive = VisibilityQuery::new(&ast, VisibilityOptions::default());
+        assert_eq!(q_inactive.namespace_explicit(top, VisKind::Value), None);
+        assert_eq!(q_inactive.namespace_explicit(top, VisKind::Type), None);
+        let q_flag = VisibilityQuery::new(
+            &ast,
+            VisibilityOptions { value: Visibility::Hidden, ..VisibilityOptions::default() },
+        );
+        assert_eq!(q_flag.namespace_explicit(top, VisKind::Value), None);
+        assert_eq!(q_flag.namespace_explicit(top, VisKind::Type), None);
+
+        // namespace a __attribute__((visibility("hidden"))) { int f; }
+        let ns_a1 = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("a"), Loc::INVALID),
+            false,
+            None,
+        );
+        let a_hid = vis_attr(&mut ast, AttrKind::VISIBILITY, 1);
+        let _ = AstBuilder::new(&mut ast).attach_attrs(ns_a1, &[a_hid]);
+        let var_f = AstBuilder::new(&mut ast).var(
+            DeclHead::new(ns_a1, name("f"), Loc::INVALID),
+            i32_ty,
+            VarSpec::default(),
+            None,
+        );
+
+        // namespace a { int g; } (reopening without attribute)
+        let ns_a2 = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("a"), Loc::INVALID),
+            false,
+            Some(ns_a1),
+        );
+        let var_g = AstBuilder::new(&mut ast).var(
+            DeclHead::new(ns_a2, name("g"), Loc::INVALID),
+            i32_ty,
+            VarSpec::default(),
+            None,
+        );
+
+        // namespace a __attribute__((visibility("hidden"))) {
+        //   namespace b __attribute__((type_visibility("default"))) { int h; }
+        // }
+        let ns_b = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(ns_a1, name("b"), Loc::INVALID),
+            false,
+            None,
+        );
+        let b_tv = vis_attr(&mut ast, AttrKind::TYPE_VISIBILITY, 0);
+        let _ = AstBuilder::new(&mut ast).attach_attrs(ns_b, &[b_tv]);
+        let var_h = AstBuilder::new(&mut ast).var(
+            DeclHead::new(ns_b, name("h"), Loc::INVALID),
+            i32_ty,
+            VarSpec::default(),
+            None,
+        );
+
+        // namespace c __attribute__((visibility("hidden"), type_visibility("protected"))) { int k; }
+        let ns_c = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("c"), Loc::INVALID),
+            false,
+            None,
+        );
+        let c_val_vis = vis_attr(&mut ast, AttrKind::VISIBILITY, 1);
+        let c_type_vis = vis_attr(&mut ast, AttrKind::TYPE_VISIBILITY, 2);
+        let _ = AstBuilder::new(&mut ast).attach_attrs(ns_c, &[c_val_vis, c_type_vis]);
+        let var_k = AstBuilder::new(&mut ast).var(
+            DeclHead::new(ns_c, name("k"), Loc::INVALID),
+            i32_ty,
+            VarSpec::default(),
+            None,
+        );
+
+        let q = VisibilityQuery::new(&ast, VisibilityOptions::default());
+        assert_eq!(q.namespace_explicit(top, VisKind::Value), None);
+        assert_eq!(q.namespace_explicit(ns_a1, VisKind::Value), None);
+        assert_eq!(q.namespace_explicit(ns_b, VisKind::Value), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(ns_b, VisKind::Type), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(var_f, VisKind::Value), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(var_f, VisKind::Type), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(var_g, VisKind::Value), None);
+        assert_eq!(q.namespace_explicit(var_g, VisKind::Type), None);
+        assert_eq!(q.namespace_explicit(var_h, VisKind::Value), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(var_h, VisKind::Type), Some(Visibility::Default));
+        assert_eq!(q.namespace_explicit(var_k, VisKind::Value), Some(Visibility::Hidden));
+        assert_eq!(q.namespace_explicit(var_k, VisKind::Type), Some(Visibility::Protected));
     }
 }

@@ -1,6 +1,7 @@
 //! Names, values and value shapes over an [`Ast`]: the [`TypeNames`] and
 //! [`PrintEnv`] implementations the dump prints types and values with.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 
 use kiln_source::SourceManager;
@@ -97,6 +98,15 @@ pub struct AstNames<'a> {
     /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
     /// used by `WrittenRefs::dump`, spec/ast.md §18.6, WP-3895).
     pub basename_locations: bool,
+    /// Optional Rule C-sema coordinate observer (WP-3994): when set by
+    /// semantic callers (`__PRETTY_FUNCTION__`, `source_location::function_name`,
+    /// etc.), receives the declaration `Loc` of every unnamed tag or lambda
+    /// whose presumed `(file, line, col)` is embedded into the formatted string.
+    pub pos_observer: Option<&'a RefCell<Vec<kiln_source::Loc>>>,
+    /// Optional sink collecting the source locations of unnamed tags and
+    /// lambdas whose presumed `file:line:col` is formatted into the string
+    /// (for namespace-view position-builtin checks, WP-4176).
+    pub unnamed_locs: Option<&'a RefCell<Vec<kiln_source::Loc>>>,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -123,6 +133,8 @@ impl<'a> AstNames<'a> {
             plain_ast: false,
             exact_floats: false,
             basename_locations: false,
+            pos_observer: None,
+            unnamed_locs: None,
         }
     }
 
@@ -143,6 +155,8 @@ impl<'a> AstNames<'a> {
             plain_ast: false,
             exact_floats: false,
             basename_locations: false,
+            pos_observer: None,
+            unnamed_locs: None,
         }
     }
 
@@ -937,6 +951,10 @@ impl<'a> AstNames<'a> {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: logged via AstNames::pos_observer for semantic callers"
+    )]
     fn write_unnamed_tag_text(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
         out.push('(');
@@ -957,6 +975,12 @@ impl<'a> AstNames<'a> {
         if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
         {
+            if let Some(obs) = self.pos_observer {
+                obs.borrow_mut().push(n.loc());
+            }
+            if let Some(locs) = self.unnamed_locs {
+                locs.borrow_mut().push(n.loc());
+            }
             let file = if self.basename_locations {
                 p.file_name.rsplit(['/', '\\']).next().unwrap_or(p.file_name).to_string()
             } else {

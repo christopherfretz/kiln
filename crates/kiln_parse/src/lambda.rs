@@ -63,7 +63,18 @@ impl Parser<'_, '_> {
         // declaration's template header state (WP-3939).
         let saved_heads = self.s.hide_template_decl_markers();
         let saved_tmpl_kind = self.template_decl_kind.take();
+        // A lambda inside a class body (e.g. a `static constexpr` initializer
+        // or a `decltype([...])` field type) has its own function scope: any
+        // local class inside the lambda must replay its complete-class
+        // contexts before the lambda's scope closes, not on the enclosing
+        // class's `LateClass`, and the lambda's own declarator must not delay
+        // default arguments or `noexcept` onto an enclosing member declarator
+        // (WP-4097).
+        let saved_late = std::mem::take(&mut self.late);
+        let saved_late_fn = std::mem::take(&mut self.late_fn);
         let r = self.parse_lambda_expr_inner();
+        self.late_fn = saved_late_fn;
+        self.late = saved_late;
         self.template_decl_kind = saved_tmpl_kind;
         self.s.restore_template_decl_state(&saved_heads);
         r
@@ -178,10 +189,14 @@ impl Parser<'_, '_> {
         specs.attrs.extend(lb);
         let mut trailing = None;
         if let Some(arrow) = self.eat(Punct::Arrow) {
+            self.type_id_constraint = Loc::INVALID;
             let tloc = self.loc();
             let mut ty = self.parse_type_id_no_ctad().unwrap_or(kiln_ast::QualType::ERROR);
             if self.s.gnu_auto_type_return_check(ty, tloc) {
                 ty = kiln_ast::QualType::ERROR;
+            }
+            if !d.trailing_constraint.is_valid() {
+                d.trailing_constraint = self.type_id_constraint;
             }
             trailing = Some((ty, arrow));
         }

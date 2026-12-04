@@ -102,6 +102,8 @@ impl Sema<'_, '_> {
         }
         let rest = self.check_annotate_args(shown, &rest)?;
         let b = if rest.is_empty() { 0 } else { self.ast.lists.push(&rest).raw() };
+        self.note_pos_read(loc, crate::ambient::PosChannel::Line);
+        self.note_pos_read(loc, crate::ambient::PosChannel::File);
         let node = AttrNode { kind: AttrKind::ANNOTATE, syntax, flags: 0, loc, a: s.raw(), b };
         Some(self.ast.attrs.push(node))
     }

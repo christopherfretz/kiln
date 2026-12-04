@@ -512,7 +512,7 @@ impl Sema<'_, '_> {
         if t.is_void(c) || t.is_function(c) {
             return false;
         }
-        crate::target::size_align(&self.ast, q, self.abi()).is_some_and(|(s, _)| s == 0)
+        self.query_type_size_align_ref(q).is_some_and(|(s, _)| s == 0)
     }
 
     pub(crate) fn comparison_parts(&self, e: ExprId) -> Option<(&'static str, ExprId, ExprId)> {
@@ -2272,7 +2272,6 @@ impl Sema<'_, '_> {
     ) -> (Found, Option<WalkProvenance>) {
         if self.records_written_refs()
             && self.inst.stack.is_empty()
-            && !self.ast.lookup.has_no_using_directives()
             && matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit)
         {
             let (found, walk) =
@@ -2422,6 +2421,7 @@ impl Sema<'_, '_> {
                 let e = self.recover_err(&[], loc);
                 let e = self.mark_expr_error(e);
                 self.emit_delayed_typo(msg, e);
+                self.note_expr_walk_prov(e, walk_prov);
                 return e;
             }
             let msg = self.diag(Self::undeclared_use_id(name), loc).arg(text);
@@ -2585,7 +2585,9 @@ impl Sema<'_, '_> {
         } else if found.decls.len() > 1 {
             // Distinct entities found via using-directives ([namespace.udir]/6).
             self.diagnose_ambiguous_reference(name, &found.decls, qualifier.is_none(), loc);
-            return self.recover_err(&[], loc);
+            let e = self.recover_err(&[], loc);
+            self.note_expr_walk_prov(e, walk_prov.filter(|p| p.qualified.is_some()));
+            return e;
         }
         if self.kind_of(d) == DeclKind::UnresolvedUsingIfExists {
             self.diag_unresolved_using(d, loc);
@@ -2652,7 +2654,7 @@ impl Sema<'_, '_> {
         if let Some(naming) = found.naming {
             self.note_last_naming(e, naming);
         }
-        if self.kind_of(d).is_function() {
+        if self.kind_of(d).is_function() || self.is_ns_anon_indirect(d) || qualifier.is_some() {
             self.note_expr_walk_prov(e, walk_prov);
         }
         e
@@ -7455,6 +7457,7 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
+        let _ = self.query_type_size_align(check);
         true
     }
 
@@ -8085,7 +8088,7 @@ impl Sema<'_, '_> {
             let init = crate::init::Initializer::Paren(vec![e], loc, rparen);
             let tl = self.token_less_rollback_mark();
             let (x, stash) = self.capturing(|s| s.perform_init(ty, init, loc, false));
-            if self.is_err_expr(x) || self.stash_has_error(&stash) {
+            if self.is_err_expr(x) || stash.has_error() {
                 self.rollback_token_less(tl);
                 return self.bad_cast(style, e, ty, loc);
             }

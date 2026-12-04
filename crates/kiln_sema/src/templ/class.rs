@@ -525,7 +525,11 @@ impl Sema<'_, '_> {
     /// The type `name<args>` naming a specialization of alias template
     /// `tmpl` ([temp.alias]/2, §4.10): the aliased type with the
     /// arguments substituted, cached per canonical argument list.
-    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
+    #[allow(
+        clippy::result_unit_err,
+        clippy::too_many_lines,
+        reason = "`Err` means already diagnosed; handles caching, delegation and substitution"
+    )]
     pub fn alias_template_type(
         &mut self,
         name: TemplateNameId,
@@ -543,6 +547,14 @@ impl Sema<'_, '_> {
         let dependent = (self.ast.types.arg_list_flags(conv.sugared)
             | self.ast.types.template_name_flags(name))
         .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        if !dependent {
+            self.key_scope_delegate(
+                kiln_ast::written_refs::SubstKind::Alias,
+                tmpl,
+                conv.canonical,
+                0,
+            );
+        }
         if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
@@ -553,6 +565,9 @@ impl Sema<'_, '_> {
         let sugared = self.clang_compat >= 22;
         let key = (tmpl, if sugared { conv.sugared } else { conv.canonical });
         if let Some(&u) = self.inst.alias_cache.get(&key) {
+            if let Some(facts) = self.written_memos.rhs.get(&key).cloned() {
+                self.replay_alias_written_memo(&facts, tmpl);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
@@ -630,6 +645,7 @@ impl Sema<'_, '_> {
         // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
         // WP-3860).
         let saved_dep = self.enter_dependent_subst_frame(dependent);
+        let memo = self.begin_alias_written_memo(tmpl);
         let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
@@ -642,6 +658,7 @@ impl Sema<'_, '_> {
                 written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
             sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
+        let facts = self.finish_alias_written_memo(memo);
         self.templ.dependent_subst_frame = saved_dep;
         self.pop_inst_frame();
         let Ok(u) = r else {
@@ -659,6 +676,9 @@ impl Sema<'_, '_> {
             && self.ast.exprs.lambdas.len() == lambdas
         {
             let _ = self.inst.alias_cache.insert(key, u);
+            if let Some(facts) = facts {
+                self.written_memos.rhs.insert(key, facts);
+            }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
     }
@@ -1142,6 +1162,16 @@ impl Sema<'_, '_> {
             self.partial_levels(tmpl, p.partial, a)
         } else {
             let mut args = self.base_levels(tmpl);
+            if self.kind_of(tmpl) == DeclKind::VarTemplate
+                && let Some(t) = self.ast.described_template(info.from)
+                && self.ast.first(t) == tmpl
+            {
+                // An out-of-line member variable template definition in
+                // an instantiated class-scope specialization takes only
+                // the argument levels of its own template head.
+                let depth = self.template_param_depth(self.head_template(t));
+                args.levels.truncate(usize::from(depth));
+            }
             // The template-id of a class-scope explicit specialization
             // selects the class. Its definition introduces no template
             // parameters, so its own members follow the enclosing levels.
@@ -1549,6 +1579,8 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        let was_undeclared =
+            self.ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::Undeclared);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             let from_args = matched.map(|m| m.args);
             self.ast.templates.update_spec(i, |s| {
@@ -1602,7 +1634,11 @@ impl Sema<'_, '_> {
             self.inst.undefined_diagnosed.set(Some(spec));
             return false;
         }
-        self.ast.definition(spec).is_some()
+        let defined = self.ast.definition(spec).is_some();
+        if defined && implicit && was_undeclared {
+            self.diagnose_instantiated_availability(spec, poi);
+        }
+        defined
     }
 
     /// The member function templates of class template specialization
@@ -1936,6 +1972,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.seed_enclosing_from(pdef, f);
             sub.function_def(f, pdef, body);
         });
         self.replay_dependent_access(pdef, f);
@@ -2159,6 +2196,18 @@ impl Sema<'_, '_> {
             // end-of-TU drain, in queue order; WP-186).
             self.queue_instantiation(v, loc);
         } else if constant {
+            let first = self.ast.first(v);
+            if self.ast.decls.var(first).is_some_and(|x| x.init.is_some())
+                && let Some((i, _)) = self.ast.member_spec_info(first)
+            {
+                self.ast.templates.update_member_spec(i, |m| {
+                    if m.kind == SpecKind::ImplicitInstantiation
+                        && m.point_of_instantiation == Loc::INVALID
+                    {
+                        m.point_of_instantiation = loc;
+                    }
+                });
+            }
             self.instantiate_static_member_def(v, loc);
             if !self.inst.member_defs.contains(&v) {
                 self.record_ref_var_inst(v);
@@ -2444,6 +2493,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.static_member_def_alignment(d, pdef);
             // [class.static.data]/3: the initializer is in the scope of
             // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
@@ -2456,9 +2506,21 @@ impl Sema<'_, '_> {
 
     /// Instantiates the deferred initializer of static data member `v`.
     pub fn instantiate_static_member_init(&mut self, v: DeclId, poi: Loc) {
-        if self.inst.fatal || !self.inst.deferred_inits.remove(&v) {
+        if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
             return;
         }
+        // [temp.explicit]/12: an explicit instantiation declaration
+        // suppresses the definition unless the member may be usable in
+        // constant expressions (clang `InstantiateVariableDefinition`).
+        // The member stays deferred so a later explicit instantiation
+        // definition still instantiates it.
+        if self.ast.governing_explicit_inst_kind(v)
+            == Some(SpecKind::ExplicitInstantiationDeclaration)
+            && !self.might_be_constant_var(v)
+        {
+            return;
+        }
+        self.inst.deferred_inits.remove(&v);
         self.subst_static_member_init(v, poi, true);
     }
 
@@ -2482,8 +2544,9 @@ impl Sema<'_, '_> {
         let Some(spec) = self.inst_owner(v) else { return };
         let Some((tmpl, args)) = self.spec_args(spec) else { return };
         let Some(pclass) = self.spec_pattern_class(spec, tmpl) else { return };
-        let mut pairs = self.inst_context_pairs(spec);
-        if pairs.first().is_none_or(|&(_, x)| x != spec) {
+        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
+        let mut pairs = self.inst_context_pairs(ctx);
+        if pairs.iter().all(|&(_, x)| x != spec) {
             pairs.insert(0, (pclass, spec));
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
@@ -2520,7 +2583,6 @@ impl Sema<'_, '_> {
         {
             self.ast.decls.mark_var(v, kiln_ast::decl::VarSpec::new().with_init_style(style));
         }
-        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
@@ -2570,6 +2632,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.pairs = pairs;
+            sub.seed_enclosing_from(pattern, f);
             sub.nsdmi(f, init);
             s.act_on_finish_delayed_class(spec, prev);
         });
@@ -2826,6 +2889,16 @@ impl Substituter<'_, '_, '_> {
         // a definition parameter `__f` is no redefinition of the
         // declaration's `__p` ([basic.scope.block]/2, [temp.inst]/4).
         sub.rename_params_from_pattern(&pp);
+        if !sub.sema.ast.types.options().noexcept_in_type
+            && pdef != sub.sema.ast.first(pdef)
+            && !sub
+                .sema
+                .ast
+                .types
+                .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
+        {
+            sub.retype_params_from_pattern(&pp);
+        }
         sub.sema.act_on_start_function_def(f);
         let mut inits_failed = false;
         if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
@@ -2912,7 +2985,10 @@ impl Substituter<'_, '_, '_> {
                 // [temp.variadic]/5: one base per element.
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
-                let elems = self.expand_pattern(|s| {
+                let mut pats = Vec::with_capacity(1 + exprs.len());
+                pats.push(crate::templ::pack_empty::PackPattern::Type(b.ty, b.loc));
+                pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
+                let elems = self.expand_patterns(&pats, None, false, |s| {
                     let scope = written::WrittenScope::after(b.loc);
                     let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
@@ -2975,7 +3051,12 @@ impl Substituter<'_, '_, '_> {
             }
             // The base's type is written after its start (§5.8).
             let scope = written::WrittenScope::after(b.loc);
-            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
+            let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
+                && !self.sema.ast.types.is_dependent(b.ty);
+            let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {
+                s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
+            });
+            if let Ok(ty) = base_res {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {
@@ -3059,15 +3140,15 @@ impl Substituter<'_, '_, '_> {
         // instantiated (WP-782).
         let pat = self.sema.ast.decls.cold.record_pack.get(def).copied().unwrap_or(0);
         let saved = std::mem::replace(
-            &mut self.sema.pack.current,
+            &mut self.sema.ambient_mut().pack.current,
             crate::pragma_pack::PackValue::with_max_field_align(pat),
         );
         // Nor does `#pragma ms_struct` (the pattern's `ms_struct`, implied
         // or written, is copied with its attributes).
-        let saved_ms = std::mem::replace(&mut self.sema.ms_struct_pragma, false);
+        let saved_ms = std::mem::replace(&mut self.sema.ambient_mut().ms_struct_pragma, false);
         self.sema.act_on_start_record_definition(spec);
-        self.sema.pack.current = saved;
-        self.sema.ms_struct_pragma = saved_ms;
+        self.sema.ambient_mut().pack.current = saved;
+        self.sema.ambient_mut().ms_struct_pragma = saved_ms;
     }
 
     /// [`Substituter::class_body`]; `anonymous` for an anonymous struct
@@ -3362,7 +3443,14 @@ impl Substituter<'_, '_, '_> {
             // are substituted together, so a pack named only by the
             // conversion's type, or by both under different names, is
             // expanded once.
-            match self.expand_pattern(one)? {
+            let mut pats = vec![
+                crate::templ::pack_empty::PackPattern::Nns(pnns, qloc),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            if let Some(t) = conv {
+                pats.push(crate::templ::pack_empty::PackPattern::Type(t, loc));
+            }
+            match self.expand_patterns(&pats, None, false, one)? {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 // Its packs belong to a level not substituted yet: the
                 // declarator stays dependent, its qualifier or name still

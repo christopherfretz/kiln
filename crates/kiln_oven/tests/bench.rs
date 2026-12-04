@@ -141,3 +141,24 @@ static_assert(sorted());
         21,
     );
 }
+
+#[test]
+#[ignore = "benchmark"]
+fn bench_global_addr_loop() {
+    bench(
+        "global_addr(2M)",
+        "
+constexpr int g0 = 1, g1 = 2;
+constexpr int sum() {
+  int acc = 0;
+  for (int i = 0; i < 2000000; ++i) {
+    acc += (&g0 != &g1) ? g0 : g1;
+  }
+  return acc;
+}
+static_assert(sum() == 2000000);
+",
+        Budget { steps: 16_000_000, ..NO_MEMO },
+        11,
+    );
+}

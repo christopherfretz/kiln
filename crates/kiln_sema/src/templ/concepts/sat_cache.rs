@@ -1,0 +1,161 @@
+//! Sealed constraint-satisfaction cache funnel (`R-sat`, spec/ast.md §4.3.3,
+//! WP-3994 r7).
+//!
+//! [`SealedSatCache`] encapsulates `ConceptState::sat_cache` privately to this
+//! module so no code elsewhere in `kiln_sema` can read or write the cache
+//! directly. Every cached or uncached satisfaction check flows through
+//! [`Sema::query_sat_cached`], which runs misses inside a sub-engine isolation
+//! frame (so inner engine queries never leak hit-vs-miss differences) and folds
+//! the boolean satisfaction result into the current reader's 128-bit
+//! `sat_digest` on **every call, hit or miss**.
+
+use std::sync::Arc;
+
+use kiln_ast::DeclId;
+use kiln_ast::ids::ArgListId;
+use kiln_ast::types::ArgView;
+use kiln_snap::{Reader, Schema, Snap, SnapError, Writer};
+use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
+
+use super::SatId;
+use crate::Sema;
+use crate::written_memos::WrittenMemoFact;
+
+/// Private wrapper around `FxHashMap<(DeclId, ArgListId), SatId>` so only this
+/// module can access `ConceptState::sat_cache`.
+///
+/// Transparent to [`Snap`]: delegates `SCHEMA_HASH`, `SHAPE_HASH`, `put`,
+/// `get`, and `schema` directly to `FxHashMap<(DeclId, ArgListId), SatId>` so
+/// the PCH snapshot schema is unchanged.
+#[derive(Debug, Default)]
+pub(crate) struct SealedSatCache(FxHashMap<(DeclId, ArgListId), SatId>);
+
+impl Snap for SealedSatCache {
+    const SCHEMA_HASH: u64 = <FxHashMap<(DeclId, ArgListId), SatId> as Snap>::SCHEMA_HASH;
+    const SHAPE_HASH: u64 = <FxHashMap<(DeclId, ArgListId), SatId> as Snap>::SHAPE_HASH;
+
+    fn put(&self, w: &mut Writer) {
+        self.0.put(w);
+    }
+
+    fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
+        Ok(Self(<FxHashMap<(DeclId, ArgListId), SatId> as Snap>::get(r)?))
+    }
+
+    fn schema(s: &mut Schema) {
+        <FxHashMap<(DeclId, ArgListId), SatId> as Snap>::schema(s);
+    }
+}
+
+impl Sema<'_, '_> {
+    /// Looks up `(key)` in the sealed `sat_cache` when `cacheable`, or runs
+    /// `compute` inside a sub-engine isolation frame on miss, caching the
+    /// returned `SatId` when `cacheable && should_cache`.
+    ///
+    /// On **every call, hit or miss**, records the boolean satisfaction result
+    /// (and hard-error bit) into the active reader's 128-bit `sat_digest`, plus
+    /// non-authoritative attribution hints for Stage D.
+    pub(crate) fn query_sat_cached(
+        &mut self,
+        key: (DeclId, ArgListId),
+        cacheable: bool,
+        loc: Loc,
+        hint_decl: DeclId,
+        hint_args: ArgListId,
+        compute: impl FnOnce(&mut Self) -> (SatId, bool, Option<Arc<[WrittenMemoFact]>>),
+    ) -> SatId {
+        if cacheable && let Some(&id) = self.inst.concepts.sat_cache.0.get(&key) {
+            self.inst.concepts.counters.cache_hits += 1;
+            if self.records_written_refs()
+                && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
+                && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned()
+            {
+                self.replay_alias_written_memo(&facts, hint_decl);
+            }
+            if self.eval_replay.is_some() {
+                self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
+            }
+            self.record_sat_result(id, hint_decl, hint_args);
+            return id;
+        }
+        let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
+        if cacheable && should_cache {
+            self.inst.concepts.sat_cache.0.insert(key, id);
+            if let Some(facts) = facts {
+                self.written_memos.satisfaction.insert(key, facts);
+            }
+        }
+        self.record_sat_result(id, hint_decl, hint_args);
+        id
+    }
+
+    /// Records a satisfaction answer from `id` into the active reader's
+    /// `sat_digest`, plus non-authoritative Stage D attribution hints.
+    pub(crate) fn record_sat_result(&self, id: SatId, hint_decl: DeclId, hint_args: ArgListId) {
+        if !self.ast.decl_extents.is_on() {
+            return;
+        }
+        let sat = self.inst.concepts.sat(id);
+        let tag = if sat.ok {
+            0x62
+        } else if sat.records.is_empty() {
+            0x61
+        } else {
+            0x60
+        };
+        self.record_answer("sat(cache)", |out| out.mix_sat_tag(tag));
+        self.note_attribution_hint(hint_decl);
+        self.note_sat_arg_hints(hint_args, 0);
+    }
+
+    /// Records the boolean satisfaction result of a non-dependent
+    /// `RequiresExpr` into the active reader's `sat_digest`.
+    pub(crate) fn record_requires_answer(&self, ok: bool) {
+        if !self.ast.decl_extents.is_on() {
+            return;
+        }
+        self.record_answer("sat(requires)", |out| {
+            out.mix_sat_tag(if ok { 0x64 } else { 0x63 });
+        });
+    }
+
+    /// Best-effort non-authoritative attribution hints extracted from template
+    /// arguments passed to a concept/constraint check (for Stage D only).
+    fn note_sat_arg_hints(&self, args: ArgListId, depth: u32) {
+        if depth > 4 {
+            return;
+        }
+        for &arg in self.ast.types.args(args) {
+            match arg.view() {
+                ArgView::Type(mut q) => {
+                    for _ in 0..8 {
+                        q = self.ast.types.canonical(q);
+                        if self.ast.types.is_reference(q) || self.ast.types.is_pointer(q) {
+                            if let Some(p) = self.ast.types.pointee(q) {
+                                q = p;
+                                continue;
+                            }
+                            break;
+                        }
+                        if self.ast.types.is_array(q) {
+                            if let Some(e) = self.ast.types.element(q) {
+                                q = e;
+                                continue;
+                            }
+                            break;
+                        }
+                        break;
+                    }
+                    if let Some(r) = self.ast.types.as_record(q) {
+                        self.note_attribution_hint(r);
+                    } else if let Some(e) = self.ast.types.as_enum(q) {
+                        self.note_attribution_hint(e);
+                    }
+                }
+                ArgView::Pack(p) => self.note_sat_arg_hints(p, depth + 1),
+                _ => {}
+            }
+        }
+    }
+}
