@@ -1107,6 +1107,8 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             Role::Cond { when: CHECKED, then: &Z, otherwise: &ARGC },
             &[bit("ERROR_IS_WARNING", 2)],
         ),
+        // Transient: dropped by sema's subject check, never attached.
+        at(K::TRIAGED, v("subject-table row + 1"), Z),
     ]
 };
 

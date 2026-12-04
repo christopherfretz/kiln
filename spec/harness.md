@@ -937,9 +937,15 @@ so it is deterministic.
 A test with a `written-refs:` directive is kiln-specific too (the SKIP
 reason names `written-refs:`). Its kiln compile gets
 `-fkiln-dump-written-refs`, which prints the written-reference table
-(spec/ast.md §18.6) on standard output, and the runner compares that output
-exactly with the golden, a path relative to the test's directory. A
-mismatch is a **FAIL** with a line diff; a missing golden is an **ERROR**;
+(spec/ast.md §18.6) on standard output. It also gets
+`-fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1`, so the
+verifier cross-checks declarative rows against the extents and qualifier
+records (spec/ast.md §18.4). Separate module and header-unit compiles
+under Kiln also use the extent flag and verifier. A `pch:` producer uses
+the same extent flag and records written references only if the test
+enables them. The runner compares the dump exactly with the golden, a
+path relative to the test's directory. A mismatch is a **FAIL** with a
+line diff. A missing golden is an **ERROR**.
 `--update` rewrites the golden. The check runs after the test kind's own
 checks pass. The PCH differential (`--pch-diff`) checks no dump.
 
@@ -2573,8 +2579,9 @@ The end-to-end tests in `xtask/src/test/tests.rs` and
 `xtask/src/bench/tests.rs` skip themselves with a note when clang 19 is
 missing. GitHub CI (`.github/workflows/ci.yml`) runs the equivalent of `cargo
 xtask ci` and then `KILN_ORACLE=19 cargo xtask ci --quick --oracle-only`,
-fanned out over parallel jobs (WP-692; the job graph is in
-docs/VALIDATION.md "GitHub Actions"), each in a
+fanned out over parallel jobs (WP-692; the job graph and its triggers,
+pushes to `main` and `land/**` while pull requests get the quick lane
+`quick.yml`, are in docs/VALIDATION.md "GitHub Actions"), each in a
 `gcc:16.1.0-trixie` container, on `ubuntu-24.04-arm`, the reference
 environment (aarch64 Debian 13, clang 19.1.7, GCC 14 for libstdc++
 detection, plus GCC 16.1 in `/usr/local` as the GCC oracle), with
@@ -2686,8 +2693,8 @@ dependency or package, a deleted `build.rs` and an edit of an existing
 one are not flagged (the edit is ordinary review).
 
 **Read-only default token.** Every workflow sets `permissions: contents:
-read` at top level (`ci.yml`, `ci-lane.yml`, `sweep.yml`,
-`release.yml`). No job of `ci.yml`/`ci-lane.yml` writes to the
+read` at top level (`ci.yml`, `quick.yml`, `ci-lane.yml`, `sweep.yml`,
+`release.yml`, `tier0.yml`). No job of `ci.yml`/`ci-lane.yml` writes to the
 repository or calls the API: caches (`Swatinem/rust-cache`) and
 artifacts use the runner's own token, and the merge queue needs only
 the checks. The one job with more is `release.yml`'s `release`

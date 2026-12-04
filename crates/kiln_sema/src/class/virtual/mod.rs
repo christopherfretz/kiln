@@ -353,11 +353,10 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// Whether class `c` has a dependent base ([temp.dep.type]; clang
-    /// `hasAnyDependentBases`).
+    /// Whether class `c` (or transitively any base of it) has a dependent base
+    /// ([temp.dep.type]; clang `CXXRecordDecl::hasAnyDependentBases`).
     pub(crate) fn has_dependent_bases(&self, c: DeclId) -> bool {
-        let Some(def) = self.ast.definition(c) else { return false };
-        self.ast.decls.bases(def, &self.ast.lists).any(|b| self.is_dependent_type(b.ty))
+        self.has_dependent_bases_in(c, 0)
     }
 
     /// The virtual functions a member function named `name` of type `ty`

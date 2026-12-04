@@ -301,10 +301,10 @@ pub struct DeclSpec {
     /// Whether `tag` is a declaration of its own (`struct S;`,
     /// `struct S { }`) rather than a reference (`struct S *p;`).
     pub tag_declares: bool,
-    /// `tag` was declared by this decl-specifier-seq's own specifier and
-    /// has a declaration-extent row the declaration completes
-    /// (spec/ast.md §19; set by the parser only while recording).
-    pub tag_extent: bool,
+    /// The owner of the tag extent this declaration completes (spec/ast.md
+    /// §19). A rejected explicit instantiation can name a specialization
+    /// without declaring a tag.
+    pub tag_extent: Option<DeclId>,
     /// Where this decl-specifier-seq appears, for the checks on a class
     /// or enumeration it defines ([`TagSite`]).
     pub tag_site: TagSite,

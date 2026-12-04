@@ -3,9 +3,10 @@ name: tier0
 # (outside pull requests)", spec/harness.md "CI"). A pull request from a
 # fork goes through a screened pipeline that runs outside this repository:
 # a mechanical prefilter, then this small run, then a static triage, then
-# the full CI (ci.yml). GitHub holds every workflow run of an outside
-# contributor's pull request for approval; the pipeline approves only this
-# workflow's run for a given head sha, and reads only its conclusion:
+# the full CI (ci.yml, which runs when the head is pushed to `land/...`).
+# GitHub holds every workflow run of an outside contributor's pull request
+# for approval; the pipeline approves only this workflow's run for a given
+# head sha, and reads only its conclusion:
 # `success` means `cargo xtask ci --step lints` (the in-process lints, fmt,
 # clippy) and the workspace's library unit tests passed on x86_64.
 #
@@ -24,8 +25,9 @@ name: tier0
 # file, the setup action or xtask is the prefilter's to stop.
 #
 # Same-repo pull requests (the maintainers' branches) skip both jobs: they
-# are not screened and already get the full CI, which runs everything here
-# and more, so a tier-0 run would only spend runner time. The skip tests the
+# are not screened, get the quick lane (quick.yml) and are gated by the full
+# CI on a `land/...` push, which runs everything here and more, so a tier-0
+# run would only spend runner time. The skip tests the
 # head repository, not the author, so a fork's pull request always runs.
 #
 # Concurrency is per pull request: a newer push cancels the older run of

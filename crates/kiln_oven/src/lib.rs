@@ -242,7 +242,7 @@ pub use meta::member_cache::{
 pub use meta::{
     AccessOp, AnnotOp, DefineOp, Dms, ExtOp, MAX_META_ARGS, MemberOp, MetaCtx, MetaError,
     MetaErrorKind, MetaOp, MetaOut, OptionsPlan, OvenFault, Purity, QueryOp, RawOptions, TemplOp,
-    TraitOp, ValueOp, info_arg,
+    TraitOp, ValueOp, info_arg, info_value_arg,
 };
 pub use notes::FrameMark;
 pub use session::{

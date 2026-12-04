@@ -2635,7 +2635,7 @@ impl Cg<'_> {
                         let g = self.ref_var_global(e, d)?;
                         let mut v = V::C(gval(g));
                         if self.var_is_tls(d) {
-                            if is_local(ast, d) {
+                            if is_static_local(ast, d) {
                                 v = self.threadlocal_address(g);
                             } else {
                                 let (p, wrapped) = self.tls_var_addr(d, g)?;
@@ -2673,7 +2673,7 @@ impl Cg<'_> {
                 let mut v = V::C(gval(g));
                 if self.var_is_tls(d) {
                     // [basic.stc.thread]: this thread's object.
-                    v = if is_local(ast, d) {
+                    v = if is_static_local(ast, d) {
                         self.threadlocal_address(g)
                     } else {
                         self.tls_var_addr(d, g)?.0

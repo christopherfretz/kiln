@@ -443,6 +443,51 @@ impl ConstStore {
         }
     }
 
+    /// The template-argument key of `v`. A reflection's typedef alignment
+    /// is carried by its value but does not participate in entity identity.
+    /// Aggregate images keep their layout and canonicalize such relocations.
+    ///
+    /// # Errors
+    /// The constant store cannot intern the normalized value.
+    pub fn reflection_arg_key(&mut self, v: ConstValueId) -> Result<ConstValueId, ConstError> {
+        let n = self.node(v);
+        if n.kind() == kind::REFL && n.b != 0 {
+            return self.push_scalar(Scalar::Reflection {
+                ty: n.ty,
+                id: ReflectionId::new(n.a),
+                alignment: 0,
+            });
+        }
+        if n.kind() != kind::AGG {
+            return Ok(v);
+        }
+        let Some(img) = self.aggregate(v) else { return Ok(v) };
+        if !img.relocs.iter().any(|r| {
+            let n = self.node(r.value);
+            n.kind() == kind::REFL && n.b != 0
+        }) {
+            return Ok(v);
+        }
+
+        let (ty, bytes, mut relocs, padding, unions) = (
+            img.ty,
+            img.bytes.to_vec(),
+            img.relocs.to_vec(),
+            img.padding.to_vec(),
+            img.unions.to_vec(),
+        );
+        for r in &mut relocs {
+            r.value = self.reflection_arg_key(r.value)?;
+        }
+        self.push_aggregate(ByteImage {
+            ty,
+            bytes: &bytes,
+            relocs: &relocs,
+            padding: &padding,
+            unions: &unions,
+        })
+    }
+
     fn node(&self, id: ConstValueId) -> Node {
         self.pools.node(id)
     }
@@ -647,7 +692,7 @@ impl Pools {
                     path: &self.paths[start..start + n.extra() as usize],
                 }
             }
-            kind::REFL => Scalar::Reflection { ty, id: ReflectionId::new(n.a) },
+            kind::REFL => Scalar::Reflection { ty, id: ReflectionId::new(n.a), alignment: n.b },
             _ => {
                 let (r, e) = (self.aggs[n.a as usize], self.aggs[n.a as usize + 1]);
                 return ConstValue::Aggregate(ByteImage {
@@ -706,10 +751,12 @@ impl Pools {
                     return Err(ConstError::Capacity("member pointer path longer than 2^24"));
                 }
             }
-            Scalar::Int { .. }
-            | Scalar::Bool { .. }
-            | Scalar::Null { .. }
-            | Scalar::Reflection { .. } => {}
+            Scalar::Int { .. } | Scalar::Bool { .. } | Scalar::Null { .. } => {}
+            Scalar::Reflection { id, alignment, .. } => {
+                if alignment != 0 && (id == ReflectionId::NULL || !alignment.is_power_of_two()) {
+                    return Err(ConstError::Malformed("invalid reflection alignment"));
+                }
+            }
         }
         Ok(())
     }
@@ -795,8 +842,8 @@ impl Pools {
                 self.paths.extend_from_slice(path);
                 Node { ty, tag: tag(kind::MEMPTR, flags, path.len() as u32), a: member.index(), b }
             }
-            Scalar::Reflection { ty, id } => {
-                Node { ty, tag: tag(kind::REFL, 0, 0), a: id.index(), b: 0 }
+            Scalar::Reflection { ty, id, alignment } => {
+                Node { ty, tag: tag(kind::REFL, 0, 0), a: id.index(), b: alignment }
             }
         };
         self.nodes.push(node);
@@ -927,9 +974,10 @@ fn hash_scalar(s: &Scalar<'_>) -> u64 {
                 h.write_u32(d.index());
             }
         }
-        Scalar::Reflection { id, .. } => {
+        Scalar::Reflection { id, alignment, .. } => {
             h.write_u32(tag(kind::REFL, 0, 0));
             h.write_u32(id.index());
+            h.write_u32(alignment);
         }
     }
     fx_finish(h)

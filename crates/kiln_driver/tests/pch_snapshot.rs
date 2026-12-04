@@ -108,6 +108,48 @@ mod product {
 
     const USED: &str = "matches; restoring it";
 
+    // WP-4171, [meta.reflection.layout]: both the reflected typedef
+    // alignment and the canonical argument survive snapshot restore.
+    #[test]
+    fn reflected_typedef_alignment_survives_restore() {
+        let d = scratch("reflected_typedef_alignment");
+        std::fs::write(
+            d.join("h.h"),
+            r"
+namespace std::meta {
+using info = decltype(^^int);
+consteval decltype(sizeof 0) alignment_of(info);
+template<class T> consteval info reflect_constant(const T&);
+template<class T> consteval T extract(info);
+}
+typedef int Aligned [[gnu::aligned(16)]];
+constexpr auto saved = ^^const Aligned;
+constexpr auto wrapped = std::meta::reflect_constant(saved);
+template<decltype(saved) R> struct Hold {
+  static constexpr auto align = std::meta::alignment_of(R);
+};
+static_assert(Hold<saved>::align == 16);
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"
+static_assert(std::meta::alignment_of(saved) == 16);
+static_assert(saved == (^^const int));
+static_assert(wrapped == std::meta::reflect_constant(^^const int));
+static_assert(std::meta::alignment_of(std::meta::extract<std::meta::info>(wrapped)) == 16);
+static_assert(Hold<saved>::align == 16);
+static_assert(__is_same(Hold<saved>, Hold<^^const int>));
+",
+        )
+        .unwrap();
+        ok(&d, &["-std=c++26", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let loaded =
+            ok(&d, &["-std=c++26", "-include-pch", "h.pch", "-v", "-fsyntax-only", "t.cpp"]);
+        assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
+    }
+
     /// The modes: the default and bare (both sides), `=write` and `=load`
     /// (one side each), `-fno-` (neither), the last one winning.
     #[test]

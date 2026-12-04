@@ -115,14 +115,19 @@ shape, so a public name would claim the library template itself.
    run time (`define_static_string("a") == define_static_string("a")`),
    and a `define_static_string` result is never a string literal, so as a
    template argument it is accepted (P3491 §3.5.1).
-4. Run time: codegen emits each frozen object once, with internal
-   linkage (`private unnamed_addr`) and a deterministic name. Character
-   arrays go to the string pool (`.str.N`), so an equal string literal
-   shares the global ([intro.object]/9 allows both to be non-unique);
-   other arrays are `.constant.N`; class values are template parameter
-   objects (`_ZTA...`, `linkonce_odr`, as for any). A constant initializer
-   that sema already evaluated is emitted from the stored value, not
-   re-folded (codegen cannot run reflection intrinsics).
+4. Run time (updated WP-4293): codegen emits each mangleable frozen constant
+   object (`define_static_array`, `define_static_string`,
+   `define_static_object`, `reflect_constant_array`, `reflect_constant_string`)
+   once as a `@_ZTA<value>` template parameter object with no `unnamed_addr`:
+   `linkonce_odr` in its own comdat when externally visible (matching GCC 16.1
+   and `[temp.param]/8`, `[expr.eq]/3`, `[expr.const]` so equal objects share
+   one address across translation units at both compile time and run time;
+   strings emit their own COMDAT `_ZTA` rather than sharing `.str` with
+   potentially non-unique string literals, `[intro.object]/9`), and `internal`
+   when TU-local. Class values from `reflect_constant` are emitted the same way
+   as `_ZTA...` template parameter objects. A constant initializer that sema
+   already evaluated is emitted from the stored value, not re-folded (codegen
+   cannot run reflection intrinsics).
 5. `template for` over `define_static_array(v)` (or the span stored in a
    `constexpr` variable) expands over the frozen array
    ([stmt.expand]; WP-447).

@@ -12,7 +12,7 @@ use kiln_ast::{ConstValueId, DeclId, QualType, ReflectionId};
 use kiln_oven::{MetaCtx, MetaError, Oven};
 use kiln_source::Loc;
 
-use super::super::fail;
+use super::super::{ConstantReflection, fail};
 use crate::Sema;
 
 /// `std::meta::operators` in GCC 16.1's order (its value is the index
@@ -387,7 +387,7 @@ impl Sema<'_, '_> {
         r: ReflectionId,
         ctx: &MetaCtx,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let loc = ctx.loc;
         let not_splice = |loc| {
             fail(
@@ -397,7 +397,7 @@ impl Sema<'_, '_> {
             )
         };
         let d = match self.ast.reflections.get(r) {
-            Reflectee::Value(_) => return Ok(r),
+            Reflectee::Value(_) => return Ok(r.into()),
             // An annotation's underlying constant (P3394R4).
             Reflectee::Annotation(a) => return self.annotation_constant(a, loc),
             Reflectee::Object(p) => return self.object_constant(r, p, ctx, oven),
@@ -419,7 +419,9 @@ impl Sema<'_, '_> {
         match self.constant_of_kind(d) {
             ConstantOfKind::Value => {}
             ConstantOfKind::Function => {
-                return Ok(self.intern_reflection(Reflectee::Decl(self.entity_decl(d)), loc)?);
+                return Ok(self
+                    .intern_reflection(Reflectee::Decl(self.entity_decl(d)), loc)?
+                    .into());
             }
             ConstantOfKind::Binding => return self.binding_constant(d, ctx, oven),
             ConstantOfKind::NotSplice => return not_splice(loc),
@@ -602,7 +604,7 @@ impl Sema<'_, '_> {
         b: DeclId,
         ctx: &MetaCtx,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let loc = ctx.loc;
         // A binding of an automatic decomposition of a live frame of the
         // running evaluation: the object it names there, read now
@@ -634,7 +636,11 @@ impl Sema<'_, '_> {
     /// `reflect_constant` (or `reflect_constant_array`) of constant `cv`
     /// for `constant_of`: its type must be structural (an array's
     /// element type, [meta.reflection.array]).
-    fn constant_of_value(&mut self, cv: ConstValueId, loc: Loc) -> Result<ReflectionId, MetaError> {
+    fn constant_of_value(
+        &mut self,
+        cv: ConstValueId,
+        loc: Loc,
+    ) -> Result<ConstantReflection, MetaError> {
         let ty = &self.ast.types;
         let mut t = ty.canonical(self.ast.consts.ty(cv));
         while let Some(e) = ty.element(t).filter(|_| ty.is_array(t)) {
@@ -659,7 +665,7 @@ impl Sema<'_, '_> {
         p: ConstValueId,
         ctx: &MetaCtx,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let loc = ctx.loc;
         let Some(Scalar::Pointer { ty: pty, base, offset, .. }) = self.ast.consts.scalar(p) else {
             return Err(MetaError::invalid());
@@ -674,7 +680,7 @@ impl Sema<'_, '_> {
                 DeclKind::TemplateParamObject
                     if self.ast.decls.get(d).ty().is_some_and(|q| whole(self, q)) =>
                 {
-                    return Ok(r);
+                    return Ok(r.into());
                 }
                 DeclKind::TemplateParamObject => {}
                 DeclKind::Var | DeclKind::VarTemplateSpecialization => {
@@ -693,7 +699,7 @@ impl Sema<'_, '_> {
                 _ => return self.not_usable(d, loc),
             },
             // A `reflect_constant_array` object is its own constant.
-            PtrBase::Const(c) if whole(self, self.ast.consts.ty(c)) => return Ok(r),
+            PtrBase::Const(c) if whole(self, self.ast.consts.ty(c)) => return Ok(r.into()),
             _ => {}
         }
         // Every object type is read (WP-1743): a class with members, a

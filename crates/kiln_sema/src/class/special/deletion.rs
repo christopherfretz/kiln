@@ -596,6 +596,7 @@ impl Sema<'_, '_> {
             && matches!(w.kind, K::DefaultCtor | K::Dtor)
             && self.trivial_unions()
             && self.is_variant_member(f)
+            && !self.is_anonymous_struct_with_nsdmi(f)
         {
             return self.delete_for_variant_member(w, rec, f, has_init);
         }

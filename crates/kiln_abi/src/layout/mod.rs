@@ -470,7 +470,9 @@ impl<'a> Layouter<'a> {
             .into_iter()
             .find_map(|e| ast.decls.enumeration(e).and_then(|x| x.int_type))
             .unwrap_or(QualType::INT);
-        let mut i = self.type_info(underlying);
+        // The fixed base supplies the integer representation, without
+        // alignment requested on a typedef that names that integer.
+        let mut i = self.type_info(ast.types.canonical(underlying));
         let t = self.target;
         // clang `getTypeInfo` of an `EnumType`: `getMaxAlignment` of the
         // declaration `TagType::getDecl` gives, the definition (which

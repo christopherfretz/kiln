@@ -20,8 +20,8 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, RefQual, TemplateName, TypeFlags,
-    TypeOfOperand, TypeView, VectorKind,
+    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, Quals, RefQual, TemplateName,
+    TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
 use kiln_source::fx::FxHashMap;
 
@@ -74,6 +74,10 @@ pub struct AnonIds {
     /// Names carry no `abi_tag`, explicit or implicit
     /// ([`AnonIds::without_abi_tags`]).
     untagged: bool,
+    /// TU-local synthetic ids for unmangleable or over-cap frozen constant
+    /// objects (`PtrBase::Const`, WP-4293), keeping distinct internal
+    /// specializations apart within a TU without colliding.
+    const_objects: FxHashMap<ConstValueId, u32>,
 }
 
 impl AnonIds {
@@ -138,6 +142,19 @@ impl AnonIds {
     /// being unknown (spec/abi.md §8.15, WP-3903).
     pub fn take_unlaid_member_pointers(&mut self) -> Vec<DeclId> {
         std::mem::take(&mut self.unlaid_mptrs)
+    }
+
+    /// The TU-local synthetic id of an unmangleable or over-cap frozen
+    /// constant object `c`, assigning the next dense index on first use so
+    /// distinct objects never collide within a TU while repeated references
+    /// to the same object get the same name (WP-4293).
+    fn const_object_id(&mut self, c: ConstValueId) -> u32 {
+        if let Some(&n) = self.const_objects.get(&c) {
+            return n;
+        }
+        let n = u32::try_from(self.const_objects.len()).unwrap_or(u32::MAX);
+        self.const_objects.insert(c, n);
+        n
     }
 
     /// The id of class `d` (first declaration), assigning the next one
@@ -396,6 +413,14 @@ enum Sub {
     Module(u32),
     /// The injected-class-name of a class template pattern.
     Injected(DeclId),
+    /// A canonical `ConstantArray` type (`dims`, innermost element `QualType`),
+    /// by index into `Mangler::const_arrays`, so `int[2]` and cv-stripped
+    /// `const int[2]` share substitution entries (WP-4356).
+    ConstArray(u32),
+    /// A clang-dependent type or prefix inherited across a class with a
+    /// dependent base (`typename D::NT`, `D::Nested::`, WP-4384), by index
+    /// into `Mangler::dep_base_subs`.
+    DepBase(u32),
     /// A non-canonical instantiation-dependent (non-dependent) type entry:
     /// occupies a substitution index without matching any later lookup
     /// (clang `mangleType` skips canonicalization for such types, WP-4211).
@@ -548,6 +573,158 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
             .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
+/// Whether frozen constant object `c` (`PtrBase::Const`, e.g. P3491R3
+/// `define_static_array` / `define_static_string` / `define_static_object`)
+/// is externally visible: it is structurally mangleable and its type and
+/// embedded values are externally visible (matching `Vis::param_object`,
+/// WP-4293).
+pub fn const_object_externally_visible(ast: &Ast, c: ConstValueId) -> bool {
+    let mut v = Vis::new(ast);
+    v.const_object_is_mangleable(c) && v.ty(ast.consts.ty(c)) && v.value(c)
+}
+
+/// Cap on the expanded `PtrBase::Const` / relocation tree size when
+/// structurally mangling a frozen constant object as `_ZTA <value>`. A shared
+/// DAG of nested `reflect_constant_array` pointers (`a_k = {p_{k-1}, p_{k-1}}`,
+/// WP-4286) has exponentially many expanded leaves (`2^k`) because `_ZTA`
+/// entities are not substitution candidates in Itanium mangling; capping the
+/// expanded node count keeps `const_object_is_mangleable`,
+/// `mangle_const_object`, and `pointer_value` bounded and linear in the DAG
+/// size while allowing flat scalar arrays of arbitrary length (zero relocations
+/// => 1 node).
+const MAX_CONST_OBJECT_MANGLE_NODES: usize = 4096;
+
+#[derive(Clone, Copy)]
+enum ConstMangleMemo {
+    InProgress,
+    Done(Option<usize>),
+}
+
+/// Iterative, depth-independent expanded relocation-tree node count for frozen
+/// constant object `root`: `Some(n)` when acyclic, all leaf bases are
+/// mangleable, and `n <= MAX_CONST_OBJECT_MANGLE_NODES`; `None` otherwise.
+/// Because the result depends only on the subgraph reachable from each node
+/// (never on traversal depth), sharing `memo` across roots in [`Vis`] always
+/// agrees with a fresh walk in [`const_object_is_mangleable`].
+fn const_object_mangle_nodes(
+    ast: &Ast,
+    root: ConstValueId,
+    memo: &mut FxHashMap<ConstValueId, ConstMangleMemo>,
+) -> Option<usize> {
+    struct Frame {
+        val: ConstValueId,
+        children: Vec<ConstValueId>,
+        next: usize,
+        total: usize,
+    }
+    let push_or_resolve = |v: ConstValueId,
+                           memo: &mut FxHashMap<ConstValueId, ConstMangleMemo>,
+                           stack: &mut Vec<Frame>|
+     -> Option<Option<usize>> {
+        if let Some(st) = memo.get(&v) {
+            return Some(match *st {
+                ConstMangleMemo::InProgress => None,
+                ConstMangleMemo::Done(r) => r,
+            });
+        }
+        match ast.consts.get(v) {
+            ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
+                PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => {
+                    memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                    Some(Some(1))
+                }
+                PtrBase::Temporary(t) => {
+                    let r = ast.holding_object(t).is_some().then_some(1);
+                    memo.insert(v, ConstMangleMemo::Done(r));
+                    Some(r)
+                }
+                PtrBase::Const(inner) => {
+                    memo.insert(v, ConstMangleMemo::InProgress);
+                    stack.push(Frame { val: v, children: vec![inner], next: 0, total: 1 });
+                    None
+                }
+                PtrBase::StringLit { .. }
+                | PtrBase::Label { .. }
+                | PtrBase::LabelDiff { .. }
+                | PtrBase::Absolute => {
+                    memo.insert(v, ConstMangleMemo::Done(None));
+                    Some(None)
+                }
+            },
+            ConstValue::Aggregate(img) if img.relocs.is_empty() => {
+                memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                Some(Some(1))
+            }
+            ConstValue::Aggregate(img) => {
+                memo.insert(v, ConstMangleMemo::InProgress);
+                let children = img.relocs.iter().map(|r| r.value).collect();
+                stack.push(Frame { val: v, children, next: 0, total: 1 });
+                None
+            }
+            ConstValue::Scalar(_) => {
+                memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                Some(Some(1))
+            }
+        }
+    };
+    let mut stack = Vec::new();
+    if let Some(done) = push_or_resolve(root, memo, &mut stack) {
+        return done;
+    }
+    let mut last_result = None;
+    while let Some(top) = stack.last_mut() {
+        if top.next < top.children.len() {
+            let child = top.children[top.next];
+            top.next += 1;
+            if let Some(child_res) = push_or_resolve(child, memo, &mut stack) {
+                let Some(frame) = stack.last_mut() else { break };
+                match child_res {
+                    Some(n) if frame.total.saturating_add(n) <= MAX_CONST_OBJECT_MANGLE_NODES => {
+                        frame.total += n;
+                    }
+                    _ => {
+                        while let Some(f) = stack.pop() {
+                            memo.insert(f.val, ConstMangleMemo::Done(None));
+                        }
+                        last_result = None;
+                        break;
+                    }
+                }
+            }
+        } else {
+            let Some(frame) = stack.pop() else { break };
+            let res = Some(frame.total);
+            memo.insert(frame.val, ConstMangleMemo::Done(res));
+            last_result = res;
+            if let Some(parent) = stack.last_mut() {
+                if parent.total.saturating_add(frame.total) <= MAX_CONST_OBJECT_MANGLE_NODES {
+                    parent.total += frame.total;
+                } else {
+                    while let Some(p) = stack.pop() {
+                        memo.insert(p.val, ConstMangleMemo::Done(None));
+                    }
+                    last_result = None;
+                    break;
+                }
+            }
+        }
+    }
+    last_result
+}
+
+/// Whether frozen constant object `c` (`PtrBase::Const`) can be mangled as an
+/// Itanium `_ZTA` template parameter object: every embedded pointer has a
+/// mangleable base (`Decl`, `Function`, `TypeInfo`, holding `Temporary`, or
+/// recursively mangleable `Const`) and the expanded relocation tree stays
+/// within [`MAX_CONST_OBJECT_MANGLE_NODES`]. Returns `false` for
+/// compiler-internal constant objects whose relocations contain
+/// non-template-argument pointers such as string literals (e.g.
+/// `__builtin_source_location()`'s `__impl` struct, which lowers to a private
+/// `.constant` global, WP-4293) or exponentially-expanding constant DAGs.
+pub fn const_object_is_mangleable(ast: &Ast, c: ConstValueId) -> bool {
+    let mut memo = FxHashMap::default();
+    const_object_mangle_nodes(ast, c, &mut memo).is_some()
+}
 /// clang `Type::getLinkage` is externally visible, for the types kiln
 /// distinguishes: a type built from a class or enumeration without linkage
 /// (an unnamed one without a typedef name for linkage, a local one outside
@@ -595,6 +772,7 @@ pub(super) struct Vis<'a> {
     sym_internal: FxHashMap<DeclId, VisMemo>,
     value_memo: FxHashMap<ConstValueId, VisMemo>,
     refl_memo: FxHashMap<ReflectionId, VisMemo>,
+    mangle_memo: FxHashMap<ConstValueId, ConstMangleMemo>,
     /// A class template specialization's template arguments are not
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
@@ -613,6 +791,7 @@ impl<'a> Vis<'a> {
             sym_internal: FxHashMap::default(),
             value_memo: FxHashMap::default(),
             refl_memo: FxHashMap::default(),
+            mangle_memo: FxHashMap::default(),
             spec_has_linkage: false,
             saw_cycle: false,
             #[cfg(test)]
@@ -713,7 +892,7 @@ impl<'a> Vis<'a> {
         // checked like a namespace-scope entity (clang `getLVForClassMember`).
         let member =
             ast.decls.get(first).ctx().is_some_and(|c| is_record_kind(ast.decls.get(c).kind()));
-        if !member && !is_file_context(ast, first) {
+        if !member && !is_file_context(ast, first) && !ast.is_block_scope_extern(first) {
             return false;
         }
         let n = ast.decls.get(first);
@@ -843,13 +1022,16 @@ impl<'a> Vis<'a> {
     /// declaration's, `&typeid(T)` the linkage of `T`; any other object
     /// without a declaration (a string literal, a frozen object) is internal,
     /// as clang's expression bases are.
+    fn const_object_is_mangleable(&mut self, c: ConstValueId) -> bool {
+        const_object_mangle_nodes(self.ast, c, &mut self.mangle_memo).is_some()
+    }
+
     pub(super) fn value(&mut self, value: ConstValueId) -> bool {
         let ast = self.ast;
         match ast.consts.get(value) {
             ConstValue::Scalar(Scalar::Pointer {
                 base:
                     PtrBase::StringLit { .. }
-                    | PtrBase::Const(_)
                     | PtrBase::Label { .. }
                     | PtrBase::LabelDiff { .. }
                     | PtrBase::Absolute,
@@ -898,8 +1080,16 @@ impl<'a> Vis<'a> {
                     .lifetime_extended(t)
                     .is_none_or(|l| !self.is_internal_symbol(l.extending)),
                 PtrBase::TypeInfo(t) => self.ty(t),
+                // A frozen constant object (`reflect_constant_array` /
+                // `reflect_constant_string`, P3491R3) mangles by its type and
+                // value (`_ZTA <value>`) identically across TUs only when it is
+                // structurally mangleable within `MAX_CONST_OBJECT_MANGLE_NODES`;
+                // otherwise any specialization naming it stays internal (fails
+                // closed, WP-4293).
+                PtrBase::Const(c) => {
+                    self.const_object_is_mangleable(c) && self.ty(ast.consts.ty(c)) && self.value(c)
+                }
                 PtrBase::StringLit { .. }
-                | PtrBase::Const(_)
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }
                 | PtrBase::Absolute => false,
@@ -1395,6 +1585,7 @@ fn mangle_structor_impl(
         return decl_name(ast, d);
     }
     let mut m = Mangler::new(ast, anon, "_Z");
+    m.root_decl = Some(d);
     m.suppressed = suppressed;
     m.encoding(d, v);
     m.out
@@ -1424,6 +1615,7 @@ pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
 /// `mangleCXXDtorComdat`): the base-object mangling with `5` for `2`.
 pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, "_Z");
+    m.root_decl = Some(d);
     m.structors = StructorSpelling::Comdat;
     m.encoding(d, Structor::Base);
     m.out
@@ -1433,11 +1625,48 @@ pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> Strin
 /// `_ZTA` and its value as a template argument.
 pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, "_ZTA");
+    m.root_decl = Some(d);
     if let Some(v) = ast.templates.param_object_value(d) {
         let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
         m.value_arg(ast.types.canonical(ty).without_quals(), v);
     }
     m.out
+}
+
+/// The linkage name of frozen constant object `c` (`PtrBase::Const`, e.g.
+/// P3491R3 `define_static_array` / `define_static_string` /
+/// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
+/// `_ZTA` and its value as a template argument in a fresh substitution table.
+/// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
+/// 1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`)
+/// — top-level or nested inside class/array members, NUL-terminated or not —
+/// write unsigned-byte literals using the element's qualified type (`LS_<u8>E`
+/// when `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when
+/// unqualified, WP-4355, WP-4398) to match GCC 16.1's COMDAT symbols and
+/// `LDmvr...` reflection literals byte-for-byte on both `-fsigned-char` and
+/// `-funsigned-char`.
+pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
+    let mut m = Mangler::new(ast, anon, "_ZTA");
+    m.const_char_lits = true;
+    m.in_mangleable_const = true;
+    let ty = const_object_type(ast, ast.consts.ty(c));
+    m.value_arg(ty, c);
+    m.out
+}
+
+/// The type written in `_ZTA <value>` for a frozen constant object
+/// (`PtrBase::Const`, WP-4293): arrays keep `const` on their element type
+/// (`const T[N]`, matching C++ [dcl.array] and GCC 16.1's `A<N>_K<T>`),
+/// while non-array types (such as empty `reflect_constant_array`'s
+/// `std::array<T, 0>`) drop top-level cv-qualifiers as for class-type
+/// template parameter objects (`mangle_param_object`).
+fn const_object_type(ast: &Ast, ty: QualType) -> QualType {
+    let c = ast.types.canonical(ty);
+    if matches!(ast.types.canonical_view(c), TypeView::ConstantArray(_)) {
+        QualType::new(c.ty(), c.quals_bits() | Quals::CONST.bits())
+    } else {
+        c.without_quals()
+    }
 }
 
 /// The linkage name of a static local `d`, the `index`-th (0-based)
@@ -1611,6 +1840,7 @@ pub fn mangle_member_pointer_rtti(
 /// WP-080).
 pub fn mangle_class_special(ast: &Ast, anon: &mut AnonIds, prefix: &str, class: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, prefix);
+    m.root_decl = Some(class);
     m.tag(class);
     m.out
 }
@@ -1670,6 +1900,17 @@ fn push_call_offset(s: &mut String, (nv, virt): (i64, i64)) {
     }
 }
 
+/// One enclosing class template (or partial specialization) whose
+/// injected-class-name (`X` / `X<P...>`) is an `InjectedClassNameType`
+/// in uninstantiated signatures and constraints of its members (WP-818,
+/// WP-4303, WP-4384).
+#[derive(Clone, Copy)]
+pub(super) struct ClassScopeEntry {
+    pub(super) template: DeclId,
+    pub(super) partial_args: Option<ArgListId>,
+    pub(super) key: DeclId,
+}
+
 /// The Itanium mangler state for one symbol.
 #[allow(clippy::struct_excessive_bools, reason = "independent per-run flags")]
 struct Mangler<'a, 'b> {
@@ -1679,6 +1920,10 @@ struct Mangler<'a, 'b> {
     subs: Vec<Sub>,
     /// The module-name prefixes seen (`A`, `A.B`), for [`Sub::Module`].
     modnames: Vec<&'a str>,
+    /// Canonical `(dims, innermost element)` entries for [`Sub::ConstArray`].
+    const_arrays: Vec<(Vec<u64>, QualType)>,
+    /// Interned keys for [`Sub::DepBase`] (WP-4384).
+    dep_base_subs: Vec<dep::DepBaseSub>,
     /// How constructor and destructor variants are spelled.
     structors: StructorSpelling,
     /// Template parameters mangle with their declared depth (`TL0__`):
@@ -1716,9 +1961,15 @@ struct Mangler<'a, 'b> {
     /// of one names it only by position, but its arguments group as its
     /// own template head says (`T_IJilEE`, WP-818).
     ttp_scope: Vec<DeclId>,
-    /// The class templates enclosing the function whose name is being
-    /// mangled, for [`Mangler::injected_template`].
-    class_scope: Vec<DeclId>,
+    /// The class templates (or partial specializations) enclosing the function
+    /// being mangled, for [`Mangler::matching_class_scope`].
+    class_scope: Vec<ClassScopeEntry>,
+    /// The `CXXRecord`s enclosing the function currently being mangled (their
+    /// first declarations, together with any template pattern each enclosing
+    /// specialization or member class was instantiated from), used to tell an
+    /// unentered dependent tag qualifier (`In::Q`, `C::In::Q`, `C::E::e1`)
+    /// apart from an enclosing class (`C::sv`, `In::Q` inside `In`).
+    enclosing_records: Vec<DeclId>,
     /// A class template named as a template to deduce, whose own
     /// <abi-tags> are not written (clang mangles the `TemplateDecl`,
     /// which carries no `abi_tag`; the attribute is on its pattern).
@@ -1744,6 +1995,22 @@ struct Mangler<'a, 'b> {
     /// True if a cyclic `<encoding>` was cut short so the enclosing
     /// expression can fail closed instead of overflowing the stack (WP-3926).
     cycle_hit: bool,
+    /// Emit unsigned-byte element literals using the element's qualified type
+    /// (`LS_<u8>E` when `const`-qualified, `La`/`Lc`/`Lh`/`LDu` otherwise) for
+    /// 1-byte character arrays (`char`, `signed char`, `unsigned char`,
+    /// `char8_t`, top-level or nested) inside standalone `_ZTA` frozen
+    /// constant objects (`@_ZTA` COMDAT globals and `LDmvr` reflection
+    /// literals, matching GCC 16.1 `STRING_CST` mangling byte-for-byte,
+    /// WP-4293, WP-4355, WP-4398).
+    const_char_lits: bool,
+    /// Already inside a `const_entity` whose root passed
+    /// `const_object_is_mangleable`, so nested `PtrBase::Const` children do not
+    /// need to re-walk the relocation graph.
+    in_mangleable_const: bool,
+    /// Root declaration being mangled (for `debug_assert!` verifying that
+    /// synthetic TU-local const-object fallback names are only emitted for
+    /// internal-linkage entities, WP-4293).
+    root_decl: Option<DeclId>,
     /// Unnamed local classes (canonical first `DeclId::raw` values) whose
     /// typedef/alias linkage name is suppressed while mangling this symbol
     /// (WP-4263): populated once from `ast.templates.anon_window_tags` for
@@ -1769,6 +2036,7 @@ struct Snapshot {
     out: usize,
     subs: usize,
     modnames: usize,
+    const_arrays: usize,
     used: usize,
     emitted: usize,
     fn_depth: (u32, bool),
@@ -1853,6 +2121,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: String::from(prefix),
             subs: Vec::new(),
             modnames: Vec::new(),
+            const_arrays: Vec::new(),
+            dep_base_subs: Vec::new(),
             structors: StructorSpelling::Itanium,
             real_depth: false,
             head_only: false,
@@ -1864,12 +2134,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
             extra_tags: None,
             ttp_scope: Vec::new(),
             class_scope: Vec::new(),
+            enclosing_records: Vec::new(),
             untagged: None,
             no_marker: false,
             marker_check: false,
             encoding_stack: Vec::new(),
             active_requires: Vec::new(),
             cycle_hit: false,
+            const_char_lits: false,
+            in_mangleable_const: false,
+            root_decl: None,
             suppressed: &[],
         }
     }
@@ -1948,6 +2222,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn spec_of(&self, d: DeclId) -> Option<(DeclId, ArgListId)> {
         let (_, s) = self.ast.spec_info(d)?;
         Some((s.template, s.args))
+    }
+
+    /// The template and arguments of `d` when it is a template
+    /// specialization or partial specialization (clang's `isTemplate`
+    /// treats `ClassTemplatePartialSpecializationDecl` as a specialization
+    /// of its primary template with its pattern arguments; WP-4383).
+    fn spec_or_partial_of(&self, d: DeclId) -> Option<(DeclId, ArgListId)> {
+        if let Some(s) = self.spec_of(d) {
+            return Some(s);
+        }
+        let (_, p) = self.ast.partial_spec_info(d)?;
+        Some((p.template, p.args))
     }
 
     fn is_std(&self, ns: DeclId) -> bool {
@@ -2159,14 +2445,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.fn_depth = (saved.0 + 1, false);
         let scope = self.class_scope_of(d);
         let saved_scope = std::mem::replace(&mut self.class_scope, scope);
+        let enclosing = self.enclosing_records_of(d);
+        let saved_enclosing = std::mem::replace(&mut self.enclosing_records, enclosing);
         self.name(d, v);
-        self.class_scope = saved_scope;
         self.fn_depth = saved;
         self.enable_if_conds(d);
         let scope = self.ttp_scope_of(d);
         let saved = std::mem::replace(&mut self.ttp_scope, scope);
         self.bare_function_type(d);
         self.ttp_scope = saved;
+        self.enclosing_records = saved_enclosing;
+        self.class_scope = saved_scope;
     }
 
     /// The template template parameters of `d`'s template and of the
@@ -2189,17 +2478,47 @@ impl<'a, 'b> Mangler<'a, 'b> {
         out
     }
 
-    /// The class templates enclosing `d` (their first declarations).
-    fn class_scope_of(&self, d: DeclId) -> Vec<DeclId> {
+    /// The class templates (and partial specializations) enclosing `d`,
+    /// including pattern ancestors of instantiated member class templates.
+    fn class_scope_of(&self, d: DeclId) -> Vec<ClassScopeEntry> {
         let ast = self.ast;
         let mut out = Vec::new();
         let mut cur = self.parent(d);
         while let Some(c) = cur {
             if ast.decls.get(c).kind() == DeclKind::CXXRecord {
                 let first = ast.first(c);
-                if let Some(t) = self.spec_of(first).map(|s| s.0).or(ast.described_template(first))
+                let partial = ast.partial_spec_info(first).or_else(|| {
+                    ast.instantiated_from(first).and_then(|o| ast.partial_spec_info(ast.first(o)))
+                });
+                if let Some((_, ps)) = partial {
+                    let key = ast.first(ps.partial);
+                    let mut tmpl = ast.first(ps.template);
+                    loop {
+                        out.push(ClassScopeEntry {
+                            template: tmpl,
+                            partial_args: Some(ps.canonical),
+                            key,
+                        });
+                        let Some(orig) = ast.instantiated_from(tmpl) else { break };
+                        let orig = ast.first(orig);
+                        if orig == tmpl {
+                            break;
+                        }
+                        tmpl = orig;
+                    }
+                } else if let Some(t) =
+                    self.spec_of(first).map(|s| s.0).or(ast.described_template(first))
                 {
-                    out.push(ast.first(t));
+                    let mut tmpl = ast.first(t);
+                    loop {
+                        out.push(ClassScopeEntry { template: tmpl, partial_args: None, key: tmpl });
+                        let Some(orig) = ast.instantiated_from(tmpl) else { break };
+                        let orig = ast.first(orig);
+                        if orig == tmpl {
+                            break;
+                        }
+                        tmpl = orig;
+                    }
                 }
             }
             cur = self.parent(c);
@@ -2207,11 +2526,43 @@ impl<'a, 'b> Mangler<'a, 'b> {
         out
     }
 
-    /// The class template `X` in [`Mangler::class_scope`] whose
-    /// injected-class-name `q` is: `X<P...>` for its own parameters `P`,
-    /// inside a constraint.
-    fn injected_template(&self, q: QualType) -> Option<DeclId> {
-        if !self.real_depth || self.class_scope.is_empty() {
+    /// The `CXXRecord`s enclosing `d` (their first declarations), along with
+    /// any template pattern each enclosing specialization or member class was
+    /// instantiated from.
+    fn enclosing_records_of(&self, d: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let mut out = Vec::new();
+        let mut cur = self.parent(d);
+        while let Some(c) = cur {
+            if ast.decls.get(c).kind() == DeclKind::CXXRecord {
+                let mut r = ast.first(c);
+                loop {
+                    if !out.contains(&r) {
+                        out.push(r);
+                    }
+                    let next = ast.instantiated_from(r).or_else(|| {
+                        self.spec_of(r)
+                            .and_then(|(t, _)| ast.template_info(ast.first(t)))
+                            .and_then(|i| i.pattern)
+                    });
+                    let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
+                        break;
+                    };
+                    r = p;
+                }
+            }
+            cur = self.parent(c);
+        }
+        out
+    }
+
+    /// The enclosing [`ClassScopeEntry`] whose current instantiation `q` is:
+    /// `X<P...>` for `X`'s own parameters `P` (or a partial specialization's
+    /// own canonical arguments). Single injected-class-name detection path
+    /// shared by constraints, dependent template names, and dependent-base
+    /// qualifier checks (WP-4303, WP-4384).
+    pub(super) fn matching_class_scope(&self, q: QualType) -> Option<ClassScopeEntry> {
+        if self.class_scope.is_empty() {
             return None;
         }
         let ast = self.ast;
@@ -2225,16 +2576,44 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let n = ast.types.canonical_template_name(name);
         let TemplateName::Template(t) = ast.types.template_name_view(n) else { return None };
         let t = ast.first(t);
-        if !self.class_scope.contains(&t) {
+        for &entry in &self.class_scope {
+            if entry.template != t {
+                continue;
+            }
+            if let Some(pa) = entry.partial_args {
+                if ast.types.canonical_args(args) == pa {
+                    return Some(entry);
+                }
+                continue;
+            }
+            let Some(info) = ast.template_info(t) else { continue };
+            let params: Vec<DeclId> =
+                ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
+            let arg_slice = ast.types.args(args);
+            if params.len() == arg_slice.len()
+                && params.iter().zip(arg_slice).all(|(&p, a)| self.is_own_param_arg(p, a.view()))
+            {
+                return Some(entry);
+            }
+        }
+        None
+    }
+
+    /// The class template `t` enclosing the current function when `q` is
+    /// `t<P...>` for `t`'s own parameters `P` (the current instantiation).
+    fn enclosing_injected_template(&self, q: QualType) -> Option<DeclId> {
+        self.matching_class_scope(q).map(|e| e.template)
+    }
+
+    /// The class template (or partial specialization) in
+    /// [`Mangler::class_scope`] whose injected-class-name `q` is: `X<P...>`
+    /// for its own parameters `P` (or a partial specialization's own
+    /// arguments), inside a constraint.
+    pub(super) fn injected_template(&self, q: QualType) -> Option<DeclId> {
+        if !self.real_depth {
             return None;
         }
-        let info = ast.template_info(t)?;
-        let params: Vec<DeclId> =
-            ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
-        let args = ast.types.args(args);
-        (params.len() == args.len()
-            && params.iter().zip(args).all(|(&p, a)| self.is_own_param_arg(p, a.view())))
-        .then_some(t)
+        self.matching_class_scope(q).map(|e| e.key)
     }
 
     /// Whether `a` is template parameter `p` itself (`T...` for a pack).
@@ -2350,6 +2729,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: self.out.len(),
             subs: self.subs.len(),
             modnames: self.modnames.len(),
+            const_arrays: self.const_arrays.len(),
             used: self.used_tags.len(),
             emitted: self.emitted_tags.len(),
             fn_depth: self.fn_depth,
@@ -2360,6 +2740,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.truncate(s.out);
         self.subs.truncate(s.subs);
         self.modnames.truncate(s.modnames);
+        self.const_arrays.truncate(s.const_arrays);
         self.used_tags.truncate(s.used);
         self.emitted_tags.truncate(s.emitted);
         self.fn_depth = s.fn_depth;
@@ -2623,7 +3004,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.try_sub(key) {
             return;
         }
-        if let Some((t, args)) = self.spec_of(c) {
+        if let Some((t, args)) = self.spec_or_partial_of(c) {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
@@ -2653,7 +3034,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let at_top = parent.is_none_or(|p| {
             Some(p) == stop || self.ast.decls.get(p).kind() == DeclKind::TranslationUnit
         });
-        let spec = self.spec_of(d);
+        let spec = self.spec_or_partial_of(d);
         let member_like = spec.is_some_and(|(t, _)| self.member_like_spec(t));
         if !member_like && (at_top || parent.is_some_and(|p| self.is_std(p))) {
             // <unscoped-name> / <unscoped-template-name> <template-args>
@@ -2758,7 +3139,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.try_sub(key) {
             return;
         }
-        if let Some((t, args)) = self.spec_of(dc) {
+        if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
             self.template_args(args);
         } else {
@@ -2908,7 +3289,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn module_prefix(&mut self, d: DeclId) {
         let ast = self.ast;
         if !ast.modules.active
-            || !is_file_context(ast, d)
+            || !(is_file_context(ast, d) || ast.is_block_scope_extern(d))
             || ast.closure_lambda(d).is_some()
             || ast.decls.get(d).kind() == DeclKind::Namespace
         {
@@ -3172,12 +3553,40 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push_str(s);
     }
 
+    /// Whether two substitution candidates denote the same entity/type,
+    /// treating `QualType(T[N], cv)` as equal to `(cv T)[N]` since C++ places
+    /// array cv-qualifiers on the element type ([dcl.array], WP-4293).
+    fn same_sub(&self, a: Sub, b: Sub) -> bool {
+        if a == b {
+            return true;
+        }
+        let (Sub::Type(mut qa), Sub::Type(mut qb)) = (a, b) else {
+            return false;
+        };
+        let ast = self.ast;
+        let mut seen_arr = false;
+        loop {
+            let ca = ast.types.canonical(qa);
+            let cb = ast.types.canonical(qb);
+            match (ast.types.canonical_view(ca), ast.types.canonical_view(cb)) {
+                (TypeView::ConstantArray(aa), TypeView::ConstantArray(ab))
+                    if aa.size == ab.size =>
+                {
+                    seen_arr = true;
+                    qa = QualType::new(aa.elem.ty(), aa.elem.quals_bits() | ca.quals_bits());
+                    qb = QualType::new(ab.elem.ty(), ab.elem.quals_bits() | cb.quals_bits());
+                }
+                _ => return seen_arr && ca == cb,
+            }
+        }
+    }
+
     /// Emits a back-reference if `s` is a recorded candidate.
     fn try_sub(&mut self, s: Sub) -> bool {
         if s == Sub::Opaque {
             return false;
         }
-        match self.subs.iter().position(|&x| x == s) {
+        match self.subs.iter().position(|&x| self.same_sub(x, s)) {
             Some(k) => {
                 self.sub_ref(k);
                 true
@@ -3355,7 +3764,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     return;
                 }
                 let (len, subs) = (self.out.len(), self.subs.len());
-                if self.unresolved_prefix(nns, false) {
+                // clang's `DependentTemplateName` stores the canonical NNS,
+                // where the current instantiation `C<T>::` is an
+                // `InjectedClassNameType` (`sr1CE1M`, WP-4303).
+                let ok = if let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
+                    ast.types.nns_view(nns)
+                    && let Some(t) = self.enclosing_injected_template(ty)
+                    && let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(t).name())
+                {
+                    self.out.push_str("sr");
+                    self.symbol(s);
+                    self.out.push('E');
+                    true
+                } else {
+                    self.unresolved_prefix(nns, false)
+                };
+                if ok {
                     self.symbol(name);
                     self.subs.push(key);
                 } else {
@@ -3398,9 +3822,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// A value's type with its top-level cv-qualifiers dropped ("to match
-    /// GCC").
+    /// GCC"); constant-array types keep qualifiers carried on the `QualType`
+    /// because in C++ cv-qualifiers on an array apply to its elements
+    /// ([dcl.array], WP-4293).
     fn value_type(&self, ty: QualType) -> QualType {
-        self.ast.types.canonical(ty).without_quals()
+        let c = self.ast.types.canonical(ty);
+        if matches!(self.ast.types.canonical_view(c), TypeView::ConstantArray(_)) {
+            c
+        } else {
+            c.without_quals()
+        }
     }
 
     fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, top: bool) {
@@ -3530,6 +3961,58 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.encoding(d, Structor::Complete);
     }
 
+    /// `_ZTA <value>` for a mangleable frozen constant object (`PtrBase::Const`,
+    /// e.g. a `reflect_constant_array` / `define_static_array` /
+    /// `define_static_string` object, P3491R3), matching Itanium C++ ABI
+    /// template-parameter-object mangling and sharing this symbol's
+    /// substitutions (WP-4293). Unmangleable or over-cap objects receive a
+    /// distinct TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so
+    /// distinct internal specializations never collide within a TU.
+    fn const_entity(&mut self, c: ConstValueId) {
+        if self.in_mangleable_const || const_object_is_mangleable(self.ast, c) {
+            let prev = self.in_mangleable_const;
+            self.in_mangleable_const = true;
+            self.out.push_str("_ZTA");
+            let ty = const_object_type(self.ast, self.ast.consts.ty(c));
+            self.value_in_arg(ty, c, true);
+            self.in_mangleable_const = prev;
+        } else {
+            use std::fmt::Write as _;
+            debug_assert!(
+                !const_object_externally_visible(self.ast, c)
+                    && self.root_decl.is_none_or(|d| is_internal_symbol(self.ast, d)),
+                "synthetic TU-local const object name reached while mangling an externally visible entity"
+            );
+            let n = self.anon.const_object_id(c);
+            let tag = format!("__kiln_const_{n}");
+            let _ = write!(self.out, "_Z{}{tag}", tag.len());
+        }
+    }
+
+    /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
+    /// type) matches `pt` once the object's implicit `const` qualification
+    /// is applied (peeling matching constant-array bounds, since C++ places
+    /// cv-qualifiers on the element type).
+    fn same_const_object_type(ast: &Ast, mut obj: QualType, mut pt: QualType) -> bool {
+        let mut obj_q = 0u8;
+        let mut pt_q = 0u8;
+        loop {
+            obj = ast.types.canonical(obj);
+            pt = ast.types.canonical(pt);
+            obj_q |= obj.quals_bits();
+            pt_q |= pt.quals_bits();
+            match (ast.types.view(obj.ty()), ast.types.view(pt.ty())) {
+                (TypeView::ConstantArray(a), TypeView::ConstantArray(b)) if a.size == b.size => {
+                    obj = a.elem;
+                    pt = b.elem;
+                }
+                _ => {
+                    return obj.ty() == pt.ty() && pt_q == (obj_q | Quals::CONST.bits());
+                }
+            }
+        }
+    }
+
     /// A pointer or reference value (clang's `APValue::LValue` case):
     /// `[X] [ad] L <entity> E [E]` for a whole object, else the subobject
     /// form `[X] [ad] so <referent type> L <entity> E [<offset>]
@@ -3549,19 +4032,29 @@ impl<'a, 'b> Mangler<'a, 'b> {
         sel: &[DeclId],
         top: bool,
     ) {
+        enum PtrEntity {
+            Decl(DeclId),
+            Const(ConstValueId),
+        }
         let ast = self.ast;
         let is_ref =
             matches!(ast.types.canonical_view(ty), TypeView::LValueRef(_) | TypeView::RValueRef(_));
         let pointee = designated.or_else(|| ast.types.pointee(ty));
-        let d = match base {
-            PtrBase::Decl(d) | PtrBase::Function(d) => d,
+        let ent = match base {
+            PtrBase::Decl(d) | PtrBase::Function(d) => PtrEntity::Decl(d),
             // The object of a CWG 3135 holding variable `r` (a tuple-like
             // binding whose `get` returns a prvalue) is `r` itself, a
             // variable named as its binding: `L_Z1bE`, as GCC 16.1
             // mangles it (clang 22 rejects the argument; WP-1829).
             PtrBase::Temporary(t) if ast.holding_object(t).is_some() => {
-                ast.holding_object(t).unwrap_or(t)
+                PtrEntity::Decl(ast.holding_object(t).unwrap_or(t))
             }
+            // A frozen constant object (`reflect_constant_array` /
+            // `reflect_constant_string`, P3491R3) mangles as a template
+            // parameter object `_ZTA <value>` (WP-4293), or as a distinct
+            // TU-local synthetic entity (`const_entity`) when unmangleable or
+            // over-cap (matching `Vis::compute_value`'s internal linkage).
+            PtrBase::Const(c) => PtrEntity::Const(c),
             PtrBase::TypeInfo(t) => {
                 self.out.push_str(if top { "X" } else { "" });
                 self.out.push_str(if is_ref { "ti" } else { "adti" });
@@ -3569,7 +4062,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "E" } else { "" });
                 return;
             }
-            // Temporaries, string literals and frozen objects are not
+            // Temporaries, string literals and non-constant bases are not
             // template arguments.
             _ => {
                 self.out.push_str("XLi0EE");
@@ -3580,10 +4073,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // starts at the object's type, `T_i`.
         let obj_ty = match base {
             PtrBase::Temporary(t) => ast.decls.get(t).ty(),
-            _ => ast.decls.get(d).ty(),
+            _ => match ent {
+                PtrEntity::Decl(d) => ast.decls.get(d).ty(),
+                PtrEntity::Const(c) => Some(ast.consts.ty(c)),
+            },
         };
         let path = match base {
-            PtrBase::Decl(_) | PtrBase::Temporary(_) => {
+            PtrBase::Decl(_) | PtrBase::Temporary(_) | PtrBase::Const(_) => {
                 self.lvalue_path(obj_ty, (offset, past), pointee, sel)
             }
             _ => LvaluePath::default(),
@@ -3598,6 +4094,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let converted = whole
             && designated.is_none()
             && match (obj_ty, ast.types.pointee(ty)) {
+                (Some(dt), Some(pt)) if matches!(base, PtrBase::Const(_)) => {
+                    !Self::same_const_object_type(ast, dt, pt)
+                }
                 (Some(dt), Some(pt)) => !ast.types.same_type(dt, pt),
                 _ => false,
             };
@@ -3617,7 +4116,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("so");
             self.ty(pointee.unwrap_or(ty));
             self.out.push('L');
-            self.entity(d);
+            match ent {
+                PtrEntity::Decl(d) => self.entity(d),
+                PtrEntity::Const(c) => self.const_entity(c),
+            }
             self.out.push('E');
             if offset != 0 {
                 self.out.push_str(&offset.to_string());
@@ -3629,7 +4131,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push('E');
         } else {
             self.out.push('L');
-            self.entity(d);
+            match ent {
+                PtrEntity::Decl(d) => self.entity(d),
+                PtrEntity::Const(c) => self.const_entity(c),
+            }
             self.out.push('E');
         }
         if wrap {
@@ -3714,18 +4219,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(ty);
                 self.out.push('E');
             }
-            Shape::Array { elem, stride, len }
-            | Shape::Vector { elem, stride, len, bit_packed: false } => {
-                self.out.push_str(if top { "Xtl" } else { "tl" });
-                self.ty(ty);
-                let mut n = len;
-                while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
-                    n -= 1;
-                }
-                for i in 0..n {
-                    self.image_value(img, elem, at + i * stride, false);
-                }
-                self.out.push_str(if top { "EE" } else { "E" });
+            Shape::Array { elem, stride, len } => {
+                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top);
+            }
+            Shape::Vector { elem, stride, len, bit_packed: false } => {
+                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top);
             }
             Shape::Vector { len, bit_packed: true, .. } => {
                 self.bool_vector_value(img, ty, at, len, top);
@@ -3776,6 +4274,86 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "EE" } else { "E" });
             }
         }
+    }
+
+    /// Mangled array or non-bit-packed vector constant: `[X]tl <type>
+    /// <elem>* E[E]`, trailing zero-initialized elements dropped.
+    ///
+    /// - Inside `_ZTA` frozen constant objects (`self.const_char_lits` or
+    ///   `self.in_mangleable_const`, all reflection-mangling modes,
+    ///   WP-4293 / WP-4355 / WP-4398): keeps array element cv-qualifiers
+    ///   (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr` objects (when
+    ///   `self.const_char_lits` is set) emits unsigned-byte literals using the
+    ///   element's qualified type (`LS_<u8>E` when `const`-qualified,
+    ///   `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified) for every
+    ///   1-byte character array (`char`, `signed char`, `unsigned char`,
+    ///   `char8_t`) — top-level or nested inside class/array members,
+    ///   NUL-terminated or not — matching GCC 16.1 `STRING_CST` mangling on
+    ///   both `-fsigned-char` and `-funsigned-char`. Scalar `signed char` /
+    ///   `char` members do not enter this path and keep signed `Lan1E`/`Lcn1E`.
+    /// - Otherwise (C++20 class NTTP arrays and `TemplateParamObject`s,
+    ///   WP-4356): recursively drops cv-qualifiers from array element types
+    ///   (`A<N>_<T>`) and writes signed character literals, matching Clang 19
+    ///   and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`).
+    #[allow(clippy::too_many_arguments)]
+    fn array_or_vector_value(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        elem: QualType,
+        stride: u64,
+        len: u64,
+        is_array: bool,
+        top: bool,
+    ) {
+        let elem_c = self.ast.types.canonical(elem);
+        let elem_q = QualType::new(elem_c.ty(), elem_c.quals_bits() | ty.quals_bits());
+        let gcc_char_lits = self.const_char_lits
+            && is_array
+            && len > 0
+            && stride == 1
+            && !img.relocs.iter().any(|r| (at..at + len).contains(&u64::from(r.at)))
+            && matches!(
+                self.ast.types.builtin(elem_c),
+                Some(
+                    BuiltinType::Char
+                        | BuiltinType::SChar
+                        | BuiltinType::UChar
+                        | BuiltinType::Char8
+                )
+            );
+        self.out.push_str(if top { "Xtl" } else { "tl" });
+        if is_array
+            && !self.const_char_lits
+            && !self.in_mangleable_const
+            && let Some((dims, inner)) = Self::const_array_parts(self.ast, ty, true)
+        {
+            self.const_array_type(&dims, inner);
+        } else {
+            self.ty(ty);
+        }
+        let mut n = len;
+        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
+            n -= 1;
+        }
+        for i in 0..n {
+            if gcc_char_lits {
+                let w = read_bits(img.bytes, (at + i) * 8, 8);
+                if let Some(bits) = kiln_ast::consts::IntBits::from_words(8, &w) {
+                    // GCC 16.1 builds a `STRING_CST` for 1-byte char arrays
+                    // (top-level or nested inside a frozen constant object,
+                    // NUL-terminated or not) and mangles each raw byte as an
+                    // unsigned integer using the element's qualified type
+                    // (`LS_255E` / `La255E` / `Lc255E` for `-1` on both
+                    // `-fsigned-char` and `-funsigned-char`, WP-4355, WP-4398).
+                    self.int_literal(elem_q, false, &bits);
+                }
+            } else {
+                self.image_value(img, elem_q, at + i * stride, false);
+            }
+        }
+        self.out.push_str(if top { "EE" } else { "E" });
     }
 
     /// Mangled bit-packed `bool` ext-vector constant: `[X]tl <vec-type>
@@ -4023,7 +4601,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         (top, Sub::Opaque, true)
     }
 
-    fn write_cv(&mut self, quals: kiln_ast::types::Quals) {
+    fn write_cv(&mut self, quals: Quals) {
         if quals.is_restrict() {
             self.out.push('r');
         }
@@ -4076,6 +4654,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
+        // A qualified type inherited across a class with a dependent base
+        // (`typename D::NT`, `typename D::template NTA<int>`,
+        // `typename D::Nested::NT2`, or compound types wrapping one) resolves
+        // through the non-dependent base under standard lookup
+        // ([temp.dep.type]/5.4), while clang keeps it dependent; emit clang's
+        // dependent-name mangling and substitutions (WP-4384).
+        if ast.types.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && self.has_dep_base_type(q)
+        {
+            self.dep_base_ty(q);
+            return;
+        }
         let (q, key, keep_sugared) = self.normalize_ty(q);
         let quals = ast.types.effective_quals(q);
         let view = if keep_sugared { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
@@ -4114,10 +4704,74 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.ty_leaf(view) {
             return;
         }
+        if !no_sub
+            && matches!(view, TypeView::ConstantArray(_))
+            && let Some((dims, inner)) = Self::const_array_parts(ast, q, false)
+        {
+            self.const_array_type(&dims, inner);
+            return;
+        }
         if !no_sub && self.try_sub(key) {
             return;
         }
         self.compound(q, view);
+        self.subs.push(key);
+    }
+
+    fn intern_const_array(&mut self, dims: Vec<u64>, elem: QualType) -> Sub {
+        if let Some(i) = self.const_arrays.iter().position(|(d, e)| *d == dims && *e == elem) {
+            return Sub::ConstArray(i as u32);
+        }
+        let i = self.const_arrays.len() as u32;
+        self.const_arrays.push((dims, elem));
+        Sub::ConstArray(i)
+    }
+
+    /// Unpacks nested canonical `ConstantArray` dimensions and the innermost
+    /// canonical element type. When `strip_cv` is true, cv-qualifiers carried
+    /// on the array layers and the innermost element type are dropped (clang
+    /// `QualType::getUnqualifiedType()` in `mangleValueInTemplateArg`,
+    /// WP-4356).
+    fn const_array_parts(
+        ast: &Ast,
+        mut q: QualType,
+        strip_cv: bool,
+    ) -> Option<(Vec<u64>, QualType)> {
+        let mut dims = Vec::new();
+        let mut quals = 0u8;
+        loop {
+            let c = ast.types.canonical(q);
+            quals |= c.quals_bits();
+            if let TypeView::ConstantArray(a) = ast.types.canonical_view(c) {
+                dims.push(a.size);
+                q = a.elem;
+            } else {
+                if dims.is_empty() {
+                    return None;
+                }
+                let elem = if strip_cv { c.without_quals() } else { QualType::new(c.ty(), quals) };
+                return Some((dims, elem));
+            }
+        }
+    }
+
+    /// Mangles a canonical `ConstantArray` type from its unpacked dimensions
+    /// and innermost element type, registering each nested suffix with
+    /// [`Sub::ConstArray`] so `int[2]` and cv-stripped `const int[2]` share
+    /// substitutions (WP-4356).
+    fn const_array_type(&mut self, dims: &[u64], elem: QualType) {
+        let key = self.intern_const_array(dims.to_vec(), elem);
+        if self.try_sub(key) {
+            return;
+        }
+        self.out.push('A');
+        self.out.push_str(&dims[0].to_string());
+        self.out.push('_');
+        if dims.len() > 1 {
+            self.const_array_type(&dims[1..], elem);
+        } else {
+            self.ty(elem);
+        }
         self.subs.push(key);
     }
 
@@ -4375,6 +5029,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         self.out.push('M');
         self.ty(QualType::unqual(class));
+        if ast.types.flags(pointee.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && self.has_dep_base_type(pointee)
+        {
+            self.ty(pointee);
+            return;
+        }
         if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
             // Clang `mangleType(const MemberPointerType *)`: when the pointee
             // is directly a `FunctionProtoType` (the canonical form), emit the

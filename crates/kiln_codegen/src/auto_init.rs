@@ -37,7 +37,11 @@ impl Cg<'_> {
         }
         let ast = self.ast;
         let v = ast.decls.var(d)?;
-        if v.spec.is_constexpr() || !is_local(ast, d) || is_static_local(ast, d) {
+        if v.spec.is_constexpr()
+            || !is_local(ast, d)
+            || is_static_local(ast, d)
+            || v.spec.storage() == kiln_ast::decl::VarStorage::Extern
+        {
             return None;
         }
         let marked = ast.redecls_of(d).any(|r| {

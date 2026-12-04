@@ -1881,6 +1881,7 @@ impl Sema<'_, '_> {
     /// `ProcessDeclAttributeList` does for the `LabelDecl` (WP-4308).
     pub fn act_on_label_attrs(&mut self, l: DeclId, mut attrs: Vec<kiln_ast::AttrId>) {
         self.check_error_attrs(l, &mut attrs);
+        self.check_triaged_attrs(l, &mut attrs);
     }
 
     /// `name: sub`.

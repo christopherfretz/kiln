@@ -13,6 +13,7 @@ use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::args::LevelMode;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
 
@@ -80,9 +81,17 @@ impl Sema<'_, '_> {
         // with: `f` itself (a function template specialization), or the
         // class template specialization `f` is a member of.
         let (entity, args, pairs, frame_args) = if self.is_function_spec(f) {
-            let Some((tmpl, args)) = self.spec_args(f) else { return false };
+            let Some((tmpl, mut args)) = self.spec_args(f) else { return false };
             let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
             let fa = self.ast.spec_info(f).map(|(_, i)| i.args);
+            // The in-class specialization body has no function template
+            // parameters. Its inherited default was written on the
+            // primary member template and still needs that argument level.
+            if let Some(a) = fa
+                && self.ast.class_scope_specialization_pattern(f).is_some()
+            {
+                args.push(a, tmpl, LevelMode::Substitute);
+            }
             (f, args, pairs, fa)
         } else {
             // A written out-of-line redeclaration inherits the default

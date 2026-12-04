@@ -372,7 +372,7 @@ impl Oven {
         }
         let q = self.ptr_add(p as u64, i128::from(i), ct).map_err(fault)?;
         let v = self.load(q, ct, ak::READ).map_err(fault)?;
-        kiln_ast::ReflectionId::from_bits(v).ok_or_else(MetaError::invalid)
+        kiln_ast::ReflectionId::decode_value(v).map(|(id, _)| id).ok_or_else(MetaError::invalid)
     }
 
     /// The fault reporting a bridge failure: its first note is the

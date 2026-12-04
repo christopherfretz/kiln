@@ -1,0 +1,26 @@
+name: quick
+# The pull-request lane (WP-4416; docs/VALIDATION.md "GitHub Actions"):
+# every push to a pull request runs only the lints on both architectures,
+# the misbehaviour checks (`guard`, aarch64) and the `xtask` unit group
+# (aarch64), the jobs of ci-lane.yml with `quick: true`. The full fan-out
+# and the required checks `check` and `check-x86_64` come only from ci.yml,
+# which pull requests never trigger: a pull request is gated by pushing its
+# head commit to a `land/...` branch. No job here may be named `check...`
+# (`ci_tests::pull_requests_never_run_the_required_checks`).
+on:
+  pull_request:
+# Read-only, as in ci.yml (WP-1901).
+permissions:
+  contents: read
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+# A job that calls a reusable workflow cannot carry `timeout-minutes`:
+# the jobs of ci-lane.yml carry their own.
+jobs:
+  quick-arm:
+    uses: ./.github/workflows/ci-lane.yml
+    with: { runner: ubuntu-24.04-arm, cache-key: ci-arm, quick: true }
+  quick-x86_64:
+    uses: ./.github/workflows/ci-lane.yml
+    with: { runner: ubuntu-24.04, cache-key: ci-x86_64, quick: true }

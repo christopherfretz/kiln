@@ -1,7 +1,15 @@
 name: ci
+# The full gate (WP-4416; docs/VALIDATION.md "GitHub Actions"). It runs on
+# pushes to main and to `land/**` branches, never on `pull_request`: a pull
+# request gets only quick.yml. To gate a pull request, push its head commit
+# to a `land/...` branch; check runs attach to the commit, so this run's
+# `check` and `check-x86_64` show on every pull request whose head is that
+# commit. Until then they stay "Expected", never "skipped" (a skipped
+# required check would count as passing), which is why the trigger and not
+# a job-level `if:` keeps this workflow off pull requests
+# (`ci_tests::pull_requests_never_run_the_required_checks`).
 on:
-  push: { branches: [main] }
-  pull_request:
+  push: { branches: [main, "land/**"] }
   merge_group:
 # A read-only default token (WP-1901; docs/VALIDATION.md "GitHub
 # Actions"): no job of ci.yml or ci-lane.yml writes to the repository or
