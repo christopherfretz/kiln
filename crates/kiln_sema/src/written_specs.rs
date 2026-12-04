@@ -407,7 +407,12 @@ impl Sema<'_, '_> {
     /// `rebuilt`: when `pattern` is a dependent name's node, records what
     /// it resolved to in the current specialization (§18.9.4). Callers
     /// test `WrittenRefs::has_pattern_nodes` first.
-    pub(crate) fn note_written_spec_expr(&mut self, pattern: ExprId, rebuilt: ExprId) {
+    pub(crate) fn note_written_spec_expr(
+        &mut self,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        fallback_nns: Option<NnsId>,
+    ) {
         if rebuilt == pattern {
             return;
         }
@@ -471,11 +476,20 @@ impl Sema<'_, '_> {
                     last_naming.or(nns_class),
                 );
             }
-            // A substitution failure records nothing (§18.9.3); the
-            // substitution a key scope records fails.
+            // A substitution failure records nothing in `specs()` (§18.9.3);
+            // inside a requirement of a `requires`-expression it records an
+            // `(unresolved)` keyed row instead of poisoning the key scope
+            // (WP-4254, §18.14.2).
             Target::Unresolved if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_poison(k);
+                    self.key_scope_unresolved_or_poison(w, k);
+                    if self.in_requirement_for_scope(k) {
+                        self.note_written_spec_qualifiers(
+                            w,
+                            RowKeys { spec: None, key: Some(k), miss: None },
+                            nns.or(fallback_nns),
+                        );
+                    }
                 }
                 return;
             }
@@ -670,6 +684,126 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, None, None, None);
     }
 
+    /// Records an `(unresolved)` keyed row for a dependent expression `pattern`
+    /// whose OWN qualified lookup failed under SFINAE inside a requirement of a
+    /// `requires`-expression, plus resolved rows for its qualifier `nns`
+    /// (WP-4254). Never touches `specs()`.
+    pub(crate) fn note_written_spec_expr_unresolved(
+        &mut self,
+        pattern: ExprId,
+        nns: Option<NnsId>,
+    ) {
+        if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            return;
+        };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
+        if let Some(k) = keys.key
+            && self.in_requirement_for_scope(k)
+        {
+            self.key_scope_unresolved_or_poison(w, k);
+            self.note_written_spec_qualifiers(
+                w,
+                RowKeys { spec: None, key: Some(k), miss: None },
+                nns,
+            );
+        }
+    }
+
+    /// Records bound prefix qualifier rows (and optionally an `(unresolved)`
+    /// row on the failing component or terminal entry) when substitution of a
+    /// dependent type or expression fails under SFINAE inside a requirement of
+    /// a `requires`-expression (WP-4254).
+    ///
+    /// - `stop_loc = Some(loc)`: locates the dependent qualifier entry at `loc`
+    ///   (`mark_unresolved = true` marks that component `(unresolved)` and
+    ///   records `prefix` to its left; `mark_unresolved = false` leaves that
+    ///   component rowless — e.g. when its template arguments failed — and
+    ///   records only `prefix` to its left).
+    /// - `stop_loc = None`: operates on `node`'s own entry `w`, recording
+    ///   `prefix` to its left (and marking `w` `(unresolved)` iff
+    ///   `mark_unresolved`).
+    ///
+    /// Fail-closed: if `prefix` still contains an unsubstituted/dependent
+    /// component (such as a member-rooted qualifier before relook, H5) or the
+    /// target entry cannot be located, poisons the active requirement key
+    /// scope instead of committing a key missing its prefix rows. Never
+    /// touches `specs()`.
+    pub(crate) fn note_written_spec_nns_failed(
+        &mut self,
+        node: PatternNode,
+        stop_loc: Option<Loc>,
+        prefix: Option<NnsId>,
+        mark_unresolved: bool,
+    ) {
+        if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        if self.nns_has_unsubstituted(prefix) {
+            self.poison_requirement_key_scope();
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else {
+            self.poison_requirement_key_scope();
+            return;
+        };
+        let target = if let Some(fail_loc) = stop_loc {
+            let mut link = self.ast.written_refs.get(w).qualifier;
+            let mut found = None;
+            for _ in 0..64 {
+                let QualLink::Entry(qid) = link.link() else { break };
+                let q = *self.ast.written_refs.get(qid);
+                if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
+                    found = Some(qid);
+                    break;
+                }
+                link = q.qualifier;
+            }
+            found
+        } else {
+            (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
+        };
+        let Some(qid) = target else {
+            self.poison_requirement_key_scope();
+            return;
+        };
+        let keys = self.written_row_keys(qid, Some(node));
+        if let Some(k) = keys.key
+            && self.in_requirement_for_scope(k)
+        {
+            if mark_unresolved {
+                self.key_scope_unresolved_or_poison(qid, k);
+            }
+            self.note_written_spec_qualifiers(
+                qid,
+                RowKeys { spec: None, key: Some(k), miss: None },
+                prefix,
+            );
+        }
+    }
+
+    /// True when `nns` contains any still-dependent or unsubstituted
+    /// component (e.g. a member-rooted `Nns::Identifier` that `nns()` left
+    /// unsubstituted for `member_nns`, WP-4254 H5).
+    fn nns_has_unsubstituted(&self, nns: Option<NnsId>) -> bool {
+        let mut cur = nns;
+        for _ in 0..64 {
+            let Some(c) = cur else { return false };
+            match self.ast.types.nns_view(c) {
+                Nns::Identifier { .. } | Nns::Splice(_) => return true,
+                Nns::Type { ty, .. } if self.ast.types.is_dependent(ty) => return true,
+                _ => {}
+            }
+            cur = self.ast.types.nns_prefix(c);
+        }
+        false
+    }
+
     /// Fail-closed backstop for expression recording sites (spec/ast.md
     /// §18.9.4 "Misses", WP-3933): when a substituted dependent-lookup name
     /// expression (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -833,16 +967,7 @@ impl Sema<'_, '_> {
             return MissingSpecRow::Exempt(SpecExemption::DiscardedTrial);
         }
         let rebuild = self.written_current_instantiation_rebuild();
-        if !self.ast.written_refs.subst_keys_on()
-            && self
-                .inst
-                .stack
-                .frames
-                .iter()
-                .rev()
-                .find(|f| f.kind != FrameKind::PartialOrderingTtp)
-                .is_some_and(|f| f.kind == FrameKind::PartialSpecDeduction)
-        {
+        if !self.ast.written_refs.subst_keys_on() && self.in_partial_spec_deduction() {
             return MissingSpecRow::Exempt(SpecExemption::PartialSpecDeductionWithoutKeys);
         }
         let owner = self
@@ -912,10 +1037,20 @@ impl Sema<'_, '_> {
             return;
         };
         let keys = self.written_row_keys(w, Some(node));
-        // A substitution failure records nothing (§18.9.3).
+        // A substitution failure records nothing in `specs()` (§18.9.3);
+        // inside a requirement of a `requires`-expression it records an
+        // `(unresolved)` keyed row instead of poisoning the key scope
+        // (WP-4254, §18.14.2).
         if entity.is_none() && self.inst.stack.is_sfinae() {
             if let Some(k) = keys.key {
-                self.key_scope_poison(k);
+                self.key_scope_unresolved_or_poison(w, k);
+                if self.in_requirement_for_scope(k) {
+                    self.note_written_spec_qualifiers(
+                        w,
+                        RowKeys { spec: None, key: Some(k), miss: None },
+                        nns,
+                    );
+                }
             }
             return;
         }
@@ -1082,8 +1217,8 @@ impl Sema<'_, '_> {
     /// substitution a key scope records.
     fn drop_written_spec_pending(&mut self, x: ExprId) {
         let _ = self.ast.written_refs.take_spec_outcome(x);
-        if let Some((_, k)) = self.ast.written_refs.take_subst_pending(x) {
-            self.key_scope_poison(k);
+        if let Some((w, k)) = self.ast.written_refs.take_subst_pending(x) {
+            self.key_scope_unresolved_or_poison(w, k);
         }
     }
 
@@ -1415,7 +1550,7 @@ impl Sema<'_, '_> {
             row.udir = self.ast.written_refs.pattern_udir(w, key);
         }
         let key = match keys.key {
-            Some(k) if entity.is_none() && !builtin => {
+            Some(k) if entity.is_none() && !builtin && !self.in_requirement_for_scope(k) => {
                 self.key_scope_poison(k);
                 None
             }

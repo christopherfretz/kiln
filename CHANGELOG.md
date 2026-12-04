@@ -102,6 +102,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   typedef/alias is exported or when the `export using` targets a different
   namespace. No PCH/BMI format change.
 
+### Fixed (WP-4254)
+
+- A partial-specialization match completing through a `false`
+  `requires`-expression in its template arguments now commits its
+  `PartialMatch` substitution key and records `(unresolved)` keyed rows
+  carrying `REF_UNRESOLVED` (qualifying for §18.14.11 close accounting)
+  for failing names (including failing middle nested-name-specifier
+  components such as `T::Nope::Deeper`, `T::template Miss<int>::type`,
+  `T::Nope::v`, and `T::template Miss<int>::v`) inside requirements (and
+  requires-parameters / nested requirements) instead of poisoning the key
+  scope, leaving unreached subsequent requirements rowless and avoiding
+  spurious rows during pack-expansion probes. Return-type-requirement
+  type-constraint arguments substitute under a `RequirementInstantiation`
+  SFINAE frame so non-name failures (`void&`, `int&*`) commit their keys
+  without poisoning while unrecorded name failures still poison. Empty-pack
+  fold sweeps (`EmptySweep`) with nested `requires`-expressions stay inside
+  the discarded-trial exemption (no spurious `spec-miss` with keys on). With
+  `-fkiln-written-ref-keys` off, names inside requirements in
+  partial-specialization template arguments likewise fall under the
+  `PartialSpecDeductionWithoutKeys` exemption (no `spec-miss`), keeping
+  `specs()` identical with keys on and off. Requirement sites that fail
+  without recording their bound qualifier prefix or failing name — or with
+  an unsubstituted qualifier prefix — explicitly poison the enclosing key
+  scope (skipped during pack-expansion probes) so no incomplete key is
+  committed, while requirements that fail after all names resolve still
+  commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
+  BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
