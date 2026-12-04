@@ -11,7 +11,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4305)
 
 - An `availability` attribute that names the target's platform (Android
-  for a `*-linux-android*` target) on a namespace definition, or applied
+  for a `*-linux-android*` target) on a namespace definition, in any
+  spelling clang accepts (`__attribute__((availability))`,
+  `__attribute__((__availability__))`, `[[clang::availability]]`,
+  `[[clang::__availability__]]`, before or after the name), or applied
   to namespaces by `#pragma clang attribute`, is an error ("'availability'
   attribute on a namespace is not supported yet") instead of being
   silently ignored, so a unit clang may reject for a use of an
