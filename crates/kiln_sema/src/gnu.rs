@@ -20,7 +20,6 @@ use crate::conv::bases::{BaseSearch, find_base};
 use crate::conv::{self, ConvCtx};
 use crate::init::{Designator, InitList, InitValue};
 use crate::lookup::LookupKind;
-use crate::target;
 
 /// The state saved across a statement expression
 /// ([`Sema::act_on_start_stmt_expr`]): the enclosing full-expression's
@@ -340,8 +339,9 @@ impl Sema<'_, '_> {
             };
             total = total.zip(add).map(|(t, a)| t.wrapping_add(a));
         }
-        let bits = target::size_align(&self.ast, st, &self.abi).map_or(64, |x| x.0 * 8);
+        let bits = self.query_type_size_align(st).map_or(64, |x| x.0 * 8);
         let total = total.map(|t| if bits < 64 { t & ((1u64 << bits) - 1) } else { t });
+        self.record_offsetof_answer(ty, total);
         match total.map(|t| (t, u32::try_from(t))) {
             Some((_, Ok(v))) => {
                 self.builder().offsetof(st, &indices, designator, v, invalid, loc, rparen)
@@ -394,6 +394,7 @@ impl Sema<'_, '_> {
             self.emit(self.incomplete_note(d, ty));
             return false;
         }
+        let _ = self.query_type_size_align(ty);
         *invalid |= self.is_invalid_class(ty);
         let mut cur = ty;
         let mut warned = false;
@@ -420,12 +421,12 @@ impl Sema<'_, '_> {
                         self.error(DiagId::sema_subscript_not_integer, self.begin_loc(idx));
                         return false;
                     }
-                    let elem_size =
-                        target::size_align(&self.ast, elem, &self.abi).map_or(0, |x| x.0);
+                    let elem_size = self.query_type_size_align(elem).map_or(0, |x| x.0);
                     out.steps.push(OffsetofStep::Index { index: idx, elem_size });
                     cur = elem;
                 }
                 OffsetofComponent::Field { name, start, end } => {
+                    let _ = self.query_type_size_align(cur);
                     let Some(next) =
                         self.offsetof_field(loc, cur, name, (start, end), &mut warned, out)
                     else {
@@ -636,7 +637,7 @@ impl Sema<'_, '_> {
         let mut cur = def;
         for &c in &path.classes {
             let first = self.ast.first(c);
-            let bases = kiln_abi::ensure_layout(&mut self.ast, cur, &self.abi)?.bases.clone();
+            let bases = self.query_ensure_layout(cur)?.bases.clone();
             out.steps.push(OffsetofStep::Offset(
                 bases.iter().find(|&&(b, _)| self.ast.first(b) == first)?.1,
             ));
@@ -658,9 +659,7 @@ impl Sema<'_, '_> {
         else {
             return 0;
         };
-        kiln_abi::ensure_layout(&mut self.ast, def, &self.abi)
-            .and_then(|l| l.fields.get(i).copied())
-            .unwrap_or(0)
+        self.query_ensure_layout(def).and_then(|l| l.fields.get(i).copied()).unwrap_or(0)
     }
 
     /// Whether class definition `def` is standard-layout ([class.prop]/3).

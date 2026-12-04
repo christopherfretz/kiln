@@ -3137,7 +3137,7 @@ impl<'a, 'c> View<'a, 'c> {
                 // WP-3868). Refuse when an edit can affect lookup in the
                 // qualifier scope. Non-friend out-of-line declarators record
                 // the same enclosing namespace on both (WP-4055).
-                if self.ast.enclosing_namespace(use_.context) != use_.namespace {
+                if self.ast.enclosing_namespace_by_ctx(use_.context) != use_.namespace {
                     return false;
                 }
                 // Even with no new edges or tag additions, an enclosing

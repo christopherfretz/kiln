@@ -56,6 +56,7 @@ pub struct FriendBinding {
     pub introduces: bool,
 }
 
+#[expect(clippy::disallowed_methods, reason = "position: friend-forms dump output")]
 fn friend_dump_loc(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> String {
     match sm.line_col(sm.spelling_loc(loc)) {
         Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),

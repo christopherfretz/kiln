@@ -338,6 +338,7 @@ impl Cg<'_> {
         let mut strs = vec![self.cov_normalize(&self.opts.coverage.comp_dir.clone())];
         let names = std::mem::take(&mut self.cov.names);
         for f in names {
+            #[expect(clippy::disallowed_methods, reason = "position: coverage metadata")]
             let n = sm.map_or(String::new(), |sm| sm.file_name(f).to_owned());
             strs.push(self.cov_normalize(&n));
         }

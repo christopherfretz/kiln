@@ -97,7 +97,6 @@ use kiln_ast::{DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
-use super::Phase;
 use crate::Sema;
 
 /// How many links a walk follows at most.
@@ -157,9 +156,11 @@ impl Sema<'_, '_> {
     /// its private module fragment ([basic.link]/17). False at once in a
     /// unit that is not a module unit.
     pub(crate) fn module_exposure_purview(&self) -> bool {
-        let Some(f) = self.modules.frames.last() else { return false };
-        f.phase == Phase::Purview
-            && self.ast.modules.units.get(usize::from(f.unit)).is_some_and(|u| {
+        let Some(&(unit, phase)) = self.ambient().module_ambient.frames.last() else {
+            return false;
+        };
+        phase == super::ModulePhase::Purview
+            && self.ast.modules.units.get(usize::from(unit)).is_some_and(|u| {
                 u.kind.is_interface()
                     || u.kind == kiln_ast::modules::UnitKind::PartitionImplementation
             })

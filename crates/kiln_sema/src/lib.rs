@@ -19,6 +19,7 @@ mod addr_space;
 mod after_def;
 mod align_redecl;
 mod alloc_decl;
+pub mod ambient;
 mod annot;
 mod annotate_attr;
 mod arm_builtins;
@@ -90,6 +91,7 @@ mod internal_linkage;
 mod jump_scope;
 mod kind_conflict;
 pub mod lambda;
+mod layout;
 pub mod literal;
 mod literal_op;
 mod local_friend;
@@ -183,6 +185,9 @@ use kiln_ast::{Ast, AstBuilder, DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagClass, DiagEngine, DiagId, DiagKind};
 use kiln_source::{Loc, Span};
 
+pub use ambient::{
+    AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
+};
 pub use bmi_ast::CarriedSection as CarriedConstants;
 pub use bmi_image::{CensusRow, ImageCensus, ModuleImage};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
@@ -203,7 +208,12 @@ pub use kiln_oven::{
     Budget, EvalContext, EvalFailure, EvalKind, FoldFlags, FoldPolicy, FoldValue, Oven,
 };
 pub use kiln_oven::{HostCalls, HostError, HostOut};
+pub use modules::{ModuleAmbientSnapshot, ModulePhase};
 pub use never_constant::BuiltinQuery;
+#[doc(hidden)]
+pub use oven_bridge::__eval_answer_with_oven_gate;
+pub use oven_bridge::EvalAnswer;
+pub use pragma_pack::{OrderedPragmaEvent, OrderedPragmaKind};
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
 pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
@@ -272,22 +282,18 @@ pub struct Sema<'a, 'sm> {
     /// The full target description (layout for `sizeof`/`alignof`,
     /// spec/abi.md).
     pub abi: Target,
-    /// The class layouts computed for the deallocation-function lookup of
-    /// virtual destructors ([`Sema::complete_class_align`]), kept between
-    /// classes so a class lattice is laid out once rather than once per
-    /// class (WP-450). It holds complete classes only (a class still being
-    /// defined is laid out over it but not kept, WP-428), and a complete
-    /// class's layout never changes within the TU.
-    pub(crate) layout_cache: kiln_abi::LayoutCache,
+    /// The sealed class layout cache ([`layout::SealedLayoutCache`]),
+    /// accessible exclusively through [`layout`] so every layout query (hit or
+    /// miss) records its answer into the active reader's `layout_digest`.
+    pub(crate) layout_cache: layout::SealedLayoutCache,
     /// The named sections seen, each with the first declaration placed in
     /// it and its flags (clang `ASTContext::SectionInfos`; [`section`]).
     pub(crate) sections: kiln_source::fx::FxHashMap<Box<[u8]>, section::SectionInfo>,
-    /// The current section of each `#pragma clang section` kind
-    /// ([`section`]).
-    pub(crate) clang_sections: section::ClangSections,
-    /// Active `#pragma clang optimize off` location (clang's
-    /// `OptimizeOffBegin`; `None` when optimization is on).
-    pub(crate) optimize_off: Option<Loc>,
+    /// Ambient translation-unit state (pragma stacks, reverted traits, glibc
+    /// `_Float128` alias, active module region & visible imports). Every field
+    /// is private to [`ambient`] so all mutations flow through
+    /// [`Sema::ambient_mut`] and bump [`Sema::ambient_epoch`].
+    pub(crate) ambient: ambient::Ambient,
     /// The known `no_sanitize("...")` arguments clang does not allow on a
     /// global variable, by attribute: warned about once the subject is
     /// known to be one (WP-675; `class_b_attrs`).
@@ -568,20 +574,6 @@ pub struct Sema<'a, 'sm> {
     /// warning, so GCC-built code still compiles, and `C::C` as a type
     /// names the class ([class.qual]/2 is not enforced; spec/driver.md).
     pub permissive: bool,
-    /// glibc's x86-64 `<bits/floatn.h>` declared `typedef __float128
-    /// _Float128;` in a system header (the parser drops it, spec/types.md
-    /// §5.1). From then on, as in clang (where that typedef makes the two
-    /// one type), function types that differ only in `_Float128` against
-    /// `__float128` convert by a function pointer conversion
-    /// (`conv::qual::is_function_conversion`; WP-1058).
-    pub glibc_float128_alias: bool,
-    /// The revertible trait keywords (`__is_arithmetic`, ...) this unit
-    /// turned into identifiers, in revert order (spec/parse.md §1, "Trait
-    /// keywords"). The parser keeps the keyword table; this is its
-    /// written copy, so a parser built over a restored snapshot reverts
-    /// them again (clang serializes `hasRevertedTokenIDToIdentifier` per
-    /// identifier in a PCH; WP-1721).
-    pub reverted_traits: Vec<kiln_source::symbol::Symbol>,
     /// The dumps of `-fkiln-dump-cfg` and lines of `-fkiln-cfg-stats`.
     pub cfg_out: String,
     /// `-fkiln-cfg-max-elems`: a body whose graph would hold more
@@ -604,17 +596,6 @@ pub struct Sema<'a, 'sm> {
     /// for a pattern naming a dependent type (clang
     /// `TemplateDeclInstantiator::InstantiateTypedefNameDecl`).
     pub(crate) in_typedef_instantiation: bool,
-    /// The `#pragma pack` / `#pragma options align` state (clang's
-    /// `AlignPackStack`, [`pragma_pack`]). Applied to each class
-    /// definition as it begins (`record_pack`).
-    pub(crate) pack: pragma_pack::PackStack,
-    /// `#pragma ms_struct on` is in effect (clang `MSStructPragmaOn`):
-    /// each class definition that begins gets an implicit `ms_struct`.
-    pub(crate) ms_struct_pragma: bool,
-    /// The FP pragma state (clang's `CurFPFeatureOverrides` and
-    /// `FpPragmaStack`): the override in effect, relative to the command
-    /// line, and the `float_control(push)` entries.
-    pub(crate) fp_pragma: (kiln_ast::fp::FpOverride, Vec<kiln_ast::fp::FpOverride>),
     pub(crate) scopes: scope::ScopeStack,
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
@@ -726,23 +707,8 @@ pub struct Sema<'a, 'sm> {
     /// linkage (clang pushes the invalid out-of-line declaration on the
     /// block's scope chain; WP-235).
     pub(crate) dropped_qualified_locals: kiln_source::fx::FxHashSet<DeclId>,
-    /// The `#pragma GCC visibility` stack (clang `VisContext`): a pushed
-    /// visibility (0 default, 1 hidden, 2 protected) and the pragma's
-    /// location, or `None` for a namespace with a visibility attribute,
-    /// which suspends the pragma in its body (spec/sema.md §4.5).
-    pub(crate) vis_stack: Vec<Option<(u32, Loc)>>,
-    /// The open namespace definitions that pushed a `None` entry.
+    /// The open namespace definitions that pushed a `None` entry on `vis_stack`.
     pub(crate) vis_namespaces: Vec<DeclId>,
-    /// The `#pragma weak` pragmas that preceded any declaration of their
-    /// identifier (clang `WeakUndeclaredIdentifiers`).
-    pub(crate) weak_pending: Vec<pragma_names::WeakPending>,
-    /// The `#pragma redefine_extname` pragmas that preceded any
-    /// declaration of their identifier (clang
-    /// `ExtnameUndeclaredIdentifiers`).
-    pub(crate) extname_pending: Vec<pragma_names::ExtnamePending>,
-    /// The `#pragma clang attribute push` groups, innermost last (clang
-    /// `PragmaAttributeStack`).
-    pub(crate) pragma_attrs: Vec<pragma_attr::PragmaAttrGroup>,
     /// Functions declared with a parameter that needed the missing-
     /// `typename` recovery: no qualified redeclaration matches them
     /// (spec/sema-templates.md, clang's invalid declaration).
@@ -1691,10 +1657,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             diags,
             target,
             abi,
-            layout_cache: kiln_abi::LayoutCache::default(),
+            layout_cache: layout::SealedLayoutCache::default(),
             sections: kiln_source::fx::FxHashMap::default(),
-            clang_sections: section::ClangSections::default(),
-            optimize_off: None,
+            ambient: ambient::Ambient::default(),
             no_sanitize_not_global: kiln_source::fx::FxHashMap::default(),
             attr_spellings: kiln_source::fx::FxHashMap::default(),
             traits: templ::builtins::TraitState::default(),
@@ -1759,8 +1724,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             redecl_index: overload::redecl_index::RedeclIndex::default(),
             explicit_memo: templ::explicit_memo::ExplicitMemo::default(),
             permissive: false,
-            glibc_float128_alias: false,
-            reverted_traits: Vec::new(),
             cfg_out: String::new(),
             cfg_max_elems: cfg::DEFAULT_MAX_ELEMS,
             cfg_body: cfg::BodyCfg::default(),
@@ -1768,9 +1731,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
-            pack: pragma_pack::PackStack::default(),
-            ms_struct_pragma: false,
-            fp_pragma: (kiln_ast::fp::FpOverride::NONE, Vec::new()),
             scopes: scope::ScopeStack::from(vec![scope::Scope {
                 first_decl: 0,
                 ..scope::Scope::new(ScopeKind::TranslationUnit, Some(tu))
@@ -1803,11 +1763,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             local_externs: Vec::new(),
             c_param_tags: Vec::new(),
             dropped_qualified_locals: kiln_source::fx::FxHashSet::default(),
-            vis_stack: Vec::new(),
             vis_namespaces: Vec::new(),
-            weak_pending: Vec::new(),
-            extname_pending: Vec::new(),
-            pragma_attrs: Vec::new(),
             missing_typename_fns: kiln_source::fx::FxHashSet::default(),
             extern_c: kiln_source::fx::FxHashMap::default(),
             oven: Some(Box::new(Oven::new(Budget::default()))),

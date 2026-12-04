@@ -402,3 +402,214 @@ fn member_class_spec_lookahead_scaling() {
         elapsed.as_secs_f64()
     );
 }
+
+/// WP-4133 / WP-4197: N explicit specializations of a class template or member
+/// class template with N computed-arg uses — both batched and interleaved, and
+/// both when specializations agree and when they conflict with the primary —
+/// must scale linearly in N (`TemplateSpecMemberIndex`, never rescanning
+/// `specs_of` / `partials_of` per use).
+#[test]
+fn template_spec_lookahead_scaling() {
+    assert_linear("explicit class template specs x computed uses", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "template<> struct X<{i}> {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int v{i}(X<{i} + 0>::name);");
+        }
+        s
+    });
+
+    assert_linear("interleaved member template specs x computed uses", 100, false, |n| {
+        let mut s = String::from(
+            "template<int N> struct W { template<int M> struct X { using name = int; }; };\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<> template<> struct W<{i}>::X<1> {{ static const int name = {i}; }};"
+            );
+            let _ = writeln!(s, "int v{i}(W<{i} + 0>::template X<1 + 0>::name);");
+        }
+        s
+    });
+
+    assert_linear("explicit class template specs with distinct bases", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "struct B{i} {{ static const int other{i} = {i}; }};");
+        }
+        for i in 0..n {
+            let _ =
+                writeln!(s, "template<> struct X<{i}> : B{i} {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "int v{i}(X<{i} + 0>::name);");
+        }
+        s
+    });
+}
+
+/// WP-4133 / WP-4197: many class templates or member class templates deriving
+/// from one N-member base or from levels of an N-deep base chain must scale
+/// linearly in both steps and memory (`SharedSpecBaseIndex`, never copying a
+/// base's members per template).
+#[test]
+fn template_spec_shared_base_scaling() {
+    assert_linear("many templates sharing one N-member base", 100, false, |n| {
+        let mut s = String::from("struct Big {\n  static const int name = 7;\n");
+        for i in 0..n {
+            let _ = writeln!(s, "  static const int m{i} = {i};");
+        }
+        s.push_str("};\n");
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using name = int; }};\n\
+                 template<> struct T{i}<0> : Big {{}};\n\
+                 int v{i}(T{i}<0 + 0>::name);"
+            );
+        }
+        s
+    });
+
+    assert_linear("many templates deriving from levels of an N-deep base chain", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int name = 1; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using name = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::name v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear(
+        "many member class templates deriving from levels of an N-deep base chain",
+        100,
+        false,
+        |n| {
+            let mut s = String::from("struct B0 { static const int name = 1; };\n");
+            for i in 1..n {
+                let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+            }
+            for i in 0..n {
+                let _ = writeln!(
+                    s,
+                    "template<int N> struct W{i} {{ template<int M> struct X {{ using name = int; }}; }};\n\
+                     template<> template<> struct W{i}<1>::X<1> : B{i} {{}};\n\
+                     W{i}<0 + 0>::template X<0 + 0>::name v{i} = {i};"
+                );
+            }
+            s
+        },
+    );
+
+    assert_linear("shared base chain with many specs of one template", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int name = 1; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        let _ = writeln!(s, "template<int N> struct X {{ using name = int; }};");
+        for i in 1..=n {
+            let _ = writeln!(s, "template<> struct X<{i}> : B{} {{}};", n - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(s, "X<0 + 0>::name v{i} = {i};");
+        }
+        s
+    });
+}
+
+/// WP-4133 / WP-4197 r4: N templates over an N-deep base chain where each
+/// template queries its OWN level's distinct member name must stop at the
+/// declaring class (no O(N^2) walk or per-level memo blowup).
+#[test]
+fn template_spec_shared_base_distinct_names_scaling() {
+    assert_linear("9-member base chain with distinct own-level names", 100, false, |n| {
+        let mut s = String::from(
+            "struct B0 { static const int m0 = 0; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; };\n",
+        );
+        for i in 1..n {
+            let _ = writeln!(
+                s,
+                "struct B{i} : B{} {{ static const int m{i} = {i}; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; }};",
+                i - 1
+            );
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using m{i} = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::m{i} v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear("1-member base chain with distinct own-level names", 100, false, |n| {
+        let mut s = String::from("struct B0 { static const int m0 = 0; };\n");
+        for i in 1..n {
+            let _ = writeln!(s, "struct B{i} : B{} {{ static const int m{i} = {i}; }};", i - 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "template<int N> struct T{i} {{ using m{i} = int; }};\n\
+                 template<> struct T{i}<1> : B{i} {{}};\n\
+                 T{i}<0 + 0>::m{i} v{i} = {i};"
+            );
+        }
+        s
+    });
+
+    assert_linear(
+        "member templates over base chain with distinct own-level names",
+        100,
+        false,
+        |n| {
+            let mut s = String::from(
+                "struct B0 { static const int m0 = 0; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; };\n",
+            );
+            for i in 1..n {
+                let _ = writeln!(
+                    s,
+                    "struct B{i} : B{} {{ static const int m{i} = {i}; static const int p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7; }};",
+                    i - 1
+                );
+            }
+            for i in 0..n {
+                let _ = writeln!(
+                    s,
+                    "template<int N> struct W{i} {{ template<int M> struct X {{ using m{i} = int; }}; }};\n\
+                 template<> template<> struct W{i}<1>::X<1> : B{i} {{}};\n\
+                 W{i}<0 + 0>::template X<0 + 0>::m{i} v{i} = {i};"
+                );
+            }
+            s
+        },
+    );
+
+    assert_linear("interleaved out-of-class opaque enums with template queries", 100, false, |n| {
+        let mut s = String::from("template<int N> struct X { using name = int; };\n");
+        for i in 0..n {
+            let _ = writeln!(s, "template<> struct X<{i}> {{ static const int name = {i}; }};");
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                s,
+                "struct U{i} {{ enum E : int; }};\n\
+                 enum U{i}::E : int {{ e{i} = {i} }};\n\
+                 int v{i}(X<{i} + 0>::name);"
+            );
+        }
+        s
+    });
+}

@@ -778,6 +778,9 @@ impl Job<'_> {
         let record = a.pch.record_lookups || hooks.is_some_and(|h| h.record_lookups);
         let resolver = include_resolver(a, sm, list, record, observer);
         let mut opts = self.pp_options_for(predefines, staged);
+        // Gate directive recording strictly on front-end hook recording (NOT PCH
+        // producer `a.pch.record_lookups`, whose snapshot discards them).
+        opts.record_directives = hooks.is_some_and(|h| h.record_lookups);
         if let Some(h) = hooks {
             if h.pp_record {
                 if !opts.pp_record {
@@ -790,6 +793,11 @@ impl Job<'_> {
             if h.pp_record_resolve_skipped {
                 opts.pp_record = true;
                 opts.pp_record_resolve_skipped = true;
+            }
+            if opts.reproducible_time.is_none()
+                && let Some(dt) = &h.fixed_date_time
+            {
+                opts.reproducible_time = Some(dt.clone());
             }
         }
         if let Some(sh) = hooks.and_then(|h| h.pp_shadow.clone()) {
