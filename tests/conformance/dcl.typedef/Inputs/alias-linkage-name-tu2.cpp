@@ -1,4 +1,4 @@
-// Second TU for ../alias-linkage-name-run.cpp (WP-4096).
+// Second TU for ../alias-linkage-name-wp4096-run.cpp (WP-4096).
 #include "alias-linkage-name-wp4096.h"
 
 int tu2_ua(UA a) { return a.f(); }

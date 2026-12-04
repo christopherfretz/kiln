@@ -3617,8 +3617,10 @@ reports a dropped statement, part or declaration lookup.
   requires-clause names a parameter or class of an enclosing template
   level (`constraints_name_enclosing`, via the read-only AST walk
   `expr_names_enclosing` / `type_names_enclosing` / `nns_names_enclosing` /
-  `lambda_names_enclosing`) as `friend declaration
-  with a constraint that depends on an enclosing template parameter must
+  `lambda_names_enclosing`; an alias or the injected-class-name of the
+  enclosing template counts, a static data member or member class does
+  not, as clang's `FriendConstraintsDependOnEnclosingTemplate`) as
+  `friend declaration with a constraint that depends on an enclosing template parameter must
   be a definition` (`err_friend_decl_with_enclosing_temp_constraint_must_be_def`).
   Both are at the declaration's start after its template head (the first
   declaration specifier or C++11 attribute), once per declarator, and

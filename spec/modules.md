@@ -1586,7 +1586,10 @@ clang's spellings (spec/driver.md, "Modules"):
   whether the macro is defined. Predefines with other actions such as
   forced includes need a matching buffer. A conflict produces a fatal
   diagnostic at the import that encounters it in either order, with
-  the earlier import and the input that differed (WP-4194).
+  the earlier import and the input that differed (WP-4194). When a
+  command-line header-unit PCM (`-fmodule-file=<h.pcm>`) overrides a
+  named module's recorded header-unit input, the module's recorded
+  predefines and consulted macros are not compared against it (WP-4406).
   `-fmodule-header` with an input that is not a header follows clang's
   driver (WP-1801): a source (`.cpp`, `-x c`, `-`, `.S`) has no
   precompile phase, so it is preprocessed, to `-o` or standard output,
@@ -6854,9 +6857,12 @@ begins (the *baseline*: the predefines and the command line read, no
   - `clang deprecated`, `final` and `restrict_expansion` keep no state
     yet (spec/pp.md deviation 3);
   - every other pragma reaches Sema as tokens. A PCH's snapshot carries
-    Sema's pragma state, a pending `#pragma weak` included, except
-    `Sema::vis_stack` (`#pragma GCC visibility`), which is scratch and
-    dropped at every PCH boundary (WP-4099; spec/pch.md "Consumer").
+    Sema's pragma state, a pending `#pragma weak` included. The
+    `#pragma GCC visibility` stack (`AmbientState::vis_stack`) is
+    snapshotted too, but it is empty there: `Parser::end_prefix` clears
+    it before the snapshot is written, and replay clears it at
+    `Event::EndPchPrefix`, so no push crosses a PCH boundary (WP-4099;
+    spec/pch.md "Consumer").
 
 **Compact tokens; no lexing on load.** A body token is its kind (a tag
 and a payload: the identifier's name index, the literal's encoding, the

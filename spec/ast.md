@@ -7744,6 +7744,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
   a module image as `spec, loc` pairs (a miss of a specialization the
   image does not carry is left out: the importer makes its rows again).
+  **Not covered yet.** Module declaration images drop repeated names in
+  a function parameter type: an importer of
+  `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
+  rows and notes no miss, where capsule replay keeps all three (WP-4378).
 
 #### 18.9.5 The dump
 

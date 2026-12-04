@@ -1134,6 +1134,8 @@ points, thunks and method indices are clang's.
   giving identical mangling across plain `#include`, PCH replay, PCH snapshot,
   header-unit BMI kind-1/2, named-module BMI kind-1/2 replay, and blanked-source
   BMI declaration images (`crates/kiln_driver/tests/local_anon_mangle.rs`).
+  The `anon_window_tags` themselves need not be persisted in a BMI: the
+  importer re-instantiates the templates and recomputes them.
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

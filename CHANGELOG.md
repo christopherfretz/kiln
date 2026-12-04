@@ -31,7 +31,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Parser pragma handlers (`pack`, `clang loop`, `unroll`/`nounroll`/`unroll_and_jam`/`nounroll_and_jam`, `GCC unroll`/`nounroll`, `clang attribute`, `weak`, `options align`/`align`, `redefine_extname`, `ms_struct`, `clang fp`, `float_control`, `STDC FENV_ROUND`, `clang optimize`, `clang max_tokens_here`, and `clang max_tokens_total`) now macro-expand operands lazily token-by-token under `PpOptions::parser_pragmas`, stopping where Clang's handler stops so unconsumed trailing tokens are discarded unexpanded without macro argument errors or `__COUNTER__` increments, and yielding pragma markers immediately so diagnostics print in source order (`-E` remains unexpanded).
 - `#pragma pack(...)` now parses its alignment literal through the parser/sema numeric literal path (emitting Clang's 64-bit overflow error, `-Wimplicitly-unsigned-literal` warning, invalid numeric literal errors, and numeric user-defined suffix error, while suppressing them on malformed pragma syntax).
-- `#pragma weak` now lazily macro-expands its identifier operands; `#pragma clang max_tokens_here`, and `#pragma clang max_tokens_total` now diagnose missing, invalid, and extra arguments matching Clang 19 & 22 (PCH snapshot `FORMAT_VERSION` bumped to 249 for the new diagnostic IDs; BMI capsule and BMI image unchanged).
+- `#pragma weak` now lazily macro-expands its identifier operands; `#pragma clang max_tokens_here` and `#pragma clang max_tokens_total` now diagnose missing, invalid, and extra arguments matching Clang 19 & 22 (PCH snapshot `FORMAT_VERSION` bumped to 249 for the new diagnostic IDs; BMI capsule and BMI image unchanged).
 
 ### Fixed (WP-4096)
 
@@ -69,13 +69,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Inline variable-template lambdas instantiated from another lambda's
   declarator (`kiln_sema`, `kiln_abi`):
-  - `Sema::in_lambda_declarator` now slices `self.lambdas` from
-    `self.lambda_base` so an instantiation entered via `in_inst_context` (such
-    as `lam<3>` instantiated from `lam2<3>`'s parameter `decltype(lam<N>)`)
-    does not mistake the suspended outer lambda's unclosed declarator for its
-    own enclosing declarator. Closures in inline variable template
-    specializations now retain their variable mangling context and
-    `linkonce_odr` linkage across TUs, matching clang 19 and 22.
+  - `Sema::in_lambda_declarator` now respects `lambda_base` across
+    instantiation contexts for inline variables: it slices `self.lambdas`
+    from `self.lambda_base`, so an inline variable template instantiated
+    via `in_inst_context` inside another lambda's declarator (such as
+    `lam<3>` instantiated from `lam2<3>`'s parameter `decltype(lam<N>)`)
+    does not mistake the suspended outer lambda's unclosed declarator for
+    its own. The closure in that inline variable template specialization
+    keeps its variable mangling context and `linkonce_odr` linkage across
+    TUs, matching clang 19 and 22.
   - `kiln_abi::mangle::Vis` shares a single lazily-created inner non-spec
     `Vis` across delegating `is_internal_symbol` / `has_internal_linkage` /
     `reflection` calls when `spec_has_linkage` is set, preserving cycle-safe
@@ -95,6 +97,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Substitution records repeated dependent names in a leading return type
   at each written occurrence, including macro expansions.
   A missing pattern link reports a miss at the corresponding token.
+- The generated first declaration of an explicitly specialized member
+  function template links to its written in-class signature source
+  (leading and trailing return types, parameter types and conversion
+  types), so its written references resolve at the written tokens.
+- Exception specifications and inherited default arguments of such a
+  specialization use the source expression with its template argument
+  levels, so a default argument that uses both the enclosing class
+  argument and the function template argument has Clang's value.
+- Bumps PCH snapshot `FORMAT_VERSION` to 249 and BMI image
+  `IMAGE_VERSION` to 138 (ordered leading return type locations and the
+  signature source link); the BMI capsule format is unchanged.
 
 ### Fixed (WP-4194, WP-4195)
 
@@ -105,6 +118,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   spellings, including for `__FILE__` and source-location builtins.
 - A textual include after named-module replay reads the live header.
   The replay retains the recorded bytes for its own declarations.
+- Bumps PCH snapshot `FORMAT_VERSION` to 249 (the header-unit input
+  conflict diagnostic and recorded source spellings on header-unit file
+  ranges); the BMI capsule and BMI image formats are unchanged.
 
 ### Fixed (WP-4427)
 
@@ -121,7 +137,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4263 Stage 3)
 
-- **WP-4263 (Stage 3):** BMI declaration images (`-fkiln-bmi-image`) now record `typedef_for_anon` for local unnamed classes and their `typedef` / `using` aliases inside function and template bodies (`Writer::anon_typedefs` runs after `walk_roots`, no `IMAGE_VERSION` or PCH/BMI format change), restoring identical `Ut_` / `1L` mangling and cross-module ODR unity across plain `#include`, PCH replay, PCH snapshot, header units (BMI kind-1 and kind-2), named modules (BMI kind-1, kind-2 replay, and blanked-source kind-2 declaration images), module implementation units with late definitions, and combined PCH snapshot + BMI image consumers.
+- **WP-4263 (Stage 3):** The fix affects only importers of BMI declaration images, not PCH or header-unit consumers. BMI declaration images (`-fkiln-bmi-image`) now record `typedef_for_anon` for local unnamed classes and their `typedef` / `using` aliases inside function and template bodies (`Writer::anon_typedefs` runs after `walk_roots`, no `IMAGE_VERSION` or PCH/BMI format change). Tests check identical `Ut_` / `1L` mangling and cross-module ODR unity across plain `#include`, PCH replay, PCH snapshot, header units (BMI kind-1 and kind-2), named modules (BMI kind-1, kind-2 replay, and blanked-source kind-2 declaration images), module implementation units with late definitions, and combined PCH snapshot + BMI image consumers.
 
 ### Fixed (WP-4263 Stage 2)
 

@@ -4086,7 +4086,7 @@ instantiation unless stated.
   attribute first added on a redeclaration after the definition is
   `attribute declaration must precede definition` [-Wignored-attributes].
   `#pragma GCC visibility push(V)`/`pop` keeps a stack
-  (`Sema::vis_stack`); an externally visible namespace-scope function or
+  (`AmbientState::vis_stack`); an externally visible namespace-scope function or
   variable, or a class, declared under a push with no attribute on it or
   a previous declaration gets the pushed visibility as an implicit
   attribute. Explicit instantiations of class templates and member
@@ -4095,9 +4095,10 @@ instantiation unless stated.
   visibility (WP-4098; an explicit `__attribute__((visibility(...)))` on
   the explicit instantiation still applies, and primary templates and
   explicit class specializations still inherit the pragma). `vis_stack`
-  is not carried across a PCH boundary (WP-4099): it is scratch in PCH
-  snapshots (`Parser::end_prefix` clears it) and cleared by
-  `Event::EndPchPrefix` at each replayed PCH boundary, so a consumer's
+  is not carried across a PCH boundary (WP-4099): it is part of the
+  snapshotted `AmbientState`, but `Parser::end_prefix` clears it before
+  the snapshot is written, and replay clears it at `Event::EndPchPrefix`
+  at each PCH boundary, so a consumer's
   `pop` reports an unmatched-pop error and a consumer's own `-include`
   push still applies. A namespace definition with a `visibility` attribute
   suspends the stack in its body (a marker, pushed before its `{` is
