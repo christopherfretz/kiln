@@ -1647,8 +1647,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4063 | explicitly specialized constructor of a class template loses inherited default arguments | WP-4050 | done (#1103) |
 | WP-4095 | sema/codegen: ctor/dtor/conversion explicit specialization not implicitly inline (strong symbols); after-use check covers conversion functions | WP-4063 | done (#1114) |
 | WP-4120 | class-scope explicit specialization of conversion-function and special-member templates (CWG 727) matching clang lookup, diagnostics, and IR linkage | WP-4095 | done (#1137) |
-| WP-4170 | Ignore typedef alignment on an enum's fixed integer base | WP-3994 | done |
-| WP-4171 | Preserve GNU aligned typedef layout in type reflection values | WP-3994 | done |
+| WP-4170 | Ignore typedef alignment on an enum's fixed integer base | WP-3994 | done (#1208) |
+| WP-4171 | Preserve GNU aligned typedef layout in type reflection values | WP-3994 | done (#1208) |
 | WP-4084 | Base semantic diagnostic decisions on diagnostic class and SFINAE response | WP-3994 | done (#1108) |
 | WP-4034 | Explicit instantiation visits a redeclared member class once | WP-1930 | done (#1089) |
 | WP-3696 | package plan for record/replay/compare of written-reference lookups (frozen scope and watermark per written reference, position-aware namespace lookup) | WP-1930 | dropped: superseded by WP-3854 |
