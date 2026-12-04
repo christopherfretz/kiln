@@ -4954,8 +4954,13 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   `tests/conformance/basic.def.odr/reference-constant-init-not-odr-used.cpp`.
 - **`init_priority(N)` (WP-189, WP-4239).** A namespace-scope variable
   carrying the GNU attribute (sema.md, `AttrKind::INIT_PRIORITY`, value in
-  the node's `a`; on any redeclaration or inherited from a variable
-  template pattern) is not partially-ordered or ordered:
+  the node's `a`: latest preceding redeclaration up to the definition for
+  non-template variables and explicit specializations, the pattern's first
+  declaration only for non-member variable templates, and the pattern
+  redeclaration chain latest-first before the instantiation's copied
+  in-class attribute for member variable templates and instantiated static
+  data members of class templates, matching clang 19 and 22) is not
+  partially-ordered or ordered:
   as clang's `EmitCXXGlobalVarDeclInitFunc`, after the thread-local
   branch (a `thread_local` ignores the priority) its init function joins
   `prioritized`. At the end of the TU the list is stable-sorted by
@@ -4976,7 +4981,8 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   `tests/codegen/init_priority.cpp`,
   `tests/conformance/basic.start.dynamic/init-priority-run.cpp`,
   `tests/conformance/module.interface/mod-init-order-abi-run.cpp`,
-  `modules_bmi::wp4239_module_inline_and_var_template_init_order`.
+  `modules_bmi::wp4239_module_inline_and_var_template_init_order`,
+  `modules_bmi::wp4239_init_priority_redecl_order`.
 - **Local references (WP-189).** A local reference whose initializer
   folds stores the folded constant address (clang `EmitAutoVarInit`:
   `mightBeUsableInConstantExpressions`, `ConstantLValueEmitter`'s

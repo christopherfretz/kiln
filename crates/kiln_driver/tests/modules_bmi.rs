@@ -5705,66 +5705,225 @@ fn wp4239_module_inline_and_var_template_init_order() {
     );
 }
 
-/// WP-4239 (item 3, redeclaration order): `Cg::init_priority` uses the latest
-/// preceding redeclaration's `init_priority` attribute up to the definition
-/// (ignoring attributes on redeclarations after the definition) and inherits
-/// from the template pattern (latest-first) for template instantiations,
-/// matching both `clang++-22` and `clang++-19`.
+const WP4239_INIT_PRIORITY_CASES: &[(&str, &str, Option<u32>)] = &[
+    (
+        "two_redecls_then_def",
+        "struct S { S(); };\n\
+         extern S x __attribute__((init_priority(200)));\n\
+         extern S x __attribute__((init_priority(300)));\n\
+         S x;\n",
+        Some(300),
+    ),
+    (
+        "redecl_then_def_attr",
+        "struct S { S(); };\n\
+         extern S x __attribute__((init_priority(200)));\n\
+         S x __attribute__((init_priority(300)));\n",
+        Some(300),
+    ),
+    (
+        "redecl_then_def_then_redecl",
+        "struct S { S(); };\n\
+         extern S x __attribute__((init_priority(200)));\n\
+         S x;\n\
+         extern S x __attribute__((init_priority(300)));\n",
+        Some(200),
+    ),
+    (
+        "def_none_then_redecl_attr",
+        "struct S { S(); };\n\
+         S x;\n\
+         extern S x __attribute__((init_priority(300)));\n",
+        None,
+    ),
+    (
+        "static_member_override",
+        "struct S { S(); };\n\
+         struct C { static S m __attribute__((init_priority(200))); };\n\
+         S C::m __attribute__((init_priority(300)));\n",
+        Some(300),
+    ),
+    // Non-member variable templates: clang takes init_priority from the
+    // pattern's FIRST declaration only.
+    (
+        "var_template_extern_none_def_300",
+        "struct S { S(); };\n\
+         template<class T> extern S vt;\n\
+         template<class T> S vt __attribute__((init_priority(300))) {};\n\
+         S* f() { return &vt<int>; }\n",
+        None,
+    ),
+    (
+        "var_template_extern_200_def_none",
+        "struct S { S(); };\n\
+         template<class T> extern S vt __attribute__((init_priority(200)));\n\
+         template<class T> S vt{};\n\
+         S* f() { return &vt<int>; }\n",
+        Some(200),
+    ),
+    (
+        "var_template_extern_200_def_300",
+        "struct S { S(); };\n\
+         template<class T> extern S vt __attribute__((init_priority(200)));\n\
+         template<class T> S vt __attribute__((init_priority(300))) {};\n\
+         S* f() { return &vt<int>; }\n",
+        Some(200),
+    ),
+    (
+        "var_template_inherited",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(250))) = S();\n\
+         S* f() { return &vt<int>; }\n",
+        Some(250),
+    ),
+    (
+        "var_template_explicit_spec_400",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(200))) {};\n\
+         template<> S vt<int> __attribute__((init_priority(400))) {};\n\
+         S* f() { return &vt<int>; }\n",
+        Some(400),
+    ),
+    (
+        "var_template_explicit_spec_none",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(200))) {};\n\
+         template<> S vt<int>{};\n\
+         S* f() { return &vt<int>; }\n",
+        None,
+    ),
+    (
+        "var_template_explicit_spec_redecl",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(200))) {};\n\
+         template<> extern S vt<int> __attribute__((init_priority(300)));\n\
+         template<> S vt<int> __attribute__((init_priority(400))) {};\n\
+         S* f() { return &vt<int>; }\n",
+        Some(400),
+    ),
+    (
+        "var_template_pspec_extern_none_def_300",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(200))) {};\n\
+         template<class T> extern S vt<T*>;\n\
+         template<class T> S vt<T*> __attribute__((init_priority(300))) {};\n\
+         S* f() { return &vt<int*>; }\n",
+        None,
+    ),
+    (
+        "var_template_pspec_extern_200_def_300",
+        "struct S { S(); };\n\
+         template<class T> S vt __attribute__((init_priority(150))) {};\n\
+         template<class T> extern S vt<T*> __attribute__((init_priority(200)));\n\
+         template<class T> S vt<T*> __attribute__((init_priority(300))) {};\n\
+         S* f() { return &vt<int*>; }\n",
+        Some(200),
+    ),
+    // Static data members of class templates: pattern chain latest-first
+    // overrides the copied in-class attribute on the instantiation;
+    // explicit specializations follow their own chain + in-class copy.
+    (
+        "tmpl_static_member_in200_ool300",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m __attribute__((init_priority(200))); };\n\
+         template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
+         S* f() { return &C<int>::m; }\n",
+        Some(300),
+    ),
+    (
+        "tmpl_static_member_in200_ool_none",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m __attribute__((init_priority(200))); };\n\
+         template<class T> S C<T>::m;\n\
+         S* f() { return &C<int>::m; }\n",
+        Some(200),
+    ),
+    (
+        "tmpl_static_member_ool_attr",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m; };\n\
+         template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
+         S* f() { return &C<int>::m; }\n",
+        Some(300),
+    ),
+    (
+        "tmpl_static_member_in200_espec_400",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m __attribute__((init_priority(200))); };\n\
+         template<> S C<int>::m __attribute__((init_priority(400))) {};\n\
+         S* f() { return &C<int>::m; }\n",
+        Some(400),
+    ),
+    (
+        "tmpl_static_member_in200_ool300_espec_none",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m __attribute__((init_priority(200))); };\n\
+         template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
+         template<> S C<int>::m{};\n\
+         S* f() { return &C<int>::m; }\n",
+        Some(200),
+    ),
+    (
+        "tmpl_static_member_in_none_ool300_espec_none",
+        "struct S { S(); };\n\
+         template<class T> struct C { static S m; };\n\
+         template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
+         template<> S C<int>::m{};\n\
+         S* f() { return &C<int>::m; }\n",
+        None,
+    ),
+    // Member variable templates: out-of-line definition overrides in-class.
+    (
+        "mem_var_template_in200_ool300",
+        "struct S { S(); };\n\
+         template<class T> struct C {\n\
+           template<class U> static S m __attribute__((init_priority(200)));\n\
+         };\n\
+         template<class T> template<class U>\n\
+         S C<T>::m __attribute__((init_priority(300))) {};\n\
+         S* f() { return &C<int>::m<long>; }\n",
+        Some(300),
+    ),
+    (
+        "mem_var_template_in_none_ool300",
+        "struct S { S(); };\n\
+         template<class T> struct C {\n\
+           template<class U> static S m;\n\
+         };\n\
+         template<class T> template<class U>\n\
+         S C<T>::m __attribute__((init_priority(300))) {};\n\
+         S* f() { return &C<int>::m<long>; }\n",
+        Some(300),
+    ),
+];
+
+/// WP-4239 (item 3, redeclaration order): `Cg::init_priority` matches both
+/// `clang++-22` and `clang++-19` across non-template redeclarations,
+/// non-member variable templates (taking `init_priority` solely from the
+/// pattern's first declaration, while explicit specializations follow their
+/// own redeclaration chain), member variable templates, and static data
+/// members of class templates (checking the pattern chain latest-first before
+/// an instantiation's copied in-class attribute, while explicit
+/// specializations follow their own redeclaration chain).
 #[test]
 fn wp4239_init_priority_redecl_order() {
     let d = scratch("wp4239-init-prio-redecl");
-    let cases = [
-        (
-            "two_redecls_then_def",
-            "struct S { S(); };\n\
-             extern S x __attribute__((init_priority(200)));\n\
-             extern S x __attribute__((init_priority(300)));\n\
-             S x;\n",
-            300u32,
-        ),
-        (
-            "redecl_then_def_attr",
-            "struct S { S(); };\n\
-             extern S x __attribute__((init_priority(200)));\n\
-             S x __attribute__((init_priority(300)));\n",
-            300u32,
-        ),
-        (
-            "redecl_then_def_then_redecl",
-            "struct S { S(); };\n\
-             extern S x __attribute__((init_priority(200)));\n\
-             S x;\n\
-             extern S x __attribute__((init_priority(300)));\n",
-            200u32,
-        ),
-        (
-            "static_member_override",
-            "struct S { S(); };\n\
-             struct C { static S m __attribute__((init_priority(200))); };\n\
-             S C::m __attribute__((init_priority(300)));\n",
-            300u32,
-        ),
-        (
-            "tmpl_static_member_ool_attr",
-            "struct S { S(); };\n\
-             template<class T> struct C { static S m; };\n\
-             template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
-             S* f() { return &C<int>::m; }\n",
-            300u32,
-        ),
-        (
-            "var_template_inherited",
-            "struct S { S(); };\n\
-             template<class T> S vt __attribute__((init_priority(250))) = S();\n\
-             S* f() { return &vt<int>; }\n",
-            250u32,
-        ),
-    ];
+    let check_ctors = |who: &str, name: &str, ctors: &str, expected: Option<u32>| match expected {
+        Some(p) => {
+            let needle = format!("i32 {p}, ptr @_GLOBAL__I_{p:06}");
+            assert!(ctors.contains(&needle), "{name} {who}: expected `{needle}` in `{ctors}`");
+        }
+        None => {
+            assert!(
+                !ctors.contains("@_GLOBAL__I_") && ctors.contains("i32 65535,"),
+                "{name} {who}: expected default priority 65535 (no @_GLOBAL__I_*) in `{ctors}`"
+            );
+        }
+    };
 
-    for (name, src, expected) in cases {
+    for &(name, src, expected) in WP4239_INIT_PRIORITY_CASES {
         let cpp = format!("{name}.cpp");
         std::fs::write(d.join(&cpp), src).unwrap();
-        let needle = format!("i32 {expected}, ptr @_GLOBAL__I_{expected:06}");
         for (compat, clang_bin) in [(22u32, "clang++-22"), (19u32, "clang++-19")] {
             let ll = format!("{name}_{compat}.ll");
             ok(
@@ -5784,10 +5943,7 @@ fn wp4239_init_priority_redecl_order() {
                 .lines()
                 .find(|l| l.starts_with("@llvm.global_ctors"))
                 .unwrap_or_else(|| panic!("{name} compat={compat}: missing @llvm.global_ctors"));
-            assert!(
-                ctors.contains(&needle),
-                "{name} compat={compat}: expected `{needle}` in `{ctors}`"
-            );
+            check_ctors(&format!("compat={compat}"), name, ctors, expected);
             if has_tool(clang_bin) {
                 let r = Command::new(clang_bin)
                     .args(["-std=c++23", "-S", "-emit-llvm", &cpp, "-o", "-"])
@@ -5801,10 +5957,7 @@ fn wp4239_init_priority_redecl_order() {
                     .lines()
                     .find(|l| l.starts_with("@llvm.global_ctors"))
                     .unwrap_or_else(|| panic!("{name} {clang_bin}: missing @llvm.global_ctors"));
-                assert!(
-                    c_ctors.contains(&needle),
-                    "{name} {clang_bin}: expected `{needle}` in `{c_ctors}`"
-                );
+                check_ctors(clang_bin, name, c_ctors, expected);
             }
         }
     }

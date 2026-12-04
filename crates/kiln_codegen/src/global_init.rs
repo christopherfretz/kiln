@@ -418,10 +418,19 @@ impl Cg<'_> {
     }
 
     /// The `init_priority` of variable `d` (clang
-    /// `getAttr<InitPriorityAttr>`, inherited from the latest preceding
-    /// redeclaration up to `d`, else from the pattern it was instantiated
-    /// from).
+    /// `getAttr<InitPriorityAttr>`):
+    /// - Non-template variables and explicit specializations inherit from the
+    ///   latest preceding redeclaration up to `d` (`self_and_prev`).
+    /// - Non-member variable template instantiations take the attribute solely
+    ///   from the pattern's first declaration (`first(pat)`), matching clang's
+    ///   `BuildVariableInstantiation` + `InstantiateAttrs`.
+    /// - Member variable template instantiations and instantiated static data
+    ///   members of class templates walk the pattern redeclaration chain
+    ///   latest-first before any copied in-class attribute on the
+    ///   instantiation, matching clang's out-of-line definition instantiation
+    ///   and `mergeDeclAttributes`.
     fn init_priority(&self, d: DeclId) -> Option<u32> {
+        use kiln_ast::templates::SpecKind;
         let ast = self.ast;
         let of = |r: DeclId| {
             ast.lists
@@ -430,26 +439,54 @@ impl Cg<'_> {
                 .find(|a| a.kind == AstAttr::INIT_PRIORITY)
                 .map(|a| a.a)
         };
-        if let Some(p) = ast.self_and_prev(d).find_map(of) {
-            return Some(p);
-        }
-        // Inherit from the template pattern when `d` is an instantiation
-        // (e.g. a variable template specialization or static data member of a
-        // class template), walking pattern redeclarations latest-first so a
-        // later redeclaration/definition overrides an earlier one as clang's
-        // `mergeDeclAttributes` does.
-        let mut cur = d;
-        for _ in 0..64 {
-            let Some(pat) = ast.instantiated_from(ast.first(cur)) else { break };
-            if pat == cur {
-                break;
+        let first = ast.first(d);
+
+        // Variable template specializations (including partial specializations
+        // and member variable templates).
+        if let Some((_, info)) = ast.spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                if let Some(pat) = ast.class_scope_specialization_pattern(first)
+                    && let Some(p) = ast.redecls_of(pat).find_map(of)
+                {
+                    return Some(p);
+                }
+                return ast.self_and_prev(d).find_map(of);
             }
-            if let Some(p) = ast.redecls_of(pat).find_map(of) {
-                return Some(p);
+            if let Some(pat) = ast.instantiated_from(first).filter(|&p| p != first) {
+                if ast.is_in_class_static(ast.first(pat)) {
+                    return ast.redecls_of(pat).find_map(of);
+                }
+                return of(ast.first(pat));
             }
-            cur = pat;
+            return ast.self_and_prev(d).find_map(of);
         }
-        None
+
+        // Static data members of class templates.
+        if let Some((_, info)) = ast.member_spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization
+                || ast.has_written_out_of_class_member_def(first)
+            {
+                return ast.self_and_prev(d).find_map(of);
+            }
+            let mut cur = d;
+            for _ in 0..64 {
+                let Some(pat) =
+                    ast.instantiated_from(cur).or_else(|| ast.instantiated_from(ast.first(cur)))
+                else {
+                    break;
+                };
+                if pat == cur {
+                    break;
+                }
+                if let Some(p) = ast.redecls_of(pat).find_map(of) {
+                    return Some(p);
+                }
+                cur = pat;
+            }
+            return ast.self_and_prev(d).find_map(of);
+        }
+
+        ast.self_and_prev(d).find_map(of)
     }
 
     /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
