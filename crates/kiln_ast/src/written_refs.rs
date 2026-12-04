@@ -38,8 +38,8 @@ pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
 };
-pub(crate) use ns_layout::NsLayout;
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
+pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -100,6 +100,8 @@ pub struct RefLead {
     /// whose `operator` a macro spells while its next token is written in
     /// the file (spec/ast.md §18.2.1, §18.11.1).
     pub expr: Loc,
+    /// The namespace nominated by a resolved splice specifier.
+    pub spec_namespace: Option<DeclId>,
 }
 
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
@@ -181,6 +183,11 @@ impl RefRole {
     /// The role whose `as u8` is `b` (a module image's byte).
     pub fn from_u8(b: u8) -> Option<RefRole> {
         Self::ALL.get(usize::from(b)).copied()
+    }
+
+    /// Whether this role can carry a link to the declaration it writes.
+    pub const fn supports_declared(self) -> bool {
+        matches!(self, Self::Redecl | Self::SpecTarget | Self::Elaborated)
     }
 
     /// The role as the dump spells it.
@@ -550,18 +557,19 @@ impl AdlSet {
     }
 }
 
-/// Flag on a lookup route record: all lookup routes of the selected function
-/// were computed exactly (spec/ast.md §18.16, WP-3885). Never set when a route
-/// could not be computed exactly (fail-closed).
+/// Flag on a route set: the routes required by spec/ast.md §18.16 were
+/// computed exactly. Never set when a required route is unknown.
 pub const ROUTES_COMPLETE: u8 = 1;
 
-/// One lookup route by which the selected non-member function was found
-/// (spec/ast.md §18.16, WP-3885).
+/// Lookup reported an ambiguity. A recovery declaration cannot select a route.
+pub const ROUTES_AMBIGUOUS: u8 = 2;
+
+/// One lookup route by which a written name was found (spec/ast.md §18.16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct Route {
-    /// The declaration as lookup returned it, before shadows are stripped: the
-    /// `UsingShadow` when there is one (also when the selected entity is a
-    /// specialization), else the declaration itself (first declaration).
+    /// The visible declaration as lookup returned it. When lookup found a
+    /// `UsingShadow`, this is the shadow, including when the selected entity
+    /// is a specialization.
     pub found: DeclId,
     /// Which lookup mechanism found `found`.
     pub kind: RouteKind,
@@ -581,6 +589,8 @@ pub enum RouteKind {
         scope: DeclId,
         /// The using-directive path that made `found` visible, if any.
         udir: Option<UdirPath>,
+        /// The ordered namespace steps, including all directives in `udir`.
+        path: QualPath,
     },
     /// Argument-dependent lookup in an associated namespace
     /// ([basic.lookup.argdep]/4.1): `ns` is in `adl_set.namespaces()` and is
@@ -596,6 +606,45 @@ pub enum RouteKind {
         /// The associated class declaring the hidden friend.
         class: DeclId,
     },
+    /// Qualified namespace lookup ([namespace.qual]/2).
+    Qualified {
+        /// The namespace where lookup started, with aliases resolved.
+        /// The translation unit represents the global namespace.
+        ns: DeclId,
+        /// The steps to the namespace whose lookup table held `found`.
+        path: QualPath,
+    },
+}
+
+/// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142, WP-4290).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum QualStep {
+    /// Follow this using-directive to its nominated namespace. An unnamed
+    /// namespace uses a directive with `DeclFlags::IMPLICIT`.
+    Udir(DeclId),
+    /// Enter this inline namespace from its enclosing namespace.
+    Inline(DeclId),
+    /// Enter this transparent anonymous union or nested anonymous record
+    /// ([class.union.anon]/1, WP-4290).
+    AnonRecord(DeclId),
+}
+
+/// A path interned in [`WrittenRefs`]. Resolve it with [`WrittenRefs::qual_steps`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct QualPath(Option<NonZeroU32>);
+
+impl QualPath {
+    /// The empty path. A qualified lookup found the name in its own table.
+    pub const EMPTY: Self = Self(None);
+
+    fn index(self) -> Option<usize> {
+        self.0.map(|n| (n.get() - 1) as usize)
+    }
+
+    fn from_index(index: usize) -> Self {
+        let n = u32::try_from(index + 1).expect("namespace lookup paths exhausted");
+        Self(NonZeroU32::new(n))
+    }
 }
 
 /// The using-directives through which an [`RouteKind::Ordinary`] route
@@ -629,6 +678,60 @@ pub enum RefUdirPath {
 }
 
 impl crate::Ast {
+    /// The namespace steps by which `route` reached its found declaration.
+    pub fn qual_steps(&self, route: &Route) -> &[QualStep] {
+        self.written_refs.qual_steps(route)
+    }
+
+    /// Indexes declaration identities for route selection in a finished
+    /// unit. The same declarations serve after a PCH or image restore.
+    pub fn build_route_selection_keys(&mut self) {
+        let refs = &self.written_refs;
+        if refs.route_items.is_empty() {
+            return;
+        }
+        let recorded =
+            refs.extra.iter().filter(|(_, extra)| extra.routes.is_some()).filter_map(|(&id, _)| {
+                let r = refs.get(id);
+                r.found.or(r.entity)
+            });
+        let specs =
+            refs.specs.iter().filter(|r| r.routes.is_some()).filter_map(|r| r.found.or(r.entity));
+        let substs = refs
+            .subst
+            .rows
+            .iter()
+            .filter(|r| r.routes.is_some())
+            .filter_map(|r| r.found.or(r.entity));
+        let mut keys = FxHashMap::default();
+        for raw in
+            refs.route_items.iter().map(|r| r.found).chain(recorded).chain(specs).chain(substs)
+        {
+            let d = self.strip_shadow(raw);
+            let d = self.indirect_field_leaf(d).unwrap_or(d);
+            let template = self
+                .described_template(d)
+                .or_else(|| self.spec_info(d).map(|(_, info)| info.template));
+            let key = self.first(template.unwrap_or(d));
+            if raw != key {
+                keys.insert(raw, key);
+            }
+        }
+        self.written_refs.route_selection_keys = keys;
+    }
+
+    /// The inhabiting scope and nominated namespace of a `QualStep::Udir`.
+    /// Transparent contexts are skipped and namespace reopenings use
+    /// their primary contexts.
+    pub fn using_directive_scopes(&self, dir: DeclId) -> Option<(DeclId, DeclId)> {
+        let d = self.decls.get(dir);
+        if d.kind() != crate::decl::DeclKind::UsingDirective {
+            return None;
+        }
+        let holder = self.redecl_context(d.ctx()?);
+        Some((self.primary_context(holder), self.primary_context(self.using_target(dir)?)))
+    }
+
     /// The first verified using-directive path of a written reference
     /// (WP-4004), starting with the directive active at the lookup site.
     /// An empty slice represents an absent or fail-closed path.
@@ -716,7 +819,7 @@ pub enum RouteState {
     /// No route set: the row's lookup is not one §18.16.1 covers (a
     /// qualified name, a member access, a non-call use of a name, ...).
     NotInScope,
-    /// The route set lists every route of the selected function
+    /// The route set lists every route required for this lookup
     /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
     Complete,
     /// The route set is present but a route could not be computed exactly
@@ -775,7 +878,10 @@ pub struct FoundDecl {
     /// The entity's first declaration: what a using-declaration names,
     /// or a dependent using-declarator's `UnresolvedUsingValue` member.
     pub decl: DeclId,
-    /// The using-shadow lookup found, else `decl`.
+    /// The declaration lookup actually saw at that point: the
+    /// using-shadow when found through a using-declaration, else the
+    /// visible redeclaration, matching [`Route::found`] (spec/ast.md
+    /// §18.12.3, §18.16.4).
     pub found: DeclId,
 }
 
@@ -1235,6 +1341,9 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Declarative names' written declarations, or the specialization an
+    /// explicit instantiation targets. Independent of lexical claims.
+    declared: HashMap<WrittenRefId, DeclId>,
     /// Entries of overloaded names awaiting overload resolution, by the
     /// overload set's expression.
     pending: HashMap<ExprId, WrittenRefId>,
@@ -1250,11 +1359,17 @@ pub struct WrittenRefs {
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
     route_index: HashMap<RouteSetKey, RouteSetId>,
+    /// Selection keys that differ from their raw declaration. Rebuilt from
+    /// the declaration arena when the translation unit is finished.
+    route_selection_keys: FxHashMap<DeclId, DeclId>,
     /// The interned using-directive chains of `Ordinary` routes (§18.16.4,
     /// WP-3961), by `UdirChainId` index: runs of `udir_chain_items`.
     udir_chains: Vec<UdirChainRec>,
     udir_chain_items: Vec<DeclId>,
     udir_chain_index: HashMap<Box<[DeclId]>, UdirChainId>,
+    /// Interned namespace paths, in route order (WP-4142).
+    qual_paths: Vec<Box<[QualStep]>>,
+    qual_path_index: HashMap<Box<[QualStep]>, QualPath>,
     /// Definition-time ordinary lookup routes of dependent pattern entries,
     /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
     spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
@@ -1296,7 +1411,7 @@ pub struct WrittenRefs {
     found_index: HashMap<FoundKey, FoundSetId>,
     /// Rebuilt overload sets awaiting overload resolution in an
     /// instantiation: their pattern entry and specialization.
-    spec_pending: HashMap<ExprId, (WrittenRefId, DeclId)>,
+    spec_pending: HashMap<ExprId, (WrittenRefId, PendingSpec)>,
     /// The live per-specialization entries by content, so one resolution
     /// is kept once (§18.9.1).
     spec_seen: HashMap<SpecRef, u32>,
@@ -1338,6 +1453,8 @@ pub struct WrittenRefs {
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
     colons: Vec<Loc>,
+    /// Namespace splice targets keyed by their parse-time specifier link.
+    specifier_namespaces: FxHashMap<usize, DeclId>,
     /// The declarator groups whose shared names have entries with
     /// [`REF_GROUP`] (§18.3.1), sorted by their first declaration: runs
     /// of `group_decls`.
@@ -1414,6 +1531,44 @@ struct SubstTable {
     root_spans: Vec<(u32, u32)>,
     /// The roots' slots, one contiguous run per key.
     root_slots: Vec<RootSlot>,
+    /// Per key (parallel to `keys`), its explicit delegations: start and
+    /// length in `delegations` (§18.14, WP-4245 D1a).
+    delegation_spans: Vec<(u32, u32)>,
+    /// Explicit delegation records naming sub-substitutions run by keys.
+    delegations: Vec<SubstDelegation>,
+    /// Per written declaration (first declaration or redeclaration; for
+    /// `DefaultArg`, the template parameter), its run of [`RegionSpan`]s
+    /// in `region_spans`. Presence in this map means the declaration's
+    /// region was recorded (even if its spans hold zero dependent entries).
+    regions: HashMap<DeclId, (u32, u16)>,
+    /// Contiguous runs of parse-time entry-id spans for template patterns.
+    region_spans: Vec<RegionSpan>,
+    /// Per instantiated member partial specialization `M`, its run of
+    /// [`OuterBoundEntry`] records in `outer_bound_entries` naming each
+    /// region entry bound by an enclosing class specialization and that
+    /// specialization's `DeclId` (§18.14, WP-4245 D7).
+    outer_bound: HashMap<DeclId, (u32, u32)>,
+    /// Sorted, deduplicated `(entry, enclosing_spec)` pairs for member
+    /// partial specializations.
+    outer_bound_entries: Vec<OuterBoundEntry>,
+    /// Sparse map for keys whose matched written/member declaration differs
+    /// from `key.template` (e.g. a redeclaration of a partial specialization).
+    key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// Sparse count of foreign rows (outside region spans, not `expanded`)
+    /// per key, stored only when non-zero.
+    key_foreign: HashMap<SubstKeyId, u16>,
+    /// Sparse count of key-scoped misses per key, stored only when non-zero.
+    key_misses: HashMap<SubstKeyId, u16>,
+    /// Sparse runs of region entries positively marked not-reached (e.g. via
+    /// `EmptySweep`) on a key, stored only when non-empty.
+    key_not_reached_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_not_reached_spans`.
+    key_not_reached: Vec<WrittenRefId>,
+    /// Sparse runs of multi-reach region entries whose qualifying row count
+    /// fell short of their reach count (WP-4245 D8), stored only when non-empty.
+    key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_reach_short_spans`.
+    key_reach_short: Vec<WrittenRefId>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; 4],
@@ -1577,15 +1732,26 @@ pub const SPEC_DEAD: u8 = 0x80;
 /// discarded `if constexpr` branch has no row).
 pub const SPEC_BUILTIN: u8 = 32;
 
+/// Where a rebuilt overload set's concrete resolution belongs once chosen.
+#[derive(Clone, Copy, Debug)]
+pub enum PendingSpec {
+    /// Record a row for this specialization.
+    Row(DeclId),
+    /// Record a miss with this key if no substitution row covers it.
+    Miss(DeclId),
+}
+
 /// A per-specialization row a recording site could not place
 /// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name substituted at `at` whose pattern entry it
-/// could not find. The rows of `spec` (and so of the entries of the
-/// template it specializes) are incomplete: a client reads an entry with
-/// no rows as "never substituted" only while this list is empty.
+/// resolved a dependent name at `at` that could not be recorded as a row.
+/// The rows of `spec` (and so of the entries of its template) are
+/// incomplete: a client reads an entry with no rows as "never substituted"
+/// only while this list is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
-    /// The specialization the row would have been keyed by (§18.9.2).
+    /// The row's specialization key (§18.9.2), or the nearest written
+    /// template when no specialization key exists. The translation unit
+    /// is the key when the recording site cannot identify a written owner.
     pub spec: DeclId,
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
@@ -1613,7 +1779,7 @@ pub struct SpecRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1).
     pub naming_class: Option<DeclId>,
-    /// The interned lookup names and routes of the selected function (§18.16).
+    /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`REF_UNRESOLVED`], [`REF_MEMBER`] (the entry's),
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`SPEC_BUILTIN`] (this
@@ -1710,6 +1876,156 @@ impl SubstOutcome {
     }
 }
 
+/// Sentinel value for [`SubstKey::unaccounted_raw`]: no completeness account
+/// is available for this key (e.g. its partial specialization was imported
+/// without parse-time region spans; spec/ast.md §18.14, WP-4245).
+pub const SUBST_NO_ACCOUNT: u16 = u16::MAX;
+
+/// Maximum saturating value for [`SubstKey::unaccounted`] (`0xFFFE`;
+/// `0xFFFF` is reserved for [`SUBST_NO_ACCOUNT`]).
+pub const SUBST_UNACCOUNTED_MAX: u16 = u16::MAX - 1;
+
+/// Which syntactic part of a template pattern a [`RegionSpan`] covers
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+#[non_exhaustive]
+pub enum RegionPart {
+    /// A partial specialization's template argument list.
+    Args = 0,
+    /// A non-type template parameter's type in the innermost template-head.
+    NttpType = 1,
+    /// A template template parameter's own template-parameter-list.
+    TtpParams = 2,
+    /// An alias template's defining-type-id.
+    AliasType = 3,
+    /// A template parameter's default template argument.
+    DefaultArg = 4,
+    /// A concept's constraint-expression, or a declaration's head/trailing
+    /// requires-clause or type-constraint.
+    Constraint = 5,
+}
+
+impl RegionPart {
+    /// The part of discriminant `b`.
+    pub const fn from_u8(b: u8) -> Option<RegionPart> {
+        match b {
+            0 => Some(RegionPart::Args),
+            1 => Some(RegionPart::NttpType),
+            2 => Some(RegionPart::TtpParams),
+            3 => Some(RegionPart::AliasType),
+            4 => Some(RegionPart::DefaultArg),
+            5 => Some(RegionPart::Constraint),
+            _ => None,
+        }
+    }
+
+    /// Whether this part belongs to a substitution key of `kind`.
+    pub const fn belongs_to(self, kind: SubstKind) -> bool {
+        match kind {
+            SubstKind::PartialMatch => {
+                matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::Alias => {
+                matches!(self, RegionPart::AliasType | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
+            SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
+        }
+    }
+}
+
+/// One contiguous entry-id span `[lo, hi)` of a template pattern's
+/// substitution region (spec/ast.md §18.14, WP-4245; 12 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct RegionSpan {
+    /// Inclusive lower bound (raw `WrittenRefId::index()`).
+    pub lo: u32,
+    /// Exclusive upper bound (raw `WrittenRefId::index()`).
+    pub hi: u32,
+    /// Which syntactic part of the pattern this span covers.
+    pub part: RegionPart,
+    /// Parameter position for `NttpType`/`TtpParams`, or 0 for `Args`/others.
+    pub index: u16,
+}
+
+/// Explicit delegation record persisted on a substitution key naming a
+/// sub-substitution (alias expansion, default template argument, or
+/// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
+/// WP-4245 D1a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SubstDelegation {
+    /// Kind of sub-substitution (`Alias`, `DefaultArg`, or `Satisfaction`).
+    pub kind: SubstKind,
+    /// Target template (first declaration): alias template, template owning
+    /// the default parameter, or concept/constrained declaration.
+    pub template: DeclId,
+    /// Canonical arguments of the sub-substitution.
+    pub args: ArgListId,
+    /// `DefaultArg`'s parameter (`DeclId` raw), else 0.
+    pub extra: u32,
+}
+
+impl SubstDelegation {
+    /// The key identity of the target sub-substitution.
+    pub fn identity(&self) -> SubstIdentity {
+        SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// A `DefaultArg` delegation's template parameter.
+    pub fn parameter(&self) -> Option<DeclId> {
+        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+    }
+}
+
+/// Explicit record naming a region entry of a member partial specialization
+/// bound during instantiation of an enclosing class specialization, together
+/// with that enclosing specialization's `DeclId` (spec/ast.md §18.14,
+/// WP-4245 D7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct OuterBoundEntry {
+    /// The pattern entry in the written partial's region.
+    pub entry: WrittenRefId,
+    /// The enclosing class specialization whose `specs()` row bound `entry`.
+    pub spec: DeclId,
+}
+
+/// Completeness-account payload committed alongside a [`SubstKey`]
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug)]
+pub struct SubstAccountCommit<'a> {
+    /// Stored saturating unaccounted count (`0..=0xFFFE`), or
+    /// [`SUBST_NO_ACCOUNT`] (`0xFFFF`) when no account is available.
+    pub unaccounted: u16,
+    /// Non-zero foreign row count (outside region spans, not `expanded`).
+    pub foreign: u16,
+    /// Non-zero key-scoped miss count.
+    pub misses: u16,
+    /// The matched declaration when it differs from `key.template` (e.g. a
+    /// redeclaration of a partial specialization).
+    pub region_decl: Option<DeclId>,
+    /// Explicit delegation records for sub-substitutions run by this key.
+    pub delegations: &'a [SubstDelegation],
+    /// Region entries positively marked not-reached on this key.
+    pub not_reached: &'a [WrittenRefId],
+    /// Multi-reach region entries whose qualifying rows fell short of reaches.
+    pub reach_short: &'a [WrittenRefId],
+}
+
+impl Default for SubstAccountCommit<'_> {
+    fn default() -> Self {
+        Self {
+            unaccounted: SUBST_NO_ACCOUNT,
+            foreign: 0,
+            misses: 0,
+            region_decl: None,
+            delegations: &[],
+            not_reached: &[],
+            reach_short: &[],
+        }
+    }
+}
+
 /// One completed substitution of a template pattern with concrete
 /// arguments (spec/ast.md §18.14.1; 24 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -1718,6 +2034,10 @@ pub struct SubstKey {
     pub kind: SubstKind,
     /// How it completed.
     pub outcome: SubstOutcome,
+    /// Saturating unaccounted count (`0..=0xFFFE`), or [`SUBST_NO_ACCOUNT`]
+    /// (`0xFFFF`) when no account is available (occupies the 2 padding bytes
+    /// after `outcome`, keeping `SubstKey` at 24 bytes).
+    pub(crate) unaccounted: u16,
     /// The template (first declaration): the partial specialization, the
     /// constrained declaration or concept, the template whose parameter
     /// has the default, the alias template.
@@ -1744,6 +2064,19 @@ impl SubstKey {
     #[inline]
     pub fn row_len(&self) -> u32 {
         self.rows.1
+    }
+
+    /// The saturating count of unaccounted items for this key (`0..=0xFFFE`),
+    /// or `None` when no account is available (`0xFFFF`, `unaccounted=?`).
+    #[inline]
+    pub const fn unaccounted(&self) -> Option<u16> {
+        if self.unaccounted == SUBST_NO_ACCOUNT { None } else { Some(self.unaccounted) }
+    }
+
+    /// The raw stored unaccounted field (`0xFFFF` = no account).
+    #[inline]
+    pub const fn unaccounted_raw(&self) -> u16 {
+        self.unaccounted
     }
 
     /// A `PartialMatch`'s deduced argument list.
@@ -1791,7 +2124,7 @@ pub struct SubstRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1, §18.14.2).
     pub naming_class: Option<DeclId>,
-    /// The interned lookup names and routes of the selected function (§18.16).
+    /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`SpecRef::flags`]'s bits, with [`SUBST_DEPENDENT`] and
     /// [`SUBST_EXPANDED`].
@@ -2055,6 +2388,33 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
+    /// The redeclaration, specialization or Friend declaration written at
+    /// `id`. An explicit instantiation gives the first declaration of the
+    /// specialization or member it instantiates. No link is inferred from
+    /// the referenced entity or lexical holder.
+    pub fn declared(&self, id: WrittenRefId) -> Option<DeclId> {
+        self.declared.get(&id).copied()
+    }
+
+    /// Associates a declarative entry with its written declaration.
+    pub fn set_declared(&mut self, id: WrittenRefId, declared: DeclId) {
+        if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
+            self.declared.insert(id, declared);
+        }
+    }
+
+    /// The entries in `range` with their ids, in recording order.
+    pub fn iter_range(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> + '_ {
+        let start = range.start;
+        self.slice(range)
+            .iter()
+            .enumerate()
+            .map(move |(i, r)| (WrittenRefId::from_index(start + i), r))
+    }
+
     /// The entries whose `enclosing` is `d` (an entry a declarator group
     /// shares is enclosed by the group's first declaration only; see
     /// [`holders`](Self::holders)).
@@ -2077,9 +2437,11 @@ impl WrittenRefs {
         if !self.on {
             return None;
         }
-        let tok = r.qualifier.colon().and_then(|k| self.colons.get(k).copied());
-        let spec = r.qualifier.link() == QualLink::Specifier;
-        match r.qualifier.link() {
+        let link = r.qualifier;
+        let key = link.colon();
+        let qualifier = link.link();
+        let tok = key.and_then(|k| self.colons.get(k).copied());
+        match qualifier {
             QualLink::Global => r.qualifier = RefQualifier::GLOBAL,
             QualLink::Specifier => r.qualifier = RefQualifier::SPECIFIER,
             QualLink::None | QualLink::Entry(_) => {}
@@ -2088,7 +2450,12 @@ impl WrittenRefs {
         self.push_mark(w);
         let id = WrittenRefId::from_index(self.entries.len() - 1);
         if let Some(c) = tok {
-            let (colon, spec) = if spec { (Loc::INVALID, c) } else { (c, Loc::INVALID) };
+            let (colon, spec, spec_namespace) = if qualifier == QualLink::Specifier {
+                let ns = key.and_then(|k| self.specifier_namespaces.get(&k).copied());
+                (Loc::INVALID, c, ns)
+            } else {
+                (c, Loc::INVALID, None)
+            };
             let none = Loc::INVALID;
             let l = RefLead {
                 entry: id,
@@ -2099,6 +2466,7 @@ impl WrittenRefs {
                 langle: none,
                 rangle: none,
                 expr: none,
+                spec_namespace,
             };
             self.leads.push(l);
         }
@@ -2130,6 +2498,16 @@ impl WrittenRefs {
         }
         self.colons.push(first);
         RefQualifier(GLOBAL_BIT | SPEC_BIT | k)
+    }
+
+    /// The qualifier link of a resolved namespace splice at `first`.
+    /// Entries following the specifier record the namespace `ns`.
+    pub fn specifier_link_in_namespace(&mut self, first: Loc, ns: DeclId) -> RefQualifier {
+        let link = self.specifier_link(first);
+        if let Some(key) = link.colon() {
+            self.specifier_namespaces.insert(key, ns);
+        }
+        link
     }
 
     /// Notes that entry `id` names a destructor whose `~` is at `tilde`
@@ -2172,6 +2550,11 @@ impl WrittenRefs {
         self.lead_mut(id).spec = first;
     }
 
+    /// Sets a carried entry's resolved namespace splice target (§18.10).
+    pub fn set_specifier_namespace(&mut self, id: WrittenRefId, ns: DeclId) {
+        self.lead_mut(id).spec_namespace = Some(ns);
+    }
+
     /// Sets the `<` and `>` of the template argument list after entry
     /// `id`, a friend function template specialization's name.
     pub fn set_args(&mut self, id: WrittenRefId, langle: Loc, rangle: Loc) {
@@ -2203,6 +2586,7 @@ impl WrittenRefs {
                 langle: none,
                 rangle: none,
                 expr: none,
+                spec_namespace: None,
             };
             self.leads.insert(at, l);
         }
@@ -2255,6 +2639,12 @@ impl WrittenRefs {
     /// one whose token was not recorded).
     pub fn specifier_lo(&self, id: WrittenRefId) -> Option<Loc> {
         self.lead(id).map(|l| l.spec).filter(|l| l.is_valid())
+    }
+
+    /// The namespace nominated by a resolved splice specifier before
+    /// `id`, or `None` if the specifier has no recorded namespace.
+    pub fn specifier_namespace(&self, id: WrittenRefId) -> Option<DeclId> {
+        self.lead(id)?.spec_namespace
     }
 
     /// The `<` and `>` of the template argument list written after entry
@@ -2319,10 +2709,14 @@ impl WrittenRefs {
         }
     }
 
-    /// Changes the role of entry `id` (a type name that turned out to be
-    /// a base-specifier's or mem-initializer's class name, §18.4).
+    /// Changes the role of entry `id` once its enclosing syntax gives
+    /// the type name a more specific role (§18.4).
     pub fn set_role(&mut self, id: WrittenRefId, role: RefRole) {
-        self.entries[id.index()].role = role;
+        let entry = &mut self.entries[id.index()];
+        if entry.role.supports_declared() && !role.supports_declared() {
+            self.declared.remove(&id);
+        }
+        entry.role = role;
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -2527,6 +2921,35 @@ impl WrittenRefs {
         &self.udir_chain_items[lo..lo + r.len as usize]
     }
 
+    /// Interns the recorded namespace steps, in lookup discovery order.
+    pub fn intern_qual_steps(&mut self, steps: &[QualStep]) -> QualPath {
+        if steps.is_empty() {
+            return QualPath::EMPTY;
+        }
+        if let Some(&p) = self.qual_path_index.get(steps) {
+            return p;
+        }
+        let path = QualPath::from_index(self.qual_paths.len());
+        self.qual_paths.push(steps.into());
+        self.qual_path_index.insert(steps.into(), path);
+        path
+    }
+
+    /// Resolves an interned namespace path in this table.
+    pub fn qual_path_steps(&self, path: QualPath) -> &[QualStep] {
+        path.index().map_or(&[], |i| self.qual_paths[i].as_ref())
+    }
+
+    /// The namespace steps of a route. ADL has no namespace path.
+    pub fn qual_steps(&self, route: &Route) -> &[QualStep] {
+        match route.kind {
+            RouteKind::Ordinary { path, .. } | RouteKind::Qualified { path, .. } => {
+                self.qual_path_steps(path)
+            }
+            RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. } => &[],
+        }
+    }
+
     /// The directives of path `p`, in path order (§18.16.4): one for
     /// [`UdirPath::One`], two or more for [`UdirPath::Chain`].
     pub fn udir_path<'a>(&'a self, p: &'a UdirPath) -> &'a [DeclId] {
@@ -2619,13 +3042,48 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.lookup_names_of(s))
     }
 
-    /// The lookup routes of the function selected by entry `id` (§18.16):
-    /// empty when not recorded, or when a member/built-in candidate won.
+    /// The lookup routes of entry `id` (§18.16), including all retained
+    /// candidates for qualified namespace lookup and for unqualified
+    /// lookup of a namespace name or namespace alias.
     pub fn routes(&self, id: WrittenRefId) -> &[Route] {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
 
-    /// The route flags of entry `id` ([`ROUTES_COMPLETE`], else 0).
+    /// Whether `route` from [`Self::routes`] reaches a declaration selected by
+    /// `id` in the finished unit. Ambiguity and unresolved names select
+    /// no route. A `using-decl` row selects every found declaration in its
+    /// complete, unambiguous route set (`[namespace.udecl]/1`, WP-4236).
+    /// Otherwise an exact raw declaration takes precedence when available.
+    pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
+        let r = self.get(id);
+        self.selects_route(r.role, self.route_set_id(id), r.entity, r.found, route)
+    }
+
+    fn selects_route(
+        &self,
+        role: RefRole,
+        set: Option<RouteSetId>,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        route: &Route,
+    ) -> bool {
+        let (Some(set), Some(entity)) = (set, entity) else { return false };
+        if self.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
+            return false;
+        }
+        if role == RefRole::UsingDecl {
+            return self.routes_of(set).contains(route);
+        }
+        let selected = found.unwrap_or(entity);
+        if route.found == selected {
+            return true;
+        }
+        let key = |d| self.route_selection_keys.get(&d).copied().unwrap_or(d);
+        key(route.found) == key(selected)
+            && !self.routes_of(set).iter().any(|r| r.found == selected)
+    }
+
+    /// The route flags of entry `id` ([`ROUTES_COMPLETE`], [`ROUTES_AMBIGUOUS`]).
     pub fn route_flags(&self, id: WrittenRefId) -> u8 {
         self.route_set_id(id).map_or(0, |s| self.route_flags_of(s))
     }
@@ -2896,8 +3354,9 @@ impl WrittenRefs {
     }
 
     /// The dependent entries whose found set has `d` as an element's
-    /// `decl` (a first declaration) or `found` (a using-shadow), in entry
-    /// order: with the entries naming `d` and the pattern entries of
+    /// `decl` (a first declaration) or `found` (the visible redeclaration
+    /// or using-shadow lookup saw), in entry order: with the entries
+    /// naming `d` and the pattern entries of
     /// [`specs_naming`](Self::specs_naming)`(d)`, what a rename of `d`
     /// edits (§18.12).
     pub fn entries_finding(&self, d: DeclId) -> impl Iterator<Item = WrittenRefId> + '_ {
@@ -2977,7 +3436,12 @@ impl WrittenRefs {
     /// The rebuilt overload set `x` of pattern entry `entry` awaits
     /// overload resolution in specialization `spec`.
     pub fn defer_spec(&mut self, x: ExprId, entry: WrittenRefId, spec: DeclId) {
-        self.spec_pending.insert(x, (entry, spec));
+        self.defer_spec_outcome(x, entry, PendingSpec::Row(spec));
+    }
+
+    /// As [`Self::defer_spec`], for a set with no specialization key yet.
+    pub fn defer_spec_outcome(&mut self, x: ExprId, entry: WrittenRefId, target: PendingSpec) {
+        self.spec_pending.insert(x, (entry, target));
     }
 
     /// True when a rebuilt overload set awaits resolution.
@@ -2989,7 +3453,8 @@ impl WrittenRefs {
     /// The pattern entry and specialization of the rebuilt overload set
     /// `x` while it awaits resolution.
     pub fn spec_pending_for(&self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
-        self.spec_pending.get(&x).copied()
+        let &(entry, PendingSpec::Row(spec)) = self.spec_pending.get(&x)? else { return None };
+        Some((entry, spec))
     }
 
     /// Whether the rebuilt overload set `x` awaits resolution, for a
@@ -2998,8 +3463,15 @@ impl WrittenRefs {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
     }
 
-    /// Takes the pending resolution of `x` (it is being resolved).
+    /// Takes the pending specialization row of `x` (it is being resolved).
     pub fn take_spec_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
+        let pair = self.spec_pending_for(x)?;
+        self.spec_pending.remove(&x);
+        Some(pair)
+    }
+
+    /// Takes the pending resolution of `x`, including unresolved row ownership.
+    pub fn take_spec_outcome(&mut self, x: ExprId) -> Option<(WrittenRefId, PendingSpec)> {
         if self.spec_pending.is_empty() { None } else { self.spec_pending.remove(&x) }
     }
 
@@ -3012,6 +3484,37 @@ impl WrittenRefs {
     /// Takes the keyed half of the pending resolution of `x`.
     pub fn take_subst_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
+    }
+
+    /// Removes pending overload-set entries `exprs` belonging to `scope`
+    /// (used when a discarded pack probe is truncated).
+    pub fn prune_subst_pending(&mut self, exprs: &[ExprId], scope: ScopeRef) {
+        if self.subst.pending.is_empty() {
+            return;
+        }
+        for &x in exprs {
+            if self
+                .subst
+                .pending
+                .get(&x)
+                .is_some_and(|&(_, s)| s.index == scope.index && s.serial == scope.serial)
+            {
+                self.subst.pending.remove(&x);
+            }
+        }
+    }
+
+    /// Counts pending overload-set entries still awaiting resolution for
+    /// `scope` (and removes them when the scope closes).
+    pub fn drain_subst_pending_for(&mut self, scope: ScopeRef) -> usize {
+        if self.subst.pending.is_empty() {
+            return 0;
+        }
+        let before = self.subst.pending.len();
+        self.subst
+            .pending
+            .retain(|_, &mut (_, s)| !(s.index == scope.index && s.serial == scope.serial));
+        before - self.subst.pending.len()
     }
 
     /// Remembers that resolving the overload set `x` made the keyed row
@@ -3145,6 +3648,20 @@ impl WrittenRefs {
         self.specs.len() as u32
     }
 
+    /// Raw length of `specs` (including dropped rows), for capturing
+    /// member-partial `outer_bound` slices.
+    #[inline]
+    pub fn spec_len_raw(&self) -> usize {
+        self.specs.len()
+    }
+
+    /// Slice of raw `specs` rows added since `before` (caller checks
+    /// `flags & SPEC_DEAD == 0`).
+    #[inline]
+    pub fn specs_raw_since(&self, before: usize) -> &[SpecRef] {
+        self.specs.get(before..).unwrap_or(&[])
+    }
+
     /// Drops the entries recorded since `mark` whose specialization
     /// `drop` selects (a SFINAE substitution's, §18.9.3).
     pub fn drop_specs_since(&mut self, mark: u32, drop: impl Fn(DeclId) -> bool) {
@@ -3233,6 +3750,11 @@ impl WrittenRefs {
     /// A per-specialization entry's lookup routes (§18.16).
     pub fn spec_routes(&self, r: &SpecRef) -> &[Route] {
         r.routes.map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// [`Self::route_selected`] for a route of a per-specialization entry.
+    pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
@@ -3656,6 +4178,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
+        self.declared.retain(|id, d| id.index() < n && d.index() <= m.decls);
         if n >= self.entries.len() {
             return;
         }
@@ -3705,17 +4228,41 @@ impl WrittenRefs {
     /// instantiation, whose holder is the pattern's, and keeps it, as does
     /// a row pinned by [`Self::pin_token_less_since`].
     pub fn claim(&mut self, m: RefMark, d: DeclId) {
-        let start = m.entries as usize;
-        for r in self.entries.iter_mut().skip(start) {
-            if r.enclosing.is_none_or(|e| e.index() <= m.decls) {
-                r.enclosing = Some(d);
+        let entries_end = self.entries.len();
+        let tl_end = self.token_less.len();
+        self.claim_range(
+            m.entries as usize..entries_end,
+            m.token_less as usize..tl_end,
+            m.decls,
+            d,
+        );
+    }
+
+    /// Declaration `d` claims entries in `entries` and token-less rows in
+    /// `token_less` whose enclosing/holder declaration existed at `decls`
+    /// (used by [`Self::claim`] and for pre-annotated lookahead scopes,
+    /// WP-4149).
+    pub fn claim_range(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: DeclId,
+    ) {
+        let entry_end = entries.end.min(self.entries.len());
+        if entries.start < entry_end {
+            for r in &mut self.entries[entries.start..entry_end] {
+                if r.enclosing.is_none_or(|e| e.index() <= decls) {
+                    r.enclosing = Some(d);
+                }
             }
         }
-        for i in m.token_less as usize..self.token_less.len() {
+        let tl_end = token_less.end.min(self.token_less.len());
+        for i in token_less.start..tl_end {
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD != 0
                 || r.spec.is_some()
-                || r.holder.is_some_and(|e| e.index() > m.decls)
+                || r.holder.is_some_and(|e| e.index() > decls)
                 || r.holder == Some(d)
                 || self.token_less_pinned.binary_search(&(i as u32)).is_ok()
             {
@@ -3839,10 +4386,12 @@ impl WrittenRefs {
             return None;
         }
         let sz = size_of::<WrittenRef>() as u64;
+        let declared = (size_of::<(WrittenRefId, DeclId)>() as u64) * 2;
         let pend = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
         let colon = size_of::<Loc>() as u64;
+        let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
         let (prov_live, prov_reserved) = self.provenance_mem();
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
@@ -3855,10 +4404,12 @@ impl WrittenRefs {
             "written_refs",
             self.entries.len() as u64,
             self.entries.len() as u64 * sz
+                + self.declared.len() as u64 * declared
                 + self.pending.len() as u64 * pend
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.colons.len() as u64 * colon
+                + self.specifier_namespaces.len() as u64 * spec_ns
                 + prov_live
                 + spec_live
                 + found_live
@@ -3868,10 +4419,12 @@ impl WrittenRefs {
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr,
             self.entries.capacity() as u64 * sz
+                + self.declared.capacity() as u64 * declared
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.colons.capacity() as u64 * colon
+                + self.specifier_namespaces.capacity() as u64 * spec_ns
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
@@ -3890,7 +4443,7 @@ impl WrittenRefs {
     pub fn spec_mem(&self) -> (u64, u64) {
         let row = size_of::<SpecRef>() as u64;
         let node = (size_of::<(PatternNode, WrittenRefId)>() as u64) * 2;
-        let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
+        let pend = (size_of::<(ExprId, (WrittenRefId, PendingSpec))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
@@ -3935,19 +4488,29 @@ impl WrittenRefs {
         let rname = size_of::<DeclName>() as u64;
         let ritem = size_of::<Route>() as u64;
         let rkey = (size_of::<(RouteSetKey, RouteSetId)>() as u64) * 2;
+        let selection = (size_of::<(DeclId, DeclId)>() as u64) * 2;
         let rlists = self.route_names.len() as u64 * rname
             + self.route_items.len() as u64 * ritem
             + self.udir_chain_items.len() as u64 * 4;
         let rchain = size_of::<UdirChainRec>() as u64;
         let chain_key_bytes = (size_of::<(Box<[DeclId]>, UdirChainId)>() as u64) * 2;
+        let qpath = size_of::<Box<[QualStep]>>() as u64;
+        let qkey = (size_of::<(Box<[QualStep]>, QualPath)>() as u64) * 2;
+        let qsteps = 2
+            * size_of::<QualStep>() as u64
+            * self.qual_paths.iter().map(|path| path.len() as u64).sum::<u64>();
         let live = self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
             + lists
             + self.route_sets.len() as u64 * rset
             + self.route_index.len() as u64 * rkey
+            + self.route_selection_keys.len() as u64 * selection
             + self.udir_chains.len() as u64 * rchain
             + self.udir_chain_index.len() as u64 * chain_key_bytes
+            + self.qual_paths.len() as u64 * qpath
+            + self.qual_path_index.len() as u64 * qkey
+            + qsteps
             + 2 * rlists;
         let reserved = self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
@@ -3958,15 +4521,20 @@ impl WrittenRefs {
             + self.route_names.capacity() as u64 * rname
             + self.route_items.capacity() as u64 * ritem
             + self.route_index.capacity() as u64 * rkey
+            + self.route_selection_keys.capacity() as u64 * selection
             + self.udir_chains.capacity() as u64 * rchain
             + self.udir_chain_items.capacity() as u64 * 4
             + self.udir_chain_index.capacity() as u64 * chain_key_bytes
+            + self.qual_paths.capacity() as u64 * qpath
+            + self.qual_path_index.capacity() as u64 * qkey
+            + qsteps
             + rlists;
         (live, reserved)
     }
 
     /// The dump's first lines: the sources whose names were not recorded
     /// (§18.10.3).
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     fn dump_unrecorded(&self, sm: &SourceManager, out: &mut String) {
         for u in &self.unrecorded {
             match u {
@@ -4083,6 +4651,7 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
@@ -4154,7 +4723,11 @@ impl WrittenRefs {
             .iter()
             .map(|m| {
                 let mut l = format!("spec-miss  {} spec=", pos(m.at));
-                Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                if m.spec == ast.tu {
+                    l.push_str("(translation unit)");
+                } else {
+                    Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                }
                 l.push('\n');
                 l
             })
@@ -4262,6 +4835,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -4364,6 +4938,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         // (another file's name, line, column): the main file first.
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let key = |d: DeclId| match sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -4569,7 +5144,7 @@ impl WrittenRefs {
                 out.push(',');
             }
             match r.kind {
-                RouteKind::Ordinary { scope, udir } => {
+                RouteKind::Ordinary { scope, udir, path } => {
                     out.push_str("ord(");
                     dump_adl_decl(scope, ast, pos, decl, out);
                     if let Some(p) = &udir {
@@ -4585,6 +5160,17 @@ impl WrittenRefs {
                             out.push_str(&pos(ast.decls.get(u).loc()));
                         }
                     }
+                    if self.qual_steps(r).iter().any(|step| !matches!(step, QualStep::Udir(_))) {
+                        self.dump_qual_path(path, ast, names, pos, out);
+                    }
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+                RouteKind::Qualified { ns, path } => {
+                    out.push_str("qual(");
+                    dump_adl_decl(ns, ast, pos, decl, out);
+                    self.dump_qual_path(path, ast, names, pos, out);
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
                     out.push(')');
@@ -4602,6 +5188,46 @@ impl WrittenRefs {
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
                     out.push(')');
+                }
+            }
+        }
+    }
+
+    fn dump_qual_path(
+        &self,
+        path: QualPath,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        for (i, &step) in self.qual_path_steps(path).iter().enumerate() {
+            out.push_str(if i == 0 { ",steps=" } else { ">" });
+            match step {
+                QualStep::Udir(dir) => {
+                    out.push_str("udir:");
+                    if let Some(target) = ast.using_target(dir) {
+                        names.write_decl_name(target, true, out);
+                    }
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(dir).loc()));
+                }
+                QualStep::Inline(ns) => {
+                    out.push_str("inline:");
+                    names.write_decl_name(ns, true, out);
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(ns).loc()));
+                }
+                QualStep::AnonRecord(rec) => {
+                    let tag = match ast.decls.record(rec).map(|r| r.tag) {
+                        Some(crate::decl::TagKind::Union) => "union",
+                        Some(crate::decl::TagKind::Class) => "class",
+                        _ => "struct",
+                    };
+                    out.push_str("anon:");
+                    out.push_str(tag);
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(rec).loc()));
                 }
             }
         }
@@ -4930,9 +5556,8 @@ mod tests {
     }
 
     /// Stage 6 (spec/ast.md §18.13, WP-2820): the two roles round trip by
-    /// byte, the closing token of a `[`/`(` entry is kept beside it (the
-    /// lead row grows to 20 bytes, the entry stays 28) and the rewritten
-    /// and reversed flags print on the entry's line.
+    /// byte. The lead row keeps the closing token of a `[`/`(` entry,
+    /// and the rewritten and reversed flags print on the entry's line.
     #[test]
     fn operator_entries_keep_their_close_and_flags() {
         for r in RefRole::ALL {
@@ -4955,7 +5580,7 @@ mod tests {
         let mut out = String::new();
         dump_rewrite_flags(REF_REWRITTEN | REF_REVERSED, &mut out);
         assert_eq!(out, " rewritten reversed");
-        assert_eq!(size_of::<RefLead>(), 32);
+        assert_eq!(size_of::<RefLead>(), 36);
         assert_eq!(size_of::<WrittenRef>(), 28);
     }
 
@@ -5162,6 +5787,53 @@ mod tests {
         let t = WrittenRefs::default();
         assert_eq!(t.provenance_mem(), (0, 0));
         assert_eq!(t.adl_set_count(), 0);
+    }
+
+    #[test]
+    fn namespace_steps_intern_in_order() {
+        let mut table = WrittenRefs::default();
+        let ns = DeclId::new(2);
+        let steps = [
+            QualStep::Udir(DeclId::new(3)),
+            QualStep::Inline(DeclId::new(4)),
+            QualStep::AnonRecord(DeclId::new(6)),
+        ];
+        let path = table.intern_qual_steps(&steps);
+        assert_eq!(table.intern_qual_steps(&steps), path);
+        assert_ne!(table.intern_qual_steps(&[steps[1], steps[0], steps[2]]), path);
+        assert_eq!(table.intern_qual_steps(&[]), QualPath::EMPTY);
+        let route = Route { found: DeclId::new(5), kind: RouteKind::Qualified { ns, path } };
+        assert_eq!(table.qual_steps(&route), &steps);
+    }
+
+    #[test]
+    fn route_selection_prefers_raw_declarations_and_ignores_ambiguity() {
+        let mut refs = WrittenRefs::default();
+        refs.set_on(true);
+        let first = DeclId::new(2);
+        let later = DeclId::new(3);
+        let ns = DeclId::new(4);
+        let id = refs.push(WrittenRef { entity: Some(first), ..entry(None) }).unwrap();
+        refs.route_selection_keys.insert(later, first);
+        let earlier_route =
+            Route { found: first, kind: RouteKind::Qualified { ns, path: QualPath::EMPTY } };
+        let later_route = Route { found: later, ..earlier_route };
+        let routes = [earlier_route, later_route];
+
+        let redeclared = refs.intern_routes(&[], &[later_route], ROUTES_COMPLETE);
+        refs.set_routes(id, redeclared);
+        assert!(refs.route_selected(id, &later_route));
+        assert_eq!(refs.get(id).found, None);
+
+        let selected = refs.intern_routes(&[], &routes, ROUTES_COMPLETE);
+        refs.set_routes(id, selected);
+        assert!(refs.route_selected(id, &earlier_route));
+        assert!(!refs.route_selected(id, &later_route));
+
+        let ambiguous = refs.intern_routes(&[], &routes, ROUTES_COMPLETE | ROUTES_AMBIGUOUS);
+        refs.set_routes(id, ambiguous);
+        assert!(refs.routes_complete(id));
+        assert!(refs.routes(id).iter().all(|r| !refs.route_selected(id, r)));
     }
 
     fn spec_row(entry: WrittenRefId, spec: u32, entity: u32) -> SpecRef {

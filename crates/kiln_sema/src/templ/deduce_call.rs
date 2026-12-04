@@ -9,7 +9,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
-use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeView};
+use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -156,7 +156,7 @@ impl Sema<'_, '_> {
                     let mut sub = Substituter::new(s, levels);
                     sub.partial_pack = Some(partial);
                     if expansion {
-                        let _ = sub.expand_pattern_at(None, |sub| sub.ty(t, loc));
+                        let _ = sub.expand_type_pattern(t, loc, None, false, |sub| sub.ty(t, loc));
                     } else {
                         let _ = sub.ty(t, loc);
                     }
@@ -205,7 +205,11 @@ impl Sema<'_, '_> {
         // default template arguments and constraints record rows keyed by
         // the template itself: a substitution that succeeds keeps them
         // (spec/ast.md §18.9.2).
-        let keep_own = kind == FrameKind::MetaSubstitution;
+        // A non-template guide's alias check also keeps its written
+        // alias template as the owner because there is no specialization.
+        let keep_own = kind == FrameKind::MetaSubstitution
+            || (kind == FrameKind::DeducedArgSubstitution
+                && self.kind_of(ft) == DeclKind::TypeAliasTemplate);
         self.in_sfinae_frame(kind, ft, args, loc, held, keep_own, f)
     }
 
@@ -576,7 +580,7 @@ impl Sema<'_, '_> {
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
                     let r = sub.with_written_scope(scope, |sub| {
-                        sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                        sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
                     r?;
@@ -584,7 +588,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 match sub.with_written_scope(scope, |sub| {
-                    sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                    sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(e) => {
                         for t in e {
@@ -748,6 +752,7 @@ impl Sema<'_, '_> {
         }
         stat_step!("explicit");
         let mut explicit_cap = crate::templ::NttpCapture::default();
+        let mut explicit_checked = 0usize;
         if !written.is_empty() {
             #[cfg(feature = "op-stats")]
             let _te = crate::templ::deduce_stats::timer("step-explicit");
@@ -785,6 +790,7 @@ impl Sema<'_, '_> {
                     let mut wi = 0usize;
                     for (i, &parm) in params.iter().enumerate() {
                         let Some(&w) = written.get(wi) else { break };
+                        explicit_checked = i + 1;
                         let prior: Vec<TemplateArg> = d.args[..i].to_vec();
                         // An expanded parameter pack takes one argument per
                         // element type ([temp.variadic]/5).
@@ -1318,13 +1324,22 @@ impl Sema<'_, '_> {
                     }
                 }
                 // [temp.deduct.general]/5: a deduced non-type argument
-                // whose parameter's type uses a defaulted parameter
-                // (`template<class T = void, typename T::type M>`) is
-                // converted to that type once it is substituted (clang
-                // `ConvertDeducedTemplateArgument`; WP-1471).
-                if defaulted
+                // whose parameter's type is dependent or instantiation-
+                // dependent (`template<class T = void, typename T::type M>`,
+                // `template<class T, void_t<typename T::Nope> *P>`; CWG
+                // 1558, WP-1471, WP-4191) has its parameter type
+                // substituted once prior arguments are known (clang
+                // `ConvertDeducedTemplateArgument`).
+                if (defaulted || j >= explicit_checked)
                     && self.kind_of(p) == DeclKind::NonTypeTemplateParm
-                    && self.ast.decls.get(p).ty().is_some_and(|t| self.ast.types.is_dependent(t))
+                    && self.ast.decls.get(p).ty().is_some_and(|t| {
+                        self.is_instantiation_dependent_type(t)
+                            && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
+                            && !matches!(
+                                self.ast.types.view(self.ast.types.desugar_top(t).ty()),
+                                TypeView::Auto { .. }
+                            )
+                    })
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
@@ -1359,6 +1374,40 @@ impl Sema<'_, '_> {
                 // deduced is deduced as empty.
                 let l = self.ast.types.arg_list(&[]);
                 d.args[j] = TemplateArg::pack(l);
+                // [temp.deduct.general]/5, CWG 1558 (WP-4191): an empty
+                // non-type parameter pack whose declared type is dependent
+                // or instantiation-dependent (`template<class T,
+                // void_t<typename T::Nope> *...Ps> int f(T)`) still has
+                // its type substituted during deduction (clang
+                // `SubstTemplateParameterList`).
+                if self.kind_of(p) == DeclKind::NonTypeTemplateParm
+                    && self.ast.decls.get(p).ty().is_some_and(|t| {
+                        self.is_instantiation_dependent_type(t)
+                            && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
+                    })
+                {
+                    let prior: Vec<TemplateArg> = d.args[..j].to_vec();
+                    let shown = self.ast.types.arg_list(&prior);
+                    let r = self.in_sfinae_frame(
+                        FrameKind::DeducedArgSubstitution,
+                        ft,
+                        Some(shown),
+                        loc,
+                        &mut held,
+                        true,
+                        |s| s.nttp_type(ft, depth, p, &prior, loc),
+                    );
+                    match r {
+                        None => return Err(DeductionFailure::new(Tdk::InstantiationDepth, d)),
+                        Some((Ok(_), Ok(()))) => {}
+                        Some((_, failed)) => {
+                            let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
+                            f.args = Some(shown);
+                            f.diag = failed.err().flatten();
+                            return Err(f);
+                        }
+                    }
+                }
                 continue;
             }
             let Some(def) = self.template_default(p) else {
@@ -1535,26 +1584,43 @@ impl Sema<'_, '_> {
                     f.args = Some(sugared);
                     return Err(f);
                 }
-                // [over.match.class.deduct]/3: a guide formed for an alias
-                // template is constrained on the alias template's
-                // arguments being deducible from its return type.
-                if let Some(&(alias, rhs)) = self.templ.ctad_alias.get(&ft) {
+                // [over.match.class.deduct]/3: check the inherited and
+                // current alias deducibility constraints in that order.
+                if self.templ.ctad_alias.contains_key(&ft) {
                     let ty = self.ast.decls.get(spec).ty().unwrap_or(QualType::ERROR);
                     let ret = self
                         .ast
                         .types
                         .proto(ty)
                         .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret);
-                    if !self.alias_deducible(alias, rhs, ret) {
-                        let at = self.ast.decls.get(ft).loc();
-                        let n = self.decl_name_str(self.ast.decls.get(alias).name());
-                        let why = self
-                            .diag(DiagId::note_alias_not_deducible, at)
-                            .arg(n)
-                            .arg(self.ty_arg(ret));
-                        let mut f = DeductionFailure::new(Tdk::ConstraintsNotSatisfied, d);
+                    for (alias, rhs) in self.alias_guide_constraints(ft) {
+                        let Err(failure) =
+                            self.check_alias_guide_deducibility(alias, rhs, ret, Some(spec), loc)
+                        else {
+                            continue;
+                        };
+                        let at = self.alias_guide_loc(alias);
+                        let (tdk, diag) = if let Some(error) = failure {
+                            if self.clang_compat < 22 {
+                                (Tdk::SubstitutionFailure, *error)
+                            } else {
+                                let message = format!(": {}", error.message_at(self.clang_compat));
+                                let why = self
+                                    .diag(DiagId::note_substituted_constraint_ill_formed, at)
+                                    .arg(message);
+                                (Tdk::ConstraintsNotSatisfied, why)
+                            }
+                        } else {
+                            let n = self.decl_name_str(self.ast.decls.get(alias).name());
+                            let why = self
+                                .diag(DiagId::note_alias_not_deducible, at)
+                                .arg(n)
+                                .arg(self.alias_guide_failed_type(alias, ret));
+                            (Tdk::ConstraintsNotSatisfied, why)
+                        };
+                        let mut f = DeductionFailure::new(tdk, d);
                         f.args = (!self.ast.types.args(sugared).is_empty()).then_some(sugared);
-                        f.diag = Some(why);
+                        f.diag = Some(diag);
                         return Err(f);
                     }
                 }
@@ -2752,10 +2818,7 @@ impl Sema<'_, '_> {
         }
         let explicit = self.set_explicit_args(set);
         if explicit.is_some_and(|l| {
-            self.ast
-                .types
-                .arg_list_flags(l)
-                .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
+            self.ast.types.arg_list_flags(l).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
         }) {
             return None;
         }

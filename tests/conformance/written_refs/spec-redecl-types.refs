@@ -49,6 +49,7 @@
 24:32-24:33  type  'X' -> (dependent) q=24:29 in=fd@24:34
 24:32-24:33  type  'X' -> S::X@11:19 spec=fd<S>@24:34
 24:37-24:38  type  'T' -> T@24:17 in=(anonymous)@24:38
+24:34-24:36  redecl  'fd' -> fd@23:34 in=fd@24:34
 25:29-25:30  nns  'T' -> T@25:17 in=vt@25:34
 25:32-25:33  type  'X' -> (dependent) q=25:29 in=vt@25:34
 25:32-25:33  type  'X' -> S::X@11:19 spec=vt<S>@25:34

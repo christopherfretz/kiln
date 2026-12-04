@@ -1,0 +1,195 @@
+15:33-15:34  nns  'R' -> R@14:17 in=std::coroutine_traits::promise_type@15:9
+15:36-15:48  type  'promise_type' -> (dependent) q=15:33 in=std::coroutine_traits::promise_type@15:9
+15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, Ready>@14:39
+15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, const (lambda at expansion-stmt-coroutine.cpp:81:14) &>@14:39
+15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, const (lambda at expansion-stmt-coroutine.cpp:92:14) &>@14:39
+15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task>@14:39
+18:20-18:36  spec-target  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@18:20
+19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:20 in=std::coroutine_handle<>::from_address@19:27 how=injected
+22:27-22:43  redecl  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@22:27
+22:46-22:62  base  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@22:27 how=injected
+23:10-23:26  type  'coroutine_handle' -> std::coroutine_handle@22:27 in=std::coroutine_handle::from_address@23:27 how=injected
+29:22-29:25  nns  'std' -> std@13:11 in=(anonymous)@29:45 routes=ord(::->std@13:11)
+29:27-29:43  template  'coroutine_handle' -> std::coroutine_handle@17:34 q=29:22 in=(anonymous)@29:45 routes=qual(std@13:11->std::coroutine_handle@22:27)
+35:22-35:25  nns  'std' -> std@13:11 in=(anonymous)@35:45 routes=ord(::->std@13:11)
+35:27-35:43  template  'coroutine_handle' -> std::coroutine_handle@17:34 q=35:22 in=(anonymous)@35:45 routes=qual(std@13:11->std::coroutine_handle@22:27)
+41:5-41:9  type  'Task' -> Task@39:8 in=Task::promise_type::get_return_object@41:10 how=injected
+42:5-42:10  type  'Ready' -> Ready@27:8 in=Task::promise_type::initial_suspend@42:11
+43:5-43:10  type  'Ready' -> Ready@27:8 in=Task::promise_type::final_suspend@43:11
+49:1-49:5  type  'Task' -> Task@39:8 in=coro_first_in_expansion@49:6
+51:28-51:33  type  'Ready' -> Ready@27:8 in=coro_first_in_expansion@49:6
+51:37-51:47  type  'OtherReady' -> OtherReady@33:8 in=coro_first_in_expansion@49:6
+52:5-52:6  expr  'n' -> n@50:7 in=coro_first_in_expansion@49:6
+52:19-52:21  expr  'aw' -> aw@51:22 in=coro_first_in_expansion@49:6
+52:10-52:18  operator  'co_await' -> (dependent) in=coro_first_in_expansion@49:6 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+52:10-52:18  operator  'co_await' -> (builtin) spec=coro_first_in_expansion@49:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none search=operator co_await:member+unqualified+adl()
+52:10-52:18  operator  'co_await' -> (builtin) spec=coro_first_in_expansion@49:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+52:7-52:9  operator  '+=' -> (dependent) in=coro_first_in_expansion@49:6 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+52:7-52:9  operator  '+=' -> (builtin) spec=coro_first_in_expansion@49:6 how=builtin routes=none
+54:13-54:14  expr  'n' -> n@50:7 in=coro_first_in_expansion@49:6
+57:1-57:5  type  'Task' -> Task@39:8 in=coro_before_expansion@57:6
+58:20-58:25  type  'Ready' -> Ready@27:8 in=n@58:7
+58:11-58:19  operator  'co_await' -> (builtin) in=n@58:7 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+59:28-59:33  type  'Ready' -> Ready@27:8 in=coro_before_expansion@57:6
+59:37-59:47  type  'OtherReady' -> OtherReady@33:8 in=coro_before_expansion@57:6
+60:5-60:6  expr  'n' -> n@58:7 in=coro_before_expansion@57:6
+60:19-60:21  expr  'aw' -> aw@59:22 in=coro_before_expansion@57:6
+60:10-60:18  operator  'co_await' -> (dependent) in=coro_before_expansion@57:6 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+60:10-60:18  operator  'co_await' -> (builtin) spec=coro_before_expansion@57:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none search=operator co_await:member+unqualified+adl()
+60:10-60:18  operator  'co_await' -> (builtin) spec=coro_before_expansion@57:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+60:7-60:9  operator  '+=' -> (dependent) in=coro_before_expansion@57:6 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+60:7-60:9  operator  '+=' -> (builtin) spec=coro_before_expansion@57:6 how=builtin routes=none
+62:13-62:14  expr  'n' -> n@58:7 in=coro_before_expansion@57:6
+66:1-66:5  type  'Task' -> Task@39:8 in=dep_coro_expansion@66:6
+66:25-66:26  type  'A' -> A@65:17 in=a@66:27
+68:28-68:29  expr  'a' -> a@66:27 in=dep_coro_expansion@66:6
+68:31-68:41  type  'OtherReady' -> OtherReady@33:8 in=dep_coro_expansion@66:6
+69:5-69:6  expr  'n' -> n@67:7 in=dep_coro_expansion@66:6
+69:19-69:21  expr  'aw' -> aw@68:22 in=dep_coro_expansion@66:6
+69:10-69:18  operator  'co_await' -> (dependent) in=dep_coro_expansion@66:6 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+69:10-69:18  operator  'co_await' -> (builtin) spec=dep_coro_expansion<Ready>@66:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none search=operator co_await:member+unqualified+adl()
+69:10-69:18  operator  'co_await' -> (builtin) spec=dep_coro_expansion<Ready>@66:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+69:7-69:9  operator  '+=' -> (dependent) in=dep_coro_expansion@66:6 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+69:7-69:9  operator  '+=' -> (builtin) spec=dep_coro_expansion<Ready>@66:6 how=builtin routes=none
+71:13-71:14  expr  'n' -> n@67:7 in=dep_coro_expansion@66:6
+74:1-74:5  type  'Task' -> Task@39:8 in=use_dep@74:6
+74:16-74:34  expr  'dep_coro_expansion' -> dep_coro_expansion<Ready>@66:6 found=dep_coro_expansion@66:6 in=use_dep@74:6 how=both adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=ord(::->dep_coro_expansion@66:6),adl-ns(::->dep_coro_expansion@66:6)
+74:35-74:40  type  'Ready' -> Ready@27:8 in=use_dep@74:6
+80:28-80:33  type  'Ready' -> Ready@27:8 in=lam@79:6
+80:37-80:47  type  'OtherReady' -> OtherReady@33:8 in=lam@79:6
+81:15-81:17  expr  'aw' -> aw@80:22 in=c@81:10
+81:24-81:28  type  'Task' -> Task@39:8 in=lam()::(lambda)::operator()@81:14
+82:24-82:26  expr  'aw' -> aw@80:22 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11
+82:15-82:23  operator  'co_await' -> (dependent) in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+82:15-82:23  operator  'co_await' -> (builtin) spec=lam@79:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none search=operator co_await:member+unqualified+adl()
+82:15-82:23  operator  'co_await' -> (builtin) spec=lam@79:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+83:17-83:18  expr  'r' -> (lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 in=lam()::(lambda)::operator()@81:14
+85:11-85:12  expr  'c' -> c@81:10 in=lam@79:6
+85:12-85:13  operator  '(' -> (dependent) close=85:13 in=lam@79:6 search=operator():per-instantiation(member,conversions)
+85:12-85:13  operator  '(' -> lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member routes=none search=operator():member+conversions
+90:11-90:12  type  'T' -> T@89:17 in=(anonymous)@90:12
+91:28-91:33  type  'Ready' -> Ready@27:8 in=tlam@90:6
+91:37-91:47  type  'OtherReady' -> OtherReady@33:8 in=tlam@90:6
+92:15-92:17  expr  'aw' -> aw@91:22 in=c@92:10
+92:24-92:28  type  'Task' -> Task@39:8 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14
+93:24-93:26  expr  'aw' -> aw@91:22 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 would-be-dep
+93:15-93:23  operator  'co_await' -> (dependent) in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+93:15-93:23  operator  'co_await' -> (builtin) spec=tlam<int>@90:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none search=operator co_await:member+unqualified+adl()
+93:15-93:23  operator  'co_await' -> (builtin) spec=tlam<int>@90:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+94:17-94:18  expr  'r' -> (lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14
+96:11-96:12  expr  'c' -> c@92:10 in=tlam@90:6
+96:12-96:13  operator  '(' -> (dependent) close=96:13 in=tlam@90:6 search=operator():per-instantiation(member,conversions)
+96:12-96:13  operator  '(' -> tlam(int)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member routes=none search=operator():member+conversions
+101:3-101:6  expr  'lam' -> lam@79:6 in=use_lams@100:6 adl-ns= routes=ord(::->lam@79:6)
+102:3-102:7  expr  'tlam' -> tlam<int>@90:6 found=tlam@90:6 in=use_lams@100:6 adl-ns= routes=ord(::->tlam@90:6)
+token-less  20:43  builtin-conversion -> (builtin) in=std::coroutine_handle<>::address@20:9 how=builtin
+token-less  49:6  builtin-conversion -> (builtin) in=coro_first_in_expansion@49:6 how=builtin
+token-less  49:6  operator-new -> operator new@? in=coro_first_in_expansion@49:6 how=qualified
+token-less  49:6  operator-delete -> operator delete@? in=coro_first_in_expansion@49:6 how=qualified
+token-less  49:6  operator-co-await -> (builtin) in=coro_first_in_expansion@49:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  49:6  await-ready -> Ready::await_ready@28:8 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  await-suspend -> Ready::await_suspend@29:8 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  await-resume -> Ready::await_resume@30:7 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  promise-get-return-object -> Task::promise_type::get_return_object@41:10 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  promise-initial-suspend -> Task::promise_type::initial_suspend@42:11 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  promise-final-suspend -> Task::promise_type::final_suspend@43:11 in=coro_first_in_expansion@49:6 how=member
+token-less  49:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@45:10 in=coro_first_in_expansion@49:6 how=member
+token-less  52:10  operator-co-await -> (builtin) in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none
+token-less  52:10  operator-co-await -> (builtin) in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  52:10  await-ready -> OtherReady::await_ready@34:8 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:10  await-ready -> Ready::await_ready@28:8 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:10  await-suspend -> OtherReady::await_suspend@35:8 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:10  await-suspend -> Ready::await_suspend@29:8 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:10  await-resume -> OtherReady::await_resume@36:7 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:10  await-resume -> Ready::await_resume@30:7 in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=member
+token-less  52:19  builtin-conversion -> (builtin) in=coro_first_in_expansion@49:6 spec=coro_first_in_expansion@49:6 how=builtin
+token-less  54:3  promise-return-value -> Task::promise_type::return_value@44:10 in=coro_first_in_expansion@49:6 how=member
+token-less  57:6  builtin-conversion -> (builtin) in=coro_before_expansion@57:6 how=builtin
+token-less  57:6  operator-new -> operator new@? in=coro_before_expansion@57:6 how=qualified
+token-less  57:6  operator-delete -> operator delete@? in=coro_before_expansion@57:6 how=qualified
+token-less  57:6  operator-co-await -> (builtin) in=coro_before_expansion@57:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  57:6  await-ready -> Ready::await_ready@28:8 in=coro_before_expansion@57:6 how=member
+token-less  57:6  await-suspend -> Ready::await_suspend@29:8 in=coro_before_expansion@57:6 how=member
+token-less  57:6  await-resume -> Ready::await_resume@30:7 in=coro_before_expansion@57:6 how=member
+token-less  57:6  promise-get-return-object -> Task::promise_type::get_return_object@41:10 in=coro_before_expansion@57:6 how=member
+token-less  57:6  promise-initial-suspend -> Task::promise_type::initial_suspend@42:11 in=coro_before_expansion@57:6 how=member
+token-less  57:6  promise-final-suspend -> Task::promise_type::final_suspend@43:11 in=coro_before_expansion@57:6 how=member
+token-less  57:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@45:10 in=coro_before_expansion@57:6 how=member
+token-less  58:11  operator-co-await -> (builtin) in=n@58:7 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  58:11  await-ready -> Ready::await_ready@28:8 in=n@58:7 how=member
+token-less  58:11  await-suspend -> Ready::await_suspend@29:8 in=n@58:7 how=member
+token-less  58:11  await-resume -> Ready::await_resume@30:7 in=n@58:7 how=member
+token-less  58:20  builtin-conversion -> (builtin) in=n@58:7 how=builtin
+token-less  60:10  operator-co-await -> (builtin) in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none
+token-less  60:10  operator-co-await -> (builtin) in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  60:10  await-ready -> OtherReady::await_ready@34:8 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:10  await-ready -> Ready::await_ready@28:8 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:10  await-suspend -> OtherReady::await_suspend@35:8 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:10  await-suspend -> Ready::await_suspend@29:8 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:10  await-resume -> OtherReady::await_resume@36:7 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:10  await-resume -> Ready::await_resume@30:7 in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=member
+token-less  60:19  builtin-conversion -> (builtin) in=coro_before_expansion@57:6 spec=coro_before_expansion@57:6 how=builtin
+token-less  62:3  promise-return-value -> Task::promise_type::return_value@44:10 in=coro_before_expansion@57:6 how=member
+token-less  66:6  builtin-conversion -> (builtin) in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=builtin
+token-less  66:6  operator-new -> operator new@? in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=qualified
+token-less  66:6  operator-delete -> operator delete@? in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=qualified
+token-less  66:6  operator-co-await -> (builtin) in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  66:6  await-ready -> Ready::await_ready@28:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  await-suspend -> Ready::await_suspend@29:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  await-resume -> Ready::await_resume@30:7 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  promise-get-return-object -> Task::promise_type::get_return_object@41:10 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  promise-initial-suspend -> Task::promise_type::initial_suspend@42:11 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  promise-final-suspend -> Task::promise_type::final_suspend@43:11 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  66:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@45:10 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  operator-co-await -> (builtin) in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none
+token-less  69:10  operator-co-await -> (builtin) in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  69:10  await-ready -> OtherReady::await_ready@34:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  await-ready -> Ready::await_ready@28:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  await-suspend -> OtherReady::await_suspend@35:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  await-suspend -> Ready::await_suspend@29:8 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  await-resume -> OtherReady::await_resume@36:7 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:10  await-resume -> Ready::await_resume@30:7 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  69:19  builtin-conversion -> (builtin) in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=builtin
+token-less  71:3  promise-return-value -> Task::promise_type::return_value@44:10 in=dep_coro_expansion@66:6 spec=dep_coro_expansion<Ready>@66:6 how=member
+token-less  81:14  builtin-conversion -> (builtin) in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=builtin
+token-less  81:14  operator-new -> operator new@? in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=qualified
+token-less  81:14  operator-delete -> operator delete@? in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=qualified
+token-less  81:14  operator-co-await -> (builtin) in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  81:14  await-ready -> Ready::await_ready@28:8 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  await-suspend -> Ready::await_suspend@29:8 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  await-resume -> Ready::await_resume@30:7 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  promise-get-return-object -> Task::promise_type::get_return_object@41:10 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  promise-initial-suspend -> Task::promise_type::initial_suspend@42:11 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  promise-final-suspend -> Task::promise_type::final_suspend@43:11 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  81:14  promise-unhandled-exception -> Task::promise_type::unhandled_exception@45:10 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  82:15  operator-co-await -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none
+token-less  82:15  operator-co-await -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  82:15  await-ready -> OtherReady::await_ready@34:8 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:15  await-ready -> Ready::await_ready@28:8 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:15  await-suspend -> OtherReady::await_suspend@35:8 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:15  await-suspend -> Ready::await_suspend@29:8 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:15  await-resume -> OtherReady::await_resume@36:7 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:15  await-resume -> Ready::await_resume@30:7 in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=member
+token-less  82:24  builtin-conversion -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:81:14)::r@82:11 spec=lam@79:6 how=builtin
+token-less  83:7  promise-return-value -> Task::promise_type::return_value@44:10 in=lam()::(lambda)::operator()@81:14 spec=lam@79:6 how=member
+token-less  92:14  builtin-conversion -> (builtin) in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=builtin
+token-less  92:14  operator-new -> operator new@? in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=qualified
+token-less  92:14  operator-delete -> operator delete@? in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=qualified
+token-less  92:14  operator-co-await -> (builtin) in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  92:14  await-ready -> Ready::await_ready@28:8 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  await-suspend -> Ready::await_suspend@29:8 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  await-resume -> Ready::await_resume@30:7 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  promise-get-return-object -> Task::promise_type::get_return_object@41:10 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  promise-initial-suspend -> Task::promise_type::initial_suspend@42:11 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  promise-final-suspend -> Task::promise_type::final_suspend@43:11 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  92:14  promise-unhandled-exception -> Task::promise_type::unhandled_exception@45:10 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member
+token-less  93:15  operator-co-await -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=builtin adl-ns=:: adl-cls=OtherReady@33:8 adl-bring=::<-OtherReady@33:8 routes=none
+token-less  93:15  operator-co-await -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  93:15  await-ready -> OtherReady::await_ready@34:8 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:15  await-ready -> Ready::await_ready@28:8 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:15  await-suspend -> OtherReady::await_suspend@35:8 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:15  await-suspend -> Ready::await_suspend@29:8 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:15  await-resume -> OtherReady::await_resume@36:7 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:15  await-resume -> Ready::await_resume@30:7 in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=member
+token-less  93:24  builtin-conversion -> (builtin) in=(lambda at expansion-stmt-coroutine.cpp:92:14)::r@93:11 spec=tlam<int>@90:6 how=builtin
+token-less  94:7  promise-return-value -> Task::promise_type::return_value@44:10 in=tlam(type-parameter-0-0)::(lambda)::operator()@92:14 spec=tlam<int>@90:6 how=member

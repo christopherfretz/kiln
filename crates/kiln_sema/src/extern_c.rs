@@ -153,7 +153,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let c = !is_internal && self.enclosing_linkage_lang(self.ctx) == Some(LinkageLang::C);
-        let global = self.ast.enclosing_namespace(self.ctx) == self.ast.tu;
+        let global = self.ast.enclosing_namespace_by_ctx(self.ctx) == self.ast.tu;
         if !c && (!global || self.in_template()) {
             return None;
         }
@@ -424,9 +424,7 @@ impl Sema<'_, '_> {
                     ) {
                         return;
                     }
-                    if crate::target::size_align(&self.ast, ty, self.abi())
-                        .is_none_or(|(s, _)| s != 0)
-                    {
+                    if self.query_type_size_align_ref(ty).is_none_or(|(s, _)| s != 0) {
                         return;
                     }
                     if !self.is_extern_c_pod_type(ty, 0) {

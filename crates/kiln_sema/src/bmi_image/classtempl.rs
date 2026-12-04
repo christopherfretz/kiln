@@ -51,6 +51,9 @@ pub(super) struct PartialHead {
     tloc: u32,
     langle: u32,
     rangle: u32,
+    /// Closing angle of the specialization's template-id (`NONE` when
+    /// the written argument range was not recorded).
+    arg_end: u32,
     params: Vec<u32>,
 }
 
@@ -237,6 +240,11 @@ impl Writer<'_, '_, '_> {
                 tloc: self.loc(list.template_loc)?,
                 langle: self.loc(list.l_angle)?,
                 rangle: self.loc(list.r_angle)?,
+                arg_end: self
+                    .s
+                    .partial_arg_scope(d, kiln_source::Loc::INVALID)
+                    .and_then(|scope| self.loc(scope.limit).ok())
+                    .unwrap_or(NONE),
                 params,
             };
             let written = self.written_args(d, &out, false);
@@ -669,6 +677,7 @@ pub(super) fn encode_class_specs(w: &mut Wr, s: &ClassSpecs) {
                 w.u32(h.tloc);
                 w.u32(h.langle);
                 w.u32(h.rangle);
+                w.u32(h.arg_end);
                 w.len(h.params.len());
                 for &p in &h.params {
                     w.u32(p);
@@ -701,13 +710,13 @@ pub(super) fn decode_class_specs(r: &mut Rd) -> Res<ClassSpecs> {
         let head = match r.u8()? {
             0 => None,
             1 => {
-                let (tloc, langle, rangle) = (r.u32()?, r.u32()?, r.u32()?);
+                let (tloc, langle, rangle, arg_end) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
                 let k = r.count(4)?;
                 let mut params = Vec::with_capacity(k);
                 for _ in 0..k {
                     params.push(r.u32()?);
                 }
-                Some(PartialHead { tloc, langle, rangle, params })
+                Some(PartialHead { tloc, langle, rangle, arg_end, params })
             }
             _ => return bad("bad class template specialization"),
         };
@@ -737,7 +746,7 @@ pub(super) fn decode_class_specs(r: &mut Rd) -> Res<ClassSpecs> {
 /// The section's locations, for the decoder's offset check.
 pub(super) fn class_spec_locs(img: &Image, offs: &mut Vec<u32>) {
     for h in img.cspecs.specs.iter().filter_map(|c| c.head.as_ref()) {
-        offs.extend([h.tloc, h.langle, h.rangle]);
+        offs.extend([h.tloc, h.langle, h.rangle, h.arg_end]);
     }
 }
 
@@ -908,6 +917,7 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().class_partial_spec(h, tmpl, list, al, tag),
             };
+            self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return p;
         }
@@ -984,6 +994,7 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().var_partial_spec(h, tmpl, list, al, ty, vspec),
             };
+            self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return Some(p);
         }

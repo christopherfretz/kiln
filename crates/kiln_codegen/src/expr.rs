@@ -4374,9 +4374,24 @@ impl Cg<'_> {
     /// clang `EmitCallExpr`; an aggregate result is written to `dest`.
     pub(crate) fn emit_call(&mut self, e: ExprId, dest: Option<Addr>) -> R<Option<V>> {
         let outer = self.f.call_loc.replace(self.begin_loc(e));
+        let outer_expr = self.f.call_expr_loc.replace(self.call_report_loc(e));
         let r = self.emit_call_inner(e, dest);
         self.f.call_loc = outer;
+        self.f.call_expr_loc = outer_expr;
         r
+    }
+
+    /// Where the back end reports call `e` of a function with an
+    /// `ErrorAttr` (clang `getExprLoc`): a member call at the member's
+    /// name, an operator call at its operator, another call where it
+    /// begins.
+    pub(crate) fn call_report_loc(&self, e: ExprId) -> kiln_source::Loc {
+        let ast = self.ast;
+        match ast.exprs.get(e).kind() {
+            ExprKind::CXXMemberCallExpr => ast.exprs.get(ast.exprs.member_call_callee(e)).loc(),
+            ExprKind::CXXOperatorCallExpr => ast.exprs.get(e).loc(),
+            _ => self.begin_loc(e),
+        }
     }
 
     fn emit_call_inner(&mut self, e: ExprId, dest: Option<Addr>) -> R<Option<V>> {

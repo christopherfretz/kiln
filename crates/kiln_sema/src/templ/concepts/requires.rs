@@ -50,7 +50,11 @@ impl Substituter<'_, '_, '_> {
             fr.sfinae = Some(true);
         }
         self.sema.push_sfinae_state();
+        let saved_failed_nns = self.failed_nns.take();
+        let saved_expr_nns = self.subst_expr_nns.take();
         let r = f(self);
+        self.failed_nns = saved_failed_nns;
+        self.subst_expr_nns = saved_expr_nns;
         let st = self.sema.pop_sfinae_state();
         self.sema.pop_inst_frame();
         let failed = if st.errors > 0 { Err(st.first) } else { Ok(()) };
@@ -88,7 +92,8 @@ impl Substituter<'_, '_, '_> {
                 // retained level (§7.2, `requires(T... t, U... u)` in a
                 // member template with only `T` known).
                 let r = self.sfinae(body, n.loc(), |s| {
-                    s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
+                    s.expand_type_pattern(pat, n.loc(), None, false, |s| s.element_ty(pat, n.loc()))
+                        .ok()
                 });
                 match r {
                     Some((Some(Expansion::Elements(v)), Ok(()))) => {
@@ -255,6 +260,7 @@ impl Substituter<'_, '_, '_> {
             if !ok && new_params.iter().any(|&p| dep_param(self, p)) { &[] } else { &new_params };
         let x = self.sema.builder().requires_expr(rq.body, kept, &[], QualType::BOOL, at, rbrace);
         let _ = self.sema.ast.exprs.set_satisfied(x, ok);
+        self.sema.record_requires_answer(ok);
         if !ok {
             let id = self.sema.inst.concepts.push(Satisfaction { ok, records: recs });
             self.sema.inst.concepts.expr_sat.insert(x, id);
@@ -487,7 +493,10 @@ impl Substituter<'_, '_, '_> {
                     return None;
                 }
                 if let Some(c) = constraint {
-                    return self.return_type_requirement(c, x, recs).then_some(done).flatten();
+                    return self
+                        .return_type_requirement(body, c, x, recs)
+                        .then_some(done)
+                        .flatten();
                 }
                 done
             }
@@ -603,7 +612,13 @@ impl Substituter<'_, '_, '_> {
     /// `{ x } -> C<args>` ([expr.prim.req.compound]/1.3): `C<decltype((x)),
     /// args>` must be satisfied. `c` is the pattern's
     /// immediately-declared constraint.
-    fn return_type_requirement(&mut self, c: ExprId, x: ExprId, recs: &mut Vec<SatRecord>) -> bool {
+    fn return_type_requirement(
+        &mut self,
+        body: DeclId,
+        c: ExprId,
+        x: ExprId,
+        recs: &mut Vec<SatRecord>,
+    ) -> bool {
         let n = *self.sema.ast.exprs.get(c);
         let (Some(concept), Some(l)) = (DeclId::from_raw(n.a()), ArgListId::from_raw(n.b())) else {
             return true;
@@ -616,22 +631,26 @@ impl Substituter<'_, '_, '_> {
             ValueCategory::XValue => self.sema.ast.types.rvalue_ref_to(xn.ty()),
             ValueCategory::PRValue => xn.ty(),
         };
-        let mut args = Vec::with_capacity(written.len());
-        args.push(TemplateArg::ty(ty));
-        // A pack expansion among them (`-> C<P...>`) expands to its
-        // elements (§7.2).
-        for &a in written.iter().skip(1) {
-            match self.expand_arg(a, loc) {
-                Ok(Some(xs)) => args.extend(xs),
-                Ok(None) => match self.template_arg(a, loc) {
-                    Ok(a) => args.push(a),
-                    Err(SubstFail) => return false,
-                },
-                Err(SubstFail) => return false,
+        let sub = |s: &mut Self| -> Option<ExprId> {
+            let mut args = Vec::with_capacity(written.len());
+            args.push(TemplateArg::ty(ty));
+            // A pack expansion among them (`-> C<P...>`) expands to its
+            // elements (§7.2).
+            for &a in written.iter().skip(1) {
+                match s.expand_arg(a, loc) {
+                    Ok(Some(xs)) => args.extend(xs),
+                    Ok(None) => args.push(s.template_arg(a, loc).ok()?),
+                    Err(SubstFail) => return None,
+                }
             }
-        }
-        let list = self.sema.ast.types.arg_list(&args);
-        let Ok(e) = self.sema.build_concept_id(concept, list, &[], loc) else { return false };
+            let list = s.sema.ast.types.arg_list(&args);
+            s.sema.build_concept_id(concept, list, &[], loc).ok()
+        };
+        let Some((Some(e), Ok(()))) =
+            self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, sub)
+        else {
+            return false;
+        };
         if self.sema.ast.exprs.satisfied(e) != Some(false) {
             return true;
         }

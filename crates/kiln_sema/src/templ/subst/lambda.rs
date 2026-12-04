@@ -225,7 +225,8 @@ impl Substituter<'_, '_, '_> {
                 // as a pack when the expansion stays unexpanded.
                 let (i, style) = self.init_capture_init(v)?;
                 let name = self.sema.ast.decls.get(v).name().as_ident().map(|s| (s, c.loc));
-                let elems = match self.expand_pattern_at(Some(c.ellipsis), |s| {
+                let pats = [crate::templ::pack_empty::PackPattern::Expr(i)];
+                let elems = match self.expand_patterns(&pats, Some(c.ellipsis), false, |s| {
                     s.initializer(i, style)?.ok_or(SubstFail)
                 })? {
                     Expansion::Elements(xs) => {
@@ -410,13 +411,7 @@ impl Substituter<'_, '_, '_> {
         // context an error in it is an error, under an exception
         // specification frame. (clang 22 still treats it as a
         // substitution failure; outside SFINAE nothing changes.)
-        let dependent = matches!(
-            self.sema.ast.types.exc_spec(&p),
-            kiln_ast::types::ExcSpec::NoexceptExpr {
-                value: kiln_ast::types::NoexceptValue::Dependent(_),
-                ..
-            } | kiln_ast::types::ExcSpec::DependentNoexcept(_)
-        );
+        let dependent = self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(&p));
         let framed = dependent
             && self.sema.inst.stack.is_sfinae()
             && self.sema.push_inst_frame(FrameKind::ExceptionSpec, call_op, call_op, loc);
@@ -437,6 +432,9 @@ impl Substituter<'_, '_, '_> {
         // The trailing requires-clause, unsubstituted (checked through
         // `member_constraints`).
         d.trailing_requires = self.sema.ast.templates.trailing_requires.get(call_op).copied();
+        if let Some(&(l, _)) = self.sema.inst.concepts.placeholder_locs.get(&call_op) {
+            d.trailing_constraint = l;
+        }
         d.chunks.push(Chunk::Function {
             params,
             variadic: info.variadic(),
@@ -489,11 +487,21 @@ impl Substituter<'_, '_, '_> {
     /// in `new` ([expr.prim.lambda.capture]/17).
     pub(crate) fn seed_init_captures(&mut self, entity: kiln_ast::DeclId) {
         let Some((pat, new)) = self.sema.constraint_lambda_captures(entity) else { return };
+        self.map_init_captures_pair(pat, new);
+    }
+
+    /// Maps the init-capture variables of pattern call operator `pat` to
+    /// those of `new` when they belong to different closures. Already-mapped
+    /// entries stay.
+    fn map_init_captures_pair(&mut self, pat: kiln_ast::DeclId, new: kiln_ast::DeclId) {
         let (Some(lp), Some(ln)) =
             (self.sema.lambda_of_call_op(pat), self.sema.lambda_of_call_op(new))
         else {
             return;
         };
+        if lp == ln {
+            return;
+        }
         let inits = |s: &Self, l| -> Vec<(kiln_ast::DeclId, bool)> {
             let caps = &s.sema.ast.exprs.lambdas.get(l).captures;
             caps.iter()
@@ -522,7 +530,7 @@ impl Substituter<'_, '_, '_> {
         }
         for (o, n) in map {
             if !matches!(n, DeclOrPack::Decl(d) if d == o) {
-                self.locals.insert(o, n);
+                self.locals.entry(o).or_insert(n);
             }
         }
     }
@@ -541,12 +549,21 @@ impl Substituter<'_, '_, '_> {
         let Some(&(pat, _)) = self.sema.inst.concepts.member_constraints.get(&entity) else {
             return;
         };
-        let function_of = |s: &Self, d: kiln_ast::DeclId| match s.sema.kind_of(d) {
+        self.seed_enclosing_from(pat, entity);
+    }
+
+    /// Walks `(pat, inst)` outward in lockstep while their enclosing
+    /// declarations correspond and differ, registering enclosing pattern/
+    /// instantiated classes in [`Self::pairs`], mapping enclosing function
+    /// parameters and lambda init-captures into [`Self::locals`], and
+    /// recording enclosing functions in [`Self::enclosing_fns`] for lazy
+    /// local-declaration lookup (WP-3953, WP-4097).
+    pub(crate) fn seed_enclosing_from(&mut self, pat: kiln_ast::DeclId, inst: kiln_ast::DeclId) {
+        let unwrap_tmpl = |s: &Self, d: kiln_ast::DeclId| match s.sema.kind_of(d) {
             DeclKind::FunctionTemplate => s.sema.templated_function(d),
-            k if k.is_function() => Some(d),
-            _ => None,
+            _ => Some(d),
         };
-        let (Some(mut p), Some(mut n)) = (function_of(self, pat), function_of(self, entity)) else {
+        let (Some(mut p), Some(mut n)) = (unwrap_tmpl(self, pat), unwrap_tmpl(self, inst)) else {
             return;
         };
         if p == n {
@@ -559,23 +576,37 @@ impl Substituter<'_, '_, '_> {
             }
             Some(c)
         };
+        let mut class_pairs = Vec::new();
         loop {
             let child_n = n;
             let (Some(pc), Some(nc)) = (parent_skip_req(self, p), parent_skip_req(self, n)) else {
-                return;
+                break;
             };
             (p, n) = (pc, nc);
             if self.sema.kind_of(p) != self.sema.kind_of(n) {
-                return;
+                break;
+            }
+            if self.sema.kind_of(p) == DeclKind::CXXRecord && p != n {
+                class_pairs.push((p, n));
             }
             if self.sema.kind_of(p).is_function() {
                 if p != n {
                     self.map_enclosing_params(p, n);
+                    self.map_init_captures_pair(p, n);
                 }
                 self.enclosing_fns.push((p, n, child_n));
             }
             if p == n {
-                return;
+                break;
+            }
+        }
+        for &(pc, nc) in class_pairs.iter().rev() {
+            if !self.pairs.iter().any(|&(a, _)| a == pc) {
+                self.map_context(pc, nc);
+            }
+            let first = self.sema.ast.first(pc);
+            if first != pc && !self.pairs.iter().any(|&(a, _)| a == first) {
+                self.map_context(first, nc);
             }
         }
     }
@@ -735,8 +766,9 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Maps pattern function `p`'s parameters to those of `n`, a
-    /// specialization of it: one to one, a trailing pack to the
-    /// parameters it expanded to. Parameters already mapped stay.
+    /// specialization (or rebuilt pattern) of it: one to one for non-packs and
+    /// retained packs, and a pack to the slice of parameters its expansion
+    /// produced. Parameters already mapped stay.
     fn map_enclosing_params(&mut self, p: kiln_ast::DeclId, n: kiln_ast::DeclId) {
         let params = |s: &Self, f: kiln_ast::DeclId| -> Vec<kiln_ast::DeclId> {
             s.sema
@@ -754,22 +786,32 @@ impl Substituter<'_, '_, '_> {
                 .param(d)
                 .is_some_and(|x| x.flags & kiln_ast::decl::ParamData::PACK != 0)
         };
-        let lead = match pp.split_last() {
-            Some((&last, lead))
-                if is_pack(self, last) && !lead.iter().any(|&d| is_pack(self, d)) =>
-            {
-                if np.len() < lead.len() {
-                    return;
-                }
-                let elems = self.sema.ast.lists.push(&np[lead.len()..]);
-                self.locals.entry(last).or_insert(DeclOrPack::Pack(elems));
-                lead.len()
-            }
-            _ if pp.len() == np.len() && !pp.iter().any(|&d| is_pack(self, d)) => pp.len(),
-            _ => return,
+        let packs = pp.iter().filter(|&&d| is_pack(self, d)).count();
+        let extra = (np.len() + packs).saturating_sub(pp.len());
+        let lens: Vec<Option<usize>> = if packs > 1 {
+            pp.iter()
+                .map(|&d| if is_pack(self, d) { self.param_pack_len(d) } else { None })
+                .collect()
+        } else {
+            Vec::new()
         };
-        for (&o, &x) in pp.iter().zip(&np).take(lead) {
-            self.locals.entry(o).or_insert(DeclOrPack::Decl(x));
+        let mut j = 0;
+        for (k, &a) in pp.iter().enumerate() {
+            let retained = np.get(j).is_some_and(|&b| is_pack(self, b));
+            let len = match lens.get(k) {
+                Some(&len) => len,
+                None if is_pack(self, a) && packs == 1 && !retained => Some(extra),
+                None => None,
+            };
+            if let Some(len) = len {
+                let end = (j + len).min(np.len());
+                let elems = self.sema.ast.lists.push(&np[j..end]);
+                self.locals.entry(a).or_insert(DeclOrPack::Pack(elems));
+                j = end;
+            } else if let Some(&b) = np.get(j) {
+                self.locals.entry(a).or_insert(DeclOrPack::Decl(b));
+                j += 1;
+            }
         }
     }
 

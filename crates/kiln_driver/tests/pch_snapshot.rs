@@ -1070,6 +1070,158 @@ mod behaviour {
         assert!(!d.join("if.h.pch").exists());
     }
 
+    /// WP-4111: open `#pragma clang optimize off`, templates defined inside
+    /// `optimize off`, and `#pragma comment(lib, ...)` in a PCH prefix carry
+    /// across the PCH boundary in both snapshot PCH and replay PCH
+    /// (`-fno-kiln-pch-snapshot`), matching clang 19 and 22.
+    #[test]
+    fn pragma_optimize_and_comment_carried_across_pch() {
+        let d = scratch("opt_pch");
+        write(
+            &d,
+            &[
+                (
+                    "p.h",
+                    "#pragma comment(lib, \"from_pch\")\n\
+                     #pragma clang optimize off\n\
+                     template<typename T> T pch_tmpl_off(T x) { return x + 1; }\n\
+                     #pragma clang optimize on\n\
+                     inline int pch_fn_on(int x) { return x + 2; }\n\
+                     #pragma clang optimize off\n\
+                     inline int pch_fn_off(int x) { return x + 3; }\n",
+                ),
+                (
+                    "m.cpp",
+                    "#pragma comment(lib, \"from_tu\")\n\
+                     int after_pch_still_off(int x) { return x + 10; }\n\
+                     #pragma clang optimize on\n\
+                     int after_pch_turned_on(int x) {\n\
+                         return pch_tmpl_off(x) + pch_fn_on(x) + pch_fn_off(x) + after_pch_still_off(x);\n\
+                     }\n",
+                ),
+            ],
+        );
+        produce(&d, &["-std=c++20", "-O2"], "c++-header", "p.h", "p.pch");
+        let out = |extra: &[&str], f: &str| {
+            let mut a = vec![
+                "-std=c++20",
+                "-O2",
+                "-Xclang",
+                "-disable-llvm-passes",
+                "-include-pch",
+                "p.pch",
+                "-S",
+                "-emit-llvm",
+                "m.cpp",
+                "-o",
+                f,
+            ];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), extra.is_empty(), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+        let (rl, sl) = (out(&["-fno-kiln-pch-snapshot"], "r.ll"), out(&[], "s.ll"));
+        assert_eq!(sl, rl);
+        // Verify dependent-libraries metadata from both PCH and main TU.
+        assert!(sl.contains("!llvm.dependent-libraries = !{"), "{sl}");
+        assert!(sl.contains("!{!\"from_pch\"}"), "{sl}");
+        assert!(sl.contains("!{!\"from_tu\"}"), "{sl}");
+        // Verify optnone attribute assignment per function.
+        let attr_map: std::collections::HashMap<String, String> = sl
+            .lines()
+            .filter(|l| l.starts_with("attributes #"))
+            .map(|l| (l.split_whitespace().nth(1).unwrap().to_owned(), l.to_owned()))
+            .collect();
+        let has_optnone = |sym: &str| -> bool {
+            let def = sl
+                .lines()
+                .find(|l| l.starts_with("define ") && l.contains(sym))
+                .unwrap_or_else(|| panic!("missing definition for {sym} in:\n{sl}"));
+            let grp = def.split_whitespace().rfind(|w| w.starts_with('#')).unwrap();
+            let attrs = &attr_map[grp];
+            attrs.contains("optnone") && attrs.contains("noinline")
+        };
+        assert!(has_optnone("@_Z19after_pch_still_offi"), "{sl}");
+        assert!(!has_optnone("@_Z19after_pch_turned_oni"), "{sl}");
+        assert!(has_optnone("@_Z12pch_tmpl_offIiET_S0_"), "{sl}");
+        assert!(!has_optnone("@_Z9pch_fn_oni"), "{sl}");
+        assert!(has_optnone("@_Z10pch_fn_offi"), "{sl}");
+    }
+
+    /// WP-4111: an open `#pragma clang optimize off` in an imported C++20
+    /// module interface does NOT leak into the importer (across BMI image,
+    /// kind 1, and kind 2), while exported templates defined inside
+    /// `optimize off` in the module instantiate with `optnone` / `noinline`.
+    #[test]
+    fn pragma_optimize_isolated_across_module_import() {
+        let d = scratch("opt_mod");
+        write(
+            &d,
+            &[
+                (
+                    "m.cppm",
+                    "export module m;\n\
+                     #pragma clang optimize off\n\
+                     export int mf() { return 1; }\n\
+                     export template<typename T> T mt(T x) { return x + 1; }\n",
+                ),
+                (
+                    "u.cpp",
+                    "import m;\n\
+                     int uf(int x) { return mf() + mt(x); }\n",
+                ),
+            ],
+        );
+        for (label, extra) in [
+            ("image", &[][..]),
+            ("kind1", &["-fkiln-bmi-kind=1"][..]),
+            ("kind2", &["-fkiln-bmi-kind=2"][..]),
+        ] {
+            let pcm = format!("m_{label}.pcm");
+            let mut pre = vec!["-std=c++20", "-O2", "--precompile", "m.cppm", "-o", &pcm];
+            pre.extend_from_slice(extra);
+            let p = kiln(&d, &pre);
+            assert_eq!(p.code, 0, "{label}: {}", p.stderr);
+            let mf = format!("-fmodule-file=m={pcm}");
+            let ll = format!("u_{label}.ll");
+            let u = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-O2",
+                    "-Xclang",
+                    "-disable-llvm-passes",
+                    &mf,
+                    "-S",
+                    "-emit-llvm",
+                    "u.cpp",
+                    "-o",
+                    &ll,
+                ],
+            );
+            assert_eq!(u.code, 0, "{label}: {}", u.stderr);
+            let ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+            let attr_map: std::collections::HashMap<String, String> = ir
+                .lines()
+                .filter(|l| l.starts_with("attributes #"))
+                .map(|l| (l.split_whitespace().nth(1).unwrap().to_owned(), l.to_owned()))
+                .collect();
+            let has_optnone = |sym: &str| -> bool {
+                let def = ir
+                    .lines()
+                    .find(|l| l.starts_with("define ") && l.contains(sym))
+                    .unwrap_or_else(|| panic!("{label}: missing {sym} in:\n{ir}"));
+                let grp = def.split_whitespace().rfind(|w| w.starts_with('#')).unwrap();
+                let attrs = &attr_map[grp];
+                attrs.contains("optnone") && attrs.contains("noinline")
+            };
+            assert!(!has_optnone("@_Z2ufi"), "{label}:\n{ir}");
+            assert!(has_optnone("@_ZW1m2mtIiET_S1_"), "{label}:\n{ir}");
+        }
+    }
+
     /// The `-MD` list (spec/driver.md "Dependency output"): with
     /// `-include-pch`, the PCH's input files and then the main file, by
     /// replay and by snapshot alike, as clang lists them; with `-include`,

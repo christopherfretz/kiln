@@ -511,6 +511,8 @@ sema_dtor_typedef_name = WarningError [DtorTypedef] (2) "destructor cannot be de
 sema_dtor_undeclared_name = Error (1) "undeclared identifier '{0}' in destructor name";
 sema_dtor_variadic = Error (0) "destructor cannot be variadic";
 sema_duplicate_asm_operand_name = Error (1) "duplicate use of asm operand name \"{0}\"";
+// clang `warn_duplicate_attribute` (`mergeErrorAttr`; WP-4308).
+sema_duplicate_attribute = Warning [IgnoredAttributes] (1) "attribute '{0}' is already applied with different arguments";
 sema_duplicate_case = Error (1) "duplicate case value '{0}'";
 sema_duplicate_member = Error (1) "duplicate member '{0}'";
 sema_duplicate_target_attribute = Warning [IgnoredAttributes] (1) "duplicate '{0}' in the 'target' attribute string; 'target' attribute ignored";

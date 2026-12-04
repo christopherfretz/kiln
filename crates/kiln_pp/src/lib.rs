@@ -33,6 +33,7 @@ mod ifeval;
 mod include;
 mod localtime;
 mod lookups;
+mod macro_history;
 mod macros;
 mod modules;
 mod name_gate;
@@ -50,7 +51,10 @@ mod snap;
 pub mod state;
 mod tok;
 
-pub use builtin::{Builtin, FeatureQueries, NoFeatures, TargetQuery};
+pub use builtin::{
+    Builtin, BuiltinPositionClass, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
+    StatefulBuiltinKind, TargetQuery,
+};
 pub use callbacks::{
     FileChange, ModuleFileRead, NoCallbacks, PpCallbacks, PragmaInfo, PragmaIntroducer,
     PragmaMessageKind,
@@ -69,17 +73,22 @@ pub use include::{
 pub use lookups::{Found, Lookup, LookupForm, LookupLog, Trust};
 pub use macros::{AttrMacro, MacroDef, MacroTable};
 pub use modules::{
-    DirectiveKind, DirectiveParts, ImageImport, ModuleDirective, ModuleOptions, StdModuleCache,
-    StdModuleFile, has_module_lines, header_unit_key, header_unit_key_in,
+    DirectiveKind, DirectiveParts, ImageImport, LoadedBmi, ModuleDirective, ModuleOptions,
+    StdModuleCache, StdModuleFile, has_module_lines, header_unit_key, header_unit_key_in,
 };
 pub use options::{
     ClangCompat, Havoc, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope, Shadow,
     ShadowFile, VolatileFn,
 };
+#[doc(hidden)]
+pub use pragma::wrap_differential_pp_pragmas;
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
 };
-pub use preprocessor::{Marker, PpItem, Preprocessor};
+pub use preprocessor::{
+    MacroDefDigest, Marker, ObservedBuiltinMacroKind, ObservedBuiltinMacroUse, ObservedDirective,
+    ObservedDirectiveKind, ObservedMacroEvent, ObservedMacroUse, PpItem, Preprocessor,
+};
 pub use print::{PrintOptions, print_macros, print_preprocessed};
 pub use record::{
     Arg, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
@@ -87,10 +96,11 @@ pub use record::{
     IncOutcome, Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Provenance,
     Query, Read, ReadKind, ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats,
     SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro,
-    SkippedMacroIx, SkippedMacroKind, StackEvent, StackKind, Undef, Use,
+    SkippedMacroIx, SkippedMacroKind, SpelledIn, StackEvent, StackKind, Undef, Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{
     Characteristic, DirGroup, DropReason, DroppedDir, HeaderFs, MemoryFs, OverlayFs, RealFs,
-    SearchDir, SearchDirSpec, SearchList, join_path, parent_dir,
+    SearchDir, SearchDirOrigin, SearchDirSpec, SearchList, join_path, parent_dir,
 };
+pub use snap::{PP_SNAPSHOT_FIELDS, PpFieldClass};

@@ -13,7 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_source::{DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir};
+use kiln_source::{
+    CanonicalPathAliases, DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir,
+};
 
 /// The group a search directory was given in (clang
 /// `frontend::IncludeDirGroup`).
@@ -67,28 +69,69 @@ impl Characteristic {
     }
 }
 
+/// Where a search directory came from (WP-4218): the command line
+/// ([`SearchDirOrigin::User`]), or which part of the toolchain added it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, kiln_snap::Snap)]
+pub enum SearchDirOrigin {
+    /// A directory given on the command line (`-iquote`, `-I`, `-isystem`,
+    /// `-c-isystem`, `-cxx-isystem`, `-idirafter`, `-iwithprefix*`).
+    #[default]
+    User,
+    /// The C++ standard library (`libstdc++` or `libc++`).
+    CxxStdlib,
+    /// The compiler's resource directory (`<resource>/include`,
+    /// `<resource>/include-clang22`).
+    ResourceDir,
+    /// A toolchain system directory (`<sysroot>/usr/local/include`,
+    /// `<gcc>/../../../../<triple>/include`).
+    System,
+    /// A toolchain `extern "C"` system directory
+    /// (`<sysroot>/usr/include/<multiarch>`, `<sysroot>/include`,
+    /// `<sysroot>/usr/include`).
+    ExternCSystem,
+}
+
+impl SearchDirOrigin {
+    /// Whether the directory was added by the toolchain rather than the
+    /// command line.
+    pub fn is_toolchain(self) -> bool {
+        self != SearchDirOrigin::User
+    }
+}
+
 /// One requested search directory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDirSpec {
-    /// The path as given (it is used verbatim to build header names).
+    /// The path as given, before the search list is realized.
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories (the standard library's,
-    /// the resource directory's, the sysroot's, the GCC installation's),
-    /// not one the command line gave (WP-3275: a [`DroppedDir`] says so).
-    pub toolchain: bool,
+    /// Where this directory came from (WP-4218). Directories with any
+    /// non-[`SearchDirOrigin::User`] origin are toolchain directories
+    /// (`Self::is_toolchain`).
+    pub origin: SearchDirOrigin,
 }
 
 impl SearchDirSpec {
     /// A spec of a directory the command line gave.
     pub fn new(path: impl Into<String>, group: DirGroup) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: false }
+        SearchDirSpec { path: path.into(), group, origin: SearchDirOrigin::User }
     }
 
     /// A spec of one of the toolchain's own directories.
-    pub fn of_toolchain(path: impl Into<String>, group: DirGroup) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: true }
+    pub fn of_toolchain(
+        path: impl Into<String>,
+        group: DirGroup,
+        origin: SearchDirOrigin,
+    ) -> SearchDirSpec {
+        debug_assert!(origin.is_toolchain(), "of_toolchain requires a non-User SearchDirOrigin");
+        SearchDirSpec { path: path.into(), group, origin }
+    }
+
+    /// Whether this spec is one of the toolchain's own directories
+    /// (derived from [`Self::origin`]).
+    pub fn is_toolchain(&self) -> bool {
+        self.origin.is_toolchain()
     }
 }
 
@@ -117,7 +160,7 @@ pub struct DroppedDir {
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories ([`SearchDirSpec::toolchain`]).
+    /// One of the toolchain's own directories ([`SearchDirSpec::is_toolchain`]).
     pub toolchain: bool,
     /// Its position among the requested directories (the specs
     /// [`SearchList::build`] was given, in the command's order: the
@@ -136,13 +179,25 @@ pub struct DroppedDir {
 /// One directory of the realized search list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDir {
-    /// The path as given.
+    /// The spelling used to build header names after realizing the path.
     pub path: String,
+    /// The requested directory when GCC would join a different header path.
+    requested_path: Option<String>,
     /// The classification of headers found here.
     pub characteristic: Characteristic,
+    /// Where this directory came from (WP-4218).
+    pub origin: SearchDirOrigin,
     /// The directory's identity (two specs naming the same directory are
     /// duplicates).
     identity: String,
+}
+
+impl SearchDir {
+    /// The requested spelling when it gives a different header path from
+    /// [`Self::path`] under GCC source-location naming.
+    pub fn requested_path(&self) -> Option<&str> {
+        self.requested_path.as_deref()
+    }
 }
 
 /// The realized search list: `"..."` includes search all of it, `<...>`
@@ -169,9 +224,14 @@ impl SearchList {
                 dropped.push((i, DropReason::Nonexistent, None));
                 continue;
             };
+            // Clang's FileManager drops one trailing separator from an
+            // existing directory's spelling and preserves the root path.
+            let path = s.path.strip_suffix('/').filter(|p| !p.is_empty()).unwrap_or(&s.path);
             let dir = SearchDir {
-                path: s.path.clone(),
+                path: path.to_owned(),
+                requested_path: s.path.ends_with("//").then(|| s.path.clone()),
                 characteristic: Characteristic::of_group(s.group),
+                origin: s.origin,
                 identity,
             };
             existing.push((s.group, Entry { dir, spec: i }));
@@ -355,7 +415,7 @@ fn dropped_dirs(
             DroppedDir {
                 path: specs[i].path.clone(),
                 group: specs[i].group,
-                toolchain: specs[i].toolchain,
+                toolchain: specs[i].is_toolchain(),
                 spec: to_u32(i),
                 position: to_u32(position),
                 reason,
@@ -503,15 +563,15 @@ fn read_names(path: &Path) -> Option<Vec<String>> {
 /// name header search builds stays as written (spec/driver.md "Working
 /// directory").
 ///
-/// Every query is one system call or a short fixed sequence (clang's
-/// `FileManager`): a directory is one `stat`; a header is one `open`
-/// (a miss stops there), one `fstat` of the descriptor (identity by
-/// device and inode) and its reads; a directory listing is one `open`,
-/// its `getdents` and a `close`. Nothing is canonicalized. A run with an
-/// [`Overlay`] uses [`OverlayFs`] instead.
+/// A directory query uses one `stat`. A header load opens the file,
+/// identifies it through the source manager, and reads any fresh buffer
+/// from that descriptor (spec/source.md "`SourceManager` API"). A
+/// directory listing opens the directory, reads its entries and closes
+/// it. An [`Overlay`] uses [`OverlayFs`].
 #[derive(Clone, Debug, Default)]
 pub struct RealFs {
     work_dir: WorkDir,
+    directories: CanonicalPathAliases,
 }
 
 impl RealFs {
@@ -523,20 +583,32 @@ impl RealFs {
 
     /// The disk, relative paths resolved against `work_dir`.
     pub fn in_dir(work_dir: WorkDir) -> RealFs {
-        RealFs { work_dir }
+        RealFs { work_dir, directories: CanonicalPathAliases::default() }
     }
 
     /// The path to open for `path`.
     fn disk<'p>(&self, path: &'p str) -> std::borrow::Cow<'p, Path> {
         self.work_dir.join_str(path)
     }
+    /// The canonical path or an already verified spelling of it.
+    #[allow(clippy::unnecessary_debug_formatting)] // preserve non-UTF-8 path bytes
+    fn dir_key(&mut self, path: &Path) -> Option<String> {
+        let canonical = std::fs::canonicalize(path).ok()?;
+        if let Some(prior) = self.directories.get(&canonical) {
+            return Some(format!("{prior:?}"));
+        }
+        // Debug formatting keeps arbitrary filesystem path bytes in the key.
+        let key = format!("{canonical:?}");
+        self.directories.insert(canonical.into());
+        Some(key)
+    }
 }
 
 impl HeaderFs for RealFs {
     fn dir_identity(&mut self, path: &str) -> Option<String> {
         let disk = self.disk(path);
-        let m = std::fs::metadata(&disk).ok().filter(std::fs::Metadata::is_dir)?;
-        dir_key(&disk, &m)
+        std::fs::metadata(&disk).ok().filter(std::fs::Metadata::is_dir)?;
+        self.dir_key(&disk)
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -614,10 +686,11 @@ fn read_file_shared(path: &Path) -> Option<Arc<[u8]>> {
 /// [`RealFs`].
 ///
 /// Costs over [`RealFs`]: a query the disk answers costs what it costs
-/// there (plus, for a file, a map lookup when the overlay replaces or
-/// removes files); a miss costs nothing more unless the overlay creates a
-/// file whose path has the missed path's last component; a listing costs
-/// one more `stat` (once per directory) when the overlay creates files.
+/// there. For a file probe, an overlay with replacements or removals
+/// additionally checks the canonical identity. A miss can look for
+/// created files by their last component. A directory listing checks
+/// the canonical anchor when the overlay creates files, once per
+/// directory.
 #[derive(Debug)]
 pub struct OverlayFs {
     real: RealFs,
@@ -682,7 +755,7 @@ impl HeaderFs for OverlayFs {
     fn dir_identity(&mut self, path: &str) -> Option<String> {
         match self.resolve(path) {
             (disk, Resolved::Disk { meta, redirected, .. }) if meta.is_dir() => {
-                dir_key(redirected.as_deref().unwrap_or(&disk), &meta)
+                self.real.dir_key(redirected.as_deref().unwrap_or(&disk))
             }
             (_, Resolved::CreatedDir(d)) => Some(d.identity()),
             _ => None,
@@ -760,21 +833,6 @@ impl HeaderFs for OverlayFs {
             },
         }
     }
-}
-
-/// A directory's identity: its device and inode number (clang compares
-/// `DirectoryEntry`s, which `FileManager` unifies by `UniqueID`).
-#[cfg(unix)]
-#[allow(clippy::unnecessary_wraps)] // the non-Unix twin can fail
-fn dir_key(_path: &Path, m: &std::fs::Metadata) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    Some(format!("{}:{}", m.dev(), m.ino()))
-}
-
-/// A directory's identity: its canonical path, where there is no inode.
-#[cfg(not(unix))]
-fn dir_key(path: &Path, _m: &std::fs::Metadata) -> Option<String> {
-    std::fs::canonicalize(path).ok().map(|c| c.to_string_lossy().into_owned())
 }
 
 /// An in-memory file tree for tests. Paths are normalized lexically
@@ -943,6 +1001,33 @@ mod tests {
         assert_eq!(parent_dir("/a.h"), "/");
         assert_eq!(parent_dir("../x/y/a.h"), "../x/y");
         assert_eq!(parent_dir("a//b.h"), "a");
+    }
+
+    #[test]
+    fn realized_directory_spelling_trims_one_separator() {
+        let mut fs = MemoryFs::new().with_dir("dir").with_dir("/");
+        let specs = [
+            SearchDirSpec::new("dir///", DirGroup::Angled),
+            SearchDirSpec::new("dir//", DirGroup::Angled),
+            SearchDirSpec::new("absent//", DirGroup::Angled),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        assert_eq!(list.dirs()[0].path, "dir//");
+        assert_eq!(
+            list.messages(),
+            [
+                "ignoring nonexistent directory \"absent//\"",
+                "ignoring duplicate directory \"dir/\"",
+            ]
+        );
+        assert_eq!(list.dropped()[0].path, "absent//");
+        assert_eq!(list.dropped()[1].path, "dir//");
+
+        for (path, joined) in [("/", "/x.h"), ("//", "/x.h"), ("///", "//x.h")] {
+            let specs = [SearchDirSpec::new(path, DirGroup::Angled)];
+            let list = SearchList::build(&specs, true, &mut fs);
+            assert_eq!(join_path(&list.dirs()[0].path, "x.h"), joined);
+        }
     }
 
     #[test]

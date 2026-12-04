@@ -3672,10 +3672,11 @@ access, out-of-line declarator scope.**
   [basic.lookup.unqual]/6, matching GCC 16), pushing the scopes from the
   qualifier's context to the current one (`push_scopes_between`) and
   setting `Sema.ctx` to the qualifier's definition
-  (`Sema.declarator_records`, which also preserves the pre-declarator `ctx`
-  so `tag_decl_context` declares new elaborated-type-specifier tags and
-  matches hidden friend tags in the enclosing lexical namespace or block
-  scope per [basic.scope.pdecl]/7.2 and [dcl.type.elab]/4);
+  (`Sema.declarator_records`, which records `friend` and the pre-declarator
+  `saved_ctx` so `tag_decl_context` unwinds qualified friend scopes to the
+  befriending class's enclosing namespace or block scope per WP-3868 while
+  keeping the qualifier's enclosing namespace for non-friend out-of-line
+  definitions and declarators per WP-4055);
   `act_on_exit_declarator_scope` undoes it.
   `act_on_enter_decl_initializer(v)` does the same for the initializer of a
   qualified variable, and `act_on_start_trailing_requires` for a trailing

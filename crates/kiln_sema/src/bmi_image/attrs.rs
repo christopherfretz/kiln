@@ -21,6 +21,7 @@
 //! warnings), so an imported declaration behaves as the replayed one.
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::availability as avail;
 use kiln_ast::decl::builtin;
 use kiln_ast::expr::{ExprKind, Radix};
 use kiln_ast::ids::RawId;
@@ -85,6 +86,12 @@ enum Op {
     /// argument indices), `b` zero, written as a run of [`Attrs::words`]
     /// (`a` its start, `b` its length).
     RawList,
+    /// WP-4306: `availability`: `a` is the platform's `Symbol` (written as
+    /// its text, `s`), `b` the `ListId` of its
+    /// [`kiln_ast::availability::Availability`] words, written as a run of
+    /// [`Attrs::words`] (`a` its start, `b` its length) whose message and
+    /// replacement words are indices into [`Attrs::strs`].
+    Avail,
 }
 
 /// Whether an attribute of kind `kind` with words `a`, `b` is one an
@@ -148,6 +155,7 @@ fn op_from(a: &Role, b: &Role) -> Option<Op> {
         (R::StringLit, R::Loc) => Op::LitLoc,
         (R::Opt(&R::StringLit), b) => Op::Lit(word_max(&b)?),
         (R::Decl, R::Loc) => Op::DeclLoc,
+        (R::Symbol, R::List(&R::Value(kiln_ast::availability::WORDS_ROLE))) => Op::Avail,
         (R::Symbol, b) => Op::Sym(word_max(&b)?),
         (R::Opt(&R::Expr), R::Opt(&R::List(&R::Expr))) => Op::ExprList,
         (R::Opt(&R::Expr), R::Opt(&R::Type)) => Op::ExprA,
@@ -168,11 +176,27 @@ fn word_max(r: &Role) -> Option<u32> {
     }
 }
 
+/// Whether the `availability` words `w` hold string word `i`
+/// ([`avail::MESSAGE_WORD`] or [`avail::REPLACEMENT_WORD`]).
+fn avail_has(w: &[u32], i: usize) -> bool {
+    let bit = if i == avail::MESSAGE_WORD { avail::F_MESSAGE } else { avail::F_REPLACEMENT };
+    w.get(avail::FLAGS_WORD).is_some_and(|f| f & bit != 0)
+}
+
+/// The string words an image's `availability` words `w` hold.
+fn avail_strs(w: &[u32]) -> impl Iterator<Item = u32> + '_ {
+    [avail::MESSAGE_WORD, avail::REPLACEMENT_WORD]
+        .into_iter()
+        .filter(|&i| avail_has(w, i))
+        .map(|i| w[i])
+}
+
 /// Whether the image carries `node` (its kind and argument words).
 pub(super) fn carried(node: &AttrNode, nsyms: usize) -> bool {
     match op_of(node.kind) {
         None => false,
         Some(Op::Sym(bm)) => (node.a as usize) < nsyms && node.b <= bm,
+        Some(Op::Avail) => (node.a as usize) < nsyms && node.b != 0,
         // A priority still dependent holds its expression.
         Some(Op::Words(..))
             if node.flags & AttrNode::PRIORITY_DEPENDENT != 0
@@ -416,6 +440,24 @@ impl Writer<'_, '_, '_> {
         }
     }
 
+    /// The image words of an `availability` node's list `b`: its message
+    /// and replacement `Symbol` words become [`Attrs::strs`] indices.
+    fn avail_words(&mut self, b: u32) -> W<Vec<u32>> {
+        let ast = &self.s.ast;
+        let list = ListId::from_raw(b).ok_or(UNCARRIED)?;
+        let mut w = ast.lists.get(list).to_vec();
+        if w.len() != avail::WORDS {
+            return Err(UNCARRIED);
+        }
+        for i in [avail::MESSAGE_WORD, avail::REPLACEMENT_WORD] {
+            if avail_has(&w, i) {
+                let t = self.s.ast.symbols().as_str(Symbol::from_index(w[i])).to_owned();
+                w[i] = self.attr_str(&t);
+            }
+        }
+        Ok(w)
+    }
+
     fn attr_str(&mut self, s: &str) -> u32 {
         if let Some(i) = self.img.attrs.strs.iter().position(|x| x == s) {
             return i as u32;
@@ -512,6 +554,13 @@ impl Writer<'_, '_, '_> {
                     (r.a, r.b) = (0, w.len() as u32);
                     p.words.push(w);
                 }
+                Op::Avail => {
+                    let w = self.avail_words(node.b)?;
+                    let t = ast.symbols().as_str(Symbol::from_index(node.a)).to_owned();
+                    r.s = self.attr_str(&t);
+                    (r.a, r.b) = (0, w.len() as u32);
+                    p.words.push(w);
+                }
                 Op::Exprs => {
                     exprs = [ExprId::try_new(node.a), ExprId::try_new(node.b)];
                     (r.a, r.b) = (NONE, NONE);
@@ -580,7 +629,7 @@ impl Writer<'_, '_, '_> {
                         self.bs.roots.push(Root::Attr(rec, x, 2, e));
                     }
                 }
-                Some(Op::RawList) => {
+                Some(Op::RawList | Op::Avail) => {
                     let w = words.next().unwrap_or_default();
                     r.a = self.img.attrs.words.len() as u32;
                     self.img.attrs.words.extend(w);
@@ -756,6 +805,14 @@ pub(super) fn validate_attrs(img: &Image) -> Res<()> {
                             .checked_add(r.b as usize)
                             .is_some_and(|e| e <= a.words.len())
                 }
+                Some(Op::Avail) => {
+                    str_ok(r.s)
+                        && r.b as usize == avail::WORDS
+                        && (r.a as usize)
+                            .checked_add(r.b as usize)
+                            .and_then(|e| a.words.get(r.a as usize..e))
+                            .is_some_and(|w| avail_strs(w).all(str_ok))
+                }
                 Some(Op::Exprs) => expr_ok(r.a) && expr_ok(r.b) && r.s == NONE,
                 Some(Op::ExprA) => expr_ok(r.a) && (r.b == NONE || ty_ok(r.b)) && r.s == NONE,
                 Some(Op::Type) => r.a == 0 && ty_ok(r.b) && r.s == NONE,
@@ -880,6 +937,16 @@ impl Sema<'_, '_> {
                 Some(Op::RawList) => {
                     let w = &a.words[r.a as usize..r.a as usize + r.b as usize];
                     (self.ast.lists.push_raw(w).raw(), 0)
+                }
+                Some(Op::Avail) => {
+                    let mut w = a.words[r.a as usize..r.a as usize + r.b as usize].to_vec();
+                    for i in [avail::MESSAGE_WORD, avail::REPLACEMENT_WORD] {
+                        if avail_has(&w, i) {
+                            w[i] = self.intern(&a.strs[w[i] as usize]).index();
+                        }
+                    }
+                    let platform = self.intern(&a.strs[r.s as usize]).index();
+                    (platform, self.ast.lists.push_raw(&w).raw())
                 }
                 Some(Op::ExprA | Op::Type) => (0, ty),
                 Some(Op::Ints) => {
@@ -1097,6 +1164,7 @@ mod tests {
         (AttrKind::GSL_OWNER, FLAG),
         (AttrKind::GSL_POINTER, FLAG),
         (AttrKind::UNAVAILABLE, Op::Exprs),
+        (AttrKind::AVAILABILITY, Op::Avail),
         (AttrKind::REQUIRE_CONSTANT_INIT, FLAG),
         (AttrKind::NONNULL, Op::Ints),
         // WP-1675: kept only for `__builtin_has_attribute`.
@@ -1182,6 +1250,8 @@ mod tests {
         (AttrKind::WEAK_IMPORT, FLAG),
         // The `ParamAbi` (1 to 4) of a parameter.
         (AttrKind::SWIFT_PARAM_ABI, Op::Words(4, 0)),
+        // WP-4308: the message (`warning`: a flag).
+        (AttrKind::ERROR, Op::Lit(0)),
     ];
 
     /// Every `AttrKind` constant of `kiln_ast::attr` (its name and

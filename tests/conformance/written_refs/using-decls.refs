@@ -1,14 +1,14 @@
-20:7-20:10  nns  'lib' -> lib@9:11 in=f@20:12
-20:12-20:13  using-decl  'f' -> lib::f@10:5 q=20:7 in=f@20:12
-21:7-21:10  nns  'lib' -> lib@9:11 in=Widget@21:12
-21:12-21:18  using-decl  'Widget' -> lib::Widget@12:8 q=21:7 in=Widget@21:12
-21:20-21:23  nns  'lib' -> lib@9:11 in=count@21:25
-21:25-21:30  using-decl  'count' -> lib::count@13:5 q=21:20 in=count@21:25
-22:9-22:12  nns  'lib' -> lib@9:11 q=::22:7 in=helper@22:22
-22:14-22:20  nns  'detail' -> lib::detail@15:11 q=22:9 in=helper@22:22
-22:22-22:28  using-decl  'helper' -> lib::detail::helper@16:5 q=22:14 in=helper@22:22
-23:12-23:15  nns  'lib' -> lib@9:11 in=(tu)
-23:17-23:22  type  'Color' -> lib::Color@14:12 q=23:12 in=(tu)
+20:7-20:10  nns  'lib' -> lib@9:11 in=f@20:12 routes=ord(::->lib@9:11)
+20:12-20:13  using-decl  'f' -> lib::f@10:5 q=20:7 in=f@20:12 routes=qual(lib@9:11->lib::f@10:5),qual(lib@9:11->lib::f@11:5)
+21:7-21:10  nns  'lib' -> lib@9:11 in=Widget@21:12 routes=ord(::->lib@9:11)
+21:12-21:18  using-decl  'Widget' -> lib::Widget@12:8 q=21:7 in=Widget@21:12 routes=qual(lib@9:11->lib::Widget@12:8)
+21:20-21:23  nns  'lib' -> lib@9:11 in=count@21:25 routes=ord(::->lib@9:11)
+21:25-21:30  using-decl  'count' -> lib::count@13:5 q=21:20 in=count@21:25 routes=qual(lib@9:11->lib::count@13:5)
+22:9-22:12  nns  'lib' -> lib@9:11 q=::22:7 in=helper@22:22 routes=qual(::->lib@9:11)
+22:14-22:20  nns  'detail' -> lib::detail@15:11 q=22:9 in=helper@22:22 routes=qual(lib@9:11->lib::detail@15:11)
+22:22-22:28  using-decl  'helper' -> lib::detail::helper@16:5 q=22:14 in=helper@22:22 routes=qual(lib::detail@15:11->lib::detail::helper@16:5)
+23:12-23:15  nns  'lib' -> lib@9:11 in=Color@23:17 routes=ord(::->lib@9:11)
+23:17-23:22  using-decl  'Color' -> lib::Color@14:12 q=23:12 in=Color@23:17 routes=qual(lib@9:11->lib::Color@14:12)
 29:3-29:7  type  'Base' -> Base@25:8 in=Base::operator=@29:9 how=injected
 29:25-29:29  type  'Base' -> Base@25:8 in=(anonymous)@29:31 how=injected
 31:18-31:22  base  'Base' -> Base@25:8 in=Derived@31:8
@@ -26,9 +26,9 @@
 40:42-40:44  base  'Ts' -> Ts@40:20 in=Overload@40:31
 41:9-41:11  nns  'Ts' -> Ts@40:20 in=Overload::operator()@41:13
 41:13-41:23  using-decl  'operator()' -> (dependent) q=41:9 in=Overload::operator()@41:13
-45:9-45:12  nns  'lib' -> lib@9:11 in=helper@45:22
-45:14-45:20  nns  'detail' -> lib::detail@15:11 q=45:9 in=helper@45:22
-45:22-45:28  using-decl  'helper' -> lib::detail::helper@16:5 q=45:14 in=helper@45:22
+45:9-45:12  nns  'lib' -> lib@9:11 in=helper@45:22 routes=ord(::->lib@9:11)
+45:14-45:20  nns  'detail' -> lib::detail@15:11 q=45:9 in=helper@45:22 routes=qual(lib@9:11->lib::detail@15:11)
+45:22-45:28  using-decl  'helper' -> lib::detail::helper@16:5 q=45:14 in=helper@45:22 routes=qual(lib::detail@15:11->lib::detail::helper@16:5)
 46:10-46:11  expr  'f' -> lib::f@10:5 found=f@20:12 in=use@44:5 adl-ns= routes=ord(::->f@20:12)
 46:17-46:22  expr  'count' -> lib::count@13:5 found=count@21:25 in=use@44:5
 46:25-46:31  expr  'helper' -> lib::detail::helper@16:5 found=helper@45:22 in=use@44:5 adl-ns= routes=ord(use@44:5->helper@45:22)

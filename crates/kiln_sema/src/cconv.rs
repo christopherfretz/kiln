@@ -145,7 +145,7 @@ impl Sema<'_, '_> {
             };
             let lit = match arg {
                 AttrArg::Expr(e) => self.string_lit_of(*e).map(|l| self.ast.exprs.string_lit(l)),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             if let AttrArg::Ident(_, l) = arg {
                 // clang `checkStringLiteralArgumentAttr` (WP-1881): the
@@ -166,7 +166,7 @@ impl Sema<'_, '_> {
             } else {
                 let at = match arg {
                     AttrArg::Expr(e) => self.ast.exprs.get(*e).loc(),
-                    AttrArg::Ident(_, l) => *l,
+                    AttrArg::Ident(_, l) | AttrArg::Availability(_, l, _) => *l,
                     AttrArg::Type(_) => loc,
                 };
                 let msg = self.diag(DiagId::parse_attribute_requires_string, at).arg("pcs");
@@ -203,7 +203,7 @@ impl Sema<'_, '_> {
         };
         let n = match arg {
             AttrArg::Expr(e) => self.attr_u32_value(*e),
-            AttrArg::Type(_) | AttrArg::Ident(..) => None,
+            AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
         };
         let Some(n) = n else {
             let msg =

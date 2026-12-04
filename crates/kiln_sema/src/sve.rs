@@ -825,8 +825,7 @@ impl Sema<'_, '_> {
         let (elem, count, kind) = if elem == QualType::BOOL {
             (QualType::UCHAR, want / 64, VectorKind::SveFixedPredicate)
         } else {
-            let ebits =
-                crate::target::size_align(&self.ast, elem, self.abi()).map_or(8, |s| s.0 * 8);
+            let ebits = self.query_type_size_align_ref(elem).map_or(8, |s| s.0 * 8);
             (elem, want / u32::try_from(ebits).unwrap_or(8), VectorKind::SveFixedData)
         };
         let v = self.ast.types.vector_written(elem, count, kind, Some(bits));

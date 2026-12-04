@@ -6,23 +6,23 @@
 14:22-14:27  expr  'extra' -> defaults::Widget::extra@18:24 in=defaults::Widget::width@14:7
 15:16-15:21  expr  'scale' -> defaults::scale@12:5 in=defaults::Widget::height@15:7 adl-ns= routes=ord(defaults@10:11->defaults::scale@12:5)
 15:22-15:27  expr  'width' -> defaults::Widget::width@14:7 in=defaults::Widget::height@15:7
-22:5-22:13  nns  'defaults' -> defaults@10:11 in=defaults::Widget::resize@22:23
-22:15-22:21  nns  'Widget' -> defaults::Widget@13:8 q=22:5 in=defaults::Widget::resize@22:23
+22:5-22:13  nns  'defaults' -> defaults@10:11 in=defaults::Widget::resize@22:23 routes=ord(::->defaults@10:11)
+22:15-22:21  nns  'Widget' -> defaults::Widget@13:8 q=22:5 in=defaults::Widget::resize@22:23 routes=qual(defaults@10:11->defaults::Widget@13:8)
 22:53-22:55  expr  'to' -> to@22:34 in=defaults::Widget::resize@22:23
 22:58-22:63  expr  'width' -> defaults::Widget::width@14:7 in=defaults::Widget::resize@22:23
 22:23-22:29  redecl  'resize' -> defaults::Widget::resize@16:7 q=22:15 in=defaults::Widget::resize@22:23
-25:3-25:11  nns  'defaults' -> defaults@10:11 in=w@25:20
-25:13-25:19  type  'Widget' -> defaults::Widget@13:8 q=25:3 in=w@25:20
-27:21-27:29  nns  'defaults' -> defaults@10:11 in=k@27:17
-27:31-27:35  expr  'base' -> defaults::base@11:5 q=27:21 in=k@27:17
+25:3-25:11  nns  'defaults' -> defaults@10:11 in=w@25:20 routes=ord(::->defaults@10:11)
+25:13-25:19  type  'Widget' -> defaults::Widget@13:8 q=25:3 in=w@25:20 routes=qual(defaults@10:11->defaults::Widget@13:8)
+27:21-27:29  nns  'defaults' -> defaults@10:11 in=k@27:17 routes=ord(::->defaults@10:11)
+27:31-27:35  expr  'base' -> defaults::base@11:5 q=27:21 in=k@27:17 routes=qual(defaults@10:11->defaults::base@11:5)
 27:46-27:47  expr  'k' -> k@27:17 in=uses()::Local::get@27:9
 29:18-29:19  expr  'w' -> w@25:20 in=twice@29:8
 29:30-29:31  expr  'w' -> w@25:20 in=uses()::(lambda)::operator()@29:16
 29:32-29:38  member  'height' -> defaults::Widget::height@15:7 in=uses()::(lambda)::operator()@29:16
-30:10-30:18  nns  'defaults' -> defaults@10:11 in=uses@24:5
-30:20-30:25  expr  'scale' -> defaults::scale@12:5 q=30:10 in=uses@24:5
-30:31-30:39  nns  'defaults' -> defaults@10:11 in=uses@24:5
-30:41-30:46  expr  'scale' -> defaults::scale@12:5 q=30:31 in=uses@24:5
+30:10-30:18  nns  'defaults' -> defaults@10:11 in=uses@24:5 routes=ord(::->defaults@10:11)
+30:20-30:25  expr  'scale' -> defaults::scale@12:5 q=30:10 in=uses@24:5 routes=qual(defaults@10:11->defaults::scale@12:5)
+30:31-30:39  nns  'defaults' -> defaults@10:11 in=uses@24:5 routes=ord(::->defaults@10:11)
+30:41-30:46  expr  'scale' -> defaults::scale@12:5 q=30:31 in=uses@24:5 routes=qual(defaults@10:11->defaults::scale@12:5)
 30:52-30:53  expr  'w' -> w@25:20 in=uses@24:5
 30:54-30:60  member  'resize' -> defaults::Widget::resize@22:23 in=uses@24:5
 30:65-30:66  expr  'w' -> w@25:20 in=uses@24:5

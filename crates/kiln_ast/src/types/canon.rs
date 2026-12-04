@@ -677,6 +677,21 @@ impl TypeContext {
         info: FuncInfo,
         exc: ExcSpec,
     ) -> QualType {
+        self.function_with_flags(ret, params, info, exc, TypeFlags::NONE)
+    }
+
+    /// [`Self::function`] with extra type flags on the sugared node (for
+    /// example `TypeFlags::INSTANTIATION_DEPENDENT` when `exc` is a
+    /// non-value-dependent `noexcept(expr)` whose operand is
+    /// instantiation-dependent, CWG 1558). The canonical type is unaffected.
+    pub fn function_with_flags(
+        &mut self,
+        ret: QualType,
+        params: &[QualType],
+        info: FuncInfo,
+        exc: ExcSpec,
+        extra_flags: TypeFlags,
+    ) -> QualType {
         let t: TypeId = {
             let dyn_types: Vec<QualType> = match exc {
                 ExcSpec::Dynamic(l) => self.type_list_types(l).to_vec(),
@@ -685,14 +700,24 @@ impl TypeContext {
             let Some(exc_key) = Self::exc_key(exc, &dyn_types) else {
                 return self.exhaust().into();
             };
-            let mut flags = self.qflags(ret);
+            let mut flags = self.qflags(ret) | extra_flags;
             for &p in params {
                 flags |= self.qflags(p);
             }
             flags |= match exc {
                 ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(p), .. }
                 | ExcSpec::DependentNoexcept(p) => {
-                    sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    if self.opts.noexcept_in_type {
+                        sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    } else {
+                        // Before C++17 the exception specification is not part of the
+                        // canonical function type, so a dependent `noexcept(expr)` makes
+                        // the function type instantiation-dependent (not dependent), as
+                        // in clang: substitution still instantiates it and mangling emits
+                        // `DO <expr> E`, while canonical type identity ignores it (WP-4238).
+                        self.profile_flags(p).without(TypeFlags::SUGAR | TypeFlags::DEPENDENT)
+                            | TypeFlags::INSTANTIATION_DEPENDENT
+                    }
                 }
                 _ => TypeFlags::NONE,
             };
@@ -706,16 +731,19 @@ impl TypeContext {
                     params.iter().map(|&p| ctx.canonical(p).without_quals()).collect();
                 let cinfo = info.with_trailing_return(false);
                 let cexc = ctx.canonical_exc(exc);
-                let same =
-                    cret == ret && cparams.as_slice() == params && cinfo == info && cexc == exc;
+                let same = cret == ret
+                    && cparams.as_slice() == params
+                    && cinfo == info
+                    && cexc == exc
+                    && extra_flags == TypeFlags::NONE;
                 (!same).then(|| {
-                    let c = ctx.function(cret, &cparams, cinfo, cexc);
+                    let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
                     if let ExcSpec::NoexceptExpr { expr, .. } = exc
                         && matches!(cexc, ExcSpec::DependentNoexcept(_))
                     {
                         ctx.note_expr_origin(c.ty(), expr);
                     }
-                    Self::uq(c)
+                    c
                 })
             })
         };
@@ -990,7 +1018,9 @@ impl TypeContext {
             let nf = self.template_name_flags(name);
             let af = self.arg_list_flags(args);
             let mut flags = (nf & TypeFlags::UNEXPANDED_PACK) | af.without(TypeFlags::DEPENDENT);
-            if underlying.is_none() && (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if let Some(u) = underlying {
+                flags |= self.qflags(u);
+            } else if (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
                 flags |= TypeFlags::DEPENDENT_INSTANTIATION;
             }
             let key = Key::triple(

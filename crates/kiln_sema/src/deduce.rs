@@ -29,6 +29,45 @@ pub(crate) struct DeferredCall {
 /// without matching `decltype`'s `depth == self.unevaluated` checks.
 const NOEXCEPT_EXPR_BIT: u32 = 1 << 31;
 
+/// Whether a `noexcept` function type converts to a potentially-throwing
+/// function pattern (`[temp.deduct.call]/4.3`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FnExcConv {
+    /// Allow `noexcept` -> potentially-throwing conversion (variable/return `auto` deduction).
+    AllowNothrowToThrowing,
+    /// Require exact exception-specification equality (template parameter placeholder matching).
+    Exact,
+}
+
+/// Options controlling [`Sema::deduce_match_in`].
+#[derive(Clone, Copy)]
+struct DeduceMatchOpts {
+    /// Whether `[conv.qual]` allows `p` to add cv-qualifiers absent from `a`
+    /// at this level.
+    allow_qual: bool,
+    /// True once below the top-level pointer, member pointer, or reference.
+    ptr_level: bool,
+    /// True once below a pointer, member pointer, or function type (CWG 1584).
+    under_ptr: bool,
+    /// Exception-specification matching policy for function types.
+    fn_exc: FnExcConv,
+}
+
+impl DeduceMatchOpts {
+    const fn descend_ptr(self, pq: Quals) -> Self {
+        Self {
+            allow_qual: self.allow_qual && (!self.ptr_level || pq.contains(Quals::CONST)),
+            ptr_level: true,
+            under_ptr: true,
+            fn_exc: self.fn_exc,
+        }
+    }
+
+    const fn check_ptr_quals(self, pq: Quals, aq: Quals) -> bool {
+        !self.ptr_level || (pq.contains(aq) && (self.allow_qual || aq.contains(pq)))
+    }
+}
+
 impl Sema<'_, '_> {
     /// Enters the operand of `decltype(e)`: unevaluated, calls of an
     /// incomplete class result deferred ([dcl.type.decltype]/2), and clang's
@@ -501,7 +540,16 @@ impl Sema<'_, '_> {
                 {
                     return Some(self.ast.types.lvalue_ref_to(ety));
                 }
-                let inner = self.deduce_match(p, ety)?;
+                let inner = self.deduce_match_in(
+                    p,
+                    ety,
+                    DeduceMatchOpts {
+                        allow_qual: true,
+                        ptr_level: true,
+                        under_ptr: false,
+                        fn_exc: FnExcConv::AllowNothrowToThrowing,
+                    },
+                )?;
                 Some(if rref {
                     self.ast.types.rvalue_ref_to(inner)
                 } else {
@@ -557,20 +605,57 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Matches `p` (pointers, member pointers and function return types
-    /// down to a placeholder) against `a`, returning
+    /// Matches `p` (pointers, member pointers, arrays, references and
+    /// function return types down to a placeholder) against `a`, returning
     /// `p` with the placeholder replaced; the placeholder deduces `a`
-    /// without the cv-qualifiers written on it ([temp.deduct.call]/4.2
-    /// allows the extra qualification). `p`'s own top-level cv is the
-    /// caller's.
+    /// without the cv-qualifiers written on it where [temp.deduct.call]/4.2
+    /// and [conv.qual] allow extra qualification. `p`'s own top-level cv is
+    /// the caller's.
     pub(crate) fn deduce_match(&mut self, p: QualType, a: QualType) -> Option<QualType> {
+        self.deduce_match_in(
+            p,
+            a,
+            DeduceMatchOpts {
+                allow_qual: true,
+                ptr_level: false,
+                under_ptr: false,
+                fn_exc: FnExcConv::AllowNothrowToThrowing,
+            },
+        )
+    }
+
+    /// Like [`Self::deduce_match`], but requires exact exception-specification
+    /// equality (no `noexcept` -> potentially-throwing function-pointer
+    /// conversion). Used by template-parameter placeholder matching
+    /// ([`Sema::nttp_placeholder_matches`]) so placeholder function-pointer
+    /// partial specializations match consistently with fixed and dependent ones.
+    pub(crate) fn deduce_match_exact_exc(&mut self, p: QualType, a: QualType) -> Option<QualType> {
+        self.deduce_match_in(
+            p,
+            a,
+            DeduceMatchOpts {
+                allow_qual: true,
+                ptr_level: false,
+                under_ptr: false,
+                fn_exc: FnExcConv::Exact,
+            },
+        )
+    }
+
+    /// Recursive worker for [`Self::deduce_match`] and [`Self::deduce_match_exact_exc`].
+    fn deduce_match_in(
+        &mut self,
+        p: QualType,
+        a: QualType,
+        opts: DeduceMatchOpts,
+    ) -> Option<QualType> {
         let t = &self.ast.types;
         let pq = t.canonical(p).quals();
         // Declarator parentheses and pointers are matched as written, so
         // their sugar survives (`auto (*p) = &x;` is `int (*)`, WP-191).
         let view = match t.view(p.ty()) {
             TypeView::Paren(inner) => {
-                let r = self.deduce_match(inner, a)?;
+                let r = self.deduce_match_in(inner, a, opts)?;
                 let r = self.ast.types.paren_type(r);
                 return Some(if p.quals().is_empty() {
                     r
@@ -591,34 +676,26 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 let pb = QualType::new(base.ty(), base.quals_bits() | pq.bits());
-                let ab = t.without_addr_space(a);
-                let inner = self.deduce_match(pb, ab)?;
+                let inner = self.deduce_match_in(pb, t.without_addr_space(a), opts)?;
                 Some(self.ast.types.with_addr_space(inner, kiln_ast::types::AddrSpace(word)))
             }
-            TypeView::Auto { keyword, deduced: None, concept, args, pack } => {
-                let aq = self.ast.types.effective_quals(a);
-                let rest = Quals::from_bits(aq.bits() & !pq.bits());
-                let base = self.ast.types.unqualified(a);
-                let mut leaf =
-                    if rest.is_empty() { base } else { self.ast.types.qualify(base, rest) };
-                // An array keeps the deduced `auto` as sugar, as clang's
-                // `AutoType` does: the declarator then prints without
-                // parentheses (`int &[2]`, not `int (&)[2]`).
-                // The cv written on the placeholder comes off the element
-                // type ([basic.type.qualifier]/3: an array's cv is its
-                // element's).
-                if self.ast.types.is_array(leaf) {
-                    let c = self.ast.types.canonical(a);
-                    let u = self.ast.types.unqualified(c);
-                    let u = self.ast.types.canonical(u);
-                    let el = if rest.is_empty() { u } else { self.ast.types.qualify(u, rest) };
-                    leaf = self.ast.types.auto_type(keyword, Some(el), concept, args, pack);
-                }
-                Some(if pq.is_empty() { leaf } else { self.ast.types.qualify(leaf, pq) })
-            }
+            TypeView::Auto { keyword, deduced: None, concept, args, pack } => self
+                .deduce_match_auto(
+                    a,
+                    pq,
+                    keyword,
+                    concept,
+                    args,
+                    pack,
+                    opts.allow_qual,
+                    opts.under_ptr,
+                ),
             TypeView::Pointer(pp) => {
                 let TypeView::Pointer(ap) = t.canonical_view(a) else { return None };
-                let inner = self.deduce_match(pp, ap)?;
+                if !opts.check_ptr_quals(pq, t.canonical(a).quals()) {
+                    return None;
+                }
+                let inner = self.deduce_match_in(pp, ap, opts.descend_ptr(pq))?;
                 let r = self.ast.types.pointer_to(inner);
                 Some(if pq.is_empty() { r } else { self.ast.types.qualify(r, pq) })
             }
@@ -629,19 +706,27 @@ impl Sema<'_, '_> {
                 let TypeView::MemberPointer { pointee: ap, class: ac } = t.canonical_view(a) else {
                     return None;
                 };
-                if t.canonical(class.into()).ty() != t.canonical(ac.into()).ty() {
+                if t.canonical(class.into()).ty() != t.canonical(ac.into()).ty()
+                    || !opts.check_ptr_quals(pq, t.canonical(a).quals())
+                {
                     return None;
                 }
-                let inner = self.deduce_match(pointee, ap)?;
+                let inner = self.deduce_match_in(pointee, ap, opts.descend_ptr(pq))?;
                 let r = self.ast.types.member_pointer(inner, class);
                 Some(if pq.is_empty() { r } else { self.ast.types.qualify(r, pq) })
             }
-            // Below a declarator: a reference matches exactly.
+            // A reference matches the same reference kind; below a function
+            // return type `allow_qual` is already false.
             TypeView::LValueRef(pp) | TypeView::RValueRef(pp) => {
                 let lref = matches!(view, TypeView::LValueRef(_));
+                let next = DeduceMatchOpts {
+                    ptr_level: true,
+                    under_ptr: opts.ptr_level && opts.under_ptr,
+                    ..opts
+                };
                 let inner = match t.canonical_view(a) {
-                    TypeView::LValueRef(ap) if lref => self.deduce_match(pp, ap)?,
-                    TypeView::RValueRef(ap) if !lref => self.deduce_match(pp, ap)?,
+                    TypeView::LValueRef(ap) if lref => self.deduce_match_in(pp, ap, next)?,
+                    TypeView::RValueRef(ap) if !lref => self.deduce_match_in(pp, ap, next)?,
                     _ => return None,
                 };
                 Some(if lref {
@@ -650,25 +735,63 @@ impl Sema<'_, '_> {
                     self.ast.types.rvalue_ref_to(inner)
                 })
             }
-            TypeView::Function(pf) => self.deduce_match_function(pf, a),
-            // `auto (*p)[1] = &v;`: an array matches an array of the same
-            // bound, the element recursing ([temp.deduct.type]/8 `T[i]`;
-            // the cv of either is its element's, [basic.type.qualifier]/3).
+            TypeView::Function(pf) => self.deduce_match_function(pf, a, opts.fn_exc),
             TypeView::ConstantArray(pa) => {
                 let TypeView::ConstantArray(aa) = t.canonical_view(a) else { return None };
-                if pa.size != aa.size {
-                    return None;
-                }
-                let inner = self.deduce_match(pa.elem, aa.elem)?;
+                (pa.size == aa.size).then_some(())?;
+                let inner = self.deduce_match_in(pa.elem, aa.elem, opts)?;
                 Some(self.ast.types.constant_array(inner, pa.size, pa.size_expr))
             }
             TypeView::IncompleteArray(pe) => {
                 let TypeView::IncompleteArray(ae) = t.canonical_view(a) else { return None };
-                let inner = self.deduce_match(pe, ae)?;
+                let inner = self.deduce_match_in(pe, ae, opts)?;
                 Some(self.ast.types.incomplete_array(inner))
             }
             _ => None,
         }
+    }
+
+    /// Leaf `auto` match for [`Self::deduce_match_in`]: enforces CWG 1584
+    /// under pointers/member pointers and `[conv.qual]` when `allow_qual` is
+    /// false.
+    #[allow(clippy::too_many_arguments, reason = "unpacked Auto type fields plus match state")]
+    fn deduce_match_auto(
+        &mut self,
+        a: QualType,
+        pq: Quals,
+        keyword: AutoKeyword,
+        concept: Option<DeclId>,
+        args: Option<kiln_ast::ids::ArgListId>,
+        pack: bool,
+        allow_qual: bool,
+        under_ptr: bool,
+    ) -> Option<QualType> {
+        let t = &self.ast.types;
+        // CWG 1584: a cv-qualified placeholder under a pointer or member
+        // pointer cannot match a function type (`const auto *` from
+        // `int (*)(int)`).
+        if under_ptr && !pq.is_empty() && matches!(t.canonical_view(a), TypeView::Function(_)) {
+            return None;
+        }
+        let aq = t.effective_quals(a);
+        if !allow_qual && !aq.contains(pq) {
+            return None;
+        }
+        let rest = Quals::from_bits(aq.bits() & !pq.bits());
+        let base = self.ast.types.unqualified(a);
+        let mut leaf = if rest.is_empty() { base } else { self.ast.types.qualify(base, rest) };
+        // An array keeps the deduced `auto` as sugar, as clang's `AutoType`
+        // does: the declarator then prints without parentheses (`int &[2]`,
+        // not `int (&)[2]`). The cv written on the placeholder comes off the
+        // element type ([basic.type.qualifier]/3).
+        if self.ast.types.is_array(leaf) {
+            let c = self.ast.types.canonical(a);
+            let u = self.ast.types.unqualified(c);
+            let u = self.ast.types.canonical(u);
+            let el = if rest.is_empty() { u } else { self.ast.types.qualify(u, rest) };
+            leaf = self.ast.types.auto_type(keyword, Some(el), concept, args, pack);
+        }
+        Some(if pq.is_empty() { leaf } else { self.ast.types.qualify(leaf, pq) })
     }
 
     /// [`Self::deduce_match`] for a function type `pf` whose return type
@@ -682,6 +805,7 @@ impl Sema<'_, '_> {
         &mut self,
         pf: kiln_ast::types::FuncProto,
         a: QualType,
+        fn_exc: FnExcConv,
     ) -> Option<QualType> {
         let t = &self.ast.types;
         let TypeView::Function(af) = t.canonical_view(a) else { return None };
@@ -691,13 +815,17 @@ impl Sema<'_, '_> {
         let aexc = t.canonical_exc(t.exc_spec(&af));
         let canon_params: Vec<QualType> =
             t.params(&pf).iter().map(|&x| t.canonical(x).without_quals()).collect();
-        if pinfo != ainfo
-            || canon_params.as_slice() != t.params(&af)
-            || (pexc != aexc && aexc != kiln_ast::types::ExcSpec::Nothrow)
-        {
+        let exc_ok = pexc == aexc
+            || (fn_exc == FnExcConv::AllowNothrowToThrowing
+                && aexc == kiln_ast::types::ExcSpec::Nothrow);
+        if pinfo != ainfo || canon_params.as_slice() != t.params(&af) || !exc_ok {
             return None;
         }
-        let ret = self.deduce_match(pf.ret(), af.ret())?;
+        let ret = self.deduce_match_in(
+            pf.ret(),
+            af.ret(),
+            DeduceMatchOpts { allow_qual: false, ptr_level: true, under_ptr: true, fn_exc },
+        )?;
         let declared_params = self.ast.types.params(&pf).to_vec();
         let exc = self.ast.types.exc_spec(&pf);
         Some(self.ast.types.function(ret, &declared_params, pf.info(), exc))

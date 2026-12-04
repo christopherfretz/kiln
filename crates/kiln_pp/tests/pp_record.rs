@@ -23,7 +23,7 @@ use kiln_pp::{
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
     SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
-    StackEvent, StackKind,
+    SpelledIn, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -65,6 +65,257 @@ fn with_record<R>(
 /// The dump of `src` with headers from `r`.
 fn dump(src: &str, r: MemoryResolver) -> String {
     with_record(src, r, |sm, interner, rec, toks| rec.dump(sm, interner, toks))
+}
+
+#[test]
+fn spelled_in_follows_arguments_to_their_exact_spelling() {
+    let src = "\
+#define ID(x) x
+#define OUTER() ID(within_body)
+#define SINGLE single_body
+#define MULTI multi_body tail
+#include \"header.h\"
+main_text ID(ID(nested_arg)) OUTER() ID(SINGLE) MULTI
+";
+    let resolver = MemoryResolver::new().with_header("header.h", "header_text\n");
+    with_record(src, resolver, |sm, interner, rec, toks| {
+        let token = |name| toks.iter().find(|record| record.1 == name).unwrap().0;
+        for name in ["main_text", "header_text"] {
+            let loc = token(name).with_offset(2);
+            assert_eq!(rec.spelled_in(sm, loc), SpelledIn::File(loc));
+        }
+        let arg = token("nested_arg");
+        let Origin::Arg { from, .. } = rec.origin(sm, arg) else { panic!("outer substitution") };
+        assert!(matches!(rec.origin(sm, from), Origin::Arg { .. }), "inner substitution");
+        let arg = arg.with_offset(2);
+        let spelling = sm.spelling_loc(arg);
+        assert_eq!(sm.offset_of(spelling).unwrap().1 as usize, src.find("nested_arg").unwrap() + 2);
+        assert_eq!(rec.spelled_in(sm, arg), SpelledIn::Arg(spelling));
+
+        assert!(matches!(rec.origin(sm, token("within_body")), Origin::Arg { .. }));
+        for (name, macro_name) in
+            [("within_body", "OUTER"), ("single_body", "SINGLE"), ("multi_body", "MULTI")]
+        {
+            let loc = token(name).with_offset(2);
+            let SpelledIn::Body(d, spelling) = rec.spelled_in(sm, loc) else {
+                panic!("expected body spelling for {name}");
+            };
+            assert_eq!(rec.def(d).def.name(), interner.get(macro_name).unwrap());
+            assert_eq!(rec.def(d).source, DefSource::File);
+            assert_eq!(spelling, sm.spelling_loc(loc));
+            assert_eq!(sm.offset_of(spelling).unwrap().1 as usize, src.find(name).unwrap() + 2);
+        }
+    });
+}
+
+#[test]
+fn spelled_in_keeps_the_definition_that_made_a_token() {
+    let src = "\
+#define ID(x) x
+#define CAT(a, b) a ## b
+#define STR(x) #x
+CAT(past, ed) ID(CAT(forw, arded)) STR(words) ID(STR(other words))
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert_eq!(toks.len(), 4);
+        for ((loc, spelling), (want, macro_name, kind)) in toks.iter().zip([
+            ("pasted", "CAT", MadeKind::Paste),
+            ("forwarded", "CAT", MadeKind::Paste),
+            ("\"words\"", "STR", MadeKind::Stringize),
+            ("\"other words\"", "STR", MadeKind::Stringize),
+        ]) {
+            assert_eq!(spelling, want);
+            let SpelledIn::Made(d, got) = rec.spelled_in(sm, *loc) else { panic!("{want}") };
+            assert_eq!(got, kind);
+            assert_eq!(rec.def(d).def.name(), interner.get(macro_name).unwrap());
+            assert_eq!(rec.def(d).source, DefSource::File);
+        }
+    });
+}
+
+#[test]
+fn spelled_in_preserves_utf8_byte_offsets_in_variadic_expansions() {
+    let src = "\
+#define ID(x) x
+#define VA(...) __VA_ARGS__ __VA_OPT__(字body __VA_ARGS__)
+VA()
+ID(VA(é字arg))
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert_eq!(
+            toks.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
+            ["é字arg", "字body", "é字arg"]
+        );
+        for (at, text) in toks {
+            let start = u32::try_from(src.find(text).unwrap()).unwrap();
+            let n = u32::try_from(text.len()).unwrap();
+            for byte in 0..n {
+                let loc = at.with_offset(byte);
+                let spelling = sm.spelling_loc(loc);
+                assert_eq!(sm.offset_of(spelling).unwrap().1, start + byte);
+                if text == "字body" {
+                    let SpelledIn::Body(d, exact) = rec.spelled_in(sm, loc) else {
+                        panic!("expected a body spelling for byte {byte}");
+                    };
+                    assert_eq!(rec.def(d).def.name(), interner.get("VA").unwrap());
+                    assert_eq!(exact, spelling);
+                } else {
+                    assert_eq!(rec.spelled_in(sm, loc), SpelledIn::Arg(spelling));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn spelled_in_leaves_made_pragma_text_outside() {
+    let src = r#"#define ID(x) x
+ID(_Pragma("push_macro(\"Q\")"))
+"#;
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, _| {
+        let mut pragmas = rec.mades().filter_map(|loc| match rec.origin(sm, loc) {
+            Origin::Made { exp: Some(exp), kind: MadeKind::PragmaText, .. } => Some((loc, exp)),
+            _ => None,
+        });
+        let (loc, exp) = pragmas.next().expect("made pragma text expansion");
+        assert!(pragmas.next().is_none());
+        let def = rec.def(rec.exp(exp).def);
+        assert_eq!(def.def.name(), interner.get("_Pragma").unwrap());
+        assert_eq!(def.source, DefSource::Builtin);
+        assert_eq!(rec.spelled_in(sm, loc), SpelledIn::Outside);
+    });
+}
+
+#[test]
+fn spelled_in_nested_arguments_scale_with_queried_locations() {
+    let bench = |count: usize| {
+        let src = format!("#define ID(x) x\nID(ID(ID({})))\n", "word ".repeat(count));
+        with_record(&src, MemoryResolver::new(), |sm, _, rec, toks| {
+            assert_eq!(toks.len(), count);
+            let queries: Vec<_> = toks
+                .iter()
+                .map(|&(loc, _)| {
+                    // Token interiors do not have an argument token index.
+                    let at = loc.with_offset(1);
+                    (at, SpelledIn::Arg(sm.spelling_loc(at)))
+                })
+                .collect();
+            (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    for &(at, expected) in &queries {
+                        assert_eq!(rec.spelled_in(sm, at), expected);
+                    }
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        })
+    };
+    let small = bench(5_000);
+    let large = bench(20_000);
+    let ratio = large.as_secs_f64() / small.as_secs_f64().max(0.001);
+    assert!(
+        ratio < 10.0,
+        "nested argument query scaled non-linearly: 5k={small:?}, 20k={large:?} ({ratio:.2}x)"
+    );
+}
+
+#[test]
+fn spelled_in_distinguishes_forced_includes_from_other_predefines() {
+    use kiln_pp::{CmdMacro, PredefConfig, build_predefines};
+
+    let sm = SourceManager::new();
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let src = "PLATFORM USER CMD_PASTE(com, mand) __LINE__ FORCED FORCED_PASTE(for, ced) CMD_ARG(file_arg)\n";
+    let main = sm.add_virtual("t.cpp", src.into()).unwrap();
+    let mut cfg = PredefConfig::new(true);
+    cfg.implicit_includes.push("forced.h".into());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = build_predefines(
+        "#define PLATFORM predefined_body\n",
+        &cfg,
+        &[
+            CmdMacro::Define("USER=command_line_body".into()),
+            CmdMacro::Define("CMD_PASTE(a,b)=a##b".into()),
+            CmdMacro::Define("CMD_ARG(x)=x".into()),
+        ],
+    );
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header(
+        "forced.h",
+        "#define FORCED forced_body\n#define FORCED_PASTE(a,b) a ## b\n",
+    )));
+    pp.enter_main_file(main);
+    for source in [
+        DefSource::Predefined,
+        DefSource::CommandLine,
+        DefSource::CommandLine,
+        DefSource::Builtin,
+        DefSource::ForcedInclude,
+        DefSource::ForcedInclude,
+    ] {
+        let loc = pp.next().span.lo;
+        let rec = pp.record().unwrap();
+        let exp = match rec.origin(&sm, loc) {
+            Origin::Made { exp: Some(exp), .. } | Origin::Body { exp, .. } => exp,
+            other => panic!("expected {source:?}, got {other:?}"),
+        };
+        let d = rec.exp(exp).def;
+        let definition = rec.def(d);
+        assert_eq!(definition.source, source);
+        let want = match (source, rec.origin(&sm, loc)) {
+            (DefSource::ForcedInclude, Origin::Body { .. }) => {
+                let spelling = sm.spelling_loc(loc);
+                assert_eq!(rec.spelled_in(&sm, spelling), SpelledIn::File(spelling));
+                SpelledIn::Body(d, spelling)
+            }
+            (DefSource::ForcedInclude, Origin::Made { kind, .. }) => SpelledIn::Made(d, kind),
+            _ => {
+                assert_eq!(rec.spelled_in(&sm, definition.hash), SpelledIn::Outside);
+                SpelledIn::Outside
+            }
+        };
+        assert_eq!(rec.spelled_in(&sm, loc), want);
+    }
+    let loc = pp.next().span.lo;
+    let rec = pp.record().unwrap();
+    assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Arg(sm.spelling_loc(loc)));
+    assert_eq!(engine.error_count(), 0);
+}
+
+#[test]
+fn spelled_in_leaves_restored_definitions_outside() {
+    let sm = SourceManager::new();
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let header =
+        sm.add_virtual("h.h", "#define RESTORED body\n#define CAT(a,b) a##b\n".into()).unwrap();
+    let mut producer = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
+    let baseline = producer.state_baseline();
+    producer.enter_main_file(header);
+    while producer.next().kind != TokKind::Eof {}
+    let state = producer.state_snapshot(&baseline);
+
+    let main = sm.add_virtual("t.cpp", "RESTORED CAT(past, ed)\n".into()).unwrap();
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let mut consumer = Preprocessor::new(&sm, &engine, &interner, opts);
+    consumer.enter_main_file(main);
+    consumer.install_state(&state, sm.loc(main, 0));
+    for _ in 0..2 {
+        let loc = consumer.next().span.lo;
+        let rec = consumer.record().unwrap();
+        let exp = match rec.origin(&sm, loc) {
+            Origin::Body { exp, .. } | Origin::Made { exp: Some(exp), .. } => exp,
+            other => panic!("expected a restored macro, got {other:?}"),
+        };
+        assert_eq!(rec.def(rec.exp(exp).def).source, DefSource::Restored);
+        assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Outside);
+    }
+    assert_eq!(engine.error_count(), 0);
 }
 
 /// Macros using every kind of parameter use, each expanded with
@@ -1241,6 +1492,81 @@ fn snapshot_with_record(
     Carried { bytes: [to_bytes(interner), to_bytes(sm), we.into_bytes(), w.into_bytes()], pp_len }
 }
 
+#[test]
+fn spelled_in_requires_verified_snapshot_spelling() {
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!("wp-4183-spelling-{}.h", std::process::id()));
+    let original = "#define V 7\n#define JOIN(a,b) a##b\n";
+    std::fs::write(&path, original).unwrap();
+    let setup = Setup {
+        predefines: PREDEFINES.to_owned(),
+        resolver: Box::new(|| Box::new(HeaderSearch::new(RealFs::new(), SearchList::default()))),
+        triple: None,
+        std_dir: None,
+    };
+    let prefix = format!("#include \"{}\"\n", path.display());
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut pp = setup.preprocessor(&sm, &engine, &interner, true);
+    let prefix = sm.add_virtual("prefix.h", prefix).unwrap();
+    pp.enter_main_file(prefix);
+    all_locs(&mut pp);
+    pp.end_main_file().unwrap();
+    assert_eq!(engine.error_count(), 0);
+    let snap = snapshot_with_record(&interner, &sm, &engine, &pp);
+
+    let edited = original.replace('7', "8");
+    for (disk, read_first) in
+        [(original, false), (original, true), (&edited, false), (&edited, true)]
+    {
+        std::fs::write(&path, disk).unwrap();
+        let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+        let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+        let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        engine.snap_restore(&mut Reader::new(&snap.bytes[2])).unwrap();
+        let mut pp = setup.preprocessor(&sm, &engine, &interner, true);
+        let mut r = Reader::new(&snap.bytes[3]);
+        pp.snap_restore(&mut r).unwrap();
+        assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+        let main = sm.add_virtual("main.cpp", "V JOIN(4, 2)\n".into()).unwrap();
+        pp.enter_next_main_file(main).unwrap();
+        let locs = all_locs(&mut pp);
+        let [body, made] = locs[..] else { panic!("expected both restored macro expansions") };
+        let rec = pp.record().unwrap();
+        let Origin::Body { exp, .. } = rec.origin(&sm, body) else { panic!("expected body") };
+        let def = rec.exp(exp).def;
+        let raw = rec.def(def).hash;
+        let Origin::Made { exp: Some(exp), kind, .. } = rec.origin(&sm, made) else {
+            panic!("expected a paste")
+        };
+        let checks = [
+            (raw, SpelledIn::File(raw)),
+            (body, SpelledIn::Body(def, sm.spelling_loc(body))),
+            (made, SpelledIn::Made(rec.exp(exp).def, kind)),
+        ];
+        let (file, _) = sm.offset_of(raw).unwrap();
+        let check = |(loc, known)| {
+            let want = if disk == original { known } else { SpelledIn::Outside };
+            assert_eq!(rec.spelled_in(&sm, loc), want);
+        };
+        if read_first {
+            let _ = sm.text(file);
+            checks.into_iter().rev().for_each(check);
+        } else {
+            checks.into_iter().for_each(check);
+        }
+        let _ = sm.text(file);
+        checks.into_iter().for_each(check);
+        assert_eq!(engine.error_count(), 0);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 /// A prefix with every stage's tables, and a main file that goes on from
 /// it: expansions of the prefix's macros, conditions reading the prefix's
 /// macros, an `#undef` and a pop of a name the prefix pushed. (No
@@ -1954,6 +2280,9 @@ const unsigned char b[] = {
 
     assert_eq!(rec.origin(&sm, file_loc), Origin::File(file_loc));
     assert_eq!(rec.origin(&sm, paste_loc), Origin::Unknown);
+    assert_eq!(rec.spelled_in(&sm, file_loc), SpelledIn::File(file_loc));
+    assert_eq!(rec.spelled_in(&sm, paste_loc), SpelledIn::Outside);
+    assert_eq!(rec.spelled_in(&sm, embed_loc), SpelledIn::Outside);
     assert!(matches!(
         rec.origin(&sm, embed_loc),
         Origin::Made { exp: None, kind: MadeKind::Embed, .. }
@@ -5522,4 +5851,402 @@ fn wp3963_low3_live_and_skipped_undef_of_undefined_consistent() {
             (CondKind::Ifndef, CondOutcome::Taken, Provenance::ALL), // PRIOR_SKIP: PREDEFINE | CMDLINE
         ]
     );
+}
+
+/// WP-4075 (repro `vh`): macro-produced `_Pragma("once")` keeps its macro
+/// location in `PpRecord::onces()` (matching `StackEvent::at`) in both `Full`
+/// and `Structure` scopes, so `sm.is_macro_loc`, `sm.spelling_loc`,
+/// `sm.expansion_loc`, `origin`, `inclusion_of`, and `dump` all distinguish it
+/// from a literal `#pragma once`.
+#[test]
+fn wp4075_once_macro_body_vh() {
+    let owned_h = "#define ONCE_HERE _Pragma(\"once\")\n";
+    let dep_h = "ONCE_HERE\nint dep_f();\n";
+    let main = "#include \"owned.h\"\n#include \"dep.h\"\n#include \"dep.h\"\n";
+    let resolver =
+        || MemoryResolver::new().with_header("owned.h", owned_h).with_header("dep.h", dep_h);
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        with_record_scope(main, resolver(), scope, |sm, interner, rec, toks| {
+            if scope.is_full() {
+                check_complete(sm, rec, &locs(toks));
+            }
+            assert!(rec.is_complete());
+            assert_eq!(rec.onces().len(), 1);
+            let at = rec.onces()[0];
+            assert!(sm.is_macro_loc(at), "macro-produced _Pragma(\"once\") must keep macro Loc");
+
+            let sp = sm.spelling_loc(at);
+            let exp = sm.expansion_loc(at);
+            let (sp_file, sp_off) = sm.offset_of(sp).expect("spelling file loc");
+            let (exp_file, exp_off) = sm.offset_of(exp).expect("expansion file loc");
+            assert_eq!(sm.file_name(sp_file), "owned.h");
+            assert_eq!(sp_off, 18);
+            assert!(sm.text(sp_file)[sp_off as usize..].starts_with("_Pragma(\"once\")"));
+            assert_eq!(sm.file_name(exp_file), "dep.h");
+            assert_eq!(exp_off, 0);
+            assert!(sm.text(exp_file)[exp_off as usize..].starts_with("ONCE_HERE"));
+
+            // `inclusion_of(at)` resolves through expansion_loc -> dep.h; spelling is in owned.h.
+            let IncContext::Inclusion(dep_inc) = rec.inclusion_of(sm, at) else {
+                panic!("expected dep.h inclusion context");
+            };
+            assert_eq!(rec.inc(dep_inc).file, Some(exp_file));
+            let IncContext::Inclusion(owned_inc) = rec.inclusion_of(sm, sp) else {
+                panic!("expected owned.h inclusion context for spelling");
+            };
+            assert_eq!(rec.inc(owned_inc).file, Some(sp_file));
+
+            // Second `#include "dep.h"` was skipped by once.
+            let dep_incs: Vec<_> = rec.incs().iter().filter(|i| i.file == Some(exp_file)).collect();
+            assert_eq!(dep_incs.len(), 2);
+            assert!(matches!(dep_incs[0].outcome, IncOutcome::Entered { .. }));
+            assert_eq!(dep_incs[1].outcome, IncOutcome::SkippedOnce);
+
+            let dump = rec.dump(sm, interner, toks);
+            let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+            if scope.is_full() {
+                match rec.origin(sm, at) {
+                    Origin::Body { exp: e, tok } => {
+                        assert_eq!(tok, 0);
+                        assert_eq!(
+                            interner.as_str(rec.def(rec.exp(e).def).def.name()),
+                            "ONCE_HERE"
+                        );
+                    }
+                    other => panic!("expected Origin::Body, got {other:?}"),
+                }
+                assert_eq!(once_lines, ["once dep.h:0 spelling owned.h:18 at dep.h:0:b0 in i2"]);
+            } else {
+                assert_eq!(once_lines, ["once dep.h:0 spelling owned.h:18 in i2"]);
+            }
+        });
+    }
+}
+
+/// Asserts a macro-produced `_Pragma("once")` entry's spelling and expansion
+/// locations (by file suffix and byte offset).
+fn assert_macro_once_loc(sm: &SourceManager, at: Loc, want_sp: (&str, u32), want_exp: (&str, u32)) {
+    assert!(sm.is_macro_loc(at), "expected macro Loc");
+    let (sp_file, sp_off) = sm.offset_of(sm.spelling_loc(at)).unwrap();
+    let (exp_file, exp_off) = sm.offset_of(sm.expansion_loc(at)).unwrap();
+    assert!(
+        sm.file_name(sp_file).ends_with(want_sp.0) && sp_off == want_sp.1,
+        "spelling got ({}, {sp_off}), want {want_sp:?}",
+        sm.file_name(sp_file)
+    );
+    assert!(
+        sm.file_name(exp_file).ends_with(want_exp.0) && exp_off == want_exp.1,
+        "expansion got ({}, {exp_off}), want {want_exp:?}",
+        sm.file_name(exp_file)
+    );
+}
+
+/// WP-4075 (repro `vj`): `_Pragma("once")` passed as a macro argument under
+/// `#if` (direct argument, nested forwarding macro, and macro-in-argument) keeps
+/// its macro location and spelling location in `PpRecord::onces()` and dump,
+/// while skipped `#if 0` and dropped arguments record nothing.
+#[test]
+fn wp4075_once_macro_arg_under_if_vj() {
+    let owned_h = "#define PASS(x) x\n#define CALL(x) PASS(x)\n#define DROP(x)\n\
+                   #define ONCE_HERE _Pragma(\"once\")\n";
+    let dep_direct_h =
+        "#define LOCAL_PASS(x) x\n#if 1\nLOCAL_PASS(_Pragma(\"once\"))\n#endif\nint d1();\n";
+    let dep_nested_h = "#if 1\nCALL(_Pragma(\"once\"))\n#endif\nint d2();\n";
+    let dep_both_h = "#if 1\nCALL(ONCE_HERE)\n#endif\nint d3();\n";
+    let dep_none_h = "#if 0\nPASS(_Pragma(\"once\"))\n#endif\nDROP(_Pragma(\"once\"))\nint d4();\n";
+    let main = "#include \"owned.h\"\n#include \"dep_direct.h\"\n#include \"dep_direct.h\"\n\
+                #include \"dep_nested.h\"\n#include \"dep_nested.h\"\n\
+                #include \"dep_both.h\"\n#include \"dep_both.h\"\n\
+                #include \"dep_none.h\"\n#include \"dep_none.h\"\n";
+    let resolver = || {
+        MemoryResolver::new()
+            .with_header("owned.h", owned_h)
+            .with_header("dep_direct.h", dep_direct_h)
+            .with_header("dep_nested.h", dep_nested_h)
+            .with_header("dep_both.h", dep_both_h)
+            .with_header("dep_none.h", dep_none_h)
+    };
+    let dc = dep_direct_h.find("LOCAL_PASS(_Pragma").unwrap() as u32;
+    let dp = dep_direct_h.find("_Pragma(\"once\")").unwrap() as u32;
+    let nc = dep_nested_h.find("CALL(_Pragma").unwrap() as u32;
+    let np = dep_nested_h.find("_Pragma(\"once\")").unwrap() as u32;
+    let bc = dep_both_h.find("CALL(ONCE_HERE)").unwrap() as u32;
+    let ba = dep_both_h.find("ONCE_HERE").unwrap() as u32;
+    let op = owned_h.find("_Pragma(\"once\")").unwrap() as u32;
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        with_record_scope(main, resolver(), scope, |sm, interner, rec, toks| {
+            if scope.is_full() {
+                check_complete(sm, rec, &locs(toks));
+            }
+            assert!(rec.is_complete());
+            assert_eq!(rec.onces().len(), 3);
+            let none_entered = rec
+                .incs()
+                .iter()
+                .filter(|i| {
+                    i.file.is_some_and(|f| sm.file_name(f) == "dep_none.h")
+                        && matches!(i.outcome, IncOutcome::Entered { .. })
+                })
+                .count();
+            assert_eq!(none_entered, 2);
+
+            let want = [
+                (("dep_direct.h", dp), ("dep_direct.h", dc)),
+                (("dep_nested.h", np), ("dep_nested.h", nc)),
+                (("owned.h", op), ("dep_both.h", bc)),
+            ];
+            for (&at, (sp, ex)) in rec.onces().iter().zip(want) {
+                assert_macro_once_loc(sm, at, sp, ex);
+                assert!(rec.cond_at(sm, at).is_some(), "vj once must sit inside #if 1");
+                if scope.is_full() {
+                    assert!(matches!(
+                        rec.origin(sm, at),
+                        Origin::Arg { arg: 0, index: Some(0), .. }
+                    ));
+                }
+            }
+
+            let dump = rec.dump(sm, interner, toks);
+            let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+            let expected = if scope.is_full() {
+                [
+                    format!(
+                        "once dep_direct.h:{dc} spelling dep_direct.h:{dp} \
+                         at dep_direct.h:{dc}:a0@b0[0]<dep_direct.h:{dp} in i2"
+                    ),
+                    format!(
+                        "once dep_nested.h:{nc} spelling dep_nested.h:{np} \
+                         at dep_nested.h:{nc}/1:a0@b0[0]<dep_nested.h:{nc}:a0@b2[0]<dep_nested.h:{np} in i3"
+                    ),
+                    format!(
+                        "once dep_both.h:{bc} spelling owned.h:{op} \
+                         at dep_both.h:{bc}/1:a0@b0[0]<dep_both.h:{bc}:a0@b2<dep_both.h:{ba}:b0 in i4"
+                    ),
+                ]
+            } else {
+                [
+                    format!("once dep_direct.h:{dc} spelling dep_direct.h:{dp} in i2"),
+                    format!("once dep_nested.h:{nc} spelling dep_nested.h:{np} in i3"),
+                    format!("once dep_both.h:{bc} spelling owned.h:{op} in i4"),
+                ]
+            };
+            assert_eq!(once_lines, expected);
+        });
+    }
+}
+
+/// WP-4075: literal `#pragma once` and literal `_Pragma("once")` outside any
+/// macro stay file locations (`!sm.is_macro_loc`), while a command-line
+/// `-DONCE_CMD=_Pragma("once")` records a macro location whose dump uses
+/// `<built-in>` without an unstable predefines byte offset.
+#[test]
+fn wp4075_once_literal_controls_and_cmdline_macro() {
+    let lit_hash_h = "#pragma once\nint a;\n";
+    let lit_op_h = "_Pragma(\"once\")\nint b;\n";
+    let cmd_h = "ONCE_CMD\nint c;\n";
+    let main = "\
+#include \"lit_hash.h\"
+#include \"lit_hash.h\"
+#include \"lit_op.h\"
+#include \"lit_op.h\"
+#include \"cmd.h\"
+#include \"cmd.h\"
+";
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main_id = sm.add_virtual("main.cpp", main.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.predefines = kiln_pp::build_predefines(
+            "",
+            &kiln_pp::PredefConfig::new(true),
+            &[kiln_pp::CmdMacro::Define("ONCE_CMD=_Pragma(\"once\")".into())],
+        );
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(
+            MemoryResolver::new()
+                .with_header("lit_hash.h", lit_hash_h)
+                .with_header("lit_op.h", lit_op_h)
+                .with_header("cmd.h", cmd_h),
+        ));
+        pp.enter_main_file(main_id);
+        while !pp.next().is_eof() {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        assert!(rec.is_complete());
+        assert_eq!(rec.onces().len(), 3);
+
+        // 0: literal `#pragma once`
+        let at_hash = rec.onces()[0];
+        assert!(!sm.is_macro_loc(at_hash));
+        assert_eq!(sm.spelling_loc(at_hash), at_hash);
+        assert_eq!(sm.expansion_loc(at_hash), at_hash);
+        assert_eq!(rec.origin(&sm, at_hash), Origin::File(at_hash));
+        let (f0, o0) = sm.offset_of(at_hash).unwrap();
+        assert_eq!((sm.file_name(f0), o0), ("lit_hash.h", 0));
+        assert!(sm.text(f0)[o0 as usize..].starts_with("#pragma once"));
+
+        // 1: literal `_Pragma("once")` outside any macro
+        let at_op = rec.onces()[1];
+        assert!(!sm.is_macro_loc(at_op));
+        assert_eq!(sm.spelling_loc(at_op), at_op);
+        assert_eq!(sm.expansion_loc(at_op), at_op);
+        assert_eq!(rec.origin(&sm, at_op), Origin::File(at_op));
+        let (f1, o1) = sm.offset_of(at_op).unwrap();
+        assert_eq!((sm.file_name(f1), o1), ("lit_op.h", 0));
+        assert!(sm.text(f1)[o1 as usize..].starts_with("_Pragma(\"once\")"));
+        if scope.is_full() {
+            // In Full scope, literal `_Pragma("once")` has a top-level `_Pragma` expansion.
+            let op_exp = rec
+                .exps()
+                .iter()
+                .enumerate()
+                .find(|(_, x)| x.name == at_op)
+                .map(|(i, _)| ExpIx::from_index(i))
+                .expect("literal _Pragma(\"once\") has a builtin _Pragma expansion");
+            assert_eq!(interner.as_str(rec.def(rec.exp(op_exp).def).def.name()), "_Pragma");
+            assert_eq!(rec.parent(op_exp), None);
+        }
+
+        // 2: command-line `-DONCE_CMD=_Pragma("once")`
+        let at_cmd = rec.onces()[2];
+        assert!(sm.is_macro_loc(at_cmd));
+        assert_eq!(rec.inclusion_of(&sm, sm.spelling_loc(at_cmd)), IncContext::Builtin);
+        let (f2, o2) = sm.offset_of(sm.expansion_loc(at_cmd)).unwrap();
+        assert_eq!((sm.file_name(f2), o2), ("cmd.h", 0));
+
+        let dump = rec.dump(&sm, &interner, &[]);
+        let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+        if scope.is_full() {
+            assert_eq!(
+                once_lines,
+                [
+                    "once lit_hash.h:0 in i1",
+                    "once lit_op.h:0 in i2",
+                    "once cmd.h:0 spelling <built-in> at cmd.h:0:b0 in i3",
+                ]
+            );
+        } else {
+            assert_eq!(
+                once_lines,
+                [
+                    "once lit_hash.h:0 in i1",
+                    "once lit_op.h:0 in i2",
+                    "once cmd.h:0 spelling <built-in> in i3",
+                ]
+            );
+        }
+    }
+}
+
+/// WP-4075: macro-produced `_Pragma("once")` locations in `PpRecord::onces()`
+/// survive a `kiln_pp` snapshot round-trip in `Full`, `Structure`, and
+/// `Full -> Structure` narrowing modes with identical Rust API answers and dump.
+#[test]
+fn wp4075_once_macro_locs_survive_snapshot_roundtrip() {
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp4075-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = Cleanup(dir.clone());
+    for (name, body) in [
+        ("owned.h", "#define ONCE_HERE _Pragma(\"once\")\n#define PASS(x) x\n"),
+        ("vh.h", "ONCE_HERE\nint vh_f();\n"),
+        ("vj.h", "#if 1\nPASS(_Pragma(\"once\"))\n#endif\nint vj_f();\n"),
+        ("lit.h", "#pragma once\nint lit_f();\n"),
+        ("op.h", "_Pragma(\"once\")\nint op_f();\n"),
+    ] {
+        std::fs::write(dir.join(name), body).unwrap();
+    }
+    let prefix = "#include \"owned.h\"\n#include \"vh.h\"\n#include \"vj.h\"\n#include \"lit.h\"\n#include \"op.h\"\n";
+    let tail = "#include \"vh.h\"\n#include \"vj.h\"\n#include \"lit.h\"\n#include \"op.h\"\nint ok = 1;\n";
+    let dir_str = dir.to_string_lossy().into_owned();
+    let resolver = || {
+        let mut fs = RealFs::new();
+        let list = SearchList::build(
+            &[SearchDirSpec::new(dir_str.clone(), DirGroup::Angled)],
+            true,
+            &mut fs,
+        );
+        HeaderSearch::new(fs, list)
+    };
+
+    for (prod_scope, cons_scope) in [
+        (PpRecordScope::Full, PpRecordScope::Full),
+        (PpRecordScope::Structure, PpRecordScope::Structure),
+        (PpRecordScope::Full, PpRecordScope::Structure),
+    ] {
+        let (sm, interner) = (SourceManager::new(), Interner::new());
+        let pre = sm.add_virtual("pre.h", prefix.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_scope = prod_scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(resolver()));
+        pp.enter_main_file(pre);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = cons_scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.set_include_resolver(Box::new(resolver()));
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+        let main2 = sm2.add_virtual("t.cpp", tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(main2).unwrap();
+        while !pp2.next().is_eof() {}
+
+        let rec = pp2.record().unwrap();
+        assert!(rec.is_complete() && rec.scope() == cons_scope && rec.onces().len() == 4);
+        assert_macro_once_loc(&sm2, rec.onces()[0], ("owned.h", 18), ("vh.h", 0));
+        assert_macro_once_loc(&sm2, rec.onces()[1], ("vj.h", 11), ("vj.h", 6));
+        assert!(!sm2.is_macro_loc(rec.onces()[2]) && !sm2.is_macro_loc(rec.onces()[3]));
+        let skipped = rec.incs().iter().filter(|i| i.outcome == IncOutcome::SkippedOnce).count();
+        assert_eq!(skipped, 4);
+
+        let dump = rec.dump(&sm2, &interner2, &[]);
+        let once_lines: Vec<_> = dump.lines().filter(|l| l.starts_with("once ")).collect();
+        let expected = if cons_scope.is_full() {
+            [
+                "once vh.h:0 spelling owned.h:18 at vh.h:0:b0 in i2",
+                "once vj.h:6 spelling vj.h:11 at vj.h:6:a0@b0[0]<vj.h:11 in i3",
+                "once lit.h:0 in i4",
+                "once op.h:0 in i5",
+            ]
+        } else {
+            [
+                "once vh.h:0 spelling owned.h:18 in i2",
+                "once vj.h:6 spelling vj.h:11 in i3",
+                "once lit.h:0 in i4",
+                "once op.h:0 in i5",
+            ]
+        };
+        assert_eq!(once_lines, expected);
+    }
 }

@@ -1640,7 +1640,7 @@ fn counterfactual_written_names() {
     let unrelated =
         [NewNs { parent: NsRef::Real(bare.ns("acme")), name: bare.sym("other"), inline: false }];
     let cf = NsCounterfactual { new_ns: &unrelated, ..Default::default() };
-    let no_evidence = NsViewError::NotPlainText(bare.ns("acme"));
+    let no_evidence = NsViewError::MacroStateUnknown;
     assert_eq!(bare.qe("acme", "f", &cf), no_evidence);
     assert_eq!(bare.qe("acme2", "f", &cf), no_evidence);
     // A change no nested-name-specifier sees is answerable with source
@@ -1654,7 +1654,7 @@ fn counterfactual_written_names() {
     assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
     let (add, remove) = cf_of(&bare);
     let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::NotPlainText(add[0].1));
+    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::MacroStateUnknown);
 }
 
 /// A re-homing changes an unqualified written name only when the
@@ -4549,6 +4549,9 @@ const GATED_RULES: &[&str] = &[
     "-C:T",
     "-L1:inline-ancestor",
     "-layout:elaborated-tag",
+    "-layout:plain-text",
+    "-layout:macro-state",
+    "-layout:position-builtin",
 ];
 
 #[test]
@@ -4742,10 +4745,87 @@ fn generated_tag_hazard(unit: &Unit, shape: usize) {
 
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
 /// seed: the accept arms of matched answers and the refusal rules.
+/// Cycle through directives in an extent, visibility and identity changes
+/// between openings, transitive expansion, and position-dependent literals.
+const GEN_PP_HAZARDS: [(&str, &str, &str, &str); 11] = [
+    ("namespace S { void f() {\n#include \"part.h\"\n} } namespace T {}", "return;\n", "", "plain"),
+    ("namespace S { void f() {\n#if 1\nreturn;\n#endif\n} } namespace T {}", "", "", "plain"),
+    ("namespace S { void f() {\n#pragma message \"view\"\n} } namespace T {}", "", "", "plain"),
+    ("namespace S { void f(); }\n#define f g\nnamespace T {}", "", "f", "macro"),
+    ("namespace T {}\n#define N f\nnamespace S { void N(); }", "", "N", "macro"),
+    (
+        "namespace S { void f(); }\n#include \"part.h\"\nnamespace T {}",
+        "#define f g\n",
+        "f",
+        "macro",
+    ),
+    (
+        "#define N f\nnamespace S { void N(); }\n#include \"part.h\"\nnamespace T {}",
+        "#define N f\n",
+        "",
+        "ok",
+    ),
+    (
+        "#define N f\nnamespace S { void N(); }\nnamespace T {\n#pragma push_macro(\"N\")\n#undef N\n#define N g\nint m;\n#pragma pop_macro(\"N\")\n}",
+        "",
+        "N",
+        "macro",
+    ),
+    (
+        "#define CAT(a,b) a##b\n#define WRAP CAT(f,)\nnamespace S { void WRAP(); }\n#define f g\nnamespace T {}",
+        "",
+        "f",
+        "macro",
+    ),
+    ("namespace S { int f(int = __LINE__); } namespace T {}", "", "", "position"),
+    ("namespace S { int f() { return __LINE__; } } namespace T {}", "", "", "ok"),
+];
+
+fn generated_pp_hazard(shape: usize) {
+    let (src, header, name, result) = GEN_PP_HAZARDS[shape];
+    let headers = [("part.h", header)];
+    let unit = parse_checked_with_headers(src, true, &headers).unwrap();
+    let (add, remove) = move_view(&unit, "S", "T", &["f"]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let t = NsRef::Real(unit.ns("T"));
+    if result == "ok" && !header.is_empty() {
+        // The generic differential harness has no header resolver.
+        let answer = pp_move(&unit, "f").unwrap();
+        let viewed = unit.canonical(&answer, &cf).unwrap();
+        for src in moved_sources(&unit, &cf).unwrap() {
+            let moved = parse_checked_with_headers(&src, true, &headers).unwrap();
+            let plain = lookup_in_namespace(
+                &moved.ast,
+                NsRef::Real(moved.ns("T")),
+                moved.id("f"),
+                &NsCounterfactual::NONE,
+            )
+            .unwrap();
+            assert_eq!(viewed, moved.canonical(&plain, &NsCounterfactual::NONE).unwrap());
+        }
+        return;
+    }
+    let answer = unit.view(t, unit.id("f"), &cf);
+    match result {
+        "ok" => assert_eq!(answer.unwrap().found.len(), 1, "PP gadget {shape}"),
+        "plain" => {
+            assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "PP gadget {shape}");
+        }
+        "macro" => assert_eq!(
+            answer,
+            Err(NsViewError::MacroStateDiffers(unit.sym(name))),
+            "PP gadget {shape}"
+        ),
+        "position" => assert_eq!(answer, Err(NsViewError::PositionBuiltin), "PP gadget {shape}"),
+        _ => unreachable!(),
+    }
+}
+
 fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     let mut g = Gen { r: GenRng(seed), k: 0 };
     let (mut cases, mut rejected) = (0u32, 0u32);
     let mut tag_hazards = [0; GEN_TAG_HAZARDS.len()];
+    let mut pp_hazards = [0; GEN_PP_HAZARDS.len()];
     harness_take();
     tally_take();
     while cases < target {
@@ -4770,6 +4850,11 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
             }
             continue;
         };
+        if cases.is_multiple_of(8) {
+            let shape = (cases as usize / 8) % GEN_PP_HAZARDS.len();
+            generated_pp_hazard(shape);
+            pp_hazards[shape] += 1;
+        }
         cases += 1;
         let (ns_a, ns_b, nk) = (u.ns("A"), u.ns("B"), u.ns("Nk"));
         let members: Vec<DeclId> = u
@@ -4829,6 +4914,8 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     println!(
         "  tag cases (directive, friend, macro, carrier, outer, kept find, kept declare, unrelated macro): {tag_hazards:?}"
     );
+    println!("  preprocessing cases: {pp_hazards:?}");
+    assert!(pp_hazards.into_iter().all(|count| count >= cases / 100), "{pp_hazards:?}");
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
     assert!(tag_hazards.into_iter().all(|count| count >= cases / 40), "{tag_hazards:?}");
@@ -5175,6 +5262,507 @@ fn counterfactual_route_through_added_edge() {
 
 /// A view's `add` or `remove` list.
 type Edits = Vec<(NsRef, DeclId)>;
+
+fn pp_move(u: &Unit, name: &str) -> Result<NsLookup, NsViewError> {
+    let (add, remove) = move_view(u, "S", "T", &[name]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id(name), &cf)
+}
+
+#[test]
+fn moved_declaration_macro_state_checks_all_points_in_an_opening() {
+    let u = parse(
+        "#define NAME f\n\
+         namespace S { void NAME(); }\n\
+         namespace T {\n\
+         int before;\n\
+         #pragma push_macro(\"NAME\")\n\
+         #undef NAME\n\
+         #define NAME g\n\
+         int anchor;\n\
+         #pragma pop_macro(\"NAME\")\n\
+         int after;\n\
+         }\n",
+    );
+    let moved =
+        u.src.replace("void NAME();", "").replace("int anchor;", "void NAME(); int anchor;");
+    let m = parse(&moved);
+    assert_eq!(m.qi("T", "f"), "");
+    assert!(m.qi("T", "g").ends_with(" own"));
+    let state_at = |member| {
+        let at = u.ast.decl_extent(u.decl("T", member)).unwrap().full.lo;
+        u.ast.macro_state_at(u.sym("NAME"), at).unwrap()
+    };
+    assert_eq!(state_at("before"), state_at("after"));
+    assert_ne!(state_at("before"), state_at("anchor"));
+    assert_eq!(pp_move(&u, "f"), Err(NsViewError::MacroStateDiffers(u.sym("NAME"))));
+}
+
+#[test]
+fn moved_declaration_macro_state_uses_definition_identity_and_include_order() {
+    let src = "#define NAME f
+namespace S { void NAME(); }
+namespace T {
+#include \"change.h\"
+int after;
+}
+";
+    for (header, expected) in [
+        ("#define NAME f\n", true),
+        ("#undef NAME\n#define NAME g\n", false),
+        (
+            "#pragma push_macro(\"NAME\")\n#undef NAME\n#define NAME g\n#pragma pop_macro(\"NAME\")\n",
+            true,
+        ),
+    ] {
+        let u = parse_checked_with_headers(src, true, &[("change.h", header)]).unwrap();
+        let answer = pp_move(&u, "f");
+        if expected {
+            assert_eq!(answer.unwrap().found.len(), 1, "{header}");
+        } else {
+            assert_eq!(answer, Err(NsViewError::MacroStateDiffers(u.sym("NAME"))));
+        }
+    }
+}
+
+#[test]
+fn moved_declaration_macro_state_includes_nested_expansions_and_pastes() {
+    for (src, macro_name) in [
+        (
+            "#define OUTER INNER\n#define INNER f\nnamespace S { void OUTER(); }\n\
+             #define f g\nnamespace T {}\n",
+            "f",
+        ),
+        (
+            "#define CAT(a,b) a##b\nnamespace S { void CAT(f,oo)(); }\n\
+             #define foo g\nnamespace T {}\n",
+            "foo",
+        ),
+    ] {
+        let u = parse(src);
+        let answer = pp_move(&u, macro_name);
+        assert_eq!(answer, Err(NsViewError::MacroStateDiffers(u.sym(macro_name))));
+    }
+}
+
+#[test]
+fn moved_declaration_position_builtins_require_literal_uses_in_bodies() {
+    for src in [
+        "namespace S { int f(int = __LINE__); } namespace T {}",
+        "namespace S { void f(const char* = __FILE__); } namespace T {}",
+        "namespace S { int f() { return __COUNTER__; } } namespace T {}",
+        "#define CAT0(a,b) a##b
+#define CAT(a,b) CAT0(a,b)
+int item4;
+namespace S { int f() { return CAT(item,__LINE__); } }
+namespace T {}",
+    ] {
+        let answer = pp_move(&parse(src), "f");
+        assert_eq!(answer, Err(NsViewError::PositionBuiltin), "{src}");
+    }
+    for body in ["__LINE__", "ID(__LINE__)"] {
+        let u = parse(&format!(
+            "#define ID(x) x\nnamespace S {{ int f() {{ return {body}; }} }} namespace T {{}}"
+        ));
+        assert_eq!(pp_move(&u, "f").unwrap().found.len(), 1);
+    }
+}
+
+#[test]
+fn kept_position_expansions_can_change_after_a_paste() {
+    for (src, name) in [
+        (
+            "#define CAT0(a,b) a##b\n#define CAT(a,b) CAT0(a,b)\nnamespace S { void moved(); }\nnamespace T {\nvoid CAT(f,__LINE__)();\n}",
+            "f5",
+        ),
+        (
+            "namespace S { void moved(); }\nnamespace T {\n#if __LINE__ == 3\nvoid kept();\n#endif\n}",
+            "kept",
+        ),
+    ] {
+        let unit = parse(src);
+        let (add, remove) = move_view(&unit, "S", "T", &["moved"]);
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        let moved = moved_sources(&unit, &cf).unwrap();
+        let found = |u: &Unit| {
+            lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id(name), &NsCounterfactual::NONE)
+                .unwrap()
+                .found
+                .len()
+        };
+        assert_eq!(found(&unit), 1, "{src}");
+        assert_eq!(found(&parse(&moved[0])), 0, "{src}");
+        assert_eq!(found(&parse(moved.last().unwrap())), 1, "{src}");
+        assert_eq!(unit.qe("T", name, &cf), NsViewError::PositionBuiltin, "{src}");
+    }
+    let control = parse(
+        "#define CAT0(a,b) a##b\n#define CAT(a,b) CAT0(a,b)\nvoid CAT(f,__LINE__)();\nnamespace S { void f(); } namespace T {}",
+    );
+    assert_eq!(pp_move(&control, "f").unwrap().found.len(), 1);
+}
+
+#[test]
+fn edits_in_repeated_headers_check_hazards_in_other_inclusions() {
+    let includes = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let found_kept = |u: &Unit| {
+        lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id("kept"), &NsCounterfactual::NONE)
+            .unwrap()
+            .found
+            .len()
+    };
+    let mut refusals = Vec::new();
+    for moving in [true, false] {
+        let decl = "void\nmoved();";
+        let (src, header) = if moving {
+            (
+                format!("namespace S {{ {decl} }}\n{includes}"),
+                "#ifndef SECOND\nnamespace T { }\n#endif\n#ifdef SECOND\n#if __LINE__ == 5\nnamespace T { void kept(); }\n#endif\n#endif\n".to_owned(),
+            )
+        } else {
+            (
+                includes.to_owned(),
+                format!(
+                    "#ifndef SECOND\nnamespace S {{ {decl} }}\n#endif\n#ifdef SECOND\n#if __LINE__ == 6\nnamespace T {{ void kept(); }}\n#endif\n#endif\n"
+                ),
+            )
+        };
+        for hazardous in [true, false] {
+            let header = if hazardous {
+                header.clone()
+            } else {
+                header.replace("__LINE__ == 5", "1").replace("__LINE__ == 6", "1")
+            };
+            let unit = parse_checked_with_headers(&src, true, &[("h.h", &header)]).unwrap();
+            assert_eq!(found_kept(&unit), 1);
+            let edited = if moving {
+                header.replace("namespace T { }", &format!("namespace T {{ {decl} }}"))
+            } else {
+                header.replace(decl, "")
+            };
+            let edited_src = src.replace(decl, "");
+            let moved = parse_checked_with_headers(&edited_src, true, &[("h.h", &edited)]).unwrap();
+            // T disappears completely in the hazardous cut.
+            let kept = moved.ast.lookup_local(moved.ast.tu, moved.id("T")).iter().next();
+            assert_eq!(kept.map_or(0, |_| found_kept(&moved)), usize::from(!hazardous));
+
+            let t = NsRef::Real(unit.ns("T"));
+            let d = unit.decl("S", "moved");
+            let add = [(t, d)];
+            let cf = NsCounterfactual {
+                add: if moving { &add } else { &[] },
+                remove: &[(NsRef::Real(unit.ns("S")), d)],
+                ..Default::default()
+            };
+            let answer = lookup_in_namespace(&unit.ast, t, unit.id("kept"), &cf);
+            if hazardous {
+                refusals.push(answer);
+            } else {
+                assert_eq!(answer.unwrap().found.len(), 1, "moving={moving}");
+            }
+        }
+    }
+    assert_eq!(refusals, [Err(NsViewError::PositionBuiltin), Err(NsViewError::PositionBuiltin)]);
+}
+
+#[test]
+fn repeated_header_edits_can_shift_the_end_of_a_kept_expansion() {
+    let wrapper = "#define G0(a,b) a##b
+#define G(a,b) G0(a,b)
+#define WRAP(...) namespace R { void G(kept, __LINE__)(); }
+";
+    let includes = "#include \"h.h\"\n#define TWO\n#include \"h.h\"\n";
+    let prefix = "#undef BEGIN
+#undef TAIL
+#ifdef TWO
+#define BEGIN WRAP(
+#define TAIL
+#else
+#define BEGIN
+#define TAIL void tail(
+#endif
+BEGIN
+";
+    let cut = "void\nmoved();";
+    let plain_count = |u: &Unit, name| {
+        lookup_in_namespace(&u.ast, NsRef::Real(u.ns("R")), u.id(name), &NsCounterfactual::NONE)
+            .unwrap()
+            .found
+            .len()
+    };
+    let mut refusals = Vec::new();
+    for pasting in [false, true] {
+        let (src, header, changed, original, shifted) = if pasting {
+            (
+                format!("{wrapper}namespace S {{ {cut} }}\n{includes}"),
+                format!("{prefix}namespace T {{ }}\nTAIL );\n"),
+                format!("{prefix}namespace T {{\n{cut}\n}}\nTAIL );\n"),
+                "kept12",
+                "kept15",
+            )
+        } else {
+            (
+                format!("{wrapper}{includes}namespace T {{ }}\n"),
+                format!("{prefix}namespace S {{ {cut} }}\nTAIL );\n"),
+                format!("{prefix}namespace S {{ }}\nTAIL );\n"),
+                "kept13",
+                "kept12",
+            )
+        };
+        let unit = parse_checked_with_headers(&src, true, &[("h.h", &header)]).unwrap();
+        let edited =
+            parse_checked_with_headers(&src.replace(cut, ""), true, &[("h.h", &changed)]).unwrap();
+        assert_eq!(plain_count(&unit, original), 1, "pasting={pasting}");
+        assert_eq!(plain_count(&edited, original), 0, "pasting={pasting}");
+        assert_eq!(plain_count(&edited, shifted), 1, "pasting={pasting}");
+        let from = NsRef::Real(unit.ns("S"));
+        let to = NsRef::Real(unit.ns("T"));
+        let d = unit.decl("S", "moved");
+        let add = [(to, d)];
+        let cf = NsCounterfactual {
+            add: if pasting { &add } else { &[] },
+            remove: &[(from, d)],
+            ..Default::default()
+        };
+        refusals.push(lookup_in_namespace(
+            &unit.ast,
+            NsRef::Real(unit.ns("R")),
+            unit.id(original),
+            &cf,
+        ));
+    }
+    assert_eq!(refusals, [Err(NsViewError::PositionBuiltin), Err(NsViewError::PositionBuiltin)]);
+}
+
+#[test]
+fn a_cut_can_remove_a_counter_in_a_straddling_expansion() {
+    let src = "#define WRAP(...) __VA_OPT__(constexpr int used = __COUNTER__;)
+#include \"h.h\"
+#define TWO
+#include \"h.h\"
+constexpr int observed = __COUNTER__;
+static_assert(observed == 1);
+";
+    let header = "#undef BEGIN
+#undef TAIL
+#ifdef TWO
+#define BEGIN WRAP(
+#define TAIL
+#else
+#define BEGIN namespace S {
+#define TAIL } void tail(
+#endif
+BEGIN
+void
+moved();
+TAIL );
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let edited = header.replace("void\nmoved();", "");
+    parse_checked_with_headers(&src.replace("== 1", "== 0"), true, &[("h.h", &edited)]).unwrap();
+    let cf = NsCounterfactual {
+        remove: &[(NsRef::Real(unit.ns("S")), unit.decl("S", "moved"))],
+        ..Default::default()
+    };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+}
+
+#[test]
+fn a_position_sensitive_invocation_spanning_files_has_no_macro_history() {
+    for (body, has_history) in [
+        ("namespace R { void kept(); }", true),
+        ("namespace R { void G(kept, __LINE__)(); }", false),
+    ] {
+        let src = format!(
+            "#define G0(a,b) a##b
+#define G(a,b) G0(a,b)
+#define WRAP(...) {body}
+namespace S {{ void moved(); }}
+namespace T {{}}
+#include \"open.h\"
+)
+"
+        );
+        let unit = parse_checked_with_headers(&src, true, &[("open.h", "WRAP(\n")]).unwrap();
+        let d = unit.decl("S", "moved");
+        let at = unit.ast.decl_extent(d).unwrap().full.lo;
+        assert_eq!(unit.ast.macro_state_at(unit.sym("WRAP"), at).is_some(), has_history);
+    }
+}
+
+#[test]
+fn a_cut_cannot_delete_a_hazard_kept_in_another_inclusion() {
+    let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let header = "#ifndef SECOND
+#define SIDE S
+#define NAME moved
+#else
+#define SIDE R
+#define GLUE0(a,b) a##b
+#define GLUE(a,b) GLUE0(a,b)
+#define NAME GLUE(kept,__LINE__)
+#endif
+namespace SIDE { void NAME(); }
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let kept = unit.id("kept10");
+    assert_eq!(unit.ast.lookup_local(unit.ns("R"), kept).iter().count(), 1);
+    let edited_header = header.replace("void NAME();", "");
+    let edited = parse_checked_with_headers(src, true, &[("h.h", &edited_header)]).unwrap();
+    assert!(edited.ast.lookup_local(edited.ns("R"), edited.id("kept10")).is_empty());
+
+    let removed = unit.decl("S", "moved");
+    let cf =
+        NsCounterfactual { remove: &[(NsRef::Real(unit.ns("S")), removed)], ..Default::default() };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ns("R")), kept, &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+}
+
+#[test]
+fn a_hazard_earlier_in_a_repeated_header_does_not_refuse_a_paste() {
+    let src =
+        "namespace S { void\nmoved(); }\n#include \"h.h\"\n#define SECOND\n#include \"h.h\"\n";
+    let header = "#ifdef SECOND
+#if __LINE__ == 2
+namespace T { void kept(); }
+#endif
+#else
+namespace T { }
+#endif
+";
+    let unit = parse_checked_with_headers(src, true, &[("h.h", header)]).unwrap();
+    let edited = header.replace("namespace T { }", "namespace T { void\nmoved(); }");
+    let edited_src = src.replace("void\nmoved();", "");
+    let edited = parse_checked_with_headers(&edited_src, true, &[("h.h", &edited)]).unwrap();
+    assert_eq!(edited.ast.lookup_local(edited.ns("T"), edited.id("kept")).iter().count(), 1);
+    assert_eq!(pp_move(&unit, "moved").unwrap().found.len(), 1);
+}
+
+#[test]
+fn a_cut_can_remove_a_counter_expanded_in_another_inclusion() {
+    let src = "#include \"h.h\"\n#define SECOND\n#include \"h.h\"\nconstexpr int observed = __COUNTER__;\nstatic_assert(observed == 1);";
+    let decl = "int moved() { return VALUE; }";
+    let header = format!(
+        "#ifndef SECOND
+#define SIDE S
+#define VALUE 0
+namespace S {{ void earlier(); }}
+#else
+#define SIDE R
+#define VALUE __COUNTER__
+#endif
+namespace SIDE {{ {decl} }}
+"
+    );
+    let unit = parse_checked_with_headers(src, true, &[("h.h", &header)]).unwrap();
+    let edited = header.replace(decl, "");
+    parse_checked_with_headers(&src.replace("== 1", "== 0"), true, &[("h.h", &edited)]).unwrap();
+
+    let query = |name| {
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(unit.ns("S")), unit.decl("S", name))],
+            ..Default::default()
+        };
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf)
+    };
+    assert_eq!(query("earlier").unwrap().found.len(), 1);
+    assert_eq!(query("moved"), Err(NsViewError::PositionBuiltin));
+}
+
+#[test]
+fn counter_removal_would_shift_an_expansion_in_a_later_header() {
+    let src = "namespace S { int f() { return __COUNTER__; } }\n#include \"counter.h\"\nstatic_assert(observed == 1);";
+    let headers = [("counter.h", "constexpr int observed = __COUNTER__;")];
+    let unit = parse_checked_with_headers(src, true, &headers).unwrap();
+    let from = NsRef::Real(unit.ns("S"));
+    let removed = unit.decl("S", "f");
+    let cf = NsCounterfactual { remove: &[(from, removed)], ..Default::default() };
+    assert_eq!(
+        lookup_in_namespace(&unit.ast, NsRef::Real(unit.ast.tu), unit.id("observed"), &cf),
+        Err(NsViewError::PositionBuiltin)
+    );
+    let moved = src.replace("int f() { return __COUNTER__; }", "").replace("== 1", "== 0");
+    parse_checked_with_headers(&moved, true, &headers).unwrap();
+}
+
+#[test]
+fn a_header_inside_a_namespace_is_not_a_translation_unit_destination() {
+    for wrapped in [false, true] {
+        let include = "#include \"toggle.h\"\n";
+        let src = if wrapped {
+            format!("namespace S {{ void f(); }}\nnamespace N {{\n{include}}}")
+        } else {
+            format!("namespace S {{ void f(); }}\n{include}")
+        };
+        let headers = [("toggle.h", "#define f g\nint anchor;\n#undef f\n")];
+        let unit = parse_checked_with_headers(&src, true, &headers).unwrap();
+        let from = NsRef::Real(unit.ns("S"));
+        let f = unit.decl("S", "f");
+        let to = NsRef::New(0);
+        let cf = NsCounterfactual {
+            add: &[(to, f)],
+            remove: &[(from, f)],
+            new_ns: &[NewNs {
+                parent: NsRef::Real(unit.ast.tu),
+                name: unit.sym("T"),
+                inline: false,
+            }],
+            ..Default::default()
+        };
+        let result = lookup_in_namespace(&unit.ast, to, unit.id("f"), &cf);
+        if wrapped {
+            assert_eq!(result.unwrap().found.len(), 1);
+        } else {
+            assert_eq!(result, Err(NsViewError::MacroStateDiffers(unit.sym("f"))));
+        }
+    }
+}
+
+#[test]
+fn a_generated_namespace_checks_its_opening_tokens() {
+    for (directive, inline, name) in [
+        ("#define Fresh Changed", false, "Fresh"),
+        ("#define namespace namespace", false, "namespace"),
+        ("#define inline", true, "inline"),
+    ] {
+        let src = format!("namespace S {{ void moved(); }}\nnamespace T {{\n{directive}\n}}");
+        let unit = parse(&src);
+        let parent = NsRef::Real(unit.ns("T"));
+        let from = NsRef::Real(unit.ns("S"));
+        let d = unit.decl("S", "moved");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::New(0), d)],
+            remove: &[(from, d)],
+            new_ns: &[NewNs { parent, name: unit.sym("Fresh"), inline }],
+            ..Default::default()
+        };
+        if name == "Fresh" {
+            let placements = moved_sources(&unit, &cf).unwrap();
+            assert!(parse(&placements[0]).qi("T", "Fresh").ends_with("own"));
+            let late = parse(placements.last().unwrap());
+            assert_eq!(late.qi("T", "Fresh"), "");
+            assert!(late.qi("T::Changed", "moved").ends_with("own"));
+        }
+        assert_eq!(
+            unit.view(parent, unit.id("Fresh"), &cf),
+            Err(NsViewError::MacroStateDiffers(unit.sym(name))),
+        );
+    }
+    let unit = parse("namespace T {}");
+    let cf = NsCounterfactual {
+        new_ns: &[NewNs {
+            parent: NsRef::Real(unit.ns("T")),
+            name: unit.sym("Fresh"),
+            inline: false,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(unit.view(NsRef::Real(unit.ns("T")), unit.id("Fresh"), &cf).unwrap().found.len(), 1);
+}
 
 /// `moved` (members of namespace `from` by name; `#i` is its `i`-th
 /// member across its openings) moved to `to`, as a view.
@@ -5821,4 +6409,78 @@ fn counterfactual_closure_refuses_reordered_routes() {
     assert_eq!(ns_closure(&u.ast, b, &cf), Err(NsViewError::Unanswerable(dir)));
     // Without the move, the same closure is answered.
     assert!(ns_closure(&u.ast, b, &NsCounterfactual::NONE).is_ok());
+}
+
+/// Negative twins for the WP-4177 safe-body / safe-default-arg `__LINE__`
+/// exemption (`is_safe_kept_hazard`, spec/ast.md §4.3.1): a non-constexpr
+/// body or default argument can still instantiate templates, inject friends,
+/// or affect `noexcept`, so a line-shifting cut before `g` changes whether
+/// the two `f` declarations redeclare one entity or two in clang 19.
+/// The exemption stays sound ONLY because lookup refuses named values in
+/// signatures with `NsViewError::Unanswerable`; relaxing that refusal must
+/// trip these tests.
+#[test]
+fn wp_4177_safe_kept_line_depends_on_signature_refusal() {
+    let cases = [
+        (
+            "S1_body_friend_injection",
+            "\
+template<int N> struct reader { friend constexpr int flag(reader); };
+template<int N> struct writer { friend constexpr int flag(reader<N>) { return N; } };
+template<int N, int = flag(reader<N>{})> constexpr bool def(int) { return true; }
+template<int N> constexpr bool def(...) { return false; }
+namespace A { struct M {
+}; }
+void g() { (void)writer<__LINE__>{}; }
+void f(char (*)[def<7>(0) + 1]);
+void f(char (*)[2]);
+namespace B { }
+",
+        ),
+        (
+            "S2_default_arg_friend_injection",
+            "\
+template<int N> struct reader { friend constexpr int flag(reader); };
+template<int N> struct writer { friend constexpr int flag(reader<N>) { return N; } };
+template<int N, int = flag(reader<N>{})> constexpr bool def(int) { return true; }
+template<int N> constexpr bool def(...) { return false; }
+namespace A { struct M {
+}; }
+void g(int = sizeof(writer<__LINE__>));
+void f(char (*)[def<7>(0) + 1]);
+void f(char (*)[2]);
+namespace B { }
+",
+        ),
+        (
+            "D2_default_arg_noexcept",
+            "\
+template<int N> struct S { S() noexcept {} };
+template<> struct S<5> { S() {} };
+namespace A { struct M {
+}; }
+void g(int = (S<__LINE__>(), 0)) noexcept;
+void f(char (*)[noexcept(g()) + 1]);
+void f(char (*)[1]);
+namespace B { }
+",
+        ),
+    ];
+
+    for (label, src) in cases {
+        let u = parse(src);
+        let a = u.ns("A");
+        let b = u.ns("B");
+        let m = u.ast.members(a).next().expect("struct M");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(b), m)],
+            remove: &[(NsRef::Real(a), m)],
+            ..Default::default()
+        };
+        let res = lookup_in_namespace(&u.ast, NsRef::Real(u.ast.tu), u.id("f"), &cf);
+        assert!(
+            matches!(res, Err(NsViewError::Unanswerable(_))),
+            "{label}: expected NsViewError::Unanswerable (soundness dependency of safe-body/default-arg __LINE__ exemption), got {res:?}",
+        );
+    }
 }

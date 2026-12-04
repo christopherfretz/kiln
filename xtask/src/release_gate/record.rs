@@ -207,6 +207,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("archive", "RC gate: the release archive"),
     ("merge-gate", "The merge gate, both oracle lanes"),
     ("pch", "Precompiled headers: the release sweep"),
+    ("exact-path", "Exact-path pre-tag gate"),
     ("torture", "C mode: gcc.c-torture"),
     ("libcxx", "libc++ 22.1.8 test suite"),
     ("gxx-dg", "GCC C++ testsuite (g++.dg)"),

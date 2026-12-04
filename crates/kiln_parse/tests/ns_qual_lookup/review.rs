@@ -11,9 +11,13 @@ fn review_probe(
     queries: &[(TagProbeScope, &str)],
 ) {
     let expected = match label {
-        "K6q_qualified_ool_default_arg" | "K6r_qualified_ool_class_member" => TagAnswer::Refuse,
+        "K6q_qualified_ool_default_arg"
+        | "K6r_qualified_ool_class_member"
+        | "K6t_qualified_friend_into_qual" => TagAnswer::Refuse,
         "P8e_pragma_op_pop_macro" | "P8e2_pragma_op_pop_macro_ns_scope" => TagAnswer::NotPlainText,
-        "macro_start_with_early_tag" => TagAnswer::Compare,
+        "macro_start_with_early_tag"
+        | "K6q_qualified_ool_default_arg_unrelated"
+        | "K6r_qualified_ool_class_member_unrelated" => TagAnswer::Compare,
         _ => TagAnswer::Either,
     };
     check_probe(label, src, headers, new, moves, queries, expected);
@@ -493,6 +497,34 @@ fn round_four_kept() {
         &[("S", "Fresh", R("N"))],
         &[(R(""), "Fresh"), (R("N"), "Fresh")],
     );
+    // WP-4055: non-friend out-of-line declarators declare `Fresh` in `N`, so
+    // an unrelated move into `W` is answered cleanly instead of refused.
+    review_probe(
+        "K6q_qualified_ool_default_arg_unrelated",
+        "namespace N { void f(int); }\nnamespace S { struct Fresh; }\nnamespace W { }\nvoid N::f(int x = sizeof(struct Fresh*)) { }\n",
+        none,
+        &[],
+        &[("S", "Fresh", R("W"))],
+        &[(R(""), "Fresh"), (R("N"), "Fresh"), (R("W"), "Fresh")],
+    );
+    review_probe(
+        "K6r_qualified_ool_class_member_unrelated",
+        "namespace N { struct C; }\nnamespace S { struct Fresh; }\nnamespace W { }\nstruct N::C { struct Fresh* p; };\n",
+        none,
+        &[],
+        &[("S", "Fresh", R("W"))],
+        &[(R(""), "Fresh"), (R("N"), "Fresh"), (R("W"), "Fresh")],
+    );
+    // WP-3868 + WP-4055: a qualified friend looks up in `O` while declaring in
+    // `L`, so moving `Fresh` into `O` must still be refused.
+    review_probe(
+        "K6t_qualified_friend_into_qual",
+        "namespace O { template<class T> void f(T*); }\nnamespace L { struct A { friend void ::O::f<>(struct Fresh*); }; }\nnamespace S { struct Fresh; }\n",
+        none,
+        &[],
+        &[("S", "Fresh", R("O"))],
+        &[(R("L"), "Fresh"), (R("O"), "Fresh")],
+    );
     // The leading return type is looked up before the declarator-id
     // qualifier. The trailing return type is inside that lookup scope.
     let source = "namespace N { struct Fresh; struct Fresh* g(); }\n\
@@ -859,10 +891,15 @@ fn prefix_continuation_has_no_plain_run_proof() {
     drop(diags);
     let continued = Unit { ast, i, sm, src: main.to_owned() };
     let fresh = parse_checked_with_headers(main, true, &[("arg.inc", header)]).unwrap();
-    for unit in [&continued, &fresh] {
+    for (unit, carried) in [(&continued, true), (&fresh, false)] {
         let (add, remove) = move_view(unit, "S", "T", &["f"]);
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        assert_eq!(unit.qe("", "g", &cf), NsViewError::NotPlainText(add[0].1));
+        let expected = if carried {
+            NsViewError::MacroStateUnknown
+        } else {
+            NsViewError::NotPlainText(add[0].1)
+        };
+        assert_eq!(unit.qe("", "g", &cf), expected);
     }
 }
 
@@ -881,7 +918,7 @@ fn snapshot_does_not_restore_plain_run_evidence() {
     ast.get_written_refs(&mut kiln_snap::Reader::new(&writer.into_bytes()), (true, false), 0)
         .unwrap();
     assert!(lookup_in_namespace(&ast, at, name, &NsCounterfactual::NONE).is_ok());
-    assert_eq!(lookup_in_namespace(&ast, at, name, &cf), Err(NsViewError::NotPlainText(add[0].1)));
+    assert_eq!(lookup_in_namespace(&ast, at, name, &cf), Err(NsViewError::MacroStateUnknown));
 }
 
 #[test]

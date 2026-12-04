@@ -20,7 +20,7 @@ use kiln_driver::front_end::{
     Consulted, ConsultedKind, Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport,
     content_digest, run_front_end, std_config,
 };
-use kiln_pp::{DirGroup, DropReason, DroppedDir, Found, LookupForm, LookupLog};
+use kiln_pp::{DirGroup, DropReason, DroppedDir, Found, LookupForm, LookupLog, SearchDirOrigin};
 use kiln_sema::Oven;
 use kiln_source::{FileOrigin, Overlay};
 
@@ -54,6 +54,96 @@ impl Scratch {
     fn path(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_owned()
     }
+}
+
+#[test]
+fn spelling_provenance_checks_header_unit_source() {
+    use kiln_pp::{IncContext, IncOutcome, Origin, SpelledIn};
+
+    let s = Scratch::new("header-unit-spelling");
+    let original = b"#define HUV 7\n#define HU_JOIN(a, b) a##b\n";
+    let header = s.write("hu.h", original);
+    let main = s.write("main.cpp", b"import \"hu.h\";\nint n = HUV + HU_JOIN(4, 2);\n");
+    let pcm = s.path("hu.pcm");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let built = Command::new(kilnpp)
+        .args(["-std=c++20", "-fmodule-header", &header, "-o", &pcm])
+        .current_dir(&*s.0)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let import = format!("-fmodule-file={pcm}");
+
+    let check = |prebuilt, replayed, value, use_overlay| {
+        let mut args = argv(&["-std=c++20", "-fsyntax-only", &main]);
+        if prebuilt {
+            args.push(import.clone());
+        }
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        if use_overlay {
+            let mut overlay = Overlay::new();
+            overlay.replace(&s.0.join("hu.h"), Arc::from(original.as_slice())).unwrap();
+            opts.overlay = Some(Arc::new(overlay));
+        }
+        let r = run_front_end("kiln++", &args, opts, |fe| {
+            if fe.diags.error_count() != 0 {
+                return;
+            }
+            let rec = fe.pp.record().unwrap();
+            let body = rec
+                .exps()
+                .iter()
+                .find(|e| fe.interner.as_str(rec.def(e.def).def.name()) == "HUV")
+                .unwrap();
+            let def = rec.def(body.def);
+            let IncContext::Inclusion(inc) = rec.inclusion_of(fe.sm, def.hash) else {
+                panic!("the definition's file instance must be recorded");
+            };
+            assert_eq!(matches!(rec.inc(inc).outcome, IncOutcome::Imported), replayed);
+            let loc = fe.sm.spelling_loc(body.entry);
+            let (file, offset) = fe.sm.offset_of(loc).unwrap();
+            assert_eq!(fe.sm.text(file).as_bytes()[offset as usize], value);
+            let (made, join, kind) = rec
+                .mades()
+                .find_map(|loc| match rec.origin(fe.sm, loc) {
+                    Origin::Made { exp: Some(exp), kind, .. }
+                        if fe.interner.as_str(rec.def(rec.exp(exp).def).def.name())
+                            == "HU_JOIN" =>
+                    {
+                        Some((loc, rec.exp(exp).def, kind))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            for (at, expected) in [
+                (def.hash, SpelledIn::File(def.hash)),
+                (body.entry, SpelledIn::Body(body.def, loc)),
+                (made, SpelledIn::Made(join, kind)),
+            ] {
+                assert_eq!(
+                    rec.spelled_in(fe.sm, at),
+                    expected,
+                    "prebuilt={prebuilt}, value={value}, overlay={use_overlay}",
+                );
+            }
+        })
+        .unwrap();
+        if prebuilt && use_overlay {
+            assert_eq!(r.errors, 1);
+            assert_eq!(r.first_error.unwrap().id, Some(DiagId::drv_front_end_overlay_input),);
+            return;
+        }
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    };
+
+    check(false, false, b'7', false);
+    check(true, true, b'7', false);
+    s.write("hu.h", b"#define HUV 8\n#define HU_JOIN(a, b) a##b\n");
+    check(true, false, b'8', false);
+    check(false, false, b'8', false);
+    check(true, false, b'7', true);
+    check(false, false, b'7', true);
 }
 
 fn argv(args: &[&str]) -> Vec<String> {
@@ -871,6 +961,79 @@ fn lookup_log_names_a_nonexistent_toolchain_directory() {
         (DirGroup::System, true, DropReason::Nonexistent, None, 1, 1)
     );
     assert!(log.dropped.iter().all(|d| d.toolchain), "{:?}", log.dropped);
+}
+
+/// WP-4218 + WP-4220: `kiln++ -x c++ -fsyntax-only empty.cpp` with and without
+/// `-nobuiltininc` differ by `<resource>/include-clang22` and
+/// `<resource>/include`, both marked `SearchDirOrigin::ResourceDir`; user,
+/// C++ stdlib, system, and extern-C system origins are recorded in
+/// `LookupLog::list_origins` and match `kiln_driver::search_list`.
+#[test]
+fn lookup_log_records_search_dir_origins() {
+    let s = Scratch::new("search-dir-origins");
+    let user_i = s.path("inc");
+    let user_sys = s.path("sys");
+    std::fs::create_dir(&user_i).unwrap();
+    std::fs::create_dir(&user_sys).unwrap();
+    let empty = s.write("empty.cpp", b"");
+
+    let base_cl = ["-x", "c++", "-fsyntax-only", "-I", &user_i, "-isystem", &user_sys, &empty];
+    let nobuiltin_cl = [
+        "-x",
+        "c++",
+        "-fsyntax-only",
+        "-nobuiltininc",
+        "-I",
+        &user_i,
+        "-isystem",
+        &user_sys,
+        &empty,
+    ];
+    let (with_bi, e1) = lookup_log(&base_cl, None);
+    let (without_bi, e2) = lookup_log(&nobuiltin_cl, None);
+    assert_eq!((e1, e2), (0, 0));
+    assert_eq!(with_bi.validate(), Ok(()));
+    assert_eq!(without_bi.validate(), Ok(()));
+
+    let pairs = |log: &LookupLog| -> Vec<(String, SearchDirOrigin)> {
+        assert_eq!(log.list.len(), log.list_origins.len());
+        log.list
+            .iter()
+            .zip(&log.list_origins)
+            .map(|(&idx, &origin)| (log.dirs[idx as usize].clone(), origin))
+            .collect()
+    };
+    let p_with = pairs(&with_bi);
+    let p_without = pairs(&without_bi);
+
+    // Every entry in `kiln_driver::search_list` matches `LookupLog` 1-for-1.
+    let args = kiln_driver::args::Args::parse(&argv(&base_cl));
+    let sl = kiln_driver::search_list(&args);
+    let p_sl: Vec<(String, SearchDirOrigin)> =
+        sl.dirs().iter().map(|d| (d.path.clone(), d.origin)).collect();
+    assert_eq!(p_with, p_sl);
+
+    // `-nobuiltininc` drops exactly the `ResourceDir` entries:
+    // `<resource>/include-clang22` and `<resource>/include`.
+    let diff: Vec<&(String, SearchDirOrigin)> =
+        p_with.iter().filter(|e| !p_without.contains(e)).collect();
+    assert_eq!(diff.len(), 2, "expected 2 resource dirs in diff: {diff:?}");
+    assert!(diff[0].0.ends_with("/include-clang22"), "{diff:?}");
+    assert_eq!(diff[0].1, SearchDirOrigin::ResourceDir);
+    assert!(diff[1].0.ends_with("/include"), "{diff:?}");
+    assert_eq!(diff[1].1, SearchDirOrigin::ResourceDir);
+    assert!(!p_without.iter().any(|(_, o)| *o == SearchDirOrigin::ResourceDir));
+
+    // User `-I` and `-isystem` are marked `User`, and toolchain dirs carry
+    // their exact origins.
+    assert!(p_with.contains(&(user_i.clone(), SearchDirOrigin::User)));
+    assert!(p_with.contains(&(user_sys.clone(), SearchDirOrigin::User)));
+    assert!(p_with.iter().any(|(_, o)| *o == SearchDirOrigin::ExternCSystem));
+    assert!(
+        p_with
+            .iter()
+            .any(|(p, o)| p.ends_with("/usr/include") && *o == SearchDirOrigin::ExternCSystem)
+    );
 }
 
 /// The module probes of the lookup log (WP-3276), as (name, found).
