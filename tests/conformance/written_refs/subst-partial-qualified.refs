@@ -14,11 +14,11 @@
 27:17-27:18  type  'B' -> B@22:8 in=static_assert@27:1
 27:15-27:16  nns  'Q' -> Q@12:55 in=static_assert@27:1
 27:21-27:22  expr  'v' -> Q<B>::v@16:20 q=27:15 in=static_assert@27:1
-keys  key=partial:Q@15:27<A, void, void> rows=2
+keys  key=partial:Q@15:27<A, void, void> rows=2 unaccounted=0
 keys  key=partial:Q@15:27<A, void, void> root[0]=A
 keys  key=partial:Q@15:27<A, void, void> root[1]=typename A::type
 keys  key=partial:Q@15:27<A, void, void> root[2]=decltype(void(A::value))
-keys  key=partial:Q@15:27<B, void, void> rows=2
+keys  key=partial:Q@15:27<B, void, void> rows=2 unaccounted=0
 keys  key=partial:Q@15:27<B, void, void> root[0]=B
 keys  key=partial:Q@15:27<B, void, void> root[1]=typename B::type
 keys  key=partial:Q@15:27<B, void, void> root[2]=decltype(void(B::value))

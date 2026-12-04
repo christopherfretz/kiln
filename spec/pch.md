@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 241)
+u32 FORMAT_VERSION                      little-endian (now 245)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -146,7 +146,15 @@ kiln_snap stream: the roots
 - The roots' stream holds, in this order, the source manager, the
   interner, the diagnostics engine, the preprocessor and `Sema` with its
   AST and Oven (spec/snap.md "Whole-compiler restore order"); a restore
-  keeps every id unchanged.
+  keeps every id unchanged. `Sema::ambient` (live pragma/ambient state) is
+  snapshotted as part of `Sema` and continues into the main file, whereas
+  `Parser::ambient_log` (the per-declaration ambient audit log used by
+  exact-path edited re-run) is non-snapshotted parser scratch; prefix
+  declarations therefore carry no `AmbientLog` entries after restore, which
+  is safe because `run_exact_path` refuses any `-include-pch` / probed `.pch`
+  input with `ExactPathError::PchRefused`
+  (`crates/kiln_parse/tests/snap.rs`
+  `ambient_state_and_log_across_pch_snapshot_round_trip`).
 - The section has no checksum of its own: the block checksum covers it.
   A consumer that streams the block decodes the roots from the file
   (spec/snap.md "Streaming decode").
@@ -172,6 +180,22 @@ angle (spec/ast.md §18.14.3).
 Version 241 (WP-4215 + WP-4218) carries the written-reference table's `declared`
 links to the exact declarations written in the prefix (spec/ast.md §18) and
 `LookupLog::list_origins` (`SearchDirOrigin` per search-list entry).
+Version 242 (WP-4245 + WP-3994) carries substitution-key
+completeness accounts (`SubstKey::unaccounted`), parse-time region spans,
+member-partial `outer_bound` records, explicit delegation records, and
+per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
+(spec/ast.md §18.14.11), encapsulates live ambient pragma/module state
+(including `optimize_off`) in `Sema::ambient`, and splits `sema_fields!` into
+the four-way state census (`entity`, `ambient`, `order`, `diag`).
+Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
+(`ColdMap<DeclId, ListId>`).
+
+Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
+(GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
+travels in the attribute arena like any other).
+
+Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
+transparent anonymous-union and anonymous-struct members.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

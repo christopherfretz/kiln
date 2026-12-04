@@ -1092,6 +1092,13 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             Z,
             &[bit("SPACE_DEPENDENT", 2)],
         ),
+        // Checked: the message; `warning` is the flag.
+        atf(
+            K::ERROR,
+            Role::Cond { when: CHECKED, then: &Role::Opt(&Role::StringLit), otherwise: &ARG0 },
+            Role::Cond { when: CHECKED, then: &Z, otherwise: &ARGC },
+            &[bit("ERROR_IS_WARNING", 2)],
+        ),
     ]
 };
 
@@ -1125,6 +1132,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("TemplateTables", "unresolved_found", E, DL),
     cold("TemplateTables", "ttp_owner", D, D),
     cold("TemplateTables", "member_like_friend", D, D),
+    cold("TemplateTables", "anon_window_tags", D, DL),
     cold("ColdExprData", "end_loc", E, L),
     cold("ColdExprData", "member_extra", E, Role::Record("DeclRefExtra")),
     cold("ColdExprData", "member_overload", E, Role::Record("OverloadedMember")),

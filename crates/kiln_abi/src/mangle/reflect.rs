@@ -27,10 +27,9 @@ use kiln_ast::types::{
 };
 
 use super::{
-    Mangler, Structor, StructorSpelling, const_object_is_mangleable, enclosing_function,
-    has_internal_linkage, in_anon_ns, is_anon_ns, is_function_kind, is_internal_symbol,
-    mangle_const_object, mangle_param_object, tag_externally_visible, template_pattern_is_internal,
-    type_externally_visible, value_externally_visible,
+    Mangler, Structor, StructorSpelling, Vis, const_object_is_mangleable, enclosing_function,
+    in_anon_ns, is_anon_ns, is_function_kind, mangle_const_object, mangle_param_object,
+    template_pattern_is_internal,
 };
 
 /// How a `std::meta::info` value mangles (`-fkiln-reflection-mangling=`,
@@ -65,11 +64,12 @@ impl ReflectionMangling {
 /// linkage of its reflectee ([basic.link]/15: a reflection of an entity
 /// without linkage is TU-local). An annotation has no cross-TU spelling
 /// and is internal.
-pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool {
+pub(super) fn reflection_externally_visible_in(vis: &mut Vis<'_>, id: ReflectionId) -> bool {
+    let ast = vis.ast;
     match ast.reflections.get(id) {
         Reflectee::Null => true,
-        Reflectee::Type(q) => type_externally_visible(ast, q) && alias_visible(ast, q),
-        Reflectee::Decl(d) => decl_visible(ast, d),
+        Reflectee::Type(q) => vis.ty(q) && alias_visible(vis, q),
+        Reflectee::Decl(d) => decl_visible(vis, d),
         Reflectee::Namespace(d) => {
             !is_anon_ns(ast, d) && !in_anon_ns(ast, d) && enclosing_function(ast, d).is_none()
         }
@@ -82,26 +82,26 @@ pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool
         }
         Reflectee::Template(n) => match ast.types.template_name_view(n) {
             TemplateName::Template(t) => {
-                !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                !vis.has_internal_linkage(t) && !template_pattern_is_internal(ast, t)
             }
             _ => true,
         },
-        Reflectee::Value(v) | Reflectee::Object(v) => value_externally_visible(ast, v),
+        Reflectee::Value(v) | Reflectee::Object(v) => vis.value(v),
         // [basic.link]/16.3.2: a reflected direct base-class relationship (D, B)
         // is TU-local if either D or B is TU-local.
         Reflectee::BaseSpec(d, i) => {
-            tag_externally_visible(ast, ast.first(d))
+            vis.tag(ast.first(d))
                 && ast
                     .definition(d)
                     .and_then(|def| ast.decls.bases(def, &ast.lists).nth(i as usize))
-                    .is_none_or(|b| type_externally_visible(ast, b.ty))
+                    .is_none_or(|b| vis.ty(b.ty))
         }
-        Reflectee::FnParam(f, _) => !is_internal_symbol(ast, f),
+        Reflectee::FnParam(f, _) => !vis.is_internal_symbol(f),
         // Its type's and annotations' linkage, once described.
-        Reflectee::DataMemberSpec(s) => ast.reflections.dms(s).is_some_and(|d| {
-            type_externally_visible(ast, d.ty)
-                && d.annotations.iter().all(|&a| reflection_externally_visible(ast, a))
-        }),
+        Reflectee::DataMemberSpec(s) => ast
+            .reflections
+            .dms(s)
+            .is_some_and(|d| vis.ty(d.ty) && d.annotations.iter().all(|&a| vis.reflection(a))),
         // GCC's annotation index is TU-local.
         Reflectee::Annotation(_) => false,
     }
@@ -110,7 +110,8 @@ pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool
 /// A kept alias (`TypeView::Typedef` or alias template specialization)
 /// declared in a function, unnamed namespace, or internal class (or with
 /// non-visible template arguments) is TU-local.
-fn alias_visible(ast: &Ast, q: QualType) -> bool {
+fn alias_visible(vis: &mut Vis<'_>, q: QualType) -> bool {
+    let ast = vis.ast;
     match ast.types.view(q.ty()) {
         TypeView::Typedef { decl, .. } => {
             if enclosing_function(ast, decl).is_some() || in_anon_ns(ast, decl) {
@@ -119,7 +120,7 @@ fn alias_visible(ast: &Ast, q: QualType) -> bool {
             if let Some(parent) = ast.semantic_parent(decl)
                 && is_record(ast, parent)
             {
-                return tag_externally_visible(ast, ast.first(parent));
+                return vis.tag(ast.first(parent));
             }
             true
         }
@@ -127,17 +128,18 @@ fn alias_visible(ast: &Ast, q: QualType) -> bool {
             let tmpl_ok =
                 match ast.types.template_name_view(ast.types.canonical_template_name(name)) {
                     TemplateName::Template(t) => {
-                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                        !vis.has_internal_linkage(t) && !template_pattern_is_internal(ast, t)
                     }
                     _ => true,
                 };
-            tmpl_ok && super::args_externally_visible(ast, args)
+            tmpl_ok && vis.args(args)
         }
         _ => true,
     }
 }
 
-fn decl_visible(ast: &Ast, d: DeclId) -> bool {
+fn decl_visible(vis: &mut Vis<'_>, d: DeclId) -> bool {
+    let ast = vis.ast;
     match ast.decls.get(d).kind() {
         // A member of a class or enumeration has the class's linkage.
         DeclKind::Field | DeclKind::IndirectField | DeclKind::EnumConstant => {
@@ -145,13 +147,13 @@ fn decl_visible(ast: &Ast, d: DeclId) -> bool {
                 Some(c)
                     if matches!(ast.decls.get(c).kind(), DeclKind::Enum) || is_record(ast, c) =>
                 {
-                    tag_externally_visible(ast, ast.first(c))
+                    vis.tag(ast.first(c))
                 }
                 _ => false,
             }
         }
         DeclKind::ParmVar => false,
-        _ => !is_internal_symbol(ast, d),
+        _ => !vis.is_internal_symbol(d),
     }
 }
 

@@ -1784,6 +1784,7 @@ GB, and its dependencies:
 | `merge-gate` | local | `cargo xtask ci`: exit 0, every `corpus (...)` line `ok.` with 0 failed | 6000 (`corpus (kiln)` passed) |
 | `oracle19` | local | `KILN_ORACLE=19 cargo xtask ci --oracle-only --step kiln`: the same | 6000 |
 | `pch-sweep` | local | `scripts/pch-release-gate.sh <kiln++> <dir> all` prints `pch-release-gate: pass` | 4000 (libc++ pair tests) |
+| `exact-path` | local | `cargo test -p kiln_driver --test exact_path_matrix -- --ignored --exact --test-threads=1 --nocapture` runs all 3 ignored exact-path pre-tag tests (`stage2_r7_randomized_soak_full`, `stage2_r7_bits_stdcpp_noop_zero_evictions`, `stage2_r7_llvm19_support_cost_benchmark`) with `KILN_REQUIRE_LLVM19_TREE=1`; exit 0 and all 3 pass | 3 tests |
 | `libcxx-aarch64`, `libcxx-x86_64` | local, hosted | PASS count not below the stored baseline | 9000 tests |
 | `torture-gnu23`, `torture-gnu17` | local | `cargo xtask gcc-torture`: kiln's pass count not below the stored baseline | 7000 cases |
 | `gxx-dg-aarch64`, `gxx-dg-x86_64` | local, hosted | by case against `docs/status/gxx-dg-baseline.txt` (below) | 50000 cases |
@@ -1901,7 +1902,7 @@ completed record for this commit. Otherwise it writes one generated
 region per section between `<!-- release-gate:begin <section>
 commit=<short> version=<v> mode=<m> fnv64=<hash> -->` and `<!--
 release-gate:end <section> -->` (sections `summary`, `archive`,
-`merge-gate`, `pch`, `torture`, `libcxx`, `gxx-dg` (with the explained
+`merge-gate`, `pch`, `exact-path`, `torture`, `libcxx`, `gxx-dg` (with the explained
 list), `oss`, `external`), each a table with one row per step (step,
 host, commit, units, counts, verdict, detail); text outside the markers
 is kept. Only load, architecture and times reach it, no host path.

@@ -78,6 +78,7 @@ impl<'a> Locs<'a> {
         self.sm.expansion_info(l).is_some_and(|i| matches!(i.kind, ExpansionKind::MacroArg))
     }
 
+    #[expect(clippy::disallowed_methods, reason = "position: coverage metadata")]
     fn buffer_name(self, l: Loc) -> Option<&'a str> {
         let (f, _) = self.sm.offset_of(self.sm.spelling_loc(l))?;
         Some(self.sm.file_name(f))
@@ -92,6 +93,7 @@ impl<'a> Locs<'a> {
     }
 
     /// `getIncludeOrExpansionLoc` (accepting scratch space).
+    #[expect(clippy::disallowed_methods, reason = "position: coverage metadata")]
     fn inc_or_exp(self, l: Loc) -> Loc {
         if !l.is_valid() {
             Loc::INVALID
@@ -284,6 +286,7 @@ impl<'a> Locs<'a> {
     }
 
     /// Spelling line and column (`SpellingRegion`).
+    #[expect(clippy::disallowed_methods, reason = "position: coverage metadata")]
     fn lc(self, l: Loc) -> Option<(u32, u32)> {
         let x = self.sm.line_col(self.sm.spelling_loc(l))?;
         Some((x.line, x.col))
@@ -1679,6 +1682,7 @@ pub(crate) fn finish(
     let mut entries: Vec<(FileId, Loc)> = Vec::new();
     for (loc, _) in locs {
         let Some((sf, _)) = sm.offset_of(sm.spelling_loc(loc)) else { continue };
+        #[expect(clippy::disallowed_methods, reason = "position: coverage metadata")]
         if sm.file_name(sf).starts_with('<') {
             continue;
         }

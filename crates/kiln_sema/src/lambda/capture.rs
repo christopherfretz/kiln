@@ -1450,7 +1450,7 @@ impl Sema<'_, '_> {
             // function's `target`); a pushed `#pragma clang attribute`
             // `target` reaches the call operator, so the check then waits
             // for it (`check_explicit_sve_captures`).
-            if self.pragma_attrs.is_empty() {
+            if self.ambient().pragma_attrs.is_empty() {
                 self.check_explicit_sve_capture(var, nloc, None);
             }
             let ellipsis = c.ellipsis.unwrap_or(Loc::INVALID);
@@ -1482,7 +1482,7 @@ impl Sema<'_, '_> {
     /// its call operator `f` when a `#pragma clang attribute` was pushed
     /// (see [`Sema::act_on_explicit_captures`]).
     pub(crate) fn check_explicit_sve_captures(&mut self, id: LambdaId, f: DeclId) {
-        if self.pragma_attrs.is_empty() {
+        if self.ambient().pragma_attrs.is_empty() {
             return;
         }
         let caps: Vec<(DeclId, Loc)> = (self.ast.exprs.lambdas.get(id).captures.iter())

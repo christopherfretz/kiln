@@ -518,7 +518,7 @@ when it reaches that token (`handle_events`, as for clang's
 | `GCC visibility push(v)` / `pop` | syntax warnings [-Wignored-pragmas] (missing `(`/`)`, `expected identifier`, extra tokens); `Event::Visibility`. An unknown `v` gets `unknown visibility 'v'` [-Wignored-attributes] and is not pushed; an unmatched `pop` is an error. Sema applies the pushed visibility to later declarations (crates/kiln_sema/src/visibility.rs). |
 | `pack ...` | missing `(` gets `missing '(' after '#pragma pack' - ignoring`. Otherwise `Event::PragmaPack`; Sema applies the forms clang accepts silently (`Sema::act_on_pragma_pack`, spec/sema-class.md §6) and reports `'#pragma pack' is not supported yet` for the forms clang diagnoses. |
 | `GCC diagnostic ...`, `clang diagnostic ...` | validated by the preprocessor and applied: `push` / `pop` and severity changes are recorded at the pragma's location in the diagnostic engine. |
-| `clang optimize off\|on` | macro-expanded under `parser_pragmas` (unexpanded under `-E`); missing/invalid/extra argument errors (`missing argument to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected argument 'X' to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected extra argument 'X' to '#pragma clang optimize'`). Otherwise eager `Event::PragmaClangOptimize` (executes during lexing/capture in complete-class contexts, matching Clang 19/22): toggles `Sema::optimize_off` (carried in PCH snapshots). While off, function definitions (free, member, defaulted, lambda call operators, and template patterns at point of definition — copied to specializations on instantiation) get an implicit `AttrKind::OPTNONE` (producing LLVM `noinline optnone` at every `-O` level) unless the function already has `optnone`, `always_inline`, or `minsize` (WP-4111, WP-4162). |
+| `clang optimize off\|on` | macro-expanded under `parser_pragmas` (unexpanded under `-E`); missing/invalid/extra argument errors (`missing argument to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected argument 'X' to '#pragma clang optimize'; expected 'on' or 'off'`, `unexpected extra argument 'X' to '#pragma clang optimize'`). Otherwise eager `Event::PragmaClangOptimize` (executes during lexing/capture in complete-class contexts, matching Clang 19/22): toggles `Sema::ambient().optimize_off` (carried in PCH snapshots). While off, function definitions (free, member, defaulted, lambda call operators, and template patterns at point of definition — copied to specializations on instantiation) get an implicit `AttrKind::OPTNONE` (producing LLVM `noinline optnone` at every `-O` level) unless the function already has `optnone`, `always_inline`, or `minsize` (WP-4111, WP-4162). |
 | `clang max_tokens_*`, `clang __debug` | accepted, ignored (docs/status/silent-drops.md lists the owners) |
 | `comment(kind[, "arg"])` | macro-expanded under `parser_pragmas` (`(` and kind expanded; rest expanded only for `lib`, matching clang on ELF; unexpanded under `-E`). `lib` is eager `Event::PragmaCommentLib` (executes during lexing/capture in complete-class contexts to preserve strict lexical `!llvm.dependent-libraries` order, matching Clang 19/22), records an ordinary string literal (empty if omitted) in `Ast::dependent_libraries` (carried in PCH snapshots) and emits `!llvm.dependent-libraries`; `linker`/`compiler`/`user`/`exestr` warn `'#pragma comment <kind>' ignored` [-Wignored-pragmas]; unknown kind or malformed syntax is an error (WP-4111, WP-4162). |
 | `unused(id, ...)` | macro-expanded under `parser_pragmas` (unexpanded under `-E`); syntax warnings [-Wignored-pragmas] (`missing '('`, `expected '#pragma unused' argument to be a variable name`, `expected ')' or ','`, extra tokens) are emitted via `Event::PragmaUnusedDiag` in Clang's source order (eager during complete-class token capture, ordered behind earlier `PragmaUnused` at the same token otherwise). Otherwise queued as deferred `Event::PragmaUnused`, accepted only at translation-unit scope and compound-statement item level (including delayed member function bodies) and rejected in class/struct/union bodies (`this pragma cannot appear in <tag> declaration`), namespace/linkage/export bodies (`expected unqualified-id`), enum bodies (`expected identifier` / `expected '= constant-expression' or end of enumerator definition`), and non-compound sub-statements (`expected expression`). Looks up each identifier in order and attaches an implicit `AttrKind::UNUSED` to `Var`/`ParmVar` declarations (suppressing `-Wunused-variable`/`-Wunused-but-set-*`), warning on undeclared or non-variable names [-Wignored-pragmas] and on already-used variables (or later references to `AttrKind::UNUSED` entities, excluding C++17 `[[maybe_unused]]`) under default-off `-Wused-but-marked-unused` (WP-4111, WP-4162). |
@@ -836,7 +836,28 @@ quadratic in `N` (2,000 levels took 1.4 s in release).
   `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`,
   `tests/conformance/temp.expl.spec/member-class-param-disambig-run.cpp`,
   `tests/conformance/temp.expl.spec/member-class-param-disambig-errors.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-template-vs-value-expr-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-template-spec-disambig-run.cpp`,
+  `tests/conformance/temp.expl.spec/failed-scope-param-disambig-errors.cpp`,
+  `tests/conformance/expr.new/member-spec-paren-type-id-disambig-run.cpp`,
   `crates/kiln_parse/tests/parse_scaling.rs`).
+- The same O(1) amortized conflict detection extends to class templates and
+  member class templates via `ClassifyMemo::template_spec_members`
+  (`Sema::query_template_spec_members`, `Sema::template_member_conflicts_with_specs`,
+  `Sema::template_spec_declares`; WP-4133, WP-4197), incrementally tracking
+  direct explicit/partial specializations and member-template specializations
+  through enclosing template specializations (including CWG 727 class-scope
+  specializations and explicit outer specializations overriding member class or
+  alias templates). `Parser::annotate_scope_at` and
+  `Parser::annotate_template_scope_loop` extend already-annotated scopes when
+  resolving an outer specialization reveals another unresolved specialization
+  scope (`P<1+2>::Regular::New<1+1>::T`), `Parser::paren_is_type_id`
+  pre-annotates unresolved scopes and delegates parenthesized forms to
+  `Parser::is_cxx_type_id_annotating_at` for `new (...)` disambiguation
+  (WP-4196), and tentative disambiguation advances past failed pre-annotated
+  scopes as `Ambiguous` (`Parser::failed_annotated_scope_end`, WP-4198) so
+  trailing tokens like `, 1` or `+ 1` still select initializer parsing with a
+  single diagnostic.
 - `skip_template_args(i)` memoizes its result by token index `i` in
   `Parser::targs_memo`.
 - A result is valid while `Sema::lookup_stamp()` is unchanged. The stamp

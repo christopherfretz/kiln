@@ -1231,12 +1231,26 @@ impl Sema<'_, '_> {
         }
         let args = self.prior_levels(tmpl, depth, prior);
         let decl = self.ast.decls.get(p).loc();
+        let begin = self.ast.decls.cold.begin_loc.get(p).copied();
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
-            // Its type is written before its name (spec/sema-templates.md §5.8).
-            let scope =
-                WrittenScope { side: WrittenSide::Before, bound: decl, ..WrittenScope::after(at) };
+            // Its type starts at its decl-specifiers when known (so a
+            // declarator like `auto (*P)(typename T::X)` finds names written
+            // after `P`; spec/sema-templates.md §5.8).
+            let scope = match begin {
+                Some(b) if b <= decl => WrittenScope {
+                    anchor: at,
+                    side: WrittenSide::After,
+                    bound: b,
+                    limit: Loc::INVALID,
+                },
+                _ => WrittenScope {
+                    side: WrittenSide::Before,
+                    bound: decl,
+                    ..WrittenScope::after(at)
+                },
+            };
             s.with_written_scope(scope, |s| s.ty(ty, at)).map_err(|_| ())
         })
         .map(|t| self.adjust_nttp_type(t))
@@ -1426,6 +1440,7 @@ impl Sema<'_, '_> {
         // A type substituted from dependent prior arguments stays
         // dependent: checked once they are substituted.
         if self.nttp_type_pending(p, prior) {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let pty = self.nttp_arg_param_type(tmpl, depth, p, at, prior)?;
@@ -1441,6 +1456,7 @@ impl Sema<'_, '_> {
             || self.is_ctad_placeholder(pty)
             || self.placeholder_keyword(pty).is_some()
         {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let from = self.begin_loc(e);
@@ -2354,7 +2370,11 @@ impl Sema<'_, '_> {
         r
     }
 
-    #[allow(clippy::too_many_arguments, reason = "mirrors default_template_arg")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "mirrors default_template_arg with delegation and substitution"
+    )]
     fn default_template_arg_in(
         &mut self,
         tmpl: DeclId,
@@ -2378,6 +2398,20 @@ impl Sema<'_, '_> {
         let written_at =
             dependent.then(|| self.inherited_default_loc(tmpl, p)).flatten().unwrap_or(at);
         let a = if dependent {
+            if !self.key_scopes.scopes.is_empty()
+                && !prior.iter().any(|&x| {
+                    self.ast.types.arg_flags(x).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                })
+            {
+                let so_far = self.ast.types.arg_list(prior);
+                let canon = self.ast.types.canonical_args(so_far);
+                self.key_scope_delegate(
+                    kiln_ast::written_refs::SubstKind::DefaultArg,
+                    self.ast.first(tmpl),
+                    canon,
+                    kiln_ast::RawId::raw(p),
+                );
+            }
             if !self.push_inst_frame(FrameKind::DefaultTemplateArg, p, tmpl, loc) {
                 return Err(());
             }
