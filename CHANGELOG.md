@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4392)
+
+- `respell_admissible` can keep unqualified explicit specializations in
+  the enclosing namespace of an inline primary template. Qualified
+  class and variable specializations through that parent still require
+  a spelling accepted by Clang and GCC.
+
 ### Added (WP-4047, WP-4068, WP-4069, WP-4309)
 
 - Exact-site namespace qualifier insertion and replacement for written

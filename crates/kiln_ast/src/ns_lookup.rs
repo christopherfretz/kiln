@@ -43,8 +43,8 @@ use crate::written_refs::{
 
 #[path = "ns_lookup_exact.rs"]
 mod exact;
+pub use exact::{DeclarativeSpelling, NamespaceLookupAt, PositionedLookup, RequalTag};
 use exact::{ExactPositions, LookupLimit};
-pub use exact::{NamespaceLookupAt, PositionedLookup, RequalTag};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).

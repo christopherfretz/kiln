@@ -1811,6 +1811,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4045 | ns view PR B: PP2 macro state, PP3 position builtins, macro event index, new refusal reasons | WP-4032 | done (#1102) |
 | WP-4047 | Namespace-view exact-site qualifier insertion, elaborated-tag refusal and differential theorem test | WP-4032 | in progress |
 | WP-4068 | Namespace-view exact-site replacement of an existing written qualifier, including declarative rows | WP-4032 | in progress |
+| WP-4392 | Keep unqualified explicit specializations in the enclosing namespace of an inline primary template | WP-4068 | done |
 | WP-4069 | Namespace-view qualifier queries take a namespace and return written components | WP-4032 | in progress |
 | WP-4309 | Namespace-view qualifier queries refuse comments and line splices inside the written name | WP-4032 | in progress |
 | WP-4076 | ns view: wire or remove the paste floor parameter of the tally harness (after WP-4065 P1-P3) | WP-4045 | open |

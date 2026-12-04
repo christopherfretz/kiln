@@ -2677,7 +2677,13 @@ set. A using-directive can make a name visible without making it
 available for a redeclaration there. The lexical namespace of a
 qualified redeclaration or specialization must also enclose the named
 namespace. An unqualified redeclaration must name a member of its own
-namespace. These checks can also give `QualifierUnstable`. Dependent
+namespace. A kept unqualified explicit specialization can name a
+primary template in that namespace's inline set (WP-4392). Qualified
+explicit specializations through an inline parent must use a non-rooted
+qualifier for a class, and must name a namespace distinct from the
+lexical namespace for a class or variable. These restrictions cover
+forms accepted by Clang and rejected by GCC.
+These checks can also give `QualifierUnstable`. Dependent
 names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
