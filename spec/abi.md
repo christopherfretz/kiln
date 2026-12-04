@@ -1195,8 +1195,14 @@ unadjusted alignment, as the classification does (WP-583).
   (`lvalue_path` compares via `consts::designate` → `AstNames::same_unqualified`
   (`TypeContext::similar`), WP-3914, `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
   references at an offset or subobject, `di` designators for unions, and
-  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. Pointers
-  and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
+  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. For
+  class-type NTTP array members, kiln recursively strips cv-qualifiers from
+  array element types (`A<N>_<T>`, e.g. `tl1AtlA2_iLi1ELi2EEE`), matching
+  Clang 19 and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`;
+  GCC 16.1 keeps `A<N>_K<T>`, while kiln follows clang, its oracle, for class
+  NTTPs and preserves `A<N>_K<T>` for `_ZTA` frozen constant objects in all
+  reflection-mangling modes; WP-4356, `tests/mangle/nttp_const_array_member.cpp`).
+  Pointers and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
   `reflect_constant_array` / `reflect_constant_string` / `define_static_*`
   results) mangle as Itanium C++ ABI template parameter objects
   `L _ZTA <value> E` with `const` element qualification (`const T[N]` →
@@ -1216,11 +1222,12 @@ unadjusted alignment, as the classification does (WP-583).
   `mangle::const_object_externally_visible`, and never `unnamed_addr`,
   matching GCC 16.1; compiler-internal objects holding non-template-argument
   relocations such as `__builtin_source_location()`'s string-literal pointers
-  stay private `.constant` globals). `define_static_string` therefore emits
-  its own COMDAT `@_ZTA` global (with const-qualified `char`/`char8_t`
-  literals `LS_<byte>E` on NUL-terminated 1-byte strings to match GCC 16.1's
-  COMDAT symbol names byte-for-byte) rather than sharing `.str` storage with
-  string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
+  stay private `.constant` globals). `define_static_string` and NUL-terminated
+  1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`,
+  WP-4355) therefore emit their own COMDAT `@_ZTA` global (with const-qualified
+  unsigned-byte literals `LS_<u8>E` on both `-fsigned-char` and
+  `-funsigned-char` to match GCC 16.1's COMDAT symbol names byte-for-byte)
+  rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
   template parameter objects across translation units denote the same object
   and must compare equal at both compile time and run time (`[expr.eq]/3`,
   `[expr.const]`), whereas string literals are potentially non-unique

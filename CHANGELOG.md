@@ -141,6 +141,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   runtime null checks (`if (&S::a) s.a();`, `bool b = &S::a != nullptr;`) at
   both `-O0` and `-O2`, matching clang 19 and 22. No PCH/BMI format change.
 
+### Fixed (WP-4355, WP-4356)
+
+- Mangling of NUL-terminated 1-byte character constant arrays (`WP-4355`):
+  `Mangler::array_or_vector_value` now applies GCC 16.1's `STRING_CST` literal
+  spelling (`LS_<u8>E`, unsigned raw byte values on both `-fsigned-char` and
+  `-funsigned-char`) to `signed char` and `unsigned char` in addition to `char`
+  and `char8_t` for `_ZTA` frozen constant objects (`reflect_constant_array`,
+  `define_static_array`), matching GCC 16.1 byte-for-byte.
+- Mangling of class-type NTTPs with `const` array members (`WP-4356`):
+  `Mangler::array_or_vector_value` now recursively drops cv-qualifiers from
+  array element types (`A<N>_<T>`, not `A<N>_K<T>`) for C++20 class NTTP array
+  values (`!const_char_lits && !in_mangleable_const`), matching Clang 19 and
+  Clang 22 on both `x86_64` and `aarch64` while keeping `A<N>_K<T>` for `_ZTA`
+  frozen constant-array objects across all reflection-mangling modes. No
+  PCH/BMI format change.
+
 ### Fixed (WP-4293)
 
 - Constant-object pointers and references (`PtrBase::Const`, e.g. P3491R3
