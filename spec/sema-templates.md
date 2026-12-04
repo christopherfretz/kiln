@@ -8823,7 +8823,8 @@ The compound requirement forms its return-type concept-id under its own
 type-constraint's explicit arguments or forming that concept-id makes the
 requires-expression a valid `false` Boolean. Partial specialization
 matching can compare that value with a `false` template argument
-([temp.spec.partial.match]/2, WP-4274).
+([temp.spec.partial.match]/2, WP-4274). Checking the formed concept-id's
+satisfaction runs after that frame closes.
 
 A `requires`-expression outside any template whose requirement is
 ill-formed is a hard error ([expr.prim.req.general]/5, clang).

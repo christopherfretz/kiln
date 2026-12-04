@@ -623,8 +623,8 @@ impl Substituter<'_, '_, '_> {
         let resolved = self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, |s| {
             s.subst_return_type_constraint(concept, l, x, loc).ok()
         });
-        let e = match resolved {
-            Some((Some(e), Ok(()))) => e,
+        let (e, args) = match resolved {
+            Some((Some(formed), Ok(()))) => formed,
             Some((_, captured)) => {
                 let first = captured.err().flatten();
                 let text = self.sema.expr_text(c);
@@ -633,6 +633,7 @@ impl Substituter<'_, '_, '_> {
             }
             None => return false,
         };
+        let e = self.sema.finish_concept_id(concept, e, args, loc);
         if self.sema.ast.exprs.satisfied(e) != Some(false) {
             return true;
         }
@@ -655,7 +656,7 @@ impl Substituter<'_, '_, '_> {
         l: ArgListId,
         x: ExprId,
         loc: Loc,
-    ) -> SubstResult<ExprId> {
+    ) -> SubstResult<(ExprId, Option<ArgListId>)> {
         let written: Vec<TemplateArg> = self.sema.ast.types.args(l).to_vec();
         let xn = *self.sema.ast.exprs.get(x);
         let ty = match xn.value_category() {
@@ -674,7 +675,7 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let list = self.sema.ast.types.arg_list(&args);
-        self.sema.build_concept_id(concept, list, &[], loc).map_err(|()| SubstFail)
+        self.sema.form_concept_id(concept, list, &[], loc).map_err(|()| SubstFail)
     }
 }
 
