@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 243)
+u32 FORMAT_VERSION                      little-endian (now 244)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -189,6 +189,10 @@ per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
 the four-way state census (`entity`, `ambient`, `order`, `diag`).
 Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
 (`ColdMap<DeclId, ListId>`).
+
+Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
+(GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
+travels in the attribute arena like any other).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

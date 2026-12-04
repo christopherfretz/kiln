@@ -148,8 +148,9 @@ pub struct ExactPathConfig {
     /// A-sample), compared at every entry of every [`MovedDecl`] (Rule A-equal)
     /// and checked for ambient mutations by moved declarations (Rule A-inert).
     ambient_log: AmbientLog,
-    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
-    /// in TU order during `P`.
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`, and
+    /// `#pragma unused` with any non-local target) recorded in TU order during
+    /// `P`.
     ordered_pragmas: Vec<OrderedPragmaEvent>,
     /// Macro definition/undefinition events recorded during `P`, grouped by
     /// macro name in execution order.
@@ -939,11 +940,13 @@ pub enum InvalidMoveReason {
         /// Closed builtin identifier whose expanded value changed.
         builtin: PositionBuiltin,
     },
-    /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) either
-    /// lies between the moved declaration's source and destination in TU order
-    /// or names an identifier the moved declaration declares.
+    /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`, or
+    /// `#pragma unused` with any non-local target) lies between the moved
+    /// declaration's source and destination in TU order, lies inside the moved
+    /// declaration itself, or names an identifier the moved declaration
+    /// declares.
     OrderedPragmaConflict {
-        /// The pragma kind name (`"weak"` or `"redefine_extname"`).
+        /// The pragma kind name (`"weak"`, `"redefine_extname"`, or `"unused"`).
         pragma: &'static str,
         /// Target identifier(s) named by the pragma.
         targets: Vec<String>,
@@ -1420,8 +1423,9 @@ pub fn run_exact_path<R: Send>(
             )?;
             validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
             // Certify that no `ORDERED` pragma (`#pragma weak`,
-            // `#pragma redefine_extname`) lies between a moved declaration's
-            // source and destination or names an identifier it declares.
+            // `#pragma redefine_extname`, or `#pragma unused` with any
+            // non-local target) lies between a moved declaration's source and
+            // destination, lies inside it, or names an identifier it declares.
             check_moved_ordered_pragmas(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
             // Rules A-chain, A-inert, and A-equal: enclosing lexical context
             // (with plain namespace names erased) + TU module region,
@@ -2409,9 +2413,92 @@ fn declared_ident_names_in_subtree(ast: &Ast, root: DeclId) -> BTreeSet<String> 
     names
 }
 
+/// Returns the first `ORDERED` pragma whose expansion location lies within
+/// `[start, end)` of `file` in `sm`.
+fn find_ordered_pragma_in_span<'a>(
+    pragmas: &'a [OrderedPragmaEvent],
+    sm: &SourceManager,
+    file_ids: &BTreeMap<FileId, FileIdentity>,
+    file: &FileIdentity,
+    start: u32,
+    end: u32,
+) -> Option<&'a OrderedPragmaEvent> {
+    pragmas.iter().find(|ev| {
+        sm.offset_of(ev.loc)
+            .is_some_and(|(fid, off)| file_ids.get(&fid) == Some(file) && start <= off && off < end)
+    })
+}
+
+fn ordered_pragma_conflict(
+    decl: DeclId,
+    ev: &OrderedPragmaEvent,
+    detail: String,
+) -> ExactPathError {
+    ExactPathError::InvalidMove {
+        decl,
+        reason: InvalidMoveReason::OrderedPragmaConflict {
+            pragma: ev.kind.as_str(),
+            targets: ev.targets.clone(),
+        },
+        detail,
+    }
+}
+
+fn check_ordered_pragma_containment(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+    orig_file_ids: &BTreeMap<FileId, FileIdentity>,
+    edited_file_ids: &BTreeMap<FileId, FileIdentity>,
+    m: &ResolvedMove,
+) -> Result<(), ExactPathError> {
+    if let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm)
+        && let Some(orig_file) = orig_file_ids.get(&orig_fr.file)
+        && let Some(ev) = find_ordered_pragma_in_span(
+            &p_config.ordered_pragmas,
+            p_sm,
+            orig_file_ids,
+            orig_file,
+            orig_fr.start,
+            orig_fr.end,
+        )
+    {
+        return Err(ordered_pragma_conflict(
+            m.decl,
+            ev,
+            format!(
+                "moved declaration contains #pragma {} ({:?}) in P",
+                ev.kind.as_str(),
+                ev.targets
+            ),
+        ));
+    }
+    if let Some(ev) = find_ordered_pragma_in_span(
+        fe_prime.ordered_pragmas,
+        fe_prime.sm,
+        edited_file_ids,
+        &m.target_file,
+        m.target_start,
+        m.target_end,
+    ) {
+        return Err(ordered_pragma_conflict(
+            m.decl,
+            ev,
+            format!(
+                "moved declaration contains #pragma {} ({:?}) in P'",
+                ev.kind.as_str(),
+                ev.targets
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses any [`MovedDecl`] if an `ORDERED` pragma (`#pragma weak`,
-/// `#pragma redefine_extname`) either lies between source and target in TU
-/// translation order or names an identifier that the moved declaration
+/// `#pragma redefine_extname`, or `#pragma unused` with any non-local target)
+/// lies between source and target in TU translation order, lies inside the
+/// moved declaration itself, or names an identifier that the moved declaration
 /// declares.
 fn check_moved_ordered_pragmas(
     p_ast: &Ast,
@@ -2425,43 +2512,48 @@ fn check_moved_ordered_pragmas(
     {
         return Ok(());
     }
+    let orig_file_ids = build_file_id_map(p_sm);
+    let edited_file_ids = build_file_id_map(fe_prime.sm);
     let pp_bases = file_range_bases_in_sm(fe_prime.sm, fe_prime.main_file);
     for m in moves {
         let declared = declared_ident_names_in_subtree(p_ast, m.decl);
         for ev in p_config.ordered_pragmas.iter().chain(fe_prime.ordered_pragmas.iter()) {
             if ev.targets.iter().any(|t| declared.contains(t)) {
-                return Err(ExactPathError::InvalidMove {
-                    decl: m.decl,
-                    reason: InvalidMoveReason::OrderedPragmaConflict {
-                        pragma: ev.kind.as_str(),
-                        targets: ev.targets.clone(),
-                    },
-                    detail: format!(
+                return Err(ordered_pragma_conflict(
+                    m.decl,
+                    ev,
+                    format!(
                         "moved declaration declares an identifier named by #pragma {} ({:?})",
                         ev.kind.as_str(),
                         ev.targets
                     ),
-                });
+                ));
             }
         }
+        check_ordered_pragma_containment(
+            p_ast,
+            p_sm,
+            p_config,
+            fe_prime,
+            &orig_file_ids,
+            &edited_file_ids,
+            m,
+        )?;
         if p_config.ordered_pragmas.len() != fe_prime.ordered_pragmas.len() {
             let ev = p_config
                 .ordered_pragmas
                 .first()
                 .or_else(|| fe_prime.ordered_pragmas.first())
                 .expect("non-empty checked above");
-            return Err(ExactPathError::InvalidMove {
-                decl: m.decl,
-                reason: InvalidMoveReason::OrderedPragmaConflict {
-                    pragma: ev.kind.as_str(),
-                    targets: ev.targets.clone(),
-                },
-                detail: format!(
+            return Err(ordered_pragma_conflict(
+                m.decl,
+                ev,
+                format!(
                     "ordered pragma count differed between P ({}) and P' ({})",
                     p_config.ordered_pragmas.len(),
                     fe_prime.ordered_pragmas.len()
                 ),
-            });
+            ));
         }
         let Some(ext) = p_ast.decl_extents.get(m.decl) else {
             continue;
@@ -2483,18 +2575,15 @@ fn check_moved_ordered_pragmas(
                 let was_before = is_before_in_tu(p_sm, p_ev.loc, orig_loc);
                 let now_before = is_before_in_tu(fe_prime.sm, pp_ev.loc, target_loc);
                 if was_before != now_before {
-                    return Err(ExactPathError::InvalidMove {
-                        decl: m.decl,
-                        reason: InvalidMoveReason::OrderedPragmaConflict {
-                            pragma: p_ev.kind.as_str(),
-                            targets: p_ev.targets.clone(),
-                        },
-                        detail: format!(
+                    return Err(ordered_pragma_conflict(
+                        m.decl,
+                        p_ev,
+                        format!(
                             "moved declaration crossed #pragma {} ({:?}) in translation-unit order",
                             p_ev.kind.as_str(),
                             p_ev.targets
                         ),
-                    });
+                    ));
                 }
             }
         }

@@ -683,7 +683,8 @@ impl Parser<'_, '_> {
     ) -> StmtId {
         let name_span = self.bump().span;
         let colon = self.bump().span.lo;
-        // GNU attributes after the colon are the label's (kiln keeps none); a
+        // GNU attributes after the colon are the label's (kiln keeps none,
+        // after the subject checks of `act_on_label_attrs`); a
         // C++11 attribute-specifier-seq there starts the sub-statement and
         // appertains to it or to the declaration it declares ([stmt.pre]/1,
         // [stmt.label]; clang `ParseLabeledStatement`), so an annotation there
@@ -695,6 +696,7 @@ impl Parser<'_, '_> {
         }
         let label_amark_end = self.s.ast.clause_extents.attr_mark();
         let l = self.s.act_on_label(name, loc);
+        self.s.act_on_label_attrs(l, label_attrs);
         self.ext_label(l, ext_lead, name_span);
         let trailing = self.at(Punct::RBrace);
         let sub = self.parse_labeled_sub(in_stmt_expr);
