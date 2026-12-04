@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 244)
+u32 FORMAT_VERSION                      little-endian (now 245)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -193,6 +193,9 @@ Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
 Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
 (GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
 travels in the attribute arena like any other).
+
+Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
+transparent anonymous-union and anonymous-struct members.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
