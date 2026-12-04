@@ -2646,15 +2646,19 @@ namespace can be placed in its nearest existing parent's opening when
 all declarations supplied for its subtree share one known paste point.
 The underlying cut and paste must have reliable preprocessing
 evidence. Cutting text from a buffer with multiple entered instances
-gives `NoEvidence`.
+gives `NoEvidence`. At the same offset in kept text, the paste precedes
+the qualifier edit. If both are insertions, supply one edit containing
+the pasted text followed by the qualifier.
 
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation
 gives `InsideMacroInvocation`. Between the first and last token of the
 written name, including its `::` tokens, a comment or a phase-two line
-splice gives `TriviaInExtent`. Ordinary whitespace is allowed. A leading
-`::` that might attach to a preceding token gives `QualifierGlues`.
+splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
+removing a leading `::` gives `QualifierGlues` when the preceding token
+could attach to the new spelling or merge with its first token. The
+boundary check uses preprocessing tokens, skipping comments.
 The trivia check includes the terminal identifier when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -2666,11 +2670,19 @@ paths start in the written lookup context. Using-directives, aliases and
 inline namespaces participate in the lookup. The terminal must find the
 same unambiguous set of declarations as the original spelling, including
 overload candidates, as tested before overload resolution. A change gives
-`QualifierUnstable`. Dependent names, class-member paths, and source
-forms without sufficient lookup evidence are refused. A recorded
-associated set can affect a call even when ordinary lookup supplied the
-winner. The query also refuses a rewrite that could enable ADL and did
-not originally have an associated set.
+`QualifierUnstable`. For a qualified redeclaration, specialization,
+friend function or class-template friend, the named namespace must
+contain the entity in its own declarations or its inline namespace
+set. A using-directive can make a name visible without making it
+available for a redeclaration there. The lexical namespace of a
+qualified redeclaration or specialization must also enclose the named
+namespace. An unqualified redeclaration must name a member of its own
+namespace. These checks can also give `QualifierUnstable`. Dependent
+names, class-member paths, and source forms without sufficient lookup
+evidence are refused. A recorded associated set can affect a call even
+when ordinary lookup supplied the winner. The query also refuses a
+rewrite that could enable ADL and did not originally have an associated
+set.
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all
@@ -2678,8 +2690,9 @@ declarations of the found tag are moved elaborated uses, the refusal is
 `FindsMovedTag`. Keeping the spelling can still be checked. For a
 declaring elaborated specifier with no written reference,
 `RequalSession::tag_refusal_at` reads the separate tag evidence using
-the file location. The exact path certifies the program produced by
-applying all of the proposed edits, including effects on preprocessing
+the file location. Missing tag evidence gives `NoEvidence`. The exact
+path certifies the program produced by applying all of the proposed
+edits, including effects on preprocessing
 and declaration identity.
 
 ### 4.4 Redeclaration chains

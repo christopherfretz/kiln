@@ -70,6 +70,14 @@ fn parse_at(
     assert!(report.value.is_some(), "no translation unit");
 }
 
+fn assert_rejected(src: &str) {
+    let scratch = Scratch::new();
+    let path = scratch.write("test.cpp", src);
+    let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    let report = run_front_end("kiln++", &args, options(), |_| {}).unwrap();
+    assert!(report.errors > 0, "expected a rejected rewrite:\n{src}");
+}
+
 fn name(ast: &Ast, text: &str) -> DeclName {
     DeclName::ident(ast.symbols().intern(text))
 }
@@ -483,6 +491,273 @@ fn declarative_targets_can_use_the_same_namespace_spelling() {
 }
 
 #[test]
+fn qualified_declarations_cannot_target_members_found_only_through_directives() {
+    // [namespace.memdef] and [temp.expl.spec]. Ordinary qualified lookup
+    // finds the same name, but neither form can declare it through a using-directive.
+    for (src, original, proposed, new_ns, removed, role) in [
+        (
+            "namespace A { void f(); } namespace Q { using namespace A; } void A::f() {}",
+            "A::f() {}",
+            "::Q::f() {}",
+            "Q",
+            1,
+            RefRole::Redecl,
+        ),
+        (
+            "namespace A { namespace I { void f(); } using namespace I; } void A::I::f() {}",
+            "A::I::f() {}",
+            "::A::f() {}",
+            "A",
+            2,
+            RefRole::Redecl,
+        ),
+        (
+            "namespace A { template<class T> int f(T); } namespace Q { using namespace A; } \
+             template<> int A::f(int) { return 1; }",
+            "A::f(int)",
+            "::Q::f(int)",
+            "Q",
+            1,
+            RefRole::SpecTarget,
+        ),
+        (
+            "namespace N { template<class T> struct X; } namespace B { using namespace N; } \
+             struct Z { template<class T> friend struct N::X; };",
+            "N::X",
+            "::B::X",
+            "B",
+            1,
+            RefRole::Elaborated,
+        ),
+        (
+            "namespace N { void f(); } namespace B { using namespace N; } \
+             struct Z { friend void N::f(); };",
+            "N::f",
+            "::B::f",
+            "B",
+            1,
+            RefRole::Elaborated,
+        ),
+    ] {
+        assert_rejected(&src.replace(original, proposed));
+        parse(src, |fe, _, _| {
+            let at = src.rfind(original).unwrap() + original.rfind("::").unwrap() + 2;
+            let r = row(fe, at, role);
+            let target = NsRef::Real(ns(fe.ast, &[new_ns]));
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                respell_admissible(&session, r, removed, target, true),
+                Err(RequalReason::QualifierUnstable),
+                "{src}"
+            );
+        });
+    }
+}
+
+#[test]
+fn qualified_ordinary_friend_types_can_be_found_through_directives() {
+    let src = concat!(
+        "namespace N { struct A; } namespace B { using namespace N; }\n",
+        "struct Z { friend struct N::A; };\n",
+    );
+    parse(&src.replace("N::A", "::B::A"), |_, _, _| {});
+    parse(src, |fe, _, _| {
+        let r = row(fe, src.rfind("N::A").unwrap() + "N::".len(), RefRole::Elaborated);
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ns(fe.ast, &["B"]));
+        let path = respell_admissible(&session, r, 1, target, true).unwrap();
+        assert_eq!(spell(fe.ast, &path, true), "::B::");
+    });
+}
+
+#[test]
+fn qualified_declarations_may_use_an_enclosing_inline_namespace_path() {
+    let src = concat!(
+        "namespace A { inline namespace V { int f(); template<class T> int g(T); } }\n",
+        "int A::V::f() { return 1; }\n",
+        "template<> int A::V::g(int) { return 2; }\n",
+    );
+    parse(&src.replace("A::V::", "::A::"), |_, _, _| {});
+    parse(src, |fe, _, _| {
+        let target = NsRef::Real(ns(fe.ast, &["A"]));
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (needle, role) in [("f() {", RefRole::Redecl), ("g(int)", RefRole::SpecTarget)] {
+            let r = row(fe, src.find(needle).unwrap(), role);
+            let components = respell_admissible(&session, r, 2, target, true).unwrap();
+            assert_eq!(spell(fe.ast, &components, true), "::A::");
+        }
+    });
+}
+
+#[test]
+fn removing_a_leading_global_qualifier_must_not_merge_adjacent_tokens() {
+    let src = concat!(
+        "namespace N { void f(); } namespace M { using namespace N; }\n",
+        "using namespace N; void returnf();\n",
+        "void tight() { return::N::f(); }\n",
+        "void spaced() { return ::N::f(); }\n",
+        "void commented() { return/* separate tokens */::N::f(); }\n",
+    );
+    assert_rejected(&src.replace("return::N::", "returnM::"));
+    parse(&src.replace("return::N::", "return"), |fe, _, _| {
+        let r = row(fe, src.find("return::N::").unwrap(), RefRole::Expr);
+        assert_eq!(fe.ast.written_refs.get(r).entity, Some(lookup(fe.ast, fe.ast.tu, "returnf")));
+    });
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tight = row(fe, src.find("return::N::").unwrap() + "return::N::".len(), RefRole::Expr);
+        let spaced =
+            row(fe, src.find("return ::N::").unwrap() + "return ::N::".len(), RefRole::Expr);
+        let comment = "return/* separate tokens */::N::";
+        let commented = row(fe, src.find(comment).unwrap() + comment.len(), RefRole::Expr);
+        for (target, prefix) in [(ns(fe.ast, &["M"]), "M::"), (fe.ast.tu, "")] {
+            let target = NsRef::Real(target);
+            assert_eq!(
+                respell_admissible(&session, tight, 1, target, false),
+                Err(RequalReason::QualifierGlues)
+            );
+            for clean in [spaced, commented] {
+                let components = respell_admissible(&session, clean, 1, target, false).unwrap();
+                assert_eq!(spell(fe.ast, &components, false), prefix);
+            }
+        }
+    });
+}
+
+#[test]
+fn leading_global_qualifiers_cannot_glue_across_a_line_comment() {
+    let src = "using A = int; namespace N { struct C {}; } using N::C; A // return\nC::*p;\n";
+    assert_rejected(&src.replace("\nC", "\n::N::C"));
+    parse(src, |fe, _, _| {
+        let r = row(fe, src.find("C::*").unwrap(), RefRole::Nns);
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        assert_eq!(
+            requal_admissible(&session, r, NsRef::Real(ns(fe.ast, &["N"])), true),
+            Err(RequalReason::QualifierGlues)
+        );
+    });
+    let safe = "namespace N { struct C {}; } using namespace N; int // return\nC::*p;\n";
+    parse(&safe.replace("\nC", "\n::N::C"), |_, _, _| {});
+    parse(safe, |fe, _, _| {
+        let r = row(fe, safe.find("C::*").unwrap(), RefRole::Nns);
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let proposal =
+            requal_admissible(&session, r, NsRef::Real(ns(fe.ast, &["N"])), true).unwrap();
+        assert_eq!(spell(fe.ast, &proposal, true), "::N::");
+    });
+}
+
+#[test]
+fn unsupported_spelling_requests_have_distinct_refusals() {
+    use RequalReason as R;
+    let src = concat!(
+        "namespace N { void f(); struct S { S* self; }; }\n",
+        "using namespace N;\n",
+        "int operator+(S,S); int plus(S x) {return x+x;}\n",
+        "template<class T> void dep(T t) { f(t); }\n",
+        "struct B { int member; }; int projected(B& b) { return b.member; }\n",
+        "void jump() { goto mark; mark:; }\n",
+        "void qualified() { N::f(); }\n",
+        "#define CALLEE f\n",
+        "void from_macro() { CALLEE(); }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ns(fe.ast, &["N"]));
+        for (token, prefix, role, reason) in [
+            ("N::f()", "N::", RefRole::Expr, R::NotLeader),
+            ("x+x", "x", RefRole::Operator, R::NoNameToken),
+            ("CALLEE()", "", RefRole::Expr, R::InsideMacroInvocation),
+            ("f(t)", "", RefRole::Expr, R::DependentName),
+            ("S* self", "", RefRole::Type, R::InjectedClassName),
+            ("b.member", "b.", RefRole::Member, R::NotNamespaceMember),
+            ("using namespace N", "using namespace ", RefRole::UsingDirective, R::DeclarativeRow),
+            ("goto mark", "goto ", RefRole::Label, R::UnsupportedForm),
+        ] {
+            let r = row(fe, src.find(token).unwrap() + prefix.len(), role);
+            assert_eq!(requal_admissible(&session, r, target, true), Err(reason), "{token}");
+        }
+    });
+}
+
+#[test]
+fn missing_tag_or_declarative_evidence_is_refused() {
+    use std::sync::Arc;
+
+    use kiln_ast::written_refs::{RefLookup, RefQualifier, WrittenRef};
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_parse::{ConstexprLimits, ParseOptions};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::{Arch, Target};
+    use kiln_source::symbol::Interner;
+    use kiln_source::{SourceManager, Span};
+
+    let src = "namespace N { void f(struct Fresh*); }\n";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("tag.cpp", src.to_owned()).unwrap();
+    let i = Arc::new(Interner::new());
+    let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { decl_extents: true, written_refs: true, ..Default::default() };
+    let mut pp_opts = PpOptions::new(opts.std);
+    pp_opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &diag, &i, pp_opts);
+    pp.enter_main_file(file);
+    let (mut tu, pp) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&i),
+        &diag,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(diag.error_count(), 0);
+    let record = pp.record().unwrap();
+    let at = sm.loc(file, u32::try_from(src.find("Fresh").unwrap()).unwrap());
+    let name = u32::try_from(src.find("f(").unwrap()).unwrap();
+    let range = Span::new(sm.loc(file, name), sm.loc(file, name + 1));
+    // The parser normally elides introductions that target no declaration.
+    // Exercise the refusal for each missing target with explicit rows.
+    let missing_targets = [
+        (RefRole::Redecl, RequalReason::DeclaratorId),
+        (RefRole::SpecTarget, RequalReason::DeclaratorId),
+        (RefRole::Elaborated, RequalReason::FriendDeclares),
+    ]
+    .map(|(role, reason)| {
+        let id = tu
+            .ast
+            .written_refs
+            .push(WrittenRef {
+                range,
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap();
+        (id, reason)
+    });
+    let known = RequalSession::new(&tu.ast, &sm, record, &NsCounterfactual::NONE);
+    assert_eq!(known.tag_refusal_at(at), Ok(Some(RequalReason::DeclaresTag)));
+    for (id, reason) in missing_targets {
+        assert_eq!(respell_admissible(&known, id, 0, NsRef::Real(tu.ast.tu), false), Err(reason));
+    }
+    tu.ast.written_refs.abandon_ns_layout();
+    let missing = RequalSession::new(&tu.ast, &sm, record, &NsCounterfactual::NONE);
+    assert_eq!(missing.tag_refusal_at(at), Err(RequalReason::NoEvidence));
+}
+
+#[test]
 fn a_using_directive_is_not_in_effect_inside_its_own_operand() {
     let src = concat!(
         "namespace original { namespace target { using namespace ::original; } }\n",
@@ -735,5 +1010,81 @@ fn accepted_insertions_preserve_namespace_view_answers_at_both_extremes() {
             assert_eq!(fresh.report.errors, 0, "{:?}", fresh.report.first_error);
             assert!(fresh.report.value.is_some());
         }
+    });
+}
+
+#[test]
+fn a_forced_include_can_supply_the_previous_token() {
+    let scratch = Scratch::new();
+    let header = scratch
+        .write("prefix.h", "namespace B { struct C { int m; }; }\nusing A = int;\nusing M = A\n");
+    let src = "B::C::*;\n";
+    let path = scratch.write("test.cpp", src);
+    let args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-include",
+        header.to_str().unwrap(),
+        path.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let report = run_front_end("kiln++", &args, options(), |fe| {
+        let r = row(fe, 0, RefRole::Nns);
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        assert_eq!(
+            respell_admissible(&session, r, 0, NsRef::Real(fe.ast.tu), true),
+            Err(RequalReason::NoEvidence)
+        );
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    assert!(report.value.is_some());
+}
+
+#[test]
+fn removing_qualification_can_enable_adl_for_a_call_split_by_an_include() {
+    let scratch = Scratch::new();
+    scratch.write("args.h", "(s)\n");
+    let src = concat!(
+        "namespace A { struct S {}; constexpr int f(S&) { return 2; } }\n",
+        "namespace N { constexpr int f(...) { return 1; } }\n",
+        "using namespace N;\n",
+        "constexpr int use() { A::S s; return N::f\n",
+        "#include \"args.h\"\n",
+        "; }\n",
+    );
+    let path = scratch.write("test.cpp", &format!("{src}static_assert(use() == 1);\n"));
+    parse_at(&path, src, |fe, _, _| {
+        let r = row(fe, src.find("N::f").unwrap() + "N::".len(), RefRole::Expr);
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        assert_eq!(
+            respell_admissible(&session, r, 1, NsRef::Real(fe.ast.tu), false),
+            Err(RequalReason::HiddenEntity)
+        );
+    });
+    let rewritten = src.replace("N::f", "f");
+    let path = scratch.write("edited.cpp", &format!("{rewritten}static_assert(use() == 2);\n"));
+    parse_at(&path, &rewritten, |_, _, _| {});
+}
+
+#[test]
+fn the_lexical_namespace_must_enclose_the_qualified_declaration_target() {
+    let src = concat!(
+        "namespace N { inline namespace I { int f();\n",
+        "int ::N::I::f() { return 0; }\n",
+        "} }\n",
+    );
+    assert_rejected(&src.replace("::N::I::f", "::N::f"));
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let r = row(fe, src.find("f() {").unwrap(), RefRole::Redecl);
+        let target = NsRef::Real(ns(fe.ast, &["N"]));
+        assert_eq!(
+            respell_admissible(&session, r, 2, target, true),
+            Err(RequalReason::QualifierUnstable)
+        );
     });
 }

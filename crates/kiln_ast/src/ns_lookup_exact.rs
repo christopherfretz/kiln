@@ -1,6 +1,6 @@
 //! Namespace spelling and lookup at the point of a written reference.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use kiln_source::symbol::Symbol;
@@ -17,7 +17,7 @@ use crate::ids::DeclId;
 use crate::lookup::{LookupEdgeProvider, LookupKind, NsLookupResult};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
-use crate::written_refs::{ElaboratedOutcome, ElaboratedUse};
+use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,15 +53,16 @@ pub(crate) struct ExactSite {
     moved: Option<DeclId>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct ExactPositions<'a, 'c> {
+pub(super) struct ExactPositions<'a> {
     sm: &'a SourceManager,
-    placements: &'c [(DeclId, Loc)],
+    added: HashMap<DeclId, usize>,
+    placements: HashMap<DeclId, Loc>,
+    openings: RefCell<HashMap<NsRef, Option<Loc>>>,
 }
 
-impl ExactPositions<'_, '_> {
-    pub(super) fn placement(self, d: DeclId) -> Option<Loc> {
-        self.placements.iter().find_map(|&(decl, at)| (d == decl).then_some(at))
+impl ExactPositions<'_> {
+    pub(super) fn placement(&self, d: DeclId) -> Option<Loc> {
+        self.placements.get(&d).copied()
     }
 }
 
@@ -75,6 +76,64 @@ pub struct NamespaceLookupAt<'a, 'c> {
     view: View<'a, 'c>,
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
+    cuts: OnceCell<CutIndex>,
+    last_site: Cell<Option<CachedSite>>,
+}
+
+/// The portions of the original file buffers cut by the view. The running
+/// maximum lets a point query check overlapping extents as well as disjoint
+/// ones, without scanning all the cuts in the common disjoint case.
+#[derive(Default)]
+struct CutIndex {
+    intervals: Vec<(Loc, Loc, DeclId)>,
+    max_end: Vec<Loc>,
+}
+
+impl CutIndex {
+    fn build(view: &View<'_, '_>) -> Self {
+        let Some(table) = view.layout_evidence() else { return Self::default() };
+        let mut intervals: Vec<_> = view
+            .cf
+            .remove
+            .iter()
+            .filter_map(|&(_, removed)| {
+                let text = view.using_of(removed).unwrap_or(removed);
+                let extent = table.plain_run(view.ast.decl_extent(text)?.full)?;
+                Some((extent.lo, extent.hi, removed))
+            })
+            .collect();
+        intervals.sort_unstable();
+        let mut end = Loc::INVALID;
+        let max_end = intervals
+            .iter()
+            .map(|&(_, hi, _)| {
+                end = end.max(hi);
+                end
+            })
+            .collect();
+        Self { intervals, max_end }
+    }
+
+    fn containing(&self, at: Loc) -> Result<Option<DeclId>, NsViewError> {
+        let upper = self.intervals.partition_point(|&(lo, _, _)| lo <= at);
+        let lower = self.max_end[..upper].partition_point(|&hi| hi <= at);
+        let mut contains = None;
+        for &(_, hi, decl) in &self.intervals[lower..upper] {
+            if at < hi {
+                if contains.is_some_and(|previous| previous != decl) {
+                    return Err(NsViewError::Unanswerable(decl));
+                }
+                contains = Some(decl);
+            }
+        }
+        Ok(contains)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedSite {
+    key: (Loc, DeclId),
+    outcome: Result<(NsRef, ExactSite), NsViewError>,
 }
 
 #[derive(Default)]
@@ -166,20 +225,36 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         ast: &'a Ast,
         sm: &'a SourceManager,
         cf: &'c NsCounterfactual<'c>,
-        placements: &'c [(DeclId, Loc)],
+        placements: &[(DeclId, Loc)],
     ) -> Result<Self, NsViewError> {
-        let mut unique = HashSet::new();
+        let mut added = HashMap::new();
+        for &(_, d) in cf.add {
+            *added.entry(d).or_insert(0) += 1;
+        }
+        let mut by_decl = HashMap::new();
         for &(d, at) in placements {
-            if !unique.insert(d)
-                || cf.add.iter().filter(|&&(_, added)| added == d).count() != 1
+            if added.get(&d) != Some(&1)
+                || by_decl.insert(d, at).is_some()
                 || !at.is_file()
                 || sm.offset_of(at).is_none()
             {
                 return Err(NsViewError::Unanswerable(d));
             }
         }
-        let view = View::new_with_positions(ast, cf, Some(ExactPositions { sm, placements }))?;
-        Ok(Self { view, module_visibility: ast.module_visibility(), source_index: OnceCell::new() })
+        let exact = Box::new(ExactPositions {
+            sm,
+            added,
+            placements: by_decl,
+            openings: RefCell::new(HashMap::new()),
+        });
+        let view = View::new_with_positions(ast, cf, Some(exact))?;
+        Ok(Self {
+            view,
+            module_visibility: ast.module_visibility(),
+            source_index: OnceCell::new(),
+            cuts: OnceCell::new(),
+            last_site: Cell::new(None),
+        })
     }
 
     /// The canonical namespace of `target`, resolving namespace aliases.
@@ -235,12 +310,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
 
     /// Classifies an elaborated tag spelling when qualification could change
     /// whether its declaration exists.
-    pub fn tag_at(&self, at: Loc) -> Option<RequalTag> {
+    ///
+    /// # Errors
+    /// The location or the elaborated-use table is unavailable.
+    pub fn tag_at(&self, at: Loc) -> Result<Option<RequalTag>, NsViewError> {
         let view = &self.view;
-        let table = view.layout_evidence()?;
-        let row = self.elaborated_at(at)?;
+        let table = self.tag_evidence_at(at)?;
+        let Some(row) = Self::elaborated_at(table, at) else { return Ok(None) };
         let ElaboratedOutcome::Found { found, .. } = row.outcome else {
-            return Some(RequalTag::DeclaresTag);
+            return Ok(Some(RequalTag::DeclaresTag));
         };
         let ast = view.ast;
         let entity = ast.strip_shadow(found);
@@ -253,17 +331,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                         || !view.rehomed_around(site.context).is_empty())
             })
         };
-        ast.redecls_of(entity).all(moved_elaborated_decl).then_some(RequalTag::FindsMovedTag)
+        Ok(ast.redecls_of(entity).all(moved_elaborated_decl).then_some(RequalTag::FindsMovedTag))
     }
 
     /// Whether this token has the recorded lookup of an elaborated
     /// type-specifier whose name would be introduced at namespace scope.
-    pub fn is_elaborated_at(&self, at: Loc) -> bool {
-        self.elaborated_at(at).is_some()
+    ///
+    /// # Errors
+    /// The location or the elaborated-use table is unavailable.
+    pub fn is_elaborated_at(&self, at: Loc) -> Result<bool, NsViewError> {
+        Ok(Self::elaborated_at(self.tag_evidence_at(at)?, at).is_some())
     }
 
-    fn elaborated_at(&self, at: Loc) -> Option<&ElaboratedUse> {
-        let table = self.view.layout_evidence()?;
+    fn tag_evidence_at(&self, at: Loc) -> Result<&NsLayout, NsViewError> {
+        if !at.is_file()
+            || self.view.exact.as_ref().is_none_or(|exact| exact.sm.offset_of(at).is_none())
+        {
+            return Err(NsViewError::MacroStateUnknown);
+        }
+        self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)
+    }
+
+    fn elaborated_at(table: &NsLayout, at: Loc) -> Option<&ElaboratedUse> {
         let first = table.uses.partition_point(|u| u.site < at);
         table.uses[first..].iter().take_while(|u| u.site == at).find(|u| u.token == at)
     }
@@ -318,6 +407,70 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .then_some(PositionedLookup { namespace: current, found: found.found }))
     }
 
+    /// Whether this declarative spelling's namespace owns `entity` at the
+    /// location, possibly through an inline namespace for a qualified
+    /// spelling. A using-directive or using-declaration can make lookup
+    /// find an entity without making it a member of this namespace.
+    /// An ordinary qualified declaration must appear in a namespace
+    /// enclosing the named namespace. A qualified friend can name a
+    /// namespace elsewhere. For an unqualified spelling, only the edit's
+    /// own namespace counts.
+    ///
+    /// # Errors
+    /// The site, namespace or ownership of the entity is uncertain.
+    pub fn owns_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        namespace: Option<NsRef>,
+        entity: DeclId,
+        kind: LookupKind,
+        friend: bool,
+    ) -> Result<bool, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        view.take_fail();
+        view.check_decl(entity)?;
+        let (scope, at) = self.edit_scope(at, enclosing)?;
+        let owner = match namespace {
+            Some(ns) => view.check_ns(ns)?,
+            None => scope,
+        };
+        if !friend && !view.encloses_in_view(scope, owner) {
+            return Ok(false);
+        }
+        let entity = ast.first(ast.strip_shadow(entity));
+        let name = ast.decls.get(entity).name();
+        let template = ast
+            .spec_info(entity)
+            .map(|(_, info)| info.template)
+            .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template))
+            .or_else(|| ast.described_template(entity))
+            .map(|d| ast.first(d));
+        let limit = LookupLimit::Site(at);
+        let mut owns = false;
+        view.own_set(
+            owner,
+            name,
+            Some(limit),
+            &|item| {
+                matches!(item, NsRef::Real(d) if ast.accept_lookup(d, kind, ast.lang_c)
+                && (ast.first(d) == entity || Some(ast.first(d)) == template))
+            },
+            Friends::Attached,
+            &mut |item, held| {
+                if let NsRef::Real(d) = item
+                    && (matches!(held, NsHeld::Own)
+                        || namespace.is_some() && matches!(held, NsHeld::Inline { .. }))
+                    && view.raw_before(d, limit, &self.module_visibility).is_some()
+                {
+                    owns = true;
+                }
+            },
+        );
+        view.finish(owns)
+    }
+
     fn qualifier_scope(&self, matched: ExactMatch) -> Result<Option<NsRef>, NsViewError> {
         let view = &self.view;
         if !matched.new.is_empty() {
@@ -338,9 +491,27 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     fn edit_scope(&self, at: Loc, enclosing: DeclId) -> Result<(NsRef, ExactSite), NsViewError> {
+        let key = (at, enclosing);
+        if let Some(cached) = self.last_site.get()
+            && cached.key == key
+        {
+            return cached.outcome;
+        }
+        let outcome = self.resolve_edit_scope(at, enclosing);
+        self.last_site.set(Some(CachedSite { key, outcome }));
+        outcome
+    }
+
+    fn resolve_edit_scope(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+    ) -> Result<(NsRef, ExactSite), NsViewError> {
         let view = &self.view;
         view.check_decl(enclosing)?;
-        let Some(exact) = view.exact else { return Err(NsViewError::Unanswerable(enclosing)) };
+        let Some(exact) = view.exact.as_ref() else {
+            return Err(NsViewError::Unanswerable(enclosing));
+        };
         if !at.is_file()
             || exact.sm.offset_of(at).is_none()
             || !view.rehomed_around(enclosing).is_empty()
@@ -350,22 +521,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         // A template and its pattern can supply distinct declaration IDs
         // for one written extent. Use the physical cut to decide whether
         // the token moves, even when its enclosing ID is the other one.
-        if let Some(table) = view.layout_evidence() {
-            let mut containing = view.cf.remove.iter().filter_map(|&(_, removed)| {
-                let text = view.using_of(removed).unwrap_or(removed);
-                let extent = table.plain_run(view.ast.decl_extent(text)?.full)?;
-                (extent.lo <= at && at < extent.hi).then_some(removed)
-            });
-            if let Some(moved) = containing.next() {
-                if containing.any(|other| other != moved) {
-                    return Err(NsViewError::Unanswerable(moved));
-                }
-                let [scope] = view.add_namespaces_of(moved) else {
-                    return Err(NsViewError::Unanswerable(moved));
-                };
-                let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
-                return Ok((*scope, ExactSite { at: paste, written: at, moved: Some(moved) }));
-            }
+        if let Some(moved) = self.cuts.get_or_init(|| CutIndex::build(view)).containing(at)? {
+            let [scope] = view.add_namespaces_of(moved) else {
+                return Err(NsViewError::Unanswerable(moved));
+            };
+            let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
+            return Ok((*scope, ExactSite { at: paste, written: at, moved: Some(moved) }));
         }
         let anchor = view.anchor(enclosing);
         if view.in_remove(anchor) || view.is_moved(anchor) {
@@ -547,7 +708,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return true;
         }
         let locals = &self.source_index().locals;
-        let Some(exact) = view.exact else { return false };
+        let Some(exact) = view.exact.as_ref() else { return false };
         !locals.get(&scope).into_iter().flatten().any(|&d| {
             let r = ast.decls.get(d);
             (r.kind() == DeclKind::UsingDirective || (r.name() == name && accept(d)))
@@ -696,7 +857,16 @@ impl View<'_, '_> {
     /// receives, directly or under another generated namespace, is pasted
     /// at the same known point in its nearest existing ancestor.
     pub(super) fn new_ns_position(&self, ns: NsRef) -> Option<Loc> {
-        let exact = self.exact?;
+        let exact = self.exact.as_ref()?;
+        if let Some(cached) = exact.openings.borrow().get(&ns).copied() {
+            return cached;
+        }
+        let position = self.generated_opening_at(ns, exact);
+        exact.openings.borrow_mut().insert(ns, position);
+        position
+    }
+
+    fn generated_opening_at(&self, ns: NsRef, exact: &ExactPositions<'_>) -> Option<Loc> {
         let mut position = None;
         for &(target, decl) in self.cf.add {
             if self.encloses_in_view(ns, self.norm(target)) {
@@ -712,7 +882,7 @@ impl View<'_, '_> {
 
     pub(super) fn new_ns_before(&self, ns: NsRef, limit: Option<LookupLimit>) -> bool {
         let Some(LookupLimit::Site(site)) = limit else { return true };
-        let (Some(exact), Some(paste)) = (self.exact, self.new_ns_position(ns)) else {
+        let (Some(exact), Some(paste)) = (self.exact.as_ref(), self.new_ns_position(ns)) else {
             self.refuse(NsViewError::Unanswerable(self.real_above(ns)));
             return false;
         };
@@ -742,7 +912,7 @@ impl View<'_, '_> {
     }
 
     fn before_site(&self, d: DeclId, at: Loc) -> bool {
-        let Some(exact) = self.exact else { return false };
+        let Some(exact) = self.exact.as_ref() else { return false };
         let ast = self.ast;
         let written = self.using_of(d).unwrap_or(d);
         let row = ast.decls.get(written);
@@ -778,7 +948,7 @@ impl View<'_, '_> {
         if limit.is_none() && !self.unplaced.get() {
             return true;
         }
-        if let Some(exact) = self.exact
+        if let Some(exact) = self.exact.as_ref()
             && let Some(LookupLimit::Site(site)) = limit
             && let Some(paste) = exact.placement(d)
         {
@@ -810,7 +980,7 @@ impl View<'_, '_> {
     fn raw_before(&self, d: DeclId, limit: LookupLimit, vis: &ModuleVisibility) -> Option<DeclId> {
         let ast = self.ast;
         let accepted = |raw| ast.module_visible_redecl(raw, vis) == Some(raw);
-        if self.cf.add.iter().any(|&(_, added)| added == d) {
+        if self.exact.as_ref().is_some_and(|exact| exact.added.contains_key(&d)) {
             return accepted(d).then_some(d);
         }
         let home = semantic_namespace(ast, d);

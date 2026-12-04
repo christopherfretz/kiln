@@ -959,7 +959,7 @@ pub(crate) struct View<'a, 'c> {
     pub(crate) ast: &'a Ast,
     pub(crate) cf: &'c NsCounterfactual<'c>,
     /// Source order and known placements for an exact-site lookup.
-    exact: Option<ExactPositions<'a, 'c>>,
+    exact: Option<Box<ExactPositions<'a>>>,
     /// `new_ns` or `rehome_ns` is not empty: the namespace tree (and with
     /// it the inline namespace sets) differs from the unit's.
     pub(crate) layout: bool,
@@ -1491,7 +1491,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn new_with_positions(
         ast: &'a Ast,
         cf: &'c NsCounterfactual<'c>,
-        exact: Option<ExactPositions<'a, 'c>>,
+        exact: Option<Box<ExactPositions<'a>>>,
     ) -> Result<Self, NsViewError> {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
         let v = View {
@@ -2660,7 +2660,7 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(position_error());
             }
             let Some(names) = names else { continue };
-            if let Some(paste) = self.exact.and_then(|exact| exact.placement(entry)) {
+            if let Some(paste) = self.exact.as_ref().and_then(|exact| exact.placement(entry)) {
                 let before = history.epoch_in(source, extent.lo);
                 let after = self.exact_paste_epoch(paste, table, history, &rehomes)?;
                 for &name in &*names {

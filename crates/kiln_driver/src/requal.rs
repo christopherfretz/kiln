@@ -1,6 +1,7 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
@@ -13,11 +14,11 @@ use kiln_ast::written_refs::{
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_lex::{Lexer, Punct, TokKind, Token};
+use kiln_lex::{LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, SourceManager, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
@@ -32,6 +33,7 @@ pub struct RequalSession<'a, 'c> {
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
+    boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
 impl fmt::Debug for RequalSession<'_, '_> {
@@ -61,6 +63,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             original: OnceCell::new(),
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
+            boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
 
@@ -105,10 +108,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     pub fn tag_refusal_at(&self, at: Loc) -> Result<Option<RequalReason>, RequalReason> {
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
-        Ok(self.edited_lookup()?.tag_at(at).map(|tag| match tag {
-            RequalTag::DeclaresTag => RequalReason::DeclaresTag,
-            RequalTag::FindsMovedTag => RequalReason::FindsMovedTag,
-        }))
+        tag_hazard(self.edited_lookup()?, at)
     }
 
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
@@ -223,7 +223,7 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
-    /// A leading global qualifier could bind to the preceding token.
+    /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
     /// A qualifier component is an active macro at the edit point.
     QualifierIsMacro(Symbol),
@@ -286,7 +286,7 @@ fn check_spelling(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
-    let mut kind = lookup_kind(row, declarative)?;
+    let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
     if refs.adl_set(id).is_some_and(|set| {
         !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
     }) {
@@ -301,22 +301,21 @@ fn check_spelling(
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
     let owner = row.enclosing.unwrap_or(session.ast.tu);
     let lookup = session.edited_lookup()?;
-    if row.role == RefRole::Type && lookup.is_elaborated_at(row.range.lo) {
+    if row.role == RefRole::Type
+        && lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
+    {
         kind = LookupKind::Tag;
     }
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted;
-    if !unchanged {
-        match lookup.tag_at(row.range.lo) {
-            Some(RequalTag::DeclaresTag) => return Err(R::DeclaresTag),
-            Some(RequalTag::FindsMovedTag) => return Err(R::FindsMovedTag),
-            None => {}
-        }
-        if rooted && !original.rooted {
-            check_root_boundary(session, original.start)?;
-        }
+    let rooted = rooted || (unchanged && original.rooted);
+    if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
+        return Err(reason);
     }
     let edit_at = lookup.edit_site(original.start, owner).map_err(|_| R::NoEvidence)?;
+    if rooted != original.rooted {
+        check_root_boundary(session, original.start, edit_at, rooted)?;
+    }
     let enclosing =
         if edit_at == original.start { written_context(session.ast, id, row) } else { owner };
     for &component in &path {
@@ -327,17 +326,7 @@ fn check_spelling(
         }
     }
     let qualifier: Vec<_> = path.iter().chain(suffix).copied().collect();
-    let rooted = rooted || (unchanged && original.rooted);
-    if !rooted
-        && qualifier.is_empty()
-        && (original.rooted || !original.qualifier.is_empty())
-        && row.role == RefRole::Expr
-        && row.entity.is_some_and(|d| {
-            let kind = session.ast.decls.get(d).kind();
-            kind.is_function() || kind == DeclKind::FunctionTemplate
-        })
-        && can_activate_adl(session, row.range.hi)
-    {
+    if !rooted && qualifier.is_empty() && can_unqualify_to_adl(session, &original, row) {
         return Err(R::HiddenEntity);
     }
     let name = DeclName::ident(original.terminal);
@@ -375,7 +364,33 @@ fn check_spelling(
     if found_set(session.ast, &after.found).as_ref() != Some(&original_set) {
         return Err(R::QualifierUnstable);
     }
+    if needs_ownership {
+        let entity = row.entity.ok_or(R::DeclaratorId)?;
+        if !lookup
+            .owns_at(
+                original.start,
+                enclosing,
+                after.namespace,
+                entity,
+                kind,
+                row.role == RefRole::Elaborated,
+            )
+            .map_err(|_| R::NoEvidence)?
+        {
+            return Err(R::QualifierUnstable);
+        }
+    }
     Ok(path)
+}
+
+fn tag_hazard(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    at: Loc,
+) -> Result<Option<RequalReason>, RequalReason> {
+    Ok(lookup.tag_at(at).map_err(|_| RequalReason::NoEvidence)?.map(|tag| match tag {
+        RequalTag::DeclaresTag => RequalReason::DeclaresTag,
+        RequalTag::FindsMovedTag => RequalReason::FindsMovedTag,
+    }))
 }
 
 fn original_found_set(
@@ -447,7 +462,12 @@ fn written_context(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> DeclId {
     enclosing
 }
 
-fn lookup_kind(row: &WrittenRef, declarative: bool) -> Result<LookupKind, RequalReason> {
+fn lookup_kind(
+    ast: &Ast,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    declarative: bool,
+) -> Result<(LookupKind, bool), RequalReason> {
     use RequalReason as R;
     if row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
         return Err(R::DependentName);
@@ -461,12 +481,21 @@ fn lookup_kind(row: &WrittenRef, declarative: bool) -> Result<LookupKind, Requal
         RefLookup::Member => return Err(R::NotNamespaceMember),
         _ => {}
     }
+    let friend_kind = ast.written_refs.declared(id).and_then(|d| {
+        let entity = row.entity?;
+        (ast.decls.get(d).kind() == DeclKind::Friend).then(|| ast.decls.get(entity).kind())
+    });
+    let friend_function = friend_kind.is_some_and(is_function_name);
+    let needs_ownership = matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+        || friend_function
+        || friend_kind == Some(DeclKind::ClassTemplate);
     let kind = match row.role {
         RefRole::Expr | RefRole::Type | RefRole::Template | RefRole::Concept => {
             LookupKind::Ordinary
         }
         RefRole::Base => LookupKind::Type,
         RefRole::Nns => LookupKind::Nested,
+        RefRole::Elaborated if friend_function => LookupKind::Ordinary,
         RefRole::Elaborated => LookupKind::Tag,
         RefRole::UsingDecl if declarative => LookupKind::All,
         RefRole::UsingDirective | RefRole::NamespaceAlias if declarative => LookupKind::Namespace,
@@ -479,7 +508,7 @@ fn lookup_kind(row: &WrittenRef, declarative: bool) -> Result<LookupKind, Requal
         RefRole::Operator | RefRole::UdSuffix => return Err(R::NoNameToken),
         _ => return Err(R::UnsupportedForm),
     };
-    Ok(kind)
+    Ok((kind, needs_ownership))
 }
 
 fn written_name(
@@ -608,6 +637,21 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
         .then_some(name)
 }
 
+fn is_function_name(kind: DeclKind) -> bool {
+    kind.is_function() || kind == DeclKind::FunctionTemplate
+}
+
+fn can_unqualify_to_adl(
+    session: &RequalSession<'_, '_>,
+    original: &WrittenName,
+    row: &WrittenRef,
+) -> bool {
+    (original.rooted || !original.qualifier.is_empty())
+        && row.role == RefRole::Expr
+        && row.entity.is_some_and(|d| is_function_name(session.ast.decls.get(d).kind()))
+        && can_activate_adl(session, row.range.hi)
+}
+
 fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
     let Some((file, lo)) = session.sm.offset_of(end) else { return true };
     let Some(hi) = session.sm.file_len(file) else { return true };
@@ -618,7 +662,8 @@ fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
     let next = lexer.next();
     match next.kind {
         TokKind::Punct(Punct::LParen) => lexer.next().kind != TokKind::Punct(Punct::RParen),
-        TokKind::Punct(Punct::Less) => true,
+        TokKind::Punct(Punct::Less | Punct::Hash) => true,
+        TokKind::Eof => session.sm.include_loc(end).is_valid(),
         TokKind::Identifier(name) => {
             !matches!(session.ast.macro_state_at(name, next.span.lo), Some(MacroState::Undefined))
         }
@@ -653,21 +698,54 @@ fn check_source_site(
     Ok(())
 }
 
-fn check_root_boundary(session: &RequalSession<'_, '_>, start: Loc) -> Result<(), RequalReason> {
-    let (file, offset) = session.sm.offset_of(start).ok_or(RequalReason::NoEvidence)?;
-    let text = session.sm.text(file);
-    if text[..offset as usize].ends_with(':') {
-        return Err(RequalReason::QualifierGlues);
+fn check_root_boundary(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+    edit_at: Loc,
+    adding: bool,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    let mut cache = session.boundary_tokens.borrow_mut();
+    let tokens =
+        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
+    if !adding && separated {
+        return Ok(());
     }
-    let previous = text[..offset as usize].trim_end();
-    if previous.ends_with(['>', ')', '/']) {
-        return Err(RequalReason::QualifierGlues);
+    // Even at the start of the main buffer, a forced include can supply
+    // the preceding token.
+    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).ok_or(R::NoEvidence)?;
+    if prev.span.hi > start
+        || prev.kind == TokKind::Eod
+        || !is_live(session.sm, session.pp, base, prev.span.lo)
+    {
+        return Err(R::NoEvidence);
     }
-    let word = previous.rsplit(|c: char| !c.is_alphanumeric() && c != '_' && c != '$').next();
-    if word.is_some_and(|word| {
-        !word.is_empty()
-            && !matches!(
-                word,
+    if !adding {
+        return match prev.kind {
+            TokKind::Identifier(_)
+            | TokKind::PpNumber
+            | TokKind::CharLit(_)
+            | TokKind::StringLit(_)
+            | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
+            TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
+            _ => Ok(()),
+        };
+    }
+    match prev.kind {
+        TokKind::Punct(Punct::Greater | Punct::GreaterGreater | Punct::RParen) => {
+            Err(R::QualifierGlues)
+        }
+        TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated => Err(R::QualifierGlues),
+        TokKind::Identifier(word) => {
+            if !matches!(
+                word.as_str(session.ast.symbols()),
                 "return"
                     | "throw"
                     | "new"
@@ -697,11 +775,47 @@ fn check_root_boundary(session: &RequalSession<'_, '_>, start: Loc) -> Result<()
                     | "inline"
                     | "typedef"
                     | "wchar_t"
-            )
-    }) {
-        return Err(RequalReason::QualifierGlues);
+            ) {
+                return Err(R::QualifierGlues);
+            }
+            if [prev.span.lo, edit_at].into_iter().all(|at| {
+                matches!(session.ast.macro_state_at(word, at), Some(MacroState::Undefined))
+            }) {
+                Ok(())
+            } else {
+                Err(R::NoEvidence)
+            }
+        }
+        TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+fn lex_boundary_tokens(
+    session: &RequalSession<'_, '_>,
+    file: FileId,
+    base: Loc,
+    len: u32,
+    opts: LexOptions,
+) -> Vec<Token> {
+    let mut lex = Lexer::new_in_range(session.sm, session.ast.symbols(), file, 0..len, base, opts);
+    lex.set_keep_comments(false);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lex.next();
+        match token.kind {
+            TokKind::Eof => break,
+            TokKind::Punct(Punct::Hash) if token.has(TokFlags::START_OF_LINE) => {
+                lex.set_in_directive(true);
+                while !matches!(lex.next().kind, TokKind::Eod | TokKind::Eof) {}
+                lex.set_in_directive(false);
+                // An include or a conditional can change the previous token.
+                tokens.push(Token { kind: TokKind::Eod, ..token });
+            }
+            _ => tokens.push(token),
+        }
+    }
+    tokens
 }
 
 fn found_set(ast: &Ast, found: &NsLookupResult) -> Option<Vec<(DeclId, DeclId)>> {
