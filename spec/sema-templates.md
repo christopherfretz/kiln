@@ -6206,8 +6206,9 @@ type is kept.
      `enable_if_t<C<A>, int> f(const S<A>&)` fails here, before the
      CWG1391 check converts an argument to `S<A>` and so instantiates it
      (`temp.deduct.call/explicit-args-return-sfinae-before-nondep-conversion.cpp`).
-     A trailing return type may name the parameters and is left to
-     step 4 (xfail
+     A trailing return type with type-only argument expansions is also
+     checked here while its packs are still open (WP-4253). A trailing
+     return expression may name the parameters and is left to step 4 (xfail
      `temp.deduct.call/explicit-args-trailing-return-sfinae-before-nondep-conversion.cpp`).
    - Failure gives `InvalidExplicitArguments` or `SubstitutionFailure`.
 2. **Deduce from each (Pᵢ, Aᵢ) pair** ([temp.deduct.call]). Pᵢ is the
@@ -8100,6 +8101,17 @@ uses the same detection (`expand_arg` → `element_expr`, WP-669):
 the class is instantiated and only `Ts` is known, stays one partially
 substituted expansion until the member template's `Us` is supplied
 (`tests/conformance/temp.variadic/p5-partial-expr-expansion-member-template.cpp`).
+
+**A pattern with known empty packs** ([temp.variadic]/7, WP-4253, WP-4387).
+When the pattern walker finds at least one pack and all lengths are known
+to be zero, kiln forms no element. It checks the written type, expression,
+qualifier, or template name before substituting the pattern, so an invalid
+ordinary operand cannot make the result depend on operand order. A
+base-specifier supplies its type and the per-element annotation operands
+to the same check. The written-reference cursor advances past skipped
+occurrences without resolving them. Any entries in the active key scope
+are marked as not reached (WP-4258, spec/ast.md §18.14.11). If a pack
+cannot be enumerated at this stage the probe below handles the expansion.
 
 **An empty first pack** ([temp.variadic]/7, WP-802). The probe stops at
 the first pack it reaches, so when that pack is empty no element is ever

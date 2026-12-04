@@ -82,6 +82,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `VisMemo::Done`-only memoization and resetting `saw_cycle` on each entry.
     No PCH/BMI format change.
 
+### Fixed (WP-4253, WP-4258)
+
+- A type pack expansion with all lengths known to be zero skips its pattern
+  before substitution. Partial specializations and deductions no longer
+  depend on whether an invalid type operand appears before the empty pack.
+- A skipped type pattern contributes no written-reference rows. Later uses
+  of the same type retain their own written locations.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

@@ -2960,9 +2960,11 @@ impl Substituter<'_, '_, '_> {
         let mut differs = false;
         let def_first = self.sema.ast.first(def);
         for (bi, b) in bases.into_iter().enumerate() {
+            let pat: Vec<AnnId> = {
+                let ast = &self.sema.ast;
+                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect()
+            };
             let ast = &self.sema.ast;
-            let pat: Vec<AnnId> =
-                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect();
             // [temp.variadic]/5.4: the pattern of `B...` is the whole
             // base-specifier, so an annotation operand naming the pack is
             // substituted per element (WP-867); the others once, copied.
@@ -2992,10 +2994,10 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let mut pats = Vec::with_capacity(1 + exprs.len());
-                pats.push(crate::templ::pack_empty::PackPattern::Type(b.ty, b.loc));
+                let scope = written::WrittenScope::after(b.loc);
+                pats.push(crate::templ::pack_empty::PackPattern::ScopedType(b.ty, b.loc, scope));
                 pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
                 let elems = self.expand_patterns(&pats, None, false, |s| {
-                    let scope = written::WrittenScope::after(b.loc);
                     let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))
