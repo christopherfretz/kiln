@@ -984,7 +984,8 @@ impl Sema<'_, '_> {
         // function template specialization, all its levels), or the class
         // template specialization `f` is a member or friend of.
         let (spec, args, pairs, frame_args) = if self.is_function_spec(f) {
-            let (tmpl, args) = self.spec_args(f)?;
+            let (tmpl, mut args) = self.spec_args(f)?;
+            self.deferred_signature_levels(tmpl, pattern, &mut args);
             let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
             (f, args, pairs, self.ast.spec_info(f).map(|(_, i)| i.args))
         } else {

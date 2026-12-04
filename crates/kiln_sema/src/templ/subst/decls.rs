@@ -562,8 +562,10 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn param_infos(&mut self, f: DeclId) -> SubstResult<Vec<ParamInfo>> {
         let params = self.params_of(f);
         let from = self.param_attrs_params(f, &params);
+        let written = self.signature_source_params(f);
         let mut out = Vec::with_capacity(params.len());
-        for (p, ap) in params.into_iter().zip(from) {
+        for (i, (p, ap)) in params.iter().copied().zip(from).enumerate() {
+            let scope = self.param_written_scope(&params, written.as_deref(), i);
             let n = *self.sema.ast.decls.get(p);
             // The new parameter's name and location are `ap`'s too (clang
             // substitutes that declaration's `ParmVarDecl`s); its type is
@@ -586,9 +588,8 @@ impl Substituter<'_, '_, '_> {
             {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
-                let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
                 let tys = match self.with_written_expr_scope(scope, |s| {
-                    s.expand_pattern(|s| s.element_ty(pat, loc))
+                    s.expand_pattern(|s| s.element_ty(pat, n.loc()))
                 })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
@@ -616,7 +617,7 @@ impl Substituter<'_, '_, '_> {
                 let mut decls = Vec::with_capacity(tys.len());
                 for ty in tys {
                     let declared = self.sema.apply_pattern_mode(p, ty);
-                    let ty = self.param_type(declared, loc)?;
+                    let ty = self.param_type(declared, n.loc())?;
                     let ctx = self.sema.ctx;
                     let idx = u16::try_from(out.len()).unwrap_or(u16::MAX);
                     let np =
@@ -645,7 +646,6 @@ impl Substituter<'_, '_, '_> {
                 self.locals.insert(p, DeclOrPack::Pack(l));
                 continue;
             }
-            let scope = self.decl_written_scope(p, n.loc());
             let begin = self.decl_begin(p);
             let outer = self.type_begin.replace(begin);
             let outer_ref = self.swap_ref_loc(p);
@@ -698,6 +698,31 @@ impl Substituter<'_, '_, '_> {
             .function(f)
             .map(|x| ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default()
+    }
+
+    fn signature_source_params(&self, f: DeclId) -> Option<Vec<DeclId>> {
+        let source = self.sema.signature_source(f);
+        (source != f).then(|| self.params_of(source))
+    }
+
+    fn signature_source_param(
+        &self,
+        params: &[DeclId],
+        written: Option<&[DeclId]>,
+        index: usize,
+    ) -> Option<DeclId> {
+        let p = params[index];
+        let Some(written) = written else { return Some(p) };
+        let decls = &self.sema.ast.decls;
+        let at = decls.get(p).loc();
+        if params.len() == written.len() && decls.get(written[index]).loc() == at {
+            return Some(written[index]);
+        }
+        // An enclosing class pack can change the number of parameters.
+        // Instantiated parameters still retain their source locations.
+        let mut matches = written.iter().copied().filter(|&w| decls.get(w).loc() == at);
+        let source = matches.next()?;
+        matches.next().is_none().then_some(source)
     }
 
     /// The parameters whose attributes, names and locations the
@@ -756,6 +781,20 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    fn param_written_scope(
+        &self,
+        params: &[DeclId],
+        written: Option<&[DeclId]>,
+        index: usize,
+    ) -> WrittenScope {
+        let loc = self.sema.ast.decls.get(params[index]).loc();
+        if let Some(d) = self.signature_source_param(params, written, index) {
+            return self.decl_written_scope(d, loc);
+        }
+        // An empty range forbids attribution to another parameter.
+        WrittenScope { bound: loc.with_offset(1), limit: loc, ..WrittenScope::after(loc) }
+    }
+
     /// The occurrence rule of pattern function `d`'s return type (§5.8),
     /// and whether it is substituted before the parameters: a leading
     /// return type is written before the declarator-id; a conversion
@@ -768,6 +807,7 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
     ) -> (WrittenScope, bool) {
         let ast = &self.sema.ast;
+        let source = self.sema.signature_source(d);
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
             let side =
@@ -776,10 +816,13 @@ impl Substituter<'_, '_, '_> {
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.
-        let last = ast.decls.function(d).and_then(|f| ast.lists.iter::<DeclId>(f.params).last());
-        let bound = match self.sema.templ.trailing_arrow.get(&d) {
+        let source_loc = if source == d { loc } else { ast.decls.get(source).loc() };
+        let last =
+            ast.decls.function(source).and_then(|f| ast.lists.iter::<DeclId>(f.params).last());
+        let bound = match self.sema.templ.trailing_arrow.get(&source) {
             Some(&arrow) if trailing => arrow,
-            _ => last.map_or(loc, |p| ast.decls.get(p).loc().max(loc)),
+            _ if conversion => source_loc,
+            _ => last.map_or(source_loc, |p| ast.decls.get(p).loc().max(source_loc)),
         };
         (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
     }
@@ -805,10 +848,17 @@ impl Substituter<'_, '_, '_> {
                     .is_some_and(|p| p.info().trailing_return());
                 self.ret_written_scope(d, trailing, ast.decls.get(d).loc()).0
             }
-            Some(j) => match self.params_of(d).get(j) {
-                Some(&p) => self.decl_written_scope(p, ast.decls.get(p).loc()),
-                None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
-            },
+            Some(j) => {
+                let params = self.params_of(d);
+                match params.get(j) {
+                    Some(_) => self.param_written_scope(
+                        &params,
+                        self.signature_source_params(d).as_deref(),
+                        j,
+                    ),
+                    None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
+                }
+            }
         };
         WrittenScope { anchor, ..sc }
     }

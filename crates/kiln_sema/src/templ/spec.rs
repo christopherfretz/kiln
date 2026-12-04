@@ -122,12 +122,18 @@ impl Sema<'_, '_> {
     /// stops there).
     pub(crate) fn specialize_member_template(&mut self, t: DeclId) {
         let first = self.ast.first(t);
-        if self
+        if let Some(origin) = self
             .ast
             .templates
             .instantiated_from_map(first)
-            .is_some_and(|x| kiln_ast::templates::is_template_kind(self.kind_of(x)))
+            .filter(|&x| kiln_ast::templates::is_template_kind(self.kind_of(x)))
         {
+            if let (Some(generated), Some(written)) =
+                (self.templated_function(first), self.templated_function(origin))
+                && generated != written
+            {
+                self.templ.specialized_signature_sources.entry(generated).or_insert(written);
+            }
             self.ast.templates.clear_instantiated_from(first);
         }
     }
