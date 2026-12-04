@@ -5834,8 +5834,12 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   the earlier components are `nns`);
 - an elaborated-type-specifier that refers to an existing type
   (`parse_tag_specifier` with `TagUse::Reference`, a class or enum
-  that existed before the specifier), role `type`; one that declares
-  (`struct S;`, `friend class Y;`) is stage 3;
+  that existed before the specifier), role `type` when it declares
+  nothing. A specifier that redeclares a tag first introduced by a
+  hidden friend has a stage-3 `elaborated` row owned by the new
+  declaration, including in a parameter, member, variable or
+  template argument. Other declaring forms such as `struct S;` and
+  `friend class Y;` are also stage 3;
 - a pseudo-destructor's type name (`p->~T()` with `T` a scalar typedef
   or a template parameter; from the built `CXXPseudoDestructorExpr`),
   role `type`, entity the typedef or template parameter; in a qualified

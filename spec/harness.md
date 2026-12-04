@@ -940,11 +940,12 @@ reason names `written-refs:`). Its kiln compile gets
 (spec/ast.md §18.6) on standard output. It also gets
 `-fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1`, so the
 verifier cross-checks declarative rows against the extents and qualifier
-records (spec/ast.md §18.4). A `pch:` producer uses the same extent flag
-and records written references only if the test enables them. The runner
-compares the dump exactly with the golden, a path relative to the test's
-directory. A mismatch is a **FAIL** with a line diff. A missing golden is
-an **ERROR**.
+records (spec/ast.md §18.4). Separate module and header-unit compiles
+under Kiln also use the extent flag and verifier. A `pch:` producer uses
+the same extent flag and records written references only if the test
+enables them. The runner compares the dump exactly with the golden, a
+path relative to the test's directory. A mismatch is a **FAIL** with a
+line diff. A missing golden is an **ERROR**.
 `--update` rewrites the golden. The check runs after the test kind's own
 checks pass. The PCH differential (`--pch-diff`) checks no dump.
 

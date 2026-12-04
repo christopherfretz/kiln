@@ -137,3 +137,25 @@ template<class T> struct KT { struct Nested {}; };
 extern template struct legacy::/*qual*/KT<long>::/*ref:extern-member-class-instantiation*/Nested;
 template struct legacy::/*qual*/KT<long>::/*ref:member-class-instantiation*/Nested;
 }
+
+namespace elaborated_tags {
+struct WithMember {
+  friend struct /*target:member-tag*/MemberTag;
+  struct /*ref:elaborated-member-tag*/MemberTag *p;
+};
+struct WithVariable { friend struct /*target:variable-tag*/VariableTag; };
+struct /*ref:elaborated-variable-tag*/VariableTag *p;
+template<class> struct Box {};
+struct WithArgument { friend struct /*target:argument-tag*/ArgumentTag; };
+Box<struct /*ref:elaborated-argument-tag*/ArgumentTag *> box;
+void local() {
+  struct WithLocal { friend struct /*target:local-tag*/LocalTag; };
+  struct /*ref:elaborated-local-tag*/LocalTag *p = nullptr;
+  (void)p;
+}
+template<class T> struct WithDependentFriend {
+  friend struct /*qual*/T::template /*ref:friend-class-dependent-template*/Member<int>;
+};
+struct FriendProvider { template<class> struct Member {}; };
+WithDependentFriend<FriendProvider> dependent_friend;
+}
