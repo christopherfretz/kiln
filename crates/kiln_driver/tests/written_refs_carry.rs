@@ -4293,7 +4293,6 @@ fn wp4254_false_requires_partial_match_round_trips_through_bmi() {
     );
 }
 
-
 /// WP-4313: an inline non-template function containing an expansion statement
 /// (`template for`) carries its per-expansion `SpecRef` rows (keyed to the
 /// enclosing function, with zero `spec_misses`) cleanly through both PCH

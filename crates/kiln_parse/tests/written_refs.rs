@@ -8955,7 +8955,6 @@ void use() {
     assert!(dep_rows.iter().all(|s| s.entity.is_none()), "line 5 must be unresolved\n{dump_on}");
 }
 
-
 /// WP-4313 (origin WP-4192): an expansion statement (`template for`) in a
 /// non-template function expands its synthetic pattern outside any template
 /// instantiation frame. Its dependent operators, calls, members, and nested
