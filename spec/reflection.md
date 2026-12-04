@@ -1693,7 +1693,7 @@ built without the flag matches a consumer built without it.
   int f()`. The gcc body replaces `u6__info` with `Dm`. Every gcc row is
   byte-identical to `g++-16 -freflection`
   (`crates/kiln_driver/tests/reflection_mangling.rs`, the `KINDS` table, all
-  50 rows).
+  56 rows).
 
   | kind | operand | kiln body |
   |---|---|---|
@@ -1722,13 +1722,16 @@ built without the flag matches a consumer built without it.
   (`reflect_constant_array`, including empty `std::array<T, 0>`, and
   `reflect_constant_string`, WP-4293) writes `vr <len> _ZTA...`, matching
   GCC 16.1 byte-for-byte for non-empty and empty arrays, nested arrays,
-  scalar/enum/pointer arrays, class arrays without nested negative 1-byte
-  character arrays (`WP-4398` tracks matching GCC 16.1's unsigned-byte
-  `La255E`/`Lc255E` on char arrays nested inside class-typed frozen objects),
-  and NUL-terminated 1-byte character arrays (`char`, `signed char`,
-  `unsigned char`, `char8_t`, emitting const-qualified unsigned byte literals
-  `LS_<u8>E` as GCC 16.1's `STRING_CST` mangling does on both `-fsigned-char`
-  and `-funsigned-char`, WP-4355);
+  scalar/enum/pointer/class arrays, and 1-byte character arrays (`char`,
+  `signed char`, `unsigned char`, `char8_t` — both top-level and nested inside
+  class/array members, NUL-terminated or not, `const`-qualified or not —
+  emitting unsigned-byte literals `LS_<u8>E` when `const`-qualified and
+  `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified, matching GCC
+  16.1's `STRING_CST` mangling on both `-fsigned-char` and `-funsigned-char`,
+  while scalar `signed char`/`char` members keep signed literals `Lan1E`/`Lcn1E`,
+  WP-4355, WP-4398); standalone class-type `reflect_constant` /
+  `define_static_object` template parameter objects (`mangle_param_object`)
+  continue to follow Clang 19/22's C++20 class-NTTP ABI (spec/abi.md);
   kiln intentionally does not replicate three GCC 16.1 bugs (dumping raw
   UTF-16/UTF-32 bytes for `u`/`U`/`L` strings, double-wrapping `tlS0_` on
   non-NUL-terminated 1-byte character arrays, and colliding

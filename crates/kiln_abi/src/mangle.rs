@@ -1634,10 +1634,13 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 /// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
 /// `_ZTA` and its value as a template argument in a fresh substitution table.
 /// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
-/// NUL-terminated 1-byte character arrays (`char`, `signed char`,
-/// `unsigned char`, `char8_t`) write const-qualified unsigned-byte literals
-/// (`LS_<u8>E`, WP-4355) to match GCC 16.1's COMDAT symbols and `LDmvr...`
-/// reflection literals byte-for-byte.
+/// 1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`)
+/// — top-level or nested inside class/array members, NUL-terminated or not —
+/// write unsigned-byte literals using the element's qualified type (`LS_<u8>E`
+/// when `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when
+/// unqualified, WP-4355, WP-4398) to match GCC 16.1's COMDAT symbols and
+/// `LDmvr...` reflection literals byte-for-byte on both `-fsigned-char` and
+/// `-funsigned-char`.
 pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
     let mut m = Mangler::new(ast, anon, "_ZTA");
     m.const_char_lits = true;
@@ -1969,10 +1972,13 @@ struct Mangler<'a, 'b> {
     /// True if a cyclic `<encoding>` was cut short so the enclosing
     /// expression can fail closed instead of overflowing the stack (WP-3926).
     cycle_hit: bool,
-    /// Emit const-qualified element literals (`LS_<byte>E`) for top-level
-    /// NUL-terminated 1-byte `char`/`char8_t` constant arrays (`_ZTA` COMDAT
-    /// globals and GCC reflection literals, matching GCC 16.1 byte-for-byte,
-    /// WP-4293).
+    /// Emit unsigned-byte element literals using the element's qualified type
+    /// (`LS_<u8>E` when `const`-qualified, `La`/`Lc`/`Lh`/`LDu` otherwise) for
+    /// 1-byte character arrays (`char`, `signed char`, `unsigned char`,
+    /// `char8_t`, top-level or nested) inside standalone `_ZTA` frozen
+    /// constant objects (`@_ZTA` COMDAT globals and `LDmvr` reflection
+    /// literals, matching GCC 16.1 `STRING_CST` mangling byte-for-byte,
+    /// WP-4293, WP-4355, WP-4398).
     const_char_lits: bool,
     /// Already inside a `const_entity` whose root passed
     /// `const_object_is_mangleable`, so nested `PtrBase::Const` children do not
@@ -4127,15 +4133,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///
     /// - Inside `_ZTA` frozen constant objects (`self.const_char_lits` or
     ///   `self.in_mangleable_const`, all reflection-mangling modes,
-    ///   WP-4293 / WP-4355): keeps array element cv-qualifiers (`A<N>_K<T>`),
-    ///   and for standalone `@_ZTA` / `LDmvr` top-level NUL-terminated 1-byte
-    ///   character arrays (`char`, `signed char`, `unsigned char`, `char8_t`,
-    ///   when `self.const_char_lits` is set) emits const-qualified
-    ///   unsigned-byte literals (`LS_<u8>E`), matching GCC 16.1 `STRING_CST`
-    ///   mangling on both `-fsigned-char` and `-funsigned-char`.
-    /// - Otherwise (C++20 class NTTP arrays, WP-4356): recursively drops
-    ///   cv-qualifiers from array element types (`A<N>_<T>`), matching Clang
-    ///   19 and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`).
+    ///   WP-4293 / WP-4355 / WP-4398): keeps array element cv-qualifiers
+    ///   (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr` objects (when
+    ///   `self.const_char_lits` is set) emits unsigned-byte literals using the
+    ///   element's qualified type (`LS_<u8>E` when `const`-qualified,
+    ///   `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified) for every
+    ///   1-byte character array (`char`, `signed char`, `unsigned char`,
+    ///   `char8_t`) — top-level or nested inside class/array members,
+    ///   NUL-terminated or not — matching GCC 16.1 `STRING_CST` mangling on
+    ///   both `-fsigned-char` and `-funsigned-char`. Scalar `signed char` /
+    ///   `char` members do not enter this path and keep signed `Lan1E`/`Lcn1E`.
+    /// - Otherwise (C++20 class NTTP arrays and `TemplateParamObject`s,
+    ///   WP-4356): recursively drops cv-qualifiers from array element types
+    ///   (`A<N>_<T>`) and writes signed character literals, matching Clang 19
+    ///   and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`).
     #[allow(clippy::too_many_arguments)]
     fn array_or_vector_value(
         &mut self,
@@ -4148,23 +4159,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
         is_array: bool,
         top: bool,
     ) {
-        let elem_q = QualType::new(elem.ty(), elem.quals_bits() | ty.quals_bits());
+        let elem_c = self.ast.types.canonical(elem);
+        let elem_q = QualType::new(elem_c.ty(), elem_c.quals_bits() | ty.quals_bits());
         let gcc_char_lits = self.const_char_lits
-            && top
             && is_array
             && len > 0
             && stride == 1
-            && img.relocs.is_empty()
+            && !img.relocs.iter().any(|r| (at..at + len).contains(&u64::from(r.at)))
             && matches!(
-                self.ast.types.builtin(self.ast.types.canonical(elem)),
+                self.ast.types.builtin(elem_c),
                 Some(
                     BuiltinType::Char
                         | BuiltinType::SChar
                         | BuiltinType::UChar
                         | BuiltinType::Char8
                 )
-            )
-            && img.bytes.get((at + len - 1) as usize) == Some(&0);
+            );
         self.out.push_str(if top { "Xtl" } else { "tl" });
         if is_array
             && !self.const_char_lits
@@ -4183,10 +4193,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if gcc_char_lits {
                 let w = read_bits(img.bytes, (at + i) * 8, 8);
                 if let Some(bits) = kiln_ast::consts::IntBits::from_words(8, &w) {
-                    // GCC 16.1 builds a `STRING_CST` for NUL-terminated 1-byte
-                    // char arrays and mangles each raw byte as an unsigned
-                    // integer (`LS_255E` for `(signed char)-1` / `(char)-1` on
-                    // both `-fsigned-char` and `-funsigned-char`, WP-4355).
+                    // GCC 16.1 builds a `STRING_CST` for 1-byte char arrays
+                    // (top-level or nested inside a frozen constant object,
+                    // NUL-terminated or not) and mangles each raw byte as an
+                    // unsigned integer using the element's qualified type
+                    // (`LS_255E` / `La255E` / `Lc255E` for `-1` on both
+                    // `-fsigned-char` and `-funsigned-char`, WP-4355, WP-4398).
                     self.int_literal(elem_q, false, &bits);
                 }
             } else {
