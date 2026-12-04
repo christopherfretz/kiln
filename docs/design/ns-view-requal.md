@@ -154,7 +154,8 @@ makes it a stated invariant instead of a property of each rule. It was checked b
 pub fn requal_admissible(session, row: RefId, qualifier: &[Symbol], rooted: bool) -> Result<(), RequalReason>
 pub enum RequalReason { NotLeader, NoNameToken, InsideMacroInvocation, DependentName, InjectedClassName,
     NotNamespaceMember, HiddenEntity, DeclaresTag, FindsMovedTag, DeclaratorId, FriendDeclares, DeclarativeRow,
-    QualifierUnstable, QualifierGlues, QualifierIsMacro(Symbol), UnsupportedForm }
+    QualifierUnstable, GccPortability, QualifierGlues, QualifierIsMacro(Symbol), TriviaInExtent, UnsupportedForm,
+    NoEvidence }
 ```
 An allow-list. `Ok` needs all of:
 - **Form.** Lookup kind `Unqualified`; role `Type`, `Template`, `Expr`, `Concept`, an F-arm `Elaborated` row (§3),

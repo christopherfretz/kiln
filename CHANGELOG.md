@@ -12,9 +12,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Exact namespace respelling accepts kept unqualified partial
   specializations and explicit instantiations in an inline namespace's
-  parent. It reports `GccPortability` for unsupported class
-  specialization and variable-template qualifiers in both direct and
-  inline-parent contexts.
+  parent. It reports `GccPortability` for rooted class and enum definition
+  heads and for unsupported template qualifiers, including qualifiers that
+  name an enclosing inline parent.
 
 ### Fixed (WP-4392)
 

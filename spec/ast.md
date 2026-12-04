@@ -2637,12 +2637,6 @@ existing spelling. The terminal identifier and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
 
-For an ordinary class-head name, request an unrooted spelling for GCC
-portability. GCC 16.1 accepts `struct N::S {}` when defining an earlier
-declaration of `N::S` and rejects `struct ::N::S {}`, which Clang accepts.
-Class specializations report the explicit `GccPortability` refusal
-described below.
-
 For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
@@ -2688,11 +2682,18 @@ instantiation can name a primary template in that namespace's inline set.
 Each intervening namespace must be inline. A using-directive cannot
 establish this ownership. These checks can give `QualifierUnstable`.
 
-For class specializations the query returns `GccPortability` for a
-rooted qualifier or one that names the lexical namespace. It also
-returns `GccPortability` when a qualified variable-template
-specialization or instantiation names the lexical namespace. This
-policy applies to both direct ownership and ownership through inline
+The query returns `GccPortability` for a rooted class-head or enum-head
+name in a definition, including a template definition or specialization
+and a query on a prefix of a nested head. For class specializations it
+also refuses a qualifier that names the lexical namespace. A qualified
+variable-template specialization or instantiation that names the lexical
+namespace gives the same reason. When a qualified specialization or
+function or variable instantiation names an enclosing inline parent, the query reports
+`GccPortability` if the parent directly or through inline namespaces holds
+the template and the site encloses the template's semantic namespace.
+GCC 16.1 checks enclosure against the namespace written in the qualifier.
+An explicit class instantiation through that parent still gives `QualifierUnstable`.
+These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
 
 Dependent names, class-member paths, and source forms without sufficient lookup

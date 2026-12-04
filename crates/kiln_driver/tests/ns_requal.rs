@@ -693,6 +693,7 @@ fn ownership_requires_an_inline_path_at_every_step() {
         "inline namespace I { inline namespace J { template<class> struct Inline {}; } }\n",
         "namespace O { template<class> struct Ordinary {};\n",
         "inline namespace V { template<class> struct BehindOrdinary {}; } }\n",
+        "namespace M { void inner_site(); }\n",
         "using namespace O;\n",
         "void site();\n",
         "}\n",
@@ -720,6 +721,112 @@ fn ownership_requires_an_inline_path_at_every_step() {
                 Ok(owns),
                 "{name}"
             );
+        }
+        let sibling = ns(ast, &["N", "M"]);
+        let at = ast.decls.get(lookup(ast, sibling, "inner_site")).loc();
+        let entity = lookup(ast, ns(ast, &["N", "I", "J"]), "Inline");
+        assert_eq!(
+            view.owns_at(
+                at,
+                sibling,
+                None,
+                entity,
+                LookupKind::Ordinary,
+                DeclarativeSpelling::KeepUnqualifiedSpecialization,
+            ),
+            Ok(false),
+            "the inline set of the enclosing namespace cannot own the template in its sibling"
+        );
+    });
+}
+
+#[test]
+fn gcc_portability_refuses_rooted_class_and_enum_definition_heads() {
+    for (declaration, definition) in [
+        ("struct S;", "struct N::S {};"),
+        ("template<class T> struct C;", "template<class T> struct N::C {};"),
+        ("enum class E : int;", "enum class N::E : int {};"),
+        ("struct A { struct B; };", "struct N::A::B {};"),
+        (
+            "template<class T> struct C { template<class U> struct D; };",
+            "template<class T> template<class U> struct N::C<T>::D {};",
+        ),
+        (
+            "template<class T> struct C { template<class U> struct D; };",
+            "template<> template<> struct N::C<int>::D<int> {};",
+        ),
+        ("template<class T> struct C { struct D; };", "template<> struct N::C<int>::D {};"),
+    ] {
+        let src = format!("namespace N {{ {declaration} }}\n{definition}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let r = row(fe, src.find("N::").unwrap(), RefRole::Nns);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), true),
+                Err(RequalReason::GccPortability),
+                "{definition}"
+            );
+            assert_eq!(
+                requal_admissible(&session, r, NsRef::Real(ast.tu), true),
+                Err(RequalReason::GccPortability),
+                "{definition}"
+            );
+        });
+    }
+}
+
+#[test]
+fn qualified_templates_in_an_inline_child_report_gcc_portability() {
+    let src = concat!(
+        "namespace N { inline namespace I {\n",
+        "template<class> struct C {}; template<class> int v = 0;\n",
+        "template<class T> int f(T) { return 0; }\n",
+        "template<> struct N::C<int> {}; template<class T> struct N::C<T*> {};\n",
+        "template<> int N::v<int> = 1; template<class T> int N::v<T*> = 2;\n",
+        "template<> int N::f<int>(int) { return 3; }\n",
+        "template int N::f<short>(short); extern template int N::f<long>(long);\n",
+        "template struct N::C<short>; extern template struct N::C<long>;\n",
+        "template int N::v<short>; extern template int N::v<long>;\n",
+        "} }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("N::") {
+            let r = row(fe, at + "N::".len(), RefRole::SpecTarget);
+            let reason =
+                if src[at..].starts_with("N::C<short>") || src[at..].starts_with("N::C<long>") {
+                    RequalReason::QualifierUnstable
+                } else {
+                    RequalReason::GccPortability
+                };
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Err(reason),
+                "{}",
+                &src[at..]
+            );
+        }
+    });
+}
+
+#[test]
+fn gcc_portability_allows_a_rooted_instantiation_of_an_existing_specialization() {
+    let src = "namespace N { template<class> struct C {}; template<> struct C<int> {}; }\n\
+               template struct ::N::C<int>;";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for r in [
+            row(fe, src.rfind("N::").unwrap(), RefRole::Nns),
+            row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget),
+        ] {
+            assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
         }
     });
 }

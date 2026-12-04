@@ -8,7 +8,8 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, RequalTag,
+    DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
+    NsViewError, RequalTag,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -173,7 +174,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// The raw edit must preserve trivia through the terminal of the same
     /// written name even when the requested lookup is for a prefix row.
-    fn written_terminal(&self, mut id: WrittenRefId) -> &WrittenRef {
+    fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
         let refs = &self.ast.written_refs;
         let successors = self.qualifier_successors.get_or_init(|| {
             let mut successors = vec![None; refs.len()];
@@ -192,7 +193,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         while let Some(next) = successors[id.index()] {
             id = next;
         }
-        refs.get(id)
+        id
     }
 }
 
@@ -226,7 +227,7 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
-    /// GCC rejects this qualifier on a specialization or instantiation.
+    /// GCC rejects this qualifier on a definition, specialization or instantiation.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
@@ -314,6 +315,9 @@ fn check_spelling(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted;
     let rooted = rooted || (unchanged && original.rooted);
+    if rooted && is_tag_definition_head(session, id, row) {
+        return Err(R::GccPortability);
+    }
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
@@ -385,6 +389,35 @@ fn check_spelling(
     Ok(path)
 }
 
+fn is_tag_definition_head(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> bool {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let terminal = if row.role == RefRole::Nns { session.written_terminal(id) } else { id };
+    let row = refs.get(terminal);
+    if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
+        return false;
+    }
+    let Some(declared) = refs.declared(terminal) else { return false };
+    let d = ast.decls.get(declared);
+    if d.loc() != row.range.lo {
+        // An explicit instantiation that reuses an earlier definition is
+        // an occurrence of the specialization, not a class-head-name.
+        return false;
+    }
+    matches!(
+        d.kind(),
+        DeclKind::Enum
+            | DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+    ) && ast.decl_extent(declared).is_some_and(|extent| extent.body.is_valid())
+}
+
 fn declarative_spelling(
     ast: &Ast,
     id: WrittenRefId,
@@ -434,11 +467,22 @@ fn check_declarative_ownership(
 ) -> Result<(), RequalReason> {
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
-    if !lookup
-        .owns_at(at, enclosing, namespace, entity, kind, spelling)
+    let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
+    match lookup
+        .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
         .map_err(|_| R::NoEvidence)?
     {
-        return Err(R::QualifierUnstable);
+        DeclarativeOwnership::Owned => {}
+        DeclarativeOwnership::SemanticNamespaceOnly
+            if spelling == QualifiedInstantiation
+                && matches!(entity_kind, DeclKind::ClassTemplate | DeclKind::CXXRecord) =>
+        {
+            // GCC accepts a class instantiation through the inline
+            // parent. The exact spelling still requires enclosure.
+            return Err(R::QualifierUnstable);
+        }
+        DeclarativeOwnership::SemanticNamespaceOnly => return Err(R::GccPortability),
+        DeclarativeOwnership::Unowned => return Err(R::QualifierUnstable),
     }
     if matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation)
         && let Some(namespace) = namespace
@@ -635,7 +679,7 @@ fn written_name(
         }
     };
     let end = if terminal.role == RefRole::Nns {
-        session.written_terminal(id).range.hi
+        refs.get(session.written_terminal(id)).range.hi
     } else {
         terminal.range.hi
     };
