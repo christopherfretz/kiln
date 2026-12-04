@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4398)
+
+- Mangling of nested 1-byte character arrays inside frozen constant objects
+  (`WP-4398`): `Mangler::array_or_vector_value` now applies GCC 16.1's unsigned
+  raw-byte `STRING_CST` literal spelling (`La255E`/`Lc255E`/`LS<n>_255E` on both
+  `-fsigned-char` and `-funsigned-char`) to every 1-byte character array
+  (`char`, `signed char`, `unsigned char`, `char8_t`) inside `_ZTA` frozen
+  constant objects (`mangle_const_object`, covering `reflect_constant_array`,
+  `define_static_array`, and array `define_static_object`) — whether top-level
+  or nested inside class/array members, NUL-terminated or not, and `const` or
+  non-`const` — while keeping signed `Lan1E`/`Lcn1E` on scalar `signed char`/
+  `char` members and keeping C++20 class-NTTP / `TemplateParamObject` mangling
+  (`mangle_param_object`) aligned with Clang 19/22. No PCH/BMI format change.
+
 ### Fixed (WP-4355, WP-4356)
 
 - Mangling of NUL-terminated 1-byte character constant arrays (`WP-4355`):

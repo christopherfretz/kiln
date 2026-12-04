@@ -1222,11 +1222,17 @@ unadjusted alignment, as the classification does (WP-583).
   `mangle::const_object_externally_visible`, and never `unnamed_addr`,
   matching GCC 16.1; compiler-internal objects holding non-template-argument
   relocations such as `__builtin_source_location()`'s string-literal pointers
-  stay private `.constant` globals). `define_static_string` and NUL-terminated
-  1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`,
-  WP-4355) therefore emit their own COMDAT `@_ZTA` global (with const-qualified
-  unsigned-byte literals `LS_<u8>E` on both `-fsigned-char` and
-  `-funsigned-char` to match GCC 16.1's COMDAT symbol names byte-for-byte)
+  stay private `.constant` globals). `define_static_string` and 1-byte
+  character arrays (`char`, `signed char`, `unsigned char`, `char8_t` — both
+  top-level and nested inside class/array members, NUL-terminated or not,
+  `const`-qualified or not — WP-4355, WP-4398) therefore emit their own COMDAT
+  `@_ZTA` global (with unsigned-byte literals using the element's qualified
+  type — `LS_<u8>E` when `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/
+  `LDu<u8>E` when unqualified — on both `-fsigned-char` and `-funsigned-char`
+  to match GCC 16.1's `STRING_CST` COMDAT symbol names byte-for-byte, while
+  scalar `signed char`/`char` members keep signed `Lan1E`/`Lcn1E` and C++20
+  class-NTTP `TemplateParamObject`s via `mangle_param_object`, including
+  class-typed `define_static_object`, continue to follow Clang 19/22)
   rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
   template parameter objects across translation units denote the same object
   and must compare equal at both compile time and run time (`[expr.eq]/3`,

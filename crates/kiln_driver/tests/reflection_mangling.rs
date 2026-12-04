@@ -157,6 +157,42 @@ const KINDS: &[(&str, &str, &str, &str)] = &[
         "u6__infovr21_ZTAXtlA2_KcLS_255EEE",
         "Dmvr21_ZTAXtlA2_KcLS_255EEE",
     ),
+    (
+        "vr",
+        "reflect_constant_array(wc_nul)",
+        "u6__infovr37_ZTAXtlA1_K5WrapCtlS_tlA2_cLc255EEEEE",
+        "Dmvr37_ZTAXtlA1_K5WrapCtlS_tlA2_cLc255EEEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(wc_nonul)",
+        "u6__infovr43_ZTAXtlA1_K5WrapCtlS_tlA2_cLc255ELc254EEEEE",
+        "Dmvr43_ZTAXtlA1_K5WrapCtlS_tlA2_cLc255ELc254EEEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(wsc_nul)",
+        "u6__infovr38_ZTAXtlA1_K6WrapSCtlS_tlA2_aLa255EEEEE",
+        "Dmvr38_ZTAXtlA1_K6WrapSCtlS_tlA2_aLa255EEEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(wsc_nonul)",
+        "u6__infovr44_ZTAXtlA1_K6WrapSCtlS_tlA2_aLa255ELa254EEEEE",
+        "Dmvr44_ZTAXtlA1_K6WrapSCtlS_tlA2_aLa255ELa254EEEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(wcsc_nul)",
+        "u6__infovr47_ZTAXtlA1_K11WrapConstSCtlS_tlA2_KaLS2_255EEEEE",
+        "Dmvr47_ZTAXtlA1_K11WrapConstSCtlS_tlA2_KaLS2_255EEEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(ws_neg)",
+        "u6__infovr29_ZTAXtlA1_K5WrapStlS_Lan1EEEE",
+        "Dmvr29_ZTAXtlA1_K5WrapStlS_Lan1EEEE",
+    ),
     ("ds", "data_member_spec(^^int, {.name = \"x\"})", "u6__infodsi_1x___", "Dmdsi_1x___"),
     ("ds", "data_member_spec(^^int, {.bit_width = 3})", "u6__infodsi___3_", "Dmdsi___3_"),
     ("an", "annotations_of(^^Ann)[0]", "u6__infoan_", "Dman_"),
@@ -191,6 +227,16 @@ constexpr signed char sc_nul[2] = {97, 0};
 constexpr signed char sc_neg[2] = {-1, 0};
 constexpr unsigned char uc_hi[2] = {200, 0};
 constexpr char c_neg[2] = {(char)-1, 0};
+struct WrapC { char a[2]; };
+struct WrapSC { signed char a[2]; };
+struct WrapConstSC { const signed char a[2]; };
+struct WrapS { signed char x; };
+constexpr WrapC wc_nul[1] = {{{(char)-1, 0}}};
+constexpr WrapC wc_nonul[1] = {{{(char)-1, (char)-2}}};
+constexpr WrapSC wsc_nul[1] = {{{-1, 0}}};
+constexpr WrapSC wsc_nonul[1] = {{{-1, -2}}};
+constexpr WrapConstSC wcsc_nul[1] = {{{-1, 0}}};
+constexpr WrapS ws_neg[1] = {{-1}};
 auto [sb1, sb2] = arr;
 consteval info ctor_of(info c) {
   for (info m : members_of(c, access_context::unchecked())) if (is_constructor(m)) return m;
@@ -609,6 +655,11 @@ const CONST_ARRAY_GCC_COMPAT: &str = r#"#include <array>
 #include <meta>
 #include <span>
 struct S { int x; int y; };
+struct WrapC { char a[2]; };
+struct WrapSC { signed char a[2]; };
+struct WrapConstSC { const signed char a[2]; };
+struct WrapS { signed char x; };
+struct WrapCS { char x; };
 constexpr int a1[] = {10, 20};
 constexpr S s1[] = {{1, 2}, {3, 4}};
 constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
@@ -616,12 +667,26 @@ constexpr signed char sc_nul[] = {97, 0};
 constexpr signed char sc_neg[] = {-1, 0};
 constexpr unsigned char uc_hi[] = {200, 0};
 constexpr char c_neg[] = {(char)-1, 0};
+constexpr WrapC wc_nul[] = {{{(char)-1, 0}}};
+constexpr WrapC wc_nonul[] = {{{(char)-1, (char)-2}}};
+constexpr WrapSC wsc_nul[] = {{{-1, 0}}};
+constexpr WrapSC wsc_nonul[] = {{{-1, -2}}};
+constexpr WrapConstSC wcsc_nul[] = {{{-1, 0}}};
+constexpr WrapS ws_neg[] = {{-1}};
+constexpr WrapCS wcs_neg[] = {{(char)-1}};
 template <std::meta::info R> int fi() { return 1; }
 const int* get_arr();
 const char* get_str();
 const S* get_s();
 const signed char* get_sc();
 const unsigned char* get_uc();
+const WrapC* get_wc_nul();
+const WrapC* get_wc_nonul();
+const WrapSC* get_wsc_nul();
+const WrapSC* get_wsc_nonul();
+const WrapConstSC* get_wcsc_nul();
+const WrapS* get_ws_neg();
+const WrapCS* get_wcs_neg();
 int call_fi();
 #ifdef KILN_TU
 const int* get_arr() { return std::define_static_array(a1).data(); }
@@ -629,6 +694,13 @@ const char* get_str() { return std::define_static_string("alpha"); }
 const S* get_s() { return std::define_static_array(s1).data(); }
 const signed char* get_sc() { return std::define_static_array(sc_neg).data(); }
 const unsigned char* get_uc() { return std::define_static_array(uc_hi).data(); }
+const WrapC* get_wc_nul() { return std::define_static_array(wc_nul).data(); }
+const WrapC* get_wc_nonul() { return std::define_static_array(wc_nonul).data(); }
+const WrapSC* get_wsc_nul() { return std::define_static_array(wsc_nul).data(); }
+const WrapSC* get_wsc_nonul() { return std::define_static_array(wsc_nonul).data(); }
+const WrapConstSC* get_wcsc_nul() { return std::define_static_array(wcsc_nul).data(); }
+const WrapS* get_ws_neg() { return std::define_static_array(ws_neg).data(); }
+const WrapCS* get_wcs_neg() { return std::define_static_array(wcs_neg).data(); }
 int call_fi() {
   return fi<std::meta::reflect_constant_array(a1)>()
        + fi<std::meta::reflect_constant_array(s1)>()
@@ -640,7 +712,14 @@ int call_fi() {
        + fi<std::meta::reflect_constant_array(sc_nul)>()
        + fi<std::meta::reflect_constant_array(sc_neg)>()
        + fi<std::meta::reflect_constant_array(uc_hi)>()
-       + fi<std::meta::reflect_constant_array(c_neg)>();
+       + fi<std::meta::reflect_constant_array(c_neg)>()
+       + fi<std::meta::reflect_constant_array(wc_nul)>()
+       + fi<std::meta::reflect_constant_array(wc_nonul)>()
+       + fi<std::meta::reflect_constant_array(wsc_nul)>()
+       + fi<std::meta::reflect_constant_array(wsc_nonul)>()
+       + fi<std::meta::reflect_constant_array(wcsc_nul)>()
+       + fi<std::meta::reflect_constant_array(ws_neg)>()
+       + fi<std::meta::reflect_constant_array(wcs_neg)>();
 }
 #else
 int main() {
@@ -649,8 +728,19 @@ int main() {
   const S* ps = std::define_static_array(s1).data();
   const signed char* psc = std::define_static_array(sc_neg).data();
   const unsigned char* puc = std::define_static_array(uc_hi).data();
+  const WrapC* pwc = std::define_static_array(wc_nul).data();
+  const WrapC* pwc2 = std::define_static_array(wc_nonul).data();
+  const WrapSC* pwsc = std::define_static_array(wsc_nul).data();
+  const WrapSC* pwsc2 = std::define_static_array(wsc_nonul).data();
+  const WrapConstSC* pwcsc = std::define_static_array(wcsc_nul).data();
+  const WrapS* pws = std::define_static_array(ws_neg).data();
+  const WrapCS* pwcs = std::define_static_array(wcs_neg).data();
   int ok = (p == get_arr()) && (s == get_str()) && (ps == get_s())
-        && (psc == get_sc()) && (puc == get_uc()) && (call_fi() == 11);
+        && (psc == get_sc()) && (puc == get_uc())
+        && (pwc == get_wc_nul()) && (pwc2 == get_wc_nonul())
+        && (pwsc == get_wsc_nul()) && (pwsc2 == get_wsc_nonul())
+        && (pwcsc == get_wcsc_nul()) && (pws == get_ws_neg())
+        && (pwcs == get_wcs_neg()) && (call_fi() == 18);
   return ok ? 0 : 1;
 }
 #endif
@@ -658,10 +748,11 @@ int main() {
 
 /// GCC 16.1 link compatibility for P3491R3 `reflect_constant_array`,
 /// `reflect_constant_string`, `define_static_array`, and `define_static_string`
-/// (spec/reflection.md §8.3, spec/abi.md, WP-4293): both `LDmvr<len>_ZTA...E`
-/// reflection literals and `@_ZTA...` COMDAT globals match g++-16
-/// byte-for-byte, so a kiln TU and a g++-16 TU link together and observe
-/// identical runtime addresses. Skipped unless `KILN_GCC` names g++-16.
+/// (spec/reflection.md §8.3, spec/abi.md, WP-4293, WP-4355, WP-4398): both
+/// `LDmvr<len>_ZTA...E` reflection literals and `@_ZTA...` COMDAT globals match
+/// g++-16 byte-for-byte under default, `-fsigned-char`, and `-funsigned-char`,
+/// so a kiln TU and a g++-16 TU link together and observe identical runtime
+/// addresses. Skipped unless `KILN_GCC` names g++-16.
 #[test]
 fn gcc_constant_array_and_string_link() {
     let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
@@ -676,33 +767,41 @@ fn gcc_constant_array_and_string_link() {
         eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
         return;
     };
-    let d = scratch("const-arr-gcc");
-    std::fs::write(d.join("t.cpp"), CONST_ARRAY_GCC_COMPAT).unwrap();
     let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
-    run(Command::new(kilnpp())
-        .args(["-std=c++26", "-freflection", &tc_arg, "-DKILN_TU", "-c", "t.cpp", "-o", "k.o"])
-        .current_dir(&d));
-    let gcc_cmd = || {
-        let mut c = Command::new(&gcc);
-        c.args(["-std=c++26", "-freflection"]).current_dir(&d);
-        c
-    };
-    run(gcc_cmd().args(["-DKILN_TU", "-c", "t.cpp", "-o", "g.o"]));
-    run(gcc_cmd().args(["-c", "t.cpp", "-o", "main.o"]));
-    let syms = |obj| -> BTreeSet<String> {
-        nm(&d, obj)
-            .into_iter()
-            .filter(|(n, _)| n.starts_with("_Z2fiILDm") || n.starts_with("_ZTA"))
-            .map(|(n, _)| n)
-            .collect()
-    };
-    let (k, g) = (syms("k.o"), syms("g.o"));
-    assert_eq!(k.len(), 16, "expected 11 fi<> + 5 _ZTA globals: {k:?}");
-    assert_eq!(k, g);
-    run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
-    let st = Command::new(d.join("a.out")).status().unwrap();
-    assert!(st.success(), "cross-compiler link+run failed: {st:?}");
-    let _ = std::fs::remove_dir_all(&d);
+    for (tag, extra) in [
+        ("default", &[][..]),
+        ("signed-char", &["-fsigned-char"][..]),
+        ("unsigned-char", &["-funsigned-char"][..]),
+    ] {
+        let d = scratch(&format!("const-arr-gcc-{tag}"));
+        std::fs::write(d.join("t.cpp"), CONST_ARRAY_GCC_COMPAT).unwrap();
+        run(Command::new(kilnpp())
+            .args(["-std=c++26", "-freflection", &tc_arg])
+            .args(extra)
+            .args(["-DKILN_TU", "-c", "t.cpp", "-o", "k.o"])
+            .current_dir(&d));
+        let gcc_cmd = || {
+            let mut c = Command::new(&gcc);
+            c.args(["-std=c++26", "-freflection"]).args(extra).current_dir(&d);
+            c
+        };
+        run(gcc_cmd().args(["-DKILN_TU", "-c", "t.cpp", "-o", "g.o"]));
+        run(gcc_cmd().args(["-c", "t.cpp", "-o", "main.o"]));
+        let syms = |obj| -> BTreeSet<String> {
+            nm(&d, obj)
+                .into_iter()
+                .filter(|(n, _)| n.starts_with("_Z2fiILDm") || n.starts_with("_ZTA"))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (k, g) = (syms("k.o"), syms("g.o"));
+        assert_eq!(k.len(), 30, "{tag}: expected 18 fi<> + 12 _ZTA globals: {k:?}");
+        assert_eq!(k, g, "{tag}: symbol mismatch vs g++-16");
+        run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
+        let st = Command::new(d.join("a.out")).status().unwrap();
+        assert!(st.success(), "{tag}: cross-compiler link+run failed: {st:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
