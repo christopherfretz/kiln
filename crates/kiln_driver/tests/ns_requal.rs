@@ -830,6 +830,15 @@ fn qualified_templates_in_an_inline_child_report_gcc_portability() {
                 "{}",
                 &src[at..]
             );
+            if reason == RequalReason::GccPortability {
+                let prefix = row(fe, at, RefRole::Nns);
+                assert_eq!(
+                    respell_admissible(&session, prefix, 0, NsRef::Real(ast.tu), false),
+                    Err(reason),
+                    "{}",
+                    &src[at..]
+                );
+            }
         }
     });
 }
@@ -949,6 +958,96 @@ fn gcc_portability_refusals_apply_to_direct_and_inline_owners() {
         assert_eq!(
             respell_admissible(&session, rooted, 0, NsRef::Real(ast.tu), false),
             Err(RequalReason::GccPortability)
+        );
+    });
+}
+
+#[test]
+fn qualified_template_prefixes_share_gcc_portability_refusals() {
+    for (primary, directive, in_namespace, gcc_rejects) in [
+        ("template<class> struct C {};", "template<> struct N::C<int> {};", true, true),
+        ("template<class> struct C {};", "template<class T> struct N::C<T*> {};", true, true),
+        (
+            "inline namespace I { template<class> struct C {}; }",
+            "template<> struct N::C<int> {};",
+            true,
+            true,
+        ),
+        (
+            "inline namespace I { template<class> struct C {}; }",
+            "template<class T> struct N::C<T*> {};",
+            true,
+            true,
+        ),
+        ("template<class> int v = 0;", "template<> int N::v<int> = 1;", true, true),
+        ("template<class> int v = 0;", "template int N::v<int>;", true, true),
+        ("template<class> int v = 0;", "template int N::v<int>;", false, false),
+        (
+            "inline namespace I { template<class> int v = 0; }",
+            "template int N::v<int>;",
+            true,
+            true,
+        ),
+        ("template<class> struct C {};", "template<> struct N::C<int>;", true, false),
+    ] {
+        let src = if in_namespace {
+            format!("namespace N {{ {primary} {directive} }}")
+        } else {
+            format!("namespace N {{ {primary} }} {directive}")
+        };
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let prefix = src.find("N::").unwrap();
+            let expected = if gcc_rejects { Err(RequalReason::GccPortability) } else { Ok(vec![]) };
+            for (offset, role) in [(prefix, RefRole::Nns), (prefix + 3, RefRole::SpecTarget)] {
+                let r = row(fe, offset, role);
+                assert_eq!(
+                    respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                    expected,
+                    "{directive}, {role:?}, in_namespace={in_namespace}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn every_component_of_a_nested_template_prefix_gets_the_portability_check() {
+    let src = "namespace P { namespace N { template<class> struct C {}; \
+               template<> struct P::N::C<int> {}; } }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let start = src.find("P::N::C").unwrap();
+        for (at, role) in
+            [(start, RefRole::Nns), (start + 3, RefRole::Nns), (start + 6, RefRole::SpecTarget)]
+        {
+            let r = row(fe, at, role);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Err(RequalReason::GccPortability),
+            );
+        }
+    });
+}
+
+#[test]
+fn explicit_class_instantiation_uses_its_own_qualification_policy() {
+    // All three compilers accept the instantiation. It names an enclosing
+    // inline parent, which the exact ownership check still refuses.
+    let src = "namespace N { inline namespace I { template<class> struct C {}; \
+               template<> struct C<int> {}; template struct N::C<int>; } }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let r = row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget);
+        assert_eq!(
+            respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::QualifierUnstable),
         );
     });
 }

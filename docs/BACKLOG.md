@@ -1813,6 +1813,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4068 | Namespace-view exact-site replacement of an existing written qualifier, including declarative rows | WP-4032 | in progress |
 | WP-4392 | Keep unqualified explicit specializations in the enclosing namespace of an inline primary template | WP-4068 | done (#1210) |
 | WP-4404 | KR certification: partial specializations + explicit instantiations in an inline parent; uniform GCC-portability policy; owns_at boundary test | WP-4392 | done |
+| WP-4427 | Check GCC portability on qualifier components of template directives | WP-4404 | done |
 | WP-4069 | Namespace-view qualifier queries take a namespace and return written components | WP-4032 | in progress |
 | WP-4309 | Namespace-view qualifier queries refuse comments and line splices inside the written name | WP-4032 | in progress |
 | WP-4076 | ns view: wire or remove the paste floor parameter of the tally harness (after WP-4065 P1-P3) | WP-4045 | open |

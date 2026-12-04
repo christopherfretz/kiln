@@ -288,6 +288,33 @@ fn check_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
+    let refs = &session.ast.written_refs;
+    if refs.get(id).role == RefRole::Nns {
+        // A qualifier edit can keep its own binding and still spell a
+        // template directive in a form GCC rejects. Apply the directive's
+        // portability rule using the complete name and the same edit.
+        let terminal = session.written_terminal(id);
+        if refs.get(terminal).role == RefRole::SpecTarget
+            && matches!(
+                check_row_spelling(session, terminal, replaced, target, rooted, true),
+                Err(RequalReason::GccPortability)
+            )
+        {
+            return Err(RequalReason::GccPortability);
+        }
+    }
+    Ok(path)
+}
+
+fn check_row_spelling(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    declarative: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
