@@ -2621,6 +2621,91 @@ directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
 
+##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
+
+`kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
+unit's written references, source, preprocessing record and a proposed
+namespace view. `requal_admissible(&session, row, target, rooted)` checks
+an insertion before an unqualified name. `respell_admissible(&session,
+row, replaced, target, rooted)` replaces the first `replaced` named
+components of a qualified name. Its domain includes declarative rows
+such as using-declarators and explicit-specialization targets. Both take
+a target namespace `NsRef` and return the named components to write,
+with a leading `::` when `rooted` is true. A zero-component replacement
+with the translation unit as target and `rooted == false` tests the
+existing spelling. The terminal identifier and any components beyond
+`replaced` are retained. The target path is the named namespace chain
+from the translation unit, with aliases resolved.
+
+For a class-head name, request an unrooted spelling so the query checks
+that spelling in its written context. Clang 19 and 22 accept
+`struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
+rejects the rooted form and accepts `struct N::S {}`.
+
+For a move with a known paste, `RequalSession::with_placements` accepts
+the original-unit locations of the pastes. Each is checked by
+`placement_admissible` against the destination opening. A query refuses
+if the relative order of an addition and the use can affect its answer
+and the session has no exact position for that addition. A fresh
+namespace can be placed in its nearest existing parent's opening when
+all declarations supplied for its subtree share one known paste point.
+The underlying cut and paste must have reliable preprocessing
+evidence. Cutting text from a buffer with multiple entered instances
+gives `NoEvidence`. At the same offset in kept text, the paste precedes
+the qualifier edit. If both are insertions, supply one edit containing
+the pasted text followed by the qualifier.
+
+The query checks preprocessing at the real edit offset in the unique
+live file instance. A component to be written that is an active macro
+gives `QualifierIsMacro(component)`. A written name inside an invocation
+gives `InsideMacroInvocation`. Between the first and last token of the
+written name, including its `::` tokens, a comment or a phase-two line
+splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
+removing a leading `::` gives `QualifierGlues` when the preceding token
+could attach to the new spelling or merge with its first token. The
+boundary check uses preprocessing tokens, skipping comments.
+The trivia check includes the terminal identifier when lookup is for a
+prefix row.
+The query requires exact-site evidence and can give `NoEvidence`. It
+does not compare macro state across possible paste positions.
+
+Lookup of the proposed spelling uses the namespace world after the
+supplied edits and only declarations visible at the site. Relative
+paths start in the written lookup context. Using-directives, aliases and
+inline namespaces participate in the lookup. The terminal must find the
+same unambiguous set of declarations as the original spelling, including
+overload candidates, as tested before overload resolution. A change gives
+`QualifierUnstable`. For a qualified redeclaration, specialization,
+friend function or class-template friend, the named namespace must
+contain the entity in its own declarations or its inline namespace
+set. A using-directive can make a name visible without making it
+available for a redeclaration there. The lexical namespace of a
+qualified redeclaration or specialization must also enclose the named
+namespace. An unqualified redeclaration must name a member of its own
+namespace. A kept unqualified explicit specialization can name a
+primary template in that namespace's inline set (WP-4392). Qualified
+explicit specializations through an inline parent must use a non-rooted
+qualifier for a class, and must name a namespace distinct from the
+lexical namespace for a class or variable. These restrictions cover
+forms accepted by Clang and rejected by GCC.
+These checks can also give `QualifierUnstable`. Dependent
+names, class-member paths, and source forms without sufficient lookup
+evidence are refused. A recorded associated set can affect a call even
+when ordinary lookup supplied the winner. The query also refuses a
+rewrite that could enable ADL and did not originally have an associated
+set.
+
+For an unqualified elaborated type, adding a qualifier gives
+`DeclaresTag` if the written use introduced the tag. When all
+declarations of the found tag are moved elaborated uses, the refusal is
+`FindsMovedTag`. Keeping the spelling can still be checked. For a
+declaring elaborated specifier with no written reference,
+`RequalSession::tag_refusal_at` reads the separate tag evidence using
+the file location. Missing tag evidence gives `NoEvidence`. The exact
+path certifies the program produced by applying all of the proposed
+edits, including effects on preprocessing
+and declaration identity.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -6831,8 +6916,10 @@ a separate table: the main table keeps one entry per written name.
   (`Substituter::redecl_written_types` over `other_redecls`, each a
   SFINAE-quiet pass: a failure drops what it recorded and notes a
   miss), keyed by the member, the function template specialization or
-  the static data member. A variable template's specialization does the
-  same for the template's other declarations (`template <class T>
+  the static data member. The pass includes declarations in other openings
+  of the same namespace (WP-4375) and through linkage and export
+  declarations in that scope (WP-4389). A variable template's specialization
+  does the same for the template's other declarations (`template <class T>
   extern typename T::Y vt;` and its definition each get a row), and a
   member variable template's out-of-line definition for its type and
   array bound (keyed by the member's specialization; the in-class

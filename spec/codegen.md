@@ -4982,7 +4982,8 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   `tests/conformance/basic.start.dynamic/init-priority-run.cpp`,
   `tests/conformance/module.interface/mod-init-order-abi-run.cpp`,
   `modules_bmi::wp4239_module_inline_and_var_template_init_order`,
-  `modules_bmi::wp4239_init_priority_redecl_order`.
+  `modules_bmi::wp4239_init_priority_redecl_order`,
+  `modules_bmi::wp4311_importer_first_standard_init_order`.
 - **Local references (WP-189).** A local reference whose initializer
   folds stores the folded constant address (clang `EmitAutoVarInit`:
   `mightBeUsableInConstantExpressions`, `ConstantLValueEmitter`'s

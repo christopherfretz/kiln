@@ -1908,9 +1908,10 @@ impl Sema<'_, '_> {
     /// `ty` wrapped in `ParenType` sugar for each pair of grouping
     /// parentheses of `d` around exactly `inside` chunks (clang's
     /// `DeclaratorChunk::Paren`, WP-191). Parentheses around no chunk (the
-    /// outermost type, `int (x)`) and around a function or array type
-    /// (`void (*f)(int)`, `int (*p)[3]`) get no node: clang's printer
-    /// shows neither, so the sugar would only cost a node.
+    /// outermost type, `int (x)`) and around an array type (`int (*p)[3]`)
+    /// get no node; parentheses around a function type (`void (*f)(int)`,
+    /// `void (S::*f)()`) keep `ParenType` sugar as in clang (WP-4238: affects
+    /// non-canonical instantiation-dependent alias/member-pointer mangling).
     fn declarator_parens(&mut self, mut ty: QualType, d: &Declarator, inside: usize) -> QualType {
         if inside == 0 {
             return ty;
@@ -1920,8 +1921,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let k = self.ast.types.kind(ty.ty());
-            if k == kiln_ast::types::TypeKind::Function
-                || k.is_array()
+            if k.is_array()
                 || k == kiln_ast::types::TypeKind::QualifiedArray
                 || self.is_error_type(ty)
             {
@@ -2586,8 +2586,20 @@ impl Sema<'_, '_> {
     /// for a namespace, `::` or a non-class type.
     fn member_pointer_class(&mut self, qual: &crate::using::Qualifier) -> Option<QualType> {
         match self.ast.types.nns_view(qual.nns) {
-            kiln_ast::types::Nns::Type { ty, .. } => {
-                (self.is_dependent_type(ty) || self.ast.types.as_record(ty).is_some()).then_some(ty)
+            kiln_ast::types::Nns::Type { prefix, ty, .. } => {
+                (self.is_dependent_type(ty) || self.ast.types.as_record(ty).is_some()).then(|| {
+                    if self.clang_compat >= 22
+                        && self.ast.types.kind(ty.ty()) == kiln_ast::types::TypeKind::Record
+                    {
+                        // Clang 22 keeps the written qualifier sugar on a
+                        // member-pointer's class type, making `T S::*`
+                        // non-canonical for instantiation-dependent alias
+                        // mangling (WP-4238).
+                        self.ast.types.elaborated(TagKeyword::None, prefix, ty)
+                    } else {
+                        ty
+                    }
+                })
             }
             kiln_ast::types::Nns::Identifier { prefix: Some(prefix), name } => {
                 Some(self.act_dependent_name(prefix, name, None, TagKeyword::None))
@@ -3897,8 +3909,13 @@ impl Sema<'_, '_> {
             return false;
         }
         // The type is named only when written through sugar (a typedef or
-        // a substituted parameter), as clang's `isa<FunctionType>`.
-        let direct = matches!(self.ast.types.view(ty.ty()), TypeView::Function(_));
+        // a substituted parameter), not declarator grouping parens
+        // (clang's `isa<FunctionType>` on the paren-stripped type).
+        let mut inner = ty;
+        while let TypeView::Paren(p) = self.ast.types.view(inner.ty()) {
+            inner = p;
+        }
+        let direct = matches!(self.ast.types.view(inner.ty()), TypeView::Function(_));
         let msg = self
             .diag(DiagId::sema_compound_qualified_function_type, loc)
             .arg(u8::from(reference))
@@ -4094,7 +4111,11 @@ impl Sema<'_, '_> {
             return None;
         }
         let ns = self.ast.first(ns);
-        self.local_externs.iter().rev().find(|&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+        self.local_externs
+            .iter()
+            .rev()
+            .find(|&&(n, s, d)| n == ns && s == name && !self.is_invalid_decl(d))
+            .map(|x| x.2)
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -8980,7 +9001,12 @@ impl Sema<'_, '_> {
             return false;
         };
         let msg = self.diag(id, at).arg(n);
-        let msg = self.note_prev(msg, p, self.ast.is_var_definition(p));
+        let note_d = if self.ast.decls.get(p).ctx().is_some_and(|c| self.kind_of(c).is_function()) {
+            first
+        } else {
+            p
+        };
+        let msg = self.note_prev(msg, note_d, self.ast.is_var_definition(note_d));
         self.emit(msg);
         true
     }
@@ -9135,15 +9161,38 @@ impl Sema<'_, '_> {
         // declaration is not merged (clang's invalid `DeclSpec`).
         if let Some(p) = prev.filter(|_| !self.is_error_type(ty)) {
             let pn = *self.ast.decls.get(p);
-            let block = local.is_some() && self.in_local_scope();
+            let old_extern =
+                self.ast.decls.var(p).is_some_and(|v| v.spec.storage() == VarStorage::Extern);
+            // [basic.link]/6, C23 6.2.2/4: two `extern` declarations of the
+            // same variable in one block redeclare the same entity, so they
+            // chain and check compatibility/TLS/array bounds just like
+            // namespace-scope and cross-block `extern` redeclarations (WP-4390).
+            let same_block_extern = local.is_some()
+                && self.in_local_scope()
+                && pn.kind() == DeclKind::Var
+                && old_extern
+                && ext;
+            let block = local.is_some() && self.in_local_scope() && !same_block_extern;
             if pn.kind() == DeclKind::Var && !block {
+                let p = if same_block_extern { self.ast.latest(p) } else { p };
+                let pn = *self.ast.decls.get(p);
                 let pty = pn.ty().unwrap_or(QualType::ERROR);
+                let skip_invalid = same_block_extern
+                    && (ds.invalid
+                        || d.invalid
+                        || pn.has(DeclFlags::INVALID)
+                        || self.is_error_type(pty));
                 // A block-scope `extern` of dependent type is checked at
                 // instantiation (clang `MergeVarDeclTypes`; WP-330).
-                let compatible = self.redecl_var_types_compatible(pty, ty)
+                let compatible = skip_invalid
+                    || self.redecl_var_types_compatible(pty, ty)
                     || self.in_local_scope()
                         && (self.is_dependent_type(pty) || self.is_dependent_type(ty));
-                if compatible {
+                if skip_invalid {
+                    if !ds.invalid && !d.invalid {
+                        prev_ok = Some(p);
+                    }
+                } else if compatible {
                     // clang `VarDecl::isThisDeclarationADefinition`: an
                     // `alias` declaration is a definition (`hasDefiningAttr`),
                     // so `int v;` after one redefines `v`. Only walk the chain
@@ -9286,7 +9335,7 @@ impl Sema<'_, '_> {
         if !c_hidden {
             self.register_local(name, v);
         }
-        if spec.storage() == VarStorage::Extern {
+        if spec.storage() == VarStorage::Extern && !self.is_invalid_decl(v) {
             self.note_local_extern(name, v);
         }
         v

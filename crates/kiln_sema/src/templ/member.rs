@@ -732,7 +732,7 @@ impl Substituter<'_, '_, '_> {
             let t = self.ty(t, loc)?;
             return Ok((self.sema.adjust_nttp_type(t), None));
         };
-        match self.expand_pattern(|s| s.ty(pattern, loc))? {
+        match self.expand_type_pattern(pattern, loc, None, false, |s| s.ty(pattern, loc))? {
             Expansion::Unexpanded(p) => Ok((self.sema.ast.types.pack_expansion(p, None), None)),
             Expansion::Elements(v) => {
                 let kept = self.kept_pack_pattern(|s| s.ty(pattern, loc))?;

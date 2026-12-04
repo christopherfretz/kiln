@@ -8497,6 +8497,102 @@ int call() {
     );
 }
 
+/// The specialization records the friend declaration's own occurrence
+/// in either namespace opening, independently of the key mode (WP-4375).
+#[test]
+fn friend_trailing_return_rows_across_namespace_openings() {
+    const DEP: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-friend-namespace.h"
+    );
+    let forms = [
+        (
+            "unqualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-unqualified.cpp"
+            ),
+        ),
+        (
+            "qualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-qualified.cpp"
+            ),
+        ),
+    ];
+    for (name, src) in forms {
+        let src = src.replacen("#include \"Inputs/spec-redecl-friend-namespace.h\"", DEP, 1);
+        let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let t = &ast.written_refs;
+        let entries: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::Member && sm.span_text(r.range) == Some("secret"))
+            .collect();
+        assert_eq!(entries.len(), 3, "{name}: definition, body and friend occurrences\n{dump}");
+        let mut spec = None;
+        for (id, _) in entries {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, row)| row).collect();
+            let [row] = rows.as_slice() else {
+                panic!("{name}: expected one row for {id:?}\n{dump}")
+            };
+            let field = ast.decls.get(row.entity.expect("resolved private member"));
+            assert_eq!(line_col(&sm, field.loc()).0 as usize, field_line + 1, "{name}\n{dump}");
+            assert!(spec.replace(row.spec).is_none_or(|prev| prev == row.spec), "{name}\n{dump}");
+        }
+    }
+}
+
+/// Transparent linkage and export scopes still contribute the specialization
+/// rows of every redeclaration in the namespace (WP-4389).
+#[test]
+fn transparent_redeclarations_record_specialization_rows() {
+    const LINKAGE: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-linkage.h"
+    );
+    const EXPORTS: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-export.cppm"
+    );
+    let forms = [
+        (
+            "linkage.cpp",
+            format!(
+                "{LINKAGE}\nstatic_assert(n::linked(Arg{{}}) == 7 && n::ordinary(Arg{{}}) == 7);\nint read() {{ return n::variable<Arg>; }}"
+            ),
+            2,
+        ),
+        (
+            "exports.cppm",
+            format!(
+                "{EXPORTS}\nstatic_assert(n::block(Arg{{}}) == 7 && n::singleton(Arg{{}}) == 7);"
+            ),
+            0,
+        ),
+    ];
+    for (name, src, type_count) in forms {
+        let declaration = src.lines().position(|line| line.contains("struct Arg")).unwrap() + 1;
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let table = &ast.written_refs;
+        for (role, spelling, count) in
+            [(RefRole::Member, "value", 8), (RefRole::Type, "Type", type_count)]
+        {
+            let entries: Vec<_> = table
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.role == role && sm.span_text(entry.range) == Some(spelling)
+                })
+                .collect();
+            assert_eq!(entries.len(), count, "{name}: occurrences of {spelling}\n{dump}");
+            for (id, _) in entries {
+                let rows: Vec<_> = table.specs_of(id).map(|(_, row)| row).collect();
+                let [row] = rows.as_slice() else {
+                    panic!("{name}: expected a single specialization row at {id:?}\n{dump}");
+                };
+                let entity = ast.decls.get(row.entity.expect("resolved field or type alias"));
+                assert_eq!(line_col(&sm, entity.loc()).0 as usize, declaration, "{name}\n{dump}");
+            }
+        }
+    }
+}
+
 /// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
 /// bases register their pattern nodes in `resolve_written_mem_init` and
 /// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,
@@ -9268,4 +9364,161 @@ int use = ex_hetero() + ex_destruct() + ex_iter() + ex_t(ns::A{1}) + ex_nested()
     let expl_op = entry_on(116, RefRole::Operator, "+=");
     assert_eq!(entity_lines(expl_op), vec![None, Some(4)], "explicit spec +=\n{dump}");
     assert_eq!(spec_lines(expl_op), vec![114], "explicit spec key\n{dump}");
+}
+
+/// WP-4387: empty pack expansions skipping invalid non-pack operands in both
+/// operand orders (function types, `decltype`, binary operators, NTTP packs,
+/// `I<T::k>`, `I<sizeof(Ts)>`, folds) mark all skipped dependent written refs
+/// as `NotReached` so every committed `PartialMatch` key has `unaccounted == 0`
+/// and identical `specs()` with keys on and keys off.
+#[test]
+fn empty_pack_skips_non_pack_written_refs_accounted() {
+    let src = "\
+template <class...> struct L {};
+template <class...> using void_t = void;
+template <class, class> struct F2 {};
+template <class, class, class> struct F3 {};
+template <auto> struct I {};
+template <int...> struct IL {};
+template <class T> T declval();
+
+template <class T, class Q, class = void> struct PA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PA<T, L<Ts...>, void_t<void(typename T::X, Ts)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PB<T, L<Ts...>, void_t<void(Ts, typename T::X)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PExprA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprA<T, L<Ts...>, void_t<decltype(declval<typename T::X>() + declval<Ts>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PExprB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprB<T, L<Ts...>, void_t<decltype(declval<Ts>() + declval<typename T::X>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PNttp { static constexpr int v = 0; };
+template <class T, int... Ns>
+struct PNttp<T, IL<Ns...>, void_t<F2<typename T::X, I<Ns>>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PK { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PK<T, L<Ts...>, void_t<F3<I<T::k>, Ts, int>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, bool = true> struct PFold { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PFold<T, L<Ts...>, (... && (sizeof(F2<typename T::X, Ts>) > 0))> {
+  static constexpr int v = 1;
+};
+
+static_assert(PA<int, L<>>::v == 1);
+static_assert(PB<int, L<>>::v == 1);
+static_assert(PExprA<int, L<>>::v == 1);
+static_assert(PExprB<int, L<>>::v == 1);
+static_assert(PNttp<int, IL<>>::v == 1);
+static_assert(PK<int, L<>>::v == 1);
+static_assert(PFold<int, L<>>::v == 1);
+";
+    let (ast_on, _, dump_on) = parse_written_refs_keys_parity("wp4387_empty_pack.cpp", src);
+    let keys: Vec<_> = ast_on.written_refs.subst_keys().collect();
+    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    for (kid, k) in &keys {
+        assert_eq!(
+            k.unaccounted(),
+            Some(0),
+            "key {kid:?} had unaccounted={:?}\n{dump_on}",
+            k.unaccounted()
+        );
+    }
+}
+
+/// WP-4390: a variable declared `extern` twice in the same block chains into
+/// one redeclaration group together with any later namespace/file-scope
+/// declaration, producing `RefRole::Redecl` rows for both the second block
+/// declaration and the file-scope declaration in both C++ and C modes, with
+/// identical written-refs dumps whether substitution keys are on or off.
+#[test]
+fn local_extern_var_same_block_chain_and_written_refs() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_lex::{CStd, Std};
+
+    let cases: [(&str, Option<CStd>, &str); 2] = [
+        (
+            "wp4390_cxx.cpp",
+            None,
+            "void h() {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+        (
+            "wp4390_c.c",
+            Some(CStd::C17),
+            "void h(void) {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+    ];
+
+    for (name, c, src) in cases {
+        let mut dumps = Vec::new();
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                c,
+                written_refs: true,
+                written_ref_keys: keys,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(engine.error_count(), 0, "{name} keys={keys}: unexpected errors");
+            drop(engine);
+
+            let ast = &tu.ast;
+            let dump = ast.written_refs.dump(ast, &sm, Some(file));
+            let bx_sym = interner.intern("bx");
+            let mut vars: Vec<_> = (1..ast.decls.next_id().index())
+                .map(kiln_ast::DeclId::new)
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == DeclKind::Var && n.name().as_ident() == Some(bx_sym)
+                })
+                .collect();
+            vars.sort_by_key(|&d| line_col(&sm, ast.decls.get(d).loc()));
+            assert_eq!(vars.len(), 3, "{name} keys={keys}: expected 3 bx decls\n{dump}");
+            let (v1, v2, v3) = (vars[0], vars[1], vars[2]);
+            assert_eq!(ast.prev(v1), None, "{name} keys={keys}: v1 is first");
+            assert_eq!(ast.prev(v2), Some(v1), "{name} keys={keys}: v2 chains to v1");
+            assert_eq!(ast.prev(v3), Some(v2), "{name} keys={keys}: v3 chains to v2");
+            assert_eq!(ast.first(v1), v1);
+            assert_eq!(ast.first(v2), v1);
+            assert_eq!(ast.first(v3), v1);
+
+            let redecls: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Redecl).collect();
+            assert_eq!(redecls.len(), 2, "{name} keys={keys}: expected 2 redecl rows\n{dump}");
+            assert_eq!(redecls[0].1.entity, Some(v1), "{name} keys={keys}: v2 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[0].0), Some(v2));
+            assert_eq!(line_col(&sm, redecls[0].1.range.lo), (3, 14));
+            assert_eq!(redecls[1].1.entity, Some(v1), "{name} keys={keys}: v3 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[1].0), Some(v3));
+            assert_eq!(line_col(&sm, redecls[1].1.range.lo), (6, 5));
+
+            let exprs: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Expr).collect();
+            assert_eq!(exprs.len(), 1, "{name} keys={keys}: expected 1 expr row\n{dump}");
+            let expr_target = exprs[0].1.entity.expect("bx expr target");
+            assert_eq!(ast.first(expr_target), v1, "{name} keys={keys}: expr chains to v1");
+
+            dumps.push(dump);
+        }
+        assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
+    }
 }
