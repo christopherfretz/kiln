@@ -4111,7 +4111,11 @@ impl Sema<'_, '_> {
             return None;
         }
         let ns = self.ast.first(ns);
-        self.local_externs.iter().rev().find(|&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+        self.local_externs
+            .iter()
+            .rev()
+            .find(|&&(n, s, d)| n == ns && s == name && !self.is_invalid_decl(d))
+            .map(|x| x.2)
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -8997,7 +9001,12 @@ impl Sema<'_, '_> {
             return false;
         };
         let msg = self.diag(id, at).arg(n);
-        let msg = self.note_prev(msg, p, self.ast.is_var_definition(p));
+        let note_d = if self.ast.decls.get(p).ctx().is_some_and(|c| self.kind_of(c).is_function()) {
+            first
+        } else {
+            p
+        };
+        let msg = self.note_prev(msg, note_d, self.ast.is_var_definition(note_d));
         self.emit(msg);
         true
     }
@@ -9152,15 +9161,38 @@ impl Sema<'_, '_> {
         // declaration is not merged (clang's invalid `DeclSpec`).
         if let Some(p) = prev.filter(|_| !self.is_error_type(ty)) {
             let pn = *self.ast.decls.get(p);
-            let block = local.is_some() && self.in_local_scope();
+            let old_extern =
+                self.ast.decls.var(p).is_some_and(|v| v.spec.storage() == VarStorage::Extern);
+            // [basic.link]/6, C23 6.2.2/4: two `extern` declarations of the
+            // same variable in one block redeclare the same entity, so they
+            // chain and check compatibility/TLS/array bounds just like
+            // namespace-scope and cross-block `extern` redeclarations (WP-4390).
+            let same_block_extern = local.is_some()
+                && self.in_local_scope()
+                && pn.kind() == DeclKind::Var
+                && old_extern
+                && ext;
+            let block = local.is_some() && self.in_local_scope() && !same_block_extern;
             if pn.kind() == DeclKind::Var && !block {
+                let p = if same_block_extern { self.ast.latest(p) } else { p };
+                let pn = *self.ast.decls.get(p);
                 let pty = pn.ty().unwrap_or(QualType::ERROR);
+                let skip_invalid = same_block_extern
+                    && (ds.invalid
+                        || d.invalid
+                        || pn.has(DeclFlags::INVALID)
+                        || self.is_error_type(pty));
                 // A block-scope `extern` of dependent type is checked at
                 // instantiation (clang `MergeVarDeclTypes`; WP-330).
-                let compatible = self.redecl_var_types_compatible(pty, ty)
+                let compatible = skip_invalid
+                    || self.redecl_var_types_compatible(pty, ty)
                     || self.in_local_scope()
                         && (self.is_dependent_type(pty) || self.is_dependent_type(ty));
-                if compatible {
+                if skip_invalid {
+                    if !ds.invalid && !d.invalid {
+                        prev_ok = Some(p);
+                    }
+                } else if compatible {
                     // clang `VarDecl::isThisDeclarationADefinition`: an
                     // `alias` declaration is a definition (`hasDefiningAttr`),
                     // so `int v;` after one redefines `v`. Only walk the chain
@@ -9303,7 +9335,7 @@ impl Sema<'_, '_> {
         if !c_hidden {
             self.register_local(name, v);
         }
-        if spec.storage() == VarStorage::Extern {
+        if spec.storage() == VarStorage::Extern && !self.is_invalid_decl(v) {
             self.note_local_extern(name, v);
         }
         v
