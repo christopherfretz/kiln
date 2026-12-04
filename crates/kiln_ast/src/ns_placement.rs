@@ -63,6 +63,9 @@ struct MemberExtent {
 #[derive(Clone, Copy, Debug)]
 struct IncludedMembers {
     directive: Span,
+    /// Whether `directive.hi` begins a 2-byte CRLF terminator (`\r\n`), so
+    /// `directive.hi + 1` splits that terminator and must be refused.
+    crlf: bool,
     first: DeclId,
     last: DeclId,
 }
@@ -208,20 +211,17 @@ impl PlacementIndex {
         if let Some(groups) = self.included.get(&(opening, base)) {
             let i = groups.partition_point(|g| g.directive.lo < at);
             if let Some(g) = i.checked_sub(1).map(|j| &groups[j]) {
-                if at <= g.directive.hi {
+                if at < g.directive.hi || (g.crlf && at == g.directive.hi.with_offset(1)) {
                     return None;
                 }
                 if prev.is_none_or(|m| g.directive.hi >= m.span.hi) {
                     left = Some(g.last);
                 }
             }
-            if let Some(g) = groups.get(i) {
-                if at == g.directive.lo {
-                    return None;
-                }
-                if next.is_none_or(|m| g.directive.lo <= m.span.lo) {
-                    right = Some(g.first);
-                }
+            if let Some(g) = groups.get(i)
+                && next.is_none_or(|m| g.directive.lo <= m.span.lo)
+            {
+                right = Some(g.first);
             }
         }
         Some((left, right))
@@ -365,17 +365,16 @@ fn included_members(
     // once per opening, after any deeper members have been folded into it.
     let mut out = FxHashMap::<_, Vec<IncludedMembers>>::default();
     while let Some((base, openings)) = pending.pop_last() {
-        let mut directive = sources.entries[&base];
+        let directive = sources.entries[&base];
         let line_end = Span::new(directive.hi, directive.hi.with_offset(2));
-        if sm.span_text(line_end) == Some("\r\n") {
-            directive.hi = directive.hi.with_offset(1);
-        }
+        let crlf = sm.span_text(line_end) == Some("\r\n");
         let Some((parent, _)) = sm.entry_bounds(directive.lo).filter(|&(p, _)| p < base) else {
             continue;
         };
         for (opening, (first, last)) in openings {
             out.entry((opening, parent)).or_default().push(IncludedMembers {
                 directive,
+                crlf,
                 first: first.decl,
                 last: last.decl,
             });

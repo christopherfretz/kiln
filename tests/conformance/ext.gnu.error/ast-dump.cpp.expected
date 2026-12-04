@@ -1,0 +1,26 @@
+Dumping ew:
+NamespaceDecl ew
+|-FunctionDecl a 'int ()'
+| `-ErrorAttr error "boom"
+|-FunctionDecl w 'int ()'
+| `-ErrorAttr warning "careful"
+|-FunctionDecl w 'int ()'
+| `-ErrorAttr Inherited warning "careful"
+|-FunctionDecl w 'int ()'
+| |-CompoundStmt
+| | `-ReturnStmt
+| |   `-IntegerLiteral 'int' 1
+| `-ErrorAttr Inherited warning "careful"
+|-FunctionDecl r 'int ()'
+| `-ErrorAttr error "first"
+|-FunctionDecl r 'int ()'
+| `-ErrorAttr Inherited error "first"
+|-CXXRecordDecl struct S definition
+| `-CXXMethodDecl m 'int ()'
+|   `-ErrorAttr warning "mem"
+`-FunctionTemplateDecl t
+  |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+  `-FunctionDecl t 'T (T)'
+    |-ParmVarDecl 'T'
+    `-ErrorAttr error "tmpl"
+

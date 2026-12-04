@@ -311,6 +311,76 @@ mod product {
         }
     }
 
+    /// WP-4050: old closure numbers can be stored in a snapshot of the
+    /// same schema from a build with the same version and no commit ID.
+    #[test]
+    fn old_closure_numbering_replays() {
+        let d = built("old-closure-numbering", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("2"), Some("3")].map(|policy| {
+            with_section(&pch, |bytes| {
+                let (header, body) = bytes.split_at(12); // magic and format version
+                let mut reader = kiln_snap::Reader::new(body);
+                let hash: u64 = reader.get().unwrap();
+                let mut id: Vec<(String, String)> = reader.get().unwrap();
+                let index =
+                    id.iter().position(|(name, _)| name == "Itanium closure numbering").unwrap();
+                if let Some(policy) = policy {
+                    id[index].1 = policy.to_owned();
+                } else {
+                    id.remove(index);
+                }
+                let mut writer = kiln_snap::Writer::new();
+                writer.put(&hash);
+                writer.put(&id);
+                [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+            })
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4050: the specialization's body takes a number in the prefix,
+    /// and its inherited default takes the next one after restore.
+    #[test]
+    fn specialized_member_closure_numbering_continues_after_restore() {
+        let d = scratch("specialized-member-closure-numbering");
+        let header = include_str!(
+            "../../../tests/codegen/Inputs/lambda_specialized_member_default_arg_pch.h"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(d.join("t.cpp"), "int use() { return C<int>{}.f(); }\n").unwrap();
+        for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
+            let base = [target, "-std=c++20", "-fclang-compat=19"];
+            let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
+            assert_eq!(note(&ok(&d, &produce.concat())), "written");
+            let emit = &["-include-pch", "h.pch", "-S", "-emit-llvm", "-v", "t.cpp", "-o", "-"];
+            let restored = ok(&d, &[base.as_slice(), emit].concat());
+            assert_eq!(note(&restored), USED);
+            let replay = ok(&d, &[base.as_slice(), &["-fno-kiln-pch-snapshot"], emit].concat());
+            assert_eq!(restored.stdout, replay.stdout);
+            for symbol in ["_ZZN1CIiE1fEiENKUlvE_clEv", "_ZZN1CIiE1fEiENKUlvE0_clEv"] {
+                assert!(
+                    restored
+                        .stdout
+                        .lines()
+                        .any(|line| line.starts_with("define") && line.contains(symbol)),
+                    "{target}: missing definition of {symbol}\n{}",
+                    restored.stdout
+                );
+            }
+        }
+    }
+
     /// `pch` with its record text's lines rewritten by `edit` (a line it
     /// maps to `None` is kept) and the `end` checksum written again; the
     /// section block after the text is kept.
@@ -964,6 +1034,158 @@ mod behaviour {
         assert_eq!(o.code, 1);
         assert!(o.stderr.contains("unterminated conditional directive"), "{}", o.stderr);
         assert!(!d.join("if.h.pch").exists());
+    }
+
+    /// WP-4111: open `#pragma clang optimize off`, templates defined inside
+    /// `optimize off`, and `#pragma comment(lib, ...)` in a PCH prefix carry
+    /// across the PCH boundary in both snapshot PCH and replay PCH
+    /// (`-fno-kiln-pch-snapshot`), matching clang 19 and 22.
+    #[test]
+    fn pragma_optimize_and_comment_carried_across_pch() {
+        let d = scratch("opt_pch");
+        write(
+            &d,
+            &[
+                (
+                    "p.h",
+                    "#pragma comment(lib, \"from_pch\")\n\
+                     #pragma clang optimize off\n\
+                     template<typename T> T pch_tmpl_off(T x) { return x + 1; }\n\
+                     #pragma clang optimize on\n\
+                     inline int pch_fn_on(int x) { return x + 2; }\n\
+                     #pragma clang optimize off\n\
+                     inline int pch_fn_off(int x) { return x + 3; }\n",
+                ),
+                (
+                    "m.cpp",
+                    "#pragma comment(lib, \"from_tu\")\n\
+                     int after_pch_still_off(int x) { return x + 10; }\n\
+                     #pragma clang optimize on\n\
+                     int after_pch_turned_on(int x) {\n\
+                         return pch_tmpl_off(x) + pch_fn_on(x) + pch_fn_off(x) + after_pch_still_off(x);\n\
+                     }\n",
+                ),
+            ],
+        );
+        produce(&d, &["-std=c++20", "-O2"], "c++-header", "p.h", "p.pch");
+        let out = |extra: &[&str], f: &str| {
+            let mut a = vec![
+                "-std=c++20",
+                "-O2",
+                "-Xclang",
+                "-disable-llvm-passes",
+                "-include-pch",
+                "p.pch",
+                "-S",
+                "-emit-llvm",
+                "m.cpp",
+                "-o",
+                f,
+            ];
+            a.extend(extra);
+            let o = kiln(&d, &a);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(restored(&o), extra.is_empty(), "{}", o.stderr);
+            std::fs::read_to_string(d.join(f)).unwrap()
+        };
+        let (rl, sl) = (out(&["-fno-kiln-pch-snapshot"], "r.ll"), out(&[], "s.ll"));
+        assert_eq!(sl, rl);
+        // Verify dependent-libraries metadata from both PCH and main TU.
+        assert!(sl.contains("!llvm.dependent-libraries = !{"), "{sl}");
+        assert!(sl.contains("!{!\"from_pch\"}"), "{sl}");
+        assert!(sl.contains("!{!\"from_tu\"}"), "{sl}");
+        // Verify optnone attribute assignment per function.
+        let attr_map: std::collections::HashMap<String, String> = sl
+            .lines()
+            .filter(|l| l.starts_with("attributes #"))
+            .map(|l| (l.split_whitespace().nth(1).unwrap().to_owned(), l.to_owned()))
+            .collect();
+        let has_optnone = |sym: &str| -> bool {
+            let def = sl
+                .lines()
+                .find(|l| l.starts_with("define ") && l.contains(sym))
+                .unwrap_or_else(|| panic!("missing definition for {sym} in:\n{sl}"));
+            let grp = def.split_whitespace().rfind(|w| w.starts_with('#')).unwrap();
+            let attrs = &attr_map[grp];
+            attrs.contains("optnone") && attrs.contains("noinline")
+        };
+        assert!(has_optnone("@_Z19after_pch_still_offi"), "{sl}");
+        assert!(!has_optnone("@_Z19after_pch_turned_oni"), "{sl}");
+        assert!(has_optnone("@_Z12pch_tmpl_offIiET_S0_"), "{sl}");
+        assert!(!has_optnone("@_Z9pch_fn_oni"), "{sl}");
+        assert!(has_optnone("@_Z10pch_fn_offi"), "{sl}");
+    }
+
+    /// WP-4111: an open `#pragma clang optimize off` in an imported C++20
+    /// module interface does NOT leak into the importer (across BMI image,
+    /// kind 1, and kind 2), while exported templates defined inside
+    /// `optimize off` in the module instantiate with `optnone` / `noinline`.
+    #[test]
+    fn pragma_optimize_isolated_across_module_import() {
+        let d = scratch("opt_mod");
+        write(
+            &d,
+            &[
+                (
+                    "m.cppm",
+                    "export module m;\n\
+                     #pragma clang optimize off\n\
+                     export int mf() { return 1; }\n\
+                     export template<typename T> T mt(T x) { return x + 1; }\n",
+                ),
+                (
+                    "u.cpp",
+                    "import m;\n\
+                     int uf(int x) { return mf() + mt(x); }\n",
+                ),
+            ],
+        );
+        for (label, extra) in [
+            ("image", &[][..]),
+            ("kind1", &["-fkiln-bmi-kind=1"][..]),
+            ("kind2", &["-fkiln-bmi-kind=2"][..]),
+        ] {
+            let pcm = format!("m_{label}.pcm");
+            let mut pre = vec!["-std=c++20", "-O2", "--precompile", "m.cppm", "-o", &pcm];
+            pre.extend_from_slice(extra);
+            let p = kiln(&d, &pre);
+            assert_eq!(p.code, 0, "{label}: {}", p.stderr);
+            let mf = format!("-fmodule-file=m={pcm}");
+            let ll = format!("u_{label}.ll");
+            let u = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-O2",
+                    "-Xclang",
+                    "-disable-llvm-passes",
+                    &mf,
+                    "-S",
+                    "-emit-llvm",
+                    "u.cpp",
+                    "-o",
+                    &ll,
+                ],
+            );
+            assert_eq!(u.code, 0, "{label}: {}", u.stderr);
+            let ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+            let attr_map: std::collections::HashMap<String, String> = ir
+                .lines()
+                .filter(|l| l.starts_with("attributes #"))
+                .map(|l| (l.split_whitespace().nth(1).unwrap().to_owned(), l.to_owned()))
+                .collect();
+            let has_optnone = |sym: &str| -> bool {
+                let def = ir
+                    .lines()
+                    .find(|l| l.starts_with("define ") && l.contains(sym))
+                    .unwrap_or_else(|| panic!("{label}: missing {sym} in:\n{ir}"));
+                let grp = def.split_whitespace().rfind(|w| w.starts_with('#')).unwrap();
+                let attrs = &attr_map[grp];
+                attrs.contains("optnone") && attrs.contains("noinline")
+            };
+            assert!(!has_optnone("@_Z2ufi"), "{label}:\n{ir}");
+            assert!(has_optnone("@_ZW1m2mtIiET_S1_"), "{label}:\n{ir}");
+        }
     }
 
     /// The `-MD` list (spec/driver.md "Dependency output"): with

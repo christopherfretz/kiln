@@ -550,39 +550,58 @@ impl Sema<'_, '_> {
             );
             return None;
         }
+        let is_spec_head =
+            (self.at_explicit_head() && self.templ.explicit_spec.is_some()) || d.spec_id.is_some();
         let mut dependent_spec = None;
-        if matched.is_none()
-            && shape != Shape::Dtor
-            && !member_only
-            && ((self.at_explicit_head() && self.templ.explicit_spec.is_some())
-                || d.spec_id.is_some())
-        {
-            // [temp.expl.spec]/1, /2 (CWG727), [temp.deduct.decl]: after
-            // `template<>`, the declarator names an explicit specialization
-            // of a constructor (conversion function, `operator=`) template,
-            // deduced from its type (WP-668, WP-3794). In a class template
-            // too, and again in each instantiation of it, where `d.spec_id`
-            // says the pattern's member was one (WP-3861).
-            let templates = if let Shape::Conv(_) = shape {
-                if in_class { Vec::new() } else { self.conversion_templates_of(ctx) }
-            } else {
-                let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
-                self.function_templates_in(&found)
-            };
+        if in_class && is_spec_head {
+            // [temp.expl.spec]/2 (CWG727), [temp.deduct.decl]: after
+            // `template<>` at class scope, the declarator names an explicit
+            // specialization of a member function template with the exact
+            // same member name (matching clang's class-scope lookup: for a
+            // conversion function, `operator int` finds `template<...>
+            // operator int()`, not `template<class U> operator U()`). In a
+            // class template, `d.spec_id` carries the matched specialization
+            // into each instantiation (WP-3861).
+            let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
+            let templates = self.function_templates_in(&found);
+            if templates.is_empty() {
+                if self.at_explicit_head() {
+                    self.templ.explicit_spec = None;
+                    self.templ.spec_own_header = None;
+                }
+                self.templ.cur = None;
+                self.warn_explicit_spec_storage(ds, d);
+                if self.in_template() {
+                    self.dependent_spec_no_candidate(
+                        DiagId::sema_dependent_member_spec_no_candidate,
+                        &found,
+                        sloc,
+                    );
+                } else {
+                    let fname = self.decl_name_str(name);
+                    let msg = self.diag(DiagId::sema_fn_template_spec_no_match, sloc).arg(fname);
+                    self.emit(msg);
+                }
+                return None;
+            }
+            matched = None;
             // [temp.expl.spec]/2, [temp.dep.general]: in a dependent class
             // a declarator no template deduces yet (`template<> W(T)` of
             // `template<class U> W(U *)`) is a dependent specialization,
             // matched in each instantiation (clang
             // `CheckDependentFunctionTemplateSpecialization`); meanwhile
             // it is declared as a plain member.
-            if in_class
-                && d.spec_id.is_none()
+            if d.spec_id.is_none()
                 && self.in_template()
                 && let Some(&t) = templates.first()
                 && self.match_function_spec_quiet(&templates, name, ty, sloc).is_none()
             {
+                if self.at_explicit_head() {
+                    self.templ.explicit_spec = None;
+                    self.templ.spec_own_header = None;
+                }
                 dependent_spec = Some(t);
-            } else if !templates.is_empty() {
+            } else {
                 // [dcl.fct.spec]/4: `explicit` is allowed only on a
                 // constructor or conversion function inside its class
                 // definition (also checked before returning early for an
@@ -596,6 +615,42 @@ impl Sema<'_, '_> {
                 return self
                     .act_on_explicit_special_template_spec(ds, d, &templates, name, ty, sloc);
             }
+        } else if matched.is_none()
+            && !in_class
+            && shape != Shape::Dtor
+            && !member_only
+            && is_spec_head
+        {
+            // [temp.expl.spec]/1, [temp.deduct.decl]: after `template<>`, an
+            // out-of-line declarator matching no non-template member names an
+            // explicit specialization of a constructor, conversion function,
+            // or `operator=` template, deduced from its type (WP-668, WP-3794).
+            let templates = if let Shape::Conv(_) = shape {
+                self.conversion_templates_of(ctx)
+            } else {
+                let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
+                self.function_templates_in(&found)
+            };
+            if !templates.is_empty() {
+                let _ = self.check_explicit_spec(
+                    ds,
+                    d,
+                    true,
+                    matches!(shape, Shape::Ctor | Shape::Conv(_)),
+                );
+                return self
+                    .act_on_explicit_special_template_spec(ds, d, &templates, name, ty, sloc);
+            }
+            if self.at_explicit_head() {
+                self.templ.explicit_spec = None;
+                self.templ.spec_own_header = None;
+            }
+            self.templ.cur = None;
+            self.warn_explicit_spec_storage(ds, d);
+            let fname = self.decl_name_str(name);
+            let msg = self.diag(DiagId::sema_fn_template_spec_no_match, sloc).arg(fname);
+            self.emit(msg);
+            return None;
         }
         let mut prev_ok = None;
         let mut ty = ty;
@@ -625,14 +680,16 @@ impl Sema<'_, '_> {
                     self.emit(m);
                     return None;
                 }
-                Some(p)
-                    if !(self.at_explicit_head() && self.templ.explicit_inst.is_some())
-                        && let Some((id, sel)) = self.defaulted_member_definition(p) =>
-                {
-                    self.emit(self.diag(id, sloc).arg(sel));
-                    return None;
-                }
                 Some(p) => {
+                    if !(self.at_explicit_head() && self.templ.explicit_inst.is_some()) {
+                        if !self.mark_member_explicit_spec(p, d, shape == Shape::Dtor, sloc) {
+                            return None;
+                        }
+                        if let Some((id, sel)) = self.defaulted_member_definition(p) {
+                            self.emit(self.diag(id, sloc).arg(sel));
+                            return None;
+                        }
+                    }
                     prev_ok = Some(p);
                     let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
                     ty = self.merge_cc(ty, pty, p, sloc);
@@ -698,19 +755,14 @@ impl Sema<'_, '_> {
             self.templ.explicit_inst = None;
             self.templ.cur = None;
             let exc_loc = if ds.loc.is_valid() { ds.loc } else { sloc };
+            self.note_explicit_inst_named(p);
+            self.note_written_inst_target(sloc, first);
             if !self.check_inst_exc_spec(first, ty, exc_loc) {
                 self.builder().push_explicit_inst_qualifier(first, inst_loc, d.qualifier_nns);
                 return None;
             }
-            self.note_explicit_inst_named(p);
-            self.note_written_inst_target(sloc, first);
             self.act_on_explicit_member_inst(first, ext.is_some(), inst_loc, d.qualifier_nns, sloc);
             return None;
-        }
-        if let Some(p) = prev_ok
-            && !in_class
-        {
-            self.mark_member_explicit_spec(p);
         }
         let mut spec = FnSpec::new();
         if ds.inline.is_some() {
@@ -1087,7 +1139,7 @@ impl Sema<'_, '_> {
         }
         let exc = self.written_exc_spec(ty);
         let _: FuncInfo = info;
-        self.ast.types.function(ret, &ps, info, exc)
+        self.fn_type(ret, &ps, info, exc)
     }
 
     /// Function type `ty` with exception specification `exc`.
@@ -1095,7 +1147,7 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         let Some(p) = t.proto_of(ty.ty()).or_else(|| t.proto(ty)).copied() else { return ty };
         let ps = self.ast.types.params(&p).to_vec();
-        self.ast.types.function(p.ret(), &ps, p.info(), exc)
+        self.fn_type(p.ret(), &ps, p.info(), exc)
     }
 }
 

@@ -231,7 +231,11 @@ clang's `CodeGenModule` pipeline:
    and replays them through `emit_global_*` in that order, which is
    clang's `HandleTopLevelDecl` of each instantiation (a static data
    member's replayed definition is its instantiated out-of-line
-   redeclaration, initializer or not: `template<class T> T A<T>::s;`; a
+   redeclaration, initializer or not: `template<class T> T A<T>::s;`;
+   `instantiated_var_def` selects a redeclaration that is either a
+   variable definition (`is_var_definition`) or a variable-template
+   specialization (`TemplLinkKind::Specialization`) and has either an
+   initializer or an in-class `static inline` definition (WP-4113); a
    variable template specialization used before its template was
    defined has no redeclaration and is replayed itself, WP-238).
 
@@ -282,7 +286,21 @@ clang's `CodeGenModule` pipeline:
    `tests/conformance/ext.gnu.constructor/local-class-ctor-dtor-used-run.cpp`,
    `tests/conformance/module.interface/local-class-ctor-used-run.cpp`,
    `tests/conformance/cpp.include/pch-local-class-forced-run.cpp`,
-   `tests/codegen/local_class_forced_emit.cpp`).
+   `tests/codegen/local_class_forced_emit.cpp`). Similarly, in
+   `emit_global_var_def`, internal-linkage variables owned by an imported
+   named-module unit (or by a header unit reached only through one) are
+   deferred to first use rather than eagerly emitted even when
+   `var_must_emit` holds, unless also parsed by the main unit through a
+   shared header (`ModuleTable::is_merged_into_main`, with header-unit
+   reachability precomputed once per TU via
+   `ModuleTable::main_header_units`; spec/modules.md §7, WP-4143, WP-4165),
+   while non-internal inline variables and implicit instantiations keep
+   their eager comdat-keyed guarded initializer (WP-1653). GNU `alias` /
+   `ifunc` target resolution (`deferred_visible_to_alias`) skips deferred
+   definitions owned solely by an imported named-module unit (not merged
+   into unit 0) that are attached to the named module or have internal
+   linkage, while keeping global-module non-internal inline entities and
+   header-unit statics visible, matching clang 19 and 22 (WP-4165).
 4. **`emit_deferred`** (clang `EmitDeferred`): deferred vtables first,
    then `to_emit`, recursing depth-first into the names each definition
    newly references.
@@ -3090,7 +3108,9 @@ the variable-bound rule of kind 5: `variable_bounds_have_no_row`.
   (spec/modules.md §1); clang first precompiles it with `--precompile`
   and the same flags (plus the earlier lines' BMIs) into a scratch
   directory and gets `-fmodule-file=<name>=<bmi>` (WP-376). A
-  `//@ min-oracle: <N>` line compares the case only under oracle release
+  `//@ pch: <path>` line names a header relative to the case. Each
+  compiler builds and uses its own PCH, and kiln's consumer must restore
+  its snapshot (WP-4050). A `//@ min-oracle: <N>` line compares the case only under oracle release
   N or later; under an older oracle kiln's IR must still verify. The oracle is
   `clang++-N`/`opt-N` for `N` = `$KILN_ORACLE` (default 22; spec/harness.md
   "Oracle toolchain"); both texts go through that `opt-N`. Under oracle 22
@@ -3966,6 +3986,22 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   `tests/codegen/trivially_recursive.cpp`,
   `tests/codegen/trivially_recursive_always_inline.cpp`,
   `tests/codegen/trivially_recursive_lib.cpp`.
+  An explicit instantiation declaration (`extern template`) suppresses
+  definition emission for static data members and variable template
+  specializations as well (`[temp.explicit]/12,14`; WP-4180): a `const` (no
+  `mutable` member, no non-trivial destructor) or reference variable whose
+  defining (or sole in-class) declaration carries a constant initializer is
+  emitted `available_externally constant` (with its `_ZGR` temporary also
+  `available_externally`; non-weak), while a non-`constinit`, non-`constexpr`
+  `thread_local` member or variable template without a constant initializer
+  instantiated here is accessed through a `linkonce_odr hidden` `_ZTW` wrapper
+  calling an `extern_weak` `_ZTH` declaration (paired with the definition TU's
+  `weak_odr` global, `weak_odr hidden` `_ZTW` wrapper, and `weak_odr` `_ZTH`
+  alias). Tests:
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-def-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-cxx14-ir.cpp`,
+  `tests/conformance/temp.explicit/extern-template-constexpr-tls-two-tu-run.cpp`.
 - **GNU inline functions** (GNU extension, WP-585; clang
   `basicGVALinkageForFunction` -> `isInlineDefinitionExternallyVisible`,
   which is false in C++ for every `gnu_inline` function; sema rule in
@@ -4916,9 +4952,15 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   value (`fold.rs` `refers_to_const_var`, clang `CEK_AsValueOrReference`).
   `tests/codegen/ref_constant_read.cpp`,
   `tests/conformance/basic.def.odr/reference-constant-init-not-odr-used.cpp`.
-- **`init_priority(N)` (WP-189).** A namespace-scope variable carrying
-  the GNU attribute (sema.md, `AttrKind::INIT_PRIORITY`, value in the
-  node's `a`; on any redeclaration) is not partially-ordered or ordered:
+- **`init_priority(N)` (WP-189, WP-4239).** A namespace-scope variable
+  carrying the GNU attribute (sema.md, `AttrKind::INIT_PRIORITY`, value in
+  the node's `a`: latest preceding redeclaration up to the definition for
+  non-template variables and explicit specializations, the pattern's first
+  declaration only for non-member variable templates, and the pattern
+  redeclaration chain latest-first before the instantiation's copied
+  in-class attribute for member variable templates and instantiated static
+  data members of class templates, matching clang 19 and 22) is not
+  partially-ordered or ordered:
   as clang's `EmitCXXGlobalVarDeclInitFunc`, after the thread-local
   branch (a `thread_local` ignores the priority) its init function joins
   `prioritized`. At the end of the TU the list is stable-sorted by
@@ -4927,13 +4969,21 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   its init functions in definition order; the first chunk starts with
   the imported module initializers. `_GLOBAL__sub_I_<file>` is emitted
   whenever prioritized inits exist, even when empty. `@llvm.global_ctors`
-  lists the partially-ordered entries (priority 65535) first, then the
+  lists the partially-ordered and unordered entries (priority 65535, e.g.
+  comdat-keyed inline variables and variable templates) first, then the
   chunks with their priority, then `_GLOBAL__sub_I_`. In a module
-  interface or implementation unit the prioritized inits instead run in
-  the module initializer, after the imported module initializers and
-  before the ordered ones (clang `EmitCXXModuleInitFunc`).
+  interface or partition unit the prioritized inits instead run in the
+  module initializer `_ZGIW<module>`, after the imported module
+  initializers and before the ordered ones, while comdat inline-variable
+  and variable-template entries still precede `_ZGIW<module>` in
+  `@llvm.global_ctors` (clang `EmitCXXModuleInitFunc`, verified against
+  both clang 19 and clang 22).
   `tests/codegen/init_priority.cpp`,
-  `tests/conformance/basic.start.dynamic/init-priority-run.cpp`.
+  `tests/conformance/basic.start.dynamic/init-priority-run.cpp`,
+  `tests/conformance/module.interface/mod-init-order-abi-run.cpp`,
+  `modules_bmi::wp4239_module_inline_and_var_template_init_order`,
+  `modules_bmi::wp4239_init_priority_redecl_order`,
+  `modules_bmi::wp4311_importer_first_standard_init_order`.
 - **Local references (WP-189).** A local reference whose initializer
   folds stores the folded constant address (clang `EmitAutoVarInit`:
   `mightBeUsableInConstantExpressions`, `ConstantLValueEmitter`'s
@@ -5009,7 +5059,7 @@ enclosing class (`Cg::explicit_inst_kind`):
 | implicit instantiation (function, variable, member) | `GVA_DiscardableODR` | `linkonce_odr` in its own COMDAT, deferred until used |
 | explicit specialization (`template<>`), non-inline | `GVA_StrongExternal` | strong `external` (`dso_local`); structors use C1/D1 aliases |
 | explicit specialization, inline / constexpr | `GVA_DiscardableODR` | `linkonce_odr` |
-| explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`) |
+| explicit specialization of a static data member (template) without an initializer | declaration only ([temp.expl.spec]/14; WP-572, WP-4159) | no definition; uses name an `external global` (`Ast::is_member_spec_declaration`; also applies to static data members of nested member classes inside class-scope explicit specializations, `O<char>::I<int>::Nn::x`, and `Ast::has_written_out_of_class_member_def` counts only defining variable redeclarations) |
 | under an explicit instantiation definition | `GVA_StrongODR` | `weak_odr` in its own COMDAT, never deferred; vtable/RTTI `weak_odr`; C2/D2 in a C5/D5 COMDAT with `weak_odr` C1/D1 aliases |
 | under an explicit instantiation declaration | `GVA_AvailableExternally` (only defined when optimizing) | no definition; references name the external symbol; vtable an `external` declaration |
 | GNU `weak`, with a body, under an explicit instantiation declaration (or GNU inline) | `GVA_AvailableExternally`, but `weak` is tested first | `weak`, deferred until used (emitted unused when also GNU `used`: the emission query's `Always(Retained)`, spec/landed/abi/WP-3867.md rules 3 and 7), at every `-O` level; no COMDAT (a destructor keeps its D5 COMDAT, D1 an alias); `tests/codegen/weak_extern_template.cpp` (WP-3867) |
@@ -6953,7 +7003,12 @@ only adds explicitness.
   visibility, else `-fvisibility-inlines-hidden`'s hidden; its template
   arguments; then its class's visibility (type visibility for a nested
   class), unless an explicit attribute on a member specialization
-  suppresses that (clang's "suppressor" rule).
+  suppresses that (clang's "suppressor" rule). Out-of-line written member
+  definitions whose semantic parent is an instantiated member class (such as
+  `O<H>::I<int>::N::n`, `N::Deep::d`, or `N::OutDeep`, as opposed to direct
+  members of `O<H>::I<int>` or members of an out-of-line defined `OutN`)
+  participate in the suppressor rule so a direct `visibility("default")`
+  suppresses a hidden enclosing template argument (WP-4138).
 - *Local entities* (clang `getLVForLocalDecl`): a block-scope function
   declaration has only its own attribute; a static local, local class or
   closure type of an inline function or a template instantiation takes the

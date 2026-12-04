@@ -105,7 +105,15 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 130;
+/// Version 132 (WP-4142) carries qualified routes and namespace path steps.
+/// Version 133 (WP-4193) carries partial specialization argument bounds.
+/// Version 134 (WP-4215) carries exact declarations of written declaration names.
+/// Version 135 (WP-4245) carries substitution-key completeness accounts,
+/// parse-time region spans, outer-bound records and delegation records.
+/// Version 136 (WP-4290) records whether a namespace-scope anonymous union
+/// object was declared `static`.
+/// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
+pub(crate) const IMAGE_VERSION: u32 = 137;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -676,7 +684,9 @@ enum Payload {
     /// specifier declared, `owned`, or [`NONE`]; `specs` and `spec_locs`
     /// carry `FriendForm::specs` (`constexpr`/`consteval`/`inline`) and their
     /// token locations when non-empty (WP-3732); `class_row` carries a
-    /// `FriendFormKind::Class` row and its own template-head (WP-3782).
+    /// `FriendFormKind::Class` row and its own template-head (WP-3782);
+    /// `fn_found` carries an unqualified dependent function friend's
+    /// definition lookup as earlier declaration records (WP-4058).
     Friend {
         target: u32,
         ty: Option<QRef>,
@@ -684,6 +694,7 @@ enum Payload {
         specs: u8,
         spec_locs: [u32; 3],
         class_row: Option<Box<FriendClassRec>>,
+        fn_found: Option<FriendFunctionLookupRec>,
         binding: FriendBindingRec,
     },
     /// A dependent using-declarator in a class template (WP-1345,
@@ -692,10 +703,12 @@ enum Payload {
         typename: bool,
         steps: Vec<NnsRec>,
     },
-    /// The unnamed member object of an anonymous union or struct
-    /// (WP-1345, [`anon`]): the class record.
+    /// The unnamed object of an anonymous union or struct
+    /// (WP-1345, WP-4290, [`anon`]): the class record and whether a
+    /// namespace-scope anonymous union was declared `static`.
     AnonObj {
         rec: u32,
+        is_static: bool,
     },
     /// A member name an anonymous union or struct injected (WP-1345,
     /// [`anon`]): the member object's record.
@@ -716,6 +729,13 @@ struct FriendBindingRec {
     flags: u8,
     bound: u32,
     via: u32,
+}
+
+/// A dependent function friend's definition lookup in a declaration image.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct FriendFunctionLookupRec {
+    found: Vec<u32>,
+    complete: bool,
 }
 
 /// The written `FriendFormKind::Class` metadata carried on a `Payload::Friend`
@@ -1447,13 +1467,16 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
             w.u32(*hidden);
             w.u32(*named);
         }
-        Payload::AnonObj { rec: x }
-        | Payload::Indirect { obj: x }
+        Payload::AnonObj { rec, is_static } => {
+            w.u32(*rec);
+            w.u8(u8::from(*is_static));
+        }
+        Payload::Indirect { obj: x }
         | Payload::Asm { string: x }
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
         | Payload::UsingEnum { e: x } => w.u32(*x),
-        Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
+        Payload::Friend { target, ty, owned, specs, spec_locs, class_row, fn_found, binding } => {
             w.u8(binding.flags);
             w.u32(binding.bound);
             w.u32(binding.via);
@@ -1472,9 +1495,16 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
                     w.u32(l);
                 }
             }
-            match class_row {
-                None => w.u8(0),
-                Some(cr) => {
+            match (class_row, fn_found) {
+                (None, None) => w.u8(0),
+                (None, Some(lookup)) => {
+                    w.u8(if lookup.complete { 2 } else { 3 });
+                    w.len(lookup.found.len());
+                    for &f in &lookup.found {
+                        w.u32(f);
+                    }
+                }
+                (Some(cr), _) => {
                     w.u8(1);
                     w.u32(cr.name_loc);
                     if cr.qual.is_empty() {
@@ -2104,7 +2134,15 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
         K_SHADOW => {
             Payload::Shadow { target: r.u32()?, using: r.u32()?, hidden: r.u32()?, named: r.u32()? }
         }
-        K_ANON_OBJ => Payload::AnonObj { rec: r.u32()? },
+        K_ANON_OBJ => {
+            let rec = r.u32()?;
+            let is_static = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return bad("bad flag byte"),
+            };
+            Payload::AnonObj { rec, is_static }
+        }
         K_INDIRECT => Payload::Indirect { obj: r.u32()? },
         K_ASM => Payload::Asm { string: r.u32()? },
         K_USING_DIR => Payload::UsingDir { ns: r.u32()? },
@@ -2121,6 +2159,7 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
             let owned_tag = r.u32()?;
             let specs = r.u8()?;
             let spec_locs = if specs == 0 { [NONE; 3] } else { [r.u32()?, r.u32()?, r.u32()?] };
+            let mut fn_found = None;
             let class_row = match r.u8()? {
                 0 => None,
                 1 => {
@@ -2148,9 +2187,27 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
                     };
                     Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head }))
                 }
+                tag @ (2 | 3) => {
+                    let n = r.count(4)?;
+                    let mut found = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        found.push(r.u32()?);
+                    }
+                    fn_found = Some(FriendFunctionLookupRec { found, complete: tag == 2 });
+                    None
+                }
                 _ => return bad("bad flag byte"),
             };
-            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row, binding }
+            Payload::Friend {
+                target,
+                ty,
+                owned: owned_tag,
+                specs,
+                spec_locs,
+                class_row,
+                fn_found,
+                binding,
+            }
         }
         _ => return bad("unknown declaration kind"),
     };
@@ -3256,11 +3313,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             };
             let member_only = matches!(
                 d.payload,
-                Payload::Field { .. }
-                    | Payload::Access
-                    | Payload::Assert { .. }
-                    | Payload::AnonObj { .. }
-                    | Payload::Indirect { .. }
+                Payload::Field { .. } | Payload::Access | Payload::Assert { .. }
             );
             if !ok || (member_only && !in_class) {
                 return bad("bad declaration context");
@@ -4439,9 +4492,9 @@ impl Writer<'_, '_, '_> {
             // Every shadow is implicit; the reader's builder marks it.
             extra &= !DeclFlags::IMPLICIT.bits();
         }
-        if matches!(n.kind(), DeclKind::Field | DeclKind::IndirectField) {
+        if matches!(n.kind(), DeclKind::Field | DeclKind::IndirectField) || self.is_anon_var(d) {
             // What an anonymous class declares, made again by the
-            // importer (WP-1345, `anon.rs`; the record refuses others).
+            // importer (WP-1345, WP-4290, `anon.rs`; the record refuses others).
             extra &= !DeclFlags::IMPLICIT.bits();
         }
         if n.kind() == DeclKind::TemplateTypeParm {
@@ -5227,7 +5280,10 @@ impl Writer<'_, '_, '_> {
         let mt = &ast.modules;
         let sm = s.diags.sm();
         self.module_header()?;
-        self.img.main = sm.file_name(self.main).to_owned();
+        #[expect(clippy::disallowed_methods, reason = "position: BMI image main file name")]
+        {
+            self.img.main = sm.file_name(self.main).to_owned();
+        }
         let mut st = Pass::default();
         for d in self.collect_order() {
             self.late_def_at(d, &mut st)?;
@@ -5436,7 +5492,7 @@ impl Writer<'_, '_, '_> {
         // module file keeps the revert per identifier; the image does not
         // carry it, so the importer replays the unit (spec/parse.md §1,
         // "Trait keywords"; WP-1721).
-        if !s.reverted_traits.is_empty() {
+        if !s.reverted_traits().is_empty() {
             return Err("a trait keyword reverted to an identifier");
         }
         // S6: a unit with imports, or a partition, is entered by replaying
@@ -5602,6 +5658,7 @@ impl Writer<'_, '_, '_> {
             () => why.to_owned(),
         };
         let row = c.by_reason.get(&reason).copied();
+        #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
         let example = sm.presumed_line_col(at).map_or_else(
             || format!("{:?} '{}'", ast.decls.get(d).kind(), self.s.qualified_decl_name(d)),
             |p| format!("{}:{}:{}", p.file_name, p.line, p.col),
@@ -5754,6 +5811,7 @@ impl Writer<'_, '_, '_> {
         if !o.purview {
             // Predefined declarations have no location in a real
             // file; anything else is a global module fragment.
+            #[expect(clippy::disallowed_methods, reason = "position: BMI file table metadata")]
             let real = sm
                 .offset_of(sm.expansion_loc(n.loc()))
                 .is_some_and(|(f, _)| !crate::bmi_ast::unstable_file(sm.file_name(f)));
@@ -5831,9 +5889,8 @@ impl Writer<'_, '_, '_> {
         if n.has(DeclFlags::IMPLICIT) && self.builtin_record(d)? {
             return Ok(());
         }
-        if n.has(DeclFlags::IMPLICIT)
-            && !(self.in_lazy_write(d) && self.lazy_implicit(d))
-            && !matches!(
+        let carried_implicit = (self.in_lazy_write(d) && self.lazy_implicit(d))
+            || matches!(
                 n.kind(),
                 DeclKind::UsingShadow
                     | DeclKind::TemplateTypeParm
@@ -5842,7 +5899,8 @@ impl Writer<'_, '_, '_> {
                     | DeclKind::Field
                     | DeclKind::IndirectField
             )
-        {
+            || self.is_anon_var(d);
+        if n.has(DeclFlags::IMPLICIT) && !carried_implicit {
             // An implicitly declared special member: the importer
             // declares it again (spec/modules.md §11.11 "Classes").
             if n.kind() == DeclKind::IndirectField {
@@ -6324,9 +6382,13 @@ impl Sema<'_, '_> {
         let mut bindings: Vec<(DeclId, u32, u32, u32)> = Vec::new();
         // Static assertions in class templates, completed after the bodies.
         let mut asserts: Vec<(DeclId, u32, u32)> = Vec::new();
+        let mut dependent_function_friends = Vec::new();
         let mut asms: Vec<(DeclId, u32)> = Vec::new();
         let mut ctors: Vec<(DeclId, usize)> = Vec::new();
         let mut defaulted: Vec<(DeclId, u8)> = Vec::new();
+        // Namespace-scope anonymous-union objects whose default-initialization
+        // waits until field default member initializers and bodies are restored.
+        let mut anon_vars: Vec<(DeclId, DeclId, Owner)> = Vec::new();
         // Special members defaulted outside their class (WP-1353).
         let mut out_of_line_defaulted: Vec<(DeclId, Loc)> = Vec::new();
         let mut nttp_defaults: Vec<(DeclId, u32, bool)> = Vec::new();
@@ -6650,7 +6712,16 @@ impl Sema<'_, '_> {
                     asms.push((d, *string));
                     d
                 }
-                Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
+                Payload::Friend {
+                    target,
+                    ty,
+                    owned,
+                    specs,
+                    spec_locs,
+                    class_row,
+                    fn_found,
+                    binding,
+                } => {
                     let t = match ty {
                         None => FriendTarget::Decl(ids[*target as usize]),
                         Some(q) => FriendTarget::Type {
@@ -6695,7 +6766,7 @@ impl Sema<'_, '_> {
                             row.heads = self.ast.lists.push(&[list]);
                         }
                         let _ = self.ast.decls.set_friend_form(fd, row);
-                    } else if *specs != 0 {
+                    } else if *specs != 0 || fn_found.is_some() {
                         let decl_target = ids[*target as usize];
                         let name = self.ast.decls.get(decl_target).name();
                         let mut row = kiln_ast::friend_form::FriendForm::new(
@@ -6708,12 +6779,29 @@ impl Sema<'_, '_> {
                             let head = info.params;
                             row.heads = self.ast.lists.push(&[head]);
                         }
+                        if let Some(lookup) = fn_found {
+                            use kiln_ast::friend_form::FriendFormFlags;
+                            let mut found: Vec<_> = lookup
+                                .found
+                                .iter()
+                                .map(|&f| self.ast.first(ids[f as usize]))
+                                .collect();
+                            found.sort_unstable();
+                            found.dedup();
+                            row.flags |= FriendFormFlags::DEPENDENT;
+                            if lookup.complete {
+                                row.flags |= FriendFormFlags::FOUND_COMPLETE;
+                            }
+                            row.entity = at(binding.bound).map(|d| self.ast.first(d));
+                            row.found = self.ast.lists.push(&found);
+                            dependent_function_friends.push((fd, decl_target));
+                        }
                         let locs = kiln_ast::friend_form::FriendDeclSpecLocs {
                             constexpr_loc: lo(self, spec_locs[0]),
                             consteval_loc: lo(self, spec_locs[1]),
                             inline_loc: lo(self, spec_locs[2]),
                         };
-                        if self.ast.decls.set_friend_form(fd, row).is_ok() {
+                        if self.ast.decls.set_friend_form(fd, row).is_ok() && *specs != 0 {
                             let _ = self.ast.decls.set_friend_spec_locs(fd, locs);
                         }
                     } else {
@@ -6846,9 +6934,13 @@ impl Sema<'_, '_> {
                 Payload::DepUsing { .. } => self.image_dep_using(img, r, h, &ids, &mut |s, q| {
                     s.image_ty(img, &mut tys, &ids, q)
                 }),
-                Payload::AnonObj { rec } => {
+                Payload::AnonObj { rec, is_static } => {
                     let a = (r.access != 0).then(|| access_of(r.access));
-                    self.image_anon_obj(&h, ids[*rec as usize], a)
+                    let d = self.image_anon_obj(&h, ids[*rec as usize], *is_static, a);
+                    if self.kind_of(d) == DeclKind::Var {
+                        anon_vars.push((ctx, d, owner));
+                    }
+                    d
                 }
                 Payload::Indirect { obj } => self.image_indirect(ctx, h.name, ids[*obj as usize]),
             };
@@ -6948,6 +7040,12 @@ impl Sema<'_, '_> {
         self.image_fix_aligned();
         self.image_member_classes(img, &ids);
         self.image_constraints(img, &ids, &built);
+        for (friend, target) in dependent_function_friends {
+            let f = self.pattern_of(target).unwrap_or(target);
+            if let Some(&requires) = self.ast.templates.trailing_requires.get(f) {
+                self.ast.decls.set_friend_form_requires(friend, requires);
+            }
+        }
         self.image_member_constraints(img, &ids);
         self.image_written(img, &mut tys, &ids, main);
         self.image_nttp_defaults(&nttp_defaults, &built);
@@ -7076,6 +7174,18 @@ impl Sema<'_, '_> {
                 self.mark_function_referenced(f, loc);
             } else if flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.exc_spec_needed(f, loc);
+            }
+        }
+        // Namespace-scope anonymous-union objects are default-initialized once
+        // field default member initializers, bodies and implicit special
+        // members are restored.
+        for (ctx, v, owner) in anon_vars {
+            if !self.ast.decls.get(v).has(DeclFlags::INVALID) {
+                let next = self.ast.decls.next_id();
+                self.ast.modules.set_owner_from(next, owner);
+                let saved = std::mem::replace(&mut self.ctx, ctx);
+                self.act_on_uninit(v);
+                self.ctx = saved;
             }
         }
         // Source-location builtin calls get their values once every
@@ -7362,7 +7472,7 @@ impl Sema<'_, '_> {
                     let list: Vec<ParamAbi> = abis.iter().map(|&a| ParamAbi::from_u8(a)).collect();
                     info = info.with_param_abis(self.ast.types.intern_param_abis(&list));
                 }
-                self.ast.types.function(r, &ps, info, exc)
+                self.fn_type(r, &ps, info, exc)
             }
             TyRec::Enum(d) | TyRec::Typedef(d) | TyRec::Record(d) | TyRec::Ttp(d) => {
                 decl_ty(self, *d)

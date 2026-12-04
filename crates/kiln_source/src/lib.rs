@@ -33,21 +33,25 @@
 pub mod activity;
 mod arena;
 mod editable;
+mod filesystem;
 pub mod fx;
 pub mod hash;
 pub mod image_locs;
 mod loc;
+pub mod macro_history;
 mod manager;
 mod overlay;
 pub mod symbol;
 pub mod trace;
 mod workdir;
 
+pub use filesystem::{CanonicalPathAliases, canonical_paths_equal};
 pub use loc::{FileId, Loc, Span};
 pub use manager::{
     ExpansionEntries, ExpansionEntry, ExpansionInfo, ExpansionKind, FileKind, FileOrigin, LazyCopy,
-    LazyFile, LazyOutcome, LineCol, LoadError, LoadReport, LocSpaceExhausted, PresumedLoc,
-    Replacement, SourceManager, SourcePathStyle, read_open_file, read_open_file_shared,
+    LazyFile, LazyOutcome, LineCol, LoadError, LoadReport, LoadedFileKey, LocSpaceExhausted,
+    PresumedLoc, Replacement, SourceManager, SourcePathStyle, hard_link_identity, read_open_file,
+    read_open_file_shared,
 };
 pub use overlay::{
     Content, CreatedDir, CreatedKey, DirCache, EntryState, LoadFailures, Loader, Overlay, Resolved,

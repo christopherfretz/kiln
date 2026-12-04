@@ -126,6 +126,30 @@ pub(crate) struct RunState {
     /// re-resolution on DAGs), re-resolved from a shallower `nesting < depth`,
     /// and cleared to `Unresolved` at `end_outermost` if still provisional.
     pub nesting_provisional: kiln_source::fx::FxHashMap<u32, u32>,
+    /// O(1) membership mirror of [`Oven::provisional`].
+    pub provisional_set: kiln_source::fx::FxHashSet<u32>,
+    /// Active thaw-wave nesting depth (`resolve_global` / `resolve_let` /
+    /// `thaw`): while `> 0`, newly resolved entries are collected below so an
+    /// ephemeral pointer (`GState::Bound` stack object, `flags::RESOLVING`
+    /// placeholder, or provisional global) marks the whole wave provisional.
+    pub thaw_depth: u32,
+    pub thaw_ephemeral: bool,
+    pub thaw_bound: bool,
+    pub thaw_globals: Vec<u32>,
+    pub thaw_lets: Vec<DeclId>,
+    pub thaw_consts: Vec<kiln_ast::ConstValueId>,
+    /// Globals, `lets`, and `thawed` entries whose current static storage holds
+    /// a pointer into a `GState::Bound` object: cleared immediately on
+    /// `unbind_object` so neither nested `unbound` evaluations nor later
+    /// evaluations observe a dangling stack pointer.
+    pub bound_tainted: kiln_source::fx::FxHashSet<u32>,
+    pub bound_tainted_lets: kiln_source::fx::FxHashSet<DeclId>,
+    pub bound_tainted_thawed: kiln_source::fx::FxHashSet<kiln_ast::ConstValueId>,
+    /// `Oven::lets` and `Oven::thawed` keys whose cached static storage holds
+    /// an ephemeral pointer: removed at `end_outermost` so they are never kept
+    /// across evaluations or PCH snapshots.
+    pub provisional_lets: kiln_source::fx::FxHashSet<DeclId>,
+    pub provisional_thawed: kiln_source::fx::FxHashSet<kiln_ast::ConstValueId>,
     /// Charge `eval_var_init` work directly to the enclosing evaluation and
     /// enforce its limits (active during `bi::CONST_LOCAL` outside sessions).
     pub charge_var_init: bool,
@@ -248,9 +272,21 @@ impl RunState {
 impl RunState {
     /// Heap bytes held (see `Oven::footprint`).
     pub(crate) fn footprint(&self) -> usize {
+        fn set<T>(s: &kiln_source::fx::FxHashSet<T>) -> usize {
+            s.capacity() * (size_of::<T>() + 1)
+        }
         self.pending.capacity() * size_of::<Pending>()
             + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
+            + self.thaw_globals.capacity() * size_of::<u32>()
+            + self.thaw_lets.capacity() * size_of::<DeclId>()
+            + self.thaw_consts.capacity() * size_of::<kiln_ast::ConstValueId>()
+            + set(&self.provisional_set)
+            + set(&self.bound_tainted)
+            + set(&self.bound_tainted_lets)
+            + set(&self.bound_tainted_thawed)
+            + set(&self.provisional_lets)
+            + set(&self.provisional_thawed)
     }
 }
 
@@ -354,6 +390,12 @@ pub(crate) enum Fault {
     /// function `member` ([expr.eq]/4.3, clang
     /// `note_constexpr_mem_pointer_weak_comparison`, WP-948).
     MpVirtCmp {
+        member: DeclId,
+    },
+    /// An equality comparison involving a pointer to weak member function
+    /// `member` (clang `note_constexpr_mem_pointer_weak_comparison`,
+    /// WP-4376).
+    MpWeakCmp {
         member: DeclId,
     },
     /// Subtraction of pointers into different complete objects (or a
@@ -1825,6 +1867,11 @@ impl Oven {
                                     p
                                 }
                             } else {
+                                if !self.run.bound_tainted.is_empty()
+                                    && self.run.bound_tainted.contains(&(g as u32))
+                                {
+                                    self.run.impure += 1;
+                                }
                                 p
                             }
                         }
@@ -1838,7 +1885,13 @@ impl Oven {
                             phase!(Bridge);
                             let cur = self.stack[self.stack.len() - 1].func;
                             let top = fb + self.funcs[cur as usize].nregs as usize + 1;
-                            self.resolve_global(b, g as u32, top as u32)
+                            let p = self.resolve_global(b, g as u32, top as u32);
+                            if !self.run.bound_tainted.is_empty()
+                                && self.run.bound_tainted.contains(&(g as u32))
+                            {
+                                self.run.impure += 1;
+                            }
+                            p
                         }
                     };
                     self.regs[d] = u128::from(p);
@@ -2434,14 +2487,36 @@ impl Oven {
                 pc += 3;
             }
             Op::MpCmp => {
-                // [expr.eq]/4.1-2: a comparison with the null member
-                // pointer is specified.
-                let both = reg!(0) != 0 && reg!(1) != 0;
-                for v in [reg!(0), reg!(1)].into_iter().filter(|_| both) {
-                    if let Some(e) = self.mp.get(v)
-                        && e.virt
+                // Weak member functions may resolve to null at link time
+                // (clang `CheckMemberPointerComparison` /
+                // `EvalMemberPointerAsBool`, WP-4376).
+                if aux != 0 {
+                    if reg!(0) != 0
+                        && let Some(e) = self.mp.get(reg!(0))
+                        && e.func
+                        && b.ast().is_weak(e.member)
                     {
-                        fail!(Fault::MpVirtCmp { member: e.member });
+                        fail!(Fault::Quiet);
+                    }
+                } else {
+                    for v in [reg!(0), reg!(1)] {
+                        if v != 0
+                            && let Some(e) = self.mp.get(v)
+                            && e.func
+                            && b.ast().is_weak(e.member)
+                        {
+                            fail!(Fault::MpWeakCmp { member: e.member });
+                        }
+                    }
+                    // [expr.eq]/4.1-2: a comparison with the null member
+                    // pointer is specified.
+                    let both = reg!(0) != 0 && reg!(1) != 0;
+                    for v in [reg!(0), reg!(1)].into_iter().filter(|_| both) {
+                        if let Some(e) = self.mp.get(v)
+                            && e.virt
+                        {
+                            fail!(Fault::MpVirtCmp { member: e.member });
+                        }
                     }
                 }
                 pc += 3;

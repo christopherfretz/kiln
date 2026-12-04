@@ -30,6 +30,17 @@ parse_attribute_wrong_arg_count = Error (2) "'{0}' attribute takes {1:no argumen
 parse_attributes_misplaced = Error (0) "misplaced attributes; expected attributes here";
 parse_attributes_not_allowed = Error (0) "an attribute list cannot appear here";
 parse_attributes_on_namespace_alias = Error (0) "attributes cannot be specified on namespace alias";
+// WP-4306: clang `ParseAvailabilityAttribute` / `ParseVersionTuple`.
+parse_availability_and_unavailable = Warning [Availability] (0) "'unavailable' availability overrides all other availability information";
+parse_availability_expected_change = Error (0) "expected 'introduced', 'deprecated', or 'obsoleted'";
+parse_availability_expected_environment = Error (0) "expected an environment name, e.g., 'compute'";
+parse_availability_expected_message = Error (0) "expected string literal for optional message in 'availability' attribute";
+parse_availability_expected_platform = Error (0) "expected a platform name, e.g., 'macos'";
+parse_availability_expected_version = Error (0) "expected a version of the form 'major[.minor[.subminor]]'";
+parse_availability_redundant = Error (1) "redundant {0} availability change; only the last specified change will be used";
+parse_availability_separators = Warning [Availability] (0) "use same version number separators '_' or '.'; as in 'major[.minor[.subminor]]'";
+parse_availability_unknown_change = Error (1) "{0} is not an availability stage; use 'introduced', 'deprecated', or 'obsoleted'";
+parse_availability_zero_version = Error (0) "version number must have non-zero major, minor, or sub-minor version";
 parse_bad_pure_specifier = Error (0) "initializer on function does not look like a pure-specifier";
 parse_bit_int_extension = Extension [BitIntExtension] (0) "'_BitInt' in C++ is a Clang extension";
 parse_c11_feature = Extension [C11Extensions] (1) "'{0}' is a C11 extension";
@@ -205,6 +216,9 @@ parse_pragma_attribute_unknown_subject_sub_rule = Error (4) "{0:invalid use of|u
 parse_pragma_attribute_unsupported_attribute = Error (1) "attribute '{0}' is not supported by '#pragma clang attribute'";
 parse_pragma_clang_section_expected_equal = Error (1) "expected '=' following '#pragma clang section {0}'";
 parse_pragma_clang_section_expected_kind = Error (1) "expected one of [bss|data|rodata|text|relro] section kind in '#pragma {0}'";
+parse_pragma_comment_ignored = Warning [IgnoredPragmas] (1) "'#pragma comment {0}' ignored";
+parse_pragma_comment_malformed = Error (0) "pragma comment requires parenthesized identifier and optional string";
+parse_pragma_comment_unknown_kind = Error (0) "unknown kind of pragma comment";
 // WP-1744: clang `err_setting_eval_method_used_in_unsafe_context`.
 parse_pragma_eval_method_unsafe = Error (2) "{0:'#pragma clang fp eval_method'|option 'ffp-eval-method'} cannot be used with {1:option 'fapprox-func'|option 'mreassociate'|option 'freciprocal'|option 'ffp-eval-method'|'#pragma clang fp reassociate'|'#pragma clang fp reciprocal'}";
 parse_pragma_expected_identifier = Warning [IgnoredPragmas] (1) "expected identifier in '#pragma {0}' - ignored";
@@ -241,6 +255,8 @@ parse_pragma_pack_malformed = Warning [IgnoredPragmas] (0) "expected integer or 
 parse_pragma_stdc_expected_eod = ExtWarn [UnknownPragmas] (0) "expected end of directive in pragma";
 parse_pragma_stdc_on_off = ExtWarn [UnknownPragmas] (0) "expected 'ON' or 'OFF' or 'DEFAULT' in pragma";
 parse_pragma_stdc_unknown = ExtWarn [UnknownPragmas] (0) "unknown pragma in STDC namespace";
+parse_pragma_unused_expected_punc = Warning [IgnoredPragmas] (0) "expected ')' or ',' in '#pragma unused'";
+parse_pragma_unused_expected_var = Warning [IgnoredPragmas] (0) "expected '#pragma unused' argument to be a variable name";
 parse_requires_clause_needs_parens = Error (0) "parentheses are required around this expression in a requires clause";
 // WP-1471: clang err_requires_expr_expected_type_constraint ([expr.prim.req.compound]/1).
 parse_requires_expr_expected_type_constraint = Error (0) "expected concept name with optional arguments";

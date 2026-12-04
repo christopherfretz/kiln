@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 189)
+u32 FORMAT_VERSION                      little-endian (now 246)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -146,7 +146,15 @@ kiln_snap stream: the roots
 - The roots' stream holds, in this order, the source manager, the
   interner, the diagnostics engine, the preprocessor and `Sema` with its
   AST and Oven (spec/snap.md "Whole-compiler restore order"); a restore
-  keeps every id unchanged.
+  keeps every id unchanged. `Sema::ambient` (live pragma/ambient state) is
+  snapshotted as part of `Sema` and continues into the main file, whereas
+  `Parser::ambient_log` (the per-declaration ambient audit log used by
+  exact-path edited re-run) is non-snapshotted parser scratch; prefix
+  declarations therefore carry no `AmbientLog` entries after restore, which
+  is safe because `run_exact_path` refuses any `-include-pch` / probed `.pch`
+  input with `ExactPathError::PchRefused`
+  (`crates/kiln_parse/tests/snap.rs`
+  `ambient_state_and_log_across_pch_snapshot_round_trip`).
 - The section has no checksum of its own: the block checksum covers it.
   A consumer that streams the block decodes the roots from the file
   (spec/snap.md "Streaming decode").
@@ -158,6 +166,39 @@ schema hash; version 4 (WP-1417) is two more diagnostic ids and the
 `target_attr_features`). Version 174 (WP-3275, WP-3276) is the lookup
 log's dropped search directories and module probes; from it the schema
 hash covers the head's lookup log as well as the roots.
+Version 237 (WP-4142) extends the written-reference section with
+namespace lookup paths and the recorded namespace of a splice
+qualifier (spec/ast.md §18.16.4). Version 238 (WP-4189) carries the
+written lookups cached with alias substitutions and constraint checks,
+so a cache hit after restore can record the deduction guide's rows
+(spec/ast.md §18.9.2). Version 239 (WP-4111, WP-4162) adds
+`Sema::optimize_off`, the module frame's saved `optimize_off`,
+`Ast::dependent_libraries`, and the new `#pragma` and
+`-Wused-but-marked-unused` diagnostic ids. Version 240 (WP-4193) carries the location of
+each recorded partial specialization's closing template argument
+angle (spec/ast.md §18.14.3).
+Version 241 (WP-4215 + WP-4218) carries the written-reference table's `declared`
+links to the exact declarations written in the prefix (spec/ast.md §18) and
+`LookupLog::list_origins` (`SearchDirOrigin` per search-list entry).
+Version 242 (WP-4245 + WP-3994) carries substitution-key
+completeness accounts (`SubstKey::unaccounted`), parse-time region spans,
+member-partial `outer_bound` records, explicit delegation records, and
+per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
+(spec/ast.md §18.14.11), encapsulates live ambient pragma/module state
+(including `optimize_off`) in `Sema::ambient`, and splits `sema_fields!` into
+the four-way state census (`entity`, `ambient`, `order`, `diag`).
+Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
+(`ColdMap<DeclId, ListId>`).
+
+Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
+(GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
+travels in the attribute arena like any other).
+
+Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
+transparent anonymous-union and anonymous-struct members.
+
+Version 246 (WP-4305 + WP-4306) carries the `availability` attribute
+(`AttrKind::AVAILABILITY` and its argument list) and its diagnostic ids.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
@@ -232,6 +273,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | no snapshot section (kiln 1.1.0's, or `-fno-kiln-pch-snapshot`) | replay, `-v` note only |
 | another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
+| another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -250,6 +292,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | component | what it is | covers |
 |---|---|---|
 | (schema hash) | checked first, before the identity is decoded | the layout of every root and of the lookup log |
+| Itanium closure numbering | `4` since WP-4050, which adds this component | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

@@ -126,7 +126,14 @@ function; `constexpr` (implicitly, [expr.prim.lambda.closure]/5) unless
 only when `constexpr` was written (clang's `-Wc++17-extensions` warning
 "'constexpr' on lambda expressions is a C++17 extension", at the keyword);
 the return type is `auto` (deduced from the body) unless a trailing return
-type was written.
+type was written. When a trailing return type contains a constrained
+placeholder (`-> C auto`, `-> C decltype(auto)`), the parser records its
+type-constraint location on `Declarator::trailing_constraint` and
+`act_on_lambda_declarator` (and `Substituter::lambda_declarator` when
+instantiating a lambda inside a template) registers it in
+`inst.concepts.placeholder_locs`, so `deduced type ... does not satisfy ...`
+points at the type-constraint rather than at `[` (WP-4234c,
+`tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
 
 **Before C++17** (WP-1666; C++11 [expr.const]/2, C++14 [expr.const]/2.6:
 a lambda-expression is not a core constant expression). A lambda-expression
@@ -302,7 +309,8 @@ a lambda in the body of an inline function or of a templated function
 template pattern or a generic lambda's body; clang
 `getCurrentMangleNumberContext`'s `inTemplateInstantiation() ||
 isDependentContext()`, WP-182), in a default argument in a
-class definition, in a default member initializer, or in the
+class definition or instantiated in an inline function, in a default member
+initializer, or in the
 initializer of an inline variable or of a variable template pattern or
 non-explicit specialization (instantiation sets the numbering variable
 around the initializer, `subst::var_init`) gets a
@@ -329,11 +337,11 @@ instantiated default argument of a member function template's
 specialization is numbered per parameter only if the specialization was
 formed from the in-class declaration: clang forms it from the template's
 latest declaration, whose lexical context an out-of-line one keeps, so a
-`DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
+non-inline `DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
 `$_0` (`spec_formed_out_of_line`, declarations being numbered in
-creation order). An explicit specialization (of a member function
-template, or of a member of a class template specialization) declared or
-defined outside its class is its own latest declaration, so its default
+creation order). A non-inline explicit specialization (of a member function template, or
+of a member of a class template specialization) declared or defined
+outside its class is its own latest declaration, so its default
 argument's closure is `$_0` and internal (`_ZZN1G1fIiEEiiENK3$_0clEv`,
 `_ZZN1CIiE1fEiENK3$_0clEv`), never a `linkonce_odr` `d_` closure.
 WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
@@ -345,9 +353,25 @@ cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with
 `ManglingState.default_arg` set to the parameter (clang
 `SubstDefaultArgument`'s `ContextRAII(FD)`): a closure created there is
-numbered per parameter (`d_` in the local name) when the function is a
-member defined in its class, and otherwise has no number and mangles as
-the function's local `$_N` (`_ZZ4dfltIiEiPFivEEN3$_0clEv`; WP-203,
+numbered per parameter (`d_` in the local name) when the declaration
+used to form the function has a class as its lexical parent. This
+includes friend function templates written in the class and instantiated
+in the namespace. Outside that case an inline function, including a
+constexpr function, uses its ordinary local numbering context. Its
+defaults and body share one counter per lambda signature keyed by the
+function's first declaration, even when a later redeclaration supplies
+the body. The default names carry no `d_` prefix
+(`_ZZ1hIiEiT_iENKUlvE_clEv`, WP-4050). The closure and its members take
+the function's linkage.
+An implicit specialization also takes `inline` from the template
+redeclarations visible when it was formed. An explicit specialization
+takes its inline status from its own declaration ([temp.expl.spec]/12).
+An out-of-class default first substituted before the explicit
+specialization's definition gets an internal name. Its body still
+starts its ordinary numbering stream at the first closure. A use in
+the definition itself can share that stream as the body is parsed.
+Outside the class case, a non-inline function's closure mangles as its
+unnumbered local `$_N` (`_ZZ4dfltIiEiPFivEEN3$_0clEv`; WP-203,
 `tests/codegen/lambda_default_arg_template.cpp`). A default argument
 substituted when its function is (a lambda's call operator, whose
 parameters the enclosing lambda's substitution rebuilds; a local class's
@@ -527,6 +551,16 @@ the templates whose kind of member the target can point to
 `tests/conformance/over.over/template-id-retarget-cast-assign-argument-run.cpp`.
 `tests/mangle/lambda_in_signature_explicit_args.cpp` covers every shape
 checked.
+In a C++20 named module unit under `clang_compat >= 20` (WP-4117,
+`Sema::decl_in_named_module_for_lambda`), a non-inline function or
+variable with external or module linkage (`!is_internal_symbol`) —
+whether parsed directly in the module unit's GMF, purview, or private
+module fragment, or owned by a named module's purview when imported —
+still numbers lambdas in its body or initializer (`Ul..E[n]_` rather
+than `$_0`) so importers and exporters agree on closure mangling across
+all BMI modes (`--bmi-kind=1`, `2`, and declaration image); under
+`clang_compat < 20`, non-inline module entities retain clang 19's
+unnumbered `$_0` mangling (`crates/kiln_driver/tests/modules_bmi.rs`).
 
 ### 3.6 Closure owners (WP-2023)
 
@@ -633,17 +667,26 @@ body is still being parsed and across nested `template for` / generic
 lambdas / inline lambdas inside `requires { ... }`). When
 `member_constraint_locals` is absent (for example after
 loading a completed inline function from a PCH),
-`Substituter::seed_enclosing_params` (also unwrapping `RequiresExprBody`)
-records enclosing `(pattern_fn, inst_fn, target_child)` triples lazily and
-`map_enclosing_locals` expands them on demand by `(kind, name, loc)` with
-ambiguity rejection, reading `InstFrame::subst_locals` while instantiating
-and walking the attached body along the lexical scope path to
-`target_child` (`collect_locals_for_target`, including `RequiresExpr`
+`Substituter::seed_enclosing_params` (which delegates to
+`Substituter::seed_enclosing_from`, also called on the on-demand
+instantiation paths for function and member definitions, NSDMIs, lazy
+default arguments, exception specifications, and contracts; WP-4097)
+walks `(pat, inst)` outward in lockstep (unwrapping `RequiresExprBody`),
+registers enclosing class pairs in `Substituter::pairs`, maps enclosing
+function parameters (handling a pack in any position, multiple packs,
+and retained packs) and lambda init-captures (`map_init_captures_pair`,
+first mapping wins so inner bindings stay), and records enclosing
+`(pattern_fn, inst_fn, target_child)` triples lazily in `enclosing_fns`.
+`map_enclosing_locals` expands those triples on demand by `(kind, name,
+loc)` with ambiguity rejection, reading `InstFrame::subst_locals` while
+instantiating and walking the attached body along the lexical scope path
+to `target_child` (`collect_locals_for_target`, including `RequiresExpr`
 requirements) once complete (tests
 `expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
 `stmt.expand/requires-enclosing-local{,-fail}.cpp`,
 `stmt.expand/requires-expansion-var-{run,fail}.cpp`,
-`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`).
+`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`,
+`expr.prim.lambda/generic-lambda-unevaluated-enclosing-param-*.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),

@@ -49,6 +49,21 @@ fn kilnpp() -> String {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++").to_string_lossy().into_owned()
 }
 
+/// Runs `f` on a thread with a driver-sized stack. A test whose unit
+/// parses standard headers must not depend on the test harness's 2 MiB
+/// thread: a debug build needs about that much for `<vector>` (the driver
+/// itself always runs the front end on a larger stack).
+fn on_driver_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|sc| {
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn_scoped(sc, f)
+            .expect("spawn")
+            .join()
+            .unwrap_or_else(|p| std::panic::resume_unwind(p))
+    })
+}
+
 /// A fresh directory holding `files`.
 fn scratch(test: &str, files: &[(&str, &str)]) -> scratch::ScratchDir {
     let d = scratch::scratch(test);
@@ -96,17 +111,19 @@ fn opened_from_a_command_line() {
     let t = d.join("t.cpp").to_string_lossy().into_owned();
     let inc = format!("-I{}", d.join("inc").display());
     let cl = ["-std=c++26".to_owned(), inc, "-DSCALE=3".to_owned(), t];
-    let got = with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
-        let mut fe = fe.expect("session opens");
-        assert!(fe.main.is_some());
-        let e = fe.session.entry_named("entry").expect("entry");
-        let mut out = Vec::new();
-        for _ in 0..3 {
-            let r = fe.session.run(e, &mut Seven, RunBudget::PROGRAM, &CancelToken::new());
-            assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
-            out.push((r.result, r.steps));
-        }
-        out
+    let got = on_driver_stack(|| {
+        with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
+            let mut fe = fe.expect("session opens");
+            assert!(fe.main.is_some());
+            let e = fe.session.entry_named("entry").expect("entry");
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                let r = fe.session.run(e, &mut Seven, RunBudget::PROGRAM, &CancelToken::new());
+                assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+                out.push((r.result, r.steps));
+            }
+            out
+        })
     });
     assert_eq!(err.text(), "");
     assert_eq!(got[0].0, Ok(RunValue::Signed(999 * 3 + 7)));
@@ -139,20 +156,22 @@ fn a_constexpr_entry_over_the_standard_library() {
     );
     let err = Captured::default();
     let cl = ["-std=c++26".to_owned(), d.join("t.cpp").to_string_lossy().into_owned()];
-    let got = with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
-        let mut fe = fe.expect("session opens");
-        let e = fe.session.entry_named("entry").expect("a constexpr entry");
-        let mut out = Vec::new();
-        for _ in 0..3 {
+    let got = on_driver_stack(|| {
+        with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
+            let mut fe = fe.expect("session opens");
+            let e = fe.session.entry_named("entry").expect("a constexpr entry");
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                let r = fe.session.run(e, &mut Seven, RunBudget::PROGRAM, &CancelToken::new());
+                assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+                out.push((r.result, r.steps, r.calls));
+            }
+            let e = fe.session.entry_named("leaks").expect("a constexpr entry");
             let r = fe.session.run(e, &mut Seven, RunBudget::PROGRAM, &CancelToken::new());
-            assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
-            out.push((r.result, r.steps, r.calls));
-        }
-        let e = fe.session.entry_named("leaks").expect("a constexpr entry");
-        let r = fe.session.run(e, &mut Seven, RunBudget::PROGRAM, &CancelToken::new());
-        let text: Vec<&str> = r.diagnostics.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(text, ["call to constexpr function 'leaks' is not a constant expression"]);
-        out
+            let text: Vec<&str> = r.diagnostics.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(text, ["call to constexpr function 'leaks' is not a constant expression"]);
+            out
+        })
     });
     assert_eq!(err.text(), "");
     assert_eq!(got[0].0, Ok(RunValue::Signed(999 + 8 + 1000)));

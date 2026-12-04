@@ -28,6 +28,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use kiln_source::symbol::Symbol;
+use kiln_source::{FileId, Loc, Span};
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
@@ -39,6 +40,11 @@ use crate::types::Nns;
 use crate::written_refs::{
     ElaboratedOutcome, ElaboratedUse, QualLink, RefRole, RefUdirPath, WrittenRefId,
 };
+
+#[path = "ns_lookup_exact.rs"]
+mod exact;
+pub use exact::{DeclarativeSpelling, NamespaceLookupAt, PositionedLookup, RequalTag};
+use exact::{ExactPositions, LookupLimit};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -58,6 +64,14 @@ enum Carry {
 /// How deep [`View::stable`] follows typedefs (and a type's structure)
 /// before it answers "not stable".
 const STABLE_DEPTH: u32 = 64;
+
+/// Maximum inheritance depth walked by rule K′ (`+C:K-bases`) before
+/// marking the hierarchy open (`-C:K-base-open`).
+const BASE_HIERARCHY_DEPTH: usize = 64;
+
+/// Maximum number of class/pattern nodes in a rule K′ base hierarchy before
+/// marking it open (`-C:K-base-open`).
+const BASE_HIERARCHY_NODES: usize = 256;
 
 thread_local! {
     /// The work units ([`view_steps`]) counted on this thread.
@@ -129,6 +143,9 @@ mod arm {
     pub const C2: &str = "+A:C2";
     /// Rule K: a direct member of a class around the name.
     pub const K_MEMBER: &str = "+C:K-member";
+    /// Rule K′: a class around the declaration has base-specifiers whose closed
+    /// hierarchy holds none of the checked names (WP-4001 stage 1b).
+    pub const K_BASES: &str = "+C:K-bases";
     /// The injected-class-name of a class around the name, under rule K.
     pub const INJECTED_OWN: &str = "+A:injected-own";
     /// A parameter or template parameter of the declaration itself.
@@ -145,6 +162,9 @@ pub(crate) mod rule {
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
     /// A declaration's text cannot be cut or pasted as one file run.
     pub const NOT_PLAIN_TEXT: &str = "-layout:plain-text";
+    pub const MACRO_STATE: &str = "-layout:macro-state";
+    pub const POSITION_BUILTIN: &str = "-layout:position-builtin";
+    pub const MACRO_STATE_UNKNOWN: &str = "-layout:macro-state-unknown";
     /// A moved or kept elaborated specifier can change namespace tags.
     pub const ELABORATED_TAG: &str = "-layout:elaborated-tag";
     /// No written-reference table or extent.
@@ -159,8 +179,18 @@ pub(crate) mod rule {
     pub const VALUE: &str = "-B:value";
     /// Rule K: a templated class, specialization, or non-class context around it.
     pub const K: &str = "-C:K";
-    /// Rule K: a base-specifier on a class around it (split from `-C:K` for WP-4001).
-    pub const K_BASES: &str = "-C:K-bases";
+    /// Rule K′: a base-specifier is not a plain class or class-template-id with
+    /// namespace qualifiers only, or its `RefRole::Base` / qualifier row fails Bind.
+    pub const K_BASE_NAME: &str = "-C:K-base-name";
+    /// Rule K′: the base hierarchy is open (dependent/incomplete/pack/decltype
+    /// base, dependent `using`/`using enum`, or past 64 levels / 256 nodes).
+    pub const K_BASE_OPEN: &str = "-C:K-base-open";
+    /// Rule K′: a node in the closed base hierarchy holds a checked name
+    /// (member table entry or injected-class-name).
+    pub const K_BASE_FOUND: &str = "-C:K-base-found";
+    /// Rule K′: a checked name binds to a using-declaration or using-shadow
+    /// member of a class around the declaration.
+    pub const K_USING: &str = "-C:K-using";
     /// E2: an elaborated-type-specifier that declares.
     pub const E2: &str = "-A:E2";
     /// E1: an elaborated-type-specifier that may declare at some paste
@@ -203,6 +233,7 @@ pub const STABLE_ARMS: &[&str] = &[
     arm::C1,
     arm::C2,
     arm::K_MEMBER,
+    arm::K_BASES,
     arm::INJECTED_OWN,
 ];
 
@@ -218,7 +249,10 @@ pub const STABLE_RULES: &[&str] = &[
     rule::FORM,
     rule::VALUE,
     rule::K,
-    rule::K_BASES,
+    rule::K_BASE_NAME,
+    rule::K_BASE_OPEN,
+    rule::K_BASE_FOUND,
+    rule::K_USING,
     rule::E2,
     rule::E1,
     rule::NO_ENTITY,
@@ -513,6 +547,12 @@ pub enum NsViewError {
     /// file-text run. The source evidence is absent, or a directive,
     /// inclusion or partial macro invocation crosses its extent.
     NotPlainText(DeclId),
+    /// The macro's definition or undefined state differs at an eligible paste.
+    MacroStateDiffers(Symbol),
+    /// The edit would change a counter or an unverified position builtin.
+    PositionBuiltin,
+    /// The unit or a destination lacks reliable preprocessing evidence.
+    MacroStateUnknown,
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -560,6 +600,11 @@ impl std::fmt::Display for NsViewError {
             NsViewError::NotPlainText(d) => {
                 write!(f, "no verified plain file-text run for declaration {}", d.index())
             }
+            NsViewError::MacroStateDiffers(name) => {
+                write!(f, "macro state differs at a paste point for {name:?}")
+            }
+            NsViewError::PositionBuiltin => write!(f, "position-dependent builtin in edited text"),
+            NsViewError::MacroStateUnknown => write!(f, "macro-state history is unavailable"),
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
             }
@@ -913,6 +958,8 @@ impl StableOpts {
 pub(crate) struct View<'a, 'c> {
     pub(crate) ast: &'a Ast,
     pub(crate) cf: &'c NsCounterfactual<'c>,
+    /// Source order and known placements for an exact-site lookup.
+    exact: Option<Box<ExactPositions<'a>>>,
     /// `new_ns` or `rehome_ns` is not empty: the namespace tree (and with
     /// it the inline namespace sets) differs from the unit's.
     pub(crate) layout: bool,
@@ -1036,6 +1083,33 @@ pub(crate) struct View<'a, 'c> {
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
+    /// Closed base hierarchies built under rule K′, by `(class_def, friends)`
+    /// (WP-4001 stage 1b).
+    base_hierarchies: BaseHierarchyMemo,
+    /// Whether checked name `name` appears in `class_def`'s closed base
+    /// hierarchy (member or injected-class-name), by `(class_def, name, friends)`.
+    base_name_found: RefCell<HashMap<(DeclId, DeclName, Friends), bool>>,
+    /// Explicit specializations (`SpecKind::ExplicitSpecialization`) of a
+    /// class template (first decl), filtered once from `templates.specs_of`.
+    explicit_specs: RefCell<HashMap<DeclId, std::rc::Rc<Vec<DeclId>>>>,
+    /// Whether class/pattern definition `def` directly contains an open
+    /// `using`-declaration (`UnresolvedUsingValue`, `UnresolvedUsingTypename`,
+    /// or `UsingEnum`), memoized once per definition.
+    node_open_using: RefCell<HashMap<DeclId, bool>>,
+    /// Distinct canonical entities appearing in namespace-scope lookup tables
+    /// under each name, built lazily on first declaring elaborated-type-specifier
+    /// check under `Friends::Detached` (WP-4086).
+    ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+}
+
+/// How many distinct canonical entities (`ast.first(d)`) appear under a name
+/// across all namespace-scope lookup tables of the unit (WP-4086).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NsNamePresence {
+    /// Exactly one canonical entity appears under this name.
+    One(DeclId),
+    /// Two or more distinct canonical entities appear under this name.
+    Many,
 }
 
 /// A friend declaration an added class carries into its new namespace.
@@ -1262,7 +1336,31 @@ type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'stat
 /// [`View::tag_names`]'s type.
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
-type DirIndex = RefCell<HashMap<(NsRef, Option<DeclId>), HashMap<NsRef, Option<DeclId>>>>;
+type DirIndex = RefCell<HashMap<(NsRef, Option<LookupLimit>), HashMap<NsRef, Option<DeclId>>>>;
+/// [`View::base_hierarchies`]'s type.
+type BaseHierarchyMemo =
+    RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
+
+/// The closed base hierarchy `H` of a class definition under rule K′
+/// (spec/ast.md §4.3.1, WP-4001 stage 1b): every base class, class template
+/// primary pattern, partial specialization, and explicit specialization
+/// reachable from the class's base-specifiers, together with all of their
+/// injected-class-names.
+struct BaseHierarchy {
+    /// Complete definitions of every node in `H` (not including the root class).
+    nodes: Vec<DeclId>,
+    /// Injected-class-names of every node (and owning class template) in `H`.
+    injected_names: HashSet<DeclName>,
+}
+
+/// The resolved syntactic target of one base-specifier under rule K′.
+#[derive(Clone, Copy)]
+enum BaseTarget {
+    /// A plain non-templated, non-specialization `CXXRecord` (first decl).
+    Record(DeclId),
+    /// A `ClassTemplate` (first decl) named by a template-id.
+    ClassTemplate(DeclId),
+}
 
 /// The members of a lexical context with a source extent, for
 /// [`View::tag_carriers`]: `(full.lo, full.hi, member)` sorted by start,
@@ -1309,6 +1407,9 @@ pub(crate) struct RefIndex {
     /// Every entry, `(range.lo, entry)`, ascending ([`View::stable`]
     /// matches each one's role and lookup kind).
     all: Vec<(u32, WrittenRefId)>,
+    /// The `RefRole::Base` entries, by their enclosing class definition
+    /// `DeclId`, in table order (rule K′).
+    bases: HashMap<DeclId, Vec<WrittenRefId>>,
 }
 
 impl RefIndex {
@@ -1346,6 +1447,11 @@ impl RefIndex {
                         x.alias.entry(a).or_insert(id);
                     }
                 }
+                RefRole::Base => {
+                    if let Some(enc) = r.enclosing {
+                        x.bases.entry(enc).or_default().push(id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1379,10 +1485,19 @@ enum Written {
 impl<'a, 'c> View<'a, 'c> {
     /// The view, after checking every entry of `cf`.
     pub(crate) fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
+        Self::new_with_positions(ast, cf, None)
+    }
+
+    fn new_with_positions(
+        ast: &'a Ast,
+        cf: &'c NsCounterfactual<'c>,
+        exact: Option<Box<ExactPositions<'a>>>,
+    ) -> Result<Self, NsViewError> {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
         let v = View {
             ast,
             cf,
+            exact,
             layout,
             using_stack: RefCell::default(),
             dir_cache: RefCell::default(),
@@ -1426,6 +1541,11 @@ impl<'a, 'c> View<'a, 'c> {
             visible: RefCell::default(),
             visible_busy: RefCell::default(),
             ref_index: RefCell::default(),
+            base_hierarchies: RefCell::default(),
+            base_name_found: RefCell::default(),
+            explicit_specs: RefCell::default(),
+            node_open_using: RefCell::default(),
+            ns_name_presence: OnceCell::new(),
         };
         if cf.is_empty() {
             return Ok(v);
@@ -1456,24 +1576,33 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         if layout {
-            let starts = (0..cf.new_ns.len() as u32)
-                .map(NsRef::New)
-                .chain(cf.rehome_ns.iter().map(|&(d, _)| NsRef::Real(v.ns_primary(d))));
-            for s in starts {
-                let mut seen = vec![s];
-                let mut cur = s;
-                while let Some(p) = v.parent(cur) {
-                    if seen.contains(&p) {
-                        return Err(NsViewError::ParentCycle(p));
-                    }
-                    seen.push(p);
-                    cur = p;
-                }
-            }
+            v.check_parent_cycles()?;
             v.check_layout_names()?;
         }
         v.check_plain_runs()?;
+        v.check_macro_state(None)?;
         Ok(v)
+    }
+
+    /// Refuses ([`NsViewError::ParentCycle`]) a namespace the view
+    /// creates or re-homes whose parent chain returns to itself.
+    fn check_parent_cycles(&self) -> Result<(), NsViewError> {
+        let cf = self.cf;
+        let starts = (0..cf.new_ns.len() as u32)
+            .map(NsRef::New)
+            .chain(cf.rehome_ns.iter().map(|&(d, _)| NsRef::Real(self.ns_primary(d))));
+        for s in starts {
+            let mut seen = vec![s];
+            let mut cur = s;
+            while let Some(p) = self.parent(cur) {
+                if seen.contains(&p) {
+                    return Err(NsViewError::ParentCycle(p));
+                }
+                seen.push(p);
+                cur = p;
+            }
+        }
+        Ok(())
     }
 
     /// Refuses ([`NsViewError::Unanswerable`]) a namespace the view
@@ -1795,7 +1924,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// `limit`. Always true without a limit. Where the view moves one of
     /// them relative to the other the order is not known: a refusal
     /// ([`View::precedes`]).
-    fn visible(&self, d: DeclId, limit: Option<DeclId>) -> bool {
+    fn visible(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
         let Some(l) = limit else {
             self.note(d);
             if self.unplaced.get()
@@ -1809,7 +1938,7 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
-        ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.precedes(r, l))
+        ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.before_limit(r, l))
     }
 
     /// True when declaration `r` makes its entity a member of namespace
@@ -2225,7 +2354,7 @@ impl<'a, 'c> View<'a, 'c> {
         Some(out)
     }
 
-    fn extent_file_range(&self, span: kiln_source::Span) -> Option<kiln_source::Span> {
+    fn extent_file_range(&self, span: Span) -> Option<Span> {
         match self.layout_evidence() {
             Some(table) => table.file_range(span),
             None => (span.is_valid() && span.lo < span.hi).then_some(span),
@@ -2376,9 +2505,38 @@ impl<'a, 'c> View<'a, 'c> {
         self.ast.written_refs.ns_layout.as_deref().filter(|t| t.ready)
     }
 
+    /// Deduplicated `(primary_ns, effective_new_parent)` pairs for `rehome_ns`
+    /// entries that actually move a namespace to a different parent (last entry
+    /// for a namespace wins; no-op rehomes to the original parent are skipped).
+    fn effective_rehomes(&self) -> Vec<(DeclId, NsRef)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &(r, _) in self.cf.rehome_ns {
+            let primary = self.ns_primary(r);
+            if !seen.insert(primary) {
+                continue;
+            }
+            let orig = NsRef::Real(semantic_namespace(self.ast, primary));
+            let dest = self.parent(NsRef::Real(primary)).unwrap_or(NsRef::Real(self.ast.tu));
+            if dest != orig {
+                out.push((primary, dest));
+            }
+        }
+        out
+    }
+
     /// PP1 requires complete source evidence before certifying an edit.
     fn check_plain_runs(&self) -> Result<(), NsViewError> {
+        let rehomes = self.effective_rehomes();
         let Some(table) = self.layout_evidence() else {
+            if !(self.cf.new_ns.is_empty()
+                && self.cf.add.is_empty()
+                && self.cf.remove.is_empty()
+                && rehomes.is_empty())
+            {
+                tally(rule::MACRO_STATE_UNKNOWN);
+                return Err(NsViewError::MacroStateUnknown);
+            }
             let d = self
                 .cf
                 .add
@@ -2401,7 +2559,397 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(NsViewError::NotPlainText(d));
             }
         }
+        for &(primary, _) in &rehomes {
+            for o in ast.redecls_of(primary) {
+                if ast.decls.get(o).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
+                if ast.decl_extent(o).and_then(|e| table.plain_run(e.full)).is_none() {
+                    tally(rule::NOT_PLAIN_TEXT);
+                    return Err(NsViewError::NotPlainText(o));
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// PP2/PP3. The floor is for the lookup tally harness until WP-4076.
+    /// An edit without an exact position is checked at every eligible
+    /// placement, after the floor when one is given.
+    #[allow(clippy::too_many_lines, reason = "one pass over each edit's preprocessor evidence")]
+    fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
+        let rehomes = self.effective_rehomes();
+        if self.cf.new_ns.is_empty()
+            && self.cf.add.is_empty()
+            && self.cf.remove.is_empty()
+            && rehomes.is_empty()
+        {
+            return Ok(());
+        }
+        let unknown = || {
+            tally(rule::MACRO_STATE_UNKNOWN);
+            NsViewError::MacroStateUnknown
+        };
+        let table = self.layout_evidence().ok_or_else(unknown)?;
+        let history = table.macros.as_ref().ok_or_else(unknown)?;
+        if table.compiler_positions_unknown {
+            return Err(unknown());
+        }
+        let floor = floor.map_or(Some(0), |at| history.epoch_at(at)).ok_or_else(unknown)?;
+        let has_hazards = !history.kept_hazards.is_empty() || !table.compiler_hazards.is_empty();
+        let position_error = || {
+            tally(rule::POSITION_BUILTIN);
+            NsViewError::PositionBuiltin
+        };
+        self.check_generated_openings(floor, table, history, &rehomes)?;
+        let rehome_edits = rehomes.iter().flat_map(|&(primary, dest)| {
+            let orig = NsRef::Real(semantic_namespace(self.ast, primary));
+            self.ast.redecls_of(primary).flat_map(move |o| [(false, orig, o), (true, dest, o)])
+        });
+        let member_edits = self
+            .cf
+            .remove
+            .iter()
+            .map(|&(at, d)| (false, at, d))
+            .chain(self.cf.add.iter().map(|&(at, d)| (true, at, d)));
+        for (adding, at, entry) in member_edits.chain(rehome_edits) {
+            let d = self.using_of(entry).unwrap_or(entry);
+            if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let extent = self
+                .ast
+                .decl_extent(d)
+                .and_then(|e| table.plain_run(e.full))
+                .ok_or_else(unknown)?;
+            if !table.check_position_builtins(extent, adding, history) {
+                return Err(position_error());
+            }
+            let names = adding.then(|| table.macro_names(extent, history));
+            if !has_hazards
+                && names.as_ref().map_or(history.counter_sites.is_empty(), |names| names.is_empty())
+            {
+                continue;
+            }
+            let source = history.run_at(extent.lo).ok_or_else(unknown)?;
+            let offset = source.offset_of(extent.lo);
+            let end = source.offset_of(extent.hi);
+            let hazards = history.hazards_after(source.file, offset);
+            let compiler_hazards = table.compiler_hazards_after(source.file, offset);
+            let hazard_changes = if adding {
+                hazards.iter().any(|site| {
+                    site.preprocessing && extent.lo < site.span.hi && site.span.lo < extent.hi
+                })
+            } else {
+                // A physical cut can also delete an expansion that a
+                // different inclusion still keeps under the view.
+                history.counter_in(source.file, offset, end)
+                    || hazards.iter().any(|site| {
+                        site.end > offset
+                            && self.keeps_position_site(site.span, table, &rehomes)
+                            && !(site.start >= end && table.is_safe_kept_hazard(*site))
+                            && !history.has_line_reset_between(*site, end)
+                    })
+                    || compiler_hazards.iter().any(|site| {
+                        site.end > offset
+                            && self.keeps_position_site(site.span, table, &rehomes)
+                            && !history.has_line_reset_between_range(site.start, site.span.lo, end)
+                    })
+            };
+            if hazard_changes {
+                return Err(position_error());
+            }
+            let Some(names) = names else { continue };
+            if let Some(paste) = self.exact.as_ref().and_then(|exact| exact.placement(entry)) {
+                let before = history.epoch_in(source, extent.lo);
+                let after = self.exact_paste_epoch(paste, table, history, &rehomes)?;
+                for &name in &*names {
+                    if history.state_at(name, before) != history.state_at(name, after) {
+                        tally(rule::MACRO_STATE);
+                        return Err(NsViewError::MacroStateDiffers(name));
+                    }
+                }
+                continue;
+            }
+            let scope = self.real_above(self.norm(at));
+            let destination = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
+                .ok_or_else(unknown)?;
+            if destination.hazards.iter().any(|&(site, latest)| {
+                latest >= floor && self.keeps_position_site(site, table, &rehomes)
+            }) {
+                return Err(position_error());
+            }
+            let epoch = history.epoch_in(source, extent.lo);
+            for &name in &*names {
+                let wanted = history.state_at(name, epoch);
+                if destination.epochs.iter().any(|&(lo, hi)| {
+                    hi >= floor && !history.state_through(name, lo.max(floor), hi, wanted)
+                }) {
+                    tally(rule::MACRO_STATE);
+                    return Err(NsViewError::MacroStateDiffers(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The known epoch of an actual paste, provided any shifted sites
+    /// in that file keep their preprocessing and compiler meaning.
+    fn exact_paste_epoch(
+        &self,
+        paste: Loc,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+        rehomes: &[(DeclId, NsRef)],
+    ) -> Result<u32, NsViewError> {
+        let dest = history.run_at(paste).ok_or(NsViewError::MacroStateUnknown)?;
+        let offset = dest.offset_of(paste);
+        if history.hazards_after(dest.file, offset).iter().any(|site| {
+            self.keeps_position_site(site.span, table, rehomes)
+                && (site.start < offset || !table.is_safe_kept_hazard(*site))
+                && !history.has_line_reset_between(*site, offset)
+        }) || table.compiler_hazards_after(dest.file, offset).iter().any(|site| {
+            self.keeps_position_site(site.span, table, rehomes)
+                && !history.has_line_reset_between_range(site.start, site.span.lo, offset)
+        }) {
+            tally(rule::POSITION_BUILTIN);
+            return Err(NsViewError::PositionBuiltin);
+        }
+        Ok(history.epoch_in(dest, paste))
+    }
+
+    fn check_generated_openings(
+        &self,
+        floor: u32,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+        rehomes: &[(DeclId, NsRef)],
+    ) -> Result<(), NsViewError> {
+        use kiln_source::macro_history::MacroState;
+        for (index, n) in self.cf.new_ns.iter().enumerate() {
+            let names = [
+                Some(n.name),
+                history.namespace_macro,
+                if n.inline { history.inline_macro } else { None },
+            ];
+            let names = names.into_iter().flatten().filter(|s| history.events.contains_key(s));
+            let mut names = names.peekable();
+            if names.peek().is_none()
+                && history.kept_hazards.is_empty()
+                && table.compiler_hazards.is_empty()
+            {
+                continue;
+            }
+            if let Some(paste) = self.new_ns_position(NsRef::New(index as u32)) {
+                let epoch = self.exact_paste_epoch(paste, table, history, rehomes)?;
+                for name in names {
+                    if history.state_at(name, epoch) != MacroState::Undefined {
+                        tally(rule::MACRO_STATE);
+                        return Err(NsViewError::MacroStateDiffers(name));
+                    }
+                }
+                continue;
+            }
+            let scope = self.real_above(self.norm(n.parent));
+            let Some(destination) = table
+                .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
+            else {
+                tally(rule::MACRO_STATE_UNKNOWN);
+                return Err(NsViewError::MacroStateUnknown);
+            };
+            if destination.hazards.iter().any(|&(site, latest)| {
+                latest >= floor && self.keeps_position_site(site, table, rehomes)
+            }) {
+                tally(rule::POSITION_BUILTIN);
+                return Err(NsViewError::PositionBuiltin);
+            }
+            for name in names {
+                if destination.epochs.iter().any(|&(lo, hi)| {
+                    hi >= floor
+                        && !history.state_through(name, lo.max(floor), hi, MacroState::Undefined)
+                }) {
+                    tally(rule::MACRO_STATE);
+                    return Err(NsViewError::MacroStateDiffers(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn keeps_position_site(
+        &self,
+        span: Span,
+        table: &crate::written_refs::NsLayout,
+        rehomes: &[(DeclId, NsRef)],
+    ) -> bool {
+        let outside = |d: DeclId| {
+            self.ast
+                .decl_extent(d)
+                .and_then(|e| table.plain_run(e.full))
+                .is_none_or(|extent| span.lo < extent.lo || extent.hi < span.hi)
+        };
+        self.cf.remove.iter().all(|&(_, d)| outside(self.using_of(d).unwrap_or(d)))
+            && rehomes.iter().all(|&(primary, _)| {
+                self.ast
+                    .redecls_of(primary)
+                    .all(|o| self.ast.decls.get(o).has(DeclFlags::IMPLICIT) || outside(o))
+            })
+    }
+
+    /// Inclusive ranges of active translation epochs at member boundaries.
+    /// Macro events from suspended files cannot introduce a paste state in
+    /// this opening until control returns to it.
+    fn macro_destination_epochs(
+        &self,
+        scope: DeclId,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+    ) -> Option<crate::written_refs::MacroDestination> {
+        let ast = self.ast;
+        let mut out = crate::written_refs::MacroDestination::default();
+        let mut sensitive_gaps = Vec::new();
+        if scope == ast.tu {
+            let blocks = self.macro_member_spans(scope, table);
+            for run in history.runs.iter().filter(|r| r.main_unit) {
+                let mut include = run.included_from;
+                while include.is_valid() && !Self::inside_macro_member(include, &blocks) {
+                    include = history.run_at(include)?.included_from;
+                }
+                if !include.is_valid() {
+                    Self::macro_gap_epochs(
+                        run.span,
+                        &blocks,
+                        table,
+                        history,
+                        &mut out.epochs,
+                        &mut sensitive_gaps,
+                    );
+                }
+            }
+        } else {
+            for opening in ast.redecls_of(scope) {
+                let body = ast.decl_extent(opening)?.body;
+                if !body.is_valid() || !body.lo.is_file() || !body.hi.is_file() {
+                    return None;
+                }
+                let body = table.file_range(body)?;
+                let end = Loc::from_raw(body.hi.to_raw().checked_sub(1)?);
+                let span = Span::new(body.lo.with_offset(1), end);
+                let blocks = self.macro_member_spans(opening, table);
+                Self::macro_gap_epochs(
+                    span,
+                    &blocks,
+                    table,
+                    history,
+                    &mut out.epochs,
+                    &mut sensitive_gaps,
+                );
+            }
+        }
+        out.epochs.sort_unstable();
+        let mut merged: Vec<(u32, u32)> = Vec::new();
+        for (lo, hi) in out.epochs {
+            match merged.last_mut() {
+                Some((_, end)) if lo <= end.saturating_add(1) => *end = (*end).max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        out.epochs = merged;
+        sensitive_gaps.sort_unstable_by_key(|&(_, base, span)| (base, span.lo, span.hi));
+        for gaps in sensitive_gaps.chunk_by(|a, b| a.1 == b.1) {
+            let (file, base, first) = gaps[0];
+            let start = first.lo.to_raw() - base.to_raw();
+            for site in history.hazards_after(file, start) {
+                // Compare positions in this inclusion to find the latest
+                // paste. The hazardous occurrence may be in another one.
+                let here = base.with_offset(site.end);
+                let end = gaps.partition_point(|(_, _, span)| span.lo < here);
+                let latest = gaps[end - 1].2.hi.min(here);
+                let latest_off = latest.to_raw() - base.to_raw();
+                if (latest_off <= site.start && table.is_safe_kept_hazard(*site))
+                    || history.has_line_reset_between(*site, latest_off)
+                {
+                    continue;
+                }
+                out.hazards.push((site.span, history.epoch_at(latest)?));
+            }
+            for site in table.compiler_hazards_after(file, start) {
+                let here = base.with_offset(site.end);
+                let end = gaps.partition_point(|(_, _, span)| span.lo < here);
+                let latest = gaps[end - 1].2.hi.min(here);
+                let latest_off = latest.to_raw() - base.to_raw();
+                if history.has_line_reset_between_range(site.start, site.span.lo, latest_off) {
+                    continue;
+                }
+                out.hazards.push((site.span, history.epoch_at(latest)?));
+            }
+        }
+        out.hazards
+            .sort_unstable_by_key(|&(site, epoch)| (site.lo, site.hi, std::cmp::Reverse(epoch)));
+        out.hazards.dedup_by_key(|entry| entry.0);
+        (!out.epochs.is_empty()).then_some(out)
+    }
+
+    fn inside_macro_member(at: Loc, blocks: &[Span]) -> bool {
+        let i = blocks.partition_point(|b| b.lo <= at);
+        i != 0 && at < blocks[i - 1].hi
+    }
+
+    fn macro_member_spans(
+        &self,
+        scope: DeclId,
+        table: &crate::written_refs::NsLayout,
+    ) -> Vec<Span> {
+        let mut spans: Vec<_> = self
+            .ast
+            .members(scope)
+            .filter_map(|member| table.file_range(self.ast.decl_extent(member)?.full))
+            .collect();
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi));
+        let mut merged: Vec<Span> = Vec::new();
+        for span in spans {
+            match merged.last_mut() {
+                Some(prev) if span.lo < prev.hi => prev.hi = prev.hi.max(span.hi),
+                _ => merged.push(span),
+            }
+        }
+        merged
+    }
+
+    fn macro_gap_epochs(
+        span: Span,
+        blocks: &[Span],
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+        epochs: &mut Vec<(u32, u32)>,
+        sensitive_gaps: &mut Vec<(FileId, Loc, Span)>,
+    ) {
+        let mut gap = |lo, hi| {
+            let i = history.runs.partition_point(|r| r.span.hi < lo);
+            for run in history.runs[i..].iter().take_while(|r| r.span.lo <= hi) {
+                let lo = lo.max(run.span.lo);
+                let hi = hi.min(run.span.hi);
+                epochs.push((history.epoch_in(run, lo), history.epoch_in(run, hi)));
+                let off = run.offset_of(lo);
+                if !history.hazards_after(run.file, off).is_empty()
+                    || !table.compiler_hazards_after(run.file, off).is_empty()
+                {
+                    sensitive_gaps.push((run.file, run.base, Span::new(lo, hi)));
+                }
+            }
+        };
+        let mut lo = span.lo;
+        let start = blocks.partition_point(|b| b.hi <= span.lo);
+        for block in blocks[start..].iter().take_while(|b| b.lo < span.hi) {
+            if lo <= block.lo {
+                gap(lo, block.lo);
+            }
+            lo = lo.max(block.hi);
+        }
+        if lo <= span.hi {
+            gap(lo, span.hi);
+        }
     }
 
     fn elaborated_in<'e>(
@@ -2650,11 +3198,13 @@ impl<'a, 'c> View<'a, 'c> {
                 if added.is_none() && !edits.changes_routes && !edits.changes_types {
                     return true;
                 }
-                // A qualified out-of-line declarator can look up the
-                // name in a different namespace from the tag's home.
-                // WP-4055 fixes the recorded home. Until then, refuse
-                // when a change can affect lookup in the other scope.
-                if self.ast.enclosing_namespace(use_.context) != use_.namespace {
+                // A qualified friend declarator looks up the name in the
+                // qualifier's namespace (`use_.context`) while declaring the
+                // tag in the enclosing lexical namespace (`use_.namespace`,
+                // WP-3868). Refuse when an edit can affect lookup in the
+                // qualifier scope. Non-friend out-of-line declarators record
+                // the same enclosing namespace on both (WP-4055).
+                if self.ast.enclosing_namespace_by_ctx(use_.context) != use_.namespace {
                     return false;
                 }
                 // Even with no new edges or tag additions, an enclosing
@@ -3007,38 +3557,536 @@ impl<'a, 'c> View<'a, 'c> {
         r
     }
 
-    /// Rule K (table C): each class around `d`, out to its namespace
-    /// (through `extern` and `export` blocks only), is not templated, not
-    /// (in) a specialization, and defined with no base-specifier, so a
-    /// name its scope finds is a direct member of it, written in the same
-    /// text wherever the class goes. Base-specifiers are counted under
-    /// `-C:K-bases` apart from `-C:K` (WP-4001).
-    pub(crate) fn classes_around_k(&self, d: DeclId) -> Result<(), &'static str> {
+    /// Rule K′ (table C, WP-4001 stage 1b): each class around `d`, out to its
+    /// namespace (through `extern` and `export` blocks only), is not templated,
+    /// not (in) a specialization, and completely defined. With no
+    /// base-specifiers nothing changes. When any enclosing class has
+    /// base-specifiers, every base-specifier in its closed hierarchy `H` must
+    /// be a plain class or class-template-id with namespace qualifiers only
+    /// passing table A's *Bind* (`-C:K-base-name`), `H` must be closed within
+    /// 64 levels and 256 nodes with no open bases or dependent/enum `using`
+    /// (`-C:K-base-open`), no checked name may bind to a `using`-declaration
+    /// or `using`-shadow member of an enclosing class (`-C:K-using`), and no
+    /// node in `H` may declare or be named by any checked name
+    /// (`-C:K-base-found`). When all four hold, tallies `+C:K-bases`.
+    pub(crate) fn classes_around_k(
+        &self,
+        d: DeclId,
+        checked_names: &[DeclName],
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        let (classes, any_bases) = self.enclosing_classes_k(d)?;
+        if !any_bases {
+            return Ok(());
+        }
+        self.check_classes_k_bases(&classes, checked_names, friends)
+    }
+
+    /// Walks the lexical contexts enclosing `d` up to its namespace (through
+    /// `extern` and `export` blocks only), returning `(class_defs, any_bases)`
+    /// or `Err(rule::K)` if any enclosing context is templated, a
+    /// specialization, incomplete, or not a class/namespace.
+    fn enclosing_classes_k(&self, d: DeclId) -> Result<(Vec<DeclId>, bool), &'static str> {
         let ast = self.ast;
+        let mut classes = Vec::new();
+        let mut any_bases = false;
         let mut cur = ast.decls.lexical_ctx(d);
         for _ in 0..CHAIN_BOUND {
             step(1);
-            let Some(ctx) = cur else { return Ok(()) };
+            let Some(ctx) = cur else { return Ok((classes, any_bases)) };
             match ast.decls.get(ctx).kind() {
-                DeclKind::Namespace | DeclKind::TranslationUnit => return Ok(()),
+                DeclKind::Namespace | DeclKind::TranslationUnit => {
+                    return Ok((classes, any_bases));
+                }
                 DeclKind::LinkageSpec | DeclKind::Export => {}
                 DeclKind::CXXRecord => {
                     if self.in_specialization(ctx) {
                         return Err(rule::K);
                     }
-                    match ast.definition(ctx) {
-                        None => return Err(rule::K),
-                        Some(def) if ast.decls.bases(def, &ast.lists).next().is_some() => {
-                            return Err(rule::K_BASES);
-                        }
-                        Some(_) => {}
+                    let Some(def) = self.complete_record_def(ctx) else {
+                        return Err(rule::K);
+                    };
+                    if ast.decls.bases(def, &ast.lists).next().is_some() {
+                        any_bases = true;
                     }
+                    classes.push(def);
                 }
                 _ => return Err(rule::K),
             }
             cur = ast.decls.lexical_ctx(ctx);
         }
         Err(rule::K)
+    }
+
+    /// Checks rule K′'s four base-hierarchy conditions on `classes` (at least
+    /// one of which has base-specifiers) for every name in `checked_names`.
+    fn check_classes_k_bases(
+        &self,
+        classes: &[DeclId],
+        checked_names: &[DeclName],
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let mut hierarchies: Vec<(DeclId, std::rc::Rc<BaseHierarchy>)> = Vec::new();
+        for &def in classes {
+            if ast.decls.bases(def, &ast.lists).next().is_some() {
+                let h = self.base_hierarchy(def, friends)?;
+                hierarchies.push((def, h));
+            }
+        }
+        // Check `-C:K-using` before `-C:K-base-found`: a class-scope
+        // `using Base::x;` always names a member `x` of `Base`, so checking
+        // enclosing `using` members first reports `-C:K-using` accurately.
+        for &name in checked_names {
+            for &def in classes {
+                if self.class_has_using_for(def, name) {
+                    return Err(rule::K_USING);
+                }
+            }
+            for &(def, ref h) in &hierarchies {
+                if self.name_in_hierarchy(def, h, name, friends) {
+                    return Err(rule::K_BASE_FOUND);
+                }
+            }
+        }
+        tally(arm::K_BASES);
+        Ok(())
+    }
+
+    /// The complete `CXXRecord` definition of `cls`, or `None` if incomplete
+    /// or forward-declared only.
+    fn complete_record_def(&self, cls: DeclId) -> Option<DeclId> {
+        let def = self.ast.definition(cls)?;
+        let node = self.ast.decls.get(def);
+        if !node.misc().is_definition() {
+            return None;
+        }
+        let rec = self.ast.decls.record(def)?;
+        rec.defn.contains(crate::decl::DefinitionBits::COMPLETE).then_some(def)
+    }
+
+    /// The complete pattern definition of `ClassTemplate` `tmpl`, or `None`
+    /// if the primary pattern has no complete definition in the unit.
+    fn class_template_pattern_def(&self, tmpl: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        for r in ast.redecls_of(tmpl) {
+            step(1);
+            if let Some(pat) = ast.template_info(r).and_then(|i| i.pattern)
+                && let Some(def) = self.complete_record_def(pat)
+            {
+                return Some(def);
+            }
+        }
+        None
+    }
+
+    /// Explicit specializations (`SpecKind::ExplicitSpecialization`) of class
+    /// template `tmpl` (first decl), filtered once from `templates.specs_of`
+    /// so CRTP templates with N implicit instantiations stay O(N) total.
+    fn explicit_specs_of(&self, tmpl: DeclId) -> std::rc::Rc<Vec<DeclId>> {
+        if let Some(cached) = self.explicit_specs.borrow().get(&tmpl) {
+            return std::rc::Rc::clone(cached);
+        }
+        let mut out = Vec::new();
+        for &s in self.ast.templates.specs_of(tmpl) {
+            step(1);
+            if self
+                .ast
+                .spec_info(s)
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+            {
+                out.push(s);
+            }
+        }
+        let rc = std::rc::Rc::new(out);
+        self.explicit_specs.borrow_mut().insert(tmpl, std::rc::Rc::clone(&rc));
+        rc
+    }
+
+    /// True when class/pattern definition `def` directly contains an open
+    /// `using`-declaration (`UnresolvedUsingValue`, `UnresolvedUsingTypename`,
+    /// or `UsingEnum`) that `lookup_local` may not key. Memoized per `def`.
+    fn node_has_open_using(&self, def: DeclId) -> bool {
+        if let Some(&cached) = self.node_open_using.borrow().get(&def) {
+            return cached;
+        }
+        let open = self.ast.members(def).any(|m| {
+            step(1);
+            matches!(
+                self.ast.decls.get(m).kind(),
+                DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+                    | DeclKind::UsingEnum
+            )
+        });
+        self.node_open_using.borrow_mut().insert(def, open);
+        open
+    }
+
+    /// True when class definition `def` has a `using`-declaration or
+    /// `using`-shadow member matching `name` (or carries an open `using enum` /
+    /// unresolved `using`).
+    fn class_has_using_for(&self, def: DeclId, name: DeclName) -> bool {
+        step(1);
+        if self.ast.lookup.lookup_local(def, name).iter().any(|m| {
+            matches!(
+                self.ast.decls.get(m).kind(),
+                DeclKind::UsingShadow
+                    | DeclKind::ConstructorUsingShadow
+                    | DeclKind::Using
+                    | DeclKind::UsingEnum
+                    | DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+            )
+        }) {
+            return true;
+        }
+        self.node_has_open_using(def)
+    }
+
+    /// Classifies a written base-specifier type under rule K′ into either a
+    /// plain class (`BaseTarget::Record`) or a class-template-id
+    /// (`BaseTarget::ClassTemplate`) with namespace qualifiers only, else
+    /// refuses `-C:K-base-name` (typedef, alias template, class qualifier,
+    /// injected-class-name) or `-C:K-base-open` (dependent, pack, decltype,
+    /// splice, etc.).
+    fn classify_base_type(
+        &self,
+        ty: crate::ids::QualType,
+        depth: u32,
+    ) -> Result<BaseTarget, &'static str> {
+        use crate::types::{TemplateName, TypeView};
+        let ast = self.ast;
+        let types = &ast.types;
+        step(1);
+        if depth >= STABLE_DEPTH {
+            return Err(rule::K_BASE_OPEN);
+        }
+        match types.view(ty.ty()) {
+            TypeView::Elaborated { nns, named, .. } => {
+                if !self.namespace_nns(nns) {
+                    return Err(rule::K_BASE_NAME);
+                }
+                self.classify_base_type(named, depth + 1)
+            }
+            TypeView::Using { shadow, underlying } => {
+                if ast
+                    .decls
+                    .lexical_ctx(shadow)
+                    .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                {
+                    return Err(rule::K_BASE_NAME);
+                }
+                self.classify_base_type(underlying, depth + 1)
+            }
+            TypeView::Record(r) => {
+                if ast.decls.get(r).kind() != DeclKind::CXXRecord || self.in_specialization(r) {
+                    return Err(rule::K_BASE_NAME);
+                }
+                Ok(BaseTarget::Record(ast.first(r)))
+            }
+            TypeView::TemplateSpecialization { name, alias, .. } => {
+                if alias {
+                    return Err(rule::K_BASE_NAME);
+                }
+                let mut n = name;
+                for _ in 0..STABLE_DEPTH {
+                    step(1);
+                    match types.template_name_view(n) {
+                        TemplateName::Template(t) => {
+                            if ast.decls.get(t).kind() != DeclKind::ClassTemplate {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            return Ok(BaseTarget::ClassTemplate(ast.first(t)));
+                        }
+                        TemplateName::Qualified { nns, underlying, .. } => {
+                            if !self.namespace_nns(Some(nns)) {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            n = underlying;
+                        }
+                        TemplateName::Using { shadow, underlying } => {
+                            if ast
+                                .decls
+                                .lexical_ctx(shadow)
+                                .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                            {
+                                return Err(rule::K_BASE_NAME);
+                            }
+                            n = underlying;
+                        }
+                        TemplateName::DependentIdentifier { .. }
+                        | TemplateName::DependentOperator { .. }
+                        | TemplateName::TemplateTemplateParm { .. }
+                        | TemplateName::CanonTemplateTemplateParm { .. }
+                        | TemplateName::SubstTemplateTemplateParm { .. }
+                        | TemplateName::SubstTemplateTemplateParmPack { .. }
+                        | TemplateName::Splice { .. }
+                        | TemplateName::SpliceProfile(_) => return Err(rule::K_BASE_OPEN),
+                        TemplateName::Overloaded(_) => return Err(rule::K_BASE_NAME),
+                    }
+                }
+                Err(rule::K_BASE_OPEN)
+            }
+            TypeView::Typedef { .. } | TypeView::InjectedClassName { .. } => Err(rule::K_BASE_NAME),
+            _ => Err(rule::K_BASE_OPEN),
+        }
+    }
+
+    /// Checks table A's *Bind* on `RefRole::Base` row `row_id` and its
+    /// namespace qualifier chain (`RefRole::Nns` rows) for a class at `place`.
+    fn check_base_ref_bind(
+        &self,
+        row_id: WrittenRefId,
+        moved: bool,
+        place: NsRef,
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        use crate::written_refs::{REF_MEMBER, RefLookup as L};
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let delta = self.delta_names();
+        let mut cur_id = row_id;
+        let mut is_base = true;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            if cur_id.index() >= refs.len() {
+                return Err(rule::K_BASE_NAME);
+            }
+            let wref = refs.get(cur_id);
+            if wref.flags & REF_MEMBER != 0 {
+                return Err(rule::K_BASE_NAME);
+            }
+            let Some(entity) = wref.entity else {
+                return Err(rule::K_BASE_NAME);
+            };
+            if !matches!(wref.how, L::Unqualified | L::Qualified) {
+                return Err(rule::K_BASE_NAME);
+            }
+            let target = ast.strip_shadow(entity);
+            if is_base {
+                if wref.role != RefRole::Base
+                    || !matches!(
+                        ast.decls.get(target).kind(),
+                        DeclKind::CXXRecord | DeclKind::ClassTemplate
+                    )
+                {
+                    return Err(rule::K_BASE_NAME);
+                }
+            } else {
+                if wref.role != RefRole::Nns {
+                    return Err(rule::K_BASE_NAME);
+                }
+                match ast.decls.get(target).kind() {
+                    DeclKind::Namespace => {}
+                    DeclKind::NamespaceAlias => {
+                        if self.is_moved(target)
+                            || !self.add_namespaces_of(target).is_empty()
+                            || self.alias_unsafe(target)
+                        {
+                            return Err(rule::K_BASE_NAME);
+                        }
+                    }
+                    _ => return Err(rule::K_BASE_NAME),
+                }
+            }
+            let (qualified, next_id) = match wref.qualifier.link() {
+                QualLink::None => (false, None),
+                QualLink::Global => (true, None),
+                QualLink::Entry(q) => (true, Some(q)),
+                QualLink::Specifier => return Err(rule::K_BASE_NAME),
+            };
+            let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+            if self.tag_name_stable(name).is_err() {
+                return Err(rule::ELABORATED_TAG);
+            }
+            if !moved || qualified {
+                if delta.is_none_or(|d| d.contains(&name)) {
+                    return Err(rule::K_BASE_NAME);
+                }
+            } else {
+                let Some(parent) = ast.semantic_parent(entity) else {
+                    return Err(rule::K_BASE_NAME);
+                };
+                let pk = ast.decls.get(parent).kind();
+                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    && !ast.is_transparent(parent)
+                {
+                    if wref.found.is_some()
+                        || !wref
+                            .enclosing
+                            .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+                    {
+                        return Err(rule::K_BASE_NAME);
+                    }
+                } else if !self.sole_on_chain_with(entity, place, true, friends, false) {
+                    return Err(rule::K_BASE_NAME);
+                }
+            }
+            match next_id {
+                Some(q) => {
+                    cur_id = q;
+                    is_base = false;
+                }
+                None => return Ok(()),
+            }
+        }
+        Err(rule::K_BASE_NAME)
+    }
+
+    /// Memoized closed base hierarchy `H` for class definition `root_def`.
+    fn base_hierarchy(
+        &self,
+        root_def: DeclId,
+        friends: Friends,
+    ) -> Result<std::rc::Rc<BaseHierarchy>, &'static str> {
+        let key = (root_def, friends);
+        if let Some(cached) = self.base_hierarchies.borrow().get(&key) {
+            return cached.clone();
+        }
+        let res = self.build_base_hierarchy(root_def, friends).map(std::rc::Rc::new);
+        self.base_hierarchies.borrow_mut().insert(key, res.clone());
+        res
+    }
+
+    /// Builds the closed base hierarchy `H` for `root_def`, verifying
+    /// `-C:K-base-name` (syntactic form and *Bind* for every base-specifier
+    /// of `root_def` and every node in `H`) and `-C:K-base-open` (complete
+    /// definitions, primary + all partial + all explicit specializations for
+    /// class-template bases, no open bases or dependent/enum `using`, within
+    /// `BASE_HIERARCHY_DEPTH` levels and `BASE_HIERARCHY_NODES` nodes).
+    fn build_base_hierarchy(
+        &self,
+        root_def: DeclId,
+        friends: Friends,
+    ) -> Result<BaseHierarchy, &'static str> {
+        let ast = self.ast;
+        let front = self.edit_front();
+        let mut nodes: Vec<DeclId> = Vec::new();
+        let mut injected_names: HashSet<DeclName> = HashSet::new();
+        let mut visited: HashSet<DeclId> = HashSet::from([root_def]);
+        let mut queue: VecDeque<(DeclId, usize)> = VecDeque::from([(root_def, 0)]);
+
+        while let Some((cls_def, depth)) = queue.pop_front() {
+            step(1);
+            let bases: Vec<crate::decl::BaseSpec> =
+                ast.decls.bases(cls_def, &ast.lists).copied().collect();
+            if bases.is_empty() {
+                continue;
+            }
+            // Classify syntactic base forms first so open forms (`decltype`,
+            // packs, template params) report `-C:K-base-open` cleanly.
+            let mut targets = Vec::with_capacity(bases.len());
+            for base in &bases {
+                if base.pack_expansion {
+                    return Err(rule::K_BASE_OPEN);
+                }
+                targets.push(self.classify_base_type(base.ty, 0)?);
+            }
+            // Verify *Bind* on every `RefRole::Base` row (and qualifier chain)
+            // for classes not frozen strictly before `edit_front`.
+            let owner = ast.described_template(cls_def).unwrap_or(cls_def);
+            let moved = self.is_moved(owner);
+            let Some(place) = self.place_of(owner) else {
+                return Err(rule::K_BASE_NAME);
+            };
+            let frozen = !moved && owner.index() < front && cls_def.index() < front;
+            if !frozen {
+                if !ast.written_refs.is_on() {
+                    return Err(rule::K_BASE_NAME);
+                }
+                let base_rows =
+                    self.with_ref_index(|idx| idx.bases.get(&cls_def).cloned().unwrap_or_default());
+                if base_rows.len() != bases.len() {
+                    return Err(rule::K_BASE_NAME);
+                }
+                for row_id in base_rows {
+                    self.check_base_ref_bind(row_id, moved, place, friends)?;
+                }
+            }
+            let next_depth = depth + 1;
+            if next_depth > BASE_HIERARCHY_DEPTH {
+                return Err(rule::K_BASE_OPEN);
+            }
+            let mut push_node =
+                |node_def: DeclId, extra_name: Option<DeclName>| -> Result<(), &'static str> {
+                    if !visited.insert(node_def) {
+                        return Ok(());
+                    }
+                    if self.node_has_open_using(node_def) {
+                        return Err(rule::K_BASE_OPEN);
+                    }
+                    if nodes.len() >= BASE_HIERARCHY_NODES {
+                        return Err(rule::K_BASE_OPEN);
+                    }
+                    nodes.push(node_def);
+                    injected_names.insert(ast.decls.get(node_def).name());
+                    if let Some(en) = extra_name {
+                        injected_names.insert(en);
+                    }
+                    queue.push_back((node_def, next_depth));
+                    Ok(())
+                };
+            for target in targets {
+                match target {
+                    BaseTarget::Record(cls) => {
+                        let Some(def) = self.complete_record_def(cls) else {
+                            return Err(rule::K_BASE_OPEN);
+                        };
+                        push_node(def, None)?;
+                    }
+                    BaseTarget::ClassTemplate(tmpl) => {
+                        let tmpl_name = ast.decls.get(tmpl).name();
+                        let Some(pat_def) = self.class_template_pattern_def(tmpl) else {
+                            return Err(rule::K_BASE_OPEN);
+                        };
+                        push_node(pat_def, Some(tmpl_name))?;
+                        for &pi_idx in ast.templates.partials_of(tmpl) {
+                            step(1);
+                            let Some(pi) = ast.templates.partial(pi_idx) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            let Some(pdef) = self.complete_record_def(pi.partial) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            push_node(pdef, Some(tmpl_name))?;
+                        }
+                        for &s in self.explicit_specs_of(tmpl).iter() {
+                            step(1);
+                            let Some(sdef) = self.complete_record_def(s) else {
+                                return Err(rule::K_BASE_OPEN);
+                            };
+                            push_node(sdef, Some(tmpl_name))?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(BaseHierarchy { nodes, injected_names })
+    }
+
+    /// True when checked name `name` appears in `root_def`'s closed base
+    /// hierarchy `h` (as a member table entry or injected-class-name).
+    /// Memoized per `(root_def, name, friends)`.
+    fn name_in_hierarchy(
+        &self,
+        root_def: DeclId,
+        h: &BaseHierarchy,
+        name: DeclName,
+        friends: Friends,
+    ) -> bool {
+        let key = (root_def, name, friends);
+        if let Some(&cached) = self.base_name_found.borrow().get(&key) {
+            return cached;
+        }
+        step(1);
+        let found = h.injected_names.contains(&name)
+            || h.nodes.iter().any(|&node| {
+                step(1);
+                !self.ast.lookup.lookup_local(node, name).is_empty()
+            });
+        self.base_name_found.borrow_mut().insert(key, found);
+        found
     }
 
     /// The types `d`'s signature writes, as written (sugared): a
@@ -3135,17 +4183,21 @@ impl<'a, 'c> View<'a, 'c> {
                 _ => return Err(rule::FORM),
             }
         }
-        self.classes_around_k(d)?;
+        let (classes, any_bases) = self.enclosing_classes_k(d)?;
         let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
-        self.declares_no_tag(d, lo, hi)?;
         let refs = &ast.written_refs;
         let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
             let first = index.all.partition_point(|&(at, _)| at < lo);
             index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
         });
+        let me = ast.first(d);
+        if any_bases {
+            let checked_names = self.collect_checked_names(d, me, &rows, &scan, opts.skip_span)?;
+            self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
+        }
+        self.declares_no_tag(d, moved, lo, hi, &classes, opts)?;
         let delta = self.delta_names();
         self.macro_elaborated_signature(d, place, moved, delta)?;
-        let me = ast.first(d);
         for (pos, id) in rows {
             step(1);
             if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
@@ -3194,6 +4246,90 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
+    /// Collects the unqualified written names in `rows` and unqualified
+    /// elaborated-type-specifiers of `d`'s signature (declaring ones included,
+    /// outside bodies, default arguments, `skip_span`, the declarator-id `me`,
+    /// and parameters local to `d`) that rule K′ must check against enclosing
+    /// classes' bases.
+    fn collect_checked_names(
+        &self,
+        d: DeclId,
+        me: DeclId,
+        rows: &[(u32, WrittenRefId)],
+        scan: &Scan,
+        skip_span: Option<(u32, u32)>,
+    ) -> Result<Vec<DeclName>, &'static str> {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let mut checked_names = Vec::new();
+        let mut push_name = |name: DeclName| {
+            if !checked_names.contains(&name) {
+                checked_names.push(name);
+            }
+        };
+        for &(pos, id) in rows {
+            if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+                continue;
+            }
+            if id.index() >= refs.len() {
+                return Err(rule::NO_TABLE);
+            }
+            let wref = refs.get(id);
+            if wref
+                .enclosing
+                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
+            {
+                continue;
+            }
+            let Some(entity) = wref.entity else { continue };
+            if ast.first(entity) == me || self.local_to(entity, d) {
+                continue;
+            }
+            if wref.qualifier.link() == QualLink::None
+                && wref.flags & crate::written_refs::REF_MEMBER == 0
+            {
+                push_name(ast.decls.get(wref.found.unwrap_or(entity)).name());
+            }
+        }
+        // Unqualified elaborated-type-specifiers (including declaring ones
+        // that have no written-reference row, and macro-expanded ones outside
+        // `rows`).
+        let elab_uses = self.layout_evidence().and_then(|table| self.elaborated_in(d, table));
+        if let Some((_, uses)) = elab_uses {
+            for &use_ in uses {
+                let pos = use_.site.to_raw();
+                if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
+                    || self.in_function_body(d, pos)
+                    || self.in_decl_default_arg(d, pos)
+                {
+                    continue;
+                }
+                push_name(use_.name);
+            }
+        } else if scan.value {
+            // Without `elaborated_in` evidence (e.g. an image-loaded unit or a
+            // non-plain-run declaration), a value expression inside the
+            // signature may contain an elaborated-type-specifier with no row.
+            return Err(rule::K_BASE_FOUND);
+        }
+        // Also include every unqualified elaborated tag seen by `written_scan`
+        // (covers image-loaded units and non-plain-run declarations where
+        // `elaborated_in` is absent).
+        for &tag in &scan.elab {
+            push_name(ast.decls.get(tag).name());
+        }
+        Ok(checked_names)
+    }
+
+    /// True when file position `pos` lies inside a default argument of
+    /// function declaration `d`.
+    fn in_decl_default_arg(&self, d: DeclId, pos: u32) -> bool {
+        let ast = self.ast;
+        ast.decls.function(d).is_some_and(|f| {
+            ast.lists.iter::<DeclId>(f.params).any(|p| self.in_default_arg(p, pos))
+        })
+    }
+
     /// Expanded tokens can live outside the written-reference interval
     /// of the signature. Check their elaborated decisions by invocation
     /// site, including a declaration that produced no reference row.
@@ -3227,26 +4363,245 @@ impl<'a, 'c> View<'a, 'c> {
     /// E2 (table A, `Elaborated`): an elaborated-type-specifier that
     /// declares its class (`void f(struct S*);`) has no written
     /// reference; written elsewhere it may name an existing class
-    /// instead ([basic.lookup.elab]): stable only by R0. A
+    /// instead ([basic.lookup.elab]): stable only by R0, except under
+    /// `Friends::Detached` (`FriendView`, WP-4086) when the declared name is
+    /// not in `ΔNames`, the enclosing classes have no bases or K′ already
+    /// cleared them, and the tag is not found anywhere in `P′`. A
     /// class-specifier inside the declaration (`typedef struct S {} X;`)
     /// always declares. A class of its namespace with no extent may be
     /// one.
-    fn declares_no_tag(&self, d: DeclId, lo: u32, hi: u32) -> Result<(), &'static str> {
+    fn declares_no_tag(
+        &self,
+        d: DeclId,
+        moved: bool,
+        lo: u32,
+        hi: u32,
+        classes: &[DeclId],
+        opts: StableOpts,
+    ) -> Result<(), &'static str> {
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         if self.extentless_tags().iter().any(|&(h, _)| h == home) {
             return Err(rule::E2);
         }
-        let Some(c) = ast.decls.lexical_ctx(d) else { return Ok(()) };
-        let spans = self.ctx_spans(c);
-        let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
-        for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
-            step(1);
-            if m != d && self.is_tag(m) && !ast.decls.get(m).misc().is_definition() {
+        let mut allowed_tags: Vec<DeclId> = Vec::new();
+        if let Some(table) = self.layout_evidence()
+            && let Some((_, uses)) = self.elaborated_in(d, table)
+        {
+            for &use_ in uses {
+                let ElaboratedOutcome::Declared(decl_tag) = use_.outcome else {
+                    continue;
+                };
+                let pos = use_.site.to_raw();
+                if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
+                    || self.in_function_body(d, pos)
+                    || self.in_decl_default_arg(d, pos)
+                {
+                    continue;
+                }
+                if opts.friends == Friends::Detached
+                    && self
+                        .allow_friend_declared_tag(d, moved, lo, hi, classes, table, use_, decl_tag)
+                {
+                    allowed_tags.push(decl_tag);
+                    continue;
+                }
                 return Err(rule::E2);
             }
         }
+        // Check `d`'s lexical context and any enclosing lexical context up to
+        // its namespace block (a friend inside a class declares an elaborated
+        // tag in the enclosing namespace block, not in the class).
+        let mut cur = ast.decls.lexical_ctx(d);
+        for _ in 0..CHAIN_BOUND {
+            let Some(c) = cur else { break };
+            let spans = self.ctx_spans(c);
+            let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
+            for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
+                step(1);
+                if m != d
+                    && self.is_tag(m)
+                    && !ast.decls.get(m).misc().is_definition()
+                    && !allowed_tags.contains(&m)
+                {
+                    return Err(rule::E2);
+                }
+            }
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                break;
+            }
+            cur = ast.decls.lexical_ctx(c);
+        }
         Ok(())
+    }
+
+    /// Whether friend declaration `d` (under `Friends::Detached`) may pass E2
+    /// for its declaring elaborated-type-specifier `use_`
+    /// (`ElaboratedOutcome::Declared(decl_tag)`), WP-4086.
+    ///
+    /// Returns `true` only when all three hold:
+    /// (i) `use_.name` is not in `ΔNames` (excluding `d`'s own moved carrier
+    ///     carrying `decl_tag`),
+    /// (ii) `d`'s enclosing classes have no bases or K′ already cleared them
+    ///      (`check_classes_k_bases`), and no enclosing class directly holds
+    ///      `use_.name` or is named `use_.name`,
+    /// (iii) `use_.name` is not found anywhere in `P′` (no other
+    ///       namespace-scope declaration of `use_.name` exists in the unit,
+    ///       `decl_tag` has no other redeclaration, and no other
+    ///       `ElaboratedUse` outside `[lo, hi]` declares `use_.name` or
+    ///       resolves to `decl_tag`).
+    #[allow(clippy::too_many_arguments)]
+    fn allow_friend_declared_tag(
+        &self,
+        d: DeclId,
+        moved: bool,
+        lo: u32,
+        hi: u32,
+        classes: &[DeclId],
+        table: &crate::written_refs::NsLayout,
+        use_: ElaboratedUse,
+        decl_tag: DeclId,
+    ) -> bool {
+        let ast = self.ast;
+        if self.layout
+            || use_.token.is_macro()
+            || classes.is_empty()
+            || !is_friend_decl(ast, d)
+            || ast.decls.get(decl_tag).kind() != DeclKind::CXXRecord
+            || ast.decls.get(decl_tag).misc().is_definition()
+        {
+            return false;
+        }
+        let name = use_.name;
+        if !self.declared_tag_not_in_delta(d, moved, name) {
+            return false;
+        }
+        for &c in classes {
+            step(1);
+            if ast.decls.get(c).name() == name || !ast.lookup.lookup_local(c, name).is_empty() {
+                return false;
+            }
+        }
+        let first_tag = ast.first(decl_tag);
+        step(1);
+        match self.ns_name_presence().get(&name).copied() {
+            Some(NsNamePresence::One(only)) if only == first_tag => {}
+            _ => return false,
+        }
+        if ast.redecls_of(decl_tag).any(|r| r != decl_tag) {
+            return false;
+        }
+        if let Some(indices) = table.by_name.get(&name) {
+            for &idx in indices {
+                step(1);
+                let other = table.uses[idx as usize];
+                let pos = other.site.to_raw();
+                if pos >= lo && pos <= hi {
+                    continue;
+                }
+                match other.outcome {
+                    ElaboratedOutcome::Declared(_) => return false,
+                    ElaboratedOutcome::Found { found, .. } => {
+                        if ast.first(ast.strip_shadow(found)) == first_tag {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// True when `name` is not in `ΔNames` (excluding `d`'s own moved carrier
+    /// class carrying `d`'s declared tag when `moved` is true).
+    fn declared_tag_not_in_delta(&self, d: DeclId, moved: bool, name: DeclName) -> bool {
+        let Some(delta) = self.delta_names() else {
+            return false;
+        };
+        if !delta.contains(&name) {
+            return true;
+        }
+        if !moved {
+            return false;
+        }
+        let ast = self.ast;
+        let anchor = ast.first(self.anchor(d));
+        if ast.decls.get(anchor).name() == name {
+            return false;
+        }
+        let adds = self.cf.add.iter().map(|&(at, item)| (Carry::AddedTo(self.norm(at)), item));
+        let removes = self.cf.remove.iter().map(|&(_, item)| (Carry::Removed, item));
+        let mut usings_seen: HashSet<DeclId> = HashSet::new();
+        for (carry, item) in adds.chain(removes) {
+            step(1);
+            let raw = self.using_of(item).unwrap_or(item);
+            if ast.first(raw) == anchor {
+                continue;
+            }
+            if matches!(
+                ast.decls.get(item).kind(),
+                DeclKind::UsingDirective | DeclKind::NamespaceAlias
+            ) {
+                return false;
+            }
+            let mut names = Vec::new();
+            match self.using_of(item) {
+                Some(u) if !usings_seen.insert(u) => {}
+                Some(u) => {
+                    names.push(ast.decls.get(u).name());
+                    names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
+                }
+                None => {
+                    if !self.carried_names(item, &mut names, carry) {
+                        return false;
+                    }
+                }
+            }
+            for &n in &names {
+                if n == name {
+                    return false;
+                }
+                if let crate::names::DeclNameView::DeductionGuide(t) = ast.names.view(n)
+                    && ast.decls.get(t).name() == name
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Lazy map of distinct canonical entities appearing in namespace-scope
+    /// lookup tables of the unit, by `DeclName` (WP-4086).
+    fn ns_name_presence(&self) -> &HashMap<DeclName, NsNamePresence> {
+        let ast = self.ast;
+        self.ns_name_presence.get_or_init(|| {
+            let mut map: HashMap<DeclName, NsNamePresence> = HashMap::new();
+            for (ctx, name) in ast.lookup.keys() {
+                if !matches!(
+                    ast.decls.get(ctx).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::TranslationUnit
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                ) {
+                    continue;
+                }
+                for e in ast.lookup.lookup_local(ctx, name).iter() {
+                    let first = ast.first(e);
+                    map.entry(name)
+                        .and_modify(|slot| {
+                            if let NsNamePresence::One(prev) = *slot
+                                && prev != first
+                            {
+                                *slot = NsNamePresence::Many;
+                            }
+                        })
+                        .or_insert(NsNamePresence::One(first));
+                }
+            }
+            map
+        })
     }
 
     /// Table A for written reference `wref` of a signature, found entity
@@ -5186,7 +6541,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         accept: &dyn Fn(NsRef) -> bool,
         friends: Friends,
         f: &mut dyn FnMut(NsRef, NsHeld),
@@ -5341,7 +6696,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         usings: &RefCell<Vec<DeclId>>,
         accept: &dyn Fn(NsRef) -> bool,
         f: &mut dyn FnMut(NsRef, NsHeld),
@@ -5376,6 +6731,7 @@ impl<'a, 'c> View<'a, 'c> {
             if ast.decls.get(r).name() == name
                 && self.parent(NsRef::Real(r)) == Some(p)
                 && let Some(held) = self.holds(p, x)
+                && self.rehome_before(r, limit)
                 && self.visible(r, limit)
             {
                 let item = NsRef::Real(ast.latest(r));
@@ -5389,7 +6745,7 @@ impl<'a, 'c> View<'a, 'c> {
                 && let Some(held) = self.holds(self.norm(n.parent), x)
             {
                 let item = NsRef::New(i as u32);
-                if accept(item) {
+                if accept(item) && self.new_ns_before(item, limit) {
                     f(item, held);
                 }
             }
@@ -5405,7 +6761,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         usings: &RefCell<Vec<DeclId>>,
         accept: &dyn Fn(NsRef) -> bool,
         friends: Friends,
@@ -5463,9 +6819,7 @@ impl<'a, 'c> View<'a, 'c> {
                             step(1);
                             ast.decls.get(s).name() == name
                         });
-                    if named && (limit.is_some() || self.unplaced.get()) {
-                        self.refuse(NsViewError::Unanswerable(ud));
-                    } else if named && !usings.borrow().contains(&ud) {
+                    if named && self.added_before(ud, limit) && !usings.borrow().contains(&ud) {
                         usings.borrow_mut().push(ud);
                         self.using_set(ud, name, t, accept, f);
                     }
@@ -5476,12 +6830,11 @@ impl<'a, 'c> View<'a, 'c> {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ if ast.decls.get(d).name() != name => {}
+                _ if !self.added_before(d, limit) => {}
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if limit.is_some()
-                    || self.unplaced.get()
-                    || self.partial_move(d, friends)
+                _ if self.partial_move(d, friends)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -5673,7 +7026,7 @@ impl<'a, 'c> View<'a, 'c> {
         let saved_fail = self.fail.take();
         let saved_cut = self.cut.replace(false);
         self.using_stack.borrow_mut().push(u);
-        let r = self.lookup(tns, name, &|_| true, limit, false);
+        let r = self.lookup(tns, name, &|_| true, limit.map(LookupLimit::Decl), false);
         self.using_stack.borrow_mut().pop();
         let inner = self.fail.replace(saved_fail);
         self.cut.set(saved_cut || self.cut.get());
@@ -6218,7 +7571,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// declarations (else `None`: the unit's tables). Under a non-empty
     /// view a directive whose written name the view may change is a
     /// refusal ([`NsViewError::Unanswerable`]).
-    fn edges(&self, x: NsRef, limit: Option<DeclId>, f: &mut dyn FnMut(NsRef, Option<DeclId>)) {
+    fn edges(
+        &self,
+        x: NsRef,
+        limit: Option<LookupLimit>,
+        f: &mut dyn FnMut(NsRef, Option<DeclId>),
+    ) {
         let mut seen: HashSet<NsRef> = HashSet::new();
         self.edges_all(x, limit, &mut |t, d, _| {
             if seen.insert(t) {
@@ -6234,7 +7592,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn edges_all(
         &self,
         x: NsRef,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         f: &mut dyn FnMut(NsRef, Option<DeclId>, bool),
     ) {
         let ast = self.ast;
@@ -6246,7 +7604,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             return;
         }
-        let before = |d: DeclId| limit.is_none_or(|l| self.precedes(d, l));
+        let before = |d: DeclId| limit.is_none_or(|l| self.before_limit(d, l));
         let mut holders = vec![x];
         holders.extend(self.inline_set(x));
         let mut decls: Vec<DeclId> = Vec::new();
@@ -6277,16 +7635,15 @@ impl<'a, 'c> View<'a, 'c> {
         for i in positions {
             let (t, d) = self.cf.add[i as usize];
             if ast.decls.get(d).kind() == DeclKind::UsingDirective {
-                if limit.is_some() || self.unplaced.get() {
-                    // Where it goes relative to the using-declaration
-                    // being recomputed is not given.
-                    self.refuse(NsViewError::Unanswerable(d));
-                } else if !self.added_directive_same(d, self.norm(t)) {
+                if !self.added_before(d, limit) {
+                    continue;
+                }
+                if self.added_directive_same(d, self.norm(t)) {
+                    decls.push(d);
+                } else {
                     // Its written name, looked up from its new place,
                     // may name another namespace (or none).
                     self.refuse(NsViewError::Unanswerable(d));
-                } else {
-                    decls.push(d);
                 }
             }
         }
@@ -6303,7 +7660,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// `target`.
     /// Indexed once per `(x, limit)` per query, so a lookup reaching
     /// many namespaces through `x`'s directives stays linear.
-    fn directive_for(&self, x: NsRef, target: NsRef, limit: Option<DeclId>) -> Option<DeclId> {
+    fn directive_for(&self, x: NsRef, target: NsRef, limit: Option<LookupLimit>) -> Option<DeclId> {
         if let Some(index) = self.dir_index.borrow().get(&(x, limit)) {
             return index.get(&target).copied().flatten();
         }
@@ -6354,7 +7711,7 @@ impl<'a, 'c> View<'a, 'c> {
         n: NsRef,
         name: DeclName,
         accept: &dyn Fn(NsRef) -> bool,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         routes: bool,
     ) -> NsLookup {
         self.lookup_with(n, name, accept, limit, routes, Friends::Attached)
@@ -6366,7 +7723,7 @@ impl<'a, 'c> View<'a, 'c> {
         n: NsRef,
         name: DeclName,
         accept: &dyn Fn(NsRef) -> bool,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         routes: bool,
         friends: Friends,
     ) -> NsLookup {

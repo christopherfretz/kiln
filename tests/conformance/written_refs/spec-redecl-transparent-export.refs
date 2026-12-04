@@ -1,0 +1,40 @@
+spec-redecl-transparent-export.cppm:5:44-5:45  type  'T' -> T@spec-redecl-transparent-export.cppm:5:20 in=first@spec-redecl-transparent-export.cppm:5:53
+spec-redecl-transparent-export.cppm:5:72-5:77  expr  'first' -> first@spec-redecl-transparent-export.cppm:5:53 in=n::block@spec-redecl-transparent-export.cppm:5:38
+spec-redecl-transparent-export.cppm:5:78-5:83  member  'value' -> (dependent) in=n::block@spec-redecl-transparent-export.cppm:5:38
+spec-redecl-transparent-export.cppm:5:78-5:83  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::block<Arg>@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:7:53-7:54  type  'T' -> T@spec-redecl-transparent-export.cppm:7:25 in=first@spec-redecl-transparent-export.cppm:7:62
+spec-redecl-transparent-export.cppm:7:81-7:86  expr  'first' -> first@spec-redecl-transparent-export.cppm:7:62 in=n::singleton@spec-redecl-transparent-export.cppm:7:43
+spec-redecl-transparent-export.cppm:7:87-7:92  member  'value' -> (dependent) in=n::singleton@spec-redecl-transparent-export.cppm:7:43
+spec-redecl-transparent-export.cppm:7:87-7:92  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:11:44-11:45  type  'T' -> T@spec-redecl-transparent-export.cppm:11:20 in=second@spec-redecl-transparent-export.cppm:11:53
+spec-redecl-transparent-export.cppm:11:73-11:79  expr  'second' -> second@spec-redecl-transparent-export.cppm:11:53 in=n::block@spec-redecl-transparent-export.cppm:11:38
+spec-redecl-transparent-export.cppm:11:80-11:85  member  'value' -> (dependent) in=n::block@spec-redecl-transparent-export.cppm:11:38
+spec-redecl-transparent-export.cppm:11:80-11:85  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::block<Arg>@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:11:38-11:43  redecl  'block' -> n::block@spec-redecl-transparent-export.cppm:5:38 in=n::block@spec-redecl-transparent-export.cppm:11:38
+spec-redecl-transparent-export.cppm:13:53-13:54  type  'T' -> T@spec-redecl-transparent-export.cppm:13:25 in=second@spec-redecl-transparent-export.cppm:13:62
+spec-redecl-transparent-export.cppm:13:82-13:88  expr  'second' -> second@spec-redecl-transparent-export.cppm:13:62 in=n::singleton@spec-redecl-transparent-export.cppm:13:43
+spec-redecl-transparent-export.cppm:13:89-13:94  member  'value' -> (dependent) in=n::singleton@spec-redecl-transparent-export.cppm:13:43
+spec-redecl-transparent-export.cppm:13:89-13:94  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:13:43-13:52  redecl  'singleton' -> n::singleton@spec-redecl-transparent-export.cppm:7:43 in=n::singleton@spec-redecl-transparent-export.cppm:13:43
+spec-redecl-transparent-export.cppm:16:42-16:43  type  'T' -> T@spec-redecl-transparent-export.cppm:16:18 in=third@spec-redecl-transparent-export.cppm:16:51
+spec-redecl-transparent-export.cppm:16:70-16:75  expr  'third' -> third@spec-redecl-transparent-export.cppm:16:51 in=n::block@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:76-16:81  member  'value' -> (dependent) in=n::block@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:76-16:81  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::block<Arg>@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:92-16:97  expr  'third' -> third@spec-redecl-transparent-export.cppm:16:51 in=n::block@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:98-16:103  member  'value' -> (dependent) in=n::block@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:98-16:103  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::block<Arg>@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:16:36-16:41  redecl  'block' -> n::block@spec-redecl-transparent-export.cppm:5:38 in=n::block@spec-redecl-transparent-export.cppm:16:36
+spec-redecl-transparent-export.cppm:17:46-17:47  type  'T' -> T@spec-redecl-transparent-export.cppm:17:18 in=third@spec-redecl-transparent-export.cppm:17:55
+spec-redecl-transparent-export.cppm:17:74-17:79  expr  'third' -> third@spec-redecl-transparent-export.cppm:17:55 in=n::singleton@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:80-17:85  member  'value' -> (dependent) in=n::singleton@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:80-17:85  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:96-17:101  expr  'third' -> third@spec-redecl-transparent-export.cppm:17:55 in=n::singleton@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:102-17:107  member  'value' -> (dependent) in=n::singleton@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:102-17:107  member  'value' -> Arg::value@spec-redecl-transparent-export.cppm:2:25 spec=n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36
+spec-redecl-transparent-export.cppm:17:36-17:45  redecl  'singleton' -> n::singleton@spec-redecl-transparent-export.cppm:7:43 in=n::singleton@spec-redecl-transparent-export.cppm:17:36
+8:15-8:16  nns  'n' -> n@spec-redecl-transparent-export.cppm:3:11 in=static_assert@8:1 routes=ord(::->n@spec-redecl-transparent-export.cppm:15:11)
+8:18-8:23  expr  'block' -> n::block<Arg>@spec-redecl-transparent-export.cppm:16:36 found=n::block@spec-redecl-transparent-export.cppm:16:36 q=8:15 in=static_assert@8:1 routes=qual(n@spec-redecl-transparent-export.cppm:3:11->n::block@spec-redecl-transparent-export.cppm:16:36)
+8:24-8:27  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1
+8:39-8:40  nns  'n' -> n@spec-redecl-transparent-export.cppm:3:11 in=static_assert@8:1 routes=ord(::->n@spec-redecl-transparent-export.cppm:15:11)
+8:42-8:51  expr  'singleton' -> n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36 found=n::singleton@spec-redecl-transparent-export.cppm:17:36 q=8:39 in=static_assert@8:1 routes=qual(n@spec-redecl-transparent-export.cppm:3:11->n::singleton@spec-redecl-transparent-export.cppm:17:36)
+8:52-8:55  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1

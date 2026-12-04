@@ -142,7 +142,8 @@ pub fn dump_to_string(ast: &Ast, opts: &DumpOptions<'_>) -> String {
 /// field initializer
 /// and the default argument a `CXXDefaultInitExpr` or a
 /// `CXXDefaultArgExpr` stands for (they are walked at their declaration,
-/// or are an instantiation's). What is left is the code as written,
+/// or are an instantiation's), nor are defaults inherited by a written
+/// explicit specialization of a member. What is left is the code as written,
 /// with the implicit expressions sema built for it (spec/ast.md
 /// §18.11.1's join test, WP-2326).
 pub fn for_each_written_expr(
@@ -150,7 +151,7 @@ pub fn for_each_written_expr(
     opts: &DumpOptions<'_>,
     mut f: impl FnMut(ExprId, Option<ExprId>),
 ) {
-    let d = Dumper::new(ast, opts, io::sink());
+    let d = Dumper::new(ast, opts, io::sink()).written_only();
     let mut todo = vec![(Node::Decl(ast.tu), None)];
     let mut seen = std::collections::HashSet::new();
     let mut kids = Vec::new();
@@ -214,7 +215,7 @@ pub fn for_each_written_expr(
 /// the nodes clang's dump prints under the same declarations.
 pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
     let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
-    let d = Dumper::new(ast, &opts, io::sink());
+    let d = Dumper::new(ast, &opts, io::sink()).written_only();
     let mut out = Vec::new();
     let mut seen_exprs = kiln_source::fx::FxHashSet::default();
     let mut seen_decls = kiln_source::fx::FxHashSet::default();
@@ -270,7 +271,7 @@ pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
 /// `CXXExpansionStmt`s (not their desugared `prelude` / `expansions`).
 pub fn written_stmts(ast: &Ast) -> Vec<StmtId> {
     let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
-    let mut d = Dumper::new(ast, &opts, io::sink());
+    let mut d = Dumper::new(ast, &opts, io::sink()).written_only();
     d.keep_expr_stmts = true;
     let mut out = Vec::new();
     let mut seen_stmts = kiln_source::fx::FxHashSet::default();
@@ -408,6 +409,8 @@ struct Dumper<'a, W> {
     /// Keep `StmtKind::ExprStmt` as `Node::Stmt` instead of eliding it to its
     /// expression (used only by [`written_stmts`]).
     keep_expr_stmts: bool,
+    /// The source-only walks omit defaults inherited by specializations.
+    written_only: bool,
 }
 
 /// The deepest line printed; deeper children are cut (a backstop against
@@ -433,6 +436,8 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 plain_ast: false,
                 exact_floats: false,
                 basename_locations: false,
+                pos_observer: None,
+                unnamed_locs: None,
             },
             opts,
             out,
@@ -443,7 +448,13 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             path: Vec::new(),
             uses: Vec::new(),
             keep_expr_stmts: false,
+            written_only: false,
         }
+    }
+
+    fn written_only(mut self) -> Self {
+        self.written_only = true;
+        self
     }
 
     // -------------------------------------------------------------------
@@ -461,6 +472,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             && let (Some(sm), Some(main)) = (self.opts.sources, self.opts.main_file)
             && n.loc().is_valid()
         {
+            #[expect(clippy::disallowed_methods, reason = "position: ast dump output")]
             return sm.line_col(n.loc()).is_none_or(|lc| lc.file == main);
         }
         true
@@ -876,6 +888,30 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
     }
 
+    /// [temp.expl.spec]: a written specialization of a member of an
+    /// instantiated class inherits its default from the in-class member.
+    /// The first declaration's parameter still advertises the default
+    /// even if only the written redeclaration has materialized it.
+    fn inherited_member_spec_default(&self, param: DeclId, index: u16) -> bool {
+        let ast = self.ast;
+        let Some(owner) = ast.decls.get(param).ctx() else { return false };
+        let member = ast.first(owner);
+        if member == owner
+            || !ast
+                .member_spec_info(member)
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+        {
+            return false;
+        }
+        let Some(f) = ast.decls.function(member) else { return false };
+        ast.lists
+            .at::<DeclId>(f.params, usize::from(index))
+            .and_then(|p| ast.decls.param(p))
+            .is_some_and(|p| {
+                p.default_arg.is_some() || p.flags & ParamData::DEFAULT_ARG_PENDING != 0
+            })
+    }
+
     fn decl_children(&self, d: DeclId, kids: &mut Vec<(Node, Option<&'static str>)>) {
         let ast = self.ast;
         let decls = &ast.decls;
@@ -920,7 +956,11 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 kids.push((Node::Expr(e), None));
             }
         } else if let Some(p) = decls.param(d) {
-            expr(p.default_arg);
+            if let Some(e) = p.default_arg
+                && (!self.written_only || !self.inherited_member_spec_default(d, p.index))
+            {
+                expr(Some(e));
+            }
         } else if let Some(f) = decls.field(d) {
             expr(f.bit_width);
             expr(f.init);
@@ -1386,6 +1426,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
 
     /// `L:C` in the main file, `file:L:C` elsewhere, `<invalid>` if the
     /// location cannot be resolved.
+    #[expect(clippy::disallowed_methods, reason = "position: ast dump output")]
     fn plain_loc(&mut self, sm: &SourceManager, loc: Loc) {
         let Some(p) = sm.presumed_line_col(loc) else {
             self.line.push_str("<invalid>");
@@ -2338,6 +2379,29 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
     }
 
+    /// clang's `AvailabilityAttr` arguments: the platform, the three
+    /// versions (`0` for none), `Unavailable`, the message, `Strict`, the
+    /// replacement and the priority (WP-4306).
+    fn availability_args(&mut self, node: &crate::attr::AttrNode) {
+        use crate::availability::Availability;
+        let Some(av) = Availability::of_list(&self.ast.lists, node.b) else { return };
+        let syms = self.ast.symbols();
+        let text = |s: Option<kiln_source::symbol::Symbol>| s.map_or("", |s| syms.as_str(s));
+        let platform = syms.as_str(kiln_source::symbol::Symbol::from_index(node.a));
+        let _ = write!(
+            self.line,
+            " {platform} {} {} {}{} \"{}\"{} \"{}\" {}",
+            av.introduced,
+            av.deprecated,
+            av.obsoleted,
+            if av.unavailable { " Unavailable" } else { "" },
+            text(av.message),
+            if av.strict { " Strict" } else { "" },
+            text(av.replacement),
+            u8::from(node.flags & crate::attr::AttrNode::AVAIL_PRAGMA != 0),
+        );
+    }
+
     fn attr_line(&mut self, a: AttrId) {
         let node = *self.ast.attrs.get(a);
         if let Some(name) = attrs::class_name(&node) {
@@ -2355,6 +2419,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
         if node.flags & 1 != 0 {
             self.line.push_str(" Implicit");
+        }
+        if node.kind == AttrKind::AVAILABILITY {
+            self.availability_args(&node);
         }
         if node.kind == AttrKind::ASM_LABEL
             && let Some(l) = StringLitId::from_raw(node.a)
@@ -2379,6 +2446,15 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 self.line.push_str(" section");
             }
             self.line.push_str(" \"");
+            self.line.push_str(&String::from_utf8_lossy(self.ast.strings.bytes(l)));
+            self.line.push('"');
+        }
+        if node.kind == AttrKind::ERROR
+            && let Some(l) = StringLitId::from_raw(node.a)
+        {
+            // clang names the spelling, then the message.
+            let warning = node.flags & crate::attr::AttrNode::ERROR_IS_WARNING != 0;
+            self.line.push_str(if warning { " warning \"" } else { " error \"" });
             self.line.push_str(&String::from_utf8_lossy(self.ast.strings.bytes(l)));
             self.line.push('"');
         }

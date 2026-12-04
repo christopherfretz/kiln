@@ -279,6 +279,20 @@ impl Oven {
     /// `EvaluatingDecl`), so its initialized members can be read.
     pub(crate) fn bind_object(&mut self, g: u32, p: u64) {
         self.unbind_object();
+        // Any provisional global already resolved in this evaluation (e.g.
+        // inside a nested `unbound` initializer against `g`'s placeholder)
+        // must re-resolve so it observes `g`'s bound object under construction.
+        for &pg in &self.provisional {
+            if pg != g && matches!(self.globals[pg as usize].state, GState::Resolved(_)) {
+                self.globals[pg as usize].state = GState::Unresolved;
+            }
+        }
+        for t in self.run.provisional_lets.drain() {
+            self.lets.remove(&t);
+        }
+        for c in self.run.provisional_thawed.drain() {
+            self.thawed.remove(&c);
+        }
         let prev = std::mem::replace(&mut self.globals[g as usize].state, GState::Bound(p));
         self.bound_obj = Some((g, prev));
     }
@@ -290,7 +304,150 @@ impl Oven {
         let st = &mut self.globals[g as usize].state;
         let GState::Bound(p) = *st else { return None };
         *st = prev;
+        self.clear_bound_tainted();
         Some((g, p))
+    }
+
+    /// O(1) membership test for [`Oven::provisional`].
+    #[inline]
+    pub(crate) fn is_provisional(&self, g: u32) -> bool {
+        !self.run.provisional_set.is_empty() && self.run.provisional_set.contains(&g)
+    }
+
+    /// Marks global `g` provisional in O(1), keeping [`Oven::provisional`]
+    /// deduplicated in insertion order.
+    #[inline]
+    pub(crate) fn mark_provisional(&mut self, g: u32) {
+        if self.run.provisional_set.insert(g) {
+            self.provisional.push(g);
+        }
+    }
+
+    /// Resets every provisional global back to `GState::Unresolved` and clears
+    /// both [`Oven::provisional`] and its O(1) membership set.
+    pub(crate) fn clear_provisional_globals(&mut self) {
+        for g in self.provisional.drain(..) {
+            self.globals[g as usize].state = GState::Unresolved;
+        }
+        self.run.provisional_set.clear();
+    }
+
+    /// Invalidates static entries whose thawed bytes hold a pointer into a
+    /// `GState::Bound` stack object.
+    pub(crate) fn clear_bound_tainted(&mut self) {
+        for g in self.run.bound_tainted.drain() {
+            if matches!(self.globals[g as usize].state, GState::Resolved(_)) {
+                self.globals[g as usize].state = GState::Unresolved;
+            }
+        }
+        for t in self.run.bound_tainted_lets.drain() {
+            self.lets.remove(&t);
+        }
+        for c in self.run.bound_tainted_thawed.drain() {
+            self.thawed.remove(&c);
+        }
+    }
+
+    /// Drops transient `lets` and `thawed` cache entries that observed an
+    /// ephemeral pointer, and resets thaw-wave tracking at evaluation rest.
+    pub(crate) fn clear_provisional_caches(&mut self) {
+        self.clear_bound_tainted();
+        for t in self.run.provisional_lets.drain() {
+            self.lets.remove(&t);
+        }
+        for c in self.run.provisional_thawed.drain() {
+            self.thawed.remove(&c);
+        }
+        self.run.thaw_depth = 0;
+        self.run.thaw_ephemeral = false;
+        self.run.thaw_bound = false;
+        self.run.thaw_globals.clear();
+        self.run.thaw_lets.clear();
+        self.run.thaw_consts.clear();
+    }
+
+    /// Whether global `g` at address `p` is currently ephemeral (a `Bound`
+    /// stack object, a `RESOLVING` placeholder, or a provisional global) and
+    /// whether it carries a `Bound` stack pointer.
+    #[inline]
+    pub(crate) fn is_ephemeral_global(&self, g: u32, p: u64) -> (bool, bool) {
+        match self.globals[g as usize].state {
+            GState::Bound(_) => (true, true),
+            GState::Unresolved => (true, false),
+            GState::Resolved(_) => {
+                let bound =
+                    !self.run.bound_tainted.is_empty() && self.run.bound_tainted.contains(&g);
+                let eph = bound
+                    || self.is_provisional(g)
+                    || (!self.run.nesting_provisional.is_empty()
+                        && self.run.nesting_provisional.contains_key(&g))
+                    || self
+                        .mem
+                        .alloc_any(Ptr::decode(p))
+                        .is_some_and(|a| a.flags & flags::RESOLVING != 0);
+                (eph, bound)
+            }
+        }
+    }
+
+    #[inline]
+    fn note_thaw_ephemeral(&mut self, bound: bool) {
+        if self.run.thaw_depth > 0 {
+            self.run.thaw_ephemeral = true;
+            if bound {
+                self.run.thaw_bound = true;
+            }
+        }
+    }
+
+    #[inline]
+    fn begin_thaw_wave(&mut self) {
+        self.run.thaw_depth += 1;
+    }
+
+    fn end_thaw_wave(&mut self) {
+        debug_assert!(self.run.thaw_depth > 0);
+        self.run.thaw_depth -= 1;
+        if self.run.thaw_depth != 0 {
+            return;
+        }
+        let eph = std::mem::take(&mut self.run.thaw_ephemeral);
+        let bound = std::mem::take(&mut self.run.thaw_bound);
+        if eph {
+            if bound {
+                self.run.impure += 1;
+            }
+            let mut globals = std::mem::take(&mut self.run.thaw_globals);
+            for g in globals.drain(..) {
+                self.mark_provisional(g);
+                if bound {
+                    self.run.bound_tainted.insert(g);
+                }
+            }
+            self.run.thaw_globals = globals;
+            for t in self.run.thaw_lets.drain(..) {
+                self.run.provisional_lets.insert(t);
+                if bound {
+                    self.run.bound_tainted_lets.insert(t);
+                }
+            }
+            for c in self.run.thaw_consts.drain(..) {
+                self.run.provisional_thawed.insert(c);
+                if bound {
+                    self.run.bound_tainted_thawed.insert(c);
+                }
+            }
+        } else {
+            for g in self.run.thaw_globals.drain(..) {
+                if (self.run.provisional_set.is_empty() || !self.run.provisional_set.contains(&g))
+                    && !self.run.nesting_provisional.contains_key(&g)
+                {
+                    self.globals[g as usize].slot = 0;
+                }
+            }
+            self.run.thaw_lets.clear();
+            self.run.thaw_consts.clear();
+        }
     }
 
     /// Runs `f`, a separate evaluation started while another one's
@@ -1821,13 +1978,15 @@ impl Oven {
         {
             return p;
         }
+        self.begin_thaw_wave();
         let kind = match self.globals[g as usize].kind {
             // A fold outside a constant context reads the enclosing
             // variable, as clang's codegen folds `(&ca)->v` in the body.
             // Either resolution is provisional, so the next evaluation
             // resolves it afresh.
             GKind::Capture(d, ty) => {
-                self.provisional.push(g);
+                self.mark_provisional(g);
+                self.note_thaw_ephemeral(false);
                 if self.run.fold_outer && self.ctx_depth == 1 {
                     self.run.impure += 1;
                     self.run.rejected |= crate::FoldFlags::LAX_READ;
@@ -1839,7 +1998,8 @@ impl Oven {
             // As a by-copy capture: a fold outside a constant context
             // reads the variable, as before (codegen's fold of the body).
             GKind::Unrepresentable(d) => {
-                self.provisional.push(g);
+                self.mark_provisional(g);
+                self.note_thaw_ephemeral(false);
                 if self.run.fold_outer && self.ctx_depth == 1 {
                     self.run.impure += 1;
                     self.run.rejected |= crate::FoldFlags::LAX_READ;
@@ -1899,7 +2059,8 @@ impl Oven {
                     }
                 };
                 if provisional {
-                    self.provisional.push(g);
+                    self.mark_provisional(g);
+                    self.note_thaw_ephemeral(false);
                 }
                 p
             }
@@ -1911,6 +2072,7 @@ impl Oven {
             self.globals[g as usize].state = GState::Unresolved;
             self.run.nesting_provisional.remove(&g);
             self.run.impure += 1;
+            self.note_thaw_ephemeral(false);
         } else if self.run.nesting_hits != nesting_hits0 {
             // A `MAX_NESTING` cutoff happened during resolution: keep the
             // resolved object provisional at `entry_nesting` (preserving its
@@ -1920,12 +2082,19 @@ impl Oven {
             self.globals[g as usize].state = GState::Resolved(p);
             self.run.nesting_provisional.insert(g, entry_nesting);
             self.run.impure += 1;
+            self.note_thaw_ephemeral(false);
         } else {
             self.run.nesting_provisional.remove(&g);
             if let GState::Unresolved = self.globals[g as usize].state {
                 self.globals[g as usize].state = GState::Resolved(p);
             }
         }
+        if matches!(kind, GKind::Var(_))
+            && matches!(self.globals[g as usize].state, GState::Resolved(_))
+        {
+            self.run.thaw_globals.push(g);
+        }
+        self.end_thaw_wave();
         p
     }
 
@@ -1961,6 +2130,7 @@ impl Oven {
         if let Some(&p) = self.lets.get(&t) {
             return p;
         }
+        self.begin_thaw_wave();
         let ast = b.ast();
         let q = ast.decls.get(t).ty().unwrap_or(QualType::INT);
         let l = ast.decls.lifetime_extended(t).copied();
@@ -1986,6 +2156,11 @@ impl Oven {
                 }
         });
         let value = l.and_then(|l| l.value);
+        let evaluating_ext = value.is_none()
+            && l.is_some_and(|l| {
+                matches!(var_info(ast, l.extending).state, VarEvalState::Evaluating)
+                    || self.run.object.is_some_and(|o| ast.first(o) == ast.first(l.extending))
+            });
         let ty = self.types.intern(b, q);
         let size = self.types.size(ty);
         let hu = self.static_flags(ty);
@@ -1999,6 +2174,11 @@ impl Oven {
             _ => self.mem.alloc_static(ty, size, flags::EXTERNAL | flags::CONST, Origin::Let(t)),
         };
         self.lets.insert(t, p);
+        if evaluating_ext {
+            self.note_thaw_ephemeral(false);
+        }
+        self.run.thaw_lets.push(t);
+        self.end_thaw_wave();
         p
     }
 
@@ -2194,21 +2374,20 @@ impl Oven {
         // of an initializer that reads another lax variable.
         if let VarEvalState::Value(cv) = info.state {
             let ty = self.types.intern(b, info.ty);
-            let size = self.types.size(ty);
             let mut fl = flags::EXTERNAL | flags::CONST | self.static_flags(ty);
             let rej = b.ast().var_eval_rejected(d);
             if rej != 0 {
                 fl |= u16::from(rej) << flags::REJECTED_SHIFT;
             }
-            let p =
-                self.mem.alloc_static_in(ty, size, fl, Origin::External(d), crate::mem::LAX_READ);
+            let p = self.global_obj_for(g, ty, fl, d, crate::mem::LAX_READ);
             self.globals[g as usize].state = GState::Resolved(p);
             self.thaw_into(b, cv, p, top);
             return p;
         }
         if info.state == VarEvalState::Evaluating {
             // Mid-initialization: kept for this evaluation only.
-            self.provisional.push(g);
+            self.mark_provisional(g);
+            self.note_thaw_ephemeral(false);
         }
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
@@ -2217,10 +2396,37 @@ impl Oven {
         p
     }
 
-    /// A static object of type `ty` for global `d`.
-    fn global_obj(&mut self, ty: OTy, fl: u16, d: DeclId) -> u64 {
+    /// A backed static object of type `ty` for global `g` (`d`), reusing its
+    /// placeholder/provisional slot when one exists outside a trial so
+    /// re-resolving a provisional global neither leaks static storage nor
+    /// changes its address.
+    fn global_obj_for(&mut self, g: u32, ty: OTy, fl: u16, d: DeclId, frame: u32) -> u64 {
         let size = self.types.size(ty);
-        self.mem.alloc_static(ty, size, fl, Origin::Global(d))
+        let origin =
+            if frame == crate::mem::LAX_READ { Origin::External(d) } else { Origin::Global(d) };
+        let slot = self.globals[g as usize].slot;
+        if slot != 0 && !self.mem.in_trial() {
+            let p = Ptr::decode(slot);
+            if let Ok(a) = self.mem.alloc_of(p)
+                && a.base != UNBACKED
+                && u64::from(a.size) == size
+                && a.ty == ty
+            {
+                let base = u64::from(a.base);
+                let a = self.mem.alloc_of_mut(p);
+                a.flags = fl;
+                a.origin = origin;
+                a.frame = frame;
+                self.mem.stat.set_init(base, size, false);
+                self.mem.stat.set_ptr(base, size, false);
+                return slot;
+            }
+        }
+        let p = self.mem.alloc_static_in(ty, size, fl, origin, frame);
+        if self.sess.is_none() && !self.mem.in_trial() {
+            self.globals[g as usize].slot = p;
+        }
+        p
     }
 
     fn resolve_var_in(
@@ -2244,7 +2450,7 @@ impl Oven {
                 if rej != 0 {
                     fl |= u16::from(rej) << flags::REJECTED_SHIFT;
                 }
-                let p = self.global_obj(ty, fl, d);
+                let p = self.global_obj_for(g, ty, fl, d, 0);
                 self.globals[g as usize].state = GState::Resolved(p);
                 self.thaw_into(b, cv, p, top);
                 p
@@ -2266,8 +2472,15 @@ impl Oven {
                 // Mid-initialization: kept for this evaluation only (an
                 // automatic variable has no `eval_inner` placeholder to
                 // restore; WP-465).
-                self.provisional.push(g);
-                self.global_obj(ty, flags::CONST | flags::RESOLVING | (hu & flags::HAS_UNION), d)
+                self.mark_provisional(g);
+                self.note_thaw_ephemeral(false);
+                self.global_obj_for(
+                    g,
+                    ty,
+                    flags::CONST | flags::RESOLVING | (hu & flags::HAS_UNION),
+                    d,
+                    0,
+                )
             }
             VarEvalState::NotEvaluated => {
                 let Some(init) = info.init else { return self.external(b, ty, d) };
@@ -2421,9 +2634,25 @@ impl Oven {
             crate::host::HostMode::Speculative
         };
         let nesting_hits0 = self.run.nesting_hits;
+        let saved_thaw = (
+            std::mem::take(&mut self.run.thaw_depth),
+            std::mem::take(&mut self.run.thaw_ephemeral),
+            std::mem::take(&mut self.run.thaw_bound),
+            std::mem::take(&mut self.run.thaw_globals),
+            std::mem::take(&mut self.run.thaw_lets),
+            std::mem::take(&mut self.run.thaw_consts),
+        );
         let host = self.host_enter(mode);
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
         self.host_leave(host);
+        (
+            self.run.thaw_depth,
+            self.run.thaw_ephemeral,
+            self.run.thaw_bound,
+            self.run.thaw_globals,
+            self.run.thaw_lets,
+            self.run.thaw_consts,
+        ) = saved_thaw;
         let inner_heap_allocs = self.mem.heap_allocs;
         let inner_allocated = self.mem.allocated;
         let inner_peak = self.mem.peak;
@@ -2477,11 +2706,15 @@ impl Oven {
         }
         let transient = hit_limit || self.run.nesting_hits != nesting_hits0;
         // The placeholder's storage now belongs to the variable, unless this
-        // resolution was tainted by a resource limit or `MAX_NESTING` cutoff
-        // outside a session (keep the slot for retry reuse so re-resolution
-        // neither leaks static storage nor changes the variable's address).
-        if !transient || in_sess {
+        // resolution was tainted by a resource limit, a `MAX_NESTING` cutoff,
+        // or an ephemeral thaw dependency outside a session (keep the slot for
+        // retry reuse so re-resolution neither leaks static storage nor changes
+        // the variable's address; `end_thaw_wave` clears it once permanent).
+        if in_sess || (!transient && self.run.thaw_depth == 0) {
             self.globals[g as usize].slot = 0;
+        }
+        if transient {
+            self.note_thaw_ephemeral(false);
         }
         let a = self.mem.alloc_of_mut(Ptr::decode(p));
         a.frame = 0;
@@ -2716,6 +2949,7 @@ impl Oven {
         if let Some(&p) = self.thawed.get(&cv) {
             return p;
         }
+        self.begin_thaw_wave();
         let q = b.consts().ty(cv);
         let ty = self.types.intern(b, q);
         let size = self.types.size(ty);
@@ -2723,6 +2957,8 @@ impl Oven {
         let p = self.mem.alloc_static(ty, size, flags::CONST | hu, Origin::Const(cv));
         self.thawed.insert(cv, p);
         self.thaw_into(b, cv, p, top);
+        self.run.thaw_consts.push(cv);
+        self.end_thaw_wave();
         p
     }
 
@@ -2961,9 +3197,14 @@ impl Oven {
             }
             PtrBase::Decl(d) => {
                 let g = self.global_index(b.ast(), d);
-                match self.globals[g as usize].state {
+                let (p, check_eph) = match self.globals[g as usize].state {
+                    GState::Bound(p) => {
+                        self.run.impure += 1;
+                        self.note_thaw_ephemeral(true);
+                        (p, false)
+                    }
                     GState::Resolved(p) => {
-                        if !self.run.nesting_provisional.is_empty()
+                        let p = if !self.run.nesting_provisional.is_empty()
                             && let Some(&prov_depth) = self.run.nesting_provisional.get(&g)
                         {
                             if self.run.nesting < prov_depth {
@@ -2973,15 +3214,26 @@ impl Oven {
                             } else {
                                 self.run.nesting_hits += 1;
                                 self.run.impure += 1;
+                                self.note_thaw_ephemeral(false);
                                 p
                             }
                         } else {
                             p
-                        }
+                        };
+                        (p, true)
                     }
-                    GState::Bound(p) => p,
-                    GState::Unresolved => self.resolve_global(b, g, top),
+                    GState::Unresolved => (self.resolve_global(b, g, top), true),
+                };
+                if check_eph {
+                    let (eph, bound) = self.is_ephemeral_global(g, p);
+                    if eph {
+                        if bound {
+                            self.run.impure += 1;
+                        }
+                        self.note_thaw_ephemeral(bound);
+                    }
                 }
+                p
             }
             // The object of the literal's own evaluation: a pointer frozen
             // from `"a"` thaws to the object `"a"` creates, so it compares
@@ -3009,8 +3261,32 @@ impl Oven {
                     GState::Unresolved => self.resolve_global(b, g, top),
                 }
             }
-            PtrBase::Const(c) => self.thaw(b, c, top),
-            PtrBase::Temporary(d) => self.resolve_let(b, d, top),
+            PtrBase::Const(c) => {
+                let p = self.thaw(b, c, top);
+                if !self.run.provisional_thawed.is_empty()
+                    && self.run.provisional_thawed.contains(&c)
+                {
+                    let bound = !self.run.bound_tainted_thawed.is_empty()
+                        && self.run.bound_tainted_thawed.contains(&c);
+                    if bound {
+                        self.run.impure += 1;
+                    }
+                    self.note_thaw_ephemeral(bound);
+                }
+                p
+            }
+            PtrBase::Temporary(d) => {
+                let p = self.resolve_let(b, d, top);
+                if !self.run.provisional_lets.is_empty() && self.run.provisional_lets.contains(&d) {
+                    let bound = !self.run.bound_tainted_lets.is_empty()
+                        && self.run.bound_tainted_lets.contains(&d);
+                    if bound {
+                        self.run.impure += 1;
+                    }
+                    self.note_thaw_ephemeral(bound);
+                }
+                p
+            }
             // The one object `typeid` evaluates to, so a thawed `&typeid(T)`
             // compares equal to a fresh one.
             PtrBase::TypeInfo(q) => self.type_info(q, pointee.unwrap_or(ty)),

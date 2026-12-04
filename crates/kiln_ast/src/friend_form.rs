@@ -56,6 +56,7 @@ pub struct FriendBinding {
     pub introduces: bool,
 }
 
+#[expect(clippy::disallowed_methods, reason = "position: friend-forms dump output")]
 fn friend_dump_loc(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> String {
     match sm.line_col(sm.spelling_loc(loc)) {
         Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),
@@ -131,8 +132,8 @@ impl Ast {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum FriendFormKind {
-    /// A function or function template named by a qualified name
-    /// (`friend void Bq<N>::g();`, `friend void N::f(T);`).
+    /// A function or function template with a qualified name, written
+    /// decl-specifiers, or a dependent function lookup.
     Function,
     /// A function template specialization ([temp.friend]/1.3:
     /// `friend void h<int>();`, `friend void f<>(T);`).
@@ -187,6 +188,9 @@ impl FriendFormFlags {
     /// The friend was accepted with clang's `-Wunsupported-friend`
     /// warning (a dependent nested name specifier for a friend).
     pub const UNSUPPORTED: Self = Self(16);
+    /// The definition lookup set of this dependent function friend is
+    /// complete, including when it is empty.
+    pub const FOUND_COMPLETE: Self = Self(32);
 
     /// The raw bits.
     pub const fn bits(self) -> u8 {
@@ -337,8 +341,10 @@ pub struct FriendForm {
     /// target is a declaration that is the entity, or when nothing is
     /// known; with [`FriendFormFlags::DEPENDENT`] a candidate.
     pub entity: Option<DeclId>,
-    /// The function templates lookup of a template-id's name found
-    /// ([temp.friend]/1.3), first declarations; `ListId::EMPTY` otherwise.
+    /// The first declarations from lookup of the written name: function
+    /// templates for a specialization, functions and function templates
+    /// for a dependent function friend (§23.3). For dependent function
+    /// friends, test `FOUND_COMPLETE` before treating this as exhaustive.
     pub found: ListId,
     /// The friend's own template-heads, outermost first
     /// (`TemplateParamListId`s; the inner one of `template <class T>
@@ -522,6 +528,12 @@ impl<'a> FriendFormView<'a> {
         self.ast.lists.iter::<DeclId>(self.row.found)
     }
 
+    /// Whether a dependent function friend's `found` is complete.
+    /// This is false when the lookup or some of its entries are unavailable.
+    pub fn found_complete(self) -> bool {
+        self.has(FriendFormFlags::FOUND_COMPLETE)
+    }
+
     /// [`FriendForm::heads`], outermost first.
     pub fn heads(self) -> impl ExactSizeIterator<Item = TemplateParamListId> + 'a {
         self.ast.lists.iter::<TemplateParamListId>(self.row.heads)
@@ -605,6 +617,16 @@ impl DeclArena {
             && r.entity.is_none()
         {
             r.entity = e;
+        }
+    }
+
+    /// Restores a carried function row's trailing requires-clause once its
+    /// declaration image has rebuilt the expressions (spec/ast.md §23.5).
+    pub fn set_friend_form_requires(&mut self, fd: DeclId, requires: ExprId) {
+        if let Some(i) = self.friend_form_index(fd).filter(|&i| i != NOT_CARRIED)
+            && let Some(row) = self.friend_forms.get_mut(i as usize)
+        {
+            row.requires = Some(requires);
         }
     }
 
@@ -864,6 +886,7 @@ impl Ast {
                 (FriendFormFlags::EVERY_SPEC, "every-spec"),
                 (FriendFormFlags::DEPENDENT, "dependent"),
                 (FriendFormFlags::UNSUPPORTED, "unsupported"),
+                (FriendFormFlags::FOUND_COMPLETE, "found-complete"),
             ] {
                 if r.flags.contains(f) {
                     out.push(' ');

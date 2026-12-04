@@ -83,8 +83,8 @@ impl Sema<'_, '_> {
         scope: DeclId,
         found: DeclId,
     ) -> Option<FriendBindingRule> {
-        let namespace = self.ast.enclosing_namespace(scope);
-        let found = self.ast.enclosing_namespace(found);
+        let namespace = self.ast.enclosing_namespace_by_ctx(scope);
+        let found = self.ast.enclosing_namespace_by_ctx(found);
         if found == namespace {
             Some(FriendBindingRule::InnermostNamespace)
         } else {
@@ -789,15 +789,32 @@ impl Sema<'_, '_> {
             && rule == FriendBindingRule::InnermostNamespace
             && bound.is_some()
             && self.ast.prev(f).is_none();
+        let qualified_dependent = pending.is_some_and(|p| p.1);
+        let unqualified_dependent = (deferred || local)
+            && d.qualifier.is_none()
+            && !self.is_invalid_decl(f)
+            && (head.is_some() || self.ast.types.is_dependent(ty));
         let (specs, _) = friend_decl_specs(ds);
-        if d.qualifier_nns.is_some() || !specs.is_empty() {
+        if d.qualifier_nns.is_some() || !specs.is_empty() || unqualified_dependent {
             let dname = d.fn_decl_name(name);
             let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, dname);
             row.heads = self.friend_heads_list(head.as_slice());
-            if pending.is_some_and(|p| p.1) {
+            let found = if qualified_dependent {
                 row.flags |= FriendFormFlags::DEPENDENT;
-                row.entity = self.friend_fn_candidate(f, d, dname, ty, head);
-                bound = row.entity;
+                let (candidate, found) = self.friend_fn_candidate(f, d, dname, ty, head);
+                row.entity = candidate;
+                bound = candidate;
+                found
+            } else if unqualified_dependent {
+                row.flags |= FriendFormFlags::DEPENDENT;
+                row.entity = bound.map(|d| self.ast.first(d));
+                self.unqualified_friend_function_found(f, dname, local)
+            } else {
+                None
+            };
+            if let Some(found) = found {
+                row.found = found;
+                row.flags |= FriendFormFlags::FOUND_COMPLETE;
             }
             self.record_friend_form(fd, row, spec_locs);
         }
@@ -941,7 +958,14 @@ impl Sema<'_, '_> {
             self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
             return Some(fd);
         }
-        let fd = self.befriend_special_member(record, class, (kind, Some(constexpr)), ty, at)?;
+        let fd = self.befriend_special_member_inner(
+            record,
+            class,
+            (kind, Some(constexpr)),
+            ty,
+            at,
+            d.late_noexcept.is_some(),
+        )?;
         self.record_special_friend_form(fd, ds, d, (kind, None), None);
         Some(fd)
     }
@@ -998,6 +1022,18 @@ impl Sema<'_, '_> {
         ty: QualType,
         at: Loc,
     ) -> Option<DeclId> {
+        self.befriend_special_member_inner(record, class, (kind, cx), ty, at, false)
+    }
+
+    fn befriend_special_member_inner(
+        &mut self,
+        record: DeclId,
+        class: DeclId,
+        (kind, cx): (SpecialFriendKind, Option<ConstexprKind>),
+        ty: QualType,
+        at: Loc,
+        late_exc: bool,
+    ) -> Option<DeclId> {
         let (found, name) = match self.match_special_member(class, kind, ty, at, true) {
             Ok(target) => {
                 // [class.friend]/9: the member itself, not a redeclaration,
@@ -1010,7 +1046,7 @@ impl Sema<'_, '_> {
                     let note_at = self.ast.spec_info(target).is_some().then_some(at);
                     self.check_friend_access_noted(target, at, note_at);
                 }
-                let missing_exc = self.check_friend_exc_spec(target, kind, ty, at);
+                let missing_exc = !late_exc && self.check_friend_exc_spec(target, kind, ty, at);
                 if let Some(cx) = cx
                     && !missing_exc
                     && !self.ast.decls.get(target).has(kiln_ast::decl::DeclFlags::INVALID)
@@ -1050,7 +1086,7 @@ impl Sema<'_, '_> {
     /// implicit specification on one side only. Whether the "missing
     /// exception specification" error was given, after which clang does
     /// not check `constexpr` agreement (it does after a mismatch).
-    fn check_friend_exc_spec(
+    pub(super) fn check_friend_exc_spec(
         &mut self,
         target: DeclId,
         kind: SpecialFriendKind,
@@ -1609,12 +1645,19 @@ impl Sema<'_, '_> {
         if let Some(id) = d.id_ref {
             self.note_written_spec_template(id, m.template);
         }
-        // A noexcept-specifier delayed to the end of the class is not
-        // compared (clang's delayed equivalence check is a follow-up).
         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
-        if d.late_noexcept.is_none() && !self.check_spec_exc_spec(m.spec, ty, loc, fix_at) {
-            self.discard_resolved_nttp_exprs(&sid.args);
-            return None;
+        if d.late_noexcept.is_none() {
+            if !self.check_spec_exc_spec(m.spec, ty, loc, fix_at) {
+                self.discard_resolved_nttp_exprs(&sid.args);
+                return None;
+            }
+        } else {
+            // [except.spec]/13, clang `CheckFunctionTemplateSpecialization` /
+            // `MergeFunctionDecl`: the specialization's exception specification
+            // is instantiated here (before `m.spec` is befriended by `record`),
+            // while the friend's own late-parsed `noexcept(...)` is compared
+            // once replayed at the end of `record` (WP-4234a).
+            self.resolve_exception_spec(m.spec, loc);
         }
         if !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID) {
             self.check_friend_constexpr_redecl(m.spec, cx, loc);
@@ -1715,7 +1758,7 @@ impl Sema<'_, '_> {
         if let Some(id) = d.id_ref {
             match matched {
                 Some(m) => self.note_written_spec_template(id, m.template),
-                None => self.note_written_friend_spec(id, fd, &templates, d.qualifier),
+                None => self.note_written_friend_spec(id, fd, &templates, found, d.qualifier),
             }
         }
         if d.late_noexcept.is_some() {
@@ -1761,8 +1804,13 @@ impl Sema<'_, '_> {
         let m = self.match_function_spec_in(templates, explicit, name, ty, false, loc)?;
         self.discard_resolved_nttp_exprs(args);
         let late_exc = self.friend_late_exc.contains(&pattern);
-        if !late_exc && !self.check_spec_exc_spec(m.spec, ty, loc, None) {
+        if (!late_exc || self.written_exc_spec(ty) != kiln_ast::types::ExcSpec::None)
+            && !self.check_spec_exc_spec(m.spec, ty, loc, None)
+        {
             return None;
+        }
+        if late_exc && !self.in_template() {
+            self.resolve_exception_spec(m.spec, loc);
         }
         // [dcl.constexpr]/1: a friend template specialization of a class
         // template's pattern declares it at instantiation, so its written
@@ -1828,6 +1876,9 @@ impl Sema<'_, '_> {
         let cx = friend_decl_specs(ds).0.constexpr_kind();
         let m = self.match_function_spec_quiet(&templates, name, ty, loc)?;
         let spec = m.spec;
+        if d.late_noexcept.is_some() && !self.in_template() {
+            self.resolve_exception_spec(spec, loc);
+        }
         if self.inst.stack.is_empty() && !self.in_dependent_class(def) {
             self.check_friend_access_noted(spec, loc, Some(loc));
         }

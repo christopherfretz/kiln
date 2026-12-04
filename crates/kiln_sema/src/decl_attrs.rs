@@ -35,6 +35,7 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::UNINITIALIZED => "uninitialized",
         AttrKind::DEPRECATED => "deprecated",
         AttrKind::UNAVAILABLE => "unavailable",
+        AttrKind::AVAILABILITY => "availability",
         AttrKind::REQUIRE_CONSTANT_INIT => "require_constant_initialization",
         AttrKind::ANNOTATE => "annotate",
         AttrKind::FALLTHROUGH => "fallthrough",
@@ -91,6 +92,8 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::CODE_MODEL => "model",
         AttrKind::X86_INTERRUPT => "interrupt",
         AttrKind::WEAK_IMPORT => "weak_import",
+        AttrKind::ERROR if node.flags & AttrNode::ERROR_IS_WARNING != 0 => "warning",
+        AttrKind::ERROR => "error",
         AttrKind::RETURNS_TWICE => "returns_twice",
         AttrKind::MUSTTAIL => "musttail",
         AttrKind::TRANSPARENT_UNION => "transparent_union",
@@ -569,6 +572,7 @@ impl Sema<'_, '_> {
         }
         self.check_tls_model_attrs(d, attrs);
         self.check_code_model_attrs(d, attrs);
+        self.check_error_attrs(d, attrs);
         self.check_visibility_attrs(d, attrs);
         self.check_weak_attrs(d, attrs);
         self.check_selectany_attrs(d, attrs);
@@ -595,10 +599,186 @@ impl Sema<'_, '_> {
         self.check_mutual_exclusions(d, attrs);
         self.check_fmv_attrs(d, attrs);
         self.check_new_attrs_after_def(d, attrs, false);
+        self.merge_availability_attrs(d, attrs);
         self.unify_fn_section(d, attrs);
         self.check_no_builtin_attrs(d, attrs);
         self.check_pure_const(d, attrs);
         self.ast.attrs.mark_checked(attrs);
+    }
+
+    /// Subject check for one attribute of namespace definition `ns` after
+    /// the namespace-specific handlers (`Sema::act_on_namespace_attrs`;
+    /// WP-4169). Returns whether the attribute attaches to `ns`; every
+    /// attribute clang drops on a `NamespaceDecl` is diagnosed with
+    /// clang's wording and returns `false`.
+    #[allow(clippy::too_many_lines, reason = "one flat arm per attribute subject group")]
+    pub(crate) fn check_namespace_attr(&mut self, ns: DeclId, a: AttrId, node: AttrNode) -> bool {
+        let wrong = |s: &mut Self, id: DiagId, name: &str, what: &str| {
+            let shown = s.attr_shown(&node, name);
+            let msg = s.diag(id, node.loc).arg(format!("'{shown}'")).arg(what.to_owned());
+            s.emit(msg);
+            false
+        };
+        let kind = DeclKind::Namespace;
+        match node.kind {
+            // Attributes clang attaches to a `NamespaceDecl` (`DEPRECATED`
+            // and `ABI_TAG` already passed their anonymous/non-inline checks).
+            AttrKind::VISIBILITY
+            | AttrKind::TYPE_VISIBILITY
+            | AttrKind::DEPRECATED
+            | AttrKind::UNAVAILABLE
+            | AttrKind::ANNOTATE
+            | AttrKind::ALIGNED
+            | AttrKind::CONST
+            | AttrKind::PURE
+            | AttrKind::MAY_ALIAS
+            | AttrKind::SELECTANY
+            | AttrKind::NO_CALLER_SAVED_REGS => true,
+            // Type / calling-convention attributes clang silently drops on a
+            // namespace (or rejects with a specific diagnostic for C++11
+            // spellings / clang 19 `ext_vector_type`).
+            AttrKind::REGPARM | AttrKind::VECTOR_SIZE | AttrKind::ARM_SVE_VECTOR_BITS => false,
+            AttrKind::EXT_VECTOR_TYPE => {
+                if self.clang_compat < 22 {
+                    wrong(
+                        self,
+                        DiagId::sema_attribute_wrong_decl_type_error,
+                        "ext_vector_type",
+                        "typedefs",
+                    )
+                } else {
+                    false
+                }
+            }
+            AttrKind::NEON_VECTOR_TYPE
+            | AttrKind::NEON_POLYVECTOR_TYPE
+            | AttrKind::ADDRESS_SPACE => {
+                if node.syntax == AttrSyntax::Cxx11 {
+                    let canonical = if node.kind == AttrKind::ADDRESS_SPACE {
+                        "address_space"
+                    } else {
+                        vector_attr_name(node.kind)
+                    };
+                    let shown = self.attr_shown(&node, canonical);
+                    let msg = self.diag(DiagId::sema_stmt_attribute_on_decl, node.loc).arg(shown);
+                    self.emit(msg);
+                }
+                false
+            }
+            AttrKind::MODE => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type_error,
+                "mode",
+                "variables, enums, typedefs, and non-static data members",
+            ),
+            // Attributes whose subject lists exclude namespaces and are not
+            // checked in `check_decl_attr`.
+            AttrKind::MAYBE_UNUSED | AttrKind::UNUSED => {
+                let name =
+                    if node.kind == AttrKind::MAYBE_UNUSED { "maybe_unused" } else { "unused" };
+                wrong(
+                    self,
+                    DiagId::sema_attribute_wrong_decl_type,
+                    name,
+                    "variables, value declarations, non-static data members, types, enums, \
+                     enumerators, labels, non-static data members, Objective-C methods, \
+                     functions, and function pointers",
+                )
+            }
+            AttrKind::WEAK | AttrKind::EXCLUDE_FROM_EXPLICIT_INSTANTIATION => {
+                let name = if node.kind == AttrKind::WEAK {
+                    "weak"
+                } else {
+                    "exclude_from_explicit_instantiation"
+                };
+                wrong(
+                    self,
+                    DiagId::sema_attribute_wrong_decl_type,
+                    name,
+                    "variables, functions, and classes",
+                )
+            }
+            AttrKind::WEAKREF => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type_error,
+                "weakref",
+                "variables and functions",
+            ),
+            AttrKind::ALIAS => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type_error,
+                "alias",
+                "functions and global variables",
+            ),
+            AttrKind::IFUNC => {
+                wrong(self, DiagId::sema_attribute_wrong_decl_type, "ifunc", "functions")
+            }
+            AttrKind::USED | AttrKind::RETAIN => {
+                let name = if node.kind == AttrKind::USED { "used" } else { "retain" };
+                wrong(
+                    self,
+                    DiagId::sema_attribute_wrong_decl_type,
+                    name,
+                    "variables with non-local storage, functions, and Objective-C methods",
+                )
+            }
+            AttrKind::ALWAYS_INLINE | AttrKind::NOINLINE => {
+                let name =
+                    if node.kind == AttrKind::ALWAYS_INLINE { "always_inline" } else { "noinline" };
+                wrong(
+                    self,
+                    DiagId::sema_attribute_wrong_decl_type,
+                    name,
+                    "functions and statements",
+                )
+            }
+            AttrKind::COLD | AttrKind::HOT => {
+                let name = if node.kind == AttrKind::COLD { "cold" } else { "hot" };
+                wrong(self, DiagId::sema_attribute_wrong_decl_type, name, "functions")
+            }
+            AttrKind::NO_DESTROY | AttrKind::ALWAYS_DESTROY | AttrKind::NOCOMMON => {
+                let name = match node.kind {
+                    AttrKind::NO_DESTROY => "no_destroy",
+                    AttrKind::ALWAYS_DESTROY => "always_destroy",
+                    _ => "nocommon",
+                };
+                wrong(self, DiagId::sema_attribute_wrong_decl_type, name, "variables")
+            }
+            AttrKind::NONSTRING => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type,
+                "nonstring",
+                "variables and non-static data members",
+            ),
+            AttrKind::NODEBUG => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type,
+                "nodebug",
+                "typedefs, functions, function pointers, Objective-C methods, and variables",
+            ),
+            AttrKind::USING_IF_EXISTS => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type_error,
+                "using_if_exists",
+                "named declarations, types, and value declarations",
+            ),
+            AttrKind::MIN_VECTOR_WIDTH => wrong(
+                self,
+                DiagId::sema_attribute_wrong_decl_type_error,
+                "min_vector_width",
+                "functions",
+            ),
+            AttrKind::CODE_ALIGN => {
+                let shown = self.attr_shown(&node, "code_align");
+                let msg = self.diag(DiagId::sema_stmt_attribute_on_decl, node.loc).arg(shown);
+                self.emit(msg);
+                false
+            }
+            AttrKind::NONNULL => self.check_nonnull_attr(ns, kind, a, node),
+            AttrKind::INDETERMINATE => self.check_indeterminate_subject(ns, kind, node),
+            k if k.is_class_b() => self.check_class_b_attr(ns, kind, a, node),
+            _ => self.check_decl_attr(ns, kind, node),
+        }
     }
 
     /// GNU `const` / `pure` on function declaration `d` (WP-1838), as
@@ -831,6 +1011,8 @@ impl Sema<'_, '_> {
             AttrKind::PREFERRED_NAME => self.check_preferred_name(d, node),
             // clang `handleDeprecatedAttr`: not (yet) on a
             // using-declaration.
+            // clang `handleAvailabilityAttr` (WP-4306).
+            AttrKind::AVAILABILITY => self.check_availability_subject(kind, node),
             AttrKind::DEPRECATED if kind == DeclKind::Using => {
                 let msg = self
                     .diag(DiagId::sema_attribute_no_effect_on_using, node.loc)
@@ -942,7 +1124,8 @@ impl Sema<'_, '_> {
                 if kind == DeclKind::Field || kind == DeclKind::Enum || is_record_kind(kind) {
                     true
                 } else {
-                    let msg = self.diag(DiagId::parse_attribute_ignored, node.loc).arg("packed");
+                    let shown = self.attr_shown(&node, "packed");
+                    let msg = self.diag(DiagId::parse_attribute_ignored, node.loc).arg(shown);
                     self.emit(msg);
                     false
                 }
@@ -1381,7 +1564,7 @@ impl Sema<'_, '_> {
             attrs.iter().map(|&a| *s.ast.attrs.get(a)).find(|n| n.kind == k)
         };
         let prior = |s: &Self, k: AttrKind| {
-            s.ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+            s.ast.redecls_of(d).find_map(|r| {
                 s.ast
                     .lists
                     .iter::<AttrId>(s.ast.attrs.of_decl(r))
