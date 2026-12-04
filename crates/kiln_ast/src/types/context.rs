@@ -11,7 +11,9 @@ use super::kinds::{
 use super::layout::TargetTypes;
 use super::node::{ConstArray, Key, Store, TypeNode, push_payload};
 use super::profile::ProfileTable;
-use crate::ids::{ArgListId, DeclId, ExprId, NnsId, ProfileId, QualType, TemplateNameId, TypeId};
+use crate::ids::{
+    ArgListId, ConstValueId, DeclId, ExprId, NnsId, ProfileId, QualType, TemplateNameId, TypeId,
+};
 use crate::mem::{HeapSize, MemReport, MemRow};
 use kiln_source::symbol::Symbol;
 
@@ -276,6 +278,8 @@ pub struct TypeContext {
     /// expressions of the spelling that created it, and mangles those
     /// (spec/abi.md §8.15, WP-790); [`TypeContext::arg_origin`].
     pub(crate) arg_origins: kiln_source::fx::FxHashMap<TypeId, ArgListId>,
+    /// Constant argument keys with the reflected typedef alignment removed.
+    pub(crate) reflection_arg_keys: kiln_source::fx::FxHashMap<ConstValueId, ConstValueId>,
     /// The same for a canonical dependent `decltype` or dependent-bound
     /// array type: the operand or bound written by the first `decltype`
     /// or array type that canonicalized to it
@@ -373,6 +377,7 @@ impl TypeContext {
             dtst_first_spelling: true,
             exc_protos: kiln_source::fx::FxHashMap::default(),
             arg_origins: kiln_source::fx::FxHashMap::default(),
+            reflection_arg_keys: kiln_source::fx::FxHashMap::default(),
             expr_origins: kiln_source::fx::FxHashMap::default(),
             pack_bounds: kiln_source::fx::FxHashSet::default(),
             inst_bounds: kiln_source::fx::FxHashSet::default(),
@@ -1703,6 +1708,9 @@ impl TypeContext {
         r.push(MemRow::of_map("names.first_dtst", &self.first_dtst_names));
         r.push(MemRow::of_map("exc_protos", &self.exc_protos));
         r.push(MemRow::of_map("arg_origins", &self.arg_origins));
+        if !self.reflection_arg_keys.is_empty() {
+            r.push(MemRow::of_map("reflection_arg_keys", &self.reflection_arg_keys));
+        }
         r.push(MemRow::of_map("expr_origins", &self.expr_origins));
         r.push(MemRow::of_set("pack_bounds", &self.pack_bounds));
         r.push(MemRow::of_set("inst_bounds", &self.inst_bounds));

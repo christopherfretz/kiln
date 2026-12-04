@@ -1514,6 +1514,20 @@ impl Sema<'_, '_> {
         arg_locs: &[Loc],
         loc: Loc,
     ) -> Result<ExprId, ()> {
+        let (e, args) = self.form_concept_id(c, written, arg_locs, loc)?;
+        Ok(self.finish_concept_id(c, e, args, loc))
+    }
+
+    /// Forms a concept-id and returns the converted arguments if it is
+    /// ready for satisfaction. A compound requirement traps failures of
+    /// substitution and argument conversion before checking satisfaction.
+    pub(super) fn form_concept_id(
+        &mut self,
+        c: DeclId,
+        written: ArgListId,
+        arg_locs: &[Loc],
+        loc: Loc,
+    ) -> Result<(ExprId, Option<ArgListId>), ()> {
         let c = self.ast.first(c);
         let in_definition = self.concept_definition_pending(c);
         // [basic.link]/14: a concept-name names its concept (a TU-local
@@ -1541,10 +1555,11 @@ impl Sema<'_, '_> {
         if in_definition {
             self.diagnose_concept_self_reference(c, loc);
             self.discard_resolved_nttp_exprs(&args);
-            return Ok(self.act_on_error_expr(&[], loc));
+            return Ok((self.act_on_error_expr(&[], loc), None));
         }
         let Some(conv) = converted else {
-            return Ok(self.builder().concept_spec_expr(c, written, QualType::BOOL, loc));
+            let e = self.builder().concept_spec_expr(c, written, QualType::BOOL, loc);
+            return Ok((e, None));
         };
         // A concept whose definition was diagnosed (a non-`bool` atom) is
         // invalid: naming it is an error expression, already diagnosed
@@ -1556,20 +1571,32 @@ impl Sema<'_, '_> {
             .is_some_and(|x| self.has_errors_in(x))
         {
             self.discard_resolved_nttp_exprs(&args);
-            return Ok(self.act_on_error_expr(&[], loc));
+            return Ok((self.act_on_error_expr(&[], loc), None));
         }
         let written = self.resolved_written_arg_list(&args);
         let e = self.builder().concept_spec_expr(c, written, QualType::BOOL, loc);
+        Ok((e, Some(conv.sugared)))
+    }
+
+    /// Checks a formed concept-id once its arguments are non-dependent.
+    pub(super) fn finish_concept_id(
+        &mut self,
+        c: DeclId,
+        e: ExprId,
+        args: Option<ArgListId>,
+        loc: Loc,
+    ) -> ExprId {
+        let Some(args) = args else { return e };
         // Satisfaction depends on the canonical arguments only: sugar
         // naming a function template's block-scope constants
         // (instantiation-dependent, not dependent) is dropped, so the
         // atoms see concrete arguments ([temp.constr.atomic]/3).
-        let args = self.settle_inst_sugar(conv.sugared);
+        let args = self.settle_inst_sugar(args);
         let sat = self.check_concept(c, args, loc);
         let ok = self.sat_ok(sat);
         let _ = self.ast.exprs.set_satisfied(e, ok);
         self.inst.concepts.expr_sat.insert(e, sat);
-        Ok(e)
+        e
     }
 }
 

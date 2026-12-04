@@ -233,6 +233,28 @@ fn var_definition_basic_def() {
     assert!(!ast.is_var_definition(u.fn_def("g")));
 }
 
+/// [basic.stc.thread]/1 (WP-4396): block-scope `extern thread_local` names a
+/// namespace-scope variable and is NOT a static local, whereas block-scope
+/// `static thread_local` and `thread_local` (without `extern`) ARE static
+/// locals.
+#[test]
+fn is_static_local_thread_local() {
+    let u = parse(
+        "void f() {\n\
+           extern thread_local int etl;\n\
+           static thread_local int stl = 1;\n\
+           thread_local int tl = 2;\n\
+           extern int e;\n\
+           (void)etl; (void)stl; (void)tl; (void)e;\n\
+         }\n",
+    );
+    let ast = &u.ast;
+    assert!(!ast.is_static_local(u.vars("etl")[0]));
+    assert!(ast.is_static_local(u.vars("stl")[0]));
+    assert!(ast.is_static_local(u.vars("tl")[0]));
+    assert!(!ast.is_static_local(u.vars("e")[0]));
+}
+
 /// [temp.expl.spec]/14 (WP-3892): explicit specializations of static data
 /// member templates without an initializer are declarations, not definitions,
 /// whether before or after the defining specialization.

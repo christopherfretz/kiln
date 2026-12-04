@@ -15,6 +15,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Lambdas in delayed member exception specifications, instantiated
   exception specifications and lambda declarators reserve their numbers
   before the surrounding function's body lambdas.
+### Fixed (WP-4384)
+
+- ABI mangling of qualified names and types through a class with a dependent
+  base (`D::NQ`, `typename D::NT`, `D::BQ`, `D<T>::NQ`, `D::Nested::NV`):
+  - Keep standard qualified lookup (`[temp.dep.type]/5.4`, so `D::NQ` and
+    `typename D::NT` continue to resolve through non-dependent bases for
+    semantics, written-refs, extents, using-declarations, elaborated tags, and
+    out-of-line member definitions) while mangling resolved expressions and
+    types written through a qualifier naming a class with a dependent base
+    using the written dependent qualifier (`sr1DE2NQ`, `N1DIT_E2NTE`,
+    `sr1DE2BQ`), matching clang 19 and clang 22 on both `x86_64` and `aarch64`
+    (clang treats these qualified names as dependent).
+  - Made `Sema::has_dependent_bases` transitive via `has_dependent_bases_in`
+    with an O(1) `DeclFlags::DEPENDENT_CTX` fast-path.
+  - Added `tests/mangle/dependent_base_lookup.cpp` (124 symbols verified
+    against clang 19 and clang 22 on both `x86_64` and `aarch64`) and
+    conformance tests in `tests/conformance/temp.dep.type/`. No PCH/BMI format
+    change.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in
@@ -148,6 +167,173 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   runtime null checks (`if (&S::a) s.a();`, `bool b = &S::a != nullptr;`) at
   both `-O0` and `-O2`, matching clang 19 and 22. No PCH/BMI format change.
 
+### Fixed (WP-4398)
+
+- Mangling of nested 1-byte character arrays inside frozen constant objects
+  (`WP-4398`): `Mangler::array_or_vector_value` now applies GCC 16.1's unsigned
+  raw-byte `STRING_CST` literal spelling (`La255E`/`Lc255E`/`LS<n>_255E` on both
+  `-fsigned-char` and `-funsigned-char`) to every 1-byte character array
+  (`char`, `signed char`, `unsigned char`, `char8_t`) inside `_ZTA` frozen
+  constant objects (`mangle_const_object`, covering `reflect_constant_array`,
+  `define_static_array`, and array `define_static_object`) — whether top-level
+  or nested inside class/array members, NUL-terminated or not, and `const` or
+  non-`const` — while keeping signed `Lan1E`/`Lcn1E` on scalar `signed char`/
+  `char` members and keeping C++20 class-NTTP / `TemplateParamObject` mangling
+  (`mangle_param_object`) aligned with Clang 19/22. No PCH/BMI format change.
+
+### Fixed (WP-4355, WP-4356)
+
+- Mangling of NUL-terminated 1-byte character constant arrays (`WP-4355`):
+  `Mangler::array_or_vector_value` now applies GCC 16.1's `STRING_CST` literal
+  spelling (`LS_<u8>E`, unsigned raw byte values on both `-fsigned-char` and
+  `-funsigned-char`) to `signed char` and `unsigned char` in addition to `char`
+  and `char8_t` for `_ZTA` frozen constant objects (`reflect_constant_array`,
+  `define_static_array`), matching GCC 16.1 byte-for-byte.
+- Mangling of class-type NTTPs with `const` array members (`WP-4356`):
+  `Mangler::array_or_vector_value` now recursively drops cv-qualifiers from
+  array element types (`A<N>_<T>`, not `A<N>_K<T>`) for C++20 class NTTP array
+  values (`!const_char_lits && !in_mangleable_const`), matching Clang 19 and
+  Clang 22 on both `x86_64` and `aarch64` while keeping `A<N>_K<T>` for `_ZTA`
+  frozen constant-array objects across all reflection-mangling modes. No
+  PCH/BMI format change.
+
+### Fixed (WP-4293)
+
+- Constant-object pointers and references (`PtrBase::Const`, e.g. P3491R3
+  `std::define_static_array`, `std::define_static_string`,
+  `std::define_static_object`, and `std::meta::reflect_constant_array` +
+  `extract`) used as non-type template arguments (or inside class-type NTTPs)
+  now mangle distinctly as Itanium C++ ABI `_ZTA <value>` template parameter
+  objects with `const` array element types (`A<N>_K<T>`) and `so` subobject
+  paths instead of falling back to `XLi0EE`; codegen emits every mangleable
+  `PtrBase::Const` object (arrays, strings, and objects) as a `@_ZTA<value>`
+  COMDAT `linkonce_odr` global with no `unnamed_addr` (`internal` when
+  TU-local), preserving cross-TU pointer identity at both compile time and run
+  time; and `reflect_constant_array` / `reflect_constant_string` reflection
+  literals match GCC 16.1's `LDmvr<len>_ZTA...E` spelling byte-for-byte. No
+  PCH/BMI format change.
+
+### Fixed (WP-4327)
+
+- Wrong code at `-std=c++26`: the default member initializers of an anonymous
+  struct member of a union (`union { struct { float x = 1, y = 2; }; float v[2]; }`,
+  at namespace or class scope) were dropped, so default initialization left
+  `x` and `y` uninitialized (zero for a static). The P3074R7 trivial-union
+  rules treated the anonymous struct as a variant member the union's default
+  constructor does not initialize and made that constructor trivial. An
+  anonymous struct whose members have default member initializers now keeps
+  the union's default constructor non-trivial, and its default constructor and
+  destructor count as before C++26 (a non-trivial destructor deletes the
+  union's, [class.dtor]/7.2.2), in code generation and constant evaluation,
+  as clang and GCC do. An anonymous struct without them still follows P3074.
+
+### Fixed (WP-4274)
+
+- A substitution failure in a compound requirement's return-type
+  constraint produces a `false` requires-expression that can match a
+  partial specialization's Boolean template argument.
+
+### Fixed (WP-4399)
+
+- Module producers in written-reference tests now run the declarative
+  verifier with declaration extents. A dependent class friend with a
+  `template` disambiguator records its written name as an elaborated row
+  owned by the friend declaration.
+
+### Fixed (WP-4391)
+
+- Written-reference conformance tests now enable declaration extents and
+  run the declarative-row verifier. A rejected explicit instantiation of
+  a class template keeps its own extent and written name when lookup
+  identified the specialization.
+- An elaborated type specifier that redeclares a tag previously introduced
+  by a hidden friend records the new declaration as its written owner.
+
+### Fixed (WP-4262)
+
+- Repeated type-alias declarations now record their redeclaration names
+  and owners, as repeated typedefs do. With declaration extents enabled,
+  written-reference verification checks unqualified redeclaration rows
+  and their owners against the redeclaration chains and written name
+  locations. Written-reference rollback skips scanning declarative owner
+  links when the surviving entries and declarations keep them all.
+
+### Fixed (WP-4170, WP-4171)
+
+- Fixed enumerations use the natural alignment of the underlying integer.
+  Alignment requested on the enum itself still controls its layout.
+- `alignment_of` retains alignment requested by a GNU aligned typedef
+  through cv qualifiers, `decltype`, and copies of the reflection value.
+
+### Fixed (WP-4383, WP-4385)
+
+- Class-template partial-specialization requires-clause lambda mangling (`WP-4383`):
+  - `Mangler::spec_or_partial_of` in `crates/kiln_abi/src/mangle.rs` now treats
+    `ClassTemplatePartialSpecialization` declarations as specializations of
+    their primary template with their pattern arguments in `prefix`, `name_in`,
+    and `closure_prefix`, so lambdas (and nested classes) in a partial
+    specialization's requires-clause mangle with `<template-prefix>
+    <template-args>` (`NS_IT_iEUlvE_E`) instead of the bare class name (`N2TS`).
+  - `Sema::is_dependent_decl_context` and `Sema::lambda_numbering_context` in
+    `crates/kiln_sema/src/lambda/mod.rs` now recognize `partial_spec_info` and
+    number class-scope lambdas (such as requires-clauses and `static_assert`s)
+    in dependent `CXXRecord` contexts, matching clang 19 and 22 across primary
+    templates, partial specializations, nested classes, and explicit
+    specializations.
+- Injected-class-name unresolved qualifier mangling (`WP-4385`):
+  - `Mangler::unresolved_type_or_simple_id` in `crates/kiln_abi/src/mangle/dep.rs`
+    now handles `TypeView::InjectedClassName` as a simple-id (the bare record
+    name), so `O::template In<int>::Q` in a constraint mangles as
+    `sr1O2InIiEE1Q` instead of `sr1OIT_E2InIiEE1Q` while explicit template-ids
+    (`O<T>::template In<int>::Q`) keep their template arguments.
+  - Added differential mangling probes `tests/mangle/lambda_partial_spec_requires.cpp`
+    and `tests/mangle/injected_class_unresolved_qualifier.cpp`. No PCH/BMI format change.
+
+### Fixed (WP-4396, WP-4397)
+
+- Block-scope `extern thread_local` / `extern _Thread_local` (`WP-4396`):
+  - `Ast::is_static_local` (and the AST name dumper's `is_static_local`) no
+    longer classify block-scope `extern thread_local` / `extern _Thread_local`
+    variables as static locals; only block-scope `static` and storage-class-less
+    `thread_local` / `_Thread_local` declarations (`VarStorage::None`) are
+    static locals, so block-scope `extern thread_local` now references the
+    namespace/file-scope TLS global instead of emitting a private
+    zero-initialized local TLS definition.
+  - `Cg::emit_decl_ref` now dispatches TLS address emission on
+    `is_static_local(ast, d)` rather than `is_local(ast, d)` so block-scope
+    `extern thread_local` uses `tls_var_addr` (invoking `_ZTW` wrappers for
+    dynamically initialized, external-only, or reference TLS variables, and
+    `@llvm.threadlocal.address` for constant-initialized or C `_Thread_local`
+    variables), and `Cg::is_no_destroy` / `Cg::auto_init_mode` exclude
+    block-scope `extern` variables from automatic-local handling.
+- Named-module attachment of block-scope `extern` (`WP-4397`):
+  - Itanium mangling (`Mangler::module_prefix` and `Vis::is_unique_external`)
+    and AST linkage queries (`compute_decl_linkage`,
+    `var_declared_linkage_for_closure`) now treat block-scope `extern`
+    declarations alongside file-context declarations, preserving named-module
+    attachment (`W<len><mod>`) when a block-scope `extern` variable or function
+    precedes its namespace-scope declaration (exported or module-linkage, in
+    primary interfaces, interface partitions, and internal partitions), while
+    keeping global-module-fragment, `extern "C"`, `extern "C++"`, and
+    internal-linkage entities unprefixed.
+  - Module visibility and `[basic.link]/11` redeclaration checks
+    (`Ast::entity_is_exported`, `Sema::module_check_links`) diagnose
+    module-attachment mismatches on block-scope `extern` declarations across the
+    global module fragment and module purview and ensure a block-scope `extern`
+    inside an exported function body does not export a later non-exported
+    namespace-scope declaration.
+  - BMI declaration images (`Writer::redecl_prev`) skip omitted block-scope
+    `extern` declarations from non-inlined function bodies of the same unit when
+    recording a namespace-scope redeclaration. No PCH/BMI format change.
+
+### Changed (WP-4416)
+
+- CI: a pull request now runs only a quick lane (`.github/workflows/quick.yml`:
+  lints on both architectures, `guard` and `unit xtask` on aarch64). The full
+  fan-out in `ci.yml`, which produces the required checks `check` and
+  `check-x86_64`, runs on pushes to `main` and to `land/**` branches; a pull
+  request is gated by pushing its head commit to a `land/...` branch.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
@@ -192,6 +378,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
   `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
   `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
+### Fixed (WP-4307)
+
+- An attribute kiln accepts and drops because it only feeds clang
+  analyses (the thread-safety, Objective-C, Swift, OpenCL, ownership and
+  similar attributes) now gets clang's diagnostics when it is written on
+  something it does not apply to: "'X' attribute only applies to ..."
+  (an error where clang gives one, such as `objc_ownership` or
+  `type_tag_for_datatype` on a function), "cannot be applied to a
+  declaration / a statement / types", "attribute ignored", for every
+  spelling, as clang 19 or 22 gives them. The cases that depend on the
+  declaration's type or the arguments are listed in
+  `docs/status/attr-subjects.tsv`.
+- PCH snapshot format bumped.
 
 ### Fixed (WP-4308)
 
@@ -325,6 +525,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Named-module Itanium mangling now omits the `W<module>` prefix for unnamed namespace-scope structs, unions, and enums without a typedef name for linkage, anonymous-namespace tags, and `internal_linkage` class-template specializations (while keeping `W<module>` on typedef-named unnamed tags, template-template arguments, and externally visible class templates instantiated with unnamed/internal arguments), matching clang 19 and 22.
 - Deferred dynamic global variable initializers in named module units now share the `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static`, inline, and template functions (for all named module units under `-fclang-compat=22` and for module implementation units under `-fclang-compat=19`), fixing `$_N` lambda ordinal divergence when `static` functions with lambdas are interleaved with global/static variable initializers.
 - `Cg::init_priority` now matches clang 19 and 22 across non-template redeclarations, non-member variable templates (taking `init_priority` from the pattern's first declaration, while explicit specializations follow their own redeclaration chain), member variable templates, and static data members of class templates (taking the pattern chain latest-first before the instantiation's copied in-class attribute, while explicit specializations follow their own redeclaration chain), placing prioritized variable-template initializers inside `_ZGIW<module>` ahead of ordered initializers while comdat inline-variable and variable-template entries continue to precede `_ZGIW<module>` in `@llvm.global_ctors`. No PCH/BMI format change.
+
+### Fixed (WP-4303)
+
+- Mangle bare injected-class-name qualifiers (`TypeView::InjectedClassName`,
+  e.g. `C::value`, `C::In::Q`, `C::E::e1`, `C::template M<T>::v`) as the bare
+  class name `1C` matching clang 19 and clang 22 (`unresolved_type_or_simple_id`),
+  while preserving explicit template-id qualifiers (`C<T>::`, `1CIT_E`),
+  typedef qualifiers (`Self::`), and `decltype(...)` qualifiers through
+  `Sema::unknown_specialization_nns`.
+- Mangle `DeclRefExpr`s qualified by an unentered dependent member class or
+  enumeration (`In::Q`, `C::In::Q`, `C::E::e1`, `Outer::OIn::oq`) as
+  unresolved names (`sr...`), mangle canonical current-instantiation
+  `DependentIdentifier` template arguments as `sr<name>E`, mark
+  `DependentTemplateSpecialization` nested-name components as dependent
+  contexts in `act_on_nested_name_template_id` (only when the template is not
+  already a dependent context) so `C::template M<T>::v` resolves through the
+  dependent base instead of the enclosing class, and skip Sema's transient
+  unlinked `decltype_scope_marker()` alias in the BMI declaration image writer
+  so named modules using `decltype(e)::name`, `C::template M<T>::`, or other
+  dependent-scope qualifiers emit declaration images instead of falling back to
+  replay (`PCH: NO, BMI capsule: NO, BMI image: NO`).
 
 ### Fixed (WP-4313)
 

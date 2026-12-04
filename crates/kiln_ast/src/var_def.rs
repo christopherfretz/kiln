@@ -63,11 +63,13 @@ impl Ast {
 
     /// Whether local variable `d` has static or thread storage duration
     /// (a function-local `static` or `thread_local`; [basic.stc.thread]/1:
-    /// block-scope `thread_local` implies `static`).
+    /// block-scope `thread_local` without `extern` implies `static`).
     pub fn is_static_local(&self, d: DeclId) -> bool {
         self.is_function_local(d)
             && self.decls.var(d).is_some_and(|v| {
-                v.spec.storage() == VarStorage::Static || v.spec.tls() != crate::decl::TlsKind::None
+                v.spec.storage() == VarStorage::Static
+                    || (v.spec.storage() == VarStorage::None
+                        && v.spec.tls() != crate::decl::TlsKind::None)
             })
     }
 

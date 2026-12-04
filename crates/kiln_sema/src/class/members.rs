@@ -1238,7 +1238,13 @@ impl Sema<'_, '_> {
                     // union member is not a variant member
                     // ([class.union.general]/2: its members are), so its
                     // own (already C++26) triviality counts (WP-1593).
-                    if self.trivial_unions() && !self.is_anonymous_union_member(f) {
+                    // Nor does an anonymous struct member whose members
+                    // have default member initializers: the union's
+                    // default constructor initializes it (WP-4327).
+                    if self.trivial_unions()
+                        && !self.is_anonymous_union_member(f)
+                        && !self.is_anonymous_struct_with_nsdmi(f)
+                    {
                         fb = fb
                             .with(DefinitionBits::TRIVIAL_DEFAULT_CTOR)
                             .with(DefinitionBits::TRIVIAL_DTOR);

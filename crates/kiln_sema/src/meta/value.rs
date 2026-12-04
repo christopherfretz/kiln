@@ -12,10 +12,10 @@ use kiln_ast::decl::{DeclKind, DefinitionBits};
 use kiln_ast::reflect::Reflectee;
 use kiln_ast::types::{BuiltinType, Quals, TypeView};
 use kiln_ast::{ConstValueId, DeclId, QualType, ReflectionId};
-use kiln_oven::{MetaCtx, MetaError, MetaOut, Note, Oven, Shape, ValueOp, info_arg};
+use kiln_oven::{MetaCtx, MetaError, MetaOut, Note, Oven, Shape, ValueOp, info_value_arg};
 use kiln_source::Loc;
 
-use super::fail;
+use super::{ConstantReflection, fail};
 use crate::Sema;
 
 /// How many relocations [`Sema::bad_tparg_base`] follows at most (a bound
@@ -37,9 +37,9 @@ impl Sema<'_, '_> {
         let p0 = || p0.ok_or_else(MetaError::invalid);
         *out = match v {
             ValueOp::Extract => {
-                let r = info_arg(args, 0)?;
+                let (r, alignment) = info_value_arg(args, 0)?;
                 self.use_reflected_var(r, loc, oven);
-                let out = self.extract(r, ret, ctx, oven)?;
+                let out = self.extract(ConstantReflection { id: r, alignment }, ret, ctx, oven)?;
                 if let Some(f) = self.extracted_function(r, &out) {
                     self.use_reflected_function(f, loc, oven);
                 }
@@ -47,7 +47,7 @@ impl Sema<'_, '_> {
             }
             ValueOp::ReflectConstant | ValueOp::ReflectConstantInfo => {
                 let t = self.referenced(p0()?);
-                MetaOut::Info(self.reflect_constant(arg(0)?, t, loc, oven)?)
+                self.reflect_constant(arg(0)?, t, loc, oven)?.out()
             }
             ValueOp::ReflectObject => {
                 let t = self.referenced(p0()?);
@@ -208,7 +208,7 @@ impl Sema<'_, '_> {
         t: QualType,
         loc: Loc,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let ty = &self.ast.types;
         if ty.is_array(t) || ty.is_function(t) || !self.is_structural(t) {
             return fail(loc, format!("'{}' is not a structural type", self.ty_str(t)));
@@ -247,7 +247,7 @@ impl Sema<'_, '_> {
         let t = self.unqual(t);
         let v = self.tparam_copy(cv, t, loc)?;
         let p = self.tparam_copy(v, t, loc)?;
-        if p != v {
+        if p != v && self.constant_key(p)? != self.constant_key(v)? {
             return fail(
                 loc,
                 format!(
@@ -271,7 +271,7 @@ impl Sema<'_, '_> {
     ) -> Result<ConstValueId, MetaError> {
         let cv = self.retyped(cv, t)?;
         let ct = self.ast.types.qualify(t, Quals::CONST);
-        let o = self.builder().template_param_object(ct, cv);
+        let o = self.constant_param_object(ct, cv)?;
         let e = self.builder().decl_ref(
             o,
             ct,
@@ -297,7 +297,7 @@ impl Sema<'_, '_> {
         &mut self,
         a: kiln_ast::AnnId,
         loc: Loc,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let Some(cv) = self.ast.annots.get(a).value else {
             return Err(MetaError::invalid());
         };
@@ -315,8 +315,9 @@ impl Sema<'_, '_> {
         &mut self,
         cv: ConstValueId,
         loc: Loc,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let t = self.unqual(self.ast.consts.ty(cv));
+        let mut alignment = 0;
         let r = if self.ast.types.is_array(t) {
             let ty = &mut self.ast.types;
             let e = ty.element(t).map_or(QualType::ERROR, |q| ty.canonical(q));
@@ -329,13 +330,31 @@ impl Sema<'_, '_> {
             let cv = self.retyped(cv, t)?;
             self.check_tparg(cv, "the value", loc)?;
             let ct = self.ast.types.qualify(t, Quals::CONST);
-            let obj = self.builder().template_param_object(ct, cv);
+            let obj = self.constant_param_object(ct, cv)?;
             Reflectee::Object(self.object_ptr(t, PtrBase::Decl(obj), 0)?)
         } else {
             self.check_tparg(cv, "the value", loc)?;
-            Reflectee::Value(cv)
+            if let Some(Scalar::Reflection { alignment: a, .. }) = self.ast.consts.scalar(cv) {
+                alignment = a;
+            }
+            Reflectee::Value(self.constant_key(cv)?)
         };
-        self.intern_reflection(r, loc).map_err(MetaError::from)
+        let id = self.intern_reflection(r, loc)?;
+        Ok(ConstantReflection { id, alignment })
+    }
+
+    fn constant_key(&mut self, cv: ConstValueId) -> Result<ConstValueId, MetaError> {
+        self.ast.consts.reflection_arg_key(cv).map_err(|_| MetaError::memory())
+    }
+
+    fn constant_param_object(
+        &mut self,
+        ty: QualType,
+        cv: ConstValueId,
+    ) -> Result<DeclId, MetaError> {
+        let key = self.constant_key(cv)?;
+        self.ast.types.note_reflection_arg_key(cv, key);
+        Ok(self.builder().template_param_object(ty, cv))
     }
 
     /// Aggregate constant `cv` typed `ty` (re-pushed when its image has
@@ -541,7 +560,7 @@ impl Sema<'_, '_> {
     /// `extract<T>(r)` ([meta.reflection.extract]), `t` being `T`.
     fn extract(
         &mut self,
-        r: ReflectionId,
+        ConstantReflection { id: r, alignment }: ConstantReflection,
         t: QualType,
         ctx: &MetaCtx,
         oven: &mut Oven,
@@ -552,7 +571,7 @@ impl Sema<'_, '_> {
             self.note_frame_read(d, oven);
         }
         match self.ast.reflections.get(r) {
-            Reflectee::Value(cv) => self.extract_value(r, cv, tc, loc),
+            Reflectee::Value(cv) => self.extract_value(r, cv, tc, loc, alignment),
             // An annotation's underlying constant ([meta.reflection.extract]
             // via `constant_of`, P3394R4).
             Reflectee::Annotation(a) => {
@@ -675,14 +694,14 @@ impl Sema<'_, '_> {
     fn extract_constant(
         &mut self,
         r: ReflectionId,
-        c: ReflectionId,
+        c: ConstantReflection,
         t: QualType,
         ctx: &MetaCtx,
         oven: &mut Oven,
     ) -> Result<MetaOut, MetaError> {
         let tc = self.ast.types.canonical(t);
-        match self.ast.reflections.get(c) {
-            Reflectee::Value(cv) => self.extract_value(r, cv, tc, ctx.loc),
+        match self.ast.reflections.get(c.id) {
+            Reflectee::Value(cv) => self.extract_value(r, cv, tc, ctx.loc, c.alignment),
             Reflectee::Object(p) => self.extract_object(r, p, tc, ctx.loc),
             _ => self.extract(c, t, ctx, oven),
         }
@@ -805,6 +824,7 @@ impl Sema<'_, '_> {
         cv: ConstValueId,
         tc: QualType,
         loc: Loc,
+        alignment: u32,
     ) -> Result<MetaOut, MetaError> {
         let u = self.ast.types.canonical(self.ast.consts.ty(cv));
         if self.ast.types.is_reference(tc) {
@@ -820,7 +840,18 @@ impl Sema<'_, '_> {
         let ptr = self.ast.types.is_pointer(tc)
             && self.ast.types.is_pointer(u)
             && self.ptr_convertible(u, tc);
-        if same || ptr { Ok(MetaOut::Frozen(cv)) } else { self.mismatch(r, tc, loc) }
+        if !same && !ptr {
+            return self.mismatch(r, tc, loc);
+        }
+        let cv = if alignment != 0 {
+            let Some(Scalar::Reflection { ty, id, .. }) = self.ast.consts.scalar(cv) else {
+                return Err(MetaError::invalid());
+            };
+            self.push_const(Scalar::Reflection { ty, id, alignment })?
+        } else {
+            cv
+        };
+        Ok(MetaOut::Frozen(cv))
     }
 
     fn extract_object(

@@ -222,9 +222,11 @@ sema_attribute_const_pointer_args_only = Error (1) "{0} attribute only applies t
 sema_attribute_ignored_on_type = Warning [IgnoredAttributes] (1) "attribute {0} ignored, because it cannot be applied to a type";
 sema_attribute_ignored_parsing_type = Warning [IgnoredAttributes] (1) "{0} attribute ignored when parsing type";
 sema_attribute_implicit_this_arg = Error (1) "{0} attribute is invalid for the implicit this argument";
+sema_attribute_independent_class_typedef_only = Warning [IndependentClassAttribute] (1) "{0} attribute may be put on a typedef only; attribute is ignored";
 sema_attribute_invalid_argument = Error (2) "{0:a reference type|an array type|a non-vector or non-vectorizable scalar type} is an invalid argument to attribute {1}";
 // WP-1745: clang `warn_attribute_invalid_on_definition` (`weak_import`).
 sema_attribute_invalid_on_definition = Warning [IgnoredAttributes] (1) "'{0}' attribute cannot be specified on a definition";
+sema_attribute_ivar_only = Warning [IgnoredAttributes] (1) "{0} attribute can only be applied to instance variables or properties";
 sema_attribute_missing_on_first_decl = Error (1) "{0} attribute does not appear on the first declaration";
 sema_attribute_no_calls_in_stmt = Warning [IgnoredAttributes] (1) "{0} attribute is ignored because there exists no call expression inside the statement";
 sema_attribute_no_effect_on_using = Warning [IgnoredAttributes] (1) "{0} currently has no effect on a using declaration";
@@ -232,6 +234,7 @@ sema_attribute_nonnull_no_pointers = Warning [IgnoredAttributes] (0) "'nonnull' 
 sema_attribute_not_function_pointer = Warning [IgnoredAttributes] (2) "{0} attribute is ignored because {1} is not a function pointer";
 sema_attribute_not_supported_in_cxx = Error (1) "{0} attribute is not supported in C++";
 sema_attribute_not_type_attr = Error (1) "{0} attribute cannot be applied to types";
+sema_attribute_nsobject_typedef_only = Warning [NsObjectAttribute] (1) "{0} attribute may be put on a typedef only; attribute is ignored";
 // WP-1426: clang `warn_attribute_on_function_definition`.
 sema_attribute_on_function_definition = Warning [GccCompat] (1) "GCC does not allow {0} attribute in this position on a function definition";
 sema_attribute_param_integers_only = Error (1) "{0} attribute argument may only refer to a function parameter of integer type";

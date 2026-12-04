@@ -2,6 +2,7 @@
 11:49-11:50  type  'T' -> T@11:34 in=(anonymous)@11:52
 13:45-13:49  nns  'acme' -> acme@11:11 q=::13:43 in=legacy::A::@13:51 routes=qual(::->acme@11:11)
 13:51-13:53  elaborated  'fs' -> acme::fs@11:41 q=13:45 args=13:53-13:54 in=legacy::A::@13:51 routes=qual(acme@11:11->acme::fs@11:41)
+13:63-13:65  elaborated  'MB' -> legacy::MB@13:28 in=(anonymous)@13:67
 13:76-13:78  type  'MB' -> legacy::MB@13:28 in=(anonymous)@13:80
 14:10-14:12  redecl  'MB' -> legacy::MB@13:28 in=legacy::MB@14:10
 16:22-16:28  nns  'legacy' -> legacy@12:11 in=static_assert@16:1 routes=ord(::->legacy@12:11)

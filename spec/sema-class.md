@@ -877,9 +877,10 @@ anonymous union member itself is no variant member, so from C++26
 (P3074R7) its non-trivial default constructor (from such an initializer)
 still makes the enclosing union's non-trivial, and that constructor
 activates the member through every level. An anonymous STRUCT member of a
-union is a variant member: from C++26 its default member initializers do
-not make the union's default constructor non-trivial (the text; clang 22
-and GCC 16.1 implement no P3074R7). The unnamed object of an anonymous
+union is a variant member. From C++26, one without default member
+initializers follows P3074R7 like any other; one whose members have them
+is exempt (§4.2 "Exception"), so the union's default constructor is
+non-trivial and initializes the members. The unnamed object of an anonymous
 union at namespace or block scope is default-initialized
 (`act_on_uninit`, as clang's `BuildAnonymousStructOrUnion`), so its
 default member initializers run (`class.union.anon/nested-anonymous-union-*`,
@@ -1243,7 +1244,7 @@ differs, [dcl.fct.def.default]/2).
 
 **Trivial unions (P3074R7, C++26; WP-743; `trivial_unions()`).** From
 `-std=c++26`, the rules change for a union's default constructor and
-destructor, named or anonymous. They change in two ways.
+destructor, named or anonymous. They change in two ways, with one exception.
 - **Deletion.** A variant member's non-trivial default constructor or
   destructor no longer deletes them. The bullet deleting the default
   constructor of a union whose members are all const is removed.
@@ -1252,6 +1253,14 @@ destructor, named or anonymous. They change in two ways.
   [class.dtor]/8.3). The defaulted default constructor is trivial unless
   a variant member has a default member initializer, and it begins no
   variant member's lifetime (spec/oven.md "C++26 union lifetime").
+- **Exception: anonymous struct members** (the clang/GCC extension). One whose
+  members have default member initializers, directly or through nested
+  anonymous members (`is_anonymous_struct_with_nsdmi`), is exempt from
+  both changes. The union's default constructor initializes its members
+  through their indirect fields, as before C++26, so it stays non-trivial,
+  and the member's own default constructor and destructor delete the
+  union's under the earlier rules (WP-4327). One without them is a variant
+  member like any other.
 
 What still deletes them (`delete_for_variant_member`):
 - **Default constructor.** A variant member with a default member

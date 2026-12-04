@@ -8,17 +8,75 @@
 //! `mangleExpression`).
 
 use super::{Mangler, Structor, Sub};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
     ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId,
 };
-use kiln_ast::names::DeclNameView;
-use kiln_ast::types::{ArgView, ExprOperand, Nns, TagKeyword, TemplateName, TypeView};
+use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::types::{
+    ArgView, ExprOperand, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView,
+};
 use kiln_source::symbol::Symbol;
 
 /// clang `UnknownArity`: an operator name outside a call.
 pub(super) const UNKNOWN_ARITY: usize = usize::MAX;
+
+type DepBaseElaborated = (TagKeyword, NnsId, Vec<DepBaseStep>, Symbol, Option<ArgListId>);
+
+/// One intermediate qualifier step after a class with a dependent base
+/// (`::Nested` in `typename D::Nested::NT2`, WP-4384).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum DepBaseStep {
+    Ident(Symbol),
+    TemplateSpec(Symbol, ArgListId),
+}
+
+impl DepBaseStep {
+    fn name(&self) -> Symbol {
+        match *self {
+            Self::Ident(s) | Self::TemplateSpec(s, _) => s,
+        }
+    }
+}
+
+/// Canonical template-argument key for [`DepBaseTypeKey`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum DepBaseArgKey {
+    Type(DepBaseTypeKey),
+    Pack(Vec<DepBaseArgKey>),
+    Raw(TemplateArg),
+}
+
+/// Canonical type key for types containing a dependent-base-inherited
+/// `Elaborated` qualifier (WP-4384).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum DepBaseTypeKey {
+    Plain(QualType),
+    Qualified(u8, Box<DepBaseTypeKey>),
+    DepName(NnsId, Vec<DepBaseStep>, Symbol),
+    DepTemplateSpec(NnsId, Vec<DepBaseStep>, Symbol, Vec<DepBaseArgKey>),
+    Pointer(Box<DepBaseTypeKey>),
+    LValueRef(Box<DepBaseTypeKey>),
+    RValueRef(Box<DepBaseTypeKey>),
+    Function(Box<DepBaseTypeKey>, Vec<DepBaseTypeKey>, bool, u8, u8),
+    ConstantArray(Box<DepBaseTypeKey>, u64),
+    IncompleteArray(Box<DepBaseTypeKey>),
+    MemberPointer(Box<DepBaseTypeKey>, Box<DepBaseTypeKey>),
+    TemplateSpec(TemplateNameId, Vec<DepBaseArgKey>),
+    PackExpansion(Box<DepBaseTypeKey>),
+    Complex(Box<DepBaseTypeKey>),
+    Atomic(Box<DepBaseTypeKey>),
+    Opaque(QualType),
+}
+
+/// Interned substitution key for [`Sub::DepBase`] (WP-4384).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum DepBaseSub {
+    Nns(NnsId, Vec<DepBaseStep>),
+    DepTemplate(NnsId, Vec<DepBaseStep>, Symbol),
+    Type(DepBaseTypeKey),
+}
 
 impl Mangler<'_, '_> {
     /// A dependent `TemplateSpecialization` type (clang `mangleType(const
@@ -138,6 +196,15 @@ impl Mangler<'_, '_> {
     /// candidate), anything else the type itself.
     fn type_prefix(&mut self, ty: QualType) {
         let ast = self.ast;
+        // An injected-class-name qualifier (`D::NT`, `D<T>::NT`, `P<T*>::NT`)
+        // is canonical `InjectedClassNameType` in clang, which hits the
+        // `default: mangleType(T)` arm of `manglePrefix(QualType)` — emitting
+        // `N ... E` for nested names (`NNS0_IT_EE2NTE`) and recording the
+        // `Sub::Injected` candidate (WP-4384).
+        if self.injected_template(ty).is_some() {
+            self.ty(ty);
+            return;
+        }
         let q = ast.types.canonical(ty);
         // The creating spelling's expressions, as in `Mangler::compound`.
         let origin = ast.types.arg_origin(q.ty());
@@ -204,7 +271,7 @@ impl Mangler<'_, '_> {
                 .iter::<DeclId>(params)
                 .position(|p| ast.template_parm(p).is_some_and(|x| x.pack))
         });
-        let is_expansion = |a: kiln_ast::types::TemplateArg| match a.view() {
+        let is_expansion = |a: TemplateArg| match a.view() {
             ArgView::TemplateExpansion { .. } => true,
             ArgView::Type(q) => {
                 ast.types.canonical_kind(q) == kiln_ast::types::TypeKind::PackExpansion
@@ -613,6 +680,7 @@ impl Mangler<'_, '_> {
             ExprKind::DeclRefExpr => {
                 let d = ast.exprs.decl(e);
                 !self.is_own_init_capture(d)
+                    && self.unresolved_decl_ref_nns(e).is_none()
                     && matches!(
                         ast.decls.get(d).kind(),
                         DeclKind::EnumConstant
@@ -628,11 +696,61 @@ impl Mangler<'_, '_> {
         }
     }
 
+    /// Whether `DeclRefExpr` `e` should mangle as an unresolved qualified name
+    /// (`sr...`): either its qualifier ends at an unentered dependent tag
+    /// (WP-4303), or its qualifier traverses a class with a dependent base to
+    /// an inherited member (clang `CXXRecordDecl::hasAnyDependentBases`,
+    /// WP-4384).
+    fn unresolved_decl_ref_nns(&self, e: ExprId) -> Option<NnsId> {
+        if let Some(nns) = self.unentered_dep_tag_nns(e) {
+            return Some(nns);
+        }
+        let ast = self.ast;
+        let extra = ast.exprs.decl_ref_extra(e)?;
+        let nns = extra.qualifier?;
+        let d = ast.exprs.decl(e);
+        let name = ast.decls.get(d).name();
+        self.dep_base_inherited_nns(nns, name, false).map(|_| nns)
+    }
+
+    /// Whether `DeclRefExpr` `e` has a qualifier ending at a dependent class
+    /// or enumeration that does not enclose the current function (an unentered
+    /// dependent tag, clang `computeDeclContext` returning null): `In::Q`,
+    /// `C::In::Q`, `C::E::e1`, `Outer::OIn::oq` in a `requires`-clause mangle
+    /// as unresolved names (`sr...`), not `L_Z...E` or enumerator literals.
+    fn unentered_dep_tag_nns(&self, e: ExprId) -> Option<NnsId> {
+        let ast = self.ast;
+        let extra = ast.exprs.decl_ref_extra(e)?;
+        let nns = extra.qualifier?;
+        let Nns::Type { ty, .. } = ast.types.nns_view(nns) else {
+            return None;
+        };
+        let (TypeView::Record(tag) | TypeView::Enum(tag)) = ast.types.canonical_view(ty) else {
+            return None;
+        };
+        if !ast.decls.get(tag).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        if ast.decls.get(tag).kind() == DeclKind::CXXRecord
+            && self.enclosing_records.contains(&ast.first(tag))
+        {
+            return None;
+        }
+        Some(nns)
+    }
+
     /// A `DeclRefExpr` operand: a template or function parameter, an
     /// enumerator's value or a builtin function's name.
-    fn decl_ref_expression(&mut self, e: ExprId) -> bool {
+    fn decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
         let ast = self.ast;
         let d = ast.exprs.decl(e);
+        if let Some(nns) = self.unresolved_decl_ref_nns(e) {
+            if !self.unresolved_prefix(nns, false) {
+                return false;
+            }
+            let args = ast.exprs.decl_ref_extra(e).and_then(|r| r.template_args);
+            return self.base_unresolved_name(ast.decls.get(d).name(), args, arity);
+        }
         match ast.decls.get(d).kind() {
             DeclKind::NonTypeTemplateParm => {
                 let (depth, idx) = ast
@@ -904,7 +1022,7 @@ impl Mangler<'_, '_> {
                 self.ty(n.ty());
                 self.out.push_str("0E");
             }
-            ExprKind::DeclRefExpr => return self.decl_ref_expression(e),
+            ExprKind::DeclRefExpr => return self.decl_ref_expression(e, arity),
             ExprKind::ConceptSpecializationExpr => return self.concept_id_expr(e),
             ExprKind::CXXFoldExpr => return self.fold_expr(e),
             ExprKind::RequiresExpr => return self.requires_expr(e),
@@ -917,7 +1035,7 @@ impl Mangler<'_, '_> {
                 return self.base_unresolved_name(ast.dependent_scope_ref_name(e), args, arity);
             }
             ExprKind::UnresolvedLookupExpr => {
-                let name = kiln_ast::names::DeclName::from_raw(n.a()).unwrap_or_default();
+                let name = DeclName::from_raw(n.a()).unwrap_or_default();
                 if let Some(&nns) = ast.templates.expr_nns.get(e)
                     && !self.unresolved_prefix(nns, false)
                 {
@@ -1552,7 +1670,13 @@ impl Mangler<'_, '_> {
         // identifier written: `t.T::f()` is `dtfp_sr1TE1f`, not
         // `dtfp_srT_1f` (spec/landed/abi/WP-1029.md).
         let mut spelled = false;
-        if let Some(b) = base {
+        let suppress_implicit_this = node.kind() == ExprKind::MemberExpr
+            && base.is_some_and(|b| {
+                let b = self.skip_transparent(b);
+                ast.exprs.get(b).kind() == ExprKind::CXXThisExpr && ast.exprs.this_is_implicit(b)
+            })
+            && nns.is_some_and(|n| self.dep_base_inherited_nns(n, name, false).is_some());
+        if !suppress_implicit_this && let Some(b) = base {
             let b = self.skip_transparent(b);
             let bn = ast.exprs.get(b);
             if bn.kind() == ExprKind::CXXThisExpr && ast.exprs.this_is_implicit(b) {
@@ -1579,7 +1703,7 @@ impl Mangler<'_, '_> {
     /// literal operator `li <source-name>`) or `dn <destructor-name>`.
     fn base_unresolved_name(
         &mut self,
-        name: kiln_ast::names::DeclName,
+        name: DeclName,
         args: Option<ArgListId>,
         arity: usize,
     ) -> bool {
@@ -1889,6 +2013,23 @@ impl Mangler<'_, '_> {
                 self.symbol(s);
                 return Some(false);
             }
+            // A bare injected-class-name qualifier (`C::` inside `C<T>`,
+            // as opposed to the written template-id `C<T>::`) is clang's
+            // `case Type::InjectedClassName`: the bare class name without
+            // template arguments (`sr1CE5value`, `sr1C2InE1Q`, WP-4303).
+            // Likewise an injected-class-name written without template arguments
+            // (`O::template In<int>::Q` inside `O<T>`) is a simple-id:
+            // clang's `mangleUnresolvedTypeOrSimpleId` writes the bare
+            // record name (`sr1O2InIiEE1Q`), not the specialization's
+            // template arguments (`sr1OIT_E2InIiEE1Q`, WP-4385).
+            TypeView::InjectedClassName { pattern, .. } => {
+                let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(pattern).name())
+                else {
+                    return None;
+                };
+                self.symbol(s);
+                return Some(false);
+            }
             TypeView::Using { .. } => {
                 return self
                     .unresolved_type_or_simple_id(ast.types.desugar_once(written), recursive);
@@ -2034,6 +2175,567 @@ impl Mangler<'_, '_> {
                 _ => return None,
             }
         }
+    }
+
+    // ---- dependent-base clang-compatible mangling (WP-4384) -------------
+
+    /// Whether class `c` (or transitively any base of it) has a dependent base
+    /// (clang `CXXRecordDecl::hasAnyDependentBases`).
+    fn has_dependent_bases(&self, c: DeclId) -> bool {
+        self.has_dependent_bases_in(c, 0)
+    }
+
+    fn has_dependent_bases_in(&self, c: DeclId, depth: u32) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Some(def) = self.ast.definition(c) else { return false };
+        if !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            self.ast.types.is_dependent(b.ty)
+                || self
+                    .ast
+                    .types
+                    .as_record(b.ty)
+                    .is_some_and(|r| self.has_dependent_bases_in(r, depth + 1))
+        })
+    }
+
+    /// Whether `class` declares `name` directly (own member, direct using
+    /// shadow, unscoped enum enumerator, anonymous-record member, or own
+    /// injected-class-name) without searching base classes.
+    fn has_direct_member(&self, class: DeclId, name: DeclName, tag_only: bool) -> bool {
+        let Some(def) = self.ast.definition(class) else { return false };
+        if self.ast.decls.get(def).name() == name {
+            return true;
+        }
+        let mut it = self.ast.lookup_local(def, name).iter_ordinary();
+        if tag_only {
+            it.any(|d| {
+                kiln_ast::lookup::is_tag_kind(self.ast.decls.get(self.ast.strip_shadow(d)).kind())
+            })
+        } else {
+            it.next().is_some()
+        }
+    }
+
+    /// The `CXXRecord` declaration named by qualifier type `ty` (unwrapping
+    /// `Elaborated`/`Paren`/`Typedef`/`Using` sugar and mapping current
+    /// instantiations to their pattern or partial-specialization record).
+    fn nns_record_decl(&self, mut ty: QualType) -> Option<DeclId> {
+        let ast = self.ast;
+        for _ in 0..16 {
+            match ast.types.view(ty.ty()) {
+                TypeView::Elaborated { named, .. }
+                | TypeView::Paren(named)
+                | TypeView::Typedef { underlying: named, .. }
+                | TypeView::Using { underlying: named, .. } => ty = named,
+                TypeView::InjectedClassName { pattern, .. } => return Some(pattern),
+                TypeView::Record(r) => return Some(r),
+                _ => break,
+            }
+        }
+        if let Some(entry) = self.matching_class_scope(ty) {
+            return if entry.partial_args.is_some() {
+                Some(entry.key)
+            } else {
+                ast.template_info(entry.key).and_then(|i| i.pattern)
+            };
+        }
+        if let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(ty)
+            && let TemplateName::Template(t) =
+                ast.types.template_name_view(ast.types.canonical_template_name(name))
+        {
+            let t = ast.first(t);
+            let info = ast.template_info(t)?;
+            let params: Vec<DeclId> =
+                ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
+            let arg_slice = ast.types.args(args);
+            if params.len() == arg_slice.len()
+                && params.iter().zip(arg_slice).all(|(&p, a)| self.is_own_param_arg(p, a.view()))
+            {
+                return info.pattern;
+            }
+        }
+        None
+    }
+
+    /// The written identifier (and optional template arguments) of a nested-name
+    /// component following a dependent-base class.
+    fn nns_step(&self, nns: NnsId) -> Option<DepBaseStep> {
+        let ast = self.ast;
+        match ast.types.nns_view(nns) {
+            Nns::Identifier { name, .. } => Some(DepBaseStep::Ident(name)),
+            Nns::Type { mut ty, .. } => {
+                for _ in 0..8 {
+                    match ast.types.view(ty.ty()) {
+                        TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
+                            ty = named;
+                        }
+                        _ => break,
+                    }
+                }
+                match ast.types.view(ty.ty()) {
+                    TypeView::Record(d)
+                    | TypeView::Enum(d)
+                    | TypeView::Typedef { decl: d, .. }
+                    | TypeView::InjectedClassName { pattern: d, .. } => {
+                        ast.decls.get(d).name().as_ident().map(DepBaseStep::Ident)
+                    }
+                    TypeView::Using { shadow, .. } => {
+                        ast.decls.get(shadow).name().as_ident().map(DepBaseStep::Ident)
+                    }
+                    TypeView::TemplateSpecialization { name, args, .. } => {
+                        let d = self.template_name_decl(name)?;
+                        let sym = ast.decls.get(d).name().as_ident()?;
+                        Some(DepBaseStep::TemplateSpec(sym, args))
+                    }
+                    TypeView::DependentName { name, .. } => Some(DepBaseStep::Ident(name)),
+                    TypeView::DependentTemplateSpecialization { name, args, .. } => {
+                        Some(DepBaseStep::TemplateSpec(name, args))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The template declaration named by `name` (unwrapping `Qualified`).
+    fn template_name_decl(&self, name: TemplateNameId) -> Option<DeclId> {
+        let ast = self.ast;
+        let canon = ast.types.canonical_template_name(name);
+        match ast.types.template_name_view(canon) {
+            TemplateName::Template(t) => Some(t),
+            _ => match ast.types.template_name_view(name) {
+                TemplateName::Template(t) => Some(t),
+                TemplateName::Qualified { underlying, .. }
+                | TemplateName::Using { underlying, .. } => self.template_name_decl(underlying),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether qualified name `nns::final_name` traverses a class with a
+    /// dependent base into a member inherited from a non-dependent base
+    /// (standard lookup resolves it under `[temp.dep.type]/5.4`, whereas clang
+    /// keeps it dependent via `CXXRecordDecl::hasAnyDependentBases`).
+    /// Returns `(base_nns, mid_steps)` split at the first such class.
+    fn dep_base_inherited_nns(
+        &self,
+        nns: NnsId,
+        final_name: DeclName,
+        tag_only: bool,
+    ) -> Option<(NnsId, Vec<DepBaseStep>)> {
+        let ast = self.ast;
+        let mut chain = Vec::new();
+        let mut cur = Some(nns);
+        while let Some(id) = cur {
+            chain.push(id);
+            cur = match ast.types.nns_view(id) {
+                Nns::Type { prefix, .. }
+                | Nns::Namespace { prefix, .. }
+                | Nns::NamespaceAlias { prefix, .. }
+                | Nns::Identifier { prefix, .. } => prefix,
+                Nns::Global | Nns::Splice { .. } => None,
+            };
+        }
+        chain.reverse();
+        for (i, &step_nns) in chain.iter().enumerate() {
+            let Nns::Type { ty, .. } = ast.types.nns_view(step_nns) else { continue };
+            let Some(class) = self.nns_record_decl(ty) else { continue };
+            if !self.has_dependent_bases(class) {
+                continue;
+            }
+            if i + 1 < chain.len() {
+                let next_step = self.nns_step(chain[i + 1])?;
+                if !self.has_direct_member(class, DeclName::ident(next_step.name()), false) {
+                    let mut mid = Vec::with_capacity(chain.len() - i - 1);
+                    mid.push(next_step);
+                    for &rest in &chain[i + 2..] {
+                        mid.push(self.nns_step(rest)?);
+                    }
+                    return Some((step_nns, mid));
+                }
+            } else if !self.has_direct_member(class, final_name, tag_only) {
+                return Some((step_nns, Vec::new()));
+            }
+        }
+        None
+    }
+
+    /// If `q` is an `Elaborated` type whose qualifier traverses a class with a
+    /// dependent base into an inherited type or alias template (`typename D::NT`,
+    /// `typename D::template NTA<int>`, `typename D::Nested::NT2`), returns its
+    /// split dependent-name components.
+    fn dep_base_elaborated(&self, q: QualType) -> Option<DepBaseElaborated> {
+        let ast = self.ast;
+        let TypeView::Elaborated { keyword, nns: Some(nns), mut named } = ast.types.view(q.ty())
+        else {
+            return None;
+        };
+        let tag_only = matches!(
+            keyword,
+            TagKeyword::Struct
+                | TagKeyword::Class
+                | TagKeyword::Union
+                | TagKeyword::Enum
+                | TagKeyword::Interface
+        );
+        for _ in 0..8 {
+            match ast.types.view(named.ty()) {
+                TypeView::Elaborated { nns: None, named: inner, .. } | TypeView::Paren(inner) => {
+                    named = inner;
+                }
+                _ => break,
+            }
+        }
+        let (member, targs) = match ast.types.view(named.ty()) {
+            TypeView::Typedef { decl, .. } | TypeView::Record(decl) | TypeView::Enum(decl) => {
+                (ast.decls.get(decl).name().as_ident()?, None)
+            }
+            TypeView::Using { shadow, .. } => (ast.decls.get(shadow).name().as_ident()?, None),
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                let d = self.template_name_decl(name)?;
+                (ast.decls.get(d).name().as_ident()?, Some(args))
+            }
+            _ => return None,
+        };
+        let (base_nns, mid) =
+            self.dep_base_inherited_nns(nns, DeclName::ident(member), tag_only)?;
+        Some((keyword, base_nns, mid, member, targs))
+    }
+
+    /// Whether `q` is or contains a dependent-base-inherited `Elaborated` type.
+    pub(super) fn has_dep_base_type(&self, q: QualType) -> bool {
+        self.has_dep_base_type_in(q, 0)
+    }
+
+    fn has_dep_base_type_in(&self, q: QualType, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let ast = self.ast;
+        if !ast.types.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            return false;
+        }
+        if self.dep_base_elaborated(q).is_some() {
+            return true;
+        }
+        match ast.types.view(q.ty()) {
+            TypeView::Typedef { .. }
+            | TypeView::Using { .. }
+            | TypeView::Elaborated { .. }
+            | TypeView::Paren(_)
+            | TypeView::SubstTemplateTypeParm { .. }
+            | TypeView::Decayed { .. }
+            | TypeView::TemplateSpecialization { alias: true, .. } => {
+                let next = ast.types.desugar_once(q);
+                next != q && self.has_dep_base_type_in(next, depth + 1)
+            }
+            TypeView::TemplateSpecialization { args, alias: false, .. } => {
+                self.args_have_dep_base_type(args, depth + 1)
+            }
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::Complex(p)
+            | TypeView::Atomic(p)
+            | TypeView::PackExpansion { pattern: p, .. }
+            | TypeView::ExtQual { base: p, .. }
+            | TypeView::DependentAddrSpace { pointee: p, .. }
+            | TypeView::UnaryTransform { base: p, .. } => self.has_dep_base_type_in(p, depth + 1),
+            TypeView::ConstantArray(a) => self.has_dep_base_type_in(a.elem, depth + 1),
+            TypeView::IncompleteArray(e)
+            | TypeView::VariableArray { elem: e, .. }
+            | TypeView::DependentSizedArray { elem: e, .. }
+            | TypeView::Vector { elem: e, .. }
+            | TypeView::DependentVector { elem: e, .. } => self.has_dep_base_type_in(e, depth + 1),
+            TypeView::MemberPointer { pointee, class } => {
+                self.has_dep_base_type_in(pointee, depth + 1)
+                    || self.has_dep_base_type_in(QualType::unqual(class), depth + 1)
+            }
+            TypeView::Function(p) => {
+                self.has_dep_base_type_in(p.ret(), depth + 1)
+                    || ast.types.params(&p).iter().any(|&t| self.has_dep_base_type_in(t, depth + 1))
+            }
+            TypeView::PackIndexing { pattern, selected, .. } => {
+                self.has_dep_base_type_in(selected.unwrap_or(pattern), depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    fn args_have_dep_base_type(&self, list: ArgListId, depth: u32) -> bool {
+        self.ast.types.args(list).iter().any(|a| match a.view() {
+            ArgView::Type(t) => self.has_dep_base_type_in(t, depth),
+            ArgView::Pack(p) => self.args_have_dep_base_type(p, depth),
+            _ => false,
+        })
+    }
+
+    /// Interns `sub` in [`Mangler::dep_base_subs`] and returns its [`Sub`].
+    fn intern_dep_base_sub(&mut self, sub: DepBaseSub) -> Sub {
+        if let Some(i) = self.dep_base_subs.iter().position(|x| x == &sub) {
+            return Sub::DepBase(i as u32);
+        }
+        let id = self.dep_base_subs.len() as u32;
+        self.dep_base_subs.push(sub);
+        Sub::DepBase(id)
+    }
+
+    /// Canonical key for a type `q` containing (or equal to) a dependent-base
+    /// inherited type, so `typename D::NT`, `typename D<T>::NT`, and
+    /// `typename AliasD::NT` share substitution candidates.
+    fn dep_base_type_key(&self, mut q: QualType) -> DepBaseTypeKey {
+        let ast = self.ast;
+        if !self.has_dep_base_type(q) {
+            return DepBaseTypeKey::Plain(ast.types.canonical(q));
+        }
+        for _ in 0..32 {
+            let quals = ast.types.effective_quals(q);
+            let is_array = matches!(
+                ast.types.canonical_view(q),
+                TypeView::ConstantArray(_)
+                    | TypeView::IncompleteArray(_)
+                    | TypeView::VariableArray { .. }
+                    | TypeView::DependentSizedArray { .. }
+            );
+            if !quals.is_empty() && !is_array {
+                return DepBaseTypeKey::Qualified(
+                    quals.bits(),
+                    Box::new(self.dep_base_type_key(q.without_quals())),
+                );
+            }
+            if let Some((_, base_nns, mid, name, targs)) = self.dep_base_elaborated(q) {
+                let canon_base = ast.types.canonical_nns(base_nns);
+                return match targs {
+                    None => DepBaseTypeKey::DepName(canon_base, mid, name),
+                    Some(args) => DepBaseTypeKey::DepTemplateSpec(
+                        canon_base,
+                        mid,
+                        name,
+                        self.dep_base_args_key(args),
+                    ),
+                };
+            }
+            match ast.types.view(q.ty()) {
+                TypeView::Typedef { .. }
+                | TypeView::Using { .. }
+                | TypeView::Elaborated { .. }
+                | TypeView::Paren(_)
+                | TypeView::SubstTemplateTypeParm { .. }
+                | TypeView::Decayed { .. }
+                | TypeView::TemplateSpecialization { alias: true, .. } => {
+                    let next = ast.types.desugar_once(q);
+                    if next == q {
+                        break;
+                    }
+                    q = next;
+                }
+                _ => break,
+            }
+        }
+        match ast.types.view(q.ty()) {
+            TypeView::Pointer(p) => DepBaseTypeKey::Pointer(Box::new(self.dep_base_type_key(p))),
+            TypeView::LValueRef(p) => {
+                DepBaseTypeKey::LValueRef(Box::new(self.dep_base_type_key(p)))
+            }
+            TypeView::RValueRef(p) => {
+                DepBaseTypeKey::RValueRef(Box::new(self.dep_base_type_key(p)))
+            }
+            TypeView::Complex(p) => DepBaseTypeKey::Complex(Box::new(self.dep_base_type_key(p))),
+            TypeView::Atomic(p) => DepBaseTypeKey::Atomic(Box::new(self.dep_base_type_key(p))),
+            TypeView::PackExpansion { pattern, .. } => {
+                DepBaseTypeKey::PackExpansion(Box::new(self.dep_base_type_key(pattern)))
+            }
+            TypeView::ConstantArray(a) => {
+                DepBaseTypeKey::ConstantArray(Box::new(self.dep_base_type_key(a.elem)), a.size)
+            }
+            TypeView::IncompleteArray(e) => {
+                DepBaseTypeKey::IncompleteArray(Box::new(self.dep_base_type_key(e)))
+            }
+            TypeView::MemberPointer { pointee, class } => DepBaseTypeKey::MemberPointer(
+                Box::new(self.dep_base_type_key(pointee)),
+                Box::new(self.dep_base_type_key(QualType::unqual(class))),
+            ),
+            TypeView::Function(p) => {
+                let params =
+                    ast.types.params(&p).iter().map(|&t| self.dep_base_type_key(t)).collect();
+                DepBaseTypeKey::Function(
+                    Box::new(self.dep_base_type_key(p.ret())),
+                    params,
+                    p.variadic(),
+                    p.info().this_quals().bits(),
+                    p.info().ref_qual() as u8,
+                )
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
+                DepBaseTypeKey::TemplateSpec(
+                    ast.types.canonical_template_name(name),
+                    self.dep_base_args_key(args),
+                )
+            }
+            _ => DepBaseTypeKey::Opaque(q),
+        }
+    }
+
+    fn dep_base_args_key(&self, list: ArgListId) -> Vec<DepBaseArgKey> {
+        self.ast
+            .types
+            .args(list)
+            .iter()
+            .map(|&a| match a.view() {
+                ArgView::Type(t) => DepBaseArgKey::Type(self.dep_base_type_key(t)),
+                ArgView::Pack(p) => DepBaseArgKey::Pack(self.dep_base_args_key(p)),
+                _ => DepBaseArgKey::Raw(a),
+            })
+            .collect()
+    }
+
+    /// Mangles `q` (which is or contains a dependent-base-inherited
+    /// `Elaborated` type) with clang's dependent-name encoding and
+    /// substitutions.
+    pub(super) fn dep_base_ty(&mut self, mut q: QualType) {
+        let ast = self.ast;
+        for _ in 0..32 {
+            let quals = ast.types.effective_quals(q);
+            let is_array = matches!(
+                ast.types.canonical_view(q),
+                TypeView::ConstantArray(_)
+                    | TypeView::IncompleteArray(_)
+                    | TypeView::VariableArray { .. }
+                    | TypeView::DependentSizedArray { .. }
+            );
+            if !quals.is_empty() && !is_array {
+                let key = self.intern_dep_base_sub(DepBaseSub::Type(self.dep_base_type_key(q)));
+                if self.try_sub(key) {
+                    return;
+                }
+                self.write_cv(quals);
+                self.dep_base_ty(q.without_quals());
+                self.subs.push(key);
+                return;
+            }
+            if let Some((keyword, base_nns, mid, name, targs)) = self.dep_base_elaborated(q) {
+                let key = self.intern_dep_base_sub(DepBaseSub::Type(self.dep_base_type_key(q)));
+                if self.try_sub(key) {
+                    return;
+                }
+                match targs {
+                    None => {
+                        match keyword {
+                            TagKeyword::Struct | TagKeyword::Class | TagKeyword::Interface => {
+                                self.out.push_str("Ts");
+                            }
+                            TagKeyword::Union => self.out.push_str("Tu"),
+                            TagKeyword::Enum => self.out.push_str("Te"),
+                            _ => {}
+                        }
+                        self.out.push('N');
+                        self.dep_base_nns_prefix(base_nns, &mid);
+                        self.symbol(name);
+                        self.out.push('E');
+                    }
+                    Some(args) => {
+                        self.out.push('N');
+                        self.dep_base_template_prefix(base_nns, &mid, name);
+                        self.template_args(args);
+                        self.out.push('E');
+                    }
+                }
+                self.subs.push(key);
+                return;
+            }
+            match ast.types.view(q.ty()) {
+                TypeView::Typedef { .. }
+                | TypeView::Using { .. }
+                | TypeView::Elaborated { .. }
+                | TypeView::Paren(_)
+                | TypeView::SubstTemplateTypeParm { .. }
+                | TypeView::Decayed { .. }
+                | TypeView::TemplateSpecialization { alias: true, .. } => {
+                    let next = ast.types.desugar_once(q);
+                    if next == q {
+                        break;
+                    }
+                    q = next;
+                }
+                _ => break,
+            }
+        }
+        if let TypeView::ExtQual { base, word } = ast.types.view(q.ty()) {
+            let key = self.intern_dep_base_sub(DepBaseSub::Type(self.dep_base_type_key(q)));
+            if self.try_sub(key) {
+                return;
+            }
+            let quals = ast.types.effective_quals(q);
+            let name = kiln_ast::types::AddrSpace(word).mangled();
+            if !name.is_empty() {
+                self.out.push('U');
+                self.source_name(&name);
+            }
+            self.write_cv(quals);
+            self.ty(base.without_quals());
+            self.subs.push(key);
+            return;
+        }
+        if let TypeView::DependentAddrSpace { pointee, space } = ast.types.view(q.ty()) {
+            self.dependent_addr_space(q, pointee, space);
+            return;
+        }
+        let key = self.intern_dep_base_sub(DepBaseSub::Type(self.dep_base_type_key(q)));
+        if self.try_sub(key) {
+            return;
+        }
+        self.compound(q, ast.types.view(q.ty()));
+        self.subs.push(key);
+    }
+
+    /// `<prefix>` for a dependent-base-inherited NNS (`D<T>::` followed by
+    /// intermediate steps `mid`), emitting `Sub::DepBase(Nns)` candidates for
+    /// intermediate identifier steps.
+    fn dep_base_nns_prefix(&mut self, base_nns: NnsId, mid: &[DepBaseStep]) {
+        if mid.is_empty() {
+            self.nns_prefix(base_nns);
+            return;
+        }
+        let canon_base = self.ast.types.canonical_nns(base_nns);
+        let key = self.intern_dep_base_sub(DepBaseSub::Nns(canon_base, mid.to_vec()));
+        if self.try_sub(key) {
+            return;
+        }
+        let Some(last) = mid.last() else { return };
+        match last {
+            DepBaseStep::Ident(sym) => {
+                self.dep_base_nns_prefix(base_nns, &mid[..mid.len() - 1]);
+                self.symbol(*sym);
+            }
+            DepBaseStep::TemplateSpec(sym, args) => {
+                self.dep_base_template_prefix(base_nns, &mid[..mid.len() - 1], *sym);
+                self.template_args(*args);
+            }
+        }
+        self.subs.push(key);
+    }
+
+    /// `<prefix> <source-name>` for a dependent-base-inherited template name
+    /// (`D<T>::template NTA`), sharing `Sub::DepTemplate` when `mid` is empty.
+    fn dep_base_template_prefix(&mut self, base_nns: NnsId, mid: &[DepBaseStep], name: Symbol) {
+        let canon_base = self.ast.types.canonical_nns(base_nns);
+        let key = if mid.is_empty() {
+            Sub::DepTemplate(canon_base, name)
+        } else {
+            self.intern_dep_base_sub(DepBaseSub::DepTemplate(canon_base, mid.to_vec(), name))
+        };
+        if self.try_sub(key) {
+            return;
+        }
+        self.dep_base_nns_prefix(base_nns, mid);
+        self.symbol(name);
+        self.subs.push(key);
     }
 }
 

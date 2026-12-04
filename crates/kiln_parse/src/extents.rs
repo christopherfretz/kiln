@@ -597,10 +597,7 @@ impl Parser<'_, '_> {
     /// own range ends here, and is its full range until a declaration
     /// containing it completes the row.
     pub(crate) fn ext_tag_specifier_end(&mut self, ds: &DeclSpec, kw: Loc) {
-        if !ds.tag_extent {
-            return;
-        }
-        let Some(t) = ds.tag else { return };
+        let Some(t) = ds.tag_extent else { return };
         let hi = self.prev_end();
         if let Some(e) = self.ext_row(t) {
             e.own = Span::new(kw, hi);
@@ -611,16 +608,14 @@ impl Parser<'_, '_> {
     }
 
     /// The decls of a declaration whose decl-specifier-seq is `ds`: the
-    /// tag its own specifier declared ([`DeclSpec::tag_extent`]) first,
-    /// then `decls`.
+    /// tag whose extent it completes ([`DeclSpec::tag_extent`]) first,
+    /// followed by `decls`.
     pub(crate) fn ext_group(ds: &DeclSpec, decls: &[DeclId]) -> Vec<DeclId> {
         let mut out = Vec::with_capacity(decls.len() + 1);
-        if ds.tag_extent
-            && let Some(t) = ds.tag
-        {
+        if let Some(t) = ds.tag_extent {
             out.push(t);
         }
-        out.extend(decls.iter().copied().filter(|d| Some(*d) != ds.tag || !ds.tag_extent));
+        out.extend(decls.iter().copied().filter(|&d| Some(d) != ds.tag_extent));
         out
     }
 }

@@ -558,6 +558,14 @@ impl Ast {
         }
     }
 
+    /// Linkage of a frozen constant object (`PtrBase::Const`, WP-4293): the
+    /// weaker of its type's linkage and its embedded values' linkage (matching
+    /// `DeclKind::TemplateParamObject`).
+    pub fn const_object_linkage(&self, c: ConstValueId) -> Linkage {
+        let mut w = LinkageWalk::new(self);
+        weaker(w.type_arg_linkage(self.consts.ty(c)), w.value_linkage(c))
+    }
+
     /// Whether declaration `d` designates a TU-local entity by
     /// [basic.link]/15-16 (spec/ast.md §4.5 / §29.4, WP-3899), built bullet
     /// by bullet independently of [`Ast::linkage`]:
@@ -757,6 +765,13 @@ impl<'a> LinkageWalk<'a> {
                     && !ast.extern_c_escapes_unnamed_namespace(d)
                 {
                     Linkage::Internal
+                } else if ast.modules.active
+                    && ast.module_attachment(d).is_some()
+                    && !ast
+                        .redecls_of(d)
+                        .any(|r| !ast.is_block_scope_extern(r) && ast.is_exported(r))
+                {
+                    Linkage::Module
                 } else {
                     Linkage::External
                 }
@@ -816,7 +831,7 @@ impl<'a> LinkageWalk<'a> {
         // `getLVForClassMember`, `kiln_abi::mangle::is_unique_external`).
         if !ast.is_extern_c(d) {
             let member = is_record_kind(ast.decls.get(c).kind());
-            if member || ast.is_file_context(d) {
+            if member || ast.is_file_context(d) || ast.is_block_scope_extern(d) {
                 let node = ast.decls.get(d);
                 let kind = node.kind();
                 if matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
@@ -1071,7 +1086,16 @@ impl<'a> LinkageWalk<'a> {
                 if ast.is_static_local(v) {
                     self.local_owner_linkage(f)
                 } else if ast.is_block_scope_extern(v) {
-                    Linkage::External
+                    if ast.modules.active
+                        && ast.module_attachment(v).is_some()
+                        && !ast
+                            .redecls_of(v)
+                            .any(|r| !ast.is_block_scope_extern(r) && ast.is_exported(r))
+                    {
+                        Linkage::Module
+                    } else {
+                        Linkage::External
+                    }
                 } else {
                     Linkage::Internal
                 }
@@ -1388,7 +1412,9 @@ impl<'a> LinkageWalk<'a> {
                     .lifetime_extended(t)
                     .map_or(Linkage::External, |l| self.entity_ref_linkage(l.extending)),
                 PtrBase::TypeInfo(t) => self.type_arg_linkage(t),
-                PtrBase::Const(c) => self.value_linkage(c),
+                PtrBase::Const(c) => {
+                    weaker(self.type_arg_linkage(ast.consts.ty(c)), self.value_linkage(c))
+                }
                 PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }
@@ -1997,7 +2023,7 @@ impl<'a> TuLocalWalk<'a> {
                     ast.decls.lifetime_extended(t).and_then(|l| self.decl(l.extending))
                 }
                 PtrBase::TypeInfo(t) => self.ty(t, false),
-                PtrBase::Const(c) => self.value(c),
+                PtrBase::Const(c) => opt_or(self.ty(ast.consts.ty(c), false), self.value(c)),
                 PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }

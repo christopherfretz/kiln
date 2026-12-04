@@ -1693,7 +1693,7 @@ built without the flag matches a consumer built without it.
   int f()`. The gcc body replaces `u6__info` with `Dm`. Every gcc row is
   byte-identical to `g++-16 -freflection`
   (`crates/kiln_driver/tests/reflection_mangling.rs`, the `KINDS` table, all
-  41 rows).
+  56 rows).
 
   | kind | operand | kiln body |
   |---|---|---|
@@ -1702,7 +1702,7 @@ built without the flag matches a consumer built without it.
   | `ta` alias | `^^I`, `^^ns::A` (alias template spec) | `…ta1I_i`, `…ta2ns1A_NS1_1SE` (gcc `…NS0_…`) |
   | `ns` / `gs` | `^^ns`, `^^::` | `…ns2ns`, `…gs` |
   | `na` ns alias | `^^na` | `…na2na` |
-  | `vr` variable | `^^var`, `^^S::sm` | `…vr3var`, `…vrN1S2smE` |
+  | `vr` variable / const array | `^^var`, `^^S::sm`, `reflect_constant_array(carr)`, `reflect_constant_string("alpha")` | `…vr3var`, `…vrN1S2smE`, `…vr24_ZTAXtlA2_KiLi10ELi20EEE`, `…vr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEE` |
   | `fn` function | `^^g`, `^^S::mf`, ctor, dtor | `…fn1gv`, `…fnN1S2mfEv`, `…fnN2ns1SC4Ev`, `…fnN2ns1SD4Ev` |
   | `dm` data member | `^^S::dm`, a member of an anonymous union, an unnamed member | `…dm1S2dm`, `…dm2ns1S2u1`, `…dm2ns1S1b` |
   | `en` enumerator | `^^S::e1`, `^^EC::b` | `…en1S1E2e1`, `…en2EC1b` |
@@ -1718,7 +1718,24 @@ built without the flag matches a consumer built without it.
   `ds` is `ds <type> _ [<source-name>] _ [<align>] _ [<width>] _ [n]
   <annotation template-arg>*`, where `n` marks `no_unique_address`. A
   constructor writes `C4` and a destructor `D4`, the unified structor of
-  GCC, whatever variant is being emitted. In kiln mode an alias-template
+  GCC, whatever variant is being emitted. A whole frozen constant object
+  (`reflect_constant_array`, including empty `std::array<T, 0>`, and
+  `reflect_constant_string`, WP-4293) writes `vr <len> _ZTA...`, matching
+  GCC 16.1 byte-for-byte for non-empty and empty arrays, nested arrays,
+  scalar/enum/pointer/class arrays, and 1-byte character arrays (`char`,
+  `signed char`, `unsigned char`, `char8_t` — both top-level and nested inside
+  class/array members, NUL-terminated or not, `const`-qualified or not —
+  emitting unsigned-byte literals `LS_<u8>E` when `const`-qualified and
+  `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified, matching GCC
+  16.1's `STRING_CST` mangling on both `-fsigned-char` and `-funsigned-char`,
+  while scalar `signed char`/`char` members keep signed literals `Lan1E`/`Lcn1E`,
+  WP-4355, WP-4398); standalone class-type `reflect_constant` /
+  `define_static_object` template parameter objects (`mangle_param_object`)
+  continue to follow Clang 19/22's C++20 class-NTTP ABI (spec/abi.md);
+  kiln intentionally does not replicate three GCC 16.1 bugs (dumping raw
+  UTF-16/UTF-32 bytes for `u`/`U`/`L` strings, double-wrapping `tlS0_` on
+  non-NUL-terminated 1-byte character arrays, and colliding
+  `reflect_constant(p_elem)` with `reflect_constant(p_arr)` by omitting `so`). In kiln mode an alias-template
   specialization writes the alias's own arguments. In gcc mode it writes
   the arguments of the underlying class specialization, as g++-16 does,
   when those determine the alias's (every alias parameter appears

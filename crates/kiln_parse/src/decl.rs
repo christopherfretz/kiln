@@ -884,10 +884,15 @@ impl Parser<'_, '_> {
                 );
                 // The alias claims the names and closures of its type-id
                 // (spec/ast.md §5.9, §18.3).
-                self.s.claim_written_refs(wmark, Some(d));
                 if let Some(m) = wmark {
                     self.s.note_alias_region(d, m.entries);
                 }
+                if self.s.records_written_refs() {
+                    let mut declarator = Declarator::new(DeclaratorContext::File, nl);
+                    declarator.name = Some((name, nl));
+                    self.note_declarator_ref(Some(d), &declarator);
+                }
+                self.s.claim_written_refs(wmark, Some(d));
                 self.s.note_alias_decl_loc(d, loc);
                 self.ext_name_span(d, Loc::INVALID, Span::new(nl, n_hi));
             }
@@ -1509,7 +1514,7 @@ impl Parser<'_, '_> {
                     ds.set_base(TypeSpecKind::GnuAutoType, None, loc)
                 }
                 Kw::Struct | Kw::Class | Kw::Union | Kw::Enum => {
-                    ds.tag_extent = false;
+                    ds.tag_extent = None;
                     self.parse_tag_specifier(&mut ds, k, ctx);
                     self.ext_tag_specifier_end(&ds, loc);
                     continue;
@@ -2686,6 +2691,7 @@ impl Parser<'_, '_> {
             return true;
         }
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
+            let previous_type_name = self.last_tname;
             let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
             let ty = self.parse_qualified_type_rest(q, keyword, via);
             self.s.note_tag_keyword_loc(name_loc, kw_loc);
@@ -2699,6 +2705,7 @@ impl Parser<'_, '_> {
                 ds.invalid = true;
                 self.spec_error(&e, kw_loc);
             }
+            self.note_friend_type_specifier(ds, previous_type_name);
             return true;
         }
         let class = self.s.classify_name(n, Some(q.ctx));
@@ -3257,15 +3264,27 @@ impl Parser<'_, '_> {
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
         }
-        // An elaborated-type-specifier that refers to an existing type
-        // and declares nothing is a type name (spec/ast.md §18.4).
         if let Some(m) = wmark
             && use_ == TagUse::Reference
             && name.is_some()
-            && d.index() <= m.decls
         {
-            let ty = self.s.elaborated_tag_type(d, keyword);
-            self.note_type_name(name_span, link, Some(ty), None, RefRole::Type);
+            if d.index() <= m.decls {
+                let ty = self.s.elaborated_tag_type(d, keyword);
+                self.note_type_name(name_span, link, Some(ty), None, RefRole::Type);
+            } else if self.s.ast.prev(d).is_some() {
+                // An elaborated type specifier can redeclare a tag first
+                // introduced by a hidden friend, even in a parameter type.
+                let first = self.s.ast.first(d);
+                if let Some(id) = self.s.note_written_decl_name(
+                    name_span,
+                    Some(first),
+                    RefRole::Elaborated,
+                    link,
+                    false,
+                ) {
+                    self.s.ast.written_refs.set_declared(id, d);
+                }
+            }
         } else if let Some(m) = wmark
             && use_ != TagUse::Reference
             && name.is_some()
@@ -3364,7 +3383,7 @@ impl Parser<'_, '_> {
         ds.tag = Some(d);
         ds.tag_qual_nns = qual.map(|q| q.nns);
         ds.tag_declares = use_ != TagUse::Reference;
-        ds.tag_extent = ext;
+        ds.tag_extent = ext.then_some(d);
         ds.keyword = keyword;
         let mut ty = self.s.elaborated_tag_type(d, keyword);
         if let (TagUse::Friend, Some(q)) = (use_, qual) {
@@ -3577,6 +3596,9 @@ impl Parser<'_, '_> {
             kw_loc,
             (arg_lo, arg_hi),
         );
+        let instantiation =
+            explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
+        let named = instantiation.or_else(|| r.as_ref().ok().and_then(|(d, _)| *d));
         if self.s.records_written_refs() {
             // The template name: an explicit or partial specialization's
             // or an explicit instantiation's target (`spec-target`), else
@@ -3593,14 +3615,25 @@ impl Parser<'_, '_> {
             if role == RefRole::Elaborated {
                 ds.friend_written_ref = id;
             } else if role == RefRole::SpecTarget
-                && let (Some(id), Ok((Some(d), _))) = (id, &r)
+                && let (Some(id), Some(owner)) = (id, named)
             {
-                let owner = if explicit_instantiation { self.s.ast.first(*d) } else { *d };
                 self.s.ast.written_refs.set_declared(id, owner);
             }
-            if let (Some(q), Ok((Some(d), _)), RefRole::SpecTarget) = (qmark, &r, role) {
-                self.s.ast.written_refs.claim(q, *d);
+            if let (Some(q), Some(d), RefRole::SpecTarget) = (qmark, named, role) {
+                self.s.ast.written_refs.claim(q, d);
             }
+        }
+        // Each written occurrence has its own extent, including a
+        // rejected instantiation that names an existing specialization.
+        // A friend or type reference does not write an extent here.
+        if matches!(use_, TagUse::Declaration | TagUse::Definition)
+            && let Some(d) = named
+        {
+            self.ext_redecl(d);
+            self.ext_tag_head(d, kw_loc, ext_qual, Span::new(name_loc, name_end));
+            ds.tag_extent = self.ext_on().then_some(d);
+            self.ext_attrs(d, &attrs);
+            self.s.ast.clause_extents.bind_decl_template_args(d, l_angle);
         }
         let ty = if let Ok((rec, ty)) = r {
             // A partial or explicit specialization's own attributes
@@ -3608,22 +3641,6 @@ impl Parser<'_, '_> {
             if use_ != TagUse::Reference
                 && let Some(d) = rec
             {
-                // A friend naming a specialization declares nothing new
-                // ([class.friend]/3; it can declare no explicit or partial
-                // specialization): an earlier row stays (spec/ast.md §19.5),
-                // and an implicit specialization (`friend struct
-                // n::V<int>;`) gets none (WP-2629). Any other declaration of
-                // a specialization with a row (a repeated explicit or
-                // partial specialization, an explicit instantiation after a
-                // declaration of it) writes a row of its own (§19.1;
-                // WP-2470).
-                if use_ != TagUse::Friend {
-                    self.ext_redecl(d);
-                    self.ext_tag_head(d, kw_loc, ext_qual, Span::new(name_loc, name_end));
-                    ds.tag_extent = self.ext_on();
-                    self.ext_attrs(d, &attrs); // an explicit instantiation's (WP-2541)
-                    self.s.ast.clause_extents.bind_decl_template_args(d, l_angle);
-                }
                 self.s.ast.clause_extents.bind_attrs_range(
                     tag_amark,
                     tag_amark_end,

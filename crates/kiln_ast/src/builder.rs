@@ -1062,10 +1062,21 @@ impl<'a> AstBuilder<'a> {
     /// # Errors
     /// If `d` already has attributes.
     pub fn attach_attrs(&mut self, d: DeclId, attrs: &[AttrId]) -> Result<(), AlreadySet> {
-        let list = self.ast.lists.push(attrs);
+        let attrs = self.untriaged(attrs);
+        let list = self.ast.lists.push(&attrs);
         self.ast.attrs.decl_attrs.insert(d, list)?;
         self.ast.decls.set_has_attrs(d);
         Ok(())
+    }
+
+    /// `attrs` without the transient [`crate::attr::AttrKind::TRIAGED`] attributes
+    /// (WP-4307): sema checks and drops them; none is ever attached.
+    fn untriaged(&self, attrs: &[AttrId]) -> Vec<AttrId> {
+        attrs
+            .iter()
+            .copied()
+            .filter(|&a| self.ast.attrs.get(a).kind != crate::attr::AttrKind::TRIAGED)
+            .collect()
     }
 
     /// Removes attribute `a` from `d`'s list: one kept provisionally and
@@ -1088,7 +1099,7 @@ impl<'a> AstBuilder<'a> {
         }
         let old = self.ast.attrs.of_decl(d);
         let mut all: Vec<AttrId> = self.ast.lists.iter(old).collect();
-        all.extend_from_slice(attrs);
+        all.extend(self.untriaged(attrs));
         let list = self.ast.lists.push(&all);
         if !self.ast.attrs.decl_attrs.refine(d, list) {
             let _ = self.ast.attrs.decl_attrs.insert(d, list);
@@ -1103,7 +1114,7 @@ impl<'a> AstBuilder<'a> {
             return;
         }
         let old = self.ast.attrs.of_decl(d);
-        let mut all = attrs.to_vec();
+        let mut all = self.untriaged(attrs);
         all.extend(self.ast.lists.iter::<AttrId>(old));
         let list = self.ast.lists.push(&all);
         if !self.ast.attrs.decl_attrs.refine(d, list) {
@@ -2784,7 +2795,7 @@ impl<'a> AstBuilder<'a> {
     ) -> ExprId {
         use crate::reflect::Reflectee;
         let mut deps = ExprDeps::NONE;
-        let mut operand = operand;
+        let mut key = operand;
         match operand {
             Reflectee::Type(t) => {
                 // An instantiation-dependent type (`ND<T>` with
@@ -2799,7 +2810,7 @@ impl<'a> AstBuilder<'a> {
                     deps |= ExprDeps::VALUE_INST;
                 }
                 if !deps.contains(ExprDeps::VALUE_INST) {
-                    operand = Reflectee::Type(self.ast.reflection_type(t));
+                    key = Reflectee::Type(self.ast.reflection_type(t));
                 }
             }
             Reflectee::Decl(d) | Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
@@ -2824,9 +2835,16 @@ impl<'a> AstBuilder<'a> {
         let b = if deps.contains(ExprDeps::VALUE_INST) {
             0
         } else {
-            self.ast.reflections.intern(operand).map_or(0, crate::ids::ReflectionId::index)
+            self.ast.reflections.intern(key).map_or(0, crate::ids::ReflectionId::index)
         };
-        let (aux, a) = (operand.tag(), operand.payload());
+        // The written type can carry alignment sugar that the identity drops.
+        let stored = match operand {
+            Reflectee::Type(t) if key != operand && self.ast.layout_attributed_typedef(t) => {
+                operand
+            }
+            _ => key,
+        };
+        let (aux, a) = (stored.tag(), stored.payload());
         let e =
             self.simple(ExprKind::CXXReflectExpr, ValueCategory::PRValue, deps, aux, ty, loc, a, b);
         self.ast.exprs.cold.end_loc.insert(e, end).expect(FRESH_EXPR);
@@ -4583,7 +4601,8 @@ impl<'a> AstBuilder<'a> {
     /// `AttributedStmt`): `a` = the `AttrId` list, `b` = the statement.
     /// `loc` is the first attribute-specifier.
     pub fn attributed_stmt(&mut self, attrs: &[AttrId], sub: StmtId, loc: Loc) -> StmtId {
-        let list = self.ast.lists.push(attrs);
+        let attrs = self.untriaged(attrs);
+        let list = self.ast.lists.push(&attrs);
         self.stmt(StmtKind::AttributedStmt, 0, loc, list.raw(), sub.raw())
     }
 

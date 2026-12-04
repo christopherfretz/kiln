@@ -295,7 +295,8 @@ impl<'a> AstNames<'a> {
         }
         self.ast.decls.var(d).is_some_and(|v| {
             v.spec.storage() == crate::decl::VarStorage::Static
-                || v.spec.tls() != crate::decl::TlsKind::None
+                || (v.spec.storage() == crate::decl::VarStorage::None
+                    && v.spec.tls() != crate::decl::TlsKind::None)
         })
     }
 

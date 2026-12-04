@@ -502,7 +502,9 @@ impl Oven {
             }
             Scalar::Bool { value, .. } => u128::from(value),
             Scalar::Float { bits, .. } => bits,
-            Scalar::Reflection { id, .. } => u128::from(id.bits()),
+            Scalar::Reflection { id, alignment, .. } => {
+                u128::from(id.bits_with_alignment(alignment))
+            }
             Scalar::MemberPtr { .. } => return None,
         })
     }

@@ -544,6 +544,7 @@ impl Sema<'_, '_> {
         decl.has(DeclFlags::DEPENDENT_CTX)
             || self.ast.described_template(d).is_some()
             || decl.kind() == DeclKind::ClassTemplatePartialSpecialization
+            || self.ast.partial_spec_info(d).is_some()
     }
 
     /// The number of template heads outside the innermost lambda whose
@@ -777,7 +778,6 @@ impl Sema<'_, '_> {
             let at = p.name.map_or(p.loc, |(_, l)| l);
             self.check_lambda_explicit_object_type(f, at);
         }
-        self.bind_lambda_exception_numbers(closure, f);
         self.number_lambda(id, closure, f);
         self.begin_lambda_body(f, specs.constexpr.is_some() || specs.consteval.is_some());
     }
@@ -969,6 +969,7 @@ impl Sema<'_, '_> {
     /// <lambda-sig>; any other has internal linkage and
     /// no number.
     fn number_lambda(&mut self, id: LambdaId, closure: DeclId, f: DeclId) {
+        self.bind_lambda_exception_numbers(closure, f);
         if let Some(m) = self.lambda_mangle.inherited.take() {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
@@ -1155,16 +1156,18 @@ impl Sema<'_, '_> {
                 || self.is_dependent_decl_context(ctx)))
             .then_some((ctx, None));
         }
-        // A member's signature or variable-template declared type substituted
-        // while a non-alias instantiation is active (clang
-        // `getCurrentMangleNumberContext`, `Normal` with
-        // `inTemplateInstantiation()`: numbered in the class, namespace, or
-        // translation unit; WP-1077, WP-3956). A variable whose initializer
-        // triggered the instantiation is not the closure's context
-        // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
+        // A member's signature, requires-clause, static_assert or
+        // variable-template declared type in a non-alias instantiation or
+        // dependent class context (clang `getCurrentMangleNumberContext`,
+        // `Normal` with `inTemplateInstantiation() ||
+        // CurContext->isDependentContext()`: numbered in the class,
+        // namespace, or translation unit; WP-1077, WP-3956, WP-4383). A
+        // variable whose initializer triggered the instantiation is not
+        // the closure's context (`void *g = S<int>::f()();`); a variable
+        // in the same `ctx` is.
         if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
             && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && self.inst.stack.in_non_alias_instantiation()
+            && (self.inst.stack.in_non_alias_instantiation() || self.is_dependent_decl_context(ctx))
         {
             return Some((ctx, None));
         }
