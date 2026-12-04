@@ -6035,3 +6035,89 @@ int main() {
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "cnt=1 s=1 outer=43 m=42", "{cc}");
     }
 }
+
+/// Namespace-scope anonymous unions with default member initializers (on the
+/// first member, on a later member, inside a named or unnamed namespace, and
+/// in a nested anonymous struct) must round-trip through BMI declaration
+/// images without diagnosing premature NSDMI use, and produce the initialized
+/// runtime values across `--bmi-kind=1`, `--bmi-kind=2`, and `-fkiln-bmi-image`.
+#[test]
+fn namespace_anon_union_default_member_init_bmi_image() {
+    let d = scratch("ns-anon-union-dmi-bmi");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m_anon_dmi;
+static union { int iv_first = 5; };
+static union { int skip_a; int iv_later = 5; };
+namespace named {
+  static union { int ns_first = 5; };
+  static union { int skip_b; int ns_later = 5; };
+}
+namespace {
+  union { int skip_c; int anon_ns_iv = 5; };
+}
+static union {
+  int skip_outer;
+  struct {
+    int skip_inner;
+    int nested_iv = 5;
+  };
+};
+export int get_first() { return iv_first; }
+export int get_later() { return iv_later; }
+export int get_ns_first() { return named::ns_first; }
+export int get_ns_later() { return named::ns_later; }
+export int get_anon_ns() { return anon_ns_iv; }
+export int get_nested() { return nested_iv; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main.cpp"),
+        "import m_anon_dmi;
+int main() {
+  return (get_first() == 5 && get_later() == 5 && get_ns_first() == 5 && get_ns_later() == 5
+          && get_anon_ns() == 5 && get_nested() == 5)
+             ? 0
+             : 1;
+}
+",
+    )
+    .unwrap();
+
+    for (tag, flags, expect_img) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"], false),
+        ("k2", vec!["-fkiln-bmi-kind=2"], false),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"], true),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let mod_o = format!("m_{tag}.o");
+        let main_o = format!("main_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let mod_arg = format!("-fmodule-file=m_anon_dmi={pcm}");
+        let mod_out = format!("-fmodule-output={pcm}");
+
+        let mut mod_args = flags.clone();
+        mod_args.extend(["-c", "m.cppm", &mod_out, "-o", &mod_o]);
+        ok(&d, &mod_args);
+
+        let mut main_args = flags.clone();
+        if expect_img {
+            main_args.push("-v");
+        }
+        main_args.extend(["-c", &mod_arg, "main.cpp", "-o", &main_o]);
+        let out = kiln(&d, &main_args);
+        assert_eq!(out.code, 0, "{tag} main.cpp failed:\n{}", out.stderr);
+        if expect_img {
+            assert!(
+                out.stderr.contains("imported 'm_anon_dmi' from its declaration image"),
+                "{tag}: expected declaration-image import, got:\n{}",
+                out.stderr
+            );
+        }
+
+        ok(&d, &[&mod_o, &main_o, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{tag}: runtime check failed: {:?}", run.status);
+    }
+}

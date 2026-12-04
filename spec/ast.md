@@ -9674,12 +9674,15 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
-whose lookup found a declaration has a route set, including a component
-in an overload set or an ambiguous lookup. Every unqualified namespace
-or namespace-alias lookup in scope has a route set. The other in-scope
-rows have a route set once their lookup selected a function or recorded
-a failure. Other rows have no set. `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+component whose lookup found a declaration has a route set, including a
+component in an overload set or an ambiguous lookup. Every unqualified
+namespace or namespace-alias lookup in scope has a route set. Every
+unqualified expression reference to a namespace-scope anonymous-union member
+(including nested anonymous structs/unions inside one) has a route set,
+whereas unqualified uses of plain namespace variables still have none. The
+other in-scope rows have a route set once their lookup selected a function or
+recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -9759,7 +9762,10 @@ example, a directive to a namespace whose inline namespace contains
 the found name yields `Udir(d), Inline(n)`, and a member of a nested
 anonymous struct inside a namespace-scope anonymous union appends
 `AnonRecord(union), AnonRecord(struct)` with `Route::found` set to the
-leaf `Field` declaration rather than the injected `IndirectField`.
+leaf `Field` declaration rather than the injected `IndirectField`. On a
+using-declaration row targeting a namespace-scope anonymous-union member,
+the row's `entity` is the injected `IndirectField` while `Route::found` is
+the leaf `Field`.
 
 A `Qualified` route starts with the actual namespace `ns` named by the
 qualifier. If the qualifier names an alias, the route starts at its

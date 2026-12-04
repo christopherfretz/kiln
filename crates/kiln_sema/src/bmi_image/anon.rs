@@ -11,8 +11,10 @@
 //! it), an `IndirectField` injected into the enclosing class or namespace
 //! ([`Payload::Indirect`], kind 31, naming the object record; its name
 //! is the member's). The importer declares the object as the parser
-//! does, through `act_on_decl_spec_only`, which injects the names, and
-//! each `Indirect` record takes the injected member of its name. A
+//! does, through `act_on_image_anonymous_record`, which injects the names
+//! (deferring default-initialization of a namespace-scope anonymous-union
+//! object until field default member initializers and bodies are restored),
+//! and each `Indirect` record takes the injected member of its name. A
 //! class template's pattern is carried the same way; its
 //! instantiations redo the declaration (`subst/anon.rs`).
 //!
@@ -227,7 +229,7 @@ impl Sema<'_, '_> {
             ds.storage = Some((StorageSpec::Static, h.loc));
         }
         let saved = std::mem::replace(&mut self.ctx, h.ctx);
-        let obj = self.act_on_decl_spec_only(&ds);
+        let obj = self.act_on_image_anonymous_record(&ds, rec);
         self.ctx = saved;
         let Some(obj) = obj else { return self.ast.tu };
         if let Some(a) = access {

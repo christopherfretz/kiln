@@ -36,3 +36,6 @@
 56:30-56:41  nns  'ClassHolder' -> ClassHolder@48:8 in=mem_ptr@56:19
 56:43-56:49  expr  'cls_au' -> ClassHolder::cls_au@50:9 q=56:30 in=mem_ptr@56:19
 60:10-60:18  expr  'local_au' -> (anonymous union at anon-union-routes.cpp:59:3)::local_au@59:15 in=use_block_anon@58:5
+64:9-64:15  nns  'legacy' -> legacy@7:11 in=au@64:17 routes=ord(::->legacy@7:11)
+64:17-64:19  using-decl  'au' -> legacy::au@8:20 q=64:9 in=au@64:17 routes=qual(legacy@7:11,steps=anon:union@8:8->legacy::(anonymous union at anon-union-routes.cpp:8:8)::au@8:20)
+65:10-65:12  expr  'au' -> legacy::(anonymous union at anon-union-routes.cpp:8:8)::au@8:20 in=use_block_using@63:5 routes=ord(use_block_using@63:5->au@64:17)

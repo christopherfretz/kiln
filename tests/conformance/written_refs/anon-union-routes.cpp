@@ -59,3 +59,8 @@ int use_block_anon() {
   union { int local_au; };
   return local_au;
 }
+
+int use_block_using() {
+  using legacy::au;
+  return au;
+}

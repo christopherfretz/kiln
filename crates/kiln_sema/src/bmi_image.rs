@@ -6376,6 +6376,9 @@ impl Sema<'_, '_> {
         let mut asms: Vec<(DeclId, u32)> = Vec::new();
         let mut ctors: Vec<(DeclId, usize)> = Vec::new();
         let mut defaulted: Vec<(DeclId, u8)> = Vec::new();
+        // Namespace-scope anonymous-union objects whose default-initialization
+        // waits until field default member initializers and bodies are restored.
+        let mut anon_vars: Vec<(DeclId, DeclId, Owner)> = Vec::new();
         // Special members defaulted outside their class (WP-1353).
         let mut out_of_line_defaulted: Vec<(DeclId, Loc)> = Vec::new();
         let mut nttp_defaults: Vec<(DeclId, u32, bool)> = Vec::new();
@@ -6923,7 +6926,11 @@ impl Sema<'_, '_> {
                 }),
                 Payload::AnonObj { rec, is_static } => {
                     let a = (r.access != 0).then(|| access_of(r.access));
-                    self.image_anon_obj(&h, ids[*rec as usize], *is_static, a)
+                    let d = self.image_anon_obj(&h, ids[*rec as usize], *is_static, a);
+                    if self.kind_of(d) == DeclKind::Var {
+                        anon_vars.push((ctx, d, owner));
+                    }
+                    d
                 }
                 Payload::Indirect { obj } => self.image_indirect(ctx, h.name, ids[*obj as usize]),
             };
@@ -7157,6 +7164,18 @@ impl Sema<'_, '_> {
                 self.mark_function_referenced(f, loc);
             } else if flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.exc_spec_needed(f, loc);
+            }
+        }
+        // Namespace-scope anonymous-union objects are default-initialized once
+        // field default member initializers, bodies and implicit special
+        // members are restored.
+        for (ctx, v, owner) in anon_vars {
+            if !self.ast.decls.get(v).has(DeclFlags::INVALID) {
+                let next = self.ast.decls.next_id();
+                self.ast.modules.set_owner_from(next, owner);
+                let saved = std::mem::replace(&mut self.ctx, ctx);
+                self.act_on_uninit(v);
+                self.ctx = saved;
             }
         }
         // Source-location builtin calls get their values once every

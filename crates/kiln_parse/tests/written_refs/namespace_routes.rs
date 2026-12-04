@@ -787,3 +787,59 @@ namespace legacy {
         assert!(ast.written_refs.route_selected(id, route));
     });
 }
+
+#[test]
+fn block_and_namespace_using_of_anon_union_member_record_complete_routes() {
+    let src = "\
+namespace legacy { static union { int au; }; }
+namespace importer {
+  using legacy::au;
+  int use_ns() { return au; }
+}
+int use_block() {
+  using legacy::au;
+  return au;
+}
+";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+
+        // Namespace-scope `using legacy::au;` targets the IndirectField while
+        // the qualified route's `found` is the leaf Field.
+        let ns_using = row(ast, sm, 3, "au");
+        let ns_using_ent = refs.get(ns_using).entity.unwrap();
+        assert_eq!(ast.decls.get(ns_using_ent).kind(), DeclKind::IndirectField);
+        let r_ns_using = only_route(ast, ns_using);
+        qualified(ast, r_ns_using, "legacy", &["anon:union"]);
+        assert_eq!(ast.decls.get(r_ns_using.found).kind(), DeclKind::Field);
+        assert!(refs.route_selected(ns_using, r_ns_using));
+
+        // Unqualified `au` via namespace-scope using-shadow.
+        let ns_use = row(ast, sm, 4, "au");
+        let r_ns_use = only_route(ast, ns_use);
+        assert!(
+            matches!(r_ns_use.kind, RouteKind::Ordinary { scope, udir: None, .. } if name(ast, scope) == "importer")
+        );
+        assert_eq!(ast.decls.get(r_ns_use.found).kind(), DeclKind::UsingShadow);
+        assert!(steps(ast, r_ns_use).is_empty());
+        assert!(refs.route_selected(ns_use, r_ns_use));
+
+        // Block-scope `using legacy::au;` and subsequent unqualified `au`.
+        let blk_using = row(ast, sm, 7, "au");
+        let blk_using_ent = refs.get(blk_using).entity.unwrap();
+        assert_eq!(ast.decls.get(blk_using_ent).kind(), DeclKind::IndirectField);
+        let r_blk_using = only_route(ast, blk_using);
+        qualified(ast, r_blk_using, "legacy", &["anon:union"]);
+        assert_eq!(ast.decls.get(r_blk_using.found).kind(), DeclKind::Field);
+        assert!(refs.route_selected(blk_using, r_blk_using));
+
+        let blk_use = row(ast, sm, 8, "au");
+        let r_blk_use = only_route(ast, blk_use);
+        assert!(
+            matches!(r_blk_use.kind, RouteKind::Ordinary { scope, udir: None, .. } if name(ast, scope) == "use_block")
+        );
+        assert_eq!(ast.decls.get(r_blk_use.found).kind(), DeclKind::UsingShadow);
+        assert!(steps(ast, r_blk_use).is_empty());
+        assert!(refs.route_selected(blk_use, r_blk_use));
+    });
+}
