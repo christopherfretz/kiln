@@ -442,6 +442,7 @@ impl FnNames {
     }
 
     /// The dump (spec/ast.md §24.6): one block per record.
+    #[expect(clippy::disallowed_methods, reason = "position: fn-names dump output")]
     pub fn dump(&self, ast: &Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let pos = |loc: Loc| -> String {
             match sm.line_col(sm.spelling_loc(loc)) {

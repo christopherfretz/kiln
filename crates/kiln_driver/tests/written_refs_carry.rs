@@ -648,6 +648,22 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
         );
         assert_eq!(key(&keyed.stdout, "S"), !plain, "{}", keyed.stdout);
         assert!(key(&keyed.stdout, "V"), "{}", keyed.stdout);
+        let v_line = keyed
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("keys  ") && l.contains("<sp::V, void> rows="))
+            .expect("key line for V");
+        if plain {
+            assert!(
+                v_line.contains("unaccounted=?"),
+                "expected unaccounted=? on keys-off prefix: {v_line}"
+            );
+        } else {
+            assert!(
+                v_line.contains("unaccounted=0"),
+                "expected unaccounted=0 on keys-on prefix: {v_line}"
+            );
+        }
         assert!(
             keyed.stdout.lines().any(|l| l.contains("<sp::V, void> root[1]=")),
             "{}",
@@ -692,7 +708,7 @@ static_assert(__is_same(P<S>::Result, int));\n";
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
         assert_eq!(lines.len(), 6, "{}", out.stdout);
-        assert_eq!(lines[2], format!("keys  {key} rows=2"));
+        assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
             assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
         }
@@ -3335,4 +3351,307 @@ int use() {
     assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
     assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+}
+
+const WP4236_USING_DECL_BODY: &str = "\
+namespace legacy { namespace a { inline int f(int){return 1;} } }
+namespace legacy { namespace a { inline int f(long){return 2;} } }
+namespace legacy { namespace b { inline int g(){return 3;} enum class Color { red, blue }; } }
+namespace legacy { using a::f; using a::f, b::g; using enum b::Color; }
+";
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_pch() {
+    let dir = scratch("wp4236-using-decl-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4236_USING_DECL_BODY}")).unwrap();
+    std::fs::write(
+        &tu,
+        "namespace legacy { inline int h() { return f(1L) + g() + static_cast<int>(red); } }\n",
+    )
+    .unwrap();
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+        let direct = kiln(&dir, &direct_args);
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        let snap = kiln(&dir, &snap_args);
+        assert_eq!(snap.code, 0, "pch snap (keys={keys}):\n{}", snap.stderr);
+        assert!(snap.stderr.contains("snapshot-timing: restore"), "{}", snap.stderr);
+        assert_eq!(direct.stdout, snap.stdout, "PCH dump mismatch (keys={keys})");
+    }
+}
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_bmi() {
+    use kiln_ast::decl::DeclKind;
+    let dir = scratch("wp4236-using-decl-bmi");
+    let module = "wp4236_using";
+    std::fs::write(
+        dir.join("wp4236_using.cppm"),
+        format!("export module {module};\nexport {{\n{WP4236_USING_DECL_BODY}}}\n"),
+    )
+    .unwrap();
+    let imp = dir.join("imp.cpp");
+    std::fs::write(
+        &imp,
+        format!(
+            "import {module};\nnamespace legacy {{ inline int h() {{ return f(1L) + g() + static_cast<int>(red); }} }}\n"
+        ),
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4236_using.cppm",
+            "-o",
+            "wp4236_using.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+    for keys in [false, true] {
+        let mut args = vec![
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            format!("-fmodule-file={module}={}", dir.join("wp4236_using.pcm").display()),
+            imp.to_str().unwrap().to_owned(),
+        ];
+        if keys {
+            args.push("-fkiln-written-ref-keys".to_owned());
+        }
+        let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let sm = fe.sm;
+            let using_f_rows: Vec<_> = refs
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("f"))
+                .collect();
+            assert_eq!(using_f_rows.len(), 2, "two using a::f declarators");
+            for &(id, r) in &using_f_rows {
+                let holder = r.enclosing.expect("using a::f holder");
+                assert_eq!(ast.decls.get(holder).kind(), DeclKind::Using);
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                let routes = refs.routes(id);
+                assert_eq!(routes.len(), 2, "both split-namespace overloads preserved across BMI");
+                assert!(
+                    routes.iter().all(|rt| refs.route_selected(id, rt)),
+                    "both routes selected after BMI restore (keys={keys})"
+                );
+            }
+            let (enum_id, enum_ref) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("Color")
+                })
+                .expect("using enum Color row preserved across BMI");
+            let ue = enum_ref.enclosing.expect("using enum holder");
+            assert_eq!(ast.decls.get(ue).kind(), DeclKind::UsingEnum);
+            assert!(refs.routes(enum_id).iter().all(|rt| refs.route_selected(enum_id, rt)));
+        })
+        .unwrap();
+        assert_eq!(result.errors, 0, "{:?}", result.first_error);
+        assert!(result.value.is_some());
+    }
+}
+
+const WP4235_BODY: &str = "\
+namespace ns {
+  struct Host {
+    friend struct FC;
+    friend struct ns::FC;
+    friend struct L::InlineFC;
+  };
+}
+int use_all() { return ns::tv<int> + L::itv<int>; }
+";
+
+/// WP-4235: qualified routes for redeclared variable template-ids (including
+/// entities inside an inline namespace whose qualified definition uses the
+/// outer namespace) and `friend struct` rows naming existing classes carry
+/// identically across direct compile, PCH snapshot, and PCH replay.
+#[test]
+fn wp4235_redeclared_var_template_and_inline_ns_routes_carry_through_pch() {
+    let dir = scratch("wp4235-carry-pch");
+    let hdr = "\
+namespace ns {
+  template <class T> extern T tv;
+  struct FC;
+}
+template <class T> T ns::tv = T(1);
+namespace L {
+  inline namespace v1 {
+    template <class T> extern T itv;
+    struct InlineFC;
+  }
+}
+template <class T> T L::itv = T(2);
+";
+    std::fs::write(dir.join("wp4235.h"), hdr).unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("#include \"wp4235.h\"\n{WP4235_BODY}"))
+        .unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("\n{WP4235_BODY}")).unwrap();
+
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "direct.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert!(
+        direct.stdout.contains("routes=qual(L@") && direct.stdout.contains("steps=inline:L::v1@"),
+        "expected inline-namespace qualified route for L::itv / L::InlineFC:\n{}",
+        direct.stdout
+    );
+    assert!(
+        !direct.stdout.contains("routes=incomplete"),
+        "unexpected incomplete route:\n{}",
+        direct.stdout
+    );
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "wp4235.h", "-o", "wp4235.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let snap = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            "wp4235.pch",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(snap.code, 0, "{}", snap.stderr);
+    let replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-pch-snapshot",
+            "-include-pch",
+            "wp4235.pch",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    assert_eq!(snap.stdout, replay.stdout, "PCH snapshot vs replay dump parity");
+    assert!(!snap.stdout.contains("routes=incomplete"), "PCH incomplete route:\n{}", snap.stdout);
+}
+
+/// WP-4235: same redeclared variable-template and inline-namespace routes
+/// carry identically through BMI declaration image vs replay.
+#[test]
+fn wp4235_redeclared_var_template_and_inline_ns_routes_carry_through_bmi() {
+    let dir = scratch("wp4235-carry-bmi");
+    let mod_src = "\
+export module wp4235_mod;
+export namespace ns {
+  template <class T> extern T tv;
+  struct FC;
+}
+export template <class T> T ns::tv = T(1);
+export namespace L {
+  inline namespace v1 {
+    template <class T> extern T itv;
+    struct InlineFC;
+  }
+}
+export template <class T> T L::itv = T(2);
+";
+    std::fs::write(dir.join("wp4235_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4235_mod;\n{WP4235_BODY}")).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4235_mod.cppm",
+            "-o",
+            "wp4235_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4235_mod=wp4235_mod.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4235_mod' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4235_mod=wp4235_mod.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(
+        via_img.stdout.contains("routes=qual(L@") && via_img.stdout.contains("steps=inline:L::v1@"),
+        "expected inline-namespace qualified route in BMI:\n{}",
+        via_img.stdout
+    );
+    assert!(
+        !via_img.stdout.contains("routes=incomplete"),
+        "BMI incomplete route:\n{}",
+        via_img.stdout
+    );
 }

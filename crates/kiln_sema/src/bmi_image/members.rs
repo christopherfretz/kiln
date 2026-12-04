@@ -114,7 +114,7 @@ impl Writer<'_, '_, '_> {
         // [`super::latedef`]).
         let next = ast.decls.get(DeclId::new(d.index() + 1)).loc();
         let sm = self.s.diags.sm();
-        let named_first = crate::implicit_fallthrough::before_in_tu(sm, next, n.loc());
+        let named_first = bmi_before_in_tu(sm, next, n.loc());
         (m.index() > d.index() + 1 && named_first).then_some(m)
     }
 
@@ -179,4 +179,36 @@ pub(super) fn complete_spec(img: &Image, x: u32) -> bool {
         img.decls.get(x as usize).map(|r| &r.payload),
         Some(Payload::Spec { complete: true, .. })
     )
+}
+
+/// Source-order tie-breaker used only when writing BMI declaration-image
+/// records (not evaluated on kept exact-path runs; loaded BMIs are hashed
+/// end-to-end by D4).
+#[expect(clippy::disallowed_methods, reason = "position: BMI image serialization record ordering")]
+fn bmi_before_in_tu(
+    sm: &kiln_source::SourceManager,
+    a: kiln_source::Loc,
+    b: kiln_source::Loc,
+) -> bool {
+    let chain = |l: kiln_source::Loc| {
+        let mut v = Vec::new();
+        let mut l = sm.expansion_loc(l);
+        while let Some((f, off)) = sm.offset_of(l) {
+            v.push((f, off));
+            let inc = sm.include_loc(l);
+            if !inc.is_valid() || v.len() > 256 {
+                break;
+            }
+            l = sm.expansion_loc(inc);
+        }
+        v
+    };
+    let (ca, cb) = (chain(a), chain(b));
+    for (i, &(fa, oa)) in ca.iter().enumerate() {
+        if let Some(j) = cb.iter().position(|&(fb, _)| fb == fa) {
+            let ob = cb[j].1;
+            return oa < ob || (oa == ob && i < j);
+        }
+    }
+    false
 }

@@ -6796,3 +6796,149 @@ int main() {
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "cnt=1 s=1 outer=43 m=42", "{cc}");
     }
 }
+
+const WP4237_IFACE_SRC: &str = "\
+export module m;
+export using AS = struct { int x; int g(); };
+int AS::g() { return x + 1; }
+export void t7(AS) {}
+export using AE = enum { a = 3 };
+export int t8(AE e) { return static_cast<int>(e); }
+using MS = struct { int y; };
+void t9(MS) {}
+export void call_t9() { t9(MS{1}); }
+template <class T> struct Box {};
+export void call_internal();
+module :private;
+using CL = const struct { int z; };
+void t_cl(CL) {}
+using P = struct { int z; } *;
+void t_p(P) {}
+using CE = const enum { ce_a };
+void t_ce(CE) {}
+namespace { struct Anon {}; }
+void t_box(Box<Anon>) {}
+void call_internal() { t_cl(CL{1}); t_p(nullptr); t_ce(ce_a); t_box(Box<Anon>{}); }
+";
+
+const WP4237_USER_SRC: &str = "\
+import m;
+int main() {
+  AS s{41};
+  t7(s);
+  call_t9();
+  call_internal();
+  return (s.g() == 42 && t8(AE::a) == 3) ? 0 : 1;
+}
+";
+
+fn wp4237_check_clang_symbols(d: &Path, k_syms: &[String]) {
+    for cc in ["clang++-22", "clang++-19"] {
+        let has_cc = Command::new(cc)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        if !has_cc {
+            continue;
+        }
+        let pcm = format!("m_{cc}.pcm");
+        let o1 = Command::new(cc)
+            .args(["-std=c++20", "--precompile", "m.cppm", "-o", &pcm])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o1.status.success(), "{cc} precompile:\n{}", String::from_utf8_lossy(&o1.stderr));
+        let o2 = Command::new(cc)
+            .args(["-std=c++20", "-S", "-emit-llvm", &pcm, "-o", "-"])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o2.status.success(), "{cc} emit-llvm:\n{}", String::from_utf8_lossy(&o2.stderr));
+        let clang_ir = String::from_utf8_lossy(&o2.stdout);
+        let mut c_syms: Vec<String> = ir_defined_symbols(&clang_ir)
+            .into_iter()
+            .map(|(_, s)| s)
+            .filter(|s| s != "_ZGIW1m")
+            .collect();
+        c_syms.sort();
+        assert_eq!(k_syms, c_syms.as_slice(), "kiln vs {cc} defined symbols in m.cppm");
+    }
+}
+
+/// WP-4237: alias-named unnamed classes and enumerations (`export using AS =
+/// struct { ... };`, `export using AE = enum { ... };`, non-exported module
+/// linkage `using MS = struct { ... };`) get their alias name for linkage
+/// purposes (`[dcl.typedef]/9`), emit external/module-linkage symbols matching
+/// clang 19 and 22 (`_ZW1m2t7S_2AS`, `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`,
+/// `_ZW1m2t9S_2MS`), keep non-qualifying cv/pointer alias forms internal, and
+/// round-trip across all three BMI modes (`kind=1`, `kind=2`, `kind=2 --bmi-image`).
+#[test]
+fn wp4237_alias_named_anon_tag_linkage_and_bmi() {
+    let d = scratch("wp4237-mod-alias-anon");
+    std::fs::write(d.join("m.cppm"), WP4237_IFACE_SRC).unwrap();
+    std::fs::write(d.join("u.cpp"), WP4237_USER_SRC).unwrap();
+
+    ok(&d, &["-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let syms = ir_defined_symbols(&ir);
+
+    for expected in [
+        "_ZW1m2t7S_2AS",
+        "_ZNW1m2AS1gEv",
+        "_ZW1m2t8S_2AE",
+        "_ZW1m2t9S_2MS",
+        "_ZW1m7call_t9v",
+        "_ZW1m13call_internalv",
+    ] {
+        assert!(
+            syms.iter().any(|(p, s)| !p.starts_with("internal") && s == expected),
+            "expected non-internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+    for expected in
+        ["_Z4t_cl3$_0", "_Z3t_pP3$_1", "_Z4t_ce3$_2", "_Z5t_boxW1m3BoxIN12_GLOBAL__N_14AnonEE"]
+    {
+        assert!(
+            syms.iter().any(|(p, s)| p.starts_with("internal") && s == expected),
+            "expected internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+
+    let mut k_syms: Vec<String> =
+        syms.into_iter().map(|(_, s)| s).filter(|s| s != "_ZGIW1m").collect();
+    k_syms.sort();
+    wp4237_check_clang_symbols(&d, &k_syms);
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let m_obj = format!("m_{tag}.o");
+        let u_obj = format!("u_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let f_mod = format!("-fmodule-file=m={pcm}");
+
+        let mut a1 = flags.clone();
+        a1.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        ok(&d, &a1);
+
+        let mut a2 = flags.clone();
+        a2.extend(["-c", &pcm, "-o", &m_obj]);
+        ok(&d, &a2);
+
+        let mut a3 = flags.clone();
+        a3.extend(["-c", &f_mod, "u.cpp", "-o", &u_obj]);
+        ok(&d, &a3);
+
+        ok(&d, &[&m_obj, &u_obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).status().unwrap();
+        assert!(run.success(), "{tag} execution failed: {run}");
+    }
+}

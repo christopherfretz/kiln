@@ -270,6 +270,7 @@ impl Sema<'_, '_> {
         let mut out = String::new();
         let loc = |d: DeclId| -> String {
             let l = self.ast.decls.get(d).loc();
+            #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
             self.diags.sm().presumed_line_col(l).map_or_else(String::new, |p| {
                 let name = p.file_name.rsplit('/').next().unwrap_or(p.file_name);
                 format!("{name}:{}:{}", p.line, p.col)

@@ -1,0 +1,68 @@
+spec-miss  30:27 spec=PMemPtr@30:27
+spec-miss  39:27 spec=PMacro@39:27
+22:34-22:35  type  'T' -> T@22:17 in=PDesig@22:27
+22:53-22:56  type  'Agg' -> Agg@10:8 in=PDesig@22:27
+22:58-22:59  designator  'a' -> (dependent) in=PDesig@22:27
+22:62-22:63  nns  'T' -> T@22:17 in=PDesig@22:27
+22:65-22:66  expr  'k' -> (dependent) q=22:62 in=PDesig@22:27
+22:65-22:66  expr  'k' -> S::k@15:24 key=partial:PDesig@22:27<S, void>
+22:37-22:43  template  'void_t' -> void_t@9:27 in=PDesig@22:27
+22:27-22:33  spec-target  'PDesig' -> PDesig@19:41 in=PDesig@22:27
+30:35-30:36  type  'T' -> T@30:17 in=PMemPtr@30:27
+30:49-30:50  nns  'T' -> T@30:17 in=PMemPtr@30:27
+30:52-30:53  nns  'X' -> (dependent) q=30:49 in=PMemPtr@30:27
+30:38-30:44  template  'void_t' -> void_t@9:27 in=PMemPtr@30:27
+30:27-30:34  spec-target  'PMemPtr' -> PMemPtr@27:41 in=PMemPtr@30:27
+39:34-39:35  type  'T' -> T@39:17 in=PMacro@39:27
+39:52-39:53  nns  'T' -> T@39:17 in=PMacro@39:27 exp=39:46
+35:30-35:31  type  'X' -> (dependent) q=39:52 in=PMacro@39:27 exp=39:46
+39:39-39:45  template  'void_t' -> void_t@9:27 in=PMacro@39:27
+39:27-39:33  spec-target  'PMacro' -> PMacro@36:41 in=PMacro@39:27
+44:11-44:12  nns  'S' -> S@13:8 in=Holder@44:26
+44:14-44:15  type  'X' -> S::X@14:10 q=44:11 in=Holder@44:26
+48:39-48:40  nns  'T' -> T@48:17 in=PTtp@49:8
+48:42-48:43  type  'X' -> (dependent) q=48:39 in=PTtp@49:8
+48:42-48:43  type  'X' -> S::X@14:10 spec=PTtp@49:8
+49:13-49:14  type  'T' -> T@48:17 in=PTtp@49:8
+49:16-49:18  template  'TT' -> TT@48:53 in=PTtp@49:8
+49:8-49:12  spec-target  'PTtp' -> PTtp@45:36 in=PTtp@49:8
+58:21-58:22  type  'T' -> T@57:17 in=PIfConstexpr@58:8
+60:32-60:33  nns  'T' -> T@57:17 in=(lambda)::operator()@58:33
+60:35-60:36  expr  'k' -> (dependent) q=60:32 in=(lambda)::operator()@58:33
+64:22-64:23  operator  '(' -> (dependent) close=64:23 in=PIfConstexpr@58:8 search=operator():per-instantiation(member,conversions)
+64:22-64:23  operator  '(' -> (lambda)::operator()@58:33 key=partial:PIfConstexpr@58:8<S, void> how=member routes=none
+64:24-64:25  operator  ',' -> (dependent) in=PIfConstexpr@58:8 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+64:24-64:25  operator  ',' -> (builtin) key=partial:PIfConstexpr@58:8<S, void> how=builtin routes=none
+58:8-58:20  spec-target  'PIfConstexpr' -> PIfConstexpr@54:41 in=PIfConstexpr@58:8
+69:22-69:23  type  'S' -> S@13:8 in=static_assert@69:1
+69:15-69:21  nns  'PDesig' -> PDesig@19:41 in=static_assert@69:1
+69:26-69:27  expr  'v' -> PDesig<S>::v@23:24 q=69:15 in=static_assert@69:1
+70:23-70:24  type  'S' -> S@13:8 in=static_assert@70:1
+70:15-70:22  nns  'PMemPtr' -> PMemPtr@27:41 in=static_assert@70:1
+70:27-70:28  expr  'v' -> PMemPtr<S>::v@31:24 q=70:15 in=static_assert@70:1
+71:22-71:23  type  'S' -> S@13:8 in=static_assert@71:1
+71:15-71:21  nns  'PMacro' -> PMacro@36:41 in=static_assert@71:1
+71:28-71:29  expr  'v' -> PMacro<S *>::v@40:24 q=71:15 in=static_assert@71:1
+72:20-72:21  type  'S' -> S@13:8 in=static_assert@72:1
+72:23-72:29  template  'Holder' -> Holder@44:26 in=static_assert@72:1
+72:15-72:19  nns  'PTtp' -> PTtp@45:36 in=static_assert@72:1
+72:41-72:42  expr  'v' -> PTtp<S, Holder<nullptr>>::v@50:24 q=72:15 in=static_assert@72:1
+73:28-73:29  type  'S' -> S@13:8 in=static_assert@73:1
+73:15-73:27  nns  'PIfConstexpr' -> PIfConstexpr@54:41 in=static_assert@73:1
+73:32-73:33  expr  'v' -> PIfConstexpr<S>::v@66:24 q=73:15 in=static_assert@73:1
+keys  key=partial:PDesig@22:27<S, void> rows=1 unaccounted=1
+keys  key=partial:PDesig@22:27<S, void> root[0]=S
+keys  key=partial:PDesig@22:27<S, void> root[1]=void_t<decltype(Agg{S::k})>
+keys  key=partial:PIfConstexpr@58:8<S, void> rows=2 unaccounted=1
+keys  key=partial:PIfConstexpr@58:8<S, void> root[0]=S
+keys  key=partial:PIfConstexpr@58:8<S, void> root[1]=decltype(...() , void())
+keys  key=partial:PMacro@39:27<S *, void> rows=0 unaccounted=2
+keys  key=partial:PMacro@39:27<S *, void> root[0]=S *
+keys  key=partial:PMacro@39:27<S *, void> root[1]=void_t<typename S::X>
+keys  key=partial:PMemPtr@30:27<S, void> rows=0 unaccounted=2
+keys  key=partial:PMemPtr@30:27<S, void> root[0]=S
+keys  key=partial:PMemPtr@30:27<S, void> root[1]=void_t<int S::X::*>
+keys  key=partial:PTtp@49:8<S, Holder<nullptr>> rows=0 unaccounted=1
+keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[0]=S
+keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[1]=Holder<nullptr>
+token-less  72:30  builtin-conversion -> (builtin) in=static_assert@72:1 how=builtin

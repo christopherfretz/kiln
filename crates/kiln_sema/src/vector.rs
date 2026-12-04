@@ -344,7 +344,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_mode_complex_vector_base, node.loc);
             return ty;
         }
-        let size = |s: &Self, t| crate::target::size_align(&s.ast, t, s.abi()).map_or(0, |x| x.0);
+        let size = |s: &Self, t| s.query_type_size_align_ref(t).map_or(0, |x| x.0);
         let (old_size, new_size) = (size(self, old_elem), size(self, new));
         if new_size == 0 {
             return ty;
@@ -759,7 +759,7 @@ impl Sema<'_, '_> {
         let count = if ext {
             v
         } else {
-            let esize = crate::target::size_align(&self.ast, elem, self.abi()).map_or(0, |s| s.0);
+            let esize = self.query_type_size_align_ref(elem).map_or(0, |s| s.0);
             if esize == 0 || v % u128::from(esize) != 0 {
                 self.error(DiagId::sema_vector_size_not_multiple, loc);
                 return QualType::ERROR;
@@ -835,7 +835,7 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return QualType::ERROR;
         }
-        let esize = crate::target::size_align(&self.ast, elem, self.abi()).map_or(0, |s| s.0);
+        let esize = self.query_type_size_align_ref(elem).map_or(0, |s| s.0);
         let bits = n.saturating_mul(u128::from(esize)).saturating_mul(8);
         let Ok(count) = u32::try_from(n) else {
             self.error(DiagId::sema_neon_vector_bad_size, loc);
