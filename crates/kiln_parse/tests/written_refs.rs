@@ -8541,6 +8541,58 @@ fn friend_trailing_return_rows_across_namespace_openings() {
     }
 }
 
+/// Transparent linkage and export scopes still contribute the specialization
+/// rows of every redeclaration in the namespace (WP-4389).
+#[test]
+fn transparent_redeclarations_record_specialization_rows() {
+    const LINKAGE: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-linkage.h"
+    );
+    const EXPORTS: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-export.cppm"
+    );
+    let forms = [
+        (
+            "linkage.cpp",
+            format!(
+                "{LINKAGE}\nstatic_assert(n::linked(Arg{{}}) == 7 && n::ordinary(Arg{{}}) == 7);\nint read() {{ return n::variable<Arg>; }}"
+            ),
+            2,
+        ),
+        (
+            "exports.cppm",
+            format!(
+                "{EXPORTS}\nstatic_assert(n::block(Arg{{}}) == 7 && n::singleton(Arg{{}}) == 7);"
+            ),
+            0,
+        ),
+    ];
+    for (name, src, type_count) in forms {
+        let declaration = src.lines().position(|line| line.contains("struct Arg")).unwrap() + 1;
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let table = &ast.written_refs;
+        for (role, spelling, count) in
+            [(RefRole::Member, "value", 8), (RefRole::Type, "Type", type_count)]
+        {
+            let entries: Vec<_> = table
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.role == role && sm.span_text(entry.range) == Some(spelling)
+                })
+                .collect();
+            assert_eq!(entries.len(), count, "{name}: occurrences of {spelling}\n{dump}");
+            for (id, _) in entries {
+                let rows: Vec<_> = table.specs_of(id).map(|(_, row)| row).collect();
+                let [row] = rows.as_slice() else {
+                    panic!("{name}: expected a single specialization row at {id:?}\n{dump}");
+                };
+                let entity = ast.decls.get(row.entity.expect("resolved field or type alias"));
+                assert_eq!(line_col(&sm, entity.loc()).0 as usize, declaration, "{name}\n{dump}");
+            }
+        }
+    }
+}
+
 /// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
 /// bases register their pattern nodes in `resolve_written_mem_init` and
 /// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,

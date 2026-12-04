@@ -28,6 +28,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   when lookup preserves the found set, checking macro state at the edit
   and refusing declaring tag uses, comments and line splices in the name.
 
+### Fixed (WP-4389)
+
+- Written references record specialization rows for template redeclarations
+  inside C++ linkage blocks, module export blocks, and single-declaration
+  exports.
+
 ### Fixed (WP-4375)
 
 - Written references record specialization rows for an unqualified friend

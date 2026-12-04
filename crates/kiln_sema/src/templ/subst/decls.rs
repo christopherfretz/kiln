@@ -1418,17 +1418,18 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The declarations of `d`'s entity but those of `skip`, in the
-    /// same semantic scope as `d`, including other openings of its
-    /// namespace, written outside a class or as a friend of a class that
-    /// is not templated. A friend declared in a class template
-    /// (or a member class of one, or of a specialization) is substituted
+    /// same semantic scope as `d`, through linkage and export declarations
+    /// or other openings of its namespace, written outside a class or as a
+    /// friend of a class that is not templated. A friend declared in a class
+    /// template (or a member class of one, or of a specialization) is substituted
     /// with that class's arguments, which an instantiation of `d`'s
     /// entity does not have: it is not one of them (spec/ast.md §18.9.1
     /// "Not covered yet").
     pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
         let ast = &self.sema.ast;
-        let primary_context = |ctx: Option<DeclId>| ctx.map(|c| ast.primary_context(c));
-        let ctx = primary_context(ast.decls.get(d).ctx());
+        let semantic_context =
+            |ctx: Option<DeclId>| ctx.map(|c| ast.primary_context(ast.redecl_context(c)));
+        let ctx = semantic_context(ast.decls.get(d).ctx());
         let plain_class = |l: DeclId| {
             self.sema.kind_of(l) == DeclKind::CXXRecord
                 && ast.instantiated_from(l).is_none()
@@ -1439,7 +1440,7 @@ impl Substituter<'_, '_, '_> {
                 let rc = ast.decls.get(r).ctx();
                 let lex = ast.decls.lexical_ctx(r);
                 !skip.contains(&r)
-                    && primary_context(rc) == ctx
+                    && semantic_context(rc) == ctx
                     && (lex == rc
                         || lex.is_none_or(|l| {
                             !kiln_ast::assoc::is_class_kind(self.sema.kind_of(l)) || plain_class(l)
