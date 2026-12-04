@@ -8,12 +8,17 @@ name: ci-lane
 # The one exception is `guard` (aarch64 only), the misbehaviour checks,
 # which are not part of `cargo xtask ci` (spec/harness.md "Misbehaviour
 # checks").
+# quick.yml calls it with `quick: true` for the pull-request lane (WP-4416):
+# only `lints`, `guard` and, on aarch64, `unit xtask` run; every other job
+# is skipped. ci.yml leaves `quick` false and gets every job.
 on:
   workflow_call:
     inputs:
       runner: { type: string, required: true }
       # rust-cache's shared-key: one cache per architecture.
       cache-key: { type: string, required: true }
+      # The pull-request lane (quick.yml): see the header.
+      quick: { type: boolean, required: false, default: false }
 # Read-only, as in ci.yml (WP-1901); a called workflow can only lower the
 # caller's permissions.
 permissions:
@@ -66,8 +71,12 @@ jobs:
   # `rest` builds the most test targets, so it alone saves the cache. The
   # codegen group also reruns the KILN_ORACLE-dependent targets with clang 19
   # (`--oracle-only --step unit`): its test binaries are already built.
+  # The quick lane runs only the `xtask` group (the harness's own tests,
+  # about 6 minutes), on aarch64 only: `quick` is a second axis of one
+  # value, and the excludes drop the other groups when it is "true".
   unit:
     name: unit ${{ matrix.group }}
+    if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 50
     container: &debugger-container
@@ -77,6 +86,10 @@ jobs:
       fail-fast: false
       matrix:
         group: [xtask, codegen, rest]
+        quick: ["${{ inputs.quick }}"]
+        exclude:
+          - { quick: "true", group: codegen }
+          - { quick: "true", group: rest }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/kiln-ci
@@ -123,6 +136,7 @@ jobs:
   # reference compiler. No kiln build needed.
   self-check:
     name: self-check ${{ matrix.shard }}/${{ strategy.job-total }}
+    if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     container: *debugger-container
@@ -144,6 +158,7 @@ jobs:
   # and S cannot disagree and the shards always cover the whole corpus.
   kiln-22:
     name: kiln-22 ${{ matrix.shard }}/${{ strategy.job-total }}
+    if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     container: *debugger-container
@@ -168,6 +183,7 @@ jobs:
   # kiln corpus also stays green with clang 19 as the oracle.
   kiln-19:
     name: kiln-19 ${{ matrix.shard }}/${{ strategy.job-total }}
+    if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     container: *debugger-container
