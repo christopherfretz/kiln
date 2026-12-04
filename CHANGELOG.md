@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4259)
+
+- Exact-path edited re-run (`kiln_driver::exact_path`): classify
+  `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
+  `OrderedPragmaKind::Unused` (`"unused"`), and record namespace-scope
+  `#pragma unused(...)` in `Parser::ordered_pragmas` (while leaving
+  in-function `#pragma unused(...)` unrecorded so block-local uses do not
+  refuse unrelated namespace-scope moves), refusing moves that cross or
+  declare a target of a namespace-scope `#pragma unused(...)` with
+  `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
+  `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
+  `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

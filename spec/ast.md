@@ -2231,8 +2231,9 @@ architecture enforcing **Invariant I**:
   - **Rules A-sample, A-equal, A-inert (`Ambient` funnel, `crates/kiln_sema/src/ambient.rs`):**
     - *Funnel & epoch:* every ambient `Sema` field (`pack`, `ms_struct_pragma`,
       `fp_pragma`, `vis_stack`, `pragma_attrs` with macro-expanded token
-      digests, `clang_sections`, `weak_pending`, `extname_pending`,
-      `reverted_traits`, `glibc_float128_alias`, `module_ambient`) lives
+      digests, `clang_sections`, `optimize_off`, `weak_pending`,
+      `extname_pending`, `reverted_traits`, `glibc_float128_alias`,
+      `module_ambient`) lives
       privately behind `Ambient`; every mutation passes through
       `Sema::ambient_mut()` and bumps `Ambient::epoch`. A debug assertion
       verifies that `INERT` pragma events never move the ambient epoch.
@@ -2251,10 +2252,10 @@ architecture enforcing **Invariant I**:
       `glibc_float128_alias`, or a late-parsed pragma leaking out of a class
       body), `run_exact_path` refuses with
       `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`.
-    - *`ORDERED` pragmas:* `#pragma weak` and `#pragma redefine_extname` are
-      recorded in TU translation order; crossing one or naming a declared
-      identifier of a moved declaration refuses with
-      `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
+    - *`ORDERED` pragmas:* `#pragma weak`, `#pragma redefine_extname`, and
+      namespace-scope `#pragma unused` are recorded in TU translation order;
+      crossing one or naming a declared identifier of a moved declaration
+      refuses with `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
   - **Rule A-chain (enclosing lexical context + module region):**
     For every `MovedDecl`, Kiln walks outwards through `ast.decls.lexical_ctx`
     matching exhaustively on `DeclKind` (zero wildcard arm). Plain named

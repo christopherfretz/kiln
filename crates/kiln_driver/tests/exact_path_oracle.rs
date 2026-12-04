@@ -6442,6 +6442,163 @@ fn stage2_r4_h4_ordered_pragmas_redefine_extname_and_weak() {
     assert_eq!(r.errors, 0);
 }
 
+/// WP-4259 (origin WP-3994): namespace-scope `#pragma unused(...)` is an
+/// `ORDERED` pragma (`OrderedPragmaKind::Unused`), so moving `static int foo`
+/// past `#pragma unused(foo)` (or crossing it with an unrelated declaration)
+/// refuses with `InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. }`,
+/// whereas in-function `#pragma unused(x)` is block-local and MUST NOT refuse
+/// unrelated namespace-scope moves.
+#[test]
+fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
+    // 1. Namespace-scope repro: move `static int foo = 1;` past `#pragma unused(foo)`.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-ns");
+        let code = concat!("static int foo = 1;\n", "#pragma unused(foo)\n", "int anchor = 0;\n");
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let foo = named(p_ast, DeclKind::Var, "foo")[0];
+            let edit = build_move_edit(p_ast, p_sm, &main, foo, u32_of(code.len()));
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err(
+                "moving static int foo past namespace-scope #pragma unused(foo) MUST be refused",
+            );
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict {
+                            pragma: "unused",
+                            ref targets,
+                        },
+                        ..
+                    } if decl == foo && targets.as_slice() == ["foo"]
+                ),
+                "expected OrderedPragmaConflict(unused, [\"foo\"]), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. Unrelated namespace-scope decl crossing `#pragma unused(foo)` is
+    //    refused; moving without crossing succeeds.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-ns-cross");
+        let code = concat!(
+            "namespace N { }\n",
+            "static int foo = 1;\n",
+            "#pragma unused(foo)\n",
+            "namespace N { }\n",
+            "namespace N { int other(); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let other = named(p_ast, DeclKind::Function, "other")[0];
+
+            let edit_cross = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_cross,
+                |_| (),
+            )
+            .expect_err("crossing namespace-scope #pragma unused MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. },
+                        ..
+                    } if decl == other
+                ),
+                "expected OrderedPragmaConflict(unused), got {err:?}"
+            );
+
+            let edit_ok = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 1);
+            let rep = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_ok,
+                |u| {
+                    assert!(u.decl_map.get(other).is_some());
+                },
+            )
+            .expect("move not crossing #pragma unused should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 3. In-function `#pragma unused(x)` MUST NOT record an ordered pragma or
+    //    refuse an unrelated namespace-scope move crossing the function.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-in-fn");
+        let code = concat!(
+            "namespace N { }\n",
+            "void f(int x) {\n",
+            "    #pragma unused(x)\n",
+            "}\n",
+            "namespace N { int other(); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            assert!(
+                fe.ordered_pragmas.is_empty(),
+                "in-function #pragma unused(x) must not record an ordered pragma, got {:?}",
+                fe.ordered_pragmas
+            );
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let other = named(p_ast, DeclKind::Function, "other")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 0);
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(other).is_some());
+                })
+                .expect("in-function #pragma unused(x) MUST NOT refuse unrelated namespace move");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
 /// Stage-2 r4 macro environment (deny-by-default) with closed
 /// `InvalidMoveReason::MacroBindingMismatch`:
 /// (a) redefined object-like macro, (b) defined -> undefined, (c) undefined ->

@@ -148,8 +148,8 @@ pub struct ExactPathConfig {
     /// A-sample), compared at every entry of every [`MovedDecl`] (Rule A-equal)
     /// and checked for ambient mutations by moved declarations (Rule A-inert).
     ambient_log: AmbientLog,
-    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
-    /// in TU order during `P`.
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`,
+    /// namespace-scope `#pragma unused`) recorded in TU order during `P`.
     ordered_pragmas: Vec<OrderedPragmaEvent>,
     /// Macro definition/undefinition events recorded during `P`, grouped by
     /// macro name in execution order.
@@ -939,11 +939,12 @@ pub enum InvalidMoveReason {
         /// Closed builtin identifier whose expanded value changed.
         builtin: PositionBuiltin,
     },
-    /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) either
-    /// lies between the moved declaration's source and destination in TU order
-    /// or names an identifier the moved declaration declares.
+    /// An `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`, or
+    /// namespace-scope `#pragma unused`) either lies between the moved
+    /// declaration's source and destination in TU order or names an identifier
+    /// the moved declaration declares.
     OrderedPragmaConflict {
-        /// The pragma kind name (`"weak"` or `"redefine_extname"`).
+        /// The pragma kind name (`"weak"`, `"redefine_extname"`, or `"unused"`).
         pragma: &'static str,
         /// Target identifier(s) named by the pragma.
         targets: Vec<String>,
@@ -1420,8 +1421,9 @@ pub fn run_exact_path<R: Send>(
             )?;
             validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
             // Certify that no `ORDERED` pragma (`#pragma weak`,
-            // `#pragma redefine_extname`) lies between a moved declaration's
-            // source and destination or names an identifier it declares.
+            // `#pragma redefine_extname`, or namespace-scope `#pragma unused`)
+            // lies between a moved declaration's source and destination or
+            // names an identifier it declares.
             check_moved_ordered_pragmas(p_ast, p_sm, p_config, fe_prime, &resolved_moves)?;
             // Rules A-chain, A-inert, and A-equal: enclosing lexical context
             // (with plain namespace names erased) + TU module region,
@@ -2410,9 +2412,9 @@ fn declared_ident_names_in_subtree(ast: &Ast, root: DeclId) -> BTreeSet<String> 
 }
 
 /// Refuses any [`MovedDecl`] if an `ORDERED` pragma (`#pragma weak`,
-/// `#pragma redefine_extname`) either lies between source and target in TU
-/// translation order or names an identifier that the moved declaration
-/// declares.
+/// `#pragma redefine_extname`, or namespace-scope `#pragma unused`) either
+/// lies between source and target in TU translation order or names an
+/// identifier that the moved declaration declares.
 fn check_moved_ordered_pragmas(
     p_ast: &Ast,
     p_sm: &SourceManager,

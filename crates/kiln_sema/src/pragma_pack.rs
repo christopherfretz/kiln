@@ -153,6 +153,8 @@ pub enum OrderedPragmaKind {
     Weak,
     /// `#pragma redefine_extname old new`.
     RedefineExtname,
+    /// Namespace-scope `#pragma unused(id1, ...)`.
+    Unused,
 }
 
 impl OrderedPragmaKind {
@@ -162,6 +164,7 @@ impl OrderedPragmaKind {
         match self {
             Self::Weak => "weak",
             Self::RedefineExtname => "redefine_extname",
+            Self::Unused => "unused",
         }
     }
 }
