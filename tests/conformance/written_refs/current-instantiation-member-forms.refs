@@ -1,0 +1,276 @@
+7:41-7:42  type  'X' -> X@7:16 in=W::it@7:36
+13:14-13:18  type  'type' -> pB::C::type@12:9 in=pB::C::f@13:24
+13:12-13:13  nns  'W' -> W@7:26 in=pB::C::f@13:24
+13:21-13:23  type  'it' -> W<int>::it@7:36 q=13:12 in=pB::C::f@13:24
+14:14-14:18  type  'type' -> pB::C::type@12:9 in=pB::C::h@14:35
+14:12-14:13  nns  'W' -> W@7:26 in=pB::C::h@14:35
+14:21-14:22  expr  'V' -> W<int>::V@7:66 q=14:12 in=pB::C::h@14:35
+14:25-14:26  nns  'T' -> T@11:16 in=pB::C::h@14:35
+14:28-14:33  expr  'value' -> (dependent) q=14:25 in=pB::C::h@14:35
+14:28-14:33  expr  'value' -> A::value@8:33 spec=pB::C<A>@11:26
+14:23-14:24  operator  '+' -> (dependent) in=pB::C::h@14:35 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+14:23-14:24  operator  '+' -> (builtin) spec=pB::C<A>@11:26 how=builtin routes=none
+15:21-15:25  type  'type' -> pB::C::type@12:9 in=pB::C::sm@15:31
+15:19-15:20  nns  'W' -> W@7:26 in=pB::C::sm@15:31
+15:28-15:30  type  'it' -> W<int>::it@7:36 q=15:19 in=pB::C::sm@15:31
+17:41-17:42  type  'T' -> T@17:16 in=pB::C::f@17:61
+17:39-17:40  nns  'C' -> pB::C@11:26 in=pB::C::f@17:61
+17:45-17:49  type  'type' -> pB::C::type@12:9 q=17:39 in=pB::C::f@17:61
+17:28-17:29  nns  'W' -> W@7:26 in=pB::C::f@17:61
+17:52-17:54  type  'it' -> W<int>::it@7:36 q=17:28 in=pB::C::f@17:61
+17:57-17:58  type  'T' -> T@17:16 in=pB::C::f@17:61
+17:55-17:56  nns  'C' -> pB::C@11:26 in=pB::C::f@17:61
+17:61-17:62  redecl  'f' -> pB::C::f@13:24 q=17:55 in=pB::C::f@17:61
+18:41-18:42  type  'T' -> T@18:16 in=pB::C::h@18:72
+18:39-18:40  nns  'C' -> pB::C@11:26 in=pB::C::h@18:72
+18:45-18:49  type  'type' -> pB::C::type@12:9 q=18:39 in=pB::C::h@18:72
+18:28-18:29  nns  'W' -> W@7:26 in=pB::C::h@18:72
+18:52-18:53  expr  'V' -> W<int>::V@7:66 q=18:28 in=pB::C::h@18:72
+18:56-18:57  nns  'T' -> T@18:16 in=pB::C::h@18:72
+18:59-18:64  expr  'value' -> (dependent) q=18:56 in=pB::C::h@18:72
+18:59-18:64  expr  'value' -> A::value@8:33 spec=pB::C<A>::h@18:72
+18:54-18:55  operator  '+' -> (dependent) in=pB::C::h@18:72 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+18:54-18:55  operator  '+' -> (builtin) spec=pB::C<A>::h@18:72 how=builtin routes=none
+18:68-18:69  type  'T' -> T@18:16 in=pB::C::h@18:72
+18:66-18:67  nns  'C' -> pB::C@11:26 in=pB::C::h@18:72
+18:72-18:73  redecl  'h' -> pB::C::h@14:35 q=18:66 in=pB::C::h@18:72
+19:41-19:42  type  'T' -> T@19:16 in=pB::C::sm@19:61
+19:39-19:40  nns  'C' -> pB::C@11:26 in=pB::C::sm@19:61
+19:45-19:49  type  'type' -> pB::C::type@12:9 q=19:39 in=pB::C::sm@19:61
+19:28-19:29  nns  'W' -> W@7:26 in=pB::C::sm@19:61
+19:52-19:54  type  'it' -> W<int>::it@7:36 q=19:28 in=pB::C::sm@19:61
+19:57-19:58  type  'T' -> T@19:16 in=pB::C::sm@19:61
+19:55-19:56  nns  'C' -> pB::C@11:26 in=pB::C::sm@19:61
+19:61-19:63  redecl  'sm' -> pB::C::sm@15:31 q=19:55 in=pB::C::sm@19:61
+20:15-20:16  type  'A' -> A@8:8 in=pB::c@20:18
+20:13-20:14  template  'C' -> pB::C@11:26 in=pB::c@20:18
+20:21-20:22  expr  'c' -> pB::c@20:18 in=pB::run@20:5
+20:23-20:24  member  'f' -> pB::C<A>::f@17:61 in=pB::run@20:5
+20:35-20:36  expr  'c' -> pB::c@20:18 in=pB::run@20:5
+20:37-20:38  member  'h' -> pB::C<A>::h@18:72 in=pB::run@20:5
+20:46-20:47  type  'A' -> A@8:8 in=pB::run@20:5
+20:44-20:45  nns  'C' -> pB::C@11:26 in=pB::run@20:5
+20:50-20:52  expr  'sm' -> pB::C<A>::sm@15:31 q=20:44 in=pB::run@20:5
+25:30-25:32  base  'NB' -> p3::NB@24:8 in=p3::C@25:26
+25:47-25:49  nns  'NB' -> p3::NB@24:8 in=p3::C::In2@25:41 how=injected
+25:51-25:53  type  'In' -> p3::NB::In@24:20 q=25:47 in=p3::C::In2@25:41
+25:64-25:65  nns  'C' -> p3::C@25:26 in=p3::C::a@25:77 how=injected
+25:67-25:70  nns  'In2' -> p3::C::In2@25:41 q=25:64 in=p3::C::a@25:77
+25:72-25:76  type  'type' -> p3::NB::In::type@24:59 q=25:67 in=p3::C::a@25:77
+25:84-25:85  nns  'C' -> p3::C@25:26 in=p3::C::c@25:95 how=injected
+25:87-25:90  nns  'In2' -> p3::C::In2@25:41 q=25:84 in=p3::C::c@25:95
+25:92-25:93  expr  'Q' -> p3::NB::In::Q@24:46 q=25:87 in=p3::C::c@25:95 would-be-dep
+25:82-25:83  template  'I' -> I@6:22 in=p3::C::c@25:95
+26:30-26:31  type  'T' -> T@26:16 in=p3::C::a@26:50
+26:28-26:29  nns  'C' -> p3::C@25:26 in=p3::C::a@26:50
+26:34-26:37  nns  'In2' -> p3::C::In2@25:41 q=26:28 in=p3::C::a@26:50
+26:39-26:43  type  'type' -> p3::NB::In::type@24:59 q=26:34 in=p3::C::a@26:50
+26:46-26:47  type  'T' -> T@26:16 in=p3::C::a@26:50
+26:44-26:45  nns  'C' -> p3::C@25:26 in=p3::C::a@26:50
+26:50-26:51  redecl  'a' -> p3::C::a@25:77 q=26:44 in=p3::C::a@26:50
+27:23-27:24  type  'T' -> T@27:16 in=p3::C::c@27:41
+27:21-27:22  nns  'C' -> p3::C@25:26 in=p3::C::c@27:41
+27:27-27:30  nns  'In2' -> p3::C::In2@25:41 q=27:21 in=p3::C::c@27:41
+27:32-27:33  expr  'Q' -> p3::NB::In::Q@24:46 q=27:27 in=p3::C::c@27:41 would-be-dep
+27:19-27:20  template  'I' -> I@6:22 in=p3::C::c@27:41
+27:37-27:38  type  'T' -> T@27:16 in=p3::C::c@27:41
+27:35-27:36  nns  'C' -> p3::C@25:26 in=p3::C::c@27:41
+27:41-27:42  redecl  'c' -> p3::C::c@25:95 q=27:35 in=p3::C::c@27:41
+28:13-28:14  template  'C' -> p3::C@25:26 in=p3::c@28:20
+28:30-28:31  expr  'c' -> p3::c@28:20 in=p3::run@28:5
+28:32-28:33  member  'a' -> p3::C<int>::a@26:50 in=p3::run@28:5
+28:38-28:39  expr  'c' -> p3::c@28:20 in=p3::run@28:5
+28:40-28:41  member  'c' -> p3::C<int>::c@27:41 in=p3::run@28:5
+28:44-28:45  member  'x' -> I<4>::x@6:30 in=p3::run@28:5
+32:50-32:51  nns  'C' -> p2::C@32:26 in=p2::C::a@32:62 how=injected
+32:53-32:55  nns  'In' -> p2::C::In@32:37 q=32:50 in=p2::C::a@32:62
+32:57-32:61  type  'type' -> (dependent) q=32:53 in=p2::C::a@32:62
+32:57-32:61  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>@32:26
+32:69-32:70  nns  'C' -> p2::C@32:26 in=p2::C::c@32:79 how=injected
+32:72-32:74  nns  'In' -> p2::C::In@32:37 q=32:69 in=p2::C::c@32:79
+32:76-32:77  expr  'Q' -> (dependent) q=32:72 in=p2::C::c@32:79
+32:76-32:77  expr  'Q' -> p2::C<int>::In::Q@33:58 spec=p2::C<int>@32:26
+32:67-32:68  template  'I' -> I@6:22 in=p2::C::c@32:79
+32:100-32:101  nns  'C' -> p2::C@32:26 in=p2::C::s@32:112 how=injected
+32:103-32:105  nns  'In' -> p2::C::In@32:37 q=32:100 in=p2::C::s@32:112
+32:107-32:111  type  'type' -> (dependent) q=32:103 in=p2::C::s@32:112
+32:107-32:111  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>@32:26
+33:28-33:29  type  'T' -> T@33:16 in=p2::C::In@33:32
+33:26-33:27  nns  'C' -> p2::C@32:26 in=p2::C::In@33:32
+33:32-33:34  redecl  'In' -> p2::C::In@32:37 q=33:26 in=p2::C::In@33:32
+34:30-34:31  type  'T' -> T@34:16 in=p2::C::a@34:49
+34:28-34:29  nns  'C' -> p2::C@32:26 in=p2::C::a@34:49
+34:34-34:36  nns  'In' -> p2::C::In@33:32 q=34:28 in=p2::C::a@34:49
+34:38-34:42  type  'type' -> (dependent) q=34:34 in=p2::C::a@34:49
+34:38-34:42  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>::a@34:49
+34:45-34:46  type  'T' -> T@34:16 in=p2::C::a@34:49
+34:43-34:44  nns  'C' -> p2::C@32:26 in=p2::C::a@34:49
+34:49-34:50  redecl  'a' -> p2::C::a@32:62 q=34:43 in=p2::C::a@34:49
+35:23-35:24  type  'T' -> T@35:16 in=p2::C::c@35:40
+35:21-35:22  nns  'C' -> p2::C@32:26 in=p2::C::c@35:40
+35:27-35:29  nns  'In' -> p2::C::In@33:32 q=35:21 in=p2::C::c@35:40
+35:31-35:32  expr  'Q' -> (dependent) q=35:27 in=p2::C::c@35:40
+35:31-35:32  expr  'Q' -> p2::C<int>::In::Q@33:58 spec=p2::C<int>::c@35:40
+35:19-35:20  template  'I' -> I@6:22 in=p2::C::c@35:40
+35:36-35:37  type  'T' -> T@35:16 in=p2::C::c@35:40
+35:34-35:35  nns  'C' -> p2::C@32:26 in=p2::C::c@35:40
+35:40-35:41  redecl  'c' -> p2::C::c@32:79 q=35:34 in=p2::C::c@35:40
+36:30-36:31  type  'T' -> T@36:16 in=p2::C::s@36:49
+36:28-36:29  nns  'C' -> p2::C@32:26 in=p2::C::s@36:49
+36:34-36:36  nns  'In' -> p2::C::In@33:32 q=36:28 in=p2::C::s@36:49
+36:38-36:42  type  'type' -> (dependent) q=36:34 in=p2::C::s@36:49
+36:38-36:42  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>::s@32:112
+36:45-36:46  type  'T' -> T@36:16 in=p2::C::s@36:49
+36:43-36:44  nns  'C' -> p2::C@32:26 in=p2::C::s@36:49
+36:49-36:50  redecl  's' -> p2::C::s@32:112 q=36:43 in=p2::C::s@36:49
+37:13-37:14  template  'C' -> p2::C@32:26 in=p2::c@37:20
+37:30-37:31  expr  'c' -> p2::c@37:20 in=p2::run@37:5
+37:32-37:33  member  'a' -> p2::C<int>::a@34:49 in=p2::run@37:5
+37:38-37:39  expr  'c' -> p2::c@37:20 in=p2::run@37:5
+37:40-37:41  member  'c' -> p2::C<int>::c@35:40 in=p2::run@37:5
+37:44-37:45  member  'x' -> I<4>::x@6:30 in=p2::run@37:5
+37:48-37:49  nns  'C' -> p2::C@32:26 in=p2::run@37:5
+37:56-37:57  expr  's' -> p2::C<int>::s@32:112 q=37:48 in=p2::run@37:5
+42:30-42:32  base  'NB' -> p8::NB@41:8 in=p8::C@42:26
+42:44-42:45  nns  'C' -> p8::C@42:26 in=p8::C::a@42:49 how=injected
+42:47-42:48  type  'E' -> p8::NB::E@41:18 q=42:44 in=p8::C::a@42:49
+42:56-42:57  nns  'C' -> p8::C@42:26 in=p8::C::c@42:63 how=injected
+42:59-42:61  expr  'e1' -> p8::NB::e1@41:22 q=42:56 in=p8::C::c@42:63 would-be-dep
+42:54-42:55  template  'I' -> I@6:22 in=p8::C::c@42:63
+42:77-42:78  nns  'C' -> p8::C@42:26 in=p8::C::b@42:82 how=injected
+42:80-42:81  type  'F' -> p8::NB::F@41:43 q=42:77 in=p8::C::b@42:82
+42:89-42:90  nns  'C' -> p8::C@42:26 in=p8::C::d@42:99 how=injected
+42:92-42:93  nns  'E' -> p8::NB::E@41:18 q=42:89 in=p8::C::d@42:99
+42:95-42:97  expr  'e1' -> p8::NB::e1@41:22 q=42:92 in=p8::C::d@42:99 would-be-dep
+42:87-42:88  template  'I' -> I@6:22 in=p8::C::d@42:99
+43:30-43:31  type  'T' -> T@43:16 in=p8::C::a@43:42
+43:28-43:29  nns  'C' -> p8::C@42:26 in=p8::C::a@43:42
+43:34-43:35  type  'E' -> p8::NB::E@41:18 q=43:28 in=p8::C::a@43:42
+43:38-43:39  type  'T' -> T@43:16 in=p8::C::a@43:42
+43:36-43:37  nns  'C' -> p8::C@42:26 in=p8::C::a@43:42
+43:55-43:57  expr  'e1' -> p8::NB::e1@41:22 in=p8::C::a@43:42 would-be-dep
+43:42-43:43  redecl  'a' -> p8::C::a@42:49 q=43:36 in=p8::C::a@43:42
+44:23-44:24  type  'T' -> T@44:16 in=p8::C::c@44:37
+44:21-44:22  nns  'C' -> p8::C@42:26 in=p8::C::c@44:37
+44:27-44:29  expr  'e1' -> p8::NB::e1@41:22 q=44:21 in=p8::C::c@44:37 would-be-dep
+44:19-44:20  template  'I' -> I@6:22 in=p8::C::c@44:37
+44:33-44:34  type  'T' -> T@44:16 in=p8::C::c@44:37
+44:31-44:32  nns  'C' -> p8::C@42:26 in=p8::C::c@44:37
+44:37-44:38  redecl  'c' -> p8::C::c@42:63 q=44:31 in=p8::C::c@44:37
+45:30-45:31  type  'T' -> T@45:16 in=p8::C::b@45:42
+45:28-45:29  nns  'C' -> p8::C@42:26 in=p8::C::b@45:42
+45:34-45:35  type  'F' -> p8::NB::F@41:43 q=45:28 in=p8::C::b@45:42
+45:38-45:39  type  'T' -> T@45:16 in=p8::C::b@45:42
+45:36-45:37  nns  'C' -> p8::C@42:26 in=p8::C::b@45:42
+45:55-45:56  nns  'F' -> p8::NB::F@41:43 in=p8::C::b@45:42
+45:58-45:60  expr  'f1' -> p8::NB::F::f1@41:47 q=45:55 in=p8::C::b@45:42
+45:42-45:43  redecl  'b' -> p8::C::b@42:82 q=45:36 in=p8::C::b@45:42
+46:23-46:24  type  'T' -> T@46:16 in=p8::C::d@46:40
+46:21-46:22  nns  'C' -> p8::C@42:26 in=p8::C::d@46:40
+46:27-46:28  nns  'E' -> p8::NB::E@41:18 q=46:21 in=p8::C::d@46:40
+46:30-46:32  expr  'e1' -> p8::NB::e1@41:22 q=46:27 in=p8::C::d@46:40 would-be-dep
+46:19-46:20  template  'I' -> I@6:22 in=p8::C::d@46:40
+46:36-46:37  type  'T' -> T@46:16 in=p8::C::d@46:40
+46:34-46:35  nns  'C' -> p8::C@42:26 in=p8::C::d@46:40
+46:40-46:41  redecl  'd' -> p8::C::d@42:99 q=46:34 in=p8::C::d@46:40
+47:13-47:14  template  'C' -> p8::C@42:26 in=p8::c@47:20
+47:30-47:31  expr  'c' -> p8::c@47:20 in=p8::run@47:5
+47:32-47:33  member  'a' -> p8::C<int>::a@43:42 in=p8::run@47:5
+47:38-47:39  expr  'c' -> p8::c@47:20 in=p8::run@47:5
+47:40-47:41  member  'c' -> p8::C<int>::c@44:37 in=p8::run@47:5
+47:44-47:45  member  'x' -> I<1>::x@6:30 in=p8::run@47:5
+47:36-47:37  operator  '+' -> (builtin) in=p8::run@47:5 how=builtin adl-ns=p8@40:11 adl-cls=p8::NB@41:8 adl-enum=p8::NB::E@41:18 adl-bring=p8@40:11<-p8::NB@41:8,p8::NB::E@41:18 routes=none search=operator+:unqualified+adl()
+47:53-47:54  expr  'c' -> p8::c@47:20 in=p8::run@47:5
+47:55-47:56  member  'b' -> p8::C<int>::b@45:42 in=p8::run@47:5
+47:61-47:62  expr  'c' -> p8::c@47:20 in=p8::run@47:5
+47:63-47:64  member  'd' -> p8::C<int>::d@46:40 in=p8::run@47:5
+47:67-47:68  member  'x' -> I<1>::x@6:30 in=p8::run@47:5
+51:56-51:57  type  'U' -> U@51:28 in=p13::NB::Tm::type@51:49
+52:30-52:32  base  'NB' -> p13::NB@51:8 in=p13::C@52:26
+53:12-53:13  nns  'C' -> p13::C@52:26 in=p13::C::a@53:38 how=injected
+53:24-53:26  nns  'Tm' -> p13::NB::Tm@51:38 q=53:12 in=p13::C::a@53:38
+53:33-53:37  type  'type' -> p13::NB::Tm<int>::type@51:49 q=53:24 in=p13::C::a@53:38
+53:45-53:46  nns  'C' -> p13::C@52:26 in=p13::C::b@53:66 how=injected
+53:57-53:59  expr  'vt' -> p13::NB::vt@51:129 found=p13::NB::vt@51:129 q=53:45 in=p13::C::b@53:66 would-be-dep
+53:43-53:44  template  'I' -> I@6:22 in=p13::C::b@53:66
+53:73-53:74  nns  'C' -> p13::C@52:26 in=p13::C::c@53:97 how=injected
+53:85-53:87  nns  'Tm' -> p13::NB::Tm@51:38 q=53:73 in=p13::C::c@53:97
+53:94-53:95  expr  'Q' -> p13::NB::Tm<int>::Q@51:80 q=53:85 in=p13::C::c@53:97 would-be-dep
+53:71-53:72  template  'I' -> I@6:22 in=p13::C::c@53:97
+55:30-55:31  type  'T' -> T@55:16 in=p13::C::a@55:63
+55:28-55:29  nns  'C' -> p13::C@52:26 in=p13::C::a@55:63
+55:43-55:45  nns  'Tm' -> p13::NB::Tm@51:38 q=55:28 in=p13::C::a@55:63
+55:52-55:56  type  'type' -> p13::NB::Tm<int>::type@51:49 q=55:43 in=p13::C::a@55:63
+55:59-55:60  type  'T' -> T@55:16 in=p13::C::a@55:63
+55:57-55:58  nns  'C' -> p13::C@52:26 in=p13::C::a@55:63
+55:63-55:64  redecl  'a' -> p13::C::a@53:38 q=55:57 in=p13::C::a@55:63
+56:23-56:24  type  'T' -> T@56:16 in=p13::C::b@56:51
+56:21-56:22  nns  'C' -> p13::C@52:26 in=p13::C::b@56:51
+56:36-56:38  expr  'vt' -> p13::NB::vt@51:129 found=p13::NB::vt@51:129 q=56:21 in=p13::C::b@56:51 would-be-dep
+56:19-56:20  template  'I' -> I@6:22 in=p13::C::b@56:51
+56:47-56:48  type  'T' -> T@56:16 in=p13::C::b@56:51
+56:45-56:46  nns  'C' -> p13::C@52:26 in=p13::C::b@56:51
+56:51-56:52  redecl  'b' -> p13::C::b@53:66 q=56:45 in=p13::C::b@56:51
+57:23-57:24  type  'T' -> T@57:16 in=p13::C::c@57:54
+57:21-57:22  nns  'C' -> p13::C@52:26 in=p13::C::c@57:54
+57:36-57:38  nns  'Tm' -> p13::NB::Tm@51:38 q=57:21 in=p13::C::c@57:54
+57:45-57:46  expr  'Q' -> p13::NB::Tm<int>::Q@51:80 q=57:36 in=p13::C::c@57:54 would-be-dep
+57:19-57:20  template  'I' -> I@6:22 in=p13::C::c@57:54
+57:50-57:51  type  'T' -> T@57:16 in=p13::C::c@57:54
+57:48-57:49  nns  'C' -> p13::C@52:26 in=p13::C::c@57:54
+57:54-57:55  redecl  'c' -> p13::C::c@53:97 q=57:48 in=p13::C::c@57:54
+58:13-58:14  template  'C' -> p13::C@52:26 in=p13::c@58:20
+58:30-58:31  expr  'c' -> p13::c@58:20 in=p13::run@58:5
+58:32-58:33  member  'a' -> p13::C<int>::a@55:63 in=p13::run@58:5
+58:38-58:39  expr  'c' -> p13::c@58:20 in=p13::run@58:5
+58:40-58:41  member  'b' -> p13::C<int>::b@56:51 in=p13::run@58:5
+58:44-58:45  member  'x' -> I<2>::x@6:30 in=p13::run@58:5
+58:48-58:49  expr  'c' -> p13::c@58:20 in=p13::run@58:5
+58:50-58:51  member  'c' -> p13::C<int>::c@57:54 in=p13::run@58:5
+58:54-58:55  member  'x' -> I<1>::x@6:30 in=p13::run@58:5
+64:32-64:34  base  'NB' -> p16::NB@62:8 in=p16::O::C@64:28
+64:80-64:81  nns  'C' -> p16::O::C@64:28 in=p16::O::C::a@64:92 how=injected
+64:83-64:85  nns  'In' -> p16::NB::In@62:20 q=64:80 in=p16::O::C::a@64:92
+64:87-64:91  type  'type' -> p16::NB::In::type@62:59 q=64:83 in=p16::O::C::a@64:92
+64:106-64:107  nns  'C' -> p16::O::C@64:28 in=p16::O::C::b@64:119 how=injected
+64:109-64:112  nns  'Own' -> p16::O::C::Own@64:44 q=64:106 in=p16::O::C::b@64:119
+64:114-64:118  type  'type' -> (dependent) q=64:109 in=p16::O::C::b@64:119
+64:114-64:118  type  'type' -> p16::O<int>::C<long>::Own::type@64:56 spec=p16::O<int>::C<long>@64:28
+66:48-66:49  type  'T' -> T@66:16 in=p16::O::C::a@66:88
+66:46-66:47  nns  'O' -> p16::O@63:26 in=p16::O::C::a@66:88
+66:63-66:64  type  'U' -> U@66:34 in=p16::O::C::a@66:88
+66:61-66:62  nns  'C' -> p16::O::C@64:28 q=66:46 in=p16::O::C::a@66:88
+66:67-66:69  nns  'In' -> p16::NB::In@62:20 q=66:61 in=p16::O::C::a@66:88
+66:71-66:75  type  'type' -> p16::NB::In::type@62:59 q=66:67 in=p16::O::C::a@66:88
+66:78-66:79  type  'T' -> T@66:16 in=p16::O::C::a@66:88
+66:76-66:77  nns  'O' -> p16::O@63:26 in=p16::O::C::a@66:88
+66:84-66:85  type  'U' -> U@66:34 in=p16::O::C::a@66:88
+66:82-66:83  nns  'C' -> p16::O::C@64:28 q=66:76 in=p16::O::C::a@66:88
+66:88-66:89  redecl  'a' -> p16::O::C::a@64:92 q=66:82 in=p16::O::C::a@66:88
+67:48-67:49  type  'T' -> T@67:16 in=p16::O::C::b@67:89
+67:46-67:47  nns  'O' -> p16::O@63:26 in=p16::O::C::b@67:89
+67:63-67:64  type  'U' -> U@67:34 in=p16::O::C::b@67:89
+67:61-67:62  nns  'C' -> p16::O::C@64:28 q=67:46 in=p16::O::C::b@67:89
+67:67-67:70  nns  'Own' -> p16::O::C::Own@64:44 q=67:61 in=p16::O::C::b@67:89
+67:72-67:76  type  'type' -> (dependent) q=67:67 in=p16::O::C::b@67:89
+67:72-67:76  type  'type' -> p16::O<int>::C<long>::Own::type@64:56 spec=p16::O<int>::C<long>::b@67:89
+67:79-67:80  type  'T' -> T@67:16 in=p16::O::C::b@67:89
+67:77-67:78  nns  'O' -> p16::O@63:26 in=p16::O::C::b@67:89
+67:85-67:86  type  'U' -> U@67:34 in=p16::O::C::b@67:89
+67:83-67:84  nns  'C' -> p16::O::C@64:28 q=67:77 in=p16::O::C::b@67:89
+67:89-67:90  redecl  'b' -> p16::O::C::b@64:119 q=67:83 in=p16::O::C::b@67:89
+68:13-68:14  nns  'O' -> p16::O@63:26 in=p16::c@68:29
+68:21-68:22  template  'C' -> p16::O<int>::C@64:28 q=68:13 in=p16::c@68:29
+68:39-68:40  expr  'c' -> p16::c@68:29 in=p16::run@68:5
+68:41-68:42  member  'a' -> p16::O<int>::C<long>::a@66:88 in=p16::run@68:5
+68:47-68:48  expr  'c' -> p16::c@68:29 in=p16::run@68:5
+68:49-68:50  member  'b' -> p16::O<int>::C<long>::b@67:89 in=p16::run@68:5
+token-less  17:74  builtin-conversion -> (builtin) in=pB::C::f@17:61 how=builtin
+token-less  19:66  builtin-conversion -> (builtin) in=pB::C::sm@19:61 how=builtin
+token-less  20:50  builtin-conversion -> (builtin) in=pB::run@20:5 how=builtin
+token-less  41:27  builtin-conversion -> (builtin) in=p8::NB@41:8 how=builtin
+token-less  42:59  builtin-conversion -> (builtin) in=p8::C::c@42:63 how=builtin
+token-less  42:95  builtin-conversion -> (builtin) in=p8::C::d@42:99 how=builtin
+token-less  44:27  builtin-conversion -> (builtin) in=p8::C::c@44:37 how=builtin
+token-less  46:30  builtin-conversion -> (builtin) in=p8::C::d@46:40 how=builtin
+token-less  47:33  builtin-conversion -> (builtin) in=p8::run@47:5 how=builtin

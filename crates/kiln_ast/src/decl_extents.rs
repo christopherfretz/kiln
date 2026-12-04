@@ -1164,6 +1164,7 @@ impl DeclExtents {
     /// The dump (spec/ast.md §19.7): one line per declaration with
     /// extents, in declaration-id order; a module or import declaration's
     /// line comes before the row of the first declaration made after it.
+    #[expect(clippy::disallowed_methods, reason = "position: decl-extents dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
@@ -1270,6 +1271,7 @@ const MAX_MACRO_DEPTH: u32 = 4096;
 
 /// True when `file` is a synthetic preprocessor buffer with no user file
 /// backing (`<built-in>`, `<command line>`, `<scratch space>`).
+#[expect(clippy::disallowed_methods, reason = "position: synthetic buffer check")]
 fn is_synthetic_file(sm: &SourceManager, file: FileId) -> bool {
     sm.is_virtual(file)
         && matches!(sm.file_name(file), "<built-in>" | "<command line>" | "<scratch space>")

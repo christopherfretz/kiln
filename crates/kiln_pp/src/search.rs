@@ -69,6 +69,36 @@ impl Characteristic {
     }
 }
 
+/// Where a search directory came from (WP-4218): the command line
+/// ([`SearchDirOrigin::User`]), or which part of the toolchain added it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, kiln_snap::Snap)]
+pub enum SearchDirOrigin {
+    /// A directory given on the command line (`-iquote`, `-I`, `-isystem`,
+    /// `-c-isystem`, `-cxx-isystem`, `-idirafter`, `-iwithprefix*`).
+    #[default]
+    User,
+    /// The C++ standard library (`libstdc++` or `libc++`).
+    CxxStdlib,
+    /// The compiler's resource directory (`<resource>/include`,
+    /// `<resource>/include-clang22`).
+    ResourceDir,
+    /// A toolchain system directory (`<sysroot>/usr/local/include`,
+    /// `<gcc>/../../../../<triple>/include`).
+    System,
+    /// A toolchain `extern "C"` system directory
+    /// (`<sysroot>/usr/include/<multiarch>`, `<sysroot>/include`,
+    /// `<sysroot>/usr/include`).
+    ExternCSystem,
+}
+
+impl SearchDirOrigin {
+    /// Whether the directory was added by the toolchain rather than the
+    /// command line.
+    pub fn is_toolchain(self) -> bool {
+        self != SearchDirOrigin::User
+    }
+}
+
 /// One requested search directory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SearchDirSpec {
@@ -76,21 +106,32 @@ pub struct SearchDirSpec {
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories (the standard library's,
-    /// the resource directory's, the sysroot's, the GCC installation's),
-    /// not one the command line gave (WP-3275: a [`DroppedDir`] says so).
-    pub toolchain: bool,
+    /// Where this directory came from (WP-4218). Directories with any
+    /// non-[`SearchDirOrigin::User`] origin are toolchain directories
+    /// (`Self::is_toolchain`).
+    pub origin: SearchDirOrigin,
 }
 
 impl SearchDirSpec {
     /// A spec of a directory the command line gave.
     pub fn new(path: impl Into<String>, group: DirGroup) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: false }
+        SearchDirSpec { path: path.into(), group, origin: SearchDirOrigin::User }
     }
 
     /// A spec of one of the toolchain's own directories.
-    pub fn of_toolchain(path: impl Into<String>, group: DirGroup) -> SearchDirSpec {
-        SearchDirSpec { path: path.into(), group, toolchain: true }
+    pub fn of_toolchain(
+        path: impl Into<String>,
+        group: DirGroup,
+        origin: SearchDirOrigin,
+    ) -> SearchDirSpec {
+        debug_assert!(origin.is_toolchain(), "of_toolchain requires a non-User SearchDirOrigin");
+        SearchDirSpec { path: path.into(), group, origin }
+    }
+
+    /// Whether this spec is one of the toolchain's own directories
+    /// (derived from [`Self::origin`]).
+    pub fn is_toolchain(&self) -> bool {
+        self.origin.is_toolchain()
     }
 }
 
@@ -119,7 +160,7 @@ pub struct DroppedDir {
     pub path: String,
     /// Its group.
     pub group: DirGroup,
-    /// One of the toolchain's own directories ([`SearchDirSpec::toolchain`]).
+    /// One of the toolchain's own directories ([`SearchDirSpec::is_toolchain`]).
     pub toolchain: bool,
     /// Its position among the requested directories (the specs
     /// [`SearchList::build`] was given, in the command's order: the
@@ -144,6 +185,8 @@ pub struct SearchDir {
     requested_path: Option<String>,
     /// The classification of headers found here.
     pub characteristic: Characteristic,
+    /// Where this directory came from (WP-4218).
+    pub origin: SearchDirOrigin,
     /// The directory's identity (two specs naming the same directory are
     /// duplicates).
     identity: String,
@@ -188,6 +231,7 @@ impl SearchList {
                 path: path.to_owned(),
                 requested_path: s.path.ends_with("//").then(|| s.path.clone()),
                 characteristic: Characteristic::of_group(s.group),
+                origin: s.origin,
                 identity,
             };
             existing.push((s.group, Entry { dir, spec: i }));
@@ -371,7 +415,7 @@ fn dropped_dirs(
             DroppedDir {
                 path: specs[i].path.clone(),
                 group: specs[i].group,
-                toolchain: specs[i].toolchain,
+                toolchain: specs[i].is_toolchain(),
                 spec: to_u32(i),
                 position: to_u32(position),
                 reason,

@@ -4896,6 +4896,7 @@ fn wp4117_mixed_link_with_clang22() {
         .status()
         .is_ok_and(|s| s.success());
     if !clang_ok {
+        eprintln!("skipping: clang++-22 not found");
         return;
     }
 
@@ -4997,6 +4998,249 @@ int main() {
         let st = Command::new(d.join(&bin_ck)).status().unwrap();
         assert!(st.success(), "{tag}: clang22-iface + kiln-imp failed: {st}");
     }
+}
+
+const WP4144_IFACE_SRC: &str = "\
+export module m;
+export int side();
+
+namespace {
+struct A { int x; };
+}
+
+static int sf1() {
+  auto a = [] { return side() + 30; };
+  auto b = [] { return side() + 31; };
+  return a() + b();
+}
+static int s1 = [] { return side() + 10; }();
+static auto v1 = [] { return side() + 20; };
+static auto v2 = [] { return side() + 25; };
+template<class T> void tf_plain(T) {}
+
+export int run();
+
+module :private;
+
+template<class T> void tf_anon(T, A) {}
+void ga(A) { (void)[] { return side() + 50; }(); }
+static int ps1 = [] { return side() + 60; }();
+static auto pv1 = [] { return side() + 70; };
+
+int run() {
+  ga(A{1});
+  tf_plain(A{1});
+  tf_anon(1, A{1});
+  return sf1() + v1() + v2() + pv1() + s1 + ps1;
+}
+";
+
+const WP4144_IMPL_IFACE_SRC: &str = "\
+export module m_imp;
+export int side();
+export int run_imp();
+";
+
+const WP4144_IMPL_SRC: &str = "\
+module m_imp;
+static int s1 = [] { return side() + 10; }();
+static auto v1 = [] { return side() + 20; };
+int run_imp() { return s1 + v1(); }
+";
+
+fn wp4144_lambda_tags(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for line in text.lines() {
+        if line.starts_with("define ") {
+            cur = line
+                .split('@')
+                .nth(1)
+                .and_then(|r| r.split('(').next())
+                .map(|s| s.trim_matches('"').to_owned());
+        } else if let Some(ref sym) = cur
+            && sym.contains("$_")
+            && let Some(rhs) = line.split("add nsw i32 ").nth(1)
+            && let Some(k) = rhs.split(", ").nth(1)
+        {
+            out.push((sym.clone(), k.trim().to_owned()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// WP-4144: (1) a private-module-fragment function (or template pattern) with
+/// an anonymous-namespace parameter type has unique-external/internal linkage
+/// and must not carry a `W<module>` prefix, whereas a module-linkage template
+/// instantiated with an anonymous-namespace argument keeps `W<module>`;
+/// (2) dynamic global variable initializers in named module units (interface
+/// and implementation units) are deferred after top-level declarations so
+/// internal `$_N` lambda ordinals match clang 22.
+#[test]
+fn wp4144_module_anon_param_and_internal_lambda_ordinals() {
+    let d = scratch("wp4144-mod-mangle");
+    std::fs::write(d.join("m.cppm"), WP4144_IFACE_SRC).unwrap();
+    std::fs::write(d.join("m_imp.cppm"), WP4144_IMPL_IFACE_SRC).unwrap();
+    std::fs::write(d.join("m_imp.cpp"), WP4144_IMPL_SRC).unwrap();
+
+    ok(&d, &["-std=c++23", "-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let syms = ir_defined_symbols(&ir);
+
+    // PMF function with anon-ns parameter type and its lambda carry no `W1m`.
+    assert!(
+        syms.iter().any(|(p, s)| p.starts_with("internal") && s == "_Z2gaN12_GLOBAL__N_11AE"),
+        "ga(A) must omit W1m module tag: {syms:?}"
+    );
+    assert!(
+        !syms.iter().any(|(_, s)| s.contains("_ZW1m2ga")),
+        "ga(A) must not carry W1m: {syms:?}"
+    );
+    assert!(
+        syms.iter()
+            .any(|(p, s)| p.starts_with("internal") && s == "_ZZ2gaN12_GLOBAL__N_11AEENK3$_0clEv"),
+        "ga(A)'s lambda must omit W1m: {syms:?}"
+    );
+    assert!(
+        syms.iter().any(|(p, s)| {
+            p.starts_with("internal") && s == "_Z7tf_anonIiEvT_N12_GLOBAL__N_11AE"
+        }),
+        "tf_anon(T, A) must omit W1m: {syms:?}"
+    );
+    assert!(
+        syms.iter().any(|(p, s)| {
+            p.starts_with("internal") && s == "_ZW1m8tf_plainIN12_GLOBAL__N_11AEEvT_"
+        }),
+        "tf_plain<A> must keep W1m: {syms:?}"
+    );
+
+    let kiln_tags = wp4144_lambda_tags(&ir);
+    assert_eq!(
+        kiln_tags,
+        vec![
+            ("_ZNK3$_0clEv".to_owned(), "20".to_owned()),
+            ("_ZNK3$_1clEv".to_owned(), "25".to_owned()),
+            ("_ZNK3$_2clEv".to_owned(), "70".to_owned()),
+            ("_ZNK3$_3clEv".to_owned(), "10".to_owned()),
+            ("_ZNK3$_4clEv".to_owned(), "60".to_owned()),
+            ("_ZZ2gaN12_GLOBAL__N_11AEENK3$_0clEv".to_owned(), "50".to_owned()),
+            ("_ZZL3sf1vENK3$_0clEv".to_owned(), "30".to_owned()),
+            ("_ZZL3sf1vENK3$_1clEv".to_owned(), "31".to_owned()),
+        ],
+        "kiln $_N ordinals in module interface unit"
+    );
+
+    // Module implementation unit defers dynamic init similarly.
+    ok(&d, &["-std=c++23", "--precompile", "m_imp.cppm", "-o", "m_imp.pcm"]);
+    ok(
+        &d,
+        &[
+            "-std=c++23",
+            "-fmodule-file=m_imp=m_imp.pcm",
+            "-S",
+            "-emit-llvm",
+            "m_imp.cpp",
+            "-o",
+            "m_imp.ll",
+        ],
+    );
+    let imp_ir = std::fs::read_to_string(d.join("m_imp.ll")).unwrap();
+    assert_eq!(
+        wp4144_lambda_tags(&imp_ir),
+        vec![
+            ("_ZNK3$_0clEv".to_owned(), "20".to_owned()),
+            ("_ZNK3$_1clEv".to_owned(), "10".to_owned()),
+        ],
+        "kiln $_N ordinals in module implementation unit"
+    );
+
+    // Cross-check directly against clang++-22 when available.
+    let clang_ok = Command::new("clang++-22")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !clang_ok {
+        eprintln!("skipping clang++-22 cross-check in wp4144: clang++-22 not found");
+        return;
+    }
+    let out = Command::new("clang++-22")
+        .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "m.cppm"])
+        .current_dir(&d)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "clang++-22 failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let clang_ir = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        kiln_tags,
+        wp4144_lambda_tags(&clang_ir),
+        "kiln vs clang++-22 $_N ordinals in m.cppm"
+    );
+    let mut k_syms: Vec<String> = syms.into_iter().map(|(_, s)| s).collect();
+    let mut c_syms: Vec<String> =
+        ir_defined_symbols(&clang_ir).into_iter().map(|(_, s)| s).collect();
+    k_syms.sort();
+    c_syms.sort();
+    assert_eq!(k_syms, c_syms, "kiln vs clang++-22 defined symbols in m.cppm");
+}
+
+/// WP-4144 (compat=19): under `-fclang-compat=19`, dynamic global variable
+/// initializers in named module units are NOT deferred past top-level
+/// declarations, so internal `$_N` lambda ordinals stay in declaration order
+/// (`$_0 -> 10`, `$_1 -> 20`, `$_2 -> 25`), matching clang 19.
+#[test]
+fn wp4144_compat19_preserves_declaration_order_lambda_ordinals() {
+    let d = scratch("wp4144-compat19");
+    let src = "\
+export module m;
+export int side();
+static int s1 = [] { return side() + 10; }();
+static auto v1 = [] { return side() + 20; };
+static auto v2 = [] { return side() + 25; };
+export int run() { return s1 + v1() + v2(); }
+";
+    std::fs::write(d.join("m.cppm"), src).unwrap();
+    ok(&d, &["-std=c++23", "-fclang-compat=19", "-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let kiln_tags = wp4144_lambda_tags(&ir);
+    assert_eq!(
+        kiln_tags,
+        vec![
+            ("_ZNK3$_0clEv".to_owned(), "10".to_owned()),
+            ("_ZNK3$_1clEv".to_owned(), "20".to_owned()),
+            ("_ZNK3$_2clEv".to_owned(), "25".to_owned()),
+        ],
+        "kiln -fclang-compat=19 $_N ordinals in module interface unit"
+    );
+
+    let clang19_ok = Command::new("clang++-19")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !clang19_ok {
+        eprintln!("skipping clang++-19 cross-check in wp4144_compat19: clang++-19 not found");
+        return;
+    }
+    let out = Command::new("clang++-19")
+        .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "m.cppm"])
+        .current_dir(&d)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "clang++-19 failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let clang_ir = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        kiln_tags,
+        wp4144_lambda_tags(&clang_ir),
+        "kiln -fclang-compat=19 vs clang++-19 $_N ordinals in m.cppm"
+    );
 }
 
 const WP4143_IFACE: &str = r"export module m;
@@ -5983,5 +6227,151 @@ int main() {
         let run = Command::new(d.join(&exe)).output().unwrap();
         assert!(run.status.success());
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "cnt=1 s=1 outer=43 m=42", "{cc}");
+    }
+}
+
+const WP4237_IFACE_SRC: &str = "\
+export module m;
+export using AS = struct { int x; int g(); };
+int AS::g() { return x + 1; }
+export void t7(AS) {}
+export using AE = enum { a = 3 };
+export int t8(AE e) { return static_cast<int>(e); }
+using MS = struct { int y; };
+void t9(MS) {}
+export void call_t9() { t9(MS{1}); }
+template <class T> struct Box {};
+export void call_internal();
+module :private;
+using CL = const struct { int z; };
+void t_cl(CL) {}
+using P = struct { int z; } *;
+void t_p(P) {}
+using CE = const enum { ce_a };
+void t_ce(CE) {}
+namespace { struct Anon {}; }
+void t_box(Box<Anon>) {}
+void call_internal() { t_cl(CL{1}); t_p(nullptr); t_ce(ce_a); t_box(Box<Anon>{}); }
+";
+
+const WP4237_USER_SRC: &str = "\
+import m;
+int main() {
+  AS s{41};
+  t7(s);
+  call_t9();
+  call_internal();
+  return (s.g() == 42 && t8(AE::a) == 3) ? 0 : 1;
+}
+";
+
+fn wp4237_check_clang_symbols(d: &Path, k_syms: &[String]) {
+    for cc in ["clang++-22", "clang++-19"] {
+        let has_cc = Command::new(cc)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        if !has_cc {
+            continue;
+        }
+        let pcm = format!("m_{cc}.pcm");
+        let o1 = Command::new(cc)
+            .args(["-std=c++20", "--precompile", "m.cppm", "-o", &pcm])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o1.status.success(), "{cc} precompile:\n{}", String::from_utf8_lossy(&o1.stderr));
+        let o2 = Command::new(cc)
+            .args(["-std=c++20", "-S", "-emit-llvm", &pcm, "-o", "-"])
+            .current_dir(d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o2.status.success(), "{cc} emit-llvm:\n{}", String::from_utf8_lossy(&o2.stderr));
+        let clang_ir = String::from_utf8_lossy(&o2.stdout);
+        let mut c_syms: Vec<String> = ir_defined_symbols(&clang_ir)
+            .into_iter()
+            .map(|(_, s)| s)
+            .filter(|s| s != "_ZGIW1m")
+            .collect();
+        c_syms.sort();
+        assert_eq!(k_syms, c_syms.as_slice(), "kiln vs {cc} defined symbols in m.cppm");
+    }
+}
+
+/// WP-4237: alias-named unnamed classes and enumerations (`export using AS =
+/// struct { ... };`, `export using AE = enum { ... };`, non-exported module
+/// linkage `using MS = struct { ... };`) get their alias name for linkage
+/// purposes (`[dcl.typedef]/9`), emit external/module-linkage symbols matching
+/// clang 19 and 22 (`_ZW1m2t7S_2AS`, `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`,
+/// `_ZW1m2t9S_2MS`), keep non-qualifying cv/pointer alias forms internal, and
+/// round-trip across all three BMI modes (`kind=1`, `kind=2`, `kind=2 --bmi-image`).
+#[test]
+fn wp4237_alias_named_anon_tag_linkage_and_bmi() {
+    let d = scratch("wp4237-mod-alias-anon");
+    std::fs::write(d.join("m.cppm"), WP4237_IFACE_SRC).unwrap();
+    std::fs::write(d.join("u.cpp"), WP4237_USER_SRC).unwrap();
+
+    ok(&d, &["-S", "-emit-llvm", "m.cppm", "-o", "m.ll"]);
+    let ir = std::fs::read_to_string(d.join("m.ll")).unwrap();
+    let syms = ir_defined_symbols(&ir);
+
+    for expected in [
+        "_ZW1m2t7S_2AS",
+        "_ZNW1m2AS1gEv",
+        "_ZW1m2t8S_2AE",
+        "_ZW1m2t9S_2MS",
+        "_ZW1m7call_t9v",
+        "_ZW1m13call_internalv",
+    ] {
+        assert!(
+            syms.iter().any(|(p, s)| !p.starts_with("internal") && s == expected),
+            "expected non-internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+    for expected in
+        ["_Z4t_cl3$_0", "_Z3t_pP3$_1", "_Z4t_ce3$_2", "_Z5t_boxW1m3BoxIN12_GLOBAL__N_14AnonEE"]
+    {
+        assert!(
+            syms.iter().any(|(p, s)| p.starts_with("internal") && s == expected),
+            "expected internal {expected} in m.cppm: {syms:?}"
+        );
+    }
+
+    let mut k_syms: Vec<String> =
+        syms.into_iter().map(|(_, s)| s).filter(|s| s != "_ZGIW1m").collect();
+    k_syms.sort();
+    wp4237_check_clang_symbols(&d, &k_syms);
+
+    for (tag, flags) in [
+        ("k1", vec!["-fkiln-bmi-kind=1"]),
+        ("k2", vec!["-fkiln-bmi-kind=2"]),
+        ("img", vec!["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+    ] {
+        let pcm = format!("m_{tag}.pcm");
+        let m_obj = format!("m_{tag}.o");
+        let u_obj = format!("u_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let f_mod = format!("-fmodule-file=m={pcm}");
+
+        let mut a1 = flags.clone();
+        a1.extend(["--precompile", "m.cppm", "-o", &pcm]);
+        ok(&d, &a1);
+
+        let mut a2 = flags.clone();
+        a2.extend(["-c", &pcm, "-o", &m_obj]);
+        ok(&d, &a2);
+
+        let mut a3 = flags.clone();
+        a3.extend(["-c", &f_mod, "u.cpp", "-o", &u_obj]);
+        ok(&d, &a3);
+
+        ok(&d, &[&m_obj, &u_obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).status().unwrap();
+        assert!(run.success(), "{tag} execution failed: {run}");
     }
 }

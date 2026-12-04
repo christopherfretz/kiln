@@ -272,13 +272,28 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// definition-resolved template-pattern expression and mem-initializer entries.
 /// version 237 (WP-4142) qualified routes and interned namespace steps in
 /// `WrittenRefsSection`.
+/// version 238 (WP-4189) `Sema::written_memos` (alias-RHS, satisfaction, and
+/// atom written-lookup memos).
 /// version 239 (WP-4111 + WP-4162 on top of 238) `Sema::optimize_off`, `ModSema::Frame::saved_optimize_off`,
 /// `Ast::dependent_libraries`, `#pragma clang optimize` / `#pragma comment` /
 /// `#pragma unused` diagnostics, and `DiagId::sema_used_but_marked_unused`.
 /// version 240 (WP-4193 on top of 239) the location of each recorded partial
 /// specialization's closing template-argument angle in `WrittenRefsSection`.
-/// version 241 (WP-4194) header-unit input conflict diagnostic.
-pub(crate) const FORMAT_VERSION: u32 = 241;
+/// version 241 (WP-4215 + WP-4218 on top of 240) `WrittenRefsSection::declared`
+/// links written declarations, and `LookupLog::list_origins` (`SearchDirOrigin`
+/// per search-list entry).
+/// version 242 (WP-4245 + WP-3994 on top of 241) substitution-key completeness accounts (`SubstKey::unaccounted`,
+/// parse-time region spans, member-partial `outer_bound` records, explicit
+/// delegation records, and per-key account metadata in `WrittenRefsSection`,
+/// plus `HeadBuild::region_spans`), and `Sema::ambient` (`Ambient` struct
+/// encapsulating the ambient state fields, including `optimize_off`) with the
+/// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
+/// version 243 (WP-4263 Stage 1 on top of 242) `TemplateTables::anon_window_tags`
+/// (`ColdMap<DeclId, ListId>`).
+/// version 244 (WP-4308 on top of 243) the `sema_duplicate_attribute`
+/// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
+/// version 245 (WP-4194 on top of 244) the header-unit input conflict diagnostic.
+pub(crate) const FORMAT_VERSION: u32 = 245;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -315,6 +330,7 @@ fn excluded(args: &Args) -> Args {
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
         dump_written_refs: d.dump_written_refs,
+        dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1431,6 +1447,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
+        (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
@@ -1705,7 +1722,7 @@ pub(crate) fn produce(
 
 /// A standard error that keeps what is written (`=check`'s runs).
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(super) struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Capture {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -1719,7 +1736,7 @@ impl std::io::Write for Capture {
 }
 
 impl Capture {
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let b = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         String::from_utf8_lossy(&b).into_owned()
     }

@@ -781,6 +781,10 @@ pub struct Args {
     /// `-fkiln-dump-written-refs` (`-fsyntax-only` and codegen): record the
     /// written-reference table and print it (spec/ast.md §18.6).
     pub dump_written_refs: bool,
+    /// `-fkiln-dump-written-ref-census` (hidden, WP-4245 §7.2): record the
+    /// written-reference table and substitution keys and print one
+    /// machine-readable completeness-census line per committed key.
+    pub dump_written_ref_census: bool,
     /// `-fkiln-written-refs`: record the written-reference table
     /// (spec/ast.md §18) without printing it, for a PCH or module-file
     /// producer whose consumers record (§18.10); `-fkiln-dump-written-refs`
@@ -2327,6 +2331,11 @@ impl Args {
             "-fkiln-dump-written-refs" => {
                 self.written_refs = true;
                 self.dump_written_refs = true;
+            }
+            "-fkiln-dump-written-ref-census" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_ref_census = true;
             }
             "-fkiln-written-refs" => self.written_refs = true,
             "-fkiln-written-ref-keys" => {

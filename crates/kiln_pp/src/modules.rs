@@ -248,6 +248,19 @@ pub(crate) struct UnitSave {
     /// The unit is read from a module file's record
     /// ([`PpCallbacks::module_unit`](crate::PpCallbacks::module_unit)).
     from_module_file: bool,
+    import_loc: Loc,
+}
+
+/// A module file (`.pcm`) loaded during preprocessing, with its byte size and
+/// 128-bit FNV-1a digest computed directly from the bytes read at load time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedBmi {
+    /// Resolved path of the module file.
+    pub path: PathBuf,
+    /// Exact byte count read by the loader.
+    pub size: u64,
+    /// 128-bit FNV-1a digest of the bytes read by the loader.
+    pub digest: u128,
 }
 
 /// Per-invocation module state.
@@ -255,7 +268,7 @@ pub(crate) struct UnitSave {
 pub(crate) struct ModState {
     pub(crate) opts: ModuleOptions,
     /// Units being built, outermost first.
-    building: Vec<String>,
+    pub(crate) building: Vec<String>,
     /// Units built, and the macros a header unit exports.
     built: HashMap<String, Vec<Rc<MacroDef>>>,
     /// Per-header-unit `(entered, once_files)` merged into importers on import
@@ -299,6 +312,13 @@ pub(crate) struct ModState {
     scanned: Vec<String>,
     /// The imports that met the image gate, in order.
     image_log: Vec<ImageImport>,
+    /// Resolved paths of every module file (`.pcm`) successfully loaded during
+    /// this run, in load order (deduplicated).
+    loaded_bmi_files: Vec<PathBuf>,
+    /// Load-time `(path, size, digest)` records for every module file (`.pcm`)
+    /// successfully loaded during this run, computed directly from the bytes
+    /// read by the loader (zero second disk read).
+    loaded_bmis: Vec<LoadedBmi>,
 }
 
 impl ModState {
@@ -333,6 +353,8 @@ impl ModState {
             main_unit,
             scanned,
             image_log,
+            loaded_bmi_files,
+            loaded_bmis,
         } = self;
         let field = if !building.is_empty() || !unit_replay.is_empty() {
             "building: inside an imported unit"
@@ -353,6 +375,8 @@ impl ModState {
             || !recorded_disk_files.is_empty()
             || main_replay.is_some()
             || main_carried.is_some()
+            || !loaded_bmi_files.is_empty()
+            || !loaded_bmis.is_empty()
         {
             "replays: a module file was replayed"
         } else if !scanned.is_empty() {
@@ -1097,7 +1121,7 @@ impl Preprocessor<'_, '_> {
                     module: key,
                     cache_inputs: cached.as_ref().map(|c| c.inputs.as_slice()),
                 });
-                let read = bmi::read_file(&self.sm.work_dir().join(&path));
+                let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&path));
                 let Some(c) = self.load_capsule(&shown, read, Some(key), span) else { return };
                 self.begin_capsule_unit(key.to_owned(), shown, c, span);
             }
@@ -1150,12 +1174,12 @@ impl Preprocessor<'_, '_> {
     fn load_capsule(
         &mut self,
         path: &str,
-        read: Result<Capsule, BmiError>,
+        read: Result<(Capsule, u64, u128), BmiError>,
         expected: Option<&str>,
         span: Span,
     ) -> Option<Capsule> {
-        let c = match read {
-            Ok(c) => c,
+        let (c, bmi_size, bmi_digest) = match read {
+            Ok(v) => v,
             Err(BmiError::NotKiln { clang: true }) => {
                 self.emit(Diag::new(DiagId::pp_module_file_clang, span).arg(path));
                 return None;
@@ -1224,6 +1248,23 @@ impl Preprocessor<'_, '_> {
                 let d = Diag::new(DiagId::pp_module_file_overlaid, span).arg(path).arg(&f.path);
                 self.emit(d);
                 return None;
+            }
+        }
+        let resolved_bmi = self.sm.work_dir().join_str(path).into_owned();
+        if let Some(m) = &mut self.modules {
+            if !m.loaded_bmi_files.contains(&resolved_bmi) {
+                m.loaded_bmi_files.push(resolved_bmi.clone());
+            }
+            if !m
+                .loaded_bmis
+                .iter()
+                .any(|b| b.path == resolved_bmi && b.size == bmi_size && b.digest == bmi_digest)
+            {
+                m.loaded_bmis.push(LoadedBmi {
+                    path: resolved_bmi,
+                    size: bmi_size,
+                    digest: bmi_digest,
+                });
             }
         }
         Some(c)
@@ -1523,6 +1564,19 @@ impl Preprocessor<'_, '_> {
         self.modules.as_ref().map_or(&[], |m| &m.image_log)
     }
 
+    /// Resolved paths of every module file (`.pcm`) successfully loaded during
+    /// this preprocessing run (in load order, deduplicated).
+    pub fn loaded_bmi_files(&self) -> &[PathBuf] {
+        self.modules.as_ref().map_or(&[], |m| &m.loaded_bmi_files)
+    }
+
+    /// Load-time `(path, size, digest)` records for every module file (`.pcm`)
+    /// successfully loaded during this preprocessing run, computed directly
+    /// from the bytes read by the loader.
+    pub fn loaded_bmis(&self) -> &[LoadedBmi] {
+        self.modules.as_ref().map_or(&[], |m| &m.loaded_bmis)
+    }
+
     /// Starts replaying unit `key` from the capsule `c` of module file
     /// `path` (§11.2).
     fn replay_capsule_unit(
@@ -1573,7 +1627,9 @@ impl Preprocessor<'_, '_> {
             self.emit(d);
             return false;
         }
-        let Some(mut c) = self.load_capsule(path, bmi::read(bytes), None, Span::INVALID) else {
+        let Some(mut c) =
+            self.load_capsule(path, bmi::read_with_digest(bytes), None, Span::INVALID)
+        else {
             return false;
         };
         let builtin = self.sm.add_virtual("<built-in>", c.predefines.clone()).ok();
@@ -1889,7 +1945,7 @@ impl Preprocessor<'_, '_> {
                 return;
             }
             let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
-            self.apply_header_macros(&defs);
+            self.apply_header_macros(&defs, span.lo);
             if let Some((entered, once)) = state {
                 self.import_entered.extend(entered);
                 self.once_files.extend(once);
@@ -1943,7 +1999,7 @@ impl Preprocessor<'_, '_> {
             module: unit,
             cache_inputs: None,
         });
-        let read = bmi::read_file(&self.sm.work_dir().join_str(&path));
+        let read = bmi::read_file_with_digest(&self.sm.work_dir().join_str(&path));
         let c = self.load_capsule(&path, read, Some(unit), span).ok_or(())?;
         if c.kind != UnitKind::HeaderUnit {
             let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
@@ -2160,6 +2216,7 @@ impl Preprocessor<'_, '_> {
             pre_directive: std::mem::take(&mut self.unit_pre_directive),
             module,
             from_module_file,
+            import_loc: span.lo,
         };
         self.callbacks.module_unit(true, from_module_file);
         self.define_builtins();
@@ -2272,14 +2329,14 @@ impl Preprocessor<'_, '_> {
                 m.header_files_state.insert(save.key.clone(), state);
             }
         }
-        self.apply_header_macros(&exported);
+        self.apply_header_macros(&exported, save.import_loc);
         self.reconcile_macro_history();
         self.callbacks.module_unit(false, save.from_module_file);
         self.queue(Marker::UnitEnd { key: save.key, image });
     }
 
     /// [cpp.import]/5: the macros of a header unit become visible.
-    fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>]) {
+    fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>], at: Loc) {
         // Macros read from a module file or an image were not seen made.
         if let Some(r) = &self.record
             && r.is_full()
@@ -2288,10 +2345,11 @@ impl Preprocessor<'_, '_> {
             r.set_plain_flag(crate::record::RecordFlags::IMPORTED);
         }
         for d in defs {
+            self.record_macro_event(d.name, Some(d), at);
             if self.macro_history.is_some() {
-                let at =
+                let cur_at =
                     self.cur_file_ref().map_or(Loc::INVALID, |f| f.base.with_offset(f.lx.offset()));
-                self.record_macro_transition(d.name, Some(d), at);
+                self.record_macro_transition(d.name, Some(d), cur_at);
             }
             self.macros.map.insert(d.name, d.clone());
         }

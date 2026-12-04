@@ -890,6 +890,19 @@ pub(crate) enum FileKey {
     Created(Box<FileKey>, PathBuf),
 }
 
+/// Load-time physical or overlay identity of a loaded buffer in
+/// [`SourceManager`] (captured when the file was opened, never derived by
+/// lexically collapsing `..` across symlinks).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LoadedFileKey {
+    /// Device and inode number of a regular file on disk (Unix).
+    Disk(u64, u64),
+    /// Canonical filesystem path (non-Unix).
+    Canonical(PathBuf),
+    /// Overlay-created file anchored at its symlink-resolved ancestor directory.
+    OverlayCreated(String),
+}
+
 impl FileKey {
     /// The key of the path `rel` below the existing directory `anchor`.
     pub(crate) fn created<S: AsRef<Path>>(anchor: &FileKey, rel: &[S]) -> FileKey {
@@ -900,6 +913,14 @@ impl FileKey {
     /// keeps the anchor and relative path distinct from disk paths.
     pub(crate) fn identity(&self) -> String {
         format!("{self:?}")
+    }
+
+    pub(crate) fn to_loaded_key(&self) -> LoadedFileKey {
+        match self {
+            FileKey::Unique(dev, ino) => LoadedFileKey::Disk(*dev, *ino),
+            FileKey::Canonical(p) => LoadedFileKey::Canonical(p.to_path_buf()),
+            FileKey::Created(_, _) => LoadedFileKey::OverlayCreated(self.identity()),
+        }
     }
 }
 
@@ -1920,6 +1941,88 @@ impl SourceManager {
     /// been promoted by a load).
     pub fn is_loaded(&self, file: FileId) -> bool {
         self.file(file).is_loaded()
+    }
+
+    /// Load-time physical or overlay keys of every loaded disk/overlay buffer,
+    /// read directly from the manager's load-time identity map without
+    /// re-statting disk or collapsing `..` lexically.
+    pub fn loaded_file_keys(&self) -> Vec<(FileId, LoadedFileKey)> {
+        let by_path = lock(&self.by_path);
+        let mut best: std::collections::BTreeMap<FileId, LoadedFileKey> =
+            std::collections::BTreeMap::new();
+        for (k, group) in &by_path.aliases.keys {
+            let Some(&g) = group.as_ref() else {
+                continue;
+            };
+            let id = by_path.groups[g];
+            if !self.file(id).is_loaded() {
+                continue;
+            }
+            let lk = k.to_loaded_key();
+            match best.entry(id) {
+                std::collections::btree_map::Entry::Vacant(v) => {
+                    v.insert(lk);
+                }
+                std::collections::btree_map::Entry::Occupied(mut o) => {
+                    if lk < *o.get() {
+                        o.insert(lk);
+                    }
+                }
+            }
+        }
+        for (&(dev, ino), canonical) in &by_path.single_link_paths {
+            let Some(&Some(g)) =
+                by_path.aliases.keys.get(&FileKey::Canonical(Arc::clone(canonical)))
+            else {
+                continue;
+            };
+            let id = by_path.groups[g];
+            if !self.file(id).is_loaded() {
+                continue;
+            }
+            let lk = LoadedFileKey::Disk(dev, ino);
+            match best.entry(id) {
+                std::collections::btree_map::Entry::Vacant(v) => {
+                    v.insert(lk);
+                }
+                std::collections::btree_map::Entry::Occupied(mut o) => {
+                    if lk < *o.get() {
+                        o.insert(lk);
+                    }
+                }
+            }
+        }
+        best.into_iter().collect()
+    }
+
+    /// Load-time physical or overlay key of a single loaded buffer `file`, if
+    /// it was loaded from disk or an overlay.
+    pub fn loaded_file_key(&self, file: FileId) -> Option<LoadedFileKey> {
+        if !self.file(file).is_loaded() {
+            return None;
+        }
+        let by_path = lock(&self.by_path);
+        let from_aliases = by_path
+            .aliases
+            .keys
+            .iter()
+            .filter_map(|(k, group)| {
+                let g = (*group)?;
+                (by_path.groups[g] == file).then(|| k.to_loaded_key())
+            })
+            .min();
+        let from_single = by_path
+            .single_link_paths
+            .iter()
+            .filter_map(|(&(dev, ino), canonical)| {
+                let g = (*by_path.aliases.keys.get(&FileKey::Canonical(Arc::clone(canonical)))?)?;
+                (by_path.groups[g] == file).then_some(LoadedFileKey::Disk(dev, ino))
+            })
+            .min();
+        match (from_aliases, from_single) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Total file location-space positions allocated so far (out of 2^31 - 1).

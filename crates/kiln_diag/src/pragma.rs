@@ -59,6 +59,31 @@ pub(crate) struct Pragmas {
     enabled: Vec<bool>,
 }
 
+/// Evaluates the active `#pragma GCC/clang diagnostic` digest at `loc` against
+/// a previously captured [`crate::DiagEngine::pragma_state_digest_points`]
+/// transition table using the same include-chain lookup as `Pragmas::state_at`.
+#[must_use]
+pub fn pragma_state_digest_at_in(sm: &SourceManager, points: &[(Loc, u128)], loc: Loc) -> u128 {
+    if points.is_empty() {
+        return 0;
+    }
+    let mut loc = sm.expansion_loc(loc);
+    for _ in 0..1024 {
+        if !loc.is_valid() {
+            return 0;
+        }
+        let i = points.partition_point(|&(at, _)| at <= loc);
+        if i > 0 {
+            let (at, digest) = points[i - 1];
+            if sm.same_entry_distance(at, loc).is_some() {
+                return digest;
+            }
+        }
+        loc = sm.include_loc(loc);
+    }
+    0
+}
+
 impl Pragmas {
     pub(crate) fn new() -> Pragmas {
         Pragmas {
@@ -106,6 +131,59 @@ impl Pragmas {
     pub(crate) fn mapping_at(&self, sm: &SourceManager, id: DiagId, loc: Loc) -> Option<Mapping> {
         let s = if loc.is_valid() { self.state_at(sm, loc) } else { self.cur };
         self.states[s as usize].get(&id).copied()
+    }
+
+    /// Canonical 128-bit digest of the pragma-set diagnostic overrides for
+    /// state index `s` (`0` when empty / default command-line state).
+    pub(crate) fn state_digest(&self, s: u32) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let Some(map) = self.states.get(s as usize) else { return 0 };
+        if map.is_empty() {
+            return 0;
+        }
+        let mut entries: Vec<(u32, u8, u8)> = map
+            .iter()
+            .map(|(&id, m)| {
+                let flags =
+                    u8::from(m.user) | (u8::from(m.no_werror) << 1) | (u8::from(m.no_fatal) << 2);
+                (id as u32, m.severity as u8, flags)
+            })
+            .collect();
+        entries.sort_unstable();
+        let mut h = OFFSET;
+        for (id, sev, flags) in entries {
+            for b in id.to_le_bytes() {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+            h ^= u128::from(sev);
+            h = h.wrapping_mul(PRIME);
+            h ^= u128::from(flags);
+            h = h.wrapping_mul(PRIME);
+        }
+        h
+    }
+
+    /// Canonical 128-bit digest of the active `#pragma GCC/clang diagnostic`
+    /// severity mapping at `loc` (spec/ast.md §4.3.3, Rule S-state).
+    pub(crate) fn digest_at(&self, sm: &SourceManager, loc: Loc) -> u128 {
+        if self.is_empty() {
+            return 0;
+        }
+        let s = if loc.is_valid() { self.state_at(sm, loc) } else { self.cur };
+        self.state_digest(s)
+    }
+
+    /// Sorted `(Loc, digest_u128)` transition table for every `#pragma
+    /// GCC/clang diagnostic` state transition recorded in the TU.
+    pub(crate) fn digest_points(&self) -> Vec<(Loc, u128)> {
+        if self.points.is_empty() {
+            return Vec::new();
+        }
+        let digests: Vec<u128> =
+            (0..self.states.len()).map(|i| self.state_digest(i as u32)).collect();
+        self.points.iter().map(|&(at, s)| (at, digests[s as usize])).collect()
     }
 
     fn state_at(&self, sm: &SourceManager, loc: Loc) -> u32 {

@@ -16,7 +16,7 @@
 //! are kept for this query where GCC keeps them (WP-1675).
 
 use kiln_ast::QualType;
-use kiln_ast::attr::{AttrKind, AttrSyntax};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprDeps, ExprKind, GenericControl};
 use kiln_ast::ids::{AttrId, DeclId, ExprId, ListId, RawId, StringLitId};
@@ -136,7 +136,9 @@ impl Sema<'_, '_> {
         // A bare name asks for the attribute with any arguments (GCC lets
         // it omit required ones: `alloc_size`, `alias`); written
         // arguments are checked as on a declaration.
-        let probe = if args.is_empty() {
+        // `error` and `warning` are one kind: a bare probe still names
+        // its spelling (WP-4308).
+        let probe = if args.is_empty() && kind != AttrKind::ERROR {
             None
         } else if kind == AttrKind::FORMAT && args.len() < 3 {
             match self.format_attribute_n(AttrSyntax::Gnu, args, name_loc, true) {
@@ -320,7 +322,7 @@ impl Sema<'_, '_> {
             AttrKind::VISIBILITY => {
                 // `internal` is stored as hidden with `b` = 1: GCC tells
                 // the two apart (WP-1667).
-                let vis = |s: &mut Self, n: kiln_ast::attr::AttrNode| {
+                let vis = |s: &mut Self, n: AttrNode| {
                     if n.a == crate::visibility::UNCHECKED {
                         let internal = s.visibility_is_internal(n);
                         s.visibility_value(DeclKind::Function, n).map(|v| (v, internal))
@@ -347,6 +349,18 @@ impl Sema<'_, '_> {
                 s.a == p.a
                     && (n < 2 || s.b & 0xffff == p.b & 0xffff)
                     && (n < 3 || s.b >> 16 == p.b >> 16)
+            }
+            AttrKind::ERROR => {
+                // The probe as written: `a` the message's `ExprId` (0
+                // for a bare name), `b` the argument count.
+                let warn = |n: &AttrNode| n.flags & AttrNode::ERROR_IS_WARNING != 0;
+                if warn(&s) != warn(&p) {
+                    return false;
+                }
+                let Some(e) = ExprId::from_raw(p.a) else { return p.b == 0 };
+                let want = self.string_lit_of(e).map(|l| self.ast.exprs.string_lit(l));
+                let have = StringLitId::from_raw(s.a).map(|i| self.ast.strings.bytes(i));
+                want.map(|w| self.ast.strings.bytes(w)) == have
             }
             AttrKind::SECTION | AttrKind::ALIAS => {
                 let str_of = |w: u32| StringLitId::from_raw(w).map(|i| self.ast.strings.bytes(i));
@@ -418,12 +432,12 @@ impl Sema<'_, '_> {
         }
         let Some(p) = probe else { return true };
         let want = ExprId::from_raw(self.ast.attrs.get(p).a).and_then(|e| self.fold_int(e));
-        let size = crate::target::size_align(&self.ast, t, &self.abi).map(|x| i128::from(x.0));
+        let size = self.query_type_size_align_ref(t).map(|x| i128::from(x.0));
         want.is_some() && want == size
     }
 
     fn has_attr_type_align(&self, t: QualType) -> u64 {
-        crate::target::size_align(&self.ast, t, &self.abi).map_or(0, |x| x.1)
+        self.query_type_size_align_ref(t).map_or(0, |x| x.1)
     }
 
     /// Whether `t`'s alignment was requested by an `aligned` attribute on

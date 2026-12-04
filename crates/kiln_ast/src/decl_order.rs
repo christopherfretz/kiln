@@ -18,6 +18,7 @@ use std::cmp::Ordering;
 /// locations is the order the expansion allocated them in, not the order
 /// the parser reads them (a macro argument's tokens are not where its
 /// parameter is).
+#[expect(clippy::disallowed_methods, reason = "position: decl-order TU comparison")]
 pub fn tu_position(sm: &SourceManager, loc: Loc) -> Vec<u32> {
     let file = sm.expansion_loc(loc);
     let mut chain = vec![file.to_raw()];
@@ -321,6 +322,7 @@ impl<'a> DeclOrder<'a> {
     /// the ordered class whose locus cannot be after the locus of one with
     /// a smaller `DeclId` (its latest possible position is before the
     /// other's earliest).
+    #[expect(clippy::disallowed_methods, reason = "position: decl-order violation report")]
     pub fn violations(&self) -> Vec<String> {
         let sm = self.sm;
         let lc = |l: Loc| {
