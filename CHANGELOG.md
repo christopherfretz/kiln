@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4274)
+
+- A substitution failure in a compound requirement's return-type
+  constraint produces a `false` requires-expression that can match a
+  partial specialization's Boolean template argument.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

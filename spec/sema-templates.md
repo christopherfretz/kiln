@@ -8818,6 +8818,13 @@ Its requirements are processed **in order**, each under
 | compound `{E} noexcept -> C<A…>;` | `E` substitutes; with `noexcept`, `E` cannot throw; with a type-constraint, `C<decltype((E)), A…>` is satisfied, a pack expansion among `A…` (`-> C<P...>`) expanded to its elements (WP-789) |
 | nested `requires B;` | `B` is satisfied (§8.3), under `NestedRequirementConstraintsCheck` |
 
+The compound requirement forms its return-type concept-id under its own
+`RequirementInstantiation` trap. Failure while substituting the
+type-constraint's explicit arguments or forming that concept-id makes the
+requires-expression a valid `false` Boolean. Partial specialization
+matching can compare that value with a `false` template argument
+([temp.spec.partial.match]/2, WP-4274).
+
 A `requires`-expression outside any template whose requirement is
 ill-formed is a hard error ([expr.prim.req.general]/5, clang).
 
