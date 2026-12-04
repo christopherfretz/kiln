@@ -123,7 +123,11 @@ type Body = (Vec<Entry>, Vec<(MatchRule, Loc)>);
 struct Entry {
     /// The name as written (without a scope).
     name: String,
-    /// The name token (the first token of a scoped C++11 name).
+    /// Where the pragma's diagnostics about the attribute point: the
+    /// name token (the first token of a scoped C++11 name), except for a
+    /// scoped `availability`, which clang parses on its own
+    /// (`ParseAvailabilityAttribute`) from its name, so they point at the
+    /// name after the scope.
     loc: Loc,
     /// Whether `#pragma clang attribute` supports it.
     supported: bool,
@@ -146,21 +150,12 @@ impl Parser<'_, '_> {
                     0
                 };
                 self.begin_replay(p.tokens, p.end);
-                self.s.begin_namespace_availability();
                 let parsed = self.attr_pragma_body(p.loc);
-                let availability = self.s.end_namespace_availability();
                 while !self.at_eof() {
                     self.bump();
                 }
                 self.end_replay();
                 let Some((entries, rules)) = parsed else { return };
-                // WP-4305: `availability` for the target's platform applied
-                // to namespaces fails closed, as on a namespace's head.
-                if let Some(at) = availability
-                    && rules.iter().any(|&(r, _)| r == MatchRule::Namespace)
-                {
-                    self.s.reject_namespace_availability(at);
-                }
                 if p.action == AttrPragmaAction::Push {
                     self.s.act_on_pragma_attribute_push(p.loc, p.namespace);
                 }
@@ -300,7 +295,7 @@ impl Parser<'_, '_> {
     /// tokens, then the specifier is parsed as usual and each node is
     /// matched to its attribute by location.
     fn attr_pragma_cxx11(&mut self) -> Vec<Entry> {
-        let mut names: Vec<(Option<Symbol>, Symbol, Loc)> = Vec::new();
+        let mut names: Vec<(Option<Symbol>, Symbol, Loc, Loc)> = Vec::new();
         // `[[` `using ns :`? then comma-separated `ns::name(...)` items.
         let mut i = self.token_index() + 2;
         let tok = |p: &Self, i: usize| p.tok_at(i);
@@ -322,10 +317,10 @@ impl Parser<'_, '_> {
                     start = false;
                     let scoped = tok(self, i + 1).kind == TokKind::Punct(Punct::ColonColon);
                     if scoped && let TokKind::Identifier(n) = tok(self, i + 2).kind {
-                        names.push((Some(s), n, t.span.lo));
+                        names.push((Some(s), n, t.span.lo, tok(self, i + 2).span.lo));
                         i += 2;
                     } else {
-                        names.push((None, s, t.span.lo));
+                        names.push((None, s, t.span.lo, t.span.lo));
                     }
                 }
                 _ => start = false,
@@ -336,17 +331,18 @@ impl Parser<'_, '_> {
         self.parse_cxx11_attr_seq(&mut attrs);
         names
             .into_iter()
-            .map(|(scope, name, loc)| {
+            .map(|(scope, name, loc, name_loc)| {
                 let sym = |s: Symbol| self.s.ast.symbols().as_str(s).to_owned();
                 let text = sym(name);
                 let scope_ok = scope.is_none_or(|s| {
                     matches!(sym(s).as_str(), "gnu" | "__gnu__" | "clang" | "_Clang")
                 });
                 let attr = attrs.iter().copied().find(|&a| self.s.ast.attrs.get(a).loc == loc);
+                let avail = matches!(text.as_str(), "availability" | "__availability__");
                 Entry {
                     supported: scope_ok && attr_rules_of(&text).is_some(),
                     name: text,
-                    loc,
+                    loc: if avail { name_loc } else { loc },
                     attr,
                 }
             })

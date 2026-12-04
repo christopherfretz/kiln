@@ -80,11 +80,34 @@ impl Target {
 
 /// The platform clang's `availability` attribute names for `--target=<t>`
 /// (clang `TargetInfo::getPlatformName`): `android` for an Android
-/// triple (`aarch64-linux-android30`); `None` for a GNU/Linux one, where
-/// clang ignores every `availability` attribute (WP-4305).
-pub fn availability_platform(target: Option<&str>) -> Option<&'static str> {
-    let mut parts = target?.split('-').skip(1);
-    parts.any(|p| p.starts_with("android")).then_some("android")
+/// triple (`aarch64-linux-android30`), with the triple's version
+/// (`getPlatformMinVersion`, `30`; empty when none is written); `None`
+/// for a GNU/Linux one, where clang ignores every `availability`
+/// attribute (WP-4305, WP-4306).
+pub fn availability_target(
+    target: Option<&str>,
+) -> Option<(&'static str, kiln_ast::availability::Version)> {
+    let env = target?.split('-').skip(1).find(|p| p.starts_with("android"))?;
+    // clang `Triple::getEnvironmentVersion`: the `major[.minor[.micro]]`
+    // after the environment name; a component that is not a number ends
+    // it (WP-4306).
+    let mut parts = [0u32; 3];
+    let mut written = 0;
+    for (i, c) in env["android".len()..].split('.').take(3).enumerate() {
+        let digits: String = c.chars().take_while(char::is_ascii_digit).collect();
+        let Ok(n) = digits.parse::<u32>() else { break };
+        parts[i] = n;
+        written = i + 1;
+        if digits.len() != c.len() {
+            break;
+        }
+    }
+    let version = kiln_ast::availability::Version {
+        major: parts[0],
+        minor: (written > 1).then_some(parts[1]),
+        subminor: (written > 2).then_some(parts[2]),
+    };
+    Some(("android", version))
 }
 
 /// A language standard (`-std=`).
@@ -1004,14 +1027,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn availability_platforms() {
-        let p = |t| availability_platform(Some(t));
-        assert_eq!(p("aarch64-linux-android30"), Some("android"));
-        assert_eq!(p("aarch64-unknown-linux-android"), Some("android"));
-        assert_eq!(p("x86_64-linux-android21"), Some("android"));
+    fn availability_targets() {
+        let p = |t| availability_target(Some(t)).map(|(p, v)| (p, v.to_string()));
+        assert_eq!(p("aarch64-linux-android30"), Some(("android", "30".to_owned())));
+        assert_eq!(p("aarch64-linux-android30.1"), Some(("android", "30.1".to_owned())));
+        assert_eq!(p("aarch64-unknown-linux-android"), Some(("android", "0".to_owned())));
+        assert_eq!(p("x86_64-linux-android21"), Some(("android", "21".to_owned())));
         assert_eq!(p("aarch64-linux-gnu"), None);
         assert_eq!(p("x86_64"), None);
-        assert_eq!(availability_platform(None), None);
+        assert_eq!(availability_target(None), None);
     }
 
     #[test]

@@ -543,7 +543,11 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        for n in add {
+        for mut n in add {
+            // clang's `AP_PragmaClangAttribute` priority (WP-4306).
+            if n.kind == kiln_ast::attr::AttrKind::AVAILABILITY {
+                n.flags |= AttrNode::AVAIL_PRAGMA;
+            }
             attrs.push(self.ast.attrs.push(n));
         }
     }

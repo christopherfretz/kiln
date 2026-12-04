@@ -3,8 +3,6 @@
 // belongs to it. `cargo xtask diag-split` maintains this layout.
 
 sema_naked_non_asm_stmt = Error (0) "non-ASM statement in naked function is not supported";
-// ----- WP-4305 (interim: an `availability` attribute for the active platform on a namespace fails closed until WP-4306)
-sema_namespace_availability_unsupported = Error (0) "'availability' attribute on a namespace is not supported yet";
 // ----- WP-197 (DR482 namespace extra qualification; ambiguous member types)
 sema_namespace_member_extra_qualification = Warning [ExtraQualification] (1) "extra qualification on member '{0}'";
 sema_need_header_before_typeid = Error (0) "you need to include <typeinfo> or import std before using the 'typeid' operator";

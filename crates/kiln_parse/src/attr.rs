@@ -1120,6 +1120,15 @@ impl Parser<'_, '_> {
                 // at its name when it has an argument list.
                 loc = name_loc;
                 self.parse_gsl_type_arg()
+            } else if clang_assume
+                && self.at(Punct::LParen)
+                && kiln_ast::attr::normalize_attr_name(&text) == "availability"
+            {
+                // clang `ParseAvailabilityAttribute` (WP-4306): the
+                // attribute starts at its name.
+                loc = name_loc;
+                let open = self.bump().span.lo;
+                self.parse_availability_args(open)
             } else if let Some(clause) = self.at(Punct::LParen).then(|| {
                 let sc = scope.map(|s| self.s.ast.symbols().as_str(s));
                 std_arg_clause(&text, sc, self.s.is_c(), self.std)
@@ -1487,10 +1496,12 @@ impl Parser<'_, '_> {
         }
         let Some(open) = self.eat(Punct::LParen) else { return Some(Vec::new()) };
         let text = self.s.ast.symbols().as_str(name).to_owned();
+        if kiln_ast::attr::normalize_attr_name(&text) == "availability" {
+            return self.parse_availability_args(open);
+        }
         if !takes_expr_args(&text) {
-            let platform = self.availability_platform_arg(&text);
             self.skip_until(&[Punct::RParen], false, true);
-            return Some(platform.into_iter().collect());
+            return Some(Vec::new());
         }
         if takes_type_arg(&text) {
             let Some(t) = self.parse_type_id() else {
@@ -1711,16 +1722,6 @@ impl Parser<'_, '_> {
             return None;
         }
         Some(args)
-    }
-
-    /// `availability`'s platform, its leading identifier, for an attribute
-    /// named `text` (WP-4305): whether it is the target's decides whether
-    /// a namespace head fails closed. `None` for any other attribute.
-    fn availability_platform_arg(&self, text: &str) -> Option<AttrArg> {
-        if kiln_ast::attr::normalize_attr_name(text) != "availability" {
-            return None;
-        }
-        self.ident().map(|id| AttrArg::Ident(id, self.loc()))
     }
 
     /// The arguments of an attribute of the argument table (spec/parse.md

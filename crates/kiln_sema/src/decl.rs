@@ -415,6 +415,9 @@ pub enum AttrArg {
     /// The leading identifier of an attribute whose first parameter is
     /// one (`enum_extensibility(open)`; clang `attributeHasIdentifierArg`).
     Ident(Symbol, Loc),
+    /// `availability`'s parsed clause (WP-4306): the canonical platform,
+    /// its location, and the list of its `kiln_ast::availability` words.
+    Availability(Symbol, Loc, kiln_ast::ListId),
 }
 
 /// The state of an enumeration whose body is being processed.
@@ -18276,10 +18279,6 @@ impl Sema<'_, '_> {
         let kind = match support {
             crate::attr_triage::Support::Implemented(k) => k,
             crate::attr_triage::Support::Ignored(_) => {
-                if n == "availability" {
-                    self.note_availability_attr(args, loc);
-                    return None;
-                }
                 // Kept only for `__builtin_has_attribute`, which answers
                 // what GCC answers for an attribute kiln accepts silently
                 // (WP-1675); its subject is checked in `check_decl_attr`.
@@ -18387,6 +18386,9 @@ impl Sema<'_, '_> {
         // WP-954: clang's `unavailable(message)` and `annotate("str", ...)`.
         if kind == AttrKind::UNAVAILABLE {
             return self.unavailable_attribute(syntax, &shown, args, loc);
+        }
+        if kind == AttrKind::AVAILABILITY {
+            return self.availability_attribute(syntax, args, loc);
         }
         if kind == AttrKind::ANNOTATE {
             return self.annotate_attribute(syntax, &shown, args, loc);
@@ -18498,7 +18500,7 @@ impl Sema<'_, '_> {
             // Its arguments are ignored, an identifier too (clang 19
             // parses one there, WP-1853).
             (AttrKind::X86_INTERRUPT, _) => {}
-            (_, Some(AttrArg::Type(_) | AttrArg::Ident(..))) => {
+            (_, Some(AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..))) => {
                 self.error(DiagId::parse_expected_expression, loc);
                 return None;
             }
@@ -18601,7 +18603,7 @@ impl Sema<'_, '_> {
         };
         let (lit, at) = match arg {
             AttrArg::Expr(e) => (self.string_lit_of(*e), self.ast.exprs.get(*e).loc()),
-            AttrArg::Ident(_, at) => (None, *at),
+            AttrArg::Ident(_, at) | AttrArg::Availability(_, at, _) => (None, *at),
             AttrArg::Type(_) => (None, loc),
         };
         let Some(lit) = lit else {
@@ -18716,7 +18718,7 @@ impl Sema<'_, '_> {
             Some(arg) => {
                 let (lit, at) = match arg {
                     AttrArg::Expr(e) => (self.string_lit_of(*e), self.begin_loc(*e)),
-                    AttrArg::Ident(_, at) => (None, *at),
+                    AttrArg::Ident(_, at) | AttrArg::Availability(_, at, _) => (None, *at),
                     AttrArg::Type(_) => (None, loc),
                 };
                 let Some(lit) = lit else {
@@ -18797,7 +18799,7 @@ impl Sema<'_, '_> {
         };
         let v = match arg {
             AttrArg::Expr(e) => self.fold_int(*e),
-            AttrArg::Type(_) | AttrArg::Ident(..) => None,
+            AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
         };
         let Some(v) = v else {
             let msg = self
@@ -18830,7 +18832,7 @@ impl Sema<'_, '_> {
         // clang reports at the argument.
         let (v, at) = match arg {
             AttrArg::Expr(e) => (self.fold_int(*e), self.begin_loc(*e)),
-            AttrArg::Type(_) | AttrArg::Ident(..) => (None, loc),
+            AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => (None, loc),
         };
         let Some(v) = v else {
             let msg = self.diag(DiagId::sema_attribute_requires_integer_constant, at).arg(shown);
@@ -18870,7 +18872,7 @@ impl Sema<'_, '_> {
         for arg in args {
             let lit = match arg {
                 AttrArg::Expr(e) => self.string_lit_of(*e),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             let Some(lit) = lit else {
                 let msg = self.diag(DiagId::parse_attribute_requires_string, loc).arg(n.to_owned());
@@ -18919,7 +18921,7 @@ impl Sema<'_, '_> {
             let (lit, at) = match arg {
                 AttrArg::Expr(e) => (self.string_lit_of(*e), self.ast.exprs.get(*e).loc()),
                 AttrArg::Type(_) => (None, loc),
-                AttrArg::Ident(_, l) => (None, *l),
+                AttrArg::Ident(_, l) | AttrArg::Availability(_, l, _) => (None, *l),
             };
             let Some(lit) = lit else {
                 let msg = self.diag(DiagId::parse_attribute_requires_string, at).arg("no_builtin");
@@ -18989,7 +18991,7 @@ impl Sema<'_, '_> {
                 (!self.diagnose_unexpanded_pack(PackOperand::Expr(e), "expression", begin))
                     .then_some(arg)
             }
-            (AttrArg::Ident(..), _) => Some(arg),
+            (AttrArg::Ident(..) | AttrArg::Availability(..), _) => Some(arg),
         }
     }
 
@@ -19512,6 +19514,8 @@ pub(crate) fn attr_kind_of(
         // WP-954: clang `Clang<"unavailable">`,
         // `Clang<"require_constant_initialization", 0>`, `Clang<"annotate">`.
         ("unavailable", _, _) if gnu_syntax || clang_scope => AttrKind::UNAVAILABLE,
+        // WP-4306: clang `Clang<"availability">`.
+        ("availability", _, _) if gnu_syntax || clang_scope => AttrKind::AVAILABILITY,
         ("require_constant_initialization", _, _) if gnu_syntax || clang_scope => {
             AttrKind::REQUIRE_CONSTANT_INIT
         }
