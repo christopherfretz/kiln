@@ -418,8 +418,9 @@ impl Cg<'_> {
     }
 
     /// The `init_priority` of variable `d` (clang
-    /// `getAttr<InitPriorityAttr>`, inherited by redeclarations and template
-    /// instantiations).
+    /// `getAttr<InitPriorityAttr>`, inherited from the latest preceding
+    /// redeclaration up to `d`, else from the pattern it was instantiated
+    /// from).
     fn init_priority(&self, d: DeclId) -> Option<u32> {
         let ast = self.ast;
         let of = |r: DeclId| {
@@ -429,7 +430,26 @@ impl Cg<'_> {
                 .find(|a| a.kind == AstAttr::INIT_PRIORITY)
                 .map(|a| a.a)
         };
-        of(d).or_else(|| ast.inherited_attr(d, AstAttr::INIT_PRIORITY).map(|a| a.a))
+        if let Some(p) = ast.self_and_prev(d).find_map(of) {
+            return Some(p);
+        }
+        // Inherit from the template pattern when `d` is an instantiation
+        // (e.g. a variable template specialization or static data member of a
+        // class template), walking pattern redeclarations latest-first so a
+        // later redeclaration/definition overrides an earlier one as clang's
+        // `mergeDeclAttributes` does.
+        let mut cur = d;
+        for _ in 0..64 {
+            let Some(pat) = ast.instantiated_from(ast.first(cur)) else { break };
+            if pat == cur {
+                break;
+            }
+            if let Some(p) = ast.redecls_of(pat).find_map(of) {
+                return Some(p);
+            }
+            cur = pat;
+        }
+        None
     }
 
     /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)

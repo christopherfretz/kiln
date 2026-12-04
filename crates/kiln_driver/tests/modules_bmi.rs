@@ -5076,9 +5076,7 @@ namespace N {
   static struct { int a; } ns_s2;
   enum { NE1 } ns_e;
   typedef struct { int a; } NTS;
-  struct { int f() { return 2; } } ns_m;
 }
-struct { int f() { return 1; } } s_m;
 namespace {
   struct NamedInAnon { int a; };
   struct { int a; } anon_s;
@@ -5118,43 +5116,26 @@ void go() {
   AnonBox<int>{}.mf();
   tmpl(s1); tmpl(e1); tmpl(TS{}); tmpl(N::ns_s); tmpl(NamedInAnon{}); tmpl(ILStruct{});
   ttmpl<Box>(); ttmpl<AnonBox>(); ttmpl<ILBox>();
-  (void)s_m.f(); (void)N::ns_m.f();
 }
 ";
 
-fn wp4239_strip_anon_ids(syms: &[String]) -> Vec<String> {
-    let mut v: Vec<String> = syms
-        .iter()
-        .map(|s| {
-            let mut out = String::with_capacity(s.len());
-            let b = s.as_bytes();
-            let mut i = 0;
-            while i < b.len() {
-                if i + 2 < b.len() && b[i].is_ascii_digit() && b[i + 1] == b'$' && b[i + 2] == b'_'
-                {
-                    out.push_str("<ANON>");
-                    i += 3;
-                    while i < b.len() && b[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                } else {
-                    out.push(b[i] as char);
-                    i += 1;
-                }
-            }
-            out
-        })
-        .collect();
-    v.sort();
-    v
+const WP4239_UNNAMED_METHODS_SRC: &str = r"export module mm;
+export int go();
+module :private;
+namespace N {
+  struct { int f() { return 2; } } ns_m;
 }
+struct { int f() { return 1; } } s_m;
+int go() { return s_m.f() + N::ns_m.f(); }
+";
 
 /// WP-4239 (item 1): unnamed internal types (structs, unions, enums without a
 /// typedef name for linkage), anonymous-namespace tags, and `internal_linkage`
 /// classes / class-template specializations inside a named module must NOT
 /// carry a `W<module>` prefix, while typedef-named unnamed tags, module-linkage
 /// class templates instantiated with unnamed/internal arguments, and
-/// template-template arguments keep `W<module>` (matching clang 19 and 22).
+/// template-template arguments keep `W<module>` (exact symbol parity, including
+/// `$_N` ordinals, against both clang 22 and clang 19).
 #[test]
 fn wp4239_unnamed_internal_module_types() {
     let d = scratch("wp4239-unnamed-mod");
@@ -5198,7 +5179,8 @@ fn wp4239_unnamed_internal_module_types() {
 
     ok(&d, &["-std=c++23", "-fclang-compat=19", "-S", "-emit-llvm", "m.cppm", "-o", "m19.ll"]);
     let ir19 = std::fs::read_to_string(d.join("m19.ll")).unwrap();
-    let k19: Vec<String> = ir_defined_symbols(&ir19).into_iter().map(|(_, s)| s).collect();
+    let mut k19: Vec<String> = ir_defined_symbols(&ir19).into_iter().map(|(_, s)| s).collect();
+    k19.sort();
     for s in &k19 {
         assert!(!s.contains("W1m3$_") && !s.contains("W1m4$_"), "compat=19 W1m before $_: {s}");
         assert!(!s.contains("S_3$_") && !s.contains("S_4$_"), "compat=19 S_ before $_: {s}");
@@ -5215,17 +5197,104 @@ fn wp4239_unnamed_internal_module_types() {
             "clang++-19 failed:\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let c19: Vec<String> = ir_defined_symbols(&String::from_utf8_lossy(&out.stdout))
+        let mut c19: Vec<String> = ir_defined_symbols(&String::from_utf8_lossy(&out.stdout))
             .into_iter()
             .map(|(_, s)| s)
             .collect();
+        c19.sort();
         assert_eq!(
-            wp4239_strip_anon_ids(&k19),
-            wp4239_strip_anon_ids(&c19),
-            "kiln -fclang-compat=19 vs clang++-19 module-prefix shapes"
+            k19, c19,
+            "kiln -fclang-compat=19 vs clang++-19 exact defined symbols (including $_N)"
         );
     } else {
         eprintln!("skipping clang++-19 cross-check in wp4239_unnamed: clang++-19 not found");
+    }
+}
+
+/// WP-4239 (item 1, inline methods): inline member functions of unnamed structs
+/// at file and namespace scope omit `W<module>`. Under compat=22 kiln matches
+/// `clang++-22`'s exact declaration-order `$_N` (`N::ns_m` -> `$_0`, `s_m` ->
+/// `$_1`). Under `clang++-19`, module interface units assign `$_N` to inline
+/// methods of unnamed structs in call order (`s_m` -> `$_0`, `N::ns_m` ->
+/// `$_1`), while kiln preserves declaration order; both omit `W2mm`.
+#[test]
+fn wp4239_unnamed_struct_inline_methods() {
+    let d = scratch("wp4239-unnamed-methods");
+    std::fs::write(d.join("mm.cppm"), WP4239_UNNAMED_METHODS_SRC).unwrap();
+
+    ok(&d, &["-std=c++23", "-S", "-emit-llvm", "mm.cppm", "-o", "mm22.ll"]);
+    let mut kiln_22: Vec<String> =
+        ir_defined_symbols(&std::fs::read_to_string(d.join("mm22.ll")).unwrap())
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+    kiln_22.sort();
+    assert_eq!(
+        kiln_22,
+        vec![
+            "_ZGIW2mm".to_owned(),
+            "_ZN1N3$_01fEv".to_owned(),
+            "_ZN3$_11fEv".to_owned(),
+            "_ZW2mm2gov".to_owned(),
+        ],
+        "kiln compat=22 unnamed-struct inline methods"
+    );
+    if has_tool("clang++-22") {
+        let out = Command::new("clang++-22")
+            .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "mm.cppm"])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let mut clang_22: Vec<String> = ir_defined_symbols(&String::from_utf8_lossy(&out.stdout))
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+        clang_22.sort();
+        assert_eq!(kiln_22, clang_22, "kiln vs clang++-22 unnamed-struct inline methods");
+    }
+
+    ok(&d, &["-std=c++23", "-fclang-compat=19", "-S", "-emit-llvm", "mm.cppm", "-o", "mm19.ll"]);
+    let mut kiln_19: Vec<String> =
+        ir_defined_symbols(&std::fs::read_to_string(d.join("mm19.ll")).unwrap())
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+    kiln_19.sort();
+    assert_eq!(
+        kiln_19,
+        vec![
+            "_ZGIW2mm".to_owned(),
+            "_ZN1N3$_01fEv".to_owned(),
+            "_ZN3$_11fEv".to_owned(),
+            "_ZW2mm2gov".to_owned(),
+        ],
+        "kiln compat=19 unnamed-struct inline methods omit W2mm"
+    );
+    if has_tool("clang++-19") {
+        let out = Command::new("clang++-19")
+            .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "mm.cppm"])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let mut clang_19: Vec<String> = ir_defined_symbols(&String::from_utf8_lossy(&out.stdout))
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+        clang_19.sort();
+        assert_eq!(
+            clang_19,
+            vec![
+                "_ZGIW2mm".to_owned(),
+                "_ZN1N3$_11fEv".to_owned(),
+                "_ZN3$_01fEv".to_owned(),
+                "_ZW2mm2gov".to_owned(),
+            ],
+            "clang++-19 unnamed-struct inline methods omit W2mm (call-order $_N)"
+        );
     }
 }
 
@@ -5257,12 +5326,15 @@ static auto v1 = [] { return side() + 20; };
 int run() { return helper() + s1 + v1(); }
 ";
 
-/// WP-4239 (item 2): dynamic global variable initializers in named module
-/// units share clang's `DeferredDeclsToEmit` (`to_emit`) worklist with
-/// deferred `static` / inline / template functions, so interleaving static
-/// functions containing lambdas with global/static variable initializers
-/// produces exact `$_N` ordinals matching clang 22 (and clang 19 on module
-/// implementation units as well as compat=19 interface units).
+/// WP-4239 (item 2, interface unit): under default `-fclang-compat=22`, dynamic
+/// global variable initializers in a named module interface unit share clang's
+/// `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static` / inline /
+/// template functions, so interleaving static functions containing lambdas with
+/// global/static variable initializers produces exact `$_N` ordinals and
+/// defined symbols matching `clang++-22`. Under `-fclang-compat=19`, the
+/// interface unit keeps eager declaration-order emission, producing exact `$_N`
+/// ordinals and defined symbols matching `clang++-19` (module implementation
+/// units are covered separately by `wp4239_static_fn_lambdas_impl_unit_ordinals`).
 #[test]
 fn wp4239_static_fn_lambdas_module_ordinals() {
     let d = scratch("wp4239-static-fn-lambdas");
@@ -5306,6 +5378,51 @@ fn wp4239_static_fn_lambdas_module_ordinals() {
         assert_eq!(ks, cs, "kiln vs clang++-22 full defined symbol list");
     } else {
         eprintln!("skipping clang++-22 cross-check in wp4239_static_fn: clang++-22 not found");
+    }
+
+    ok(&d, &["-std=c++23", "-fclang-compat=19", "-S", "-emit-llvm", "m.cppm", "-o", "m19.ll"]);
+    let ir19 = std::fs::read_to_string(d.join("m19.ll")).unwrap();
+    let k19_tags = wp4144_lambda_tags(&ir19);
+    assert_eq!(
+        k19_tags,
+        vec![
+            ("_ZNK3$_0clEv".to_owned(), "10".to_owned()),
+            ("_ZNK3$_1clEv".to_owned(), "11".to_owned()),
+            ("_ZNK3$_2clEv".to_owned(), "12".to_owned()),
+            ("_ZNK3$_3clEv".to_owned(), "20".to_owned()),
+            ("_ZZL3sf1vENK3$_0clEv".to_owned(), "30".to_owned()),
+            ("_ZZL3sf1vENK3$_1clEv".to_owned(), "31".to_owned()),
+            ("_ZZL9sf_from_gvENK3$_0clEv".to_owned(), "32".to_owned()),
+        ],
+        "kiln compat=19 $_N ordinals with interleaved static fn lambdas"
+    );
+
+    if has_tool("clang++-19") {
+        let out = Command::new("clang++-19")
+            .args(["-std=c++23", "-S", "-emit-llvm", "-o", "-", "m.cppm"])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "clang++-19 failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let clang19_ir = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            k19_tags,
+            wp4144_lambda_tags(&clang19_ir),
+            "kiln compat=19 vs clang++-19 $_N ordinals"
+        );
+        let mut ks: Vec<String> = ir_defined_symbols(&ir19).into_iter().map(|(_, s)| s).collect();
+        let mut cs: Vec<String> =
+            ir_defined_symbols(&clang19_ir).into_iter().map(|(_, s)| s).collect();
+        ks.sort();
+        cs.sort();
+        assert_eq!(ks, cs, "kiln compat=19 vs clang++-19 full defined symbol list");
+    } else {
+        eprintln!("skipping clang++-19 cross-check in wp4239_static_fn: clang++-19 not found");
     }
 }
 
@@ -5586,6 +5703,111 @@ fn wp4239_module_inline_and_var_template_init_order() {
         "mainp.cpp",
         "+2 +3 +1 +4 +10 main(20) -10 -4 -1 -3 -2\n",
     );
+}
+
+/// WP-4239 (item 3, redeclaration order): `Cg::init_priority` uses the latest
+/// preceding redeclaration's `init_priority` attribute up to the definition
+/// (ignoring attributes on redeclarations after the definition) and inherits
+/// from the template pattern (latest-first) for template instantiations,
+/// matching both `clang++-22` and `clang++-19`.
+#[test]
+fn wp4239_init_priority_redecl_order() {
+    let d = scratch("wp4239-init-prio-redecl");
+    let cases = [
+        (
+            "two_redecls_then_def",
+            "struct S { S(); };\n\
+             extern S x __attribute__((init_priority(200)));\n\
+             extern S x __attribute__((init_priority(300)));\n\
+             S x;\n",
+            300u32,
+        ),
+        (
+            "redecl_then_def_attr",
+            "struct S { S(); };\n\
+             extern S x __attribute__((init_priority(200)));\n\
+             S x __attribute__((init_priority(300)));\n",
+            300u32,
+        ),
+        (
+            "redecl_then_def_then_redecl",
+            "struct S { S(); };\n\
+             extern S x __attribute__((init_priority(200)));\n\
+             S x;\n\
+             extern S x __attribute__((init_priority(300)));\n",
+            200u32,
+        ),
+        (
+            "static_member_override",
+            "struct S { S(); };\n\
+             struct C { static S m __attribute__((init_priority(200))); };\n\
+             S C::m __attribute__((init_priority(300)));\n",
+            300u32,
+        ),
+        (
+            "tmpl_static_member_ool_attr",
+            "struct S { S(); };\n\
+             template<class T> struct C { static S m; };\n\
+             template<class T> S C<T>::m __attribute__((init_priority(300)));\n\
+             S* f() { return &C<int>::m; }\n",
+            300u32,
+        ),
+        (
+            "var_template_inherited",
+            "struct S { S(); };\n\
+             template<class T> S vt __attribute__((init_priority(250))) = S();\n\
+             S* f() { return &vt<int>; }\n",
+            250u32,
+        ),
+    ];
+
+    for (name, src, expected) in cases {
+        let cpp = format!("{name}.cpp");
+        std::fs::write(d.join(&cpp), src).unwrap();
+        let needle = format!("i32 {expected}, ptr @_GLOBAL__I_{expected:06}");
+        for (compat, clang_bin) in [(22u32, "clang++-22"), (19u32, "clang++-19")] {
+            let ll = format!("{name}_{compat}.ll");
+            ok(
+                &d,
+                &[
+                    "-std=c++23",
+                    &format!("-fclang-compat={compat}"),
+                    "-S",
+                    "-emit-llvm",
+                    &cpp,
+                    "-o",
+                    &ll,
+                ],
+            );
+            let ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+            let ctors = ir
+                .lines()
+                .find(|l| l.starts_with("@llvm.global_ctors"))
+                .unwrap_or_else(|| panic!("{name} compat={compat}: missing @llvm.global_ctors"));
+            assert!(
+                ctors.contains(&needle),
+                "{name} compat={compat}: expected `{needle}` in `{ctors}`"
+            );
+            if has_tool(clang_bin) {
+                let r = Command::new(clang_bin)
+                    .args(["-std=c++23", "-S", "-emit-llvm", &cpp, "-o", "-"])
+                    .current_dir(&d)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(r.status.success(), "{clang_bin} failed on {name}");
+                let c_ir = String::from_utf8_lossy(&r.stdout);
+                let c_ctors = c_ir
+                    .lines()
+                    .find(|l| l.starts_with("@llvm.global_ctors"))
+                    .unwrap_or_else(|| panic!("{name} {clang_bin}: missing @llvm.global_ctors"));
+                assert!(
+                    c_ctors.contains(&needle),
+                    "{name} {clang_bin}: expected `{needle}` in `{c_ctors}`"
+                );
+            }
+        }
+    }
 }
 
 const WP4143_IFACE: &str = r"export module m;
