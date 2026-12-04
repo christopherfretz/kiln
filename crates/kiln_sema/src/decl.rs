@@ -184,9 +184,10 @@ struct SharedSpecBaseRecord {
     /// Folded summary when this base is small; `None` when it is a shared
     /// checkpoint queried lazily via [`SharedSpecBaseIndex::memo`].
     small_summary: Option<SmallBaseSummary>,
-    /// True if this record or any transitive base still had an undefined opaque
-    /// unscoped member enum when scanned (so out-of-class enumerators might be
-    /// added later; callers conservatively fall back to real scope annotation).
+    /// True if this record or any transitive base still had an undefined or
+    /// still-being-defined opaque unscoped member enum when scanned (so
+    /// out-of-class enumerators might be added later; callers conservatively
+    /// fall back to real scope annotation).
     has_undefined_opaque_enum: bool,
 }
 
@@ -15433,7 +15434,8 @@ impl Sema<'_, '_> {
     /// Collects direct member classifications of a single record definition
     /// `def` (including unscoped enum enumerators, skipping friends; without
     /// borrowing `classify_memo`). Also returns whether `def` still has an
-    /// undefined opaque unscoped member enum whose enumerators may appear later.
+    /// undefined or still-being-defined opaque unscoped member enum whose
+    /// enumerators may appear later.
     fn scan_record_direct_members(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, bool) {
         let mut entries = Vec::new();
         let mut seen = kiln_source::fx::FxHashSet::default();
@@ -15454,7 +15456,13 @@ impl Sema<'_, '_> {
                 continue;
             }
             if self.kind_of(m) == DeclKind::Enum && !self.is_scoped_enum(m) {
-                if let Some(edef) = self.ast.definition(m) {
+                if let Some(edef) = self.ast.definition(m)
+                    && self
+                        .ast
+                        .decls
+                        .enumeration(edef)
+                        .is_some_and(|x| x.flags & EnumData::COMPLETE != 0)
+                {
                     for e in self.ast.members(edef) {
                         if let Some(ename) = self.ast.decls.get(e).name().as_ident() {
                             record_name(ename);

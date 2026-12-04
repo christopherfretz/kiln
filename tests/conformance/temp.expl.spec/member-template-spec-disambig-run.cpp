@@ -183,6 +183,21 @@ template<int N> struct WHide { using hid = int; };
 template<> struct WHide<1> : HiderBase {};
 int f16(WHide<0 + 1>::hid x) { return x + 2; }
 
+// 17. Computed-argument query inside an out-of-class opaque enum's own
+// enumerator initializer list while later enumerators are not yet defined.
+template<int N> struct WMidEnum1 { static const int a = 100; };
+struct DeepMidEnum { using b = char[100]; };
+struct BaseMidEnum1 : DeepMidEnum { enum E : char; };
+template<> struct WMidEnum1<1> : BaseMidEnum1 {};
+enum BaseMidEnum1::E : char { a = 5, c = WMidEnum1<0 + 1>::a + 1, b = 7 };
+
+template<int N> struct WMidEnum2 { using b = int; static const int a = 100; using d = int; };
+struct BaseMidEnum2 { enum E : int; };
+template<> struct WMidEnum2<1> : BaseMidEnum2 {};
+enum BaseMidEnum2::E : int { a = 5, c = WMidEnum2<0 + 1>::a + 1, b = 7, d = 8 };
+int v17b(WMidEnum2<0 + 1>::b);
+int v17d(WMidEnum2<0 + 1>::d);
+
 int main() {
   if (v1_kw != 7) return 1;
   if (v1_nokw != 7) return 2;
@@ -216,6 +231,10 @@ int main() {
   if (v15a != 33) return 25;
   if (v15b != 37) return 26;
   if (f16(40) != 42) return 27;
+  if (sizeof(WMidEnum1<0 + 1>::b) != 1) return 28;
+  if (sizeof(WMidEnum1<0 + 1>::b + 0) != sizeof(int)) return 29;
+  if (v17b != 7) return 30;
+  if (v17d != 8) return 31;
 
   return 0;
 }
