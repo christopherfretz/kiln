@@ -2621,6 +2621,91 @@ directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
 
+##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
+
+`kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
+unit's written references, source, preprocessing record and a proposed
+namespace view. `requal_admissible(&session, row, target, rooted)` checks
+an insertion before an unqualified name. `respell_admissible(&session,
+row, replaced, target, rooted)` replaces the first `replaced` named
+components of a qualified name. Its domain includes declarative rows
+such as using-declarators and explicit-specialization targets. Both take
+a target namespace `NsRef` and return the named components to write,
+with a leading `::` when `rooted` is true. A zero-component replacement
+with the translation unit as target and `rooted == false` tests the
+existing spelling. The terminal identifier and any components beyond
+`replaced` are retained. The target path is the named namespace chain
+from the translation unit, with aliases resolved.
+
+For a class-head name, request an unrooted spelling so the query checks
+that spelling in its written context. Clang 19 and 22 accept
+`struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
+rejects the rooted form and accepts `struct N::S {}`.
+
+For a move with a known paste, `RequalSession::with_placements` accepts
+the original-unit locations of the pastes. Each is checked by
+`placement_admissible` against the destination opening. A query refuses
+if the relative order of an addition and the use can affect its answer
+and the session has no exact position for that addition. A fresh
+namespace can be placed in its nearest existing parent's opening when
+all declarations supplied for its subtree share one known paste point.
+The underlying cut and paste must have reliable preprocessing
+evidence. Cutting text from a buffer with multiple entered instances
+gives `NoEvidence`. At the same offset in kept text, the paste precedes
+the qualifier edit. If both are insertions, supply one edit containing
+the pasted text followed by the qualifier.
+
+The query checks preprocessing at the real edit offset in the unique
+live file instance. A component to be written that is an active macro
+gives `QualifierIsMacro(component)`. A written name inside an invocation
+gives `InsideMacroInvocation`. Between the first and last token of the
+written name, including its `::` tokens, a comment or a phase-two line
+splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
+removing a leading `::` gives `QualifierGlues` when the preceding token
+could attach to the new spelling or merge with its first token. The
+boundary check uses preprocessing tokens, skipping comments.
+The trivia check includes the terminal identifier when lookup is for a
+prefix row.
+The query requires exact-site evidence and can give `NoEvidence`. It
+does not compare macro state across possible paste positions.
+
+Lookup of the proposed spelling uses the namespace world after the
+supplied edits and only declarations visible at the site. Relative
+paths start in the written lookup context. Using-directives, aliases and
+inline namespaces participate in the lookup. The terminal must find the
+same unambiguous set of declarations as the original spelling, including
+overload candidates, as tested before overload resolution. A change gives
+`QualifierUnstable`. For a qualified redeclaration, specialization,
+friend function or class-template friend, the named namespace must
+contain the entity in its own declarations or its inline namespace
+set. A using-directive can make a name visible without making it
+available for a redeclaration there. The lexical namespace of a
+qualified redeclaration or specialization must also enclose the named
+namespace. An unqualified redeclaration must name a member of its own
+namespace. A kept unqualified explicit specialization can name a
+primary template in that namespace's inline set (WP-4392). Qualified
+explicit specializations through an inline parent must use a non-rooted
+qualifier for a class, and must name a namespace distinct from the
+lexical namespace for a class or variable. These restrictions cover
+forms accepted by Clang and rejected by GCC.
+These checks can also give `QualifierUnstable`. Dependent
+names, class-member paths, and source forms without sufficient lookup
+evidence are refused. A recorded associated set can affect a call even
+when ordinary lookup supplied the winner. The query also refuses a
+rewrite that could enable ADL and did not originally have an associated
+set.
+
+For an unqualified elaborated type, adding a qualifier gives
+`DeclaresTag` if the written use introduced the tag. When all
+declarations of the found tag are moved elaborated uses, the refusal is
+`FindsMovedTag`. Keeping the spelling can still be checked. For a
+declaring elaborated specifier with no written reference,
+`RequalSession::tag_refusal_at` reads the separate tag evidence using
+the file location. Missing tag evidence gives `NoEvidence`. The exact
+path certifies the program produced by applying all of the proposed
+edits, including effects on preprocessing
+and declaration identity.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -6704,7 +6789,7 @@ a separate table: the main table keeps one entry per written name.
   | field | type | meaning |
   |---|---|---|
   | `entry` | `WrittenRefId` (4) | the pattern's main-table entry: `DEPENDENT`, no entity; or a member qualifier's component the definition resolved and the instantiation looked up again in the object's class (below) |
-  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name (§18.9.2) |
+  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name, or the enclosing non-template function for an expansion statement inside one (§18.9.2) |
   | `entity` | `Option<DeclId>` (4) | what the name denotes there, as §18.2's `entity` (a function template's specialization, a class's first declaration, ...); `None`: unresolved (§18.9.3) |
   | `found` | `Option<DeclId>` (4) | what lookup found, when it differs from `entity` (the template of a specialization) |
   | `adl` | `Option<AdlSetId>` (4) | a dependent unqualified call's associated set in this specialization (§18.7.4), interned with the main table's sets |
@@ -6831,8 +6916,10 @@ a separate table: the main table keeps one entry per written name.
   (`Substituter::redecl_written_types` over `other_redecls`, each a
   SFINAE-quiet pass: a failure drops what it recorded and notes a
   miss), keyed by the member, the function template specialization or
-  the static data member. A variable template's specialization does the
-  same for the template's other declarations (`template <class T>
+  the static data member. The pass includes declarations in other openings
+  of the same namespace (WP-4375) and through linkage and export
+  declarations in that scope (WP-4389). A variable template's specialization
+  does the same for the template's other declarations (`template <class T>
   extern typename T::Y vt;` and its definition each get a row), and a
   member variable template's out-of-line definition for its type and
   array bound (keyed by the member's specialization; the in-class
@@ -7108,6 +7195,21 @@ instantiation stack (§8.4) from the innermost frame:
   template of a class template partial specialization
   (`PS<char, int>::g<...>`);
 
+- an expansion statement (`template for`, [stmt.expand], WP-4313): inside a
+  template instantiation (function template, member function of a class
+  template specialization, generic lambda's call operator) each element's
+  expansion already runs under that instantiation's frame, so dependent
+  operators, calls, members, and nested types in the pattern body record
+  their `SpecRef` rows (one per distinct resolution across elements) under
+  that specialization; inside a non-template function (including an
+  explicit specialization or non-generic lambda), where expansion runs
+  outside any template instantiation frame, `Substituter::expansion_element`
+  sets `spec_key` to the enclosing function at the current frame depth so
+  each element's resolutions are keyed to that function (zero `spec-miss`),
+  while nested template instantiations, concepts, partial specializations,
+  and generic lambdas inside the body keep their own keys (`expansion-stmt.cpp`);
+  the coroutine whose body holds the expansion keeps its own implicit suspends
+  in the main table (`expansion-stmt-coroutine.cpp`);
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
   substituted with the satisfying arguments; [temp.constr.sat]): the
@@ -9740,9 +9842,38 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 Under a key, an entry has a row when its name bound during the key's
 substitution; an entry the substitution did not reach, or whose name
-did not bind, has none. A name that resolves to nothing fails the
-substitution (§18.14.3), so a committed key of the kinds other than
-`Satisfaction` has no unresolved row.
+did not bind, has none. A non-expanded keyed row qualifies to bind its
+pattern entry for close accounting (§18.14.11) when `entity.is_some()` or
+its flags include `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED`.
+A name that resolves to nothing fails the substitution (§18.14.3), so a
+committed key of the kinds other than `Satisfaction` carries an unresolved
+row (`entity: None`, `REF_UNRESOLVED`, printed `(unresolved)`) only for a
+failing name written in a requirement (or requires-parameter) of a
+`requires`-expression: a failing requirement evaluates the
+`requires`-expression to `false` without failing the enclosing
+substitution, and requirements after the first failing requirement are
+never reached and stay rowless (WP-4254). When a found variable
+template's template-id fails to specialize inside a requirement, it
+likewise records `(unresolved)` on that variable template entry, following
+the convention for failed calls; when a qualifier names a non-class, the
+bound qualifier prefix is recorded and the terminal name is marked
+`(unresolved)` per the same convention. Return-type-requirement
+type-constraint arguments (`{ x } -> C<args>`) substitute under a
+`RequirementInstantiation` SFINAE frame, so non-name failures (such as
+`void&` or `int&*`) settle the requirement without poisoning the key while
+name failures follow the requirement rules above. Fail-closed: sites that
+fail inside a requirement without recording rows for their bound qualifier
+prefix or failing name — such as a dependent template-template argument
+(`TemplateName::DependentIdentifier`), a pseudo-destructor, a reflection
+operand, a qualified member conversion-function-id, a member-qualifier
+root relook, an implicit dependent member qualifier, an ambiguous
+occurrence choice, or a bound qualifier prefix that still holds an
+unsubstituted component (such as a member-rooted qualifier before relook)
+— explicitly poison the enclosing key scope (when not in a pack-expansion
+probe) so no incomplete key is committed, while requirements that fail
+after all names resolve (such as wrong call arity, calling a data member,
+private access, deleted constructors, or `sizeof` of a function type)
+still commit their keys with complete rows.
 
 #### 18.14.3 Key scopes
 
@@ -9763,9 +9894,10 @@ substitution in progress, each with a private row buffer
   innermost frame (`written_key_owner` in `written_keys.rs`): a lambda
   substitution (`FrameKind::LambdaSubstitution`), a structured binding's
   initializer (`FrameKind::BindingInit`), a requirement's instantiation
-  (`FrameKind::RequirementInstantiation`), and a template-template
-  parameter ordering frame (`FrameKind::PartialOrderingTtp`, WP-4255)
-  are transparent; a frame that owns a scope gives it; a constraint
+  (`FrameKind::RequirementInstantiation`), a template-template
+  parameter ordering frame (`FrameKind::PartialOrderingTtp`, WP-4255),
+  and a constraint substitution whose entity is a `RequiresExprBody`
+  (nested requirements and requires-parameters, WP-4254) are transparent; a frame that owns a scope gives it; a constraint
   substitution continues outward only to the satisfaction check of the
   same entity; any other frame, every real instantiation included, ends
   the walk with none. When an explicit `spec_key` override
@@ -10167,7 +10299,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   pattern (e.g. imported from a keys-off prefix or a module image whose span
   was non-contiguous).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
-    qualifying-row rule; an entry reached more than once (multi-element pack
+    qualifying-row rule (§18.14.2: `entity.is_some()` or
+    `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
+    than once (multi-element pack
     expansions such as `typename Ts::X...`, or re-substitution) must have a
     qualifying row (or positive not-reached mark) for every reach, else it is
     recorded in `subst_reach_short(K)` and counted as unaccounted.
@@ -10543,12 +10677,15 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
-whose lookup found a declaration has a route set, including a component
-in an overload set or an ambiguous lookup. Every unqualified namespace
-or namespace-alias lookup in scope has a route set. The other in-scope
-rows have a route set once their lookup selected a function or recorded
-a failure. Other rows have no set. `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+component whose lookup found a declaration has a route set, including a
+component in an overload set or an ambiguous lookup. Every unqualified
+namespace or namespace-alias lookup in scope has a route set. Every
+unqualified expression reference to a namespace-scope anonymous-union member
+(including nested anonymous structs/unions inside one) has a route set,
+whereas unqualified uses of plain namespace variables still have none. The
+other in-scope rows have a route set once their lookup selected a function or
+recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -10615,15 +10752,23 @@ and `RouteKind` is:
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
   under [namespace.qual]/2.
 
-**Namespace steps (WP-4142).** `WrittenRefs::qual_steps(&Route)` and
+**Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
 ordered slice of `QualStep`. `Udir(d)` follows a using-directive.
 `Ast::using_directive_scopes(d)` returns its inhabiting scope and
 nominated namespace, with namespace reopenings represented by their
 primary contexts. `Inline(n)` enters the inline namespace `n` from
-its enclosing namespace. The steps interleave in lookup order. For
+its enclosing namespace. `AnonRecord(r)` enters the anonymous union
+or nested anonymous struct/union `r` from its enclosing scope
+([class.union.anon]/1, WP-4290). The steps interleave in lookup order. For
 example, a directive to a namespace whose inline namespace contains
-the found name yields `Udir(d), Inline(n)`.
+the found name yields `Udir(d), Inline(n)`, and a member of a nested
+anonymous struct inside a namespace-scope anonymous union appends
+`AnonRecord(union), AnonRecord(struct)` with `Route::found` set to the
+leaf `Field` declaration rather than the injected `IndirectField`. On a
+using-declaration row targeting a namespace-scope anonymous-union member,
+the row's `entity` is the injected `IndirectField` while `Route::found` is
+the leaf `Field`.
 
 A `Qualified` route starts with the actual namespace `ns` named by the
 qualifier. If the qualifier names an alias, the route starts at its
@@ -10664,21 +10809,29 @@ substitution rows are `spec_route_selected` and `subst_route_selected`.
 
 An `Ordinary` route retains its `scope` and `udir` description. Its
 `path` records the ordered namespace steps, including the directives
-in `udir` even when there are no inline steps. Unqualified namespace
-name lookup records every distinct route to each retained declaration,
-with the same scope and path rules as ordinary function lookup. A
-namespace alias retains its own identity even when another alias or
-a namespace declaration denotes the same namespace. Both ordinary and
-qualified route sets preserve those distinct candidates. Selection
-matches the declaration selected by the row, including an alias
-independently of its target. An unnamed namespace's
+in `udir` even when there are no inline or anonymous-record steps.
+Unqualified namespace name lookup records every distinct route to each
+retained declaration, with the same scope and path rules as ordinary
+function lookup. Unqualified references to namespace-scope
+anonymous-union members (including non-static anonymous unions in
+unnamed namespaces and nested anonymous structs/unions inside them)
+record their ordinary routes with `Route::found` equal to the member
+`Field` and trailing `QualStep::AnonRecord` steps (WP-4290); class-scope
+and block-scope anonymous-union member lookups remain outside namespace
+route scope (`RouteState::NotInScope`), like other class and local
+variable lookups. A namespace alias retains its own identity even when
+another alias or a namespace declaration denotes the same namespace.
+Both ordinary and qualified route sets preserve those distinct
+candidates. Selection matches the declaration selected by the row,
+including an alias independently of its target. An unnamed namespace's
 implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
 set on `d`. The dump prints a qualified route as
-`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
-before the arrow for nonempty paths. Ordinary routes with inline steps
-append the same field after any existing `udir=` field. Directive-only
-ordinary routes show their steps in `udir=`. PCH and BMI
-carry the path steps and remap their declaration IDs.
+`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>>anon:<tag>@<l:c>`
+before the arrow for nonempty paths. Ordinary routes with inline or
+anonymous-record steps append the same field after any existing `udir=`
+field. Directive-only ordinary routes show their steps in `udir=`. PCH
+and BMI carry the path steps (including namespace-scope anonymous unions
+in declaration images) and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
 of one directive or `Chain(UdirChainId)` for two or more; the table

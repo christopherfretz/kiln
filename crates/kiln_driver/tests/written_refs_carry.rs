@@ -3909,3 +3909,531 @@ fn wp4255_wp4256_round_trip_through_module_image() {
         assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
     }
 }
+
+const ANON_UNION_ROUTE_SOURCE: &str = "\
+namespace legacy {
+  static union {
+    int au;
+    struct { int nested; };
+  };
+  inline int ua() { return au + nested; }
+}
+namespace {
+  union { int hidden_au; };
+  int uh() { return hidden_au; }
+}
+int use_anon() { return legacy::au + legacy::nested + legacy::ua() + uh() + hidden_au + ::hidden_au; }
+";
+
+/// WP-4290: namespace-scope anonymous-union routes (`QualStep::AnonRecord`)
+/// round-trip identically through PCH snapshots and restore.
+#[test]
+fn anon_union_routes_round_trip_through_pch() {
+    let dir = scratch("anon-union-routes-pch");
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{ANON_UNION_ROUTE_SOURCE}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let parsed =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(parsed.code, 0, "{}", parsed.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, parsed.stdout);
+    assert!(restored.stdout.contains("routes=ord(legacy@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("routes=qual(legacy@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("anon:union@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("anon:struct@"), "{}", restored.stdout);
+}
+
+fn assert_anon_union_module_routes(check_args: &[String]) {
+    let result = run_front_end("kiln++", check_args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let find_ref = |text: &str, qualified: bool, nth: usize| {
+            refs.iter()
+                .filter(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && fe.sm.span_text(r.range) == Some(text)
+                        && qualified == (r.qualifier.link() != QualLink::None)
+                })
+                .nth(nth)
+                .unwrap_or_else(|| panic!("missing ref {text} (qualified={qualified}, nth={nth})"))
+        };
+        for (text, qualified, nth, want_steps) in [
+            ("au", false, 0, 1usize),
+            ("au", true, 0, 1usize),
+            ("au", true, 1, 2usize),
+            ("nested", false, 0, 2usize),
+            ("nested", true, 0, 2usize),
+            ("nested", true, 1, 3usize),
+            ("hidden_au", false, 0, 1usize),
+        ] {
+            let (id, row) = find_ref(text, qualified, nth);
+            assert_eq!(refs.route_state(id), RouteState::Complete, "{text} qual={qualified}");
+            let [route] = refs.routes(id) else {
+                panic!("expected 1 route for {text}: {:?}", refs.routes(id));
+            };
+            assert_eq!(Some(route.found), row.entity);
+            assert!(refs.route_selected(id, route));
+            let steps = ast.qual_steps(route);
+            assert_eq!(steps.len(), want_steps, "{text}: {steps:?}");
+            assert!(
+                matches!(steps.last(), Some(QualStep::AnonRecord(rec)) if ast.is_anonymous_record(*rec)),
+                "{text}: {steps:?}"
+            );
+        }
+    })
+    .unwrap();
+    assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    assert!(result.value.is_some());
+}
+
+/// WP-4290: namespace-scope anonymous unions and their `QualStep::AnonRecord`
+/// routes carry identically through BMI declaration images and BMI replay.
+#[test]
+fn anon_union_routes_round_trip_through_module_image_and_replay() {
+    let dir = scratch("anon-union-routes-bmi");
+    let module = "wp4290_anon";
+    let mod_src = format!(
+        "export module {module};\n\
+namespace legacy {{\n\
+  static union {{\n\
+    int au;\n\
+    struct {{ int nested; }};\n\
+  }};\n\
+  int ua() {{ return au + nested; }}\n\
+}}\n\
+namespace via {{ using namespace legacy; }}\n\
+namespace {{\n\
+  union {{ int hidden_au; }};\n\
+  int uh() {{ return hidden_au; }}\n\
+}}\n\
+export int use_anon() {{ return legacy::au + legacy::nested + via::au + via::nested + legacy::ua(); }}\n"
+    );
+    std::fs::write(dir.join("wp4290_anon.cppm"), &mod_src).unwrap();
+    let consumer = dir.join("main.cpp");
+    std::fs::write(&consumer, format!("import {module};\nint main() {{ return use_anon(); }}\n"))
+        .unwrap();
+
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4290_anon.cppm",
+            "-o",
+            "wp4290_anon.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    let mod_flag = format!("-fmodule-file={module}={}", dir.join("wp4290_anon.pcm").display());
+    let consumer_str = consumer.to_str().unwrap().to_owned();
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            &mod_flag,
+            &consumer_str,
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4290_anon' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4290_anon=wp4290_anon.cppm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+
+    let check_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        mod_flag,
+        consumer_str,
+    ];
+    assert_anon_union_module_routes(&check_args);
+}
+
+const WP4254_HEADER_BODY: &str = "\
+struct S { struct X { int m; }; static constexpr int k = 1; };
+struct S2 { struct X { int m; }; static constexpr int k = 2; };
+struct D4 { struct A { struct B {}; }; };
+template <class T, bool B> struct PP { static constexpr int v = 0; };
+template <class T> struct PP<T, requires { typename T::Nope; typename T::X; T::k; }> {
+  static constexpr int v = 1;
+};
+template <class T, bool B> struct PQualLast { static constexpr int v = 0; };
+template <class T> struct PQualLast<T, requires { T::A::nope; }> {
+  static constexpr int v = 1;
+};
+template <class T, bool B> struct PQualCallLast { static constexpr int v = 0; };
+template <class T> struct PQualCallLast<T, requires { T::A::B::nope(); }> {
+  static constexpr int v = 1;
+};
+static_assert(PP<S, false>::v == 1);
+static_assert(PQualLast<D4, false>::v == 1);
+";
+
+const WP4254_MAIN_BODY: &str = "\
+static_assert(PP<S2, false>::v == 1);
+static_assert(PP<int, false>::v == 1);
+static_assert(PQualCallLast<D4, false>::v == 1);
+";
+
+/// WP-4254: a partial-specialization match completing through a `false`
+/// requires-expression in its arguments commits its key with `(unresolved)`
+/// keyed rows for failing requirements, keeps `specs()` identical with keys on
+/// vs off, and produces identical dumps across direct `-include`, PCH snapshot,
+/// and PCH replay (`-fno-kiln-pch-snapshot`).
+#[test]
+fn wp4254_false_requires_partial_match_round_trips_through_pch() {
+    let dir = scratch("wp4254-false-requires-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let main_cpp = dir.join("main.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4254_HEADER_BODY}")).unwrap();
+    std::fs::write(&main_cpp, WP4254_MAIN_BODY).unwrap();
+    let hdr_s = hdr.to_str().unwrap();
+    let pch_s = pch.to_str().unwrap();
+    let main_s = main_cpp.to_str().unwrap();
+
+    let direct_on = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            hdr_s,
+            main_s,
+        ],
+    );
+    assert_eq!(direct_on.code, 0, "direct keys on:\n{}", direct_on.stderr);
+    let direct_off = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            hdr_s,
+            main_s,
+        ],
+    );
+    assert_eq!(direct_off.code, 0, "direct keys off:\n{}", direct_off.stderr);
+    assert_eq!(
+        compare_keys_dump(&direct_off.stdout, &direct_on.stdout),
+        Ok(()),
+        "keys on vs off must keep non-key dump identical"
+    );
+    assert!(
+        direct_on.stdout.contains("key=partial:PP@")
+            && direct_on.stdout.contains("-> D4::A@")
+            && direct_on.stdout.contains("-> D4::A::B@")
+            && direct_on.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch keys with bound prefixes and (unresolved) rows:\n{}",
+        direct_on.stdout
+    );
+
+    let build = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-o",
+            pch_s,
+            hdr_s,
+        ],
+    );
+    assert_eq!(build.code, 0, "pch build:\n{}", build.stderr);
+    let snap = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            pch_s,
+            main_s,
+        ],
+    );
+    assert_eq!(snap.code, 0, "pch snapshot:\n{}", snap.stderr);
+    assert_eq!(direct_on.stdout, snap.stdout, "PCH snapshot dump must match direct dump");
+
+    let replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-pch-snapshot",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            pch_s,
+            main_s,
+        ],
+    );
+    assert_eq!(replay.code, 0, "pch replay:\n{}", replay.stderr);
+    assert_eq!(direct_on.stdout, replay.stdout, "PCH replay dump must match direct dump");
+}
+
+/// WP-4254: `false` requires-expression partial matches carry identically
+/// through BMI declaration images (`-fkiln-bmi-image`) vs module replay.
+#[test]
+fn wp4254_false_requires_partial_match_round_trips_through_bmi() {
+    let dir = scratch("wp4254-false-requires-bmi");
+    std::fs::write(
+        dir.join("wp4254_mod.cppm"),
+        format!("export module wp4254_mod;\nexport {{\n{WP4254_HEADER_BODY}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4254_mod;\n{WP4254_MAIN_BODY}"))
+        .unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4254_mod.cppm",
+            "-o",
+            "wp4254_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "bmi build:\n{}", made.stderr);
+    let via_bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4254_mod=wp4254_mod.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_bmi.code, 0, "bmi consume:\n{}", via_bmi.stderr);
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4254_mod=wp4254_mod.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "bmi replay:\n{}", via_replay.stderr);
+    assert_eq!(via_bmi.stdout, via_replay.stdout, "BMI vs replay dump parity");
+    assert!(
+        via_bmi.stdout.contains("key=partial:PP@")
+            && via_bmi.stdout.contains("-> D4::A@")
+            && via_bmi.stdout.contains("-> D4::A::B@")
+            && via_bmi.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch keys with bound prefixes and (unresolved) rows in BMI:\n{}",
+        via_bmi.stdout
+    );
+}
+
+/// WP-4313: an inline non-template function containing an expansion statement
+/// (`template for`) carries its per-expansion `SpecRef` rows (keyed to the
+/// enclosing function, with zero `spec_misses`) cleanly through both PCH
+/// snapshots and C++20 module declaration images, with keys off and on.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips")]
+fn wp4313_expansion_stmt_in_non_template_fn_round_trips_through_pch_and_bmi() {
+    use kiln_ast::types::TypeNames;
+    use kiln_ast::written_refs::SPEC_BUILTIN;
+
+    let check_ast = |ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager, fn_name: &str| {
+        let refs = &ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "unexpected spec_misses: {:?}", refs.spec_misses());
+        let op_id = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Operator && sm.span_text(r.range) == Some("+="))
+            .expect("+= operator entry")
+            .0;
+        let rows: Vec<_> = refs.specs_of(op_id).map(|(_, sr)| *sr).collect();
+        assert_eq!(rows.len(), 2, "expected builtin + operator+= SpecRef rows");
+        let has_builtin = rows.iter().any(|r| r.flags & SPEC_BUILTIN != 0 && r.entity.is_none());
+        let has_user_op = rows.iter().any(|r| r.entity.is_some());
+        assert!(has_builtin && has_user_op, "expected both builtin and user operator+= rows");
+        for r in &rows {
+            let mut spec_name = String::new();
+            kiln_ast::diag_names::DiagNames::new(ast, Some(sm), 22).write_decl_name(
+                r.spec,
+                true,
+                &mut spec_name,
+            );
+            assert_eq!(spec_name, fn_name, "SpecRef keyed to enclosing non-template fn");
+        }
+    };
+
+    // 1. PCH round trip (keys off & keys on).
+    let dir_pch = scratch("wp4313-expansion-pch");
+    let hdr = "\
+#pragma once
+struct A { int v; };
+inline int& operator+=(int& lhs, A a) { lhs += a.v; return lhs; }
+inline int ex_hdr(int t) {
+  int n = t;
+  template for (auto x : {1, A{2}}) { n += x; }
+  return n;
+}
+";
+    let hdr_path = dir_pch.join("wp4313.h");
+    std::fs::write(&hdr_path, hdr).unwrap();
+    let pch_path = dir_pch.join("wp4313.pch");
+    let use_pch = dir_pch.join("use.cpp");
+    std::fs::write(&use_pch, "int k = ex_hdr(0);\n").unwrap();
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++26", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend([
+            "-x",
+            "c++-header",
+            hdr_path.to_str().unwrap(),
+            "-o",
+            pch_path.to_str().unwrap(),
+        ]);
+        let made = kiln(&dir_pch, &build_args);
+        assert_eq!(made.code, 0, "pch build (keys={keys}):\n{}", made.stderr);
+
+        let mut direct_args = vec!["-std=c++26", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++26", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr_path.to_str().unwrap(), use_pch.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch_path.to_str().unwrap(), use_pch.to_str().unwrap()]);
+        let direct = kiln(&dir_pch, &direct_args);
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        let snap = kiln(&dir_pch, &snap_args);
+        assert_eq!(snap.code, 0, "pch snap (keys={keys}):\n{}", snap.stderr);
+        assert!(snap.stderr.contains("snapshot-timing: restore"), "{}", snap.stderr);
+        assert_eq!(direct.stdout, snap.stdout, "PCH dump mismatch (keys={keys})");
+        assert!(!snap.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", snap.stdout);
+        assert!(
+            snap.stdout.contains("'+=' -> (builtin) spec=ex_hdr@")
+                && snap.stdout.contains("'+=' -> operator+=@")
+                && snap.stdout.contains("spec=ex_hdr@"),
+            "missing per-expansion SpecRef rows in PCH dump:\n{}",
+            snap.stdout
+        );
+    }
+
+    // 2. BMI declaration-image round trip (keys off & keys on).
+    let dir_bmi = scratch("wp4313-expansion-bmi");
+    let module = "wp4313_mod";
+    std::fs::write(
+        dir_bmi.join("wp4313_mod.cppm"),
+        format!(
+            "export module {module};\n\
+             export struct A {{ int v; }};\n\
+             export inline int& operator+=(int& lhs, A a) {{ lhs += a.v; return lhs; }}\n\
+             export inline int ex_mod(int t) {{\n\
+               int n = t;\n\
+               template for (auto x : {{1, A{{2}}}}) {{ n += x; }}\n\
+               return n;\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    let imp = dir_bmi.join("imp.cpp");
+    std::fs::write(&imp, format!("import {module};\nint k = ex_mod(0);\n")).unwrap();
+    let built = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4313_mod.cppm",
+            "-o",
+            "wp4313_mod.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+    for keys in [false, true] {
+        let mut args = vec![
+            "-std=c++26".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            format!("-fmodule-file={module}={}", dir_bmi.join("wp4313_mod.pcm").display()),
+            imp.to_str().unwrap().to_owned(),
+        ];
+        if keys {
+            args.push("-fkiln-written-ref-keys".to_owned());
+        }
+        let res = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            check_ast(fe.ast, fe.sm, "ex_mod");
+        })
+        .unwrap();
+        assert_eq!(res.errors, 0, "bmi keys={keys}: {:?}", res.first_error);
+        assert!(res.value.is_some());
+    }
+}

@@ -292,9 +292,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`ColdMap<DeclId, ListId>`).
 /// version 244 (WP-4308 on top of 243) the `sema_duplicate_attribute`
 /// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
-/// version 245 (WP-4194 on top of 244) the header-unit input conflict diagnostic.
-/// version 247 (WP-4194) captured source spellings for header-unit file ranges.
-pub(crate) const FORMAT_VERSION: u32 = 247;
+/// version 245 (WP-4290 on top of 244) `QualStep::AnonRecord` route steps
+/// (transparent anonymous-union and anonymous-struct members).
+/// version 246 (WP-4305 + WP-4306 on top of 245) the `availability` attribute
+/// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs.
+/// version 248 (WP-4194) adds the header-unit input conflict diagnostic
+/// and captured source spellings for header-unit file ranges.
+pub(crate) const FORMAT_VERSION: u32 = 248;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

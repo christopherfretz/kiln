@@ -123,6 +123,14 @@ impl Sig {
     }
 }
 
+/// Whether dynamic global variable initializers in this unit are emitted
+/// eagerly or deferred into `to_emit` until `emit_deferred` (WP-4144, WP-4239).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModuleVarInitMode {
+    Eager,
+    Deferred,
+}
+
 /// A definition to emit (clang `DeferredDeclsToEmit` entry).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Def {
@@ -130,6 +138,9 @@ pub(crate) enum Def {
     Decl(DeclId),
     /// One variant of a constructor or destructor definition.
     Structor(DeclId, mangle::Structor),
+    /// A dynamic global variable initializer deferred into `to_emit` in a
+    /// named module unit (`__cxx_global_var_init`, WP-4144 / WP-4239).
+    VarInit(DeclId, GlobalId, bool),
 }
 
 /// Module emission state.
@@ -364,11 +375,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
-    /// Dynamic global variable initializers deferred in a named module unit
-    /// until after top-level declarations and before `emit_deferred`, matching
-    /// clang's `$_N` lambda ordinal assignment in module units (WP-4144).
-    /// `None` in non-module units or once flushed.
-    module_deferred_var_inits: Option<Vec<(DeclId, GlobalId, bool)>>,
+    /// Whether dynamic global variable initializers in this named module unit
+    /// are deferred into `to_emit` until `emit_deferred`, matching clang's
+    /// `DeferredDeclsToEmit` ordering and `$_N` lambda ordinals (WP-4144,
+    /// WP-4239). Switched to `Eager` once `emit_deferred` begins.
+    module_var_inits: ModuleVarInitMode,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -533,10 +544,18 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
-            module_deferred_var_inits: (opts.clang_compat >= 22
-                && ast.modules.active
-                && ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
-            .then(Vec::new),
+            module_var_inits: if ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| {
+                    if opts.clang_compat >= 22 {
+                        u.kind.is_named()
+                    } else {
+                        u.kind == kiln_ast::modules::UnitKind::Implementation
+                    }
+                }) {
+                ModuleVarInitMode::Deferred
+            } else {
+                ModuleVarInitMode::Eager
+            },
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -664,11 +683,7 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
-        if let Some(inits) = self.module_deferred_var_inits.take() {
-            for (d, g, perform) in inits {
-                self.emit_var_init_fn(d, g, perform)?;
-            }
-        }
+        self.module_var_inits = ModuleVarInitMode::Eager;
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -1887,6 +1902,13 @@ impl<'a> Cg<'a> {
                     }
                     continue;
                 }
+                Def::VarInit(d, g, perform) => {
+                    self.emit_var_init_fn(d, g, perform)?;
+                    if !self.to_emit.is_empty() || !self.deferred_vtables.is_empty() {
+                        self.emit_deferred()?;
+                    }
+                    continue;
+                }
             };
             let first = self.ast.first(d);
             if self.ast.decls.get(d).kind() == DeclKind::Var {
@@ -2410,9 +2432,30 @@ impl<'a> Cg<'a> {
             let s = mangle::decl_name(ast, d);
             if s.is_empty() { "anon".to_owned() } else { s }
         };
+        let parent_of = |x: DeclId| {
+            let n = ast.decls.get(x);
+            match n.kind() {
+                // A namespace reopened through an inline namespace set prints
+                // under its lexical parent, as clang's `printQualifiedName`
+                // does (`struct.A::R::U`, spec/sema.md §4.6).
+                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
+                // A non-template tag with a definition prints under its
+                // definition's semantic context (`struct.L::C`, not
+                // `struct.L::v1::C`; WP-4292). `ast.definition(x)` returns
+                // `Some(x)` when `x` has no redeclaration group (and `None`
+                // when a redeclaration group has no definition).
+                DeclKind::CXXRecord | DeclKind::Enum
+                    if ast.described_template(x).is_none() && ast.spec_info(x).is_none() =>
+                {
+                    let def = ast.definition(x).unwrap_or(x);
+                    ast.decls.get(def).ctx()
+                }
+                _ => n.ctx(),
+            }
+        };
         // clang `printQualifiedName` on a function-local declaration
         // prints only its name.
-        let mut ctx = ast.decls.get(d).ctx();
+        let mut ctx = parent_of(d);
         while let Some(c) = ctx {
             match ast.decls.get(c).kind() {
                 DeclKind::LinkageSpec | DeclKind::Export => ctx = ast.decls.get(c).ctx(),
@@ -2421,7 +2464,7 @@ impl<'a> Cg<'a> {
             }
         }
         let mut parts = vec![leaf()];
-        let mut cur = ast.decls.get(d).ctx();
+        let mut cur = parent_of(d);
         while let Some(x) = cur {
             let n = ast.decls.get(x);
             match n.kind() {
@@ -2465,13 +2508,7 @@ impl<'a> Cg<'a> {
                     });
                 }
             }
-            // A namespace reopened through an inline namespace set prints
-            // under its lexical parent, as clang's `printQualifiedName`
-            // does (`struct.A::R::U`, spec/sema.md §4.6).
-            cur = match n.kind() {
-                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
-                _ => n.ctx(),
-            };
+            cur = parent_of(x);
         }
         parts.reverse();
         parts.join("::")
@@ -4510,8 +4547,8 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            if let Some(q) = &mut self.module_deferred_var_inits {
-                q.push((d, g, needs_init));
+            if self.module_var_inits == ModuleVarInitMode::Deferred {
+                self.to_emit.push(Def::VarInit(d, g, needs_init));
                 self.reserve_module_var_init_slot(first, d);
             } else {
                 self.emit_var_init_fn(d, g, needs_init)?;

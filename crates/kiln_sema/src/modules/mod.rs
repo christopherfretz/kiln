@@ -903,6 +903,20 @@ impl Sema<'_, '_> {
         self.ast.module_visible_redecl_with(raw, |d| self.module_visible(d))
     }
 
+    /// [`Sema::module_visible_redecl`] for a declaration found in namespace
+    /// (or translation unit) `ns`: also treats an unscoped enumerator as
+    /// visible when `ns` holds a visible `UsingShadow` targeting its
+    /// enumeration (`export using ::En;`, WP-4300).
+    pub(crate) fn module_visible_redecl_in(&self, ns: DeclId, raw: DeclId) -> Option<DeclId> {
+        self.module_visible_redecl(raw).or_else(|| {
+            self.ast
+                .is_exported_unscoped_enumerator_in_edges(&self.ast, ns, raw, &mut |d| {
+                    self.module_visible_redecl(d)
+                })
+                .then_some(raw)
+        })
+    }
+
     /// The declarations a lookup of `name` that found nothing would find
     /// if every reachable declaration were visible: the
     /// non-visible declarations clang's typo correction offers as the

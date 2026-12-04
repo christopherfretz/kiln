@@ -100,6 +100,12 @@ pub struct Ast {
     /// §1.0): every entity has C language linkage, so names are not
     /// mangled ([C17 6.2.2], clang `shouldMangleCXXName`).
     pub lang_c: bool,
+    /// The target's platform of clang's `availability` attribute
+    /// (`android` for a `*-linux-android*` triple) and its version (the
+    /// API level; empty when the triple names none), `None` when the
+    /// target has no such platform (spec/sema.md "Availability"). Set
+    /// from the options; transient in snapshots.
+    pub availability_target: Option<(&'static str, crate::availability::Version)>,
     /// `-ffreestanding` ([intro.compliance.general]/7): no function is
     /// `main` ([basic.start.main]/1, clang `FunctionDecl::isMain`), so
     /// a global `main` is mangled and gets no implicit `return 0`.
@@ -588,6 +594,7 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            availability_target: None,
             eval_rejected: None,
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
@@ -1033,6 +1040,25 @@ impl Ast {
         let n = self.decls.get(d);
         assert!(n.kind() == DeclKind::IndirectField, "not an IndirectField: {:?}", n.kind());
         crate::ids::ListId::new(n.data())
+    }
+
+    /// The leaf member `Field` of an `IndirectField` (`None` if `d` is not an
+    /// `IndirectField`).
+    pub fn indirect_field_leaf(&self, d: DeclId) -> Option<DeclId> {
+        (self.decls.get(d).kind() == DeclKind::IndirectField)
+            .then(|| self.lists.iter::<DeclId>(self.indirect_field_chain(d)).last())
+            .flatten()
+    }
+
+    /// True when `d` is an anonymous union or anonymous struct record
+    /// ([class.union.anon]).
+    pub fn is_anonymous_record(&self, d: DeclId) -> bool {
+        let d = self.primary_context(d);
+        self.decls.get(d).name() == DeclName::EMPTY
+            && self
+                .decls
+                .record(d)
+                .is_some_and(|r| r.defn.contains(crate::decl::DefinitionBits::ANONYMOUS))
     }
 
     /// The inline payload word of a using-family declaration
@@ -2171,16 +2197,59 @@ impl Ast {
         self.is_weak_decl(d) || self.is_weak_imported(d)
     }
 
-    /// clang `Decl::isWeakImported`: `d` (or the pattern it was
-    /// instantiated from) carries `weak_import` on some declaration, and
-    /// it is not a function the translation unit defines (sema dropped
-    /// the attribute from a variable's definition, and codegen emits a
-    /// definition with its own linkage).
+    /// clang `Decl::isWeakImported`: `d` is not a function the
+    /// translation unit defines (codegen emits a definition with its own
+    /// linkage; [`Ast::extern_inst_has_no_body`] is no definition), and
+    /// `d` (or the pattern it was instantiated from) carries
+    /// `weak_import` on some declaration (sema dropped the attribute
+    /// from a variable's definition), or an `availability` attribute
+    /// introduces it after the target's version
+    /// ([`Ast::availability_weak_imported`]; clang's `AR_NotYetIntroduced`,
+    /// the NDK's weak-symbol mode). One predicate for codegen's
+    /// `extern_weak`, the Oven's weak comparisons and the folding of null
+    /// tests.
     pub fn is_weak_imported(&self, d: DeclId) -> bool {
+        if self.decls.function(d).is_some()
+            && self.definition(d).is_some()
+            && !self.extern_inst_has_no_body(d)
+        {
+            return false;
+        }
         let k = crate::attr::AttrKind::WEAK_IMPORT;
-        self.attrs.has_kind(k)
-            && self.inherited_attr(d, k).is_some()
-            && (self.decls.function(d).is_none() || self.definition(d).is_none())
+        (self.attrs.has_kind(k) && self.inherited_attr(d, k).is_some())
+            || self.availability_weak_imported(d)
+    }
+
+    /// Whether function `d` is a specialization under an explicit
+    /// instantiation declaration whose body clang has not instantiated
+    /// when the unit uses it ([temp.explicit]/12): its
+    /// `InstantiateFunctionDefinition` skips a function that is neither
+    /// inline nor has a deduced return type, and instantiates an inline
+    /// one only at the end of the unit, after codegen has declared it;
+    /// a `constexpr`/`consteval` function is instantiated when it is
+    /// referenced (`MarkFunctionReferenced`), one with a deduced return
+    /// type to know its type, and one explicitly defaulted on its first
+    /// declaration is defined where it is odr-used ([dcl.fct.def.default]/5).
+    pub fn extern_inst_has_no_body(&self, d: DeclId) -> bool {
+        let first = self.first(d);
+        if self.governing_explicit_inst_kind(first)
+            != Some(crate::templates::SpecKind::ExplicitInstantiationDeclaration)
+        {
+            return false;
+        }
+        if self
+            .decls
+            .function(first)
+            .is_some_and(|f| f.spec.defaulted() == crate::decl::Defaulted::Explicit)
+        {
+            return false;
+        }
+        !self.redecls_of(first).any(|r| {
+            self.decls.function(r).is_some_and(|f| {
+                f.spec.constexpr_kind() != crate::decl::ConstexprKind::None
+                    || f.spec.return_deduced()
+            })
+        })
     }
 
     /// The symbol a GNU `weakref` declaration `d` refers to: the target of

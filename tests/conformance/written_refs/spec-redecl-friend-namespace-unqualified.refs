@@ -1,0 +1,26 @@
+spec-redecl-friend-namespace.h:2:46-2:47  type  'T' -> T@spec-redecl-friend-namespace.h:2:17 in=t@spec-redecl-friend-namespace.h:2:49
+spec-redecl-friend-namespace.h:2:64-2:65  expr  't' -> t@spec-redecl-friend-namespace.h:2:49 in=legacy::peek@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> (dependent) in=legacy::peek@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> legacy::Mine::secret@10:7 spec=legacy::peek<legacy::Mine>@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:3:10-3:11  expr  't' -> t@spec-redecl-friend-namespace.h:2:49 in=legacy::peek@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:3:12-3:18  member  'secret' -> (dependent) in=legacy::peek@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:3:12-3:18  member  'secret' -> legacy::Mine::secret@10:7 spec=legacy::peek<legacy::Mine>@spec-redecl-friend-namespace.h:2:35
+11:55-11:56  type  'T' -> T@11:19 in=t@11:58
+11:73-11:74  expr  't' -> t@11:58 in=legacy::Mine::@11:44
+11:75-11:81  member  'secret' -> (dependent) in=legacy::Mine::@11:44
+11:75-11:81  member  'secret' -> legacy::Mine::secret@10:7 spec=legacy::peek<legacy::Mine>@spec-redecl-friend-namespace.h:2:35
+11:44-11:48  elaborated  'peek' -> legacy::peek@spec-redecl-friend-namespace.h:2:35 in=legacy::Mine::@11:44
+15:15-15:21  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@15:1 routes=ord(::->legacy@8:11)
+15:23-15:27  expr  'peek' -> legacy::peek<legacy::Mine>@spec-redecl-friend-namespace.h:2:35 found=legacy::peek@spec-redecl-friend-namespace.h:2:35 q=15:15 in=static_assert@15:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:2:35),qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:5:15)
+15:28-15:34  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@15:1 routes=ord(::->legacy@8:11)
+15:36-15:40  type  'Mine' -> legacy::Mine@9:7 q=15:28 in=static_assert@15:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::Mine@9:7)
+16:15-16:21  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@16:1 routes=ord(::->legacy@8:11)
+16:28-16:34  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@16:1 routes=ord(::->legacy@8:11)
+16:36-16:40  type  'Mine' -> legacy::Mine@9:7 q=16:28 in=static_assert@16:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::Mine@9:7)
+16:23-16:27  expr  'peek' -> legacy::peek<legacy::Mine>@spec-redecl-friend-namespace.h:2:35 found=legacy::peek@spec-redecl-friend-namespace.h:2:35 q=16:15 in=static_assert@16:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:2:35),qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:5:15)
+16:42-16:48  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@16:1 routes=ord(::->legacy@8:11)
+16:50-16:54  type  'Mine' -> legacy::Mine@9:7 q=16:42 in=static_assert@16:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::Mine@9:7)
+17:15-17:21  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@17:1 routes=ord(::->legacy@8:11)
+17:23-17:27  expr  'peek' -> legacy::peek@spec-redecl-friend-namespace.h:5:15 q=17:15 in=static_assert@17:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:2:35),qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:5:15)
+17:28-17:34  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@17:1 routes=ord(::->legacy@8:11)
+17:36-17:44  type  'NoAccess' -> legacy::NoAccess@spec-redecl-friend-namespace.h:7:7 q=17:28 in=static_assert@17:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::NoAccess@spec-redecl-friend-namespace.h:7:7)

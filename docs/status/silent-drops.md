@@ -261,7 +261,7 @@ error at a use. `common` is rejected in C++ as clang does (WP-807);
 - `-Wunknown-attributes` warning but otherwise matches clang's runtime behaviour: handle attributes
   (`acquire_handle` etc.), typestate (`consumable`, `callable_when`, `param_typestate`,
   `return_typestate`, `set_typestate`, `test_typestate`), `annotate`/`annotate_type`,
-  `argument_with_type_tag`/`pointer_with_type_tag`/`type_tag_for_datatype`, `availability`,
+  `argument_with_type_tag`/`pointer_with_type_tag`/`type_tag_for_datatype`,
   `available_only_in_default_eval_method`, `called_once`, `coro_lifetimebound`, `coro_wrapper`,
   `coro_return_type`, `coro_disable_lifetimebound`, `counted_by`/`counted_by_or_null`/`sized_by`/
   `sized_by_or_null`, `diagnose_as_builtin`, `enforce_tcb`/`enforce_tcb_leaf`,

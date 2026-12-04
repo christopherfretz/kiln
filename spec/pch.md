@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 245)
+u32 FORMAT_VERSION                      little-endian (now 248)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -194,8 +194,14 @@ Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
 (GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
 travels in the attribute arena like any other).
 
-Version 245 (WP-4194) adds the header-unit input conflict diagnostic.
-Version 247 (WP-4194) records captured source spellings on header-unit file ranges.
+Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
+transparent anonymous-union and anonymous-struct members.
+
+Version 246 (WP-4305 + WP-4306) carries the `availability` attribute
+(`AttrKind::AVAILABILITY` and its argument list) and its diagnostic ids.
+
+Version 248 (WP-4194) adds the header-unit input conflict diagnostic and
+records captured source spellings on header-unit file ranges.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

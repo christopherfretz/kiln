@@ -2175,6 +2175,19 @@ fn verify_routes_and_bringers_in(
     let mut adl_checked = 0usize;
     let mut route_checked = 0usize;
 
+    let direct_owner = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+        let mut cur = ast.decls.get(d).ctx();
+        for _ in 0..64 {
+            let c = cur?;
+            if ast.is_transparent(c) {
+                cur = ast.decls.get(c).ctx();
+                continue;
+            }
+            return Some(ast.primary_context(c));
+        }
+        None
+    };
+
     let enclosing_ns = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
         let start = match ast.decls.get(d).kind() {
             DeclKind::CXXRecord
@@ -2188,7 +2201,7 @@ fn verify_routes_and_bringers_in(
         for _ in 0..64 {
             let c = cur?;
             let k = ast.decls.get(c).kind();
-            if ast.is_transparent(c) {
+            if ast.is_transparent(c) || ast.is_anonymous_record(c) {
                 cur = ast.decls.get(c).ctx();
                 continue;
             }
@@ -2304,6 +2317,14 @@ fn verify_routes_and_bringers_in(
         })
     };
 
+    let is_ns_anon_member = |entity: Option<kiln_ast::DeclId>| {
+        entity.is_some_and(|d| {
+            ast.decls.get(d).kind() == DeclKind::Field
+                && ast.decls.get(d).ctx().is_some_and(|c| ast.is_anonymous_record(c))
+                && enclosing_ns(d).is_some()
+        })
+    };
+
     let mut presence_checked = 0usize;
     let mut incomplete_namespace = Vec::new();
     let mut check_presence = |label: &str,
@@ -2356,7 +2377,7 @@ fn verify_routes_and_bringers_in(
         let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
-            && is_nonmember_fn(entity);
+            && (is_nonmember_fn(entity) || is_ns_anon_member(entity));
         if !oper && !name && !qualified && !ordinary_namespace {
             return;
         }
@@ -2366,6 +2387,8 @@ fn verify_routes_and_bringers_in(
                 "namespace-qualified reference"
             } else if ordinary_namespace {
                 "unqualified namespace reference"
+            } else if name && is_ns_anon_member(entity) {
+                "unqualified namespace anonymous-union member reference"
             } else if name {
                 "unqualified function reference"
             } else {
@@ -2441,16 +2464,18 @@ fn verify_routes_and_bringers_in(
             route_checked += 1;
             let nonmember = is_nonmember_fn(entity);
             let namespace = is_namespace_name(entity);
-            // C1: ordinary paths can name non-member functions and namespaces
-            // or namespace aliases. Qualified paths can also name types,
-            // variables, or an overload set without a selection yet.
+            let anon_member = is_ns_anon_member(entity);
+            // C1: ordinary paths can name non-member functions, namespaces
+            // or namespace aliases, and namespace-scope anonymous-union members.
+            // Qualified paths can also name types, variables, or an overload
+            // set without a selection yet.
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
-            if (nonmember || namespace) && routes.is_empty() {
+            if (nonmember || namespace || anon_member) && routes.is_empty() {
                 bad.push(format!(
-                    "{label}: C1 violated: non-member function or namespace {entity:?} has empty complete routes"
+                    "{label}: C1 violated: non-member function, namespace, or anonymous-union member {entity:?} has empty complete routes"
                 ));
             }
-            if !nonmember && !namespace && !qualified && !routes.is_empty() {
+            if !nonmember && !namespace && !anon_member && !qualified && !routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-function, non-namespace {entity:?} ({how:?}) has routes {routes:?}"
                 ));
@@ -2528,13 +2553,20 @@ fn verify_routes_and_bringers_in(
                                 let parent = ast.decls.get(child).ctx()?;
                                 (ast.primary_context(parent), ast.primary_context(child))
                             }
+                            QualStep::AnonRecord(rec) => {
+                                if !ast.is_anonymous_record(rec) {
+                                    return None;
+                                }
+                                let parent = ast.redecl_context(ast.decls.get(rec).ctx()?);
+                                (ast.primary_context(parent), ast.primary_context(rec))
+                            }
                         };
                         (from == current).then_some(to)
                     });
-                    let found_ns = enclosing_ns(rt.found).map(|scope| ast.primary_context(scope));
-                    if terminal.is_none() || terminal != found_ns {
+                    let found_owner = direct_owner(rt.found);
+                    if terminal.is_none() || terminal != found_owner {
                         bad.push(format!(
-                            "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_ns:?}",
+                            "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_owner:?}",
                             ast.qual_steps(rt),
                             rt.found
                         ));
@@ -2542,6 +2574,28 @@ fn verify_routes_and_bringers_in(
                 }
                 RouteKind::Ordinary { scope, udir, .. } => {
                     let scope_kind = ast.decls.get(scope).kind();
+                    let walk_tail = |start: kiln_ast::DeclId, tail: &[QualStep]| {
+                        tail.iter().try_fold(ast.primary_context(start), |current, step| {
+                            let (from, to) = match *step {
+                                QualStep::Udir(_) => return None,
+                                QualStep::Inline(child) => {
+                                    if !ast.is_inline_namespace(child) {
+                                        return None;
+                                    }
+                                    let parent = ast.decls.get(child).ctx()?;
+                                    (ast.primary_context(parent), ast.primary_context(child))
+                                }
+                                QualStep::AnonRecord(rec) => {
+                                    if !ast.is_anonymous_record(rec) {
+                                        return None;
+                                    }
+                                    let parent = ast.redecl_context(ast.decls.get(rec).ctx()?);
+                                    (ast.primary_context(parent), ast.primary_context(rec))
+                                }
+                            };
+                            (from == current).then_some(to)
+                        })
+                    };
                     if udir.is_some() {
                         // WP-3961: every directive of the path is one, each
                         // earlier one nominates the namespace holding the
@@ -2550,7 +2604,7 @@ fn verify_routes_and_bringers_in(
                         let dirs = refs.route_udirs(rt);
                         let steps = ast.qual_steps(rt).iter().filter_map(|s| match *s {
                             QualStep::Udir(dir) => Some(dir),
-                            QualStep::Inline(_) => None,
+                            QualStep::Inline(_) | QualStep::AnonRecord(_) => None,
                         });
                         if !dirs.iter().copied().eq(steps) {
                             bad.push(format!(
@@ -2583,7 +2637,19 @@ fn verify_routes_and_bringers_in(
                             ));
                         }
                         match (ast.using_target(u), enclosing_ns(rt.found)) {
-                            (Some(nom), Some(fns)) if in_ns_inline_closure(fns, nom) => {}
+                            (Some(nom), Some(fns)) if in_ns_inline_closure(fns, nom) => {
+                                let all_steps = ast.qual_steps(rt);
+                                let last_udir = all_steps
+                                    .iter()
+                                    .rposition(|s| matches!(s, QualStep::Udir(_)));
+                                let tail = last_udir.map_or(all_steps, |i| &all_steps[i + 1..]);
+                                if walk_tail(nom, tail) != direct_owner(rt.found) {
+                                    bad.push(format!(
+                                        "{label}: C4 violated: Ordinary udir tail {tail:?} from {nom:?} does not reach {:?}",
+                                        direct_owner(rt.found)
+                                    ));
+                                }
+                            }
                             (nom, fns) => bad.push(format!(
                                 "{label}: C4 violated: Ordinary udir {u:?} nominates {nom:?} but found {:?} enclosing_ns={fns:?}",
                                 rt.found
@@ -2600,7 +2666,15 @@ fn verify_routes_and_bringers_in(
                             ));
                         }
                         match enclosing_ns(rt.found) {
-                            Some(fns) if in_ns_inline_closure(fns, scope) => {}
+                            Some(fns) if in_ns_inline_closure(fns, scope) => {
+                                if walk_tail(scope, ast.qual_steps(rt)) != direct_owner(rt.found) {
+                                    bad.push(format!(
+                                        "{label}: C4 violated: Ordinary steps {:?} from {scope:?} do not reach {:?}",
+                                        ast.qual_steps(rt),
+                                        direct_owner(rt.found)
+                                    ));
+                                }
+                            }
                             fns => bad.push(format!(
                                 "{label}: C4 violated: Ordinary ns scope {scope:?} does not enclose found {:?} (enclosing_ns={fns:?})",
                                 rt.found

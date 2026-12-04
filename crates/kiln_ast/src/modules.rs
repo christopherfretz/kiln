@@ -363,6 +363,38 @@ impl crate::Ast {
         self.redecls_of(raw).find(|&x| x != raw && is_visible(x))
     }
 
+    /// True if `raw` is an unscoped enumerator whose enumeration is named by
+    /// a visible `UsingShadow` in namespace `ns` (for example, `export using
+    /// ::En;` re-exporting a global-module-fragment unscoped enumeration into
+    /// the global namespace, matching clang 22 and GCC; WP-4300).
+    #[inline]
+    pub fn is_exported_unscoped_enumerator_in_edges<E: crate::lookup::LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ns: DeclId,
+        raw: DeclId,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        use crate::decl::DeclKind;
+        if self.decls.get(raw).kind() != DeclKind::EnumConstant {
+            return false;
+        }
+        let Some(en) = self.decls.get(raw).ctx() else { return false };
+        let en_node = self.decls.get(en);
+        if en_node.kind() != DeclKind::Enum || self.is_scoped_enum(en) || en_node.name().is_empty()
+        {
+            return false;
+        }
+        let en_first = self.first(en);
+        let holder = self.primary_context(self.redecl_context(ns));
+        edges.local_ordinary(holder, en_node.name()).any(|cand| {
+            self.decls.get(cand).kind() == DeclKind::UsingShadow
+                && self.decls.hidden_shadow(cand).is_none()
+                && self.first(self.strip_shadow(cand)) == en_first
+                && visible(cand).is_some()
+        })
+    }
+
     /// `raw` when it is visible under `vis`, else a visible redeclaration of
     /// its entity. Fast-paths to `Some(raw)` when modules are inactive.
     #[inline]

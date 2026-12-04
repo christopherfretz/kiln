@@ -13,7 +13,8 @@ use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::ids::{RawId, TemplateNameId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{
-    ArgView, ExprOperand, Nns, Quals, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
+    ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, Quals, TemplateArg, TemplateName, TypeFlags,
+    TypeOfOperand, TypeView,
 };
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -358,7 +359,9 @@ impl Sema<'_, '_> {
                     let mut sub = Substituter::new(s, &args);
                     sub.final_subst = true;
                     sub.with_written_scope(scope, |sub| {
-                        sub.expand_pattern(|sub| sub.ty(pattern, poi))
+                        sub.expand_type_pattern(pattern, poi, None, false, |sub| {
+                            sub.ty(pattern, poi)
+                        })
                     })
                 });
                 match expanded {
@@ -1801,8 +1804,43 @@ impl Sema<'_, '_> {
         if ok && d.first_undeduced().is_some() && !self.undeduced_params_unused(b, &d, pb) {
             ok = false;
         }
+        if ok && !d.deferred_dep_noexcept.is_empty() {
+            ok = self.ordering_dep_noexcept_match(b, &d);
+        }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// Under `-fclang-compat=22`, verifies non-deduced dependent
+    /// `noexcept(expr)` specifications recorded during partial ordering once
+    /// all template parameters of `b` are deduced: substitutes `d.args` into
+    /// each `expr` and compares the resulting canonical exception
+    /// specification against `A`'s.
+    fn ordering_dep_noexcept_match(&mut self, b: DeclId, d: &DeducedArgs) -> bool {
+        let deduced = self.ast.types.arg_list(&d.args);
+        let mut args = Self::outer_levels(b, d.depth);
+        args.push(deduced, b, LevelMode::Substitute);
+        let loc = self.ast.decls.get(b).loc();
+        self.key_scope_suspend();
+        let saved = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let matched = self.in_template_context(b, |s| {
+            for &(pr, aexc) in &d.deferred_dep_noexcept {
+                let Some(e) = s.ast.types.profile_expr(pr) else {
+                    return false;
+                };
+                let Ok(se) = Substituter::new(s, &args).expr(e) else {
+                    return false;
+                };
+                let pexc = s.act_on_noexcept_spec(se, loc, loc);
+                if s.ast.types.canonical_exc(pexc) != s.ast.types.canonical_exc(aexc) {
+                    return false;
+                }
+            }
+            true
+        });
+        self.ast.templates.dependent_depth = saved;
+        self.key_scope_resume();
+        matched
     }
 }
 
@@ -1914,12 +1952,7 @@ impl Sema<'_, '_> {
                 self.mark_used_type(QualType::unqual(class), depth, used, lvl);
                 self.mark_used_type(pointee, depth, used, lvl);
             }
-            TypeView::Function(p) => {
-                self.mark_used_type(p.ret(), depth, used, lvl);
-                for &x in t.params(&p) {
-                    self.mark_used_type(x, depth, used, lvl);
-                }
-            }
+            TypeView::Function(p) => self.mark_used_fn_type(&p, depth, used, lvl),
             TypeView::InjectedClassName { injected, .. } => {
                 self.mark_used_type(injected, depth, used, lvl);
             }
@@ -1931,6 +1964,40 @@ impl Sema<'_, '_> {
             TypeView::TemplateSpecialization { name, args, .. } => {
                 self.mark_used_name(name, depth, used, lvl);
                 self.mark_used_args(args, depth, used, lvl);
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::mark_used_type`] for a function prototype, including its
+    /// exception specification ([temp.deduct.partial]/12, clang
+    /// `MarkUsedTemplateParameters` on `FunctionProtoType`): template
+    /// parameters named in `noexcept(...)` or a dynamic exception
+    /// specification cannot remain undeduced during partial ordering.
+    fn mark_used_fn_type(
+        &self,
+        p: &kiln_ast::types::FuncProto,
+        depth: u32,
+        used: &mut [bool],
+        lvl: u32,
+    ) {
+        let t = &self.ast.types;
+        self.mark_used_type(p.ret(), depth, used, lvl);
+        for &x in t.params(p) {
+            self.mark_used_type(x, depth, used, lvl);
+        }
+        match t.exc_spec(p) {
+            ExcSpec::DependentNoexcept(pr)
+            | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(pr), .. } => {
+                if let Some(e) = t.profile_expr(pr) {
+                    self.mark_used_expr(e, depth, used, lvl);
+                }
+            }
+            ExcSpec::NoexceptExpr { expr, .. } => self.mark_used_expr(expr, depth, used, lvl),
+            ExcSpec::Dynamic(l) => {
+                for &x in t.type_list_types(l) {
+                    self.mark_used_type(x, depth, used, lvl);
+                }
             }
             _ => {}
         }

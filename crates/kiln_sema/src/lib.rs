@@ -28,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 pub mod attr_triage;
+mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
