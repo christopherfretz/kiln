@@ -8,9 +8,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Added / Fixed (WP-4263 Stage 1)
+### Fixed (WP-4263 Stage 1)
 
-- **WP-4263 (Stage 1):** Added `TemplateTables::anon_window_tags: ColdMap<DeclId, ListId>` (`anon_window_tags_empty`, `anon_window_tags_of`, `set_anon_window_tags`) and `Mangler::suppressed` plumbing in `mangle_decl`, `mangle_structor`, `mangle_guard`, and `mangle_ref_temporary` (with `mangle_thread_local` kept unsuppressed for `_ZTW`/`_ZTH`, and late-named vtable/RTTI/thunk/comdat/static-local symbols kept on `1L`), and refined `unnamed_tag_ctx` row-40 numbering so plain unnamed local tags in non-externally-visible functions use `$_N` without advancing the counter for typedef-named unnamed local tags (`tests/mangle/local_anon_numbering.cpp`, `anon_window_tags_suppression_plumbing`). Bumps PCH snapshot `FORMAT_VERSION` `241 -> 242` (zero BMI capsule or BMI image format change).
+- **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `241 -> 242` (no BMI capsule or BMI image format change).
 
 ### Fixed (WP-4225)
 
