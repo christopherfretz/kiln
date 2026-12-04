@@ -1,0 +1,22 @@
+20:11-20:12  type  'T' -> T@19:17 in=PP@20:8
+21:12-21:13  nns  'T' -> T@19:17 in=PP@20:8
+21:15-21:19  type  'Nope' -> (dependent) q=21:12 in=PP@20:8
+22:12-22:13  nns  'T' -> T@19:17 in=PP@20:8
+22:15-22:16  type  'X' -> (dependent) q=22:12 in=PP@20:8
+23:3-23:4  nns  'T' -> T@19:17 in=PP@20:8
+23:6-23:7  expr  'k' -> (dependent) q=23:3 in=PP@20:8
+20:8-20:10  spec-target  'PP' -> PP@16:35 in=PP@20:8
+32:11-32:12  type  'T' -> T@31:17 in=PE@32:8
+33:12-33:13  nns  'T' -> T@31:17 in=PE@32:8
+33:15-33:16  type  'X' -> (dependent) q=33:12 in=PE@32:8
+34:3-34:4  nns  'T' -> T@31:17 in=PE@32:8
+34:6-34:13  expr  'missing' -> (dependent) q=34:3 in=PE@32:8
+32:8-32:10  spec-target  'PE' -> PE@28:35 in=PE@32:8
+39:18-39:19  type  'S' -> S@9:8 in=static_assert@39:1
+39:15-39:17  nns  'PP' -> PP@16:35 in=static_assert@39:1
+39:29-39:30  expr  'v' -> PP<S, false>::v@25:24 q=39:15 in=static_assert@39:1
+40:15-40:17  nns  'PP' -> PP@16:35 in=static_assert@40:1
+40:31-40:32  expr  'v' -> PP<int, false>::v@25:24 q=40:15 in=static_assert@40:1
+41:18-41:19  type  'S' -> S@9:8 in=static_assert@41:1
+41:15-41:17  nns  'PE' -> PE@28:35 in=static_assert@41:1
+41:29-41:30  expr  'v' -> PE<S, false>::v@36:24 q=41:15 in=static_assert@41:1

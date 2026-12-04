@@ -538,18 +538,7 @@ impl Sema<'_, '_> {
             }
             return;
         };
-        if self.inst.stack.is_sfinae() {
-            if self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0 {
-                let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
-                if let Some(k) = keys.key
-                    && self.in_requirement_for_scope(k)
-                {
-                    self.key_scope_unresolved_or_poison(w, k);
-                }
-            }
-            return;
-        }
-        if self.diags.error_count() <= errors {
+        if self.inst.stack.is_sfinae() || self.diags.error_count() <= errors {
             return;
         }
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
@@ -557,6 +546,80 @@ impl Sema<'_, '_> {
         }
         let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
         self.push_written_spec(w, keys, None, None, None);
+    }
+
+    /// Records an `(unresolved)` keyed row for a dependent expression `pattern`
+    /// whose OWN qualified lookup failed under SFINAE inside a requirement of a
+    /// `requires`-expression, plus resolved rows for its qualifier `nns`
+    /// (WP-4254). Never touches `specs()`.
+    pub(crate) fn note_written_spec_expr_unresolved(
+        &mut self,
+        pattern: ExprId,
+        nns: Option<NnsId>,
+    ) {
+        if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            return;
+        };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
+        if let Some(k) = keys.key
+            && self.in_requirement_for_scope(k)
+        {
+            self.key_scope_unresolved_or_poison(w, k);
+            self.note_written_spec_qualifiers(
+                w,
+                RowKeys { spec: None, key: Some(k), miss: None },
+                nns,
+            );
+        }
+    }
+
+    /// Records an `(unresolved)` keyed row on the failing middle qualifier
+    /// component of `node` whose `range.lo == fail_loc` under SFINAE inside a
+    /// requirement of a `requires`-expression, plus resolved rows for any
+    /// already-substituted prefix components before it (WP-4254). Never touches
+    /// `specs()` and never attributes the failure to the unreached terminal
+    /// name.
+    pub(crate) fn note_written_spec_nns_failed(
+        &mut self,
+        node: PatternNode,
+        fail_loc: Loc,
+        prefix: Option<NnsId>,
+    ) {
+        if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else {
+            return;
+        };
+        let mut link = self.ast.written_refs.get(w).qualifier;
+        let mut target = None;
+        for _ in 0..64 {
+            let QualLink::Entry(qid) = link.link() else { break };
+            let q = *self.ast.written_refs.get(qid);
+            if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
+                target = Some(qid);
+                break;
+            }
+            link = q.qualifier;
+        }
+        let Some(qid) = target else { return };
+        let keys = self.written_row_keys(qid, Some(node));
+        if let Some(k) = keys.key
+            && self.in_requirement_for_scope(k)
+        {
+            self.key_scope_unresolved_or_poison(qid, k);
+            self.note_written_spec_qualifiers(
+                qid,
+                RowKeys { spec: None, key: Some(k), miss: None },
+                prefix,
+            );
+        }
     }
 
     /// Fail-closed backstop for expression recording sites (spec/ast.md

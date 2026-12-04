@@ -3191,18 +3191,153 @@ fn namespace_lookup_paths_round_trip_through_module_image() {
     assert!(result.value.is_some());
 }
 
-/// WP-4254: a partial-specialization match completing through a `false`
-/// requires-expression in its arguments commits its key with `(unresolved)`
-/// keyed rows for failing requirements, keeps `specs()` identical with keys on
-/// vs off, and produces identical dumps across PCH snapshot vs replay.
+/// WP-4145, WP-4146, WP-4147: constrained deduced lambda return types,
+/// qualified friend trailing return types referencing private members, and
+/// dependent base constructor mem-initializers carry identically through PCH
+/// snapshots with zero `spec-miss`.
 #[test]
-fn wp4254_false_requires_partial_match_round_trips_through_pch() {
-    let dir = scratch("wp4254-false-requires-pch");
-    let hdr = dir.join("hdr.h");
-    let pch = dir.join("hdr.pch");
-    let main_cpp = dir.join("main.cpp");
-    let header_src = "\
-#pragma once
+fn p1_lambda_friend_mem_init_round_trip_through_pch() {
+    let dir = scratch("p1-written-refs-pch");
+    let header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+namespace legacy {
+  template <class T> auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+}
+namespace acme {
+  class Mine {
+    int secret = 1;
+    template <class T> friend auto legacy::peek(const T &t) -> decltype(t.secret);
+  };
+}
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>() + legacy::peek(acme::Mine());
+}
+";
+    std::fs::write(dir.join("p1.h"), header).unwrap();
+    std::fs::write(dir.join("main_inc.cpp"), format!("#include \"p1.h\"\n{body}")).unwrap();
+    std::fs::write(dir.join("main_pch.cpp"), format!("\n{body}")).unwrap();
+
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main_inc.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert!(!direct.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", direct.stdout);
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "p1.h", "-o", "p1.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "p1.pch",
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH vs direct dump parity");
+}
+
+/// WP-4146, WP-4147: constrained deduced lambda return types and dependent
+/// base constructor mem-initializers carry identically through BMI declaration
+/// images with zero `spec-miss`.
+#[test]
+fn p1_lambda_and_mem_init_round_trip_through_module_image() {
+    let dir = scratch("p1-written-refs-bmi");
+    let img_header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let img_body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>();
+}
+";
+    let mod_src = format!("export module wp4145_p1;\nexport {{\n{img_header}}}\n");
+    std::fs::write(dir.join("wp4145_p1.cppm"), &mod_src).unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4145_p1;\n{img_body}")).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4145_p1.cppm",
+            "-o",
+            "wp4145_p1.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4145_p1' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+}
+
+const WP4254_HEADER_BODY: &str = "\
 struct S { struct X { int m; }; static constexpr int k = 1; };
 struct S2 { struct X { int m; }; static constexpr int k = 2; };
 template <class T, bool B> struct PP { static constexpr int v = 0; };
@@ -3211,17 +3346,29 @@ template <class T> struct PP<T, requires { typename T::Nope; typename T::X; T::k
 };
 static_assert(PP<S, false>::v == 1);
 ";
-    let main_src = "\
+
+const WP4254_MAIN_BODY: &str = "\
 static_assert(PP<S2, false>::v == 1);
 static_assert(PP<int, false>::v == 1);
 ";
-    std::fs::write(&hdr, header_src).unwrap();
-    std::fs::write(&main_cpp, main_src).unwrap();
+
+/// WP-4254: a partial-specialization match completing through a `false`
+/// requires-expression in its arguments commits its key with `(unresolved)`
+/// keyed rows for failing requirements, keeps `specs()` identical with keys on
+/// vs off, and produces identical dumps across direct `-include`, PCH snapshot,
+/// and PCH replay (`-fno-kiln-pch-snapshot`).
+#[test]
+fn wp4254_false_requires_partial_match_round_trips_through_pch() {
+    let dir = scratch("wp4254-false-requires-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let main_cpp = dir.join("main.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4254_HEADER_BODY}")).unwrap();
+    std::fs::write(&main_cpp, WP4254_MAIN_BODY).unwrap();
     let hdr_s = hdr.to_str().unwrap();
     let pch_s = pch.to_str().unwrap();
     let main_s = main_cpp.to_str().unwrap();
 
-    // Direct (replay via -include) with keys on and off.
     let direct_on = kiln(
         &dir,
         &[
@@ -3260,7 +3407,6 @@ static_assert(PP<int, false>::v == 1);
         direct_on.stdout
     );
 
-    // Build PCH snapshot with keys on and consume from main.cpp.
     let build = kiln(
         &dir,
         &[
@@ -3289,5 +3435,86 @@ static_assert(PP<int, false>::v == 1);
         ],
     );
     assert_eq!(snap.code, 0, "pch snapshot:\n{}", snap.stderr);
-    assert_eq!(direct_on.stdout, snap.stdout, "PCH snapshot dump must match direct replay dump");
+    assert_eq!(direct_on.stdout, snap.stdout, "PCH snapshot dump must match direct dump");
+
+    let replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-pch-snapshot",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            pch_s,
+            main_s,
+        ],
+    );
+    assert_eq!(replay.code, 0, "pch replay:\n{}", replay.stderr);
+    assert_eq!(direct_on.stdout, replay.stdout, "PCH replay dump must match direct dump");
+}
+
+/// WP-4254: `false` requires-expression partial matches carry identically
+/// through BMI declaration images (`-fkiln-bmi-image`) vs module replay.
+#[test]
+fn wp4254_false_requires_partial_match_round_trips_through_bmi() {
+    let dir = scratch("wp4254-false-requires-bmi");
+    std::fs::write(
+        dir.join("wp4254_mod.cppm"),
+        format!("export module wp4254_mod;\nexport {{\n{WP4254_HEADER_BODY}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4254_mod;\n{WP4254_MAIN_BODY}"))
+        .unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4254_mod.cppm",
+            "-o",
+            "wp4254_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "bmi build:\n{}", made.stderr);
+    let via_bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4254_mod=wp4254_mod.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_bmi.code, 0, "bmi consume:\n{}", via_bmi.stderr);
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4254_mod=wp4254_mod.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "bmi replay:\n{}", via_replay.stderr);
+    assert_eq!(via_bmi.stdout, via_replay.stdout, "BMI vs replay dump parity");
+    assert!(
+        via_bmi.stdout.contains("key=partial:PP@") && via_bmi.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch key with (unresolved) row in BMI:\n{}",
+        via_bmi.stdout
+    );
 }

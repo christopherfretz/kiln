@@ -1351,15 +1351,18 @@ impl Ast {
         }
     }
 
-    /// Whether variable `v`, declared without an initializer, is an
-    /// explicit specialization of a static data member or of a static data
-    /// member template, which is then a declaration, not a definition
-    /// ([temp.expl.spec]/14; clang `VarDecl::isThisDeclarationADefinition`
-    /// returns `DeclarationOnly`): `template<> int C<char>::n;` and
-    /// `template<> const int S::v<int>;` are neither default-initialized
-    /// nor emitted, and a later one with an initializer defines them.
+    /// Whether variable `v`, declared outside its class without an
+    /// initializer, is an explicit specialization of a static data member
+    /// or of a static data member template, which is then a declaration,
+    /// not a definition ([temp.expl.spec]/14; clang
+    /// `VarDecl::isThisDeclarationADefinition` returns `DeclarationOnly`):
+    /// `template<> int C<char>::n;` and `template<> const int S::v<int>;`
+    /// are neither default-initialized nor emitted, and a later one with an
+    /// initializer defines them. An in-class specialization (CWG 727, e.g.
+    /// `template<> constexpr int v<int>;`) follows the ordinary in-class
+    /// static member rules instead (`inline`/`constexpr` defines).
     pub fn is_member_spec_declaration(&self, v: DeclId) -> bool {
-        if self.decls.var(v).is_none_or(|x| x.init.is_some()) {
+        if self.is_in_class_static(v) || self.decls.var(v).is_none_or(|x| x.init.is_some()) {
             return false;
         }
         let in_record = self

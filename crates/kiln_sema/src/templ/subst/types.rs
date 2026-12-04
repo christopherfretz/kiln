@@ -836,7 +836,33 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.tag_type(i))
             }
             TypeView::DependentName { keyword, nns, name } => {
-                let n = self.nns(nns, loc)?;
+                let saved_nns = self.failed_nns.take();
+                let n = match self.nns(nns, loc) {
+                    Ok(n) => {
+                        self.failed_nns = saved_nns;
+                        n
+                    }
+                    Err(e) => {
+                        if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                            && self.pack.found.is_none()
+                            && self.sema.ast.written_refs.has_pattern_nodes()
+                        {
+                            let at = self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
+                            if !self.guessed(at) {
+                                self.sema.note_written_spec_nns_failed(
+                                    kiln_ast::written_refs::PatternNode::Type(
+                                        q.without_quals(),
+                                        at,
+                                    ),
+                                    fail_loc,
+                                    prefix,
+                                );
+                            }
+                        }
+                        self.failed_nns = saved_nns;
+                        return Err(e);
+                    }
+                };
                 if self.nns_still_dependent(n) {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
@@ -845,7 +871,7 @@ impl Substituter<'_, '_, '_> {
                     return Ok(r);
                 }
                 let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
-                    if self.sema.inst.stack.is_sfinae() {
+                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
                         let loc = self.written(WrittenKey::Type(q), loc);
                         self.note_spec_type(q, loc, None, None, Some(n), None);
                     }
@@ -871,7 +897,7 @@ impl Substituter<'_, '_, '_> {
                     kiln_ast::names::DeclName::ident(name),
                     loc,
                 ) {
-                    if self.sema.inst.stack.is_sfinae() {
+                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
                         self.note_spec_type(q, loc, None, None, Some(n), None);
                     }
                     return Err(SubstFail);
@@ -1149,7 +1175,38 @@ impl Substituter<'_, '_, '_> {
                 // Not for a template-id among the arguments (WP-1192).
                 let no_kw = std::mem::take(&mut self.dtor_template_name);
                 let as_nns = std::mem::take(&mut self.nns_template_id);
-                let n = self.nns(nns, loc)?;
+                let saved_nns = if as_nns { None } else { self.failed_nns.take() };
+                let n = match self.nns(nns, loc) {
+                    Ok(n) => {
+                        if !as_nns {
+                            self.failed_nns = saved_nns;
+                        }
+                        n
+                    }
+                    Err(e) => {
+                        if !as_nns {
+                            if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                                && self.pack.found.is_none()
+                                && self.sema.ast.written_refs.has_pattern_nodes()
+                            {
+                                let at =
+                                    self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
+                                if !self.guessed(at) {
+                                    self.sema.note_written_spec_nns_failed(
+                                        kiln_ast::written_refs::PatternNode::Type(
+                                            q.without_quals(),
+                                            at,
+                                        ),
+                                        fail_loc,
+                                        prefix,
+                                    );
+                                }
+                            }
+                            self.failed_nns = saved_nns;
+                        }
+                        return Err(e);
+                    }
+                };
                 let args = self.args(args, loc)?;
                 if self.nns_still_dependent(n) {
                     let r = self
@@ -1164,10 +1221,12 @@ impl Substituter<'_, '_, '_> {
                 // template of the substituted class, diagnosed at `X`.
                 // A non-class qualifier is diagnosed at the `T` (§5.8).
                 let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
-                    if self.sema.inst.stack.is_sfinae() {
+                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
                         let loc = self.written(WrittenKey::Type(q), loc);
                         if !as_nns || self.has_spec_type_node(q, loc) {
                             self.note_spec_type(q, loc, None, None, Some(n), None);
+                        } else {
+                            self.note_failed_nns(loc, Some(n));
                         }
                     }
                     return Err(SubstFail);
@@ -1175,10 +1234,12 @@ impl Substituter<'_, '_, '_> {
                 let loc = self.written(WrittenKey::Type(q), loc);
                 self.dtor_template_name = no_kw;
                 let Ok(d) = self.member_template_named(n, name, loc) else {
-                    if self.sema.inst.stack.is_sfinae()
-                        && (!as_nns || self.has_spec_type_node(q, loc))
-                    {
-                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
+                        if !as_nns || self.has_spec_type_node(q, loc) {
+                            self.note_spec_type(q, loc, None, None, Some(n), None);
+                        } else {
+                            self.note_failed_nns(loc, Some(n));
+                        }
                     }
                     return Err(SubstFail);
                 };

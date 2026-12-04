@@ -66,3 +66,102 @@ static_assert(PP<int, false>::v == 1);
 static_assert(PP<HasAll, true>::v == 1);
 static_assert(PE<S, false>::v == 1);
 static_assert(PN<S, false>::v == 1);
+
+// 4. Pack expansions inside passing requirements (H1: pack probe must not
+//    record spurious `(unresolved)` rows).
+template <class...> struct L {};
+template <int...> struct IL {};
+void vf(int);
+void vf(int, int);
+
+template <class Q, bool B> struct PFold {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PFold<L<Ts...>, requires { (Ts::k + ...); }> {
+  static constexpr int v = 1;
+};
+
+template <class Q, bool B> struct PCall {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PCall<L<Ts...>, requires { vf(Ts::k...); }> {
+  static constexpr int v = 1;
+};
+
+template <class Q, bool B> struct PInit {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PInit<L<Ts...>, requires { IL<Ts::k...>{}; }> {
+  static constexpr int v = 1;
+};
+
+template <class Q, bool B> struct PNestedPack {
+  static constexpr int v = 0;
+};
+template <class... Ts>
+struct PNestedPack<L<Ts...>, requires { requires ((Ts::k + ...) > 0); }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PFold<L<S>, true>::v == 1);
+static_assert(PFold<L<S, HasAll>, true>::v == 1);
+static_assert(PCall<L<S>, true>::v == 1);
+static_assert(PCall<L<S, HasAll>, true>::v == 1);
+static_assert(PInit<L<S>, true>::v == 1);
+static_assert(PNestedPack<L<S>, true>::v == 1);
+
+// 5. Failing middle nested-name-specifier components (H2: `(unresolved)` lands
+//    on the failing component `Nope`/`Miss`, never dropped or blamed on the
+//    trailing unreached name).
+template <class T, bool B> struct PMidType {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMidType<T, requires { typename T::Nope::Deeper; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMidTmplType {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMidTmplType<T, requires { typename T::template Miss<int>::type; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMidExpr {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMidExpr<T, requires { T::Nope::v; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMidTmplExpr {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMidTmplExpr<T, requires { T::template Miss<int>::v; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMidPrefix {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMidPrefix<T, requires { typename T::X::Nope::Deeper; }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PMidType<S, false>::v == 1);
+static_assert(PMidType<int, false>::v == 1);
+static_assert(PMidTmplType<S, false>::v == 1);
+static_assert(PMidTmplType<int, false>::v == 1);
+static_assert(PMidExpr<S, false>::v == 1);
+static_assert(PMidExpr<int, false>::v == 1);
+static_assert(PMidTmplExpr<S, false>::v == 1);
+static_assert(PMidTmplExpr<int, false>::v == 1);
+static_assert(PMidPrefix<S, false>::v == 1);

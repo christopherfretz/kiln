@@ -383,6 +383,9 @@ impl Sema<'_, '_> {
     /// poisons `scope`. Never touches `specs()`.
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
         if self.in_requirement_for_scope(scope) {
+            if self.in_written_resolution_trial() {
+                return;
+            }
             let row = SubstRef {
                 entry: w,
                 entity: None,

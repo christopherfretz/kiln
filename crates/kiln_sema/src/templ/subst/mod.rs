@@ -249,6 +249,12 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
+    /// Deepest failing dependent nested-name-specifier component `(fail_loc,
+    /// substituted_prefix)` encountered during the current `nns()` call so the
+    /// enclosing type or expression can attribute an `(unresolved)` keyed row
+    /// to that component rather than dropping it or blaming the terminal name
+    /// (WP-4254).
+    pub(crate) failed_nns: Option<(Loc, Option<NnsId>)>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -311,6 +317,20 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
+            failed_nns: None,
+        }
+    }
+
+    /// Records the deepest failing middle nested-name-specifier component
+    /// `(fail_loc, substituted_prefix)` for WP-4254 attribution when not
+    /// unwinding from a pack-expansion probe.
+    #[inline]
+    pub(crate) fn note_failed_nns(&mut self, fail_loc: Loc, prefix: Option<NnsId>) {
+        if self.failed_nns.is_none()
+            && self.pack.found.is_none()
+            && self.sema.inst.stack.is_sfinae()
+        {
+            self.failed_nns = Some((fail_loc, prefix));
         }
     }
 
@@ -565,6 +585,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && match sc.side {
                         WrittenSide::Before => r > sc.bound,
                         WrittenSide::After => r < sc.bound,
+                        WrittenSide::Alignment => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -647,7 +668,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
         let Some(sc) = self.written_scope.filter(|sc| {
-            sc.side == WrittenSide::After && sc.anchor == loc && matches!(key, WrittenKey::Type(_))
+            matches!(sc.side, WrittenSide::After | WrittenSide::Alignment)
+                && sc.anchor == loc
+                && matches!(key, WrittenKey::Type(_))
         }) else {
             let r = self.sema.written_loc_in(key, loc, self.written_scope);
             if matches!(key, WrittenKey::Type(_) | WrittenKey::Template(_))
@@ -670,7 +693,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 return loc;
             }
             // None after the previous one: it stays.
-            let l = if l > p { l } else { p };
+            let advances = if sc.side == WrittenSide::Alignment { l != loc } else { l > p };
+            let l = if advances { l } else { p };
             self.unguess(l);
             l
         } else {
@@ -1265,10 +1289,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // the substituted prefix (WP-121).
                     return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
                 }
-                let ctx = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc))?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
+                let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc)) else {
+                    self.note_failed_nns(nl, Some(p));
+                    return Err(SubstFail);
+                };
                 let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl)
                 else {
+                    self.note_failed_nns(nl, Some(p));
                     return Err(SubstFail);
                 };
                 return Ok(self.sema.nns_component(Some(p), c, spelled));

@@ -1013,14 +1013,49 @@ impl Substituter<'_, '_, '_> {
                 let qual = match self.sema.ast.templates.expr_nns.get(e).copied() {
                     Some(q) => {
                         let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
+                        let saved_nns = self.failed_nns.take();
                         let relooked = if self.relook_applies(relook, base, arrow) {
-                            self.relook_member_root(q, base, arrow, at)?
+                            match self.relook_member_root(q, base, arrow, at) {
+                                Ok(v) => v,
+                                Err(err) => {
+                                    if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                                        && self.pack.found.is_none()
+                                    {
+                                        self.sema.note_written_spec_nns_failed(
+                                            kiln_ast::written_refs::PatternNode::Expr(e),
+                                            fail_loc,
+                                            prefix,
+                                        );
+                                    }
+                                    self.failed_nns = saved_nns;
+                                    return Err(err);
+                                }
+                            }
                         } else {
                             None
                         };
-                        match relooked {
-                            Some((ctx, nns)) => Some(crate::using::Qualifier { ctx, nns, loc: at }),
-                            None => Some(self.member_qualifier(q, base, arrow, at)?),
+                        let res = match relooked {
+                            Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
+                            None => self.member_qualifier(q, base, arrow, at),
+                        };
+                        match res {
+                            Ok(qual) => {
+                                self.failed_nns = saved_nns;
+                                Some(qual)
+                            }
+                            Err(err) => {
+                                if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                                    && self.pack.found.is_none()
+                                {
+                                    self.sema.note_written_spec_nns_failed(
+                                        kiln_ast::written_refs::PatternNode::Expr(e),
+                                        fail_loc,
+                                        prefix,
+                                    );
+                                }
+                                self.failed_nns = saved_nns;
+                                return Err(err);
+                            }
                         }
                     }
                     None => None,
@@ -1047,7 +1082,26 @@ impl Substituter<'_, '_, '_> {
                 // The qualifier is written inside this expression: its
                 // written occurrences are the ones from `begin` to its end
                 // (spec/sema.md §18.9.4).
-                let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
+                let saved_nns = self.failed_nns.take();
+                let nns = match self.written_expr_scope(e, begin, |s| s.nns(nns, begin)) {
+                    Ok(nns) => {
+                        self.failed_nns = saved_nns;
+                        nns
+                    }
+                    Err(err) => {
+                        if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                            && self.pack.found.is_none()
+                        {
+                            self.sema.note_written_spec_nns_failed(
+                                kiln_ast::written_refs::PatternNode::Expr(e),
+                                fail_loc,
+                                prefix,
+                            );
+                        }
+                        self.failed_nns = saved_nns;
+                        return Err(err);
+                    }
+                };
                 if let Some(r) = self.ci_member_ref(e, nns, name, (begin, loc), callee) {
                     return Ok(r);
                 }
@@ -1065,7 +1119,12 @@ impl Substituter<'_, '_, '_> {
                 if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
                     // An operator function template-id too (`T::template
                     // operator-<double>`, [temp.names]/1).
-                    let t = self.member_template_named_dn(nns, name, loc)?;
+                    let Ok(t) = self.member_template_named_dn(nns, name, loc) else {
+                        if self.pack.found.is_none() {
+                            self.sema.note_written_spec_expr_unresolved(e, Some(nns));
+                        }
+                        return Err(SubstFail);
+                    };
                     // `C<T>::template v<A>`: the variable template's name
                     // is access-checked as the parser checks `C::v<A>`.
                     let mut var_ctx = None;
@@ -1116,7 +1175,12 @@ impl Substituter<'_, '_, '_> {
                         Err(()) => Err(SubstFail),
                     };
                 }
-                let ctx = self.nns_context(nns, begin)?;
+                let Ok(ctx) = self.nns_context(nns, begin) else {
+                    if self.pack.found.is_none() {
+                        self.sema.note_written_spec_expr_unresolved(e, Some(nns));
+                    }
+                    return Err(SubstFail);
+                };
                 // A dependent qualified-id written without `typename`
                 // that names a type once instantiated ([temp.res.general]/4:
                 // `T::N()`, `L::N()` for a local class `L` of a template;
@@ -3759,7 +3823,10 @@ impl Substituter<'_, '_, '_> {
             PatternMemInitId::Type { ident: Some(s), .. } | PatternMemInitId::Ident(s) => {
                 MemInitId::Ident(s)
             }
-            PatternMemInitId::Type { ty, ident: None } => MemInitId::Type(self.ty(ty, info.loc)?),
+            PatternMemInitId::Type { ty, ident: None } => {
+                let scope = crate::templ::written::WrittenScope::after(info.loc);
+                MemInitId::Type(self.with_written_scope(scope, |s| s.ty(ty, info.loc))?)
+            }
         };
         let init = match &info.init {
             PatternMemInitArgs::Paren { args, lparen, rparen } => {

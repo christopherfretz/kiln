@@ -1,0 +1,41 @@
+// Substitution keys off (spec/ast.md §18.14.2, WP-4254 M1): with
+// `-fkiln-written-ref-keys` off, names inside requirements in partial-
+// specialization template arguments fall under the
+// `PartialSpecDeductionWithoutKeys` exemption (zero `spec-miss` lines), so
+// `specs()` matches the keys-on dump.
+//@ written-refs: subst-partial-requires-false-keys-off.refs
+//@ std: c++20
+
+struct S {
+  struct X {
+    int m;
+  };
+  static constexpr int k = 1;
+};
+
+template <class T, bool B> struct PP {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PP<T, requires {
+  typename T::Nope;
+  typename T::X;
+  T::k;
+}> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PE {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PE<T, requires {
+  typename T::X;
+  T::missing;
+}> {
+  static constexpr int v = 1;
+};
+
+static_assert(PP<S, false>::v == 1);
+static_assert(PP<int, false>::v == 1);
+static_assert(PE<S, false>::v == 1);
