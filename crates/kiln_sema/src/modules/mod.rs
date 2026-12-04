@@ -325,6 +325,7 @@ impl Sema<'_, '_> {
         let mut memo = self.classify_memo.borrow_mut();
         memo.spec_lookahead.clear();
         memo.pattern_members.by_template.clear();
+        memo.template_spec_members.by_template.clear();
     }
 
     /// The owner of the declarations made from now on.

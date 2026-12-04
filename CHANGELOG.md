@@ -32,6 +32,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     verifier checks 1–3 under `KILN_VERIFY_WRITTEN_REFS=1`, hidden driver flag
     `-fkiln-dump-written-ref-census`, and `cargo xtask written-refs census`
     with tracked baselines under `tests/written_refs_census/`.
+### Fixed (WP-4133, WP-4196, WP-4197, WP-4198)
+
+- Index explicit and partial specializations of class templates and member class
+  templates incrementally in `ClassifyMemo::template_spec_members` (O(1)
+  amortized, zero PCH/BMI schema change), deferring to real specialization
+  scope annotation when a primary template and specialization disagree on
+  whether a member is a template, type, or value (`P<1+2>::Regular::New < 3 > c`,
+  `W<0+1>::template X<1+1>::name`, `X<1+1>::name`, CWG 727 class-scope
+  specializations, member alias templates, and nested member classes), and allow
+  extending already-annotated scopes for multi-level nested specializations
+  (WP-4133, WP-4197).
+- Pre-annotate unresolved non-dependent specialization and `decltype(e)::`
+  scopes in `new (...)` parenthesized type-id vs placement-new disambiguation
+  (`Parser::paren_is_type_id`), handling both directions (`new
+  (O<1+1>::Regular::name)(6)` and `new (O<1+1>::Regular::name) int(6)`),
+  pointer/const/template-id new-types, `decltype(e)::name`, and nested
+  functional-cast placement arguments via tentative type-id disambiguation
+  (WP-4196).
+- Treat failed pre-annotated scopes as ambiguous rather than fatal errors in
+  tentative parameter-clause disambiguation so trailing tokens (`, 1`, `+ 1`,
+  `* 2`) still resolve direct-initialization (`S a(Inc<0+1>::x, 1);`), and
+  suppress spurious follow-on `"excess elements in scalar initializer"` and
+  ambiguous `operator new` errors on error-typed operands, matching Clang's
+  single diagnostic (WP-4198).
 
 ### Fixed (WP-4225)
 

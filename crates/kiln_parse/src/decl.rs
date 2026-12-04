@@ -1280,7 +1280,7 @@ impl Parser<'_, '_> {
                     // cannot look into: parse the scope first. Not
                     // `X<T*>::X(`, a constructor of a partial specialization:
                     // the declarator parses its scope, entering it.
-                    self.annotate_template_scope();
+                    self.annotate_template_scope_loop();
                 }
             }
             if self.decltype_scope_end(self.pos()).is_some() || self.at_decltype_scope() {

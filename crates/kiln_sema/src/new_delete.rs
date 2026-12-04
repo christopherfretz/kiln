@@ -592,6 +592,12 @@ impl Sema<'_, '_> {
         // argument is type-dependent or contains an unexpanded pack (WP-3902).
         let place_dep =
             placement.as_ref().is_some_and(|p| p.args.iter().any(|&a| self.new_operand_dep(a)));
+        if placement
+            .as_ref()
+            .is_some_and(|p| p.args.iter().any(|&a| self.is_error_type(self.ety(a))))
+        {
+            return self.recover_err(&kids, loc);
+        }
         let (op_new, op_delete, pass_align, placement_list) = if bound_dep || place_dep {
             let placement_list = placement.map(|p| {
                 let args = self.dependent_args(&p.args);
