@@ -194,9 +194,10 @@ impl Sema<'_, '_> {
         let r = if ok {
             let deduced = self.ast.types.arg_list(&d.args);
             self.set_frame_args(deduced);
-            key = self.key_scope_open(
+            key = self.key_scope_open_with_region(
                 kiln_ast::written_refs::SubstKind::PartialMatch,
                 self.ast.first(partial),
+                partial,
                 canonical,
                 0,
                 Some(deduced),
@@ -213,7 +214,7 @@ impl Sema<'_, '_> {
         self.pop_inst_frame();
         let r = r.filter(|_| !failed);
         let r = match r {
-            Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi),
+            Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
         if let Some(k) = key {
@@ -227,6 +228,7 @@ impl Sema<'_, '_> {
     /// associated constraints of partial specialization `partial` (row
     /// `p`, parameter list `list`) are satisfied with its deduced
     /// arguments ([temp.spec.partial.match]/2).
+    #[allow(clippy::too_many_arguments, reason = "tail of deduce_partial")]
     fn partial_constraints_ok(
         &mut self,
         partial: DeclId,
@@ -235,6 +237,7 @@ impl Sema<'_, '_> {
         deduced: ArgListId,
         who: DeclId,
         poi: Loc,
+        key: Option<crate::written_keys::KeyScopeId>,
     ) -> Option<ArgListId> {
         let tmpl = p.template;
         // [temp.spec.partial.match]/2: the partial specialization's
@@ -254,6 +257,16 @@ impl Sema<'_, '_> {
         let mut constraints = Vec::new();
         self.head_constraints(head.params, head.requires, &mut constraints);
         if !constraints.is_empty() {
+            if let Some(k) = key {
+                let canon_deduced = self.ast.types.canonical_args(deduced);
+                self.key_scope_delegate_to(
+                    k,
+                    kiln_ast::written_refs::SubstKind::Satisfaction,
+                    self.ast.first(partial),
+                    canon_deduced,
+                    0,
+                );
+            }
             let mut levels = match member {
                 Some((_, outer)) => outer,
                 None => Self::outer_levels(tmpl, list.depth),
@@ -265,7 +278,12 @@ impl Sema<'_, '_> {
             )
             .then_some((p.partial, who));
             let saved = std::mem::replace(&mut self.inst.concepts.partial_access, spec);
+            // Suspend any enclosing key scope (e.g. an outer `PartialSpecDeduction`
+            // frame still on the stack) so `check_constraints` does not attach
+            // this partial's constraints as a delegation of the outer match.
+            self.key_scope_suspend();
             let sat = self.check_constraints(partial, &constraints, &levels, deduced, poi);
+            self.key_scope_resume();
             self.inst.concepts.partial_access = saved;
             if !self.sat_ok(sat) {
                 return None;

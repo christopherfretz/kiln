@@ -108,7 +108,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 132 (WP-4142) carries qualified routes and namespace path steps.
 /// Version 133 (WP-4193) carries partial specialization argument bounds.
 /// Version 134 (WP-4215) carries exact declarations of written declaration names.
-pub(crate) const IMAGE_VERSION: u32 = 134;
+/// Version 135 (WP-4245) carries substitution-key completeness accounts,
+/// parse-time region spans, outer-bound records and delegation records.
+pub(crate) const IMAGE_VERSION: u32 = 135;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

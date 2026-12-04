@@ -1469,6 +1469,68 @@ fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
     assert_eq!(row.count, 0);
 }
 
+/// WP-4245 D1a, D7: end-to-end API check for `subst_region`,
+/// `subst_delegations` (explicit alias delegation record + `linked-trivial`
+/// `void_t`), `subst_outer_bound` (explicit `(entry, enclosing_spec)` record
+/// for member partials), and `SubstKey::unaccounted()`.
+#[test]
+fn subst_account_regions_delegations_and_outer_bound_api() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind};
+    let src = "\
+template <class...> using void_t = void;\n\
+template <class T> using A1 = typename T::X;\n\
+struct S1 { using X = int; using Y = long; };\n\
+struct S2 { using X = short; using Y = char; };\n\
+template <class U> struct Outer {\n\
+  template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+  template <class T> struct PP<T, void_t<typename U::X, typename T::Y>> {\n\
+    static constexpr int v = 1;\n\
+  };\n\
+};\n\
+template <class T, class = int> struct PA { static constexpr int v = 0; };\n\
+template <class T> struct PA<T, A1<T>> { static constexpr int v = 1; };\n\
+static_assert(Outer<S1>::PP<S2>::v == 1);\n\
+static_assert(PA<S1>::v == 1);\n";
+    with_keys(src, |ast, _sm| {
+        let wr = &ast.written_refs;
+        assert_eq!(wr.subst_key_len(), 2);
+        let mut saw_member = false;
+        let mut saw_alias = false;
+        for (id, k) in wr.subst_keys() {
+            assert_eq!(k.kind, SubstKind::PartialMatch);
+            let ob = wr.subst_outer_bound(id);
+            let delegs = wr.subst_delegations(id);
+            let region: Vec<_> = wr.subst_region(ast, id).collect();
+            if ob.is_empty() {
+                saw_alias = true;
+                assert_eq!(k.unaccounted(), Some(1));
+                assert!(region.is_empty());
+                // D1a: explicit delegation record naming `A1<S1>`.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(!wr.is_delegation_trivial(ast, delegs[0]));
+            } else {
+                saw_member = true;
+                assert_eq!(k.unaccounted(), Some(0));
+                assert_eq!(region.len(), 2);
+                assert!(region.iter().all(|&(_, p, _)| p == RegionPart::Args));
+                assert_eq!(ob.len(), 1);
+                // D7: `ob[0].spec` names the enclosing `Outer<S1>` specialization
+                // and has a live `specs()` row for `ob[0].entry`.
+                assert!(
+                    wr.specs().any(|(_, r)| r.entry == ob[0].entry && r.spec == ob[0].spec),
+                    "outer_bound spec must join to specs() by DeclId"
+                );
+                // `void_t` delegation is persisted and linked-trivial.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(wr.is_delegation_trivial(ast, delegs[0]));
+            }
+        }
+        assert!(saw_member && saw_alias);
+    });
+}
+
 /// Parses `src` with the table and the substitution keys on (the source
 /// compiles) and hands the AST and the source manager to `check`.
 fn with_keys(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {

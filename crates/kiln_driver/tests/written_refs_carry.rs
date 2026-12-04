@@ -648,6 +648,22 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
         );
         assert_eq!(key(&keyed.stdout, "S"), !plain, "{}", keyed.stdout);
         assert!(key(&keyed.stdout, "V"), "{}", keyed.stdout);
+        let v_line = keyed
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("keys  ") && l.contains("<sp::V, void> rows="))
+            .expect("key line for V");
+        if plain {
+            assert!(
+                v_line.contains("unaccounted=?"),
+                "expected unaccounted=? on keys-off prefix: {v_line}"
+            );
+        } else {
+            assert!(
+                v_line.contains("unaccounted=0"),
+                "expected unaccounted=0 on keys-on prefix: {v_line}"
+            );
+        }
         assert!(
             keyed.stdout.lines().any(|l| l.contains("<sp::V, void> root[1]=")),
             "{}",
@@ -692,7 +708,7 @@ static_assert(__is_same(P<S>::Result, int));\n";
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
         assert_eq!(lines.len(), 6, "{}", out.stdout);
-        assert_eq!(lines[2], format!("keys  {key} rows=2"));
+        assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
             assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
         }

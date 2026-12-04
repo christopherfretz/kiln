@@ -22,10 +22,13 @@
 //! committed with the rows.
 
 use kiln_ast::written_refs::{
-    PatternNode, RootSlot, SUBST_DEPENDENT, ScopeRef, SpecMiss, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId,
+    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
+    SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, RawId};
+use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
+use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
 use crate::templ::stack::FrameKind;
@@ -43,12 +46,56 @@ pub(crate) enum KeyMode {
     Skip,
 }
 
+/// Why key scopes are suspended (WP-4245 §3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SuspendKind {
+    /// Partial ordering or other speculative trial: silences recording and
+    /// marks nothing.
+    Trial,
+    /// Empty pack expansion sweep (`Substituter::sweep_empty`): silences row
+    /// recording and positively marks visited entries as not-reached.
+    EmptySweep,
+}
+
+/// Append-only per-scope accounting events (truncatable on pack-probe discard;
+/// WP-4245 §3.1, D8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScopeEvent {
+    /// `written_row_keys` was invoked for this entry on the active recording scope.
+    Reach(WrittenRefId),
+    /// A qualifying keyed row was pushed for this entry (counted before dedup).
+    Credit(WrittenRefId),
+    /// An overload set for this entry was deferred to `subst.pending`.
+    Defer(WrittenRefId),
+    /// Positively marked not-reached (e.g. `EmptySweep`).
+    NotReached(WrittenRefId),
+    /// Multi-element pack expansion saw this entry in some element(s) and
+    /// missed it in at least one other element (WP-4245 D8).
+    ReachShort(WrittenRefId),
+}
+
+/// Snapshot of an open recording key scope before a pack probe, allowing O(1)
+/// truncation when the probe finds a pack and is discarded (WP-4245 §3.1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeyScopeMark {
+    index: u32,
+    serial: u32,
+    rows_len: usize,
+    events_len: usize,
+    delegations_len: usize,
+    pending_len: usize,
+    misses: u16,
+}
+
 /// One substitution in progress (§18.14.3).
 #[derive(Debug)]
 pub(crate) struct KeyScope {
     pub(crate) kind: SubstKind,
     /// The template (first declaration) the key names.
     pub(crate) template: DeclId,
+    /// The exact matched declaration (equals `template` except for a
+    /// redeclaration of a partial specialization).
+    pub(crate) region_decl: DeclId,
     /// The canonical arguments.
     pub(crate) args: ArgListId,
     /// A `DefaultArg`'s parameter (raw), else 0: part of the identity.
@@ -70,10 +117,18 @@ pub(crate) struct KeyScope {
     pub(crate) errors: u32,
     /// Tells the scope from a later one at the same index.
     pub(crate) serial: u32,
+    /// Key-scoped concrete resolution misses while this scope recorded (§2.4).
+    pub(crate) misses: u16,
     /// The rows, in the order the substitution reached the names.
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
+    /// Append-only accounting events (reaches, credits, not-reached, reach-short).
+    pub(crate) events: Vec<ScopeEvent>,
+    /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
+    pub(crate) delegations: Vec<SubstDelegation>,
+    /// Overload-set expressions deferred under this scope (for probe rollback).
+    pub(crate) pending_exprs: Vec<ExprId>,
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -82,11 +137,9 @@ pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
     /// The open suspensions, innermost last: each the number of scopes
     /// it silences (those open when it began, and those an outer
-    /// suspension silences), plus its instantiation depth. A scope opened
-    /// during a suspension records
-    /// (a check inside a substitution that is not part of it, such as
-    /// partial ordering, can itself run a keyed substitution).
-    pub(crate) suspend: Vec<(u32, usize)>,
+    /// suspension silences), its instantiation depth, and its kind
+    /// (`Trial` vs `EmptySweep`). A scope opened during a suspension records.
+    pub(crate) suspend: Vec<(u32, usize, SuspendKind)>,
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
@@ -103,6 +156,14 @@ pub(crate) struct KeyScopes {
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
     root_pool: Vec<Vec<RootSlot>>,
+    /// Cleared event buffers for the next scopes.
+    event_pool: Vec<Vec<ScopeEvent>>,
+    /// Cleared delegation buffers for the next scopes.
+    deleg_pool: Vec<Vec<SubstDelegation>>,
+    /// Cleared pending-expr buffers for the next scopes.
+    pending_pool: Vec<Vec<ExprId>>,
+    /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
+    region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
 }
 
 impl KeyScopes {
@@ -117,7 +178,26 @@ impl KeyScopes {
 
     /// The scopes below this index are silenced by a suspension.
     fn silenced(&self) -> u32 {
-        self.suspend.last().map_or(0, |&(scope, _)| scope)
+        self.suspend.last().map_or(0, |&(scope, _, _)| scope)
+    }
+
+    /// True when scope `id` is in `Record` mode, is silenced by a suspension,
+    /// and every suspension silencing `id` is an `EmptySweep` (no outer `Trial`).
+    fn is_empty_sweep_silenced(&self, id: KeyScopeId) -> bool {
+        let Some(s) = self.scopes.get(id.0 as usize) else { return false };
+        if s.mode != KeyMode::Record || id.0 >= self.silenced() {
+            return false;
+        }
+        let mut any = false;
+        for &(below, _, kind) in &self.suspend {
+            if id.0 < below {
+                any = true;
+                if kind != SuspendKind::EmptySweep {
+                    return false;
+                }
+            }
+        }
+        any
     }
 
     /// The scope `r` names, while it is open and records.
@@ -145,6 +225,12 @@ impl KeyScopes {
     }
 }
 
+/// Whether a keyed row qualifies to bind its pattern entry (§6.1).
+#[inline]
+pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
+    row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0
+}
+
 /// Where the rows of a dependent name resolved now go (§18.14.3): the
 /// per-specialization table's key (§18.9.2) and the key scope that
 /// records, either or both.
@@ -161,10 +247,25 @@ impl Sema<'_, '_> {
     /// instantiation frame. `extra` is a `DefaultArg`'s parameter (0 for
     /// the other kinds), `payload` a `PartialMatch`'s deduced list. `None`
     /// when keys are off.
+    #[cfg(test)]
     pub(crate) fn key_scope_open(
         &mut self,
         kind: SubstKind,
         template: DeclId,
+        args: ArgListId,
+        extra: u32,
+        payload: Option<ArgListId>,
+    ) -> Option<KeyScopeId> {
+        self.key_scope_open_with_region(kind, template, template, args, extra, payload)
+    }
+
+    /// [`Self::key_scope_open`] when the matched declaration `region_decl`
+    /// may be a redeclaration different from `template = ast.first(region_decl)`.
+    pub(crate) fn key_scope_open_with_region(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        region_decl: DeclId,
         args: ArgListId,
         extra: u32,
         payload: Option<ArgListId>,
@@ -192,9 +293,13 @@ impl Sema<'_, '_> {
         self.key_scopes.serial = serial.wrapping_add(1);
         let rows = self.key_scopes.pool.pop().unwrap_or_default();
         let root = self.key_scopes.root_pool.pop().unwrap_or_default();
+        let events = self.key_scopes.event_pool.pop().unwrap_or_default();
+        let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
+        let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
             kind,
             template,
+            region_decl,
             args,
             extra,
             payload,
@@ -204,8 +309,12 @@ impl Sema<'_, '_> {
             poisoned: false,
             errors: self.diags.error_count(),
             serial,
+            misses: 0,
             rows,
             root,
+            events,
+            delegations,
+            pending_exprs,
         });
         Some(KeyScopeId(id))
     }
@@ -265,6 +374,8 @@ impl Sema<'_, '_> {
         {
             f.key_scope = 0;
         }
+        let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
         let commit =
             ok && s.mode == KeyMode::Record && !s.poisoned && self.diags.error_count() == s.errors;
         let key = if commit {
@@ -272,9 +383,27 @@ impl Sema<'_, '_> {
                 SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
                 _ => s.extra,
             };
-            self.ast
-                .written_refs
-                .commit_subst(s.kind, outcome, s.template, s.args, extra, &s.rows, &s.root)
+            let (unaccounted, foreign, not_reached_list, reach_short_list) =
+                self.compute_key_account(&s, pending_left);
+            let region_decl = (s.region_decl != s.template).then_some(s.region_decl);
+            self.ast.written_refs.commit_subst_with_account(
+                s.kind,
+                outcome,
+                s.template,
+                s.args,
+                extra,
+                &s.rows,
+                &s.root,
+                SubstAccountCommit {
+                    unaccounted,
+                    foreign,
+                    misses: s.misses,
+                    region_decl,
+                    delegations: &s.delegations,
+                    not_reached: &not_reached_list,
+                    reach_short: &reach_short_list,
+                },
+            )
         } else {
             None
         };
@@ -284,23 +413,403 @@ impl Sema<'_, '_> {
         }
         s.rows.clear();
         s.root.clear();
+        s.events.clear();
+        s.delegations.clear();
+        s.pending_exprs.clear();
         self.key_scopes.pool.push(std::mem::take(&mut s.rows));
         self.key_scopes.root_pool.push(std::mem::take(&mut s.root));
+        self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
+        self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
+        self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         key
+    }
+
+    /// Computes `(unaccounted, foreign, not_reached, reach_short)` at close of
+    /// recording scope `s` (WP-4245 §5.2, §6.1, D1a, D7, D8, D9).
+    #[allow(clippy::too_many_lines, reason = "key close completeness accounting")]
+    fn compute_key_account(
+        &mut self,
+        s: &KeyScope,
+        pending_left: usize,
+    ) -> (u16, u16, Vec<WrittenRefId>, Vec<WrittenRefId>) {
+        let written = WrittenRefs::subst_written_decl(&self.ast, s.region_decl);
+        let region_key = if self.ast.written_refs.has_subst_region(written) {
+            written
+        } else {
+            let first = self.ast.first(written);
+            if self.ast.written_refs.has_subst_region(first) {
+                first
+            } else {
+                return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new());
+            }
+        };
+        // Lazily memoize sorted `R` per `(region_key, kind)`.
+        let region_entries =
+            self.key_scopes.region_cache.entry((region_key, s.kind)).or_insert_with(|| {
+                let mut v: Vec<WrittenRefId> = self
+                    .ast
+                    .written_refs
+                    .subst_region_for(region_key, s.kind)
+                    .map(|(w, _, _)| w)
+                    .collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            });
+        let r_len = region_entries.len();
+        let mut bound = vec![false; r_len];
+        let mut outer = vec![false; r_len];
+        let mut not_reached = vec![false; r_len];
+        let mut reach_short_flag = vec![false; r_len];
+        let mut reaches = vec![0u16; r_len];
+        let mut credits = vec![0u16; r_len];
+        let mut foreign = 0u16;
+        let spans = self.ast.written_refs.subst_region_spans(region_key);
+        let in_spans = |w: WrittenRefId| {
+            let idx = w.index() as u32;
+            spans.iter().any(|sp| sp.part.belongs_to(s.kind) && idx >= sp.lo && idx < sp.hi)
+        };
+        for row in &s.rows {
+            if row.flags & SUBST_EXPANDED != 0 {
+                continue;
+            }
+            if let Ok(i) = region_entries.binary_search(&row.entry) {
+                if is_qualifying_subst_row(row) {
+                    bound[i] = true;
+                }
+            } else if !in_spans(row.entry) {
+                foreign = foreign.saturating_add(1);
+            }
+        }
+        for &ev in &s.events {
+            match ev {
+                ScopeEvent::Reach(w) => {
+                    if let Ok(i) = region_entries.binary_search(&w) {
+                        reaches[i] = reaches[i].saturating_add(1);
+                    }
+                }
+                ScopeEvent::Credit(w) => {
+                    if let Ok(i) = region_entries.binary_search(&w) {
+                        credits[i] = credits[i].saturating_add(1);
+                    }
+                }
+                ScopeEvent::NotReached(w) => {
+                    if let Ok(i) = region_entries.binary_search(&w) {
+                        not_reached[i] = true;
+                    }
+                }
+                ScopeEvent::ReachShort(w) => {
+                    if let Ok(i) = region_entries.binary_search(&w) {
+                        reach_short_flag[i] = true;
+                    }
+                }
+                ScopeEvent::Defer(_) => {}
+            }
+        }
+        let ob = {
+            let direct = self.ast.written_refs.subst_outer_bound_of(s.region_decl);
+            if direct.is_empty() && s.region_decl != s.template {
+                self.ast.written_refs.subst_outer_bound_of(s.template)
+            } else {
+                direct
+            }
+        };
+        for o in ob {
+            if let Ok(i) = region_entries.binary_search(&o.entry) {
+                outer[i] = true;
+            }
+        }
+        let mut unacc_region = 0usize;
+        let mut nr_out = Vec::new();
+        let mut rs_out = Vec::new();
+        for i in 0..r_len {
+            let short = reach_short_flag[i] || (reaches[i] > 1 && credits[i] < reaches[i]);
+            if short {
+                rs_out.push(region_entries[i]);
+                unacc_region += 1;
+            } else if bound[i] || outer[i] {
+                // Accounted (precedence: bound > outer > not-reached).
+            } else if not_reached[i] {
+                nr_out.push(region_entries[i]);
+            } else {
+                unacc_region += 1;
+            }
+        }
+        let unlinked = s
+            .delegations
+            .iter()
+            .filter(|&&d| !self.ast.written_refs.is_delegation_linked(&self.ast, d))
+            .count();
+        // If any deferred overload set remained pending at close without
+        // already showing up as an unaccounted region entry, stay fail-closed.
+        let total = unacc_region
+            .saturating_add(usize::from(s.misses))
+            .saturating_add(unlinked)
+            .saturating_add(if unacc_region == 0 { pending_left } else { 0 });
+        let unaccounted =
+            u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
+        (unaccounted, foreign, nr_out, rs_out)
+    }
+
+    /// Captures explicit `(entry, enclosing_spec)` outer-bound records for
+    /// instantiated member partial `p` (created from pattern `m`, with
+    /// `specs()` length `before` prior to substituting `m`'s head/arguments;
+    /// WP-4245 §2.3, D7).
+    pub(crate) fn capture_member_partial_outer_bound(
+        &mut self,
+        p: DeclId,
+        m: DeclId,
+        before: usize,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let written = WrittenRefs::subst_written_decl(&self.ast, m);
+        let region_key = if self.ast.written_refs.has_subst_region(written) {
+            written
+        } else {
+            let first = self.ast.first(written);
+            if self.ast.written_refs.has_subst_region(first) { first } else { return }
+        };
+        let mut entries: Vec<OuterBoundEntry> = {
+            let inherited = self.ast.written_refs.subst_outer_bound_of(m);
+            if inherited.is_empty() {
+                self.ast.written_refs.subst_outer_bound_of(self.ast.first(m)).to_vec()
+            } else {
+                inherited.to_vec()
+            }
+        };
+        let spans = self.ast.written_refs.subst_region_spans(region_key);
+        let in_partial_region = |w: WrittenRefId| {
+            let idx = w.index() as u32;
+            self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0
+                && spans.iter().any(|sp| {
+                    sp.part.belongs_to(SubstKind::PartialMatch) && idx >= sp.lo && idx < sp.hi
+                })
+        };
+        for r in self.ast.written_refs.specs_raw_since(before) {
+            if r.flags & SPEC_DEAD != 0 {
+                continue;
+            }
+            if (r.entity.is_some() || r.flags & SPEC_BUILTIN != 0) && in_partial_region(r.entry) {
+                entries.push(OuterBoundEntry { entry: r.entry, spec: r.spec });
+            }
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        if !entries.is_empty() {
+            self.ast.written_refs.set_outer_bound(p, &entries);
+        }
     }
 
     /// Adds `row` to the buffer of scope `scope` (kept once: an equal row
     /// already there gives its index). Nothing for a scope that does not
     /// record or while scopes are suspended.
     pub(crate) fn key_scope_push(&mut self, scope: ScopeRef, row: SubstRef) -> Option<u32> {
+        self.key_scope_push_credit(scope, row, true)
+    }
+
+    /// [`Self::key_scope_push`] with explicit reach-credit control (a single
+    /// operator reach that pushes multiple rows, e.g. chained `operator->`,
+    /// passes `credit = true` only once).
+    pub(crate) fn key_scope_push_credit(
+        &mut self,
+        scope: ScopeRef,
+        row: SubstRef,
+        credit: bool,
+    ) -> Option<u32> {
         self.key_scopes.recording(scope)?;
         let s = &mut self.key_scopes.scopes[scope.index as usize];
         let row = SubstRef { flags: row.flags | scope.flags, ..row };
+        if credit && row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(&row) {
+            s.events.push(ScopeEvent::Credit(row.entry));
+        }
         if let Some(i) = s.rows.iter().position(|r| *r == row) {
             return u32::try_from(i).ok();
         }
         s.rows.push(row);
         u32::try_from(s.rows.len() - 1).ok()
+    }
+
+    /// Records that overload set `x` for entry `w` was deferred under `scope`.
+    pub(crate) fn key_scope_note_deferred(&mut self, scope: ScopeRef, w: WrittenRefId, x: ExprId) {
+        if self.key_scopes.recording(scope).is_some() {
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            s.events.push(ScopeEvent::Defer(w));
+            s.pending_exprs.push(x);
+        }
+    }
+
+    /// Records a concrete resolution miss against the active recording key
+    /// scope, if any (WP-4245 §2.4).
+    pub(crate) fn note_key_scope_miss(&mut self) {
+        if let Some(id) = self.written_key_scope() {
+            let m = &mut self.key_scopes.scopes[id.0 as usize].misses;
+            *m = m.saturating_add(1);
+        }
+    }
+
+    /// Records an explicit delegation `(kind, template, args, extra)` on the
+    /// active recording key scope, if any (WP-4245 §4, D1a).
+    pub(crate) fn key_scope_delegate(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) {
+        if self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        self.key_scope_delegate_to(id, kind, template, args, extra);
+    }
+
+    /// Records an explicit delegation on scope `id` when it is recording
+    /// (used by `partial_constraints_ok` after the deduction frame popped).
+    pub(crate) fn key_scope_delegate_to(
+        &mut self,
+        id: KeyScopeId,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let deleg = SubstDelegation { kind, template, args, extra };
+        let list = &mut self.key_scopes.scopes[id.0 as usize].delegations;
+        if !list.contains(&deleg) {
+            list.push(deleg);
+        }
+    }
+
+    /// Snapshots the active recording key scope before a pack probe (§3.1).
+    pub(crate) fn key_scope_mark(&self) -> Option<KeyScopeMark> {
+        if self.key_scopes.scopes.is_empty() {
+            return None;
+        }
+        let id = self.written_key_scope()?;
+        let s = &self.key_scopes.scopes[id.0 as usize];
+        Some(KeyScopeMark {
+            index: id.0,
+            serial: s.serial,
+            rows_len: s.rows.len(),
+            events_len: s.events.len(),
+            delegations_len: s.delegations.len(),
+            pending_len: s.pending_exprs.len(),
+            misses: s.misses,
+        })
+    }
+
+    /// Truncates the scope captured by `mark` back to its pre-probe state when
+    /// a pack probe found a pack and is being discarded (§3.1).
+    pub(crate) fn key_scope_truncate(&mut self, mark: Option<KeyScopeMark>) {
+        let Some(m) = mark else { return };
+        let Some(s) = self.key_scopes.scopes.get_mut(m.index as usize) else { return };
+        if s.serial != m.serial {
+            return;
+        }
+        s.rows.truncate(m.rows_len);
+        s.events.truncate(m.events_len);
+        s.delegations.truncate(m.delegations_len);
+        s.misses = m.misses;
+        if s.pending_exprs.len() > m.pending_len {
+            let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
+            self.ast.written_refs.prune_subst_pending(&s.pending_exprs[m.pending_len..], scope);
+            s.pending_exprs.truncate(m.pending_len);
+        }
+    }
+
+    /// Current event-log length of `mark`'s scope (for per-pack-element D8 check).
+    pub(crate) fn key_scope_events_len(&self, mark: Option<KeyScopeMark>) -> usize {
+        let Some(m) = mark else { return 0 };
+        self.key_scopes
+            .scopes
+            .get(m.index as usize)
+            .filter(|s| s.serial == m.serial)
+            .map_or(0, |s| s.events.len())
+    }
+
+    /// Checks multi-element pack expansion consistency (WP-4245 D8): any entry
+    /// that received a qualifying push, deferral, or not-reached mark in some
+    /// element `k in 0..n` must receive one in EVERY element `k in 0..n`;
+    /// otherwise it is flagged `ReachShort` so a silent second element cannot
+    /// read as `bound`.
+    pub(crate) fn key_scope_pack_check(
+        &mut self,
+        mark: Option<KeyScopeMark>,
+        elem_starts: &[usize],
+    ) {
+        let Some(m) = mark else { return };
+        if elem_starts.len() < 3 {
+            return;
+        }
+        let Some(s) = self.key_scopes.scopes.get_mut(m.index as usize) else { return };
+        if s.serial != m.serial {
+            return;
+        }
+        let first = elem_starts[0];
+        let last = *elem_starts.last().unwrap_or(&first);
+        if last <= first || last > s.events.len() {
+            return;
+        }
+        let touched_entry = |ev: ScopeEvent| match ev {
+            ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
+            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) => None,
+        };
+        let mut all_entries: Vec<WrittenRefId> =
+            s.events[first..last].iter().copied().filter_map(touched_entry).collect();
+        if all_entries.is_empty() {
+            return;
+        }
+        all_entries.sort_unstable();
+        all_entries.dedup();
+        let mut short = Vec::new();
+        for w in all_entries {
+            let ok_all = elem_starts.windows(2).all(|win| {
+                s.events[win[0]..win[1]].iter().copied().any(|ev| touched_entry(ev) == Some(w))
+            });
+            if !ok_all {
+                short.push(w);
+            }
+        }
+        for w in short {
+            s.events.push(ScopeEvent::ReachShort(w));
+        }
+    }
+
+    /// Marks `w` (and its dependent qualifier chain) as not-reached on the
+    /// active `EmptySweep`-silenced scope, if any (WP-4245 §3.1).
+    pub(crate) fn key_scope_mark_empty_sweep(&mut self, w: WrittenRefId) {
+        if self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let Some(owner) = self.written_key_owner() else { return };
+        if !self.key_scopes.is_empty_sweep_silenced(owner) {
+            return;
+        }
+        let events = &mut self.key_scopes.scopes[owner.0 as usize].events;
+        events.push(ScopeEvent::NotReached(w));
+        let mut link = self.ast.written_refs.get(w).qualifier;
+        for _ in 0..64 {
+            let QualLink::Entry(qid) = link.link() else { break };
+            let q = *self.ast.written_refs.get(qid);
+            if q.flags & REF_DEPENDENT != 0 {
+                events.push(ScopeEvent::NotReached(qid));
+            }
+            link = q.qualifier;
+        }
+    }
+
+    /// Records a `Reach(w)` on `scope` (used for secondary operator entries
+    /// such as a binary fold's second operator token).
+    pub(crate) fn key_scope_note_reach(&mut self, scope: ScopeRef, w: WrittenRefId) {
+        if self.key_scopes.recording(scope).is_some() {
+            self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::Reach(w));
+        }
     }
 
     /// Changes row `index` of scope `scope` by `f` (an overload
@@ -337,10 +846,21 @@ impl Sema<'_, '_> {
     /// [`Self::key_scope_resume`] (§18.14.3: a suspension is a depth). A
     /// scope opened meanwhile records as usual.
     pub(crate) fn key_scope_suspend(&mut self) {
+        self.key_scope_suspend_kind(SuspendKind::Trial);
+    }
+
+    /// [`Self::key_scope_suspend`] for an empty pack expansion sweep
+    /// (`Substituter::sweep_empty`; WP-4245 §3.1): visited recording sites
+    /// positively mark their entries as not-reached instead of pushing rows.
+    pub(crate) fn key_scope_suspend_empty_sweep(&mut self) {
+        self.key_scope_suspend_kind(SuspendKind::EmptySweep);
+    }
+
+    fn key_scope_suspend_kind(&mut self, kind: SuspendKind) {
         if self.records_written_refs() {
             let depth = u32::try_from(self.key_scopes.scopes.len()).unwrap_or(u32::MAX);
             let below = depth.max(self.key_scopes.silenced());
-            self.key_scopes.suspend.push((below, self.inst.stack.len()));
+            self.key_scopes.suspend.push((below, self.inst.stack.len(), kind));
         }
     }
 
@@ -357,7 +877,7 @@ impl Sema<'_, '_> {
         self.key_scopes
             .suspend
             .last()
-            .is_some_and(|&(_, depth)| self.inst.stack.only_checks_above(depth))
+            .is_some_and(|&(_, depth, _)| self.inst.stack.only_checks_above(depth))
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -380,7 +900,7 @@ impl Sema<'_, '_> {
                             .described_template(e)
                             .is_some_and(|t| self.ast.first(t) == s.template)
                 }));
-        let flags = if expanded { kiln_ast::written_refs::SUBST_EXPANDED } else { 0 };
+        let flags = if expanded { SUBST_EXPANDED } else { 0 };
         ScopeRef { index: id.0, serial: s.serial, flags }
     }
 
@@ -439,16 +959,39 @@ impl Sema<'_, '_> {
             r.entry == entry
                 && r.entity == entity
                 && r.found == found
-                && (r.flags & kiln_ast::written_refs::SPEC_BUILTIN != 0) == builtin
+                && (r.flags & SPEC_BUILTIN != 0) == builtin
         })
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
     /// and [`Self::written_key_scope`]. Both may be empty. The concrete
     /// resolution site then accounts for the uncovered lookup.
-    pub(crate) fn written_row_keys(&self, w: WrittenRefId, node: Option<PatternNode>) -> RowKeys {
+    ///
+    /// When the owning key scope is recording, records a `Reach(w)` event
+    /// (WP-4245 D8). When silenced by an `EmptySweep` suspension (and no
+    /// outer `Trial`), marks `w` (and its dependent qualifier chain) as
+    /// not-reached (WP-4245 §3.1).
+    pub(crate) fn written_row_keys(
+        &mut self,
+        w: WrittenRefId,
+        node: Option<PatternNode>,
+    ) -> RowKeys {
         let spec = self.written_spec_key();
-        let key = self.written_key_scope().map(|id| self.key_scope_ref(id, w, node));
+        let key = if self.key_scopes.scopes.is_empty() {
+            None
+        } else if let Some(owner) = self.written_key_owner() {
+            if self.key_scope_records(owner) {
+                self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Reach(w));
+                Some(self.key_scope_ref(owner, w, node))
+            } else {
+                if self.key_scopes.is_empty_sweep_silenced(owner) {
+                    self.key_scope_mark_empty_sweep(w);
+                }
+                None
+            }
+        } else {
+            None
+        };
         RowKeys { spec, key, miss: None }
     }
 
@@ -493,6 +1036,8 @@ impl Sema<'_, '_> {
                 how: kiln_ast::written_refs::RefLookup::None,
             };
             let _ = self.key_scope_push(k, row);
+        } else {
+            self.key_scope_mark_empty_sweep(w);
         }
     }
 }
@@ -755,6 +1300,163 @@ mod tests {
             s.ast.written_refs.set_keys_on(false);
             assert!(s.key_scope_open(SubstKind::Alias, t, args, 0, None).is_none());
             let _ = ArgListId::new(1);
+        });
+    }
+
+    /// WP-4245: close accounting covers bound / outer / `EmptySweep` vs
+    /// `Trial` suspension, non-owner frame mark ignored, and probe truncation.
+    #[test]
+    fn close_account_empty_sweep_and_probe_truncation() {
+        use kiln_ast::written_refs::{OuterBoundEntry, RegionPart, RegionSpan};
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let [e0, e1, e2, e3] = [entry(s), entry(s), entry(s), entry(s)];
+            let a0 = s.ast.types.arg_list(&[]);
+            let a1 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
+            )]);
+
+            // Register a 4-entry PartialMatch region on `t` with outer-bound `e1`.
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 4, part: RegionPart::Args, index: 0 }],
+            );
+            s.ast.written_refs.set_outer_bound(t, &[OuterBoundEntry { entry: e1, spec: t }]);
+
+            // Case 1: e0 bound, e1 outer, e2 EmptySweep not-reached, e3 silent -> unaccounted=1.
+            // Also test that a Trial suspension and a non-owner frame do NOT mark e3.
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, a0, 0, Some(a0)).unwrap();
+            let k0 = s.written_row_keys(e0, None).key.unwrap();
+            let _ = s.key_scope_push(k0, row(e0, t));
+            // EmptySweep marks e2.
+            s.key_scope_suspend_empty_sweep();
+            assert!(s.written_row_keys(e2, None).key.is_none());
+            // Outer Trial + inner EmptySweep must NOT mark e3!
+            s.key_scope_suspend();
+            s.key_scope_suspend_empty_sweep();
+            assert!(s.written_row_keys(e3, None).key.is_none());
+            s.key_scope_resume();
+            s.key_scope_resume();
+            // Non-owner frame (ClassInstantiation) inside EmptySweep must NOT mark e3!
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, t, t, Loc::INVALID));
+            assert!(s.written_row_keys(e3, None).key.is_none());
+            s.pop_inst_frame();
+            s.key_scope_resume();
+            let k = s.key_scope_close(id, true).unwrap();
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1), "e3 silent");
+            assert_eq!(s.ast.written_refs.subst_not_reached(k), &[e2]);
+
+            // Case 2: Probe truncation drops probe rows, reaches, delegations, misses.
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, a1, 0, Some(a1)).unwrap();
+            let mark = s.key_scope_mark();
+            let k0 = s.written_row_keys(e0, None).key.unwrap();
+            let _ = s.key_scope_push(k0, row(e0, t));
+            s.note_key_scope_miss();
+            s.key_scope_delegate(SubstKind::Alias, t, a0, 0);
+            s.key_scope_truncate(mark);
+            // After truncation, sweep_empty marks e0, e2, e3; e1 is outer -> unaccounted=0, rows=0!
+            s.key_scope_suspend_empty_sweep();
+            let _ = s.written_row_keys(e0, None);
+            let _ = s.written_row_keys(e2, None);
+            let _ = s.written_row_keys(e3, None);
+            s.key_scope_resume();
+            let k = s.key_scope_close(id, true).unwrap();
+            s.pop_inst_frame();
+            assert!(s.ast.written_refs.subst_rows(k).is_empty(), "probe row truncated");
+            assert!(s.ast.written_refs.subst_delegations(k).is_empty(), "probe deleg truncated");
+            assert_eq!(s.ast.written_refs.subst_misses(k), 0, "probe miss truncated");
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(0));
+        });
+    }
+
+    /// WP-4245: D8 multi-reach silent second element (both direct reaches and
+    /// pack-element check) plus D1a persisted delegations and key-scoped misses.
+    #[test]
+    fn close_account_d8_multi_reach_and_delegations() {
+        use kiln_ast::written_refs::{OuterBoundEntry, RegionPart, RegionSpan, SubstDelegation};
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let [e0, e1, e2, e3] = [entry(s), entry(s), entry(s), entry(s)];
+            let a0 = s.ast.types.arg_list(&[]);
+            let a1 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
+            )]);
+            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
+            )]);
+            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
+            )]);
+
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 4, part: RegionPart::Args, index: 0 }],
+            );
+            s.ast.written_refs.set_outer_bound(t, &[OuterBoundEntry { entry: e1, spec: t }]);
+
+            // Case 1 (D8): Multi-reach where second reach is silent MUST NOT read as bound!
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, a2, 0, Some(a2)).unwrap();
+            let k0 = s.written_row_keys(e0, None).key.unwrap();
+            let _ = s.key_scope_push(k0, row(e0, t));
+            let _ = s.written_row_keys(e0, None);
+            // e2 expanded over 2 pack elements: elem 0 pushes e2, elem 1 is completely silent!
+            let pmark = s.key_scope_mark();
+            let mut starts = vec![s.key_scope_events_len(pmark)];
+            let k2 = s.written_row_keys(e2, None).key.unwrap();
+            let _ = s.key_scope_push(k2, row(e2, t));
+            starts.push(s.key_scope_events_len(pmark));
+            starts.push(s.key_scope_events_len(pmark));
+            s.key_scope_pack_check(pmark, &starts);
+            // e3 reached twice, pushed identical row twice (deduplicated) -> MUST be bound!
+            let pmark3 = s.key_scope_mark();
+            let mut starts3 = vec![s.key_scope_events_len(pmark3)];
+            let k3a = s.written_row_keys(e3, None).key.unwrap();
+            let _ = s.key_scope_push(k3a, row(e3, t));
+            starts3.push(s.key_scope_events_len(pmark3));
+            let k3b = s.written_row_keys(e3, None).key.unwrap();
+            let _ = s.key_scope_push(k3b, row(e3, t));
+            starts3.push(s.key_scope_events_len(pmark3));
+            s.key_scope_pack_check(pmark3, &starts3);
+            let k = s.key_scope_close(id, true).unwrap();
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.subst_reach_short(k), &[e0, e2]);
+            assert_eq!(
+                s.ast.written_refs.subst_key(k).unaccounted(),
+                Some(2),
+                "e0 and e2 reach-short"
+            );
+
+            // Case 2 (D1a): Delegations persisted on key: unlinked counts +1, linked counts 0.
+            let aid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
+            let _ = s.key_scope_close(aid, true).unwrap();
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, a3, 0, Some(a3)).unwrap();
+            for &e in &[e0, e2, e3] {
+                let kr = s.written_row_keys(e, None).key.unwrap();
+                let _ = s.key_scope_push(kr, row(e, t));
+            }
+            s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // linked!
+            s.key_scope_delegate(SubstKind::Alias, t, a1, 0); // unlinked!
+            s.note_key_scope_miss(); // +1 miss
+            let k = s.key_scope_close(id, true).unwrap();
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.subst_delegations(k),
+                &[
+                    SubstDelegation { kind: SubstKind::Alias, template: t, args: a0, extra: 0 },
+                    SubstDelegation { kind: SubstKind::Alias, template: t, args: a1, extra: 0 },
+                ]
+            );
+            assert_eq!(s.ast.written_refs.subst_misses(k), 1);
+            assert_eq!(
+                s.ast.written_refs.subst_key(k).unaccounted(),
+                Some(2),
+                "1 unlinked delegation + 1 miss"
+            );
         });
     }
 }

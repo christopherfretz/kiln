@@ -1527,6 +1527,44 @@ struct SubstTable {
     root_spans: Vec<(u32, u32)>,
     /// The roots' slots, one contiguous run per key.
     root_slots: Vec<RootSlot>,
+    /// Per key (parallel to `keys`), its explicit delegations: start and
+    /// length in `delegations` (§18.14, WP-4245 D1a).
+    delegation_spans: Vec<(u32, u32)>,
+    /// Explicit delegation records naming sub-substitutions run by keys.
+    delegations: Vec<SubstDelegation>,
+    /// Per written declaration (first declaration or redeclaration; for
+    /// `DefaultArg`, the template parameter), its run of [`RegionSpan`]s
+    /// in `region_spans`. Presence in this map means the declaration's
+    /// region was recorded (even if its spans hold zero dependent entries).
+    regions: HashMap<DeclId, (u32, u16)>,
+    /// Contiguous runs of parse-time entry-id spans for template patterns.
+    region_spans: Vec<RegionSpan>,
+    /// Per instantiated member partial specialization `M`, its run of
+    /// [`OuterBoundEntry`] records in `outer_bound_entries` naming each
+    /// region entry bound by an enclosing class specialization and that
+    /// specialization's `DeclId` (§18.14, WP-4245 D7).
+    outer_bound: HashMap<DeclId, (u32, u32)>,
+    /// Sorted, deduplicated `(entry, enclosing_spec)` pairs for member
+    /// partial specializations.
+    outer_bound_entries: Vec<OuterBoundEntry>,
+    /// Sparse map for keys whose matched written/member declaration differs
+    /// from `key.template` (e.g. a redeclaration of a partial specialization).
+    key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// Sparse count of foreign rows (outside region spans, not `expanded`)
+    /// per key, stored only when non-zero.
+    key_foreign: HashMap<SubstKeyId, u16>,
+    /// Sparse count of key-scoped misses per key, stored only when non-zero.
+    key_misses: HashMap<SubstKeyId, u16>,
+    /// Sparse runs of region entries positively marked not-reached (e.g. via
+    /// `EmptySweep`) on a key, stored only when non-empty.
+    key_not_reached_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_not_reached_spans`.
+    key_not_reached: Vec<WrittenRefId>,
+    /// Sparse runs of multi-reach region entries whose qualifying row count
+    /// fell short of their reach count (WP-4245 D8), stored only when non-empty.
+    key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_reach_short_spans`.
+    key_reach_short: Vec<WrittenRefId>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; 4],
@@ -1834,6 +1872,156 @@ impl SubstOutcome {
     }
 }
 
+/// Sentinel value for [`SubstKey::unaccounted_raw`]: no completeness account
+/// is available for this key (e.g. its partial specialization was imported
+/// without parse-time region spans; spec/ast.md §18.14, WP-4245).
+pub const SUBST_NO_ACCOUNT: u16 = u16::MAX;
+
+/// Maximum saturating value for [`SubstKey::unaccounted`] (`0xFFFE`;
+/// `0xFFFF` is reserved for [`SUBST_NO_ACCOUNT`]).
+pub const SUBST_UNACCOUNTED_MAX: u16 = u16::MAX - 1;
+
+/// Which syntactic part of a template pattern a [`RegionSpan`] covers
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+#[non_exhaustive]
+pub enum RegionPart {
+    /// A partial specialization's template argument list.
+    Args = 0,
+    /// A non-type template parameter's type in the innermost template-head.
+    NttpType = 1,
+    /// A template template parameter's own template-parameter-list.
+    TtpParams = 2,
+    /// An alias template's defining-type-id.
+    AliasType = 3,
+    /// A template parameter's default template argument.
+    DefaultArg = 4,
+    /// A concept's constraint-expression, or a declaration's head/trailing
+    /// requires-clause or type-constraint.
+    Constraint = 5,
+}
+
+impl RegionPart {
+    /// The part of discriminant `b`.
+    pub const fn from_u8(b: u8) -> Option<RegionPart> {
+        match b {
+            0 => Some(RegionPart::Args),
+            1 => Some(RegionPart::NttpType),
+            2 => Some(RegionPart::TtpParams),
+            3 => Some(RegionPart::AliasType),
+            4 => Some(RegionPart::DefaultArg),
+            5 => Some(RegionPart::Constraint),
+            _ => None,
+        }
+    }
+
+    /// Whether this part belongs to a substitution key of `kind`.
+    pub const fn belongs_to(self, kind: SubstKind) -> bool {
+        match kind {
+            SubstKind::PartialMatch => {
+                matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::Alias => {
+                matches!(self, RegionPart::AliasType | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
+            SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
+        }
+    }
+}
+
+/// One contiguous entry-id span `[lo, hi)` of a template pattern's
+/// substitution region (spec/ast.md §18.14, WP-4245; 12 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct RegionSpan {
+    /// Inclusive lower bound (raw `WrittenRefId::index()`).
+    pub lo: u32,
+    /// Exclusive upper bound (raw `WrittenRefId::index()`).
+    pub hi: u32,
+    /// Which syntactic part of the pattern this span covers.
+    pub part: RegionPart,
+    /// Parameter position for `NttpType`/`TtpParams`, or 0 for `Args`/others.
+    pub index: u16,
+}
+
+/// Explicit delegation record persisted on a substitution key naming a
+/// sub-substitution (alias expansion, default template argument, or
+/// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
+/// WP-4245 D1a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SubstDelegation {
+    /// Kind of sub-substitution (`Alias`, `DefaultArg`, or `Satisfaction`).
+    pub kind: SubstKind,
+    /// Target template (first declaration): alias template, template owning
+    /// the default parameter, or concept/constrained declaration.
+    pub template: DeclId,
+    /// Canonical arguments of the sub-substitution.
+    pub args: ArgListId,
+    /// `DefaultArg`'s parameter (`DeclId` raw), else 0.
+    pub extra: u32,
+}
+
+impl SubstDelegation {
+    /// The key identity of the target sub-substitution.
+    pub fn identity(&self) -> SubstIdentity {
+        SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// A `DefaultArg` delegation's template parameter.
+    pub fn parameter(&self) -> Option<DeclId> {
+        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+    }
+}
+
+/// Explicit record naming a region entry of a member partial specialization
+/// bound during instantiation of an enclosing class specialization, together
+/// with that enclosing specialization's `DeclId` (spec/ast.md §18.14,
+/// WP-4245 D7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct OuterBoundEntry {
+    /// The pattern entry in the written partial's region.
+    pub entry: WrittenRefId,
+    /// The enclosing class specialization whose `specs()` row bound `entry`.
+    pub spec: DeclId,
+}
+
+/// Completeness-account payload committed alongside a [`SubstKey`]
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug)]
+pub struct SubstAccountCommit<'a> {
+    /// Stored saturating unaccounted count (`0..=0xFFFE`), or
+    /// [`SUBST_NO_ACCOUNT`] (`0xFFFF`) when no account is available.
+    pub unaccounted: u16,
+    /// Non-zero foreign row count (outside region spans, not `expanded`).
+    pub foreign: u16,
+    /// Non-zero key-scoped miss count.
+    pub misses: u16,
+    /// The matched declaration when it differs from `key.template` (e.g. a
+    /// redeclaration of a partial specialization).
+    pub region_decl: Option<DeclId>,
+    /// Explicit delegation records for sub-substitutions run by this key.
+    pub delegations: &'a [SubstDelegation],
+    /// Region entries positively marked not-reached on this key.
+    pub not_reached: &'a [WrittenRefId],
+    /// Multi-reach region entries whose qualifying rows fell short of reaches.
+    pub reach_short: &'a [WrittenRefId],
+}
+
+impl Default for SubstAccountCommit<'_> {
+    fn default() -> Self {
+        Self {
+            unaccounted: SUBST_NO_ACCOUNT,
+            foreign: 0,
+            misses: 0,
+            region_decl: None,
+            delegations: &[],
+            not_reached: &[],
+            reach_short: &[],
+        }
+    }
+}
+
 /// One completed substitution of a template pattern with concrete
 /// arguments (spec/ast.md §18.14.1; 24 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -1842,6 +2030,10 @@ pub struct SubstKey {
     pub kind: SubstKind,
     /// How it completed.
     pub outcome: SubstOutcome,
+    /// Saturating unaccounted count (`0..=0xFFFE`), or [`SUBST_NO_ACCOUNT`]
+    /// (`0xFFFF`) when no account is available (occupies the 2 padding bytes
+    /// after `outcome`, keeping `SubstKey` at 24 bytes).
+    pub(crate) unaccounted: u16,
     /// The template (first declaration): the partial specialization, the
     /// constrained declaration or concept, the template whose parameter
     /// has the default, the alias template.
@@ -1868,6 +2060,19 @@ impl SubstKey {
     #[inline]
     pub fn row_len(&self) -> u32 {
         self.rows.1
+    }
+
+    /// The saturating count of unaccounted items for this key (`0..=0xFFFE`),
+    /// or `None` when no account is available (`0xFFFF`, `unaccounted=?`).
+    #[inline]
+    pub const fn unaccounted(&self) -> Option<u16> {
+        if self.unaccounted == SUBST_NO_ACCOUNT { None } else { Some(self.unaccounted) }
+    }
+
+    /// The raw stored unaccounted field (`0xFFFF` = no account).
+    #[inline]
+    pub const fn unaccounted_raw(&self) -> u16 {
+        self.unaccounted
     }
 
     /// A `PartialMatch`'s deduced argument list.
@@ -3271,6 +3476,37 @@ impl WrittenRefs {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
     }
 
+    /// Removes pending overload-set entries `exprs` belonging to `scope`
+    /// (used when a discarded pack probe is truncated).
+    pub fn prune_subst_pending(&mut self, exprs: &[ExprId], scope: ScopeRef) {
+        if self.subst.pending.is_empty() {
+            return;
+        }
+        for &x in exprs {
+            if self
+                .subst
+                .pending
+                .get(&x)
+                .is_some_and(|&(_, s)| s.index == scope.index && s.serial == scope.serial)
+            {
+                self.subst.pending.remove(&x);
+            }
+        }
+    }
+
+    /// Counts pending overload-set entries still awaiting resolution for
+    /// `scope` (and removes them when the scope closes).
+    pub fn drain_subst_pending_for(&mut self, scope: ScopeRef) -> usize {
+        if self.subst.pending.is_empty() {
+            return 0;
+        }
+        let before = self.subst.pending.len();
+        self.subst
+            .pending
+            .retain(|_, &mut (_, s)| !(s.index == scope.index && s.serial == scope.serial));
+        before - self.subst.pending.len()
+    }
+
     /// Remembers that resolving the overload set `x` made the keyed row
     /// `index` of scope `scope`.
     pub fn set_subst_last(&mut self, x: ExprId, scope: ScopeRef, index: u32) {
@@ -3400,6 +3636,20 @@ impl WrittenRefs {
     #[inline]
     pub fn spec_mark(&self) -> u32 {
         self.specs.len() as u32
+    }
+
+    /// Raw length of `specs` (including dropped rows), for capturing
+    /// member-partial `outer_bound` slices.
+    #[inline]
+    pub fn spec_len_raw(&self) -> usize {
+        self.specs.len()
+    }
+
+    /// Slice of raw `specs` rows added since `before` (caller checks
+    /// `flags & SPEC_DEAD == 0`).
+    #[inline]
+    pub fn specs_raw_since(&self, before: usize) -> &[SpecRef] {
+        self.specs.get(before..).unwrap_or(&[])
     }
 
     /// Drops the entries recorded since `mark` whose specialization

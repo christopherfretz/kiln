@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 241)
+u32 FORMAT_VERSION                      little-endian (now 242)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -172,6 +172,11 @@ angle (spec/ast.md §18.14.3).
 Version 241 (WP-4215 + WP-4218) carries the written-reference table's `declared`
 links to the exact declarations written in the prefix (spec/ast.md §18) and
 `LookupLog::list_origins` (`SearchDirOrigin` per search-list entry).
+Version 242 (WP-4245) carries substitution-key
+completeness accounts (`SubstKey::unaccounted`), parse-time region spans,
+member-partial `outer_bound` records, explicit delegation records, and
+per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
+(spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

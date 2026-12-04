@@ -866,6 +866,9 @@ impl Parser<'_, '_> {
                 // The alias claims the names and closures of its type-id
                 // (spec/ast.md §5.9, §18.3).
                 self.s.claim_written_refs(wmark, Some(d));
+                if let Some(m) = wmark {
+                    self.s.note_alias_region(d, m.entries);
+                }
                 self.s.note_alias_decl_loc(d, loc);
                 self.ext_name_span(d, Loc::INVALID, Span::new(nl, n_hi));
             }
@@ -3497,7 +3500,10 @@ impl Parser<'_, '_> {
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let qmark = self.tag_mark.take();
         let mut name_end = Loc::INVALID;
+        let arg_lo = self.s.written_ref_len();
+        let mut arg_hi = arg_lo;
         let parsed = self.parse_template_arg_list().map(|a| {
+            arg_hi = self.s.written_ref_len();
             name_end = self.prev_end();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
             let final_loc = self.parse_class_virt_specifiers();
@@ -3530,6 +3536,7 @@ impl Parser<'_, '_> {
             name_loc,
             (l_angle, r_angle),
             kw_loc,
+            (arg_lo, arg_hi),
         );
         if self.s.records_written_refs() {
             // The template name: an explicit or partial specialization's
@@ -4637,10 +4644,12 @@ impl Parser<'_, '_> {
             }
             _ => return,
         };
+        let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
             d.invalid = true;
             return;
         };
+        let arg_hi = self.s.written_ref_len();
         if self.s.records_written_refs() {
             // The template an explicit specialization or instantiation
             // names, after its arguments' names; a friend's befriends one
@@ -4666,7 +4675,9 @@ impl Parser<'_, '_> {
         d.direct_init = false;
         d.spec_langle = l;
         d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-        if d.spec_id.is_none() {
+        if let Some(sid) = d.spec_id.as_mut() {
+            sid.arg_refs = (arg_lo, arg_hi);
+        } else {
             d.dropped = true;
         }
     }
