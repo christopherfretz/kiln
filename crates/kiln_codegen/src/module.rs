@@ -2432,9 +2432,30 @@ impl<'a> Cg<'a> {
             let s = mangle::decl_name(ast, d);
             if s.is_empty() { "anon".to_owned() } else { s }
         };
+        let parent_of = |x: DeclId| {
+            let n = ast.decls.get(x);
+            match n.kind() {
+                // A namespace reopened through an inline namespace set prints
+                // under its lexical parent, as clang's `printQualifiedName`
+                // does (`struct.A::R::U`, spec/sema.md §4.6).
+                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
+                // A non-template tag with a definition prints under its
+                // definition's semantic context (`struct.L::C`, not
+                // `struct.L::v1::C`; WP-4292). `ast.definition(x)` returns
+                // `Some(x)` when `x` has no redeclaration group (and `None`
+                // when a redeclaration group has no definition).
+                DeclKind::CXXRecord | DeclKind::Enum
+                    if ast.described_template(x).is_none() && ast.spec_info(x).is_none() =>
+                {
+                    let def = ast.definition(x).unwrap_or(x);
+                    ast.decls.get(def).ctx()
+                }
+                _ => n.ctx(),
+            }
+        };
         // clang `printQualifiedName` on a function-local declaration
         // prints only its name.
-        let mut ctx = ast.decls.get(d).ctx();
+        let mut ctx = parent_of(d);
         while let Some(c) = ctx {
             match ast.decls.get(c).kind() {
                 DeclKind::LinkageSpec | DeclKind::Export => ctx = ast.decls.get(c).ctx(),
@@ -2443,7 +2464,7 @@ impl<'a> Cg<'a> {
             }
         }
         let mut parts = vec![leaf()];
-        let mut cur = ast.decls.get(d).ctx();
+        let mut cur = parent_of(d);
         while let Some(x) = cur {
             let n = ast.decls.get(x);
             match n.kind() {
@@ -2487,13 +2508,7 @@ impl<'a> Cg<'a> {
                     });
                 }
             }
-            // A namespace reopened through an inline namespace set prints
-            // under its lexical parent, as clang's `printQualifiedName`
-            // does (`struct.A::R::U`, spec/sema.md §4.6).
-            cur = match n.kind() {
-                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
-                _ => n.ctx(),
-            };
+            cur = parent_of(x);
         }
         parts.reverse();
         parts.join("::")

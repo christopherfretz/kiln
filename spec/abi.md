@@ -1672,6 +1672,41 @@ trip through llvm-cxxfilt / c++filt),
   `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
   nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
   Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+- **Out-of-line tag definitions of inline-namespace entities** (WP-4292):
+  `effective_ctx` in `crates/kiln_abi/src/mangle.rs` and `qualified_name` in
+  `crates/kiln_codegen/src/module.rs` resolve the semantic context of a
+  non-template tag (`struct`/`union`/`enum`, excluding template patterns and
+  specializations) through `ast.definition(d)` when a definition exists
+  (matching clang's `TagType::getDecl()` returning the definition). Thus
+  `namespace L { inline namespace v1 { struct C; } } struct L::C { ... };`
+  mangles type references (`_Z9takeAfterRN1L1CE`), vtables (`_ZTVN1L1CE`),
+  VTTs (`_ZTTN1L3MidE`), construction vtables (`_ZTC3Top0_N1L3MidE`), RTTI
+  (`_ZTIN1L1CE`, `_ZTSN1L1CE`), thunks, pointer-to-member types, template
+  arguments, ABI substitutions, and LLVM IR named types (`%"struct.L::C"`)
+  under `L`, while forward-declared-only tags and class templates and their
+  specializations (implicit, explicit, and partial) retain the inline
+  namespace (`1L2v1`).
+  - **Two-TU and module-unit mismatch (matching clang 19 and 22):** a TU
+    seeing only the forward declaration (`namespace L { inline namespace v1 {
+    struct C; } } void api(L::C*);`) mangles `api` with `v1`
+    (`_Z3apiPN1L2v11CE`) and will not link against a TU that sees the
+    out-of-line definition (`struct L::C {};`, which emits `_Z3apiPN1L1CE`).
+    This applies identically to the **two-TU shape** (one TU sees only the
+    forward declaration while another TU sees the out-of-line definition) and
+    the **module shape** (a module interface unit has the forward declaration
+    while an implementation unit has the out-of-line definition). Both kiln
+    and clang 19/22 behave this way, whereas GCC uses `v1` on both sides.
+  - **In-TU before-the-definition difference from clang:** clang mangles at
+    first emission or use, so `void before_def(L::C*) {}` written before the
+    out-of-line definition `struct L::C {};` in the same TU gets
+    `_Z10before_defPN1L2v11CE` in clang (19 and 22) and
+    `_Z10before_defPN1L1CE` in kiln (because kiln mangles after the whole TU
+    is parsed).
+  Checked by `tests/mangle/out_of_line_inline_ns_tag.cpp`,
+  `tests/conformance/namespace.def/out-of-line-inline-ns-tag-ir.cpp`, and
+  `crates/kiln_codegen/tests/mangle_vs_clang.rs`
+  (`out_of_line_inline_ns_tag_two_tu_symbol_pair`,
+  `out_of_line_inline_ns_tag_before_def_in_tu`).
 
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
