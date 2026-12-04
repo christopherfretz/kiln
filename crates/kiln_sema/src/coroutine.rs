@@ -862,8 +862,27 @@ impl Sema<'_, '_> {
         // in a specialization, as the claimant of its initializer.
         let tl = self.ast.written_refs.token_less_mark();
         let claimant = self.written_tl_claimant.take();
+        // In a non-template coroutine whose first `co_await` appears inside
+        // an expansion statement (`template for`), `expansion_element` has
+        // `spec_key` set to the enclosing function; clear it around the
+        // coroutine's own initial/final suspends so their rows stay in the
+        // main table regardless of where the first `co_await` is written
+        // (WP-4313).
+        let saved_spec_key = (self.records_written_refs()
+            && self.ast.written_refs.spec_key().is_some()
+            && !self.inst.stack.frames.iter().any(|fr| {
+                !matches!(
+                    fr.kind,
+                    crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::LambdaSubstitution
+                )
+            }))
+        .then(|| self.ast.written_refs.set_spec_key(None));
         let init = self.build_suspend(promise, "initial_suspend", 0, floc);
         let fin = init.and_then(|_| self.build_suspend(promise, "final_suspend", 1, floc));
+        if let Some(prev) = saved_spec_key {
+            self.ast.written_refs.set_spec_key(prev);
+        }
         self.written_tl_claimant = claimant;
         if self.records_written_refs() {
             self.ast.written_refs.pin_token_less_since(tl, f);

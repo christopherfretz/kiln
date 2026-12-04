@@ -18,7 +18,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and recording real per-iteration operator, call, member, and dependent-type
   resolutions with keys-on/keys-off `specs()` parity and PCH/BMI round-trip
   carriage while keeping nested template, concept, partial-specialization, and
-  generic-lambda keys isolated. No PCH/BMI format change.
+  generic-lambda keys isolated. Token-less rows inside non-template expansion
+  bodies now record in the per-specialization table keyed to the enclosing
+  function, while a non-template coroutine's implicit initial/final suspend
+  rows remain in the main table regardless of whether the first `co_await`
+  appears inside or before the expansion. No PCH/BMI format change.
 
 ### Added (WP-4245)
 
